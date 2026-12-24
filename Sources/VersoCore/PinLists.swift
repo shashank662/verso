@@ -40,19 +40,21 @@ extension Pin {
         struct Place: Decodable { var name: String?, fullPath: String? }
         var iid: String?, title: String?, draft: Bool?, conflicts: Bool?, webPath: String?, updatedAt: String?
         var sourceBranch: String?, targetBranch: String?, author: Person?, project: Place?, sourceProject: Place?, headPipeline: Pipeline?
+        var approvedBy: GitLab.Answer.List<Person>?
 
         var verdict: State {
             if draft == true { return State(word: "Draft") }
             if conflicts == true { return State(word: "Conflicts", mark: .bad) }
+            let approved = approvedBy?.all.contains { !$0.username.isEmpty && $0.username != author?.username } == true
             if let headPipeline {
                 let state = judge(headPipeline)
                 switch state.word {
                 case "Failed", "Running", "Waiting": return state
-                case "Passed": return State(word: "Passed", mark: .good)
+                case "Passed" where !approved: return State(word: "Passed", mark: .good)
                 default: break
                 }
             }
-            return State(word: "Open")
+            return approved ? State(word: "Approved", mark: .good) : State(word: "Open")
         }
     }
 
@@ -194,7 +196,8 @@ extension Pin.Source {
         } else {
             let who: String
             if case .person(let person) = author { who = "user(username: \(Pin.quote(person.username)))" } else { who = "currentUser" }
-            let result = try await ask("\(who) { authoredMergeRequests(\(order), first: 20) { nodes { \(fields) } } }")
+            let approvals = if case .gitlab(_, false) = watch.source { "" } else { " approvedBy { nodes { username name } }" }
+            let result = try await ask("\(who) { authoredMergeRequests(\(order), first: 20) { nodes { \(fields)\(approvals) } } }")
             guard let data = result[author == .me ? "currentUser" : "user"], let user = try? JSONDecoder().decode(User.self, from: data),
                   let list = user.authoredMergeRequests, list.nodes != nil else { throw .away }
             requests = list.all

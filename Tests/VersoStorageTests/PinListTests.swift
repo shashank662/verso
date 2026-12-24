@@ -42,6 +42,7 @@ struct PinListTests {
             _ = try await source(#""\#(field)":{"authoredMergeRequests":{"nodes":[]}}"#) { query in
                 #expect(query.contains(prefix + " { authoredMergeRequests(state: opened, sort: UPDATED_DESC, first: 20)"))
                 #expect(!query.contains("projects(") && query.contains("sourceProject { fullPath } headPipeline"))
+                #expect(query.contains("approvedBy { nodes { username name } }"))
             }.requests(author)
         }
         let safe = source(empty) { _ in Issue.record("The token was in the question") }
@@ -88,6 +89,9 @@ struct PinListTests {
         for (status, word, mark) in [("SUCCESS", "Passed", Pin.State.Mark.good), ("FAILED", "Failed", .bad), ("RUNNING", "Running", .going), ("MANUAL", "Waiting", .waiting), ("SKIPPED", "Open", .none), ("UNKNOWN", "Open", .none)] {
             var request = Pin.Request(headPipeline: .init(status: status))
             #expect(request.verdict.word == word && request.verdict.mark == mark)
+            request.approvedBy = .init(nodes: [try person("ravi")])
+            let stays = ["Failed", "Running", "Waiting"].contains(word)
+            #expect(request.verdict.word == (stays ? word : "Approved") && request.verdict.mark == (stays ? mark : .good))
             request.conflicts = true
             #expect(request.verdict.word == "Conflicts" && request.verdict.mark == .bad)
             request.draft = true

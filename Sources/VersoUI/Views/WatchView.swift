@@ -161,7 +161,7 @@ struct WatchRow: View {
         if let server = watch.pinServer { Button("Pipelines…") { model.pickPipeline(server) } }
         Button("Edit", action: edit)
         if let link = watch.source.link, let url = URL(string: link) {
-            Button(url.isFileURL ? "Show in Finder" : "Open") { if url.isFileURL { NSWorkspace.shared.activateFileViewerSelecting([url]) } else { NSWorkspace.shared.open(url) } }
+            Button(url.isFileURL ? "Show in Finder" : "Open") { if url.isFileURL { NSWorkspace.shared.activateFileViewerSelecting([url]) } else { model.visit(url) } }
         }
         if let muted = watch.mutedUntil, muted > model.now { Button("Unmute") { var changed = watch; changed.mutedUntil = nil; model.store.updateWatch(changed) } } else {
             Button("Mute for 1 hour") { mute(3600) }

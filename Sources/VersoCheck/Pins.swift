@@ -166,7 +166,7 @@ extension Drive {
         await hands.enter()
         expect(model.prefs.pins.isEmpty, "Return in the empty field pins nothing")
         var visited: URL?
-        model.visit = { visited = $0 }
+        model.browse = { visited = $0 }
         expect(await hands.click("Open quiz, staging-temp: Deployed"), "the branch can be opened")
         expect(visited?.path() == "/books/quiz/-/pipelines/23" && desk.visible.isEmpty, "opening the pipeline leaves the pins alone")
         expect(await hands.click("Merge requests"), "choose merge requests")

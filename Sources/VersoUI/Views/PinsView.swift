@@ -60,15 +60,18 @@ private struct PinRow: View {
         if let row = item.map({ PinLabel($0, everyone: everyone) }) ?? pin.map({ PinLabel($0, desk, isPinned: model.prefs.pins.contains($0)) }) {
             let request = item?.isRequest == true, pinned = pin.map(model.prefs.pins.contains) == true
             let url = request ? row.state?.request : row.state?.link ?? pin?.pipelines
+            let talk = request ? url.flatMap(Store.requestKey).flatMap { key in model.store.watches.lazy.compactMap { $0.state.gitlab?.talks?[key] }.first } : nil
+            let unread = talk?.unread ?? 0
+            let extra = unread == 0 ? "" : ", \(unread) new" + (talk?.quiet == nil ? "" : ", quiet")
             let action = pinned ? "Unpin" : "Pin"
             HStack(spacing: 2) {
                 Button { if let url { model.visit(url) } } label: {
                     HStack(spacing: 4) {
-                        PinLine(row: row, model: model)
+                        PinLine(row: row, model: model, talk: talk)
                         Image(systemName: "arrow.up.forward").font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.ink2).opacity(hovering ? 1 : 0)
                     }.contentShape(.rect)
                 }
-                .buttonStyle(.plain).accessibilityLabel("Open " + row.spoken).help("Open in GitLab")
+                .buttonStyle(.plain).accessibilityLabel("Open " + row.spoken + extra).help("Open in GitLab")
                 if let pin {
                     Button { desk.toggle(pin, model: model) } label: {
                         Image(systemName: pinned ? "pin.fill" : "pin").foregroundStyle(pinned ? model.accent.color : Theme.ink3)
@@ -100,7 +103,7 @@ private struct PinRow: View {
 
 /// How one of them is doing, in two lines. The same where they are pinned and where they are chosen.
 private struct PinLine: View {
-    let row: PinLabel, model: AppModel
+    let row: PinLabel, model: AppModel, talk: Talk?
 
     var body: some View {
         let color = paint(row.state?.mark, model.accent.color), age = row.state?.since.map { WatchRow.ago($0, now: model.now) } ?? ""
@@ -115,6 +118,10 @@ private struct PinLine: View {
                 }
                 HStack(spacing: 6) {
                     Text(row.detail)
+                    if let talk, talk.unread > 0 {
+                        Text("\(talk.unread) new").foregroundStyle(model.accent.color).fixedSize()
+                        if talk.quiet != nil { Image(systemName: "bell.slash").help("Quiet until you open it, or until tomorrow") }
+                    }
                     Spacer(minLength: 0)
                     Text([row.place, age].filter { !$0.isEmpty }.joined(separator: ", ")).layoutPriority(1)
                 }.foregroundStyle(Theme.ink2)

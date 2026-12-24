@@ -101,7 +101,7 @@ public final class Controller {
     /// The app as installed.
     public convenience init() throws {
         try self.init(home: .standard, notifier: SystemNotifier(), secrets: KeychainSecrets(home: .standard), pushover: Pushover())
-        phone.reachOut()
+        phone.reachOut { [weak model] in model?.visit($0) }
     }
 
     // MARK: Starting

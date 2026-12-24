@@ -4,7 +4,7 @@ import VersoCore
 
 extension Watch {
     var pinServer: String? {
-        guard case .gitlab(let server) = source, hasHeaders, GitLab.isSafe(server) else { return nil }
+        guard case .gitlab(let server, _) = source, hasHeaders, GitLab.isSafe(server) else { return nil }
         return server
     }
 }
@@ -38,7 +38,7 @@ final class PinDesk {
         var seen = Set<String>()
         return store.watches.compactMap(\.pinServer).filter { seen.insert($0).inserted }
     }
-    private func watch(_ server: String) -> Watch? { store.watches.first { $0.source == .gitlab(server: server) && $0.hasHeaders } }
+    private func watch(_ server: String) -> Watch? { store.watches.first { $0.pinServer == server } }
     var visible: [Pin] { prefs.pins.filter { watch($0.server) != nil } }
     private func reading(_ pin: Pin) -> Reading? {
         guard let reading = readings[pin], let watch = watch(pin.server), watch.id == reading.watch, watch.headerVersion == reading.version else { return nil }

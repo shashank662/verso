@@ -44,7 +44,7 @@ public struct Gmail: MailLine {
     // MARK: The conversation
 
     private static func converse(_ wire: Wire, _ login: String, _ picks: MailPicks, _ known: Set<String>?) async throws(MailTrouble) -> MailLook {
-        var talk = Talk(wire: wire)
+        var talk = IMAPTalk(wire: wire)
         try await talk.begin()
         _ = try await talk.ask(login, otherwise: refusal)
         // A mail may arrive between opening and searching. Its number must not move the next look past it.
@@ -176,7 +176,7 @@ public struct Gmail: MailLine {
 // MARK: - Talking
 
 /// One question after the other, and everything that is said in between.
-private struct Talk {
+private struct IMAPTalk {
     let wire: Wire
     private var answers = Gmail.Answers(), count = 0
 

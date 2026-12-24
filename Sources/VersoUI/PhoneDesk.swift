@@ -438,9 +438,9 @@ final class PhoneDesk {
     }
 
     /// For the installed app. A test must neither touch the clipboard nor open a browser.
-    func reachOut() {
+    func reachOut(_ open: @escaping (URL) -> Void) {
         board = .general
-        browse = { NSWorkspace.shared.open($0) }
+        browse = open
     }
 }
 

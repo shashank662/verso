@@ -34,9 +34,7 @@ public struct Pin: Hashable, Codable, Sendable {
         public var name = "", ref = "", title = "", link: URL? = nil, request: URL? = nil
     }
 
-    static func clean(_ text: String?, _ length: Int) -> String {
-        WatchJudge.clip((text ?? "").components(separatedBy: .controlCharacters).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines), to: length)
-    }
+    static func clean(_ text: String?, _ length: Int) -> String { WatchJudge.clean(text, length) }
 
     struct Pipeline: Decodable {
         var id: String? = nil, ref: String? = nil, status: String? = nil, createdAt: String? = nil, finishedAt: String? = nil, path: String? = nil
