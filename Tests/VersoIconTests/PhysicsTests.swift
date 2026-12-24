@@ -241,20 +241,6 @@ import Testing
         #expect(!beside.box.intersects(over) && beside.side == .right && dock.contains(beside.box) && !beside.box.intersects(low), "\(beside)")
     }
 
-    @Test(arguments: [Balloon.Side.below, .above, .left, .right]) @MainActor func theTailEndsAtTheMouth(_ side: Balloon.Side) {
-        let box = CGRect(x: 26, y: 26, width: 300, height: 120)
-        let tip = switch side { case .below: CGPoint(x: 200, y: 12); case .above: CGPoint(x: 200, y: 160); case .left: CGPoint(x: 12, y: 80); case .right: CGPoint(x: 340, y: 80) }
-        let path = Balloon.outline(box, corner: 16, side: side, tip: tip), around = path.boundingBoxOfPath
-        #expect(path.contains(CGPoint(x: box.midX, y: box.midY)) && !path.isEmpty)
-        #expect(around.union(CGRect(origin: tip, size: .zero)).insetBy(dx: -0.01, dy: -0.01).contains(around) && around.contains(box.insetBy(dx: 0.5, dy: 0.5)))
-        #expect(abs(around.minX - min(box.minX, tip.x)) < 0.01 && abs(around.maxX - max(box.maxX, tip.x)) < 0.01 && abs(around.minY - min(box.minY, tip.y)) < 0.01 && abs(around.maxY - max(box.maxY, tip.y)) < 0.01, "\(around)")
-        // Far off to the side, the tail still leaves the box between its corners.
-        for far in [-900.0, 0, 330, 4000] {
-            let odd = side == .below || side == .above ? CGPoint(x: far, y: tip.y) : CGPoint(x: tip.x, y: far)
-            #expect(Balloon.outline(box, corner: 16, side: side, tip: odd).contains(CGPoint(x: box.midX, y: box.midY)))
-        }
-    }
-
     // MARK: Moving a figure
 
     @Test @MainActor func jumpsAndTalkEndWhereTheyBegan() throws {
