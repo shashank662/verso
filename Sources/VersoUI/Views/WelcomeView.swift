@@ -193,7 +193,7 @@ private struct MorePage: View {
         @Bindable var model = model
         let here = model.ask.assistants.map(\.title)
         VStack(alignment: .leading, spacing: 13) {
-            SettingRow(title: "Ask assistants", note: here.isEmpty ? "Claude, ChatGPT and T3 Code can be asked from here once they are on this Mac." : "\(here.formatted(.list(type: .and))), without opening \(here.count == 1 ? "it" : "them").") {
+            SettingRow(title: "Ask assistants", note: here.isEmpty ? "Claude, ChatGPT, Antigravity and T3 Code can be asked from here once they are on this Mac." : "\(here.formatted(.list(type: .and))), without opening \(here.count == 1 ? "it" : "them").") {
                 if !here.isEmpty { Toggle("Ask assistants", isOn: $prefs.asks).labelsHidden().toggleStyle(SwitchStyle()) }
             }
             SettingRow(title: "I lead a team", note: "Tasks can say who is on them.") { Toggle("I lead a team", isOn: $model.hasPeople).labelsHidden().toggleStyle(SwitchStyle()) }

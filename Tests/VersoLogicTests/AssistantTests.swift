@@ -170,7 +170,7 @@ struct AssistantReaderTests {
             if session.isEmpty { #expect(chatgpt.firstIndex(of: "-s").map { chatgpt[$0 + 1] } == "read-only" && chatgpt.firstIndex(of: "-C").map { chatgpt[$0 + 1] } == "/room") }
             #expect(chatgpt.last == "-")
             let antigravity = AssistantTools.arguments(for: .init(.antigravity, "?", session: session), room: "/room")
-            #expect(Set(["--no-server", "--disable-slash-commands"]).isSubset(of: antigravity) && antigravity.firstIndex(of: "--agent").map { antigravity[$0 + 1] } == "verso")
+            #expect(Set(["--no-server", "--disable-slash-commands", "--print-timeout"]).isSubset(of: antigravity) && antigravity.firstIndex(of: "--agent").map { antigravity[$0 + 1] } == "verso")
             #expect(!antigravity.contains { $0.contains("dangerous") || $0.contains("always-proceed") || $0.contains("--mode") || $0.contains("allow\"") })
         }
     }

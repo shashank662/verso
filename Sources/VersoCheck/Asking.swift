@@ -49,7 +49,7 @@ final class PretendLine: AssistantLine, @unchecked Sendable {
 /// The real assistants, for trying out by hand whether they still answer the way Verso expects.
 enum Asking {
     static func ask(_ name: String, _ question: String, session: String) async {
-        guard let assistant = Assistant(rawValue: name), assistant != .t3code else { return print("Choose claude or chatgpt. A thread in T3 Code would do real work.") }
+        guard let assistant = Assistant(rawValue: name), assistant != .t3code else { return print("Choose claude, chatgpt or antigravity. A thread in T3 Code would do real work.") }
         let room = FileManager.default.temporaryDirectory.appending(path: "verso-ask-\(UUID().uuidString)", directoryHint: .isDirectory), start = ContinuousClock.now
         defer { try? FileManager.default.removeItem(at: room) }
         await AssistantTools(room: room).ask(.init(assistant, question, session: session, retold: "(told again) " + question)) { event in
@@ -143,6 +143,19 @@ extension Drive {
         await eventually("so does a click on the tab that is open") { desk.open == nil && model.tab == .ask }
         await hands.click("ChatGPT")
         await eventually("somebody else can be asked") { desk.current == .chatgpt && desk.entries.isEmpty }
+        await hands.click("Antigravity")
+        await hands.click("Ask Antigravity…")
+        _ = await hands.ready(with: "")
+        await hands.type("Name a planet")
+        await hands.enter()
+        await eventually("and one more") { line.calls.count == 4 && line.calls[3].question == .init(.antigravity, "Name a planet") }
+        guard line.calls.count == 4 else { return finish(controller) }
+        // The connection broke, and it began again.
+        line.calls[3].say("Mar", session: "c-1"); line.calls[3].heard(.text("")); line.calls[3].heard(.text("Mars.")); line.calls[3].end()
+        await eventually("what broke off is gone") { store.chats[0].session == "c-1" && store.messages(of: store.chats[0].id).last.map { $0.state == .done && $0.body == "Mars." } == true }
+        expect(await hands.sees("Mars.") && hands.find("Open in Antigravity") == nil && hands.find("Antigravity") != nil, "its app can’t show a chat, so there is no way there")
+        model.deleteChat(store.chats[0].id)
+        await eventually("(back in the list)") { desk.open == nil && desk.entries.isEmpty }
         await hands.click("Claude")
         await hands.click("What is **a monad**?")
         await eventually("a click opens a chat again") { desk.open == store.chats[0].id && desk.messages.count == 4 }
@@ -161,12 +174,12 @@ extension Drive {
         _ = await quick.ready(with: "")
         await quick.type("Name a river")
         await quick.enter()
-        await eventually("asked from anywhere") { line.calls.count == 4 && line.calls[3].question == .init(.chatgpt, "Name a river") && !capture.isVisible }
-        guard line.calls.count == 4 else { return finish(controller) }
-        line.calls[3].say("The **Ganga**.\n\nIt is long.", session: UUID().uuidString)
+        await eventually("asked from anywhere") { line.calls.count == 5 && line.calls[4].question == .init(.chatgpt, "Name a river") && !capture.isVisible }
+        guard line.calls.count == 5 else { return finish(controller) }
+        line.calls[4].say("The **Ganga**.\n\nIt is long.", session: UUID().uuidString)
         await pause(200)
         expect(controller.notes.isEmpty, "nothing is said before it is complete")
-        line.calls[3].end()
+        line.calls[4].end()
         await eventually("he says that the answer is there") { controller.notes.first.map { $0.title == "Name a river" && $0.text == "The Ganga.\nIt is long." && $0.choices.map(\.title) == ["Show", "Copy"] } ?? false }
         expect(store.chats[0].isUnread && model.waiting == 1 && model.count(of: .ask) == 1, "and it counts as new")
         controller.notes.first?.choices.first?.action()
@@ -177,15 +190,15 @@ extension Drive {
         // Trouble
         desk.current = .claude
         desk.begin("Hello?", shows: false)
-        await eventually("(asked)") { line.calls.count == 5 }
-        line.calls[4].end(.failed("Claude isn’t signed in on this Mac. Open Terminal, type claude and sign in there."))
+        await eventually("(asked)") { line.calls.count == 6 }
+        line.calls[5].end(.failed("Claude isn’t signed in on this Mac. Open Terminal, type claude and sign in there."))
         await eventually("he says why there is no answer") { controller.notes.first?.title == "Claude couldn’t answer" && controller.notes.first?.text.contains("sign in") == true }
         expect(store.messages(of: store.chats[0].id).last?.state == .failed && store.chats[0].isUnread, "and it can be looked at")
         controller.notes.forEach(controller.dismiss)
         desk.show(store.chats[0].id)
         if let failed = desk.messages.last { desk.retry(failed) }
-        await eventually("asking again begins anew where nothing ever began") { line.calls.count == 6 && line.calls[5].question == .init(.claude, "Hello?") }
-        line.calls[5].say("Hi", session: "s-9"); line.calls[5].end()
+        await eventually("asking again begins anew where nothing ever began") { line.calls.count == 7 && line.calls[6].question == .init(.claude, "Hello?") }
+        line.calls[6].say("Hi", session: "s-9"); line.calls[6].end()
         await eventually("(answered)") { store.chats.first?.session == "s-9" }
 
         try store.db.execute("CREATE TRIGGER full BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'disk full'); END")
@@ -197,7 +210,7 @@ extension Drive {
         await again.type("Precious words")
         await again.enter()
         await pause(200)
-        expect(desk.drafts[0] == "Precious words" && line.calls.count == 6 && store.problem != nil, "words that can’t be saved stay in the field and are not sent", "\(desk.drafts) \(line.calls.count)")
+        expect(desk.drafts[0] == "Precious words" && line.calls.count == 7 && store.problem != nil, "words that can’t be saved stay in the field and are not sent", "\(desk.drafts) \(line.calls.count)")
         try store.db.execute("DROP TRIGGER full")
         store.problem = nil
 

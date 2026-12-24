@@ -434,7 +434,7 @@ extension Drive {
         expect(!prefs.hasPeople && isOn("I lead a team", hands) == false, "nobody is taken for a lead")
         await flip("I lead a team", hands)
         expect(prefs.hasPeople, "but can say so")
-        expect(await hands.sees("Claude, ChatGPT and T3 Code can be asked from here once they are on this Mac."), "without an assistant there is nothing to switch on")
+        expect(await hands.sees("Claude, ChatGPT, Antigravity and T3 Code can be asked from here once they are on this Mac."), "without an assistant there is nothing to switch on")
         expect(isInPlace(controller), "(all of it is in its place)")
         await click("Set up the iPhone", controller)
         await eventually("the way to the iPhone leads into Settings") { controller.panel?.isVisible == true && controller.model.showsSettings && !window.isVisible }

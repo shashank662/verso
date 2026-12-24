@@ -419,7 +419,9 @@ public final class AssistantTools: AssistantLine {
             let settings = ["sandbox_mode=\"read-only\"", "approval_policy=\"never\"", "features.shell_tool=false", "web_search=\"live\"", "developer_instructions=\"\(manners)\""]
             return start + ["--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules"] + settings.flatMap { ["-c", $0] } + end
         case .antigravity:
-            let words = ["--input-format", "stream-json", "--output-format", "stream-json", "--no-server", "--disable-slash-commands", "--agent", agent, "--settings", rules]
+            let words = ["--input-format", "stream-json", "--output-format", "stream-json", "--no-server", "--disable-slash-commands", "--agent", agent, "--settings", rules,
+                         // Should nobody be left to stop it, it stops by itself. Until then this is longer than anybody waits.
+                         "--print-timeout", "16m"]
             return isNew ? words : words + ["--conversation", question.session]
         case .t3code:
             return isNew ? ["thread", "start", question.place, "-", "--json", "--generate-title"] : ["thread", "send", question.session, "-", "--json"]

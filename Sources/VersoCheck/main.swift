@@ -11,7 +11,7 @@ import AppKit
 //   VersoCheck outfit <idle.rest.png> <festive.png>… <out.png>    compares the resting outfits and blinks
 //   VersoCheck realkeys [minutes]                    types for two seconds in the real window, once nobody is using the Mac
 //   VersoCheck gitlab                                asks the real GitLab once, with glab's sign-in, and prints how much came back
-//   VersoCheck ask claude|chatgpt <question> [session]   really asks, with your sign-in, and prints what comes back
+//   VersoCheck ask claude|chatgpt|antigravity <question> [session]   really asks, with your sign-in, and prints what comes back
 //   VersoCheck threads <project> [thread]            how many threads T3 Code has there, and how much was said in one of them
 //   VersoCheck drive [names]     clicks, drags and types through the main journeys, and checks the results
 

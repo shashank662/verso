@@ -49,7 +49,7 @@ Verso begins with a few short questions: who it should be, how it fits in, what 
 | Drop a picture or a folder on it | Change how it looks |
 | `⌃⌥⌘N` in any app | Write something down. Tab switches between idea, task, reminder and question |
 | `⌃⌥⌘V` in any app | Start or stop a voice note |
-| `⌃⌥⌘A` in any app | Ask Claude, ChatGPT or T3 Code |
+| `⌃⌥⌘A` in any app | Ask Claude, ChatGPT, Antigravity or T3 Code |
 | `⌘F`, and `⌘1` to `⌘6` in Verso | Search everything, and switch tabs. Drag a tab to put it somewhere else |
 
 ### Typing is enough
@@ -119,14 +119,15 @@ make 2>&1 | tail -3 | verso notify "Build finished" -
 
 Events wait in a private folder, so they arrive even if Verso was closed. There is no open port. `verso help` lists everything.
 
-### Claude, ChatGPT and T3 Code
+### Claude, ChatGPT, Antigravity and T3 Code
 
 Ask one of them under **Ask**, or from any app with `⌃⌥⌘A`. No other window opens. The answer comes into Verso, and if you have closed it meanwhile, the figure tells you when it is there. Every question can begin a new chat or go on with an earlier one.
 
-- **They have to be on your Mac and signed in:** Claude Code for Claude, the ChatGPT app for ChatGPT, T3 Code for its threads. Verso uses their own command line tools and never sees a password. What you ask counts towards your plan there.
-- **Claude and ChatGPT** get your question and what was said in that chat, and nothing else. Verso starts them without any way to your files and without the means to run something on your Mac, and stops them should they try. Claude may look things up on the web.
+- **They have to be on your Mac and signed in:** Claude Code for Claude, the ChatGPT app for ChatGPT, the [Antigravity CLI](https://antigravity.google/cli) for Antigravity (sign in with `agy login` in Terminal), T3 Code for its threads. Verso uses their own command line tools and never sees a password. What you ask counts towards your plan there.
+- **Claude, ChatGPT and Antigravity** get your question and what was said in that chat, and nothing else. Verso starts them without any way to your files and without the means to run something on your Mac, and stops them should they have more than that. They may look things up on the web.
+- Google’s terms allow other programs to ask **Antigravity** through its own, unchanged command line tool. That is all Verso does, one question at a time and only when you ask one.
 - **T3 Code** is different: its threads work in the project you choose, as if you had started them there, and can change files in it. Verso shows the threads that are there already, so you can go on with one of them.
-- An arrow at the top of each chat opens the app itself.
+- An arrow at the top of a chat opens the app itself. Antigravity’s has no way to show a chat, so there it is missing.
 
 
 ### On your iPhone

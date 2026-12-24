@@ -1,7 +1,7 @@
 import VersoCore
 import SwiftUI
 
-/// Questions to Claude, ChatGPT and T3 Code, and what they say.
+/// Questions to the assistants on this Mac, and what they say.
 struct AskView: View {
     let model: AppModel
 
