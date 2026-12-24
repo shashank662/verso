@@ -15,7 +15,8 @@ Don't put pictures of characters that belong to somebody else into this reposito
 
 ## Install, build, test
 
-- `./build.sh install` builds the app and puts it into `~/Applications`. It needs Xcode 26 or later, or its command line tools.
+- `./build.sh install` builds the app and puts it into `~/Applications`, and `./build.sh uninstall` removes it. Apple's Command Line Tools are enough, or Xcode, 26 or later. With only the tools, calling `swift` yourself takes an `SDKROOT` first: see `CONTRIBUTING.md`.
+- After a change to `build.sh`, run `Tests/build-test.sh`. It uses a folder of its own. Never try `install` or `uninstall` out on somebody's real home folder.
 - `swift test` runs the unit tests. `swift run VersoCheck drive` walks through the real windows with throwaway data, and `drive <name>` through one part of them (names are in `Sources/VersoCheck/Drive.swift`).
 - Run both before you call something done. For a bug, write the check that fails first.
 
@@ -35,3 +36,4 @@ Don't put pictures of characters that belong to somebody else into this reposito
 - What was typed is never lost: say so when something could not be saved, and keep the words where they are.
 - When nothing happens, nothing runs. Animations are handed to Core Animation in one piece, and no timer ticks without a reason.
 - No packages from others. Short comments that say why, in plain words.
+- No `@Entry`, `#Preview`, `@Animatable` or other macros whose plug-in only comes with Xcode, or the Command Line Tools can't build it any more.

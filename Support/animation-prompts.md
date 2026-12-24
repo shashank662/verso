@@ -57,6 +57,21 @@ SHEETS
 26 Speaking: talks to the viewer, the mouth opens and closes in clearly different shapes, one hand gestures along, loops smoothly from frame 7 back to 1
 27 GitLab: holds a tiny toy rocket on the open palm, it lifts off in a puff of smoke, looks up after it with a grin
 28 Meeting notes: writes quickly into a small notebook with a quill, tears out the page and hands it to the viewer
+29 Painting his words: sweeps a wide paintbrush over the head to the right and back, a dark blue stroke follows it, then lowers the brush and points up
+30 Sent to iPhone: folds a sheet of paper into a small plane, aims and throws it up to the right, looks after it
+31 You’re back: looks up from a daydream, smiles, waves and bows a little
+32 Being carried: hangs in the air by the back of the collar, the head always at the same spot, the legs swing from side to side, loops smoothly from frame 7 back to 1
+33 Nobody around: both hands on a walking cane, dozes off standing up, the head sinks and comes back up, a small bubble at the nose grows and shrinks, loops smoothly from frame 7 back to 1
+34 Christmas: puts on a red hat with a white bobble, holds up a small present with a golden ribbon, shakes it next to the ear, the lid flies off and golden stars burst out, bows with the hat still on
+35 New Year: pulls the string of a golden party popper with eyes shut tight, streamers and confetti shoot up, looks up in delight, raises a glass to the viewer
+36 Makar Sankranti: throws up a small red and yellow diamond kite, leans back with both hands on the string, the kite swings left, then right, winds the string onto a wooden spool
+37 Flag of India: unrolls a small flag of India on a short pole, saffron on top, white with a small navy blue wheel, dark green #0B6623 at the bottom, it waves, a crisp salute, a proud smile
+38 Holi: throws a handful of pink powder into the air, clouds of pink, yellow and blue, a splash hits the shoulder, laughs with spots of colour on face and coat
+39 Raksha Bandhan: a red and gold thread is tied around the wrist, its golden flower shines, holds the wrist up proudly, offers a small box of sweets
+40 Ganesh Chaturthi: a garland of orange marigolds around the neck, tosses petals into the air, palms pressed together with the head bowed, offers a brass plate of small white dumplings
+41 Dussehra: lays an arrow on a wooden bow, its tip glows, shoots it up out of sight, golden sparks rain down, a satisfied nod
+42 Diwali: lights a small clay lamp on the open palm, sets it down next to two others, swings a sparkler that draws a ring of golden stars, palms pressed together between the lamps
+43 Eid: lights a small brass lantern, holds it high, a golden crescent moon and stars appear above, a hand on the chest and a slight bow
 ```
 
 If one frame is off, say so: "3 again, frame 5 has a third arm".
@@ -111,6 +126,29 @@ Frames:
 5. mouth half open, a small nod down
 6. mouth wide open in a smile, hand turns
 7. mouth almost closed, back to frame 1
+```
+
+### Painting his words
+
+```
+Using exactly the character in the picture, make one sprite sheet for a short animation: painting a broad stroke into the air above.
+
+- Wide image, 2048 x 1024: 4 columns by 2 rows of equal cells. No lines, numbers or text.
+- 7 frames, left to right, top to bottom. The 8th cell, bottom right, stays empty: only background.
+- Same face, hair, outfit, colours and outlines in every frame. Whole body visible and always the same size, about 60% of the cell height, so there is room for props and jumps. The feet stay on the same spot unless the action jumps.
+- Nothing crosses into the next cell.
+- Modern 2D cartoon, clean outlines, flat colours with one soft shadow tone, as in the picture. No pixel art, no 3D, no blur.
+- Slashes, sparks, smoke and light are solid shapes with crisp edges, never see-through.
+- Background: one flat pure green #00FF00, no ground shadow. Use that green nowhere else.
+
+Frames:
+1. neutral, a wide flat paintbrush appears in the right hand
+2. leaning to the left, the brush raised above the left shoulder, wet with dark blue paint
+3. sweeping the brush over the head to the right, a short dark blue stroke follows it
+4. the arm stretched far to the right, the stroke above the head at its longest
+5. sweeping back to the left, a few drops of dark blue paint fly off
+6. a last flick, the brush points up, eyes on the work
+7. the brush lowered, the free hand invites the viewer to look up, no paint left in the air
 ```
 
 ### Recording
@@ -295,6 +333,98 @@ Frames:
 5. waving, hand to the left
 6. waving, hand to the right
 7. waving, warm smile
+```
+
+### Sent to iPhone
+
+```
+Using exactly the character in the picture, make one sprite sheet for a short animation: sending off a paper plane.
+
+- Wide image, 2048 x 1024: 4 columns by 2 rows of equal cells. No lines, numbers or text.
+- 7 frames, left to right, top to bottom. The 8th cell, bottom right, stays empty: only background.
+- Same face, hair, outfit, colours and outlines in every frame. Whole body visible and always the same size, about 60% of the cell height, so there is room for props and jumps. The feet stay on the same spot unless the action jumps.
+- Nothing crosses into the next cell.
+- Modern 2D cartoon, clean outlines, flat colours with one soft shadow tone, as in the picture. No pixel art, no 3D, no blur.
+- Slashes, sparks, smoke and light are solid shapes with crisp edges, never see-through.
+- Background: one flat pure green #00FF00, no ground shadow. Use that green nowhere else.
+
+Frames:
+1. neutral, holding a sheet of paper
+2. folding it in half
+3. holding up a small white paper plane
+4. the arm drawn back, one eye closed, aiming up to the right
+5. throwing it, the arm stretched out
+6. the plane high up on the right with a short dotted trail, eyes following it
+7. one hand shading the eyes, smiling after it, the plane is gone
+```
+
+### You’re back
+
+```
+Using exactly the character in the picture, make one sprite sheet for a short animation: greeting somebody who has come back.
+
+- Wide image, 2048 x 1024: 4 columns by 2 rows of equal cells. No lines, numbers or text.
+- 7 frames, left to right, top to bottom. The 8th cell, bottom right, stays empty: only background.
+- Same face, hair, outfit, colours and outlines in every frame. Whole body visible and always the same size, about 60% of the cell height, so there is room for props and jumps. The feet stay on the same spot unless the action jumps.
+- Nothing crosses into the next cell.
+- Modern 2D cartoon, clean outlines, flat colours with one soft shadow tone, as in the picture. No pixel art, no 3D, no blur.
+- Slashes, sparks, smoke and light are solid shapes with crisp edges, never see-through.
+- Background: one flat pure green #00FF00, no ground shadow. Use that green nowhere else.
+
+Frames:
+1. looking to the side, lost in thought
+2. noticing the viewer, eyes widen
+3. a bright smile, standing up straight
+4. one arm raised and waving, the hand to the left
+5. waving, the hand to the right
+6. a small bow, a hand on the chest
+7. neutral, friendly look
+```
+
+### Being carried
+
+```
+Using exactly the character in the picture, make one sprite sheet for a short animation: being carried through the air, as a seamless loop. In every frame the figure hangs by the back of its collar, as if held by an invisible hand: the head stays at exactly the same spot and size, the feet touch nothing.
+
+- Wide image, 2048 x 1024: 4 columns by 2 rows of equal cells. No lines, numbers or text.
+- 7 frames, left to right, top to bottom. The 8th cell, bottom right, stays empty: only background.
+- Same face, hair, outfit, colours and outlines in every frame. Whole body visible and always the same size, about 60% of the cell height, so there is room for props and jumps. The feet stay on the same spot unless the action jumps.
+- Nothing crosses into the next cell.
+- Modern 2D cartoon, clean outlines, flat colours with one soft shadow tone, as in the picture. No pixel art, no 3D, no blur.
+- Slashes, sparks, smoke and light are solid shapes with crisp edges, never see-through.
+- Background: one flat pure green #00FF00, no ground shadow. Use that green nowhere else.
+
+Frames:
+1. hanging still, arms slightly out, a surprised look down
+2. the legs swing to the left
+3. the legs far to the left, the coat follows
+4. the legs swing back through the middle, one foot paddling
+5. the legs swing to the right
+6. the legs far to the right, the coat follows, a look up
+7. the legs almost back in the middle
+```
+
+### Nobody around
+
+```
+Using exactly the character in the picture, make one sprite sheet for a short animation: dozing off on both feet, as a seamless loop. Both hands rest on a walking cane in front in every frame.
+
+- Wide image, 2048 x 1024: 4 columns by 2 rows of equal cells. No lines, numbers or text.
+- 7 frames, left to right, top to bottom. The 8th cell, bottom right, stays empty: only background.
+- Same face, hair, outfit, colours and outlines in every frame. Whole body visible and always the same size, about 60% of the cell height, so there is room for props and jumps. The feet stay on the same spot unless the action jumps.
+- Nothing crosses into the next cell.
+- Modern 2D cartoon, clean outlines, flat colours with one soft shadow tone, as in the picture. No pixel art, no 3D, no blur.
+- Slashes, sparks, smoke and light are solid shapes with crisp edges, never see-through.
+- Background: one flat pure green #00FF00, no ground shadow. Use that green nowhere else.
+
+Frames:
+1. eyes closed, head upright, peaceful
+2. the head begins to sink
+3. the chin almost on the chest, a tiny round bubble at the nose
+4. the head at its lowest, the bubble at its largest
+5. the head comes up a little, the bubble shrinks
+6. one eye opens a crack, the bubble is gone
+7. eyes closed again, almost back to frame 1
 ```
 
 ## Big moments
@@ -745,4 +875,236 @@ Frames:
 5. opening the lid, warm light shines out
 6. looking inside, delighted
 7. holding the open parcel towards the viewer
+```
+
+## Special days
+
+### Christmas
+
+```
+Using exactly the character in the picture, make one sprite sheet for a short animation: celebrating Christmas.
+
+- Wide image, 2048 x 1024: 4 columns by 2 rows of equal cells. No lines, numbers or text.
+- 7 frames, left to right, top to bottom. The 8th cell, bottom right, stays empty: only background.
+- Same face, hair, outfit, colours and outlines in every frame. Whole body visible and always the same size, about 60% of the cell height, so there is room for props and jumps. The feet stay on the same spot unless the action jumps.
+- Nothing crosses into the next cell.
+- Modern 2D cartoon, clean outlines, flat colours with one soft shadow tone, as in the picture. No pixel art, no 3D, no blur.
+- Slashes, sparks, smoke and light are solid shapes with crisp edges, never see-through.
+- Background: one flat pure green #00FF00, no ground shadow. Use that green nowhere else.
+
+Frames:
+1. putting on a red hat with a white bobble
+2. the hat on the head, holding up a small present with a golden ribbon
+3. shaking the present next to the ear, curious
+4. the lid flies off, golden stars burst out
+5. arms wide open, golden stars all around
+6. a hand on the chest, bowing, the hat still on
+7. standing up again, warm smile, the hat still on
+```
+
+### New Year
+
+```
+Using exactly the character in the picture, make one sprite sheet for a short animation: greeting the new year.
+
+- Wide image, 2048 x 1024: 4 columns by 2 rows of equal cells. No lines, numbers or text.
+- 7 frames, left to right, top to bottom. The 8th cell, bottom right, stays empty: only background.
+- Same face, hair, outfit, colours and outlines in every frame. Whole body visible and always the same size, about 60% of the cell height, so there is room for props and jumps. The feet stay on the same spot unless the action jumps.
+- Nothing crosses into the next cell.
+- Modern 2D cartoon, clean outlines, flat colours with one soft shadow tone, as in the picture. No pixel art, no 3D, no blur.
+- Slashes, sparks, smoke and light are solid shapes with crisp edges, never see-through.
+- Background: one flat pure green #00FF00, no ground shadow. Use that green nowhere else.
+
+Frames:
+1. holding a small golden party popper
+2. pulling its string, eyes shut tight
+3. streamers and confetti shoot up
+4. looking up in delight, confetti all around
+5. holding up a glass
+6. raising the glass to the viewer, a wink
+7. neutral, a paper streamer over one shoulder
+```
+
+### Makar Sankranti
+
+```
+Using exactly the character in the picture, make one sprite sheet for a short animation: flying a small red and yellow diamond kite, which always stays close by.
+
+- Wide image, 2048 x 1024: 4 columns by 2 rows of equal cells. No lines, numbers or text.
+- 7 frames, left to right, top to bottom. The 8th cell, bottom right, stays empty: only background.
+- Same face, hair, outfit, colours and outlines in every frame. Whole body visible and always the same size, about 60% of the cell height, so there is room for props and jumps. The feet stay on the same spot unless the action jumps.
+- Nothing crosses into the next cell.
+- Modern 2D cartoon, clean outlines, flat colours with one soft shadow tone, as in the picture. No pixel art, no 3D, no blur.
+- Slashes, sparks, smoke and light are solid shapes with crisp edges, never see-through.
+- Background: one flat pure green #00FF00, no ground shadow. Use that green nowhere else.
+
+Frames:
+1. holding the kite in one hand and a wooden spool of string in the other
+2. throwing the kite up
+3. leaning back, both hands on the string, the kite above
+4. the kite swings to the left, pulling to the left
+5. the kite swings to the right, pulling to the right
+6. winding the string onto the spool, looking up
+7. the kite back under the arm, happy
+```
+
+### Flag of India
+
+```
+Using exactly the character in the picture, make one sprite sheet for a short animation: honouring the flag of India. It is saffron on top, white with a small navy blue wheel in the middle and dark green #0B6623 at the bottom.
+
+- Wide image, 2048 x 1024: 4 columns by 2 rows of equal cells. No lines, numbers or text.
+- 7 frames, left to right, top to bottom. The 8th cell, bottom right, stays empty: only background.
+- Same face, hair, outfit, colours and outlines in every frame. Whole body visible and always the same size, about 60% of the cell height, so there is room for props and jumps. The feet stay on the same spot unless the action jumps.
+- Nothing crosses into the next cell.
+- Modern 2D cartoon, clean outlines, flat colours with one soft shadow tone, as in the picture. No pixel art, no 3D, no blur.
+- Slashes, sparks, smoke and light are solid shapes with crisp edges, never see-through.
+- Background: one flat pure green #00FF00, no ground shadow. Use that green nowhere else.
+
+Frames:
+1. standing straight with a short pole, the small flag is rolled up
+2. the flag unrolls
+3. the flag is open and waves to the left
+4. the flag waves to the right, the free hand rises
+5. a crisp salute next to the waving flag
+6. still saluting, a proud smile
+7. the hand is lowered, the flag hangs calmly
+```
+
+### Holi
+
+```
+Using exactly the character in the picture, make one sprite sheet for a short animation: playing with coloured powder.
+
+- Wide image, 2048 x 1024: 4 columns by 2 rows of equal cells. No lines, numbers or text.
+- 7 frames, left to right, top to bottom. The 8th cell, bottom right, stays empty: only background.
+- Same face, hair, outfit, colours and outlines in every frame. Whole body visible and always the same size, about 60% of the cell height, so there is room for props and jumps. The feet stay on the same spot unless the action jumps.
+- Nothing crosses into the next cell.
+- Modern 2D cartoon, clean outlines, flat colours with one soft shadow tone, as in the picture. No pixel art, no 3D, no blur.
+- Slashes, sparks, smoke and light are solid shapes with crisp edges, never see-through.
+- Background: one flat pure green #00FF00, no ground shadow. Use that green nowhere else.
+
+Frames:
+1. holding a small bowl of pink powder
+2. taking a handful, a cheeky grin
+3. throwing it up, a cloud of pink powder
+4. clouds of pink, yellow and blue all around
+5. a splash of yellow hits the shoulder, surprised
+6. laughing, spots of colour on face and coat
+7. arms open, still full of colour, happy
+```
+
+### Raksha Bandhan
+
+```
+Using exactly the character in the picture, make one sprite sheet for a short animation: being given a festive thread for the wrist.
+
+- Wide image, 2048 x 1024: 4 columns by 2 rows of equal cells. No lines, numbers or text.
+- 7 frames, left to right, top to bottom. The 8th cell, bottom right, stays empty: only background.
+- Same face, hair, outfit, colours and outlines in every frame. Whole body visible and always the same size, about 60% of the cell height, so there is room for props and jumps. The feet stay on the same spot unless the action jumps.
+- Nothing crosses into the next cell.
+- Modern 2D cartoon, clean outlines, flat colours with one soft shadow tone, as in the picture. No pixel art, no 3D, no blur.
+- Slashes, sparks, smoke and light are solid shapes with crisp edges, never see-through.
+- Background: one flat pure green #00FF00, no ground shadow. Use that green nowhere else.
+
+Frames:
+1. holding out one wrist
+2. a red and gold thread wraps around it
+3. the thread is tied in a bow
+4. a golden flower on it shines
+5. holding the wrist up proudly
+6. offering a small box of sweets to the viewer
+7. neutral, the thread still on, happy
+```
+
+### Ganesh Chaturthi
+
+```
+Using exactly the character in the picture, make one sprite sheet for a short animation: celebrating with marigolds and sweets. A garland of orange marigolds hangs around the neck in every frame.
+
+- Wide image, 2048 x 1024: 4 columns by 2 rows of equal cells. No lines, numbers or text.
+- 7 frames, left to right, top to bottom. The 8th cell, bottom right, stays empty: only background.
+- Same face, hair, outfit, colours and outlines in every frame. Whole body visible and always the same size, about 60% of the cell height, so there is room for props and jumps. The feet stay on the same spot unless the action jumps.
+- Nothing crosses into the next cell.
+- Modern 2D cartoon, clean outlines, flat colours with one soft shadow tone, as in the picture. No pixel art, no 3D, no blur.
+- Slashes, sparks, smoke and light are solid shapes with crisp edges, never see-through.
+- Background: one flat pure green #00FF00, no ground shadow. Use that green nowhere else.
+
+Frames:
+1. neutral, holding a brass plate of small white dumplings
+2. taking a handful of petals
+3. tossing the petals into the air
+4. petals coming down all around, looking up
+5. palms pressed together, the head bowed
+6. taking a bite of a dumpling, eyes closed with joy
+7. offering the plate to the viewer
+```
+
+### Dussehra
+
+```
+Using exactly the character in the picture, make one sprite sheet for a short animation: shooting a glowing arrow into the sky.
+
+- Wide image, 2048 x 1024: 4 columns by 2 rows of equal cells. No lines, numbers or text.
+- 7 frames, left to right, top to bottom. The 8th cell, bottom right, stays empty: only background.
+- Same face, hair, outfit, colours and outlines in every frame. Whole body visible and always the same size, about 60% of the cell height, so there is room for props and jumps. The feet stay on the same spot unless the action jumps.
+- Nothing crosses into the next cell.
+- Modern 2D cartoon, clean outlines, flat colours with one soft shadow tone, as in the picture. No pixel art, no 3D, no blur.
+- Slashes, sparks, smoke and light are solid shapes with crisp edges, never see-through.
+- Background: one flat pure green #00FF00, no ground shadow. Use that green nowhere else.
+
+Frames:
+1. a wooden bow in the left hand
+2. laying an arrow on the string
+3. the bow drawn, aiming up, the tip of the arrow glows
+4. letting go, the arrow is gone, the string still shakes
+5. looking up, a golden burst above
+6. golden sparks rain down
+7. the bow over the shoulder, a satisfied nod
+```
+
+### Diwali
+
+```
+Using exactly the character in the picture, make one sprite sheet for a short animation: lighting lamps for Diwali.
+
+- Wide image, 2048 x 1024: 4 columns by 2 rows of equal cells. No lines, numbers or text.
+- 7 frames, left to right, top to bottom. The 8th cell, bottom right, stays empty: only background.
+- Same face, hair, outfit, colours and outlines in every frame. Whole body visible and always the same size, about 60% of the cell height, so there is room for props and jumps. The feet stay on the same spot unless the action jumps.
+- Nothing crosses into the next cell.
+- Modern 2D cartoon, clean outlines, flat colours with one soft shadow tone, as in the picture. No pixel art, no 3D, no blur.
+- Slashes, sparks, smoke and light are solid shapes with crisp edges, never see-through.
+- Background: one flat pure green #00FF00, no ground shadow. Use that green nowhere else.
+
+Frames:
+1. a small clay lamp on the open palm
+2. lighting its wick with a match
+3. the flame is lit, warm light on the face
+4. kneeling, setting the lamp down next to two others
+5. standing, holding up a sparkler
+6. swinging the sparkler, it draws a ring of golden stars
+7. palms pressed together between the burning lamps
+```
+
+### Eid
+
+```
+Using exactly the character in the picture, make one sprite sheet for a short animation: wishing a blessed Eid.
+
+- Wide image, 2048 x 1024: 4 columns by 2 rows of equal cells. No lines, numbers or text.
+- 7 frames, left to right, top to bottom. The 8th cell, bottom right, stays empty: only background.
+- Same face, hair, outfit, colours and outlines in every frame. Whole body visible and always the same size, about 60% of the cell height, so there is room for props and jumps. The feet stay on the same spot unless the action jumps.
+- Nothing crosses into the next cell.
+- Modern 2D cartoon, clean outlines, flat colours with one soft shadow tone, as in the picture. No pixel art, no 3D, no blur.
+- Slashes, sparks, smoke and light are solid shapes with crisp edges, never see-through.
+- Background: one flat pure green #00FF00, no ground shadow. Use that green nowhere else.
+
+Frames:
+1. holding a small brass lantern, not lit
+2. the lantern lights up with a warm glow
+3. holding the lantern high, looking up
+4. a golden crescent moon appears above
+5. small golden stars around the crescent
+6. a hand on the chest and a slight bow, the lantern in the other hand
+7. neutral with the glowing lantern, warm smile
 ```
