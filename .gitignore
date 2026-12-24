@@ -1,3 +1,5 @@
 .build/
 build/
 .DS_Store
+# Xcode keeps what each person has open in here, under the name of their account.
+.swiftpm/
