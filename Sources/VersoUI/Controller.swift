@@ -1070,10 +1070,9 @@ public final class Controller {
     private var speakingUntil = Date.distantPast
     private var isCarried = false
 
-    private func bubbleDragged(_ note: SpeechNote, isOver: Bool) {
+    func bubbleDragged(_ note: SpeechNote, isOver: Bool, hand: CGPoint = NSEvent.mouseLocation, at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         guard let bubble, bubble.isVisible else { return }
-        let now = ProcessInfo.processInfo.systemUptime
-        guard isOver else { bubble.drag(to: NSEvent.mouseLocation, at: now); return }
+        guard isOver else { bubble.drag(to: hand, at: now); return }
         guard let push = bubble.letGo(at: now) else { return }
         farewell = .flicked(push)
         dismiss(note)

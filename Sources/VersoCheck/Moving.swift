@@ -357,6 +357,54 @@ extension Drive {
         return alert
     }
 
+    /// A dialog can be thrown away, and nothing of it stays behind.
+    static func flicking() async throws {
+        let controller = try await makeController(demo: false)
+        (controller.prefs.wrapsUp, controller.prefs.usesBubble) = (false, true)
+        controller.start()
+        await pause(150)
+        var flying: Int { NSApp.windows.count { $0 is Flakes && $0.isVisible } }
+        /// Takes hold of the dialog and moves it this far within this time.
+        func pull(_ way: CGVector, seconds: Double) {
+            guard let note = controller.notes.first else { return expect(false, "(there is something to pull)") }
+            let start = CGPoint(x: 700, y: 500), now = ProcessInfo.processInfo.systemUptime
+            for i in 0...8 { controller.bubbleDragged(note, isOver: false, hand: CGPoint(x: start.x + way.dx * CGFloat(i) / 8, y: start.y + way.dy * CGFloat(i) / 8), at: now + seconds * Double(i) / 8) }
+            controller.bubbleDragged(note, isOver: true, hand: CGPoint(x: start.x + way.dx, y: start.y + way.dy), at: now + seconds)
+        }
+
+        controller.announce([try await alert(controller, "First", level: .warning), try await alert(controller, "Second", level: .warning)])
+        guard let bubble = controller.bubble else { expect(false, "an alert is said"); return finish(controller) }
+        await pause(600)
+        let home = bubble.frame
+        pull(CGVector(dx: -40, dy: 12), seconds: 0.6)
+        expect(controller.notes.count == 2 && bubble.isVisible, "a little tug is not a throw")
+        await eventually("and it swings back to where it was") { bubble.frame.origin == home.origin && Motion.running == 0 }
+        pull(CGVector(dx: -110, dy: 40), seconds: 0.09)
+        expect(controller.notes.map(\.title) == ["Second"], "a flick throws it away", "\(controller.notes.map(\.title))")
+        expect(bubble.isVisible && flying == 1, "the next one is there while the paint of the last is still flying", "\(flying)")
+        await pause(500)
+        pull(CGVector(dx: -300, dy: 0), seconds: 1.5)
+        expect(controller.notes.isEmpty && !bubble.isVisible, "carried far enough, it goes as well")
+        await eventually("and nothing is left on the screen", seconds: 4) { flying == 0 }
+
+        // The same with a bubble, which has no paint to blow away
+        controller.prefs.paintsDialog = false
+        controller.announce([try await alert(controller, "Third", level: .warning)])
+        await pause(500)
+        pull(CGVector(dx: 100, dy: 60), seconds: 0.08)
+        expect(controller.notes.isEmpty && !bubble.isVisible && flying == 0, "a speech bubble can be thrown away too")
+        controller.prefs.paintsDialog = true
+        // Moving the icon in the middle of it takes nothing away
+        controller.announce([try await alert(controller, "Fourth", level: .warning)])
+        await pause(300)
+        controller.iconWindow.icon.press(at: .zero); controller.iconWindow.icon.drag(to: CGPoint(x: -60, y: 30), at: 1)
+        expect(!bubble.isVisible && controller.notes.count == 1 && flying == 0, "while he is carried, it only waits")
+        controller.iconWindow.icon.release(clicks: 1)
+        await eventually("(it is back)") { bubble.isVisible }
+        finish(controller)
+        await eventually("(all gone)") { flying == 0 }
+    }
+
     static func talking() async throws {
         let home = Home(root: FileManager.default.temporaryDirectory.appending(path: "verso-check-\(UUID().uuidString)", directoryHint: .isDirectory))
         expect(Preferences(store: try Store(home: home)).usesBubble, "Verso says things itself unless told otherwise")
