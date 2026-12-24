@@ -39,7 +39,8 @@ final class MailWatchTests: HomeTest {
         inbox.arrive("Contract")
         for look in 2...3 { engine.checkNow(id); await eventually("look \(look)") { inbox.looks == look && !engine.isChecking(id) } }
         #expect(said.all == [["Contract"]] && store.alerts.map(\.title) == ["Anna"])
-        try expectScreenMatchesDisk(store)
+        let fresh = try Store(home: home)
+        #expect(fresh.alerts.map(\.body) == ["Contract"] && fresh.watches[0].state.seenItems == ["2", "1"] && fresh.watches[0].source == source && fresh.watches[0].state.lookedAt != nil, "a restart forgets nothing")
         #expect(!(try String(decoding: Data(contentsOf: home.database), as: UTF8.self)).contains("abcdefghijklmnop"), "the password is not in the database")
     }
 
