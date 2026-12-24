@@ -26,7 +26,7 @@ RULES FOR EVERY SHEET
 - Modern 2D cartoon, clean outlines, flat colours with one soft shadow tone, as in the picture. No pixel art, no 3D, no blur.
 - Slashes, sparks, smoke and light are solid shapes with crisp edges, never see-through.
 - Background: one flat pure green #00FF00, no ground shadow. Use that green nowhere else.
-- Sheets marked [FIGHT]: in frame 2 a slim silver sword appears in the right hand and the dagger from the belt goes into the left. No blood. In all other sheets there are no weapons in the hands.
+- Sheets marked [FIGHT]: this character's own signature weapon or power, used instead wherever it says sword or blades. It appears in frame 2. No blood. In all other sheets there are no weapons in the hands.
 
 SHEETS
 1 [FIGHT] Big task added: two fast crossing slashes leave a white X in the air, then points the sword forward
@@ -441,7 +441,7 @@ Using exactly the character in the picture, make one sprite sheet for a short an
 - Modern 2D cartoon, clean outlines, flat colours with one soft shadow tone, as in the picture. No pixel art, no 3D, no blur.
 - Slashes, sparks, smoke and light are solid shapes with crisp edges, never see-through.
 - Background: one flat pure green #00FF00, no ground shadow. Use that green nowhere else.
-- Weapons: a slim silver sword appears in the right hand and the dagger from the belt goes into the left. No blood.
+- Weapons: this character's own signature weapon or power, used instead wherever it says sword or blades. No blood.
 
 Frames:
 1. neutral
@@ -465,7 +465,7 @@ Using exactly the character in the picture, make one sprite sheet for a short an
 - Modern 2D cartoon, clean outlines, flat colours with one soft shadow tone, as in the picture. No pixel art, no 3D, no blur.
 - Slashes, sparks, smoke and light are solid shapes with crisp edges, never see-through.
 - Background: one flat pure green #00FF00, no ground shadow. Use that green nowhere else.
-- Weapons: a slim silver sword appears in the right hand and the dagger from the belt goes into the left. No blood.
+- Weapons: this character's own signature weapon or power, used instead wherever it says sword or blades. No blood.
 
 Frames:
 1. crouching low, the sword drawn back
@@ -489,7 +489,7 @@ Using exactly the character in the picture, make one sprite sheet for a short an
 - Modern 2D cartoon, clean outlines, flat colours with one soft shadow tone, as in the picture. No pixel art, no 3D, no blur.
 - Slashes, sparks, smoke and light are solid shapes with crisp edges, never see-through.
 - Background: one flat pure green #00FF00, no ground shadow. Use that green nowhere else.
-- Weapons: a slim silver sword appears in the right hand and the dagger from the belt goes into the left. No blood.
+- Weapons: this character's own signature weapon or power, used instead wherever it says sword or blades. No blood.
 
 Frames:
 1. neutral, looking down at a small beetle at the edge of the cell
@@ -513,7 +513,7 @@ Using exactly the character in the picture, make one sprite sheet for a short an
 - Modern 2D cartoon, clean outlines, flat colours with one soft shadow tone, as in the picture. No pixel art, no 3D, no blur.
 - Slashes, sparks, smoke and light are solid shapes with crisp edges, never see-through.
 - Background: one flat pure green #00FF00, no ground shadow. Use that green nowhere else.
-- Weapons: a slim silver sword appears in the right hand and the dagger from the belt goes into the left. No blood.
+- Weapons: this character's own signature weapon or power, used instead wherever it says sword or blades. No blood.
 
 Frames:
 1. on guard, the beetle in front
@@ -537,7 +537,7 @@ Using exactly the character in the picture, make one sprite sheet for a short an
 - Modern 2D cartoon, clean outlines, flat colours with one soft shadow tone, as in the picture. No pixel art, no 3D, no blur.
 - Slashes, sparks, smoke and light are solid shapes with crisp edges, never see-through.
 - Background: one flat pure green #00FF00, no ground shadow. Use that green nowhere else.
-- Weapons: a slim silver sword appears in the right hand and the dagger from the belt goes into the left. No blood.
+- Weapons: this character's own signature weapon or power, used instead wherever it says sword or blades. No blood.
 
 Frames:
 1. neutral
@@ -561,7 +561,7 @@ Using exactly the character in the picture, make one sprite sheet for a short an
 - Modern 2D cartoon, clean outlines, flat colours with one soft shadow tone, as in the picture. No pixel art, no 3D, no blur.
 - Slashes, sparks, smoke and light are solid shapes with crisp edges, never see-through.
 - Background: one flat pure green #00FF00, no ground shadow. Use that green nowhere else.
-- Weapons: a slim silver sword appears in the right hand and the dagger from the belt goes into the left. No blood.
+- Weapons: this character's own signature weapon or power, used instead wherever it says sword or blades. No blood.
 
 Frames:
 1. standing with both blades in hand
@@ -633,7 +633,7 @@ Using exactly the character in the picture, make one sprite sheet for a short an
 - Modern 2D cartoon, clean outlines, flat colours with one soft shadow tone, as in the picture. No pixel art, no 3D, no blur.
 - Slashes, sparks, smoke and light are solid shapes with crisp edges, never see-through.
 - Background: one flat pure green #00FF00, no ground shadow. Use that green nowhere else.
-- Weapons: a slim silver sword appears in the right hand and the dagger from the belt goes into the left. No blood.
+- Weapons: this character's own signature weapon or power, used instead wherever it says sword or blades. No blood.
 
 Frames:
 1. neutral, then startled, eyes wide, a red exclamation mark above the head

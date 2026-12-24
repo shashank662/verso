@@ -294,7 +294,7 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
         - Wide image, 2048 x 1024: 4 columns by 2 rows of equal cells. No lines, numbers or text.
         - 7 frames, left to right, top to bottom. The 8th cell, bottom right, stays empty: only background.
         """
-    private static let weapons = "a slim silver sword appears in the right hand and the dagger from the belt goes into the left"
+    private static let weapons = "this character's own signature weapon or power, used instead wherever it says sword or blades"
 
     /// One sheet. Says nothing about who the character is, so it works with anyone's.
     ///
@@ -415,7 +415,7 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
         \(layout)
         - Frame 1 is a neutral stance, 2 winds up, 3 to 5 are the action in clearly different poses, 6 recovers, 7 is neutral again.
         \(look)
-        - Sheets marked [FIGHT]: in frame 2 \(weapons). No blood. In all other sheets there are no weapons in the hands.
+        - Sheets marked [FIGHT]: \(weapons). It appears in frame 2. No blood. In all other sheets there are no weapons in the hands.
 
         SHEETS
         \(set.enumerated().map { "\($0.offset + 1) \($0.element.isFight ? "[FIGHT] " : "")\($0.element.title): \($0.element.brief)" }.joined(separator: "\n"))

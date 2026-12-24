@@ -59,6 +59,25 @@ final class ChatStoreTests: HomeTest {
         #expect(store.messages(of: a.chat).isEmpty && store.messages(of: b.chat).count == 2)
     }
 
+    /// From the version before there were chats.
+    @Test func anOlderDatabaseLearnsAboutThem() throws {
+        for wasHere in [true, false] {
+            let store = try openStore()
+            store.set("welcomed", wasHere ? "1" : nil)
+            store.set("days.skipped", nil)
+            store.addIdea("From before")
+            try store.db.execute("DROP TABLE messages; DROP TABLE chats; PRAGMA user_version = 3")
+            store.db.close()
+            let newer = try openStore()
+            #expect(newer.ideas.last?.body == "From before" && newer.chats.isEmpty && newer.recoveryNote == nil)
+            #expect(newer.ask("Hi", in: nil, begins: (.claude, "")) != nil)
+            #expect(newer.setting("days.skipped") == (wasHere ? "[\"eid\"]" : nil), "who was here before keeps the days they had")
+            newer.set("days.skipped", "[]")
+            newer.db.close()
+            #expect(try openStore().setting("days.skipped") == "[]", "and that happens only once")
+        }
+    }
+
     /// Somebody goes back to an older version after trying a newer one.
     @Test func anAssistantFromTheFutureIsLeftOut() throws {
         let store = try openStore()

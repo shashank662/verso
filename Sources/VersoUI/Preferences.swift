@@ -156,7 +156,7 @@ public final class Preferences {
         wrappedUpDay = store.setting("wrapup.day") ?? ""
         celebrates = flag("days.on", true)
         celebratedDay = store.setting("days.last") ?? ""
-        skippedDays = decoded("days.skipped") ?? [Festival.eid.rawValue]
+        skippedDays = decoded("days.skipped") ?? []
         language = store.setting("voice.language") ?? Locale.current.identifier
         transcribes = flag("voice.transcribe", true)
         asks = flag("ask.on", true)

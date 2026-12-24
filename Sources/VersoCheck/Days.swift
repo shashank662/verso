@@ -86,11 +86,13 @@ extension Drive {
         controller.prefs.poses[Pose.christmas.rawValue] = nil
 
         // Days somebody has nothing to do with
+        expect(controller.prefs.skippedDays.isEmpty, "everybody begins with all of them")
+        controller.prefs.skippedDays = ["eid"]
         await celebrate("2027-03-10")
-        expect(controller.notes.isEmpty && controller.prefs.skippedDays == ["eid"], "Eid is for whoever asks for it")
+        expect(controller.notes.isEmpty, "one that somebody has taken away is a day like any other")
         controller.prefs.skippedDays = ["diwali"]
         await celebrate("2027-03-10")
-        expect(controller.notes.first?.title == "Eid Mubarak!", "and then he wishes it")
+        expect(controller.notes.first?.title == "Eid Mubarak!", "and is back as soon as they want it")
         await celebrate("2027-10-29")
         expect(controller.notes.isEmpty, "any other day can be left out as well")
         expect(Preferences(store: store).skippedDays == ["diwali"], "which is remembered")

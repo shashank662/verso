@@ -31,9 +31,9 @@ enum LoginItem {
         try PropertyListSerialization.data(fromPropertyList: agent, format: .xml, options: 0).write(to: file, options: .atomic)
     }
 
-    /// Follows the app when it has been moved to another folder.
+    /// Follows the app when it has been moved to another folder. One that is only tried out, with data of its own, leaves it alone.
     static func repair() {
-        guard isOn, let data = try? Data(contentsOf: file), let agent = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+        guard ProcessInfo.processInfo.environment["VERSO_HOME"] == nil, isOn, let data = try? Data(contentsOf: file), let agent = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               (agent["ProgramArguments"] as? [String])?.first != Bundle.main.executablePath else { return }
         try? set(true)
     }

@@ -210,6 +210,11 @@ enum Schema {
             created_at REAL NOT NULL
         );
         CREATE INDEX messages_by_chat ON messages (chat_id, id);
+        """,
+        """
+        -- At first, Eid was only celebrated by whoever added it. Now everybody starts with all days, and whoever was here before
+        -- keeps it as it was.
+        INSERT OR IGNORE INTO settings (key, value) SELECT 'days.skipped', '["eid"]' WHERE EXISTS (SELECT 1 FROM settings WHERE key = 'welcomed');
         """
     ]
 
