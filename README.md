@@ -140,7 +140,7 @@ Your codes for Pushover and the key are kept in the login Keychain, like the tok
 
 ### Make it yours
 
-**Character.** It starts as a spider. Right-click it, Character, for six others who turn to face the middle of the screen: a robot, two adventurers, two from next door and a friendly zombie. Or have an image generator draw anybody you like and drop the folder on the figure: [how to make your own](docs/characters.md).
+**Character.** It starts as a spider. Right-click it, Character, for six others: a robot, two adventurers, two from next door and a friendly zombie. They look towards the middle of the screen, whichever side you put them on. Or have an image generator draw anybody you like and drop the folder on the figure: [how to make your own](docs/characters.md).
 
 **Picture.** Any picture or animation works too: GIF, WebP, APNG, HEIC, PNG, JPEG, SVG or PDF. In Settings you can take its background away, cut it to a circle, or give it a cartoon finish.
 
