@@ -60,22 +60,21 @@ final class ChatStoreTests: HomeTest {
     }
 
     /// From the version before there were chats.
-    @Test func anOlderDatabaseLearnsAboutThem() throws {
-        for wasHere in [true, false] {
-            let store = try openStore()
-            store.set("welcomed", wasHere ? "1" : nil)
-            store.set("days.skipped", nil)
-            store.addIdea("From before")
-            try store.db.execute("DROP TABLE messages; DROP TABLE chats; PRAGMA user_version = 3")
-            store.db.close()
-            let newer = try openStore()
-            #expect(newer.ideas.last?.body == "From before" && newer.chats.isEmpty && newer.recoveryNote == nil)
-            #expect(newer.ask("Hi", in: nil, begins: (.claude, "")) != nil)
-            #expect(newer.setting("days.skipped") == (wasHere ? "[\"eid\"]" : nil), "who was here before keeps the days they had")
-            newer.set("days.skipped", "[]")
-            newer.db.close()
-            #expect(try openStore().setting("days.skipped") == "[]", "and that happens only once")
+    @Test(arguments: [true, false]) func anOlderDatabaseLearnsAboutThem(_ wasHere: Bool) throws {
+        do {
+            let db = try Database(path: home.database.path)
+            for step in Schema.migrations.prefix(3) { try db.execute(step) }
+            try db.execute("PRAGMA user_version = 3")
+            try db.run("INSERT INTO ideas (kind, body, created_at) VALUES ('text', 'From before', ?)", thisSecond)
+            if wasHere { try db.run("INSERT INTO settings (key, value) VALUES ('welcomed', '1')") }
         }
+        let store = try openStore()
+        #expect(store.ideas.map(\.body) == ["From before"] && store.chats.isEmpty && store.people.isEmpty && store.recoveryNote == nil && home.backupFiles().count == 1)
+        #expect(store.ask("Hi", in: nil, begins: (.claude, "")) != nil)
+        #expect(store.setting("days.skipped") == (wasHere ? "[\"eid\"]" : nil), "who was here before keeps the days they had")
+        store.set("days.skipped", "[]")
+        try expectScreenMatchesDisk(store)
+        #expect(try Store(home: home).setting("days.skipped") == "[]", "and that happens only once")
     }
 
     /// Somebody goes back to an older version after trying a newer one.
