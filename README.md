@@ -14,7 +14,7 @@ A little companion that floats on your Mac's screen. It keeps your ideas, tasks 
 You need macOS 26 or later, and either Apple's Command Line Tools or Xcode, 26 or later. If `git` works in your terminal, you have one of them. If not, run `xcode-select --install` first.
 
 ```
-git clone <address of this repository> verso
+git clone https://github.com/shashank662/verso.git verso
 cd verso
 ./build.sh install
 ```
