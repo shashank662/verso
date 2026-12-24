@@ -276,6 +276,24 @@ struct GitHubTests {
         }
     }
 
+    @Test func refusedJobsLeaveAllBuildsForTheNextLook() async throws {
+        let when = try now, memory = GitHubMemory(account: "sam", askedAt: when)
+        var replies = ["/user": user, repos: book, mine: runs([run(1), run(2, sha: "def")]), reviews: #"{"items":[]}"#, jobs(1): job("test")]
+        for status in ["401", "403"] {
+            replies[jobs(2)] = status
+            let api = source(replies)
+            await #expect(throws: Pin.Problem.refused) { try await api.look(memory, now: when, comments: false) }
+        }
+        var together = replies
+        together[mine] = runs([run(1), run(2)])
+        together[jobs(1)] = "503"
+        let api = source(together)
+        await #expect(throws: Pin.Problem.refused) { try await api.look(memory, now: when, comments: false) }
+        replies[jobs(2)] = job("deploy_prod", "failure")
+        let (found, _) = try await source(replies).look(memory, now: when, comments: false)
+        #expect(found.news?.map(\.alert.title).sorted() == ["book: deploy to production failed", "book: workflow passed"])
+    }
+
     @Test func aMissingJobGetsFifteenMinutesOnTheServer() async throws {
         let when = try now
         let answers = ["/user": user, repos: book, mine: runs([run(1)]), reviews: #"{"items":[]}"#, jobs(1): "503"]

@@ -298,6 +298,7 @@ extension GitHub.Source {
         let answers = await many(runs.map(\.id)) { id -> GitHub.Jobs in
             try await ask("/repos/\(build.pin.project)/actions/runs/\(id)/jobs?per_page=100")
         }
+        for case .failure(.refused) in answers.values { throw .refused }
         for run in runs {
             guard let answer = try answers[run.id]?.get() else { throw .away }
             let list = answer.jobs.compactMap(\.value)
@@ -603,6 +604,7 @@ extension GitHub.Source {
         let served = await desk.served ?? now, isPatient = old?.heldSince.map { served.timeIntervalSince($0) <= GitLab.patience } ?? true
         var news = [News](), isHeld = false
         for (i, build) in finished.enumerated() {
+            if case .failure(.refused) = jobs[i] { throw .refused }
             let known = old == nil || build.known(seen)
             if !known {
                 // Without its jobs, a failed deployment would pass for a good build. It comes with one of the next looks.
