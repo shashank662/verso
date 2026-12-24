@@ -99,7 +99,7 @@ struct WatchEditor: View {
         case .mail: mail
         case .gitlab:
             row("Your GitLab server") { box { Field("https://gitlab.com", text: $draft.target).textFieldStyle(.plain).onSubmit(runTest) } }
-            row("Access token", note: draft.whereItWent ?? "Make one under Preferences, Access tokens. The right to read (read_api) is enough: Verso only ever looks. It’s kept in your Keychain.") {
+            row("Access token", note: isKept ? nil : draft.whereItWent ?? "Make one under Preferences, Access tokens. The right to read (read_api) is enough: Verso only ever looks. It’s kept in your Keychain.") {
                 if isKept { kept } else { HStack(spacing: 8) {
                     box { SecureField("glpat-…", text: $draft.token).textFieldStyle(.plain).accessibilityLabel("Access token") }
                     if !signIns.isEmpty { Button(isAsking ? "Asking glab…" : "Use glab’s") { useSignIn() }.buttonStyle(QuietButtonStyle()).disabled(isAsking).help("Take over the sign-in of GitLab’s command line tool") }
@@ -150,7 +150,7 @@ struct WatchEditor: View {
 
     @ViewBuilder private var mail: some View {
         row("Gmail address") { box { Field("name@gmail.com", text: $draft.target).textFieldStyle(.plain).onSubmit(runTest) } }
-        row("App password", note: draft.whereItWent ?? "Google makes it for you: 16 letters, only for Verso. It takes 2-Step Verification, and some companies don’t allow it. It’s kept in your Keychain, and you can take it back on the same page.") {
+        row("App password", note: isKept ? nil : draft.whereItWent ?? "Google makes it for you: 16 letters, only for Verso. It takes 2-Step Verification, and some companies don’t allow it. It’s kept in your Keychain, and you can take it back on the same page.") {
             if isKept { kept } else { HStack(spacing: 8) {
                 box { SecureField("abcd efgh ijkl mnop", text: $draft.token).textFieldStyle(.plain).onSubmit(runTest).accessibilityLabel("App password") }
                 Button("Get one…") { model.visit(Mail.passwords(for: Mail.address(draft.target))) }.buttonStyle(QuietButtonStyle())
