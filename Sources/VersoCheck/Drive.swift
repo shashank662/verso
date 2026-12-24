@@ -992,6 +992,18 @@ enum Drive {
         let next = WrapUp.next(after: .now, minutes: prefs.wrapUpMinutes, handled: prefs.wrappedUpDay, snoozedUntil: Date.now.addingTimeInterval(900), calendar: calendar)
         expect(abs(next.timeIntervalSinceNow - 900) < 2, "for fifteen minutes")
 
+        controller.wrapUp()
+        controller.showPanel(settings: true)
+        prefs.wrapsUp = false
+        await pause()
+        controller.closePanel()
+        expect(!asks && controller.wrapUpSnooze == nil, "turning off the evening question takes it and its snooze away")
+        controller.wrapUp()
+        expect(asks, "asking by hand still works")
+        controller.notes.forEach(controller.dismiss)
+        prefs.wrapsUp = true
+        await pause()
+
         // Closing out
         store.finishIssue(started); store.finishIssue(due)
         if let reminder = store.reminders.first(where: { $0.title == "Send the report" }) { store.completeReminder(reminder.id) }

@@ -63,7 +63,7 @@ public final class Controller {
     private var iconAccent: Accent?
     private var tokens: [(NotificationCenter, any NSObjectProtocol)] = []
     private var lastLook = Date.now
-    private var wrapUpSnooze: Date?
+    private(set) var wrapUpSnooze: Date?
     /// Lets a window take typing. Tests replace this, so that nobody using this Mac loses their keyboard.
     var giveKeyboard: (NSWindow) -> Void = { $0.makeKey() }
     /// Whether somebody is at the Mac. Tests answer for themselves.
@@ -383,7 +383,15 @@ public final class Controller {
         observe({ [prefs.motion] }) { $0.motion?.motion = prefs.motion; $0.iconWindow.icon.mayHop = prefs.motion != .never }
         observe({ [prefs.theme, prefs.appearance, prefs.accentFromIcon, prefs.opacity] }) { $0.applyLook() }
         observe({ [prefs.usesBubble, prefs.hasSound] }) { $0.planReminders(rebuild: true) }
-        observe({ [prefs.wrapsUp, prefs.wrapUpMinutes] }) { $0.planReminders() }
+        observe({ [prefs.wrapsUp] }) { controller in
+            if !prefs.wrapsUp {
+                controller.wrapUpSnooze = nil
+                controller.notes.removeAll { $0.isWrapUp }
+                controller.showNote()
+            }
+            controller.planReminders()
+        }
+        observe({ [prefs.wrapUpMinutes] }) { $0.planReminders() }
         observe({ [prefs.calendarChoices, prefs.dayProfile] }) { $0.lookAtClock(); $0.engine.hoursChanged() }
         observe({ [model.hasTimedWatches] }) { $0.planReminders() }
         observe({ [store.alerts.map(\.id)] }) { if $0.notes.contains(where: $0.isGone) { $0.showNote() } }
