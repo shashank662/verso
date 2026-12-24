@@ -180,7 +180,15 @@ public enum GitLab {
         if enabled {
             if isWhole, let nodes = content.currentUser?.authoredMergeRequests?.nodes, !nodes.contains(where: { $0 == nil }) {
                 finding.conversations = conversations
-                new.talks = (memory?.talks ?? [:]).filter { mine.contains($0.key) }
+                let talks = memory?.talks ?? [:]
+                new.talks = talks.filter { mine.contains($0.key) }
+                if content.currentUser?.authoredMergeRequests?.pageInfo?.hasNextPage == true {
+                    // A quieter request can slip off the first page while it is still open.
+                    let others = talks.filter { !mine.contains($0.key) }.sorted {
+                        ($0.value.last ?? $0.value.seenThrough ?? .distantPast) > ($1.value.last ?? $1.value.seenThrough ?? .distantPast)
+                    }
+                    for (key, talk) in others.prefix(100 - mine.count) { new.talks?[key] = talk }
+                }
                 let ids = changed(content, memory)
                 // A damaged reply shouldn't keep the next five waiting forever.
                 new.waiting = Array((ids.dropFirst(5) + ids.prefix(5).filter { comments[$0] == nil }).prefix(40))

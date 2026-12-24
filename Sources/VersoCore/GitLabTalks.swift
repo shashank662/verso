@@ -1,7 +1,7 @@
 import Foundation
 
 extension GitLab {
-    static let authored = "authoredMergeRequests(state: opened, sort: UPDATED_DESC, first: 20) { nodes { id iid title webPath createdAt updatedAt userNotesCount project { name fullPath } approvedBy { nodes { username name } } } }"
+    static let authored = "authoredMergeRequests(state: opened, sort: UPDATED_DESC, first: 20) { pageInfo { hasNextPage } nodes { id iid title webPath createdAt updatedAt userNotesCount project { name fullPath } approvedBy { nodes { username name } } } }"
 
     struct Merge: Decodable {
         var id: String, iid: String, title: String, webPath: String, createdAt: String, updatedAt: String, userNotesCount: Int
