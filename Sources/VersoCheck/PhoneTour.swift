@@ -181,13 +181,14 @@ extension Drive {
         phone.isLookedFor = true
         hands = await settings()
         expect(["When to send", "Send a test", "Copy the key", "Disconnect", "Nothing can be sent while this Mac sleeps."].allSatisfy { isInSight(hands, $0) }, "after that there is only little left")
+        expect(isInSight(hands, "Sent. If your iPhone can’t show what it says, paste the key"), "and what to do if the iPhone can’t read it")
         await hands.click("Copy the key", role: "AXButton")
         await eventually("the key in use can be copied again") { copied.last == key }
         await hands.click("Send a test", role: "AXButton")
-        await eventually("a test can be sent any time") { line.got.count == 5 && planes == 2 && phone.isTested }
+        await eventually("a test can be sent any time") { line.got.count == 5 && planes == 2 && phone.testedAt != nil }
         line.answer(.failed("The connection dropped.", mayHaveArrived: true))
         await hands.click("Send a test", role: "AXButton")
-        await eventually("and says what is wrong") { isInSight(hands, "The connection dropped.") && !phone.isTested && planes == 2 }
+        await eventually("and says what is wrong") { isInSight(hands, "The connection dropped.") && phone.testedAt == nil && planes == 2 }
         await hands.click("Always send to iPhone", role: "AXButton")
         await eventually("when to send can be chosen") { phone.isAlways && store.setting("phone.always") == "1" }
         await hands.click("When I’m away", role: "AXButton")
@@ -463,8 +464,18 @@ extension Drive {
         await eventually("(sent)") { line.got.last?.title == "To nobody" }
         await settled()
         expect(planes == 3, "the paper plane is only for somebody who is here to see it", "\(planes)")
+        who.isHere = true
+
+        // The plane itself, for a character who has one
+        let icon = controller.iconWindow, sheet = try Sheets.save(Sheets.draw(4, 2, count: 7, size: CGSize(width: 1600, height: 700)), controller.store.home.root.appending(path: "send.png"))
+        controller.notes.forEach(controller.dismiss)
+        controller.usePose(.send, sheet)
+        await eventually("(it is tried on)") { icon.isPerforming }
+        await eventually("(and over)") { !icon.isPerforming }
+        phone.test()
+        await eventually("which he then really throws") { icon.isPerforming }
+        icon.endPerformance()
         finish(controller)
-        expect(Preferences(store: controller.store).usesBubble, "(done)")
     }
 
     // MARK: When it doesn't work

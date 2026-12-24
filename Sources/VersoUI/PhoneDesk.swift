@@ -23,8 +23,8 @@ final class PhoneDesk {
     private(set) var hasCopied = false
     /// Something the user is waiting for is on its way.
     private(set) var isBusy = false
-    /// A test has just gone out, and there is something to look at on the iPhone.
-    var isTested = false
+    /// When a test got through. Whether the iPhone could read it is something only the user can see.
+    private(set) var testedAt: Date?
     /// What went wrong the last time. nil as soon as something gets through.
     private(set) var problem: String?
     /// Settings starts with this part the next time, for somebody who comes back with a code or wants to know what went wrong.
@@ -280,7 +280,7 @@ final class PhoneDesk {
             case .delivered:
                 guard await keep(access) else { problem = "It’s on its way to your iPhone, but your Keychain didn’t take the codes. Try again in a moment."; return }
                 itWorks()
-                (isOn, isTested, isLookedFor) = (true, true, false)
+                (isOn, testedAt, isLookedFor) = (true, .now, false)
                 (user, token, key, hasCopied) = ("", "", PhoneAccess.newKey(), false)
                 sent()
             case .refused(let why): problem = why + " Check both codes and try again."
@@ -294,13 +294,13 @@ final class PhoneDesk {
 
     func test() {
         guard isOn, !isBusy else { return }
-        (isBusy, isTested) = (true, false)
+        (isBusy, testedAt) = (true, nil)
         Task {
             defer { isBusy = false }
             switch await Self.hand(Self.test(), to: line, secrets) {
             case .delivered:
                 itWorks()
-                isTested = true
+                testedAt = .now
                 sent()
                 look()
             case .refused(let why), .failed(let why, _): problem = why
@@ -313,7 +313,7 @@ final class PhoneDesk {
         Task {
             let before = await kept()
             guard await keep(nil) else { problem = "Your Keychain didn’t let go of the codes. Try again in a moment."; return }
-            (isOn, isTested, problem) = (false, false, nil)
+            (isOn, testedAt, problem) = (false, nil, nil)
             memory.waiting = []
             look()
             guard case .ready(let access) = before else { return }

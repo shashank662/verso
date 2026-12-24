@@ -23,7 +23,6 @@ struct PhoneRows: View {
             guard !phone.isOn, let next else { Keyboard.rest(); return }
             for _ in 0..<8 where typing != next { typing = next; try? await Task.sleep(for: .milliseconds(40)) }
         }
-        .onDisappear { phone.isTested = false }
     }
 
     // MARK: Connected
@@ -39,7 +38,8 @@ struct PhoneRows: View {
             Button("Disconnect") { phone.disconnect() }.buttonStyle(QuietButtonStyle(tint: Theme.late)).disabled(phone.isBusy)
         }
         .buttonStyle(QuietButtonStyle())
-        if phone.isTested { note("Sent. If your iPhone can’t show what it says, paste the key into Pushover’s settings there.") }
+        // Still there for whoever comes back from the iPhone with a question, but not the next day.
+        if let at = phone.testedAt, at.timeIntervalSinceNow > -600 { note("Sent. If your iPhone can’t show what it says, paste the key into Pushover’s settings there.") }
     }
 
     // MARK: Not yet
