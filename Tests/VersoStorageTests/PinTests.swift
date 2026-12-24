@@ -35,6 +35,9 @@ struct PinTests {
         check([step("lint", "FAILED", optional: true), step("deploy", "MANUAL", manual: true)], "SUCCESS", "Not deployed yet", .waiting, "", "deploy waits to be started")
         check([step("upload-release-candidate", manual: true), step("build-release-candidate", manual: true)], "SUCCESS", "Deployed", .good)
         check([step("deploy_prod", "CANCELED"), step("build_prod")], "CANCELED", "Not deployed", .none, "production", "It was cancelled")
+        // It is out there, but something after it has gone wrong.
+        check([step("deploy_prod"), step("smoke-test", "FAILED")], "FAILED", "Deployed", .good, "production", "smoke-test failed")
+        check([step("deploy_prod"), step("sonar", "FAILED", optional: true)], "SUCCESS", "Deployed", .good, "production")
     }
 
     @Test func names() {

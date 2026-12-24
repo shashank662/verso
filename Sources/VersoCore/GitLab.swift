@@ -119,17 +119,40 @@ public enum GitLab {
     private static let active: Set<String> = ["CREATED", "WAITING_FOR_RESOURCE", "PREPARING", "WAITING_FOR_CALLBACK", "PENDING", "RUNNING", "CANCELING"]
     private static func number(_ id: String) -> Int { id.split(separator: "/").last.flatMap { Int($0) } ?? 0 }
 
+    private static func all(_ content: Answer.Content) -> [(String, Answer.Pipeline)] { content.projects.flatMap { project in (project.pipelines?.all ?? []).map { (project.name ?? "GitLab", $0) } } }
+    /// What came in last is said first.
+    private static func finished(_ content: Answer.Content) -> [(String, Answer.Pipeline)] { all(content).filter { ["SUCCESS", "FAILED", "MANUAL"].contains($0.1.status) }.sorted { ($0.1.finishedAt ?? "") > ($1.1.finishedAt ?? "") } }
+    /// When it is run again, or a step of it, it finishes at another time.
+    private static func id(_ pipeline: Answer.Pipeline) -> String { "\(number(pipeline.id))-\(pipeline.status)-\(pipeline.finishedAt ?? "")" }
+    private static func root(_ server: String) -> String { Fetcher.webURL(server).map { "\($0.scheme ?? "https")://\($0.host() ?? "")\($0.port.map { ":\($0)" } ?? "")" } ?? server }
+
+    /// A green pipeline says little where steps are started by hand: the one that deploys may have failed, or nobody has started it yet.
+    /// So this asks for the steps of what has just finished. It is a question of its own, because the usual one would get too large for
+    /// GitLab, and for five at most, because more than that are only counted anyway. nil when there is nothing to find out.
+    static func steps(_ content: Answer.Content, known: [String]?, server: String) -> String? {
+        guard let known else { return nil }    // the first look tells nothing
+        let parts = finished(content).map(\.1).filter { !known.contains(id($0)) }.prefix(5).enumerated().compactMap { i, pipeline -> String? in
+            guard let path = pipeline.path, let link = try? Pin.link(root(server) + path, server: server), link.lookup != nil, pipeline.id.wholeMatch(of: /gid:\/\/gitlab\/Ci::Pipeline\/\d+/) != nil else { return nil }
+            return "p\(i): project(fullPath: \(Pin.quote(link.pin.project))) { pipeline(id: \(Pin.quote(pipeline.id))) { \(Pin.fields) } }"
+        }
+        return parts.isEmpty ? nil : "{ \(parts.joined(separator: " ")) }"
+    }
+
+    /// The answer to that, by the id of the pipeline.
+    static func steps(_ body: Data) -> [String: Pin.Pipeline] {
+        struct Reply: Decodable { struct Project: Decodable { var pipeline: Pin.Pipeline? }; var data: [String: Project?]? }
+        let all = (try? JSONDecoder().decode(Reply.self, from: body))?.data?.values.compactMap { $0?.pipeline } ?? []
+        return Dictionary(all.compactMap { pipeline in pipeline.id.map { ($0, pipeline) } }) { first, _ in first }
+    }
+
     /// Sums up an answer: how things stand, and everything in it that is worth an alert once.
-    /// `served` is the time on the server when it answered.
-    static func finding(_ content: Answer.Content, server: String, memory: GitLabMemory?, isWhole: Bool, served: Date) -> Finding {
-        let root = Fetcher.webURL(server).map { "\($0.scheme ?? "https")://\($0.host() ?? "")\($0.port.map { ":\($0)" } ?? "")" } ?? server
-        let projects = content.projects, all = projects.flatMap { project in (project.pipelines?.all ?? []).map { (project.name ?? "GitLab", $0) } }
-        let todos = content.currentUser?.todos?.all ?? [], running = all.count { active.contains($0.1.status) }
-        // What came in last is said first.
-        let finished = all.filter { ["SUCCESS", "FAILED", "MANUAL"].contains($0.1.status) }.sorted { ($0.1.finishedAt ?? "") > ($1.1.finishedAt ?? "") }
+    /// `served` is the time on the server when it answered, and `steps` is what is known about how the pipelines went in detail.
+    static func finding(_ content: Answer.Content, server: String, memory: GitLabMemory?, isWhole: Bool, served: Date, steps: [String: Pin.Pipeline] = [:]) -> Finding {
+        let root = root(server), projects = content.projects, finished = finished(content)
+        let todos = content.currentUser?.todos?.all ?? [], running = all(content).count { active.contains($0.1.status) }
         let failed = finished.filter { $0.1.status == "FAILED" }.map(\.1)
         let last = memory?.lastTodo ?? .max
-        let news = finished.map { news(about: $1, in: $0, root) } + todos.filter { number($0.id) > last && !isKnown($0, by: failed) }.map(news)
+        let news = finished.map { news(about: $1, in: $0, root, steps[$1.id]) } + todos.filter { number($0.id) > last && !isKnown($0, by: failed) }.map(news)
         var details: [Detail] = []
         if running > 0 { details.append(Detail("Running now", "\(running)")) }
         details.append(Detail("Waiting for you", todos.isEmpty ? "nothing" : todos.count == 1 ? "1 to-do" : "\(todos.count) to-dos"))
@@ -155,24 +178,30 @@ public enum GitLab {
         }
     }
 
-    private static func news(about pipeline: Answer.Pipeline, in project: String, _ root: String) -> News {
+    private static func news(about pipeline: Answer.Pipeline, in project: String, _ root: String, _ steps: Pin.Pipeline?) -> News {
         let title = pipeline.commit?.title.map { WatchJudge.clip($0, to: 120) } ?? "", ref = pipeline.ref ?? "", merge = pipeline.mergeRequest?.iid
         // GitLab's name for the branch of a merge request is of no use to anyone.
         let place = merge.map { "Merge request !\($0)" } ?? ref
-        let failed = (pipeline.jobs?.all ?? []).compactMap(\.name)
+        let failed = steps?.jobs?.all.filter { $0.status == "FAILED" }.prefix(3).map(\.name) ?? (pipeline.jobs?.all ?? []).compactMap(\.name)
         var details = [Detail(merge == nil ? "Branch" : "For", WatchJudge.clip(place, to: 80))].filter { !$0.value.isEmpty }
         if let seconds = pipeline.duration, seconds > 0, seconds < 90 * 86400 { details.append(Detail("Took", WatchJudge.duration(seconds))) }
         var alert = AlertDraft(title: "", body: title, details: details, link: pipeline.path.map { root + $0 })
         let name = WatchJudge.clip(project, to: 60)
-        switch pipeline.status {
-        case "SUCCESS": (alert.title, alert.level) = ("\(name): pipeline passed", .good)
-        case "FAILED":
-            (alert.title, alert.level) = ("\(name): pipeline failed", .warning)
-            if !failed.isEmpty { alert.details.insert(Detail(failed.count == 1 ? "Failed job" : "Failed jobs", WatchJudge.clip(failed.joined(separator: ", "), to: 160)), at: 0) }
+        let verdict = steps.map(Pin.judge), there = verdict.map { $0.place.isEmpty ? "" : " to \($0.place)" } ?? "", note = verdict?.note ?? ""
+        switch (verdict?.word, pipeline.status) {
+        case ("Deployed", "FAILED"): (alert.title, alert.level) = ("\(name): deployed\(there), but \(note.hasSuffix("failed") ? note : "the pipeline failed")", .warning)
+        case ("Deployed", _): (alert.title, alert.level) = ("\(name): deployed\(there)", .good)
+        case ("Deploy failed", _): (alert.title, alert.level) = ("\(name): deploy\(there) failed", .warning)
+        case ("Not deployed", _) where verdict?.mark == .bad, ("Failed", "SUCCESS"): (alert.title, alert.level) = ("\(name): \(note)", .warning)
+        case ("Not deployed yet", _) where !note.isEmpty: alert.title = "\(name): \(note)"
+        case (_, "SUCCESS"): (alert.title, alert.level) = ("\(name): pipeline passed", .good)
+        case (_, "FAILED"): (alert.title, alert.level) = ("\(name): pipeline failed", .warning)
         default: alert.title = "\(name): pipeline waits for you to start the next step"
         }
-        // When it is run again, or a step of it, it finishes at another time.
-        return News(id: "\(number(pipeline.id))-\(pipeline.status)-\(pipeline.finishedAt ?? "")", alert: alert)
+        if alert.level == .warning, let first = failed.first, !alert.title.contains(first) {
+            alert.details.insert(Detail(failed.count == 1 ? "Failed job" : "Failed jobs", WatchJudge.clip(failed.joined(separator: ", "), to: 160)), at: 0)
+        }
+        return News(id: id(pipeline), alert: alert)
     }
 
     private static func news(about todo: Answer.Todo) -> News {

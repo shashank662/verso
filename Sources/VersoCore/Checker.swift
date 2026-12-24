@@ -131,7 +131,11 @@ public struct Checker: Sendable {
             switch answer {
             case .failure(let refusal): return refusal.result
             case .success(let now) where now.content.currentUser?.username == name:
-                let finding = GitLab.finding(now.content, server: server, memory: memory, isWhole: now.isWhole, served: now.date ?? .now)
+                var steps: [String: Pin.Pipeline] = [:]
+                if let address = GitLab.steps(now.content, known: memory == nil ? nil : known.seenItems, server: server).flatMap({ GitLab.address(server, $0) }), let reply = try? await fetcher.get(address, headers: headers), (200..<300).contains(reply.status) {
+                    steps = GitLab.steps(reply.body)
+                }
+                let finding = GitLab.finding(now.content, server: server, memory: memory, isWhole: now.isWhole, served: now.date ?? .now, steps: steps)
                 return GitLab.gives(away: token, finding) ? .unreadable("Its answer can’t be used") : .found(finding)
             case .success: user = nil
             }

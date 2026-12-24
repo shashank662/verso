@@ -131,8 +131,8 @@ public struct Pin: Hashable, Codable, Sendable {
         if let step = running.first { return state("Deploying", .going, "", running, at: step.job.startedAt) }
         if let step = failed.first { return state("Deploy failed", .bad, "\(step.name) failed", failed, at: step.job.finishedAt) }
         if let step = passed.first {
-            let build = passed.first { $0.builds && !$0.deploys }
-            let note = build.map { "\($0.name) passed" } ?? deciding.first(where: \.waits).map { "\($0.name) waits to be started" } ?? ""
+            let trouble = steps.first(where: \.failed), build = passed.first { $0.builds && !$0.deploys }
+            let note = trouble.map { "\($0.name) failed" } ?? build.map { "\($0.name) passed" } ?? deciding.first(where: \.waits).map { "\($0.name) waits to be started" } ?? ""
             return state("Deployed", .good, note, passed, at: step.job.finishedAt)
         }
         let alone = deciding.isEmpty
@@ -240,7 +240,10 @@ extension Pin {
 // MARK: Asking GitLab
 
 extension Pin {
-    private static func quote(_ text: String) -> String {
+    /// Everything the verdict needs. With four of these a question stays well under GitLab’s limit.
+    static let fields = "id status ref createdAt finishedAt path commit { title } jobs(first: 100, retried: false) { pageInfo { hasNextPage } nodes { name status stage { name } manualJob allowFailure startedAt finishedAt } }"
+
+    static func quote(_ text: String) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .withoutEscapingSlashes
         return String(decoding: (try? encoder.encode(text)) ?? Data(), as: UTF8.self)
@@ -281,8 +284,6 @@ extension Pin {
             return data.filter { !broken.contains($0.key) && !unsafe($0.value) }.compactMapValues { try? JSONSerialization.data(withJSONObject: $0, options: .fragmentsAllowed) }
         }
 
-        private static let fields = "id status ref createdAt finishedAt path commit { title } jobs(first: 100, retried: false) { pageInfo { hasNextPage } nodes { name status stage { name } manualJob allowFailure startedAt finishedAt } }"
-
         /// Four projects leave room under GitLab’s limit. One bad answer costs only its own pin.
         private func projects(_ pins: [Pin], field: (Pin) -> String) async -> [Pin: Result<Data, Problem>] {
             await withTaskGroup(of: [Pin: Result<Data, Problem>].self) { group in
@@ -316,8 +317,8 @@ extension Pin {
                 guard !asking.isEmpty else { continue }
                 let results = await projects(asking) { pin in
                     if finding { return "pipelines(first: 100) { nodes { id ref } }" }
-                    if let id = ids[pin] { return "pipeline(id: \(quote(id))) { \(Self.fields) }" }
-                    return "pipelines(\(pin.ref.map { "ref: \(quote($0)), " } ?? "")first: 1) { nodes { \(Self.fields) } }"
+                    if let id = ids[pin] { return "pipeline(id: \(quote(id))) { \(Pin.fields) }" }
+                    return "pipelines(\(pin.ref.map { "ref: \(quote($0)), " } ?? "")first: 1) { nodes { \(Pin.fields) } }"
                 }
                 for (pin, result) in results {
                     let data: Data

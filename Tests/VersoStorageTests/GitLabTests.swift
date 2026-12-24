@@ -194,7 +194,7 @@ struct GitLabTests {
         await clock.look()
         server.answer { _ in .text(Self.answer([], known: [Self.project(77, "backend", [Self.pipeline(1, "SUCCESS")]), Self.project(1, "quiz", [])])) }
         let alert = await clock.look().alert
-        #expect(server.requests.last?.path.removingPercentEncoding?.contains("ids: [\"gid://gitlab/Project/1\"]") == true)
+        #expect(server.requests.last { $0.path.contains("recent") }?.path.removingPercentEncoding?.contains("ids: [\"gid://gitlab/Project/1\"]") == true)
         #expect(alert?.title == "backend: pipeline passed")
         #expect(clock.watch.state.gitlab?.projects == ["gid://gitlab/Project/77", "gid://gitlab/Project/1"])
         // In both lists, it still counts once.
@@ -212,7 +212,76 @@ struct GitLabTests {
                 ? .text(Self.answer((1...30).map { Self.pipeline($0, "SUCCESS") })) : .text(Self.answer((1...10).map { Self.pipeline($0, "SUCCESS") }, more: true))
         }
         #expect(await clock.look().alert?.title == "30 pipelines passed", "\(server.requests.last?.path.suffix(700) ?? "")")
-        #expect(server.requests.count == before + 2, "with a single question more")
+        #expect(server.requests.count == before + 3, "with a single question more, and one for the steps")
+    }
+
+    /// Steps that are started by hand may fail without the pipeline turning red, and GitLab calls it a success before anybody has
+    /// started the one that deploys.
+    @Test func saysWhatReallyHappened() async throws {
+        let quiet = #"{"data":{"currentUser":{"username":"sam"}}}"#
+        let server = try TestServer { $0.path.contains("recent") ? .text(Self.answer([])) : .text(quiet) }
+        let clock = Clock(server)
+        await clock.look()
+        func job(_ name: String, _ status: String, byHand: Bool = true) -> String { #"{"name":"\#(name)","status":"\#(status)","stage":{"name":"x"},"manualJob":\#(byHand),"allowFailure":\#(byHand)}"# }
+        var id = 200
+        func hear(_ status: String, _ jobs: [String], failed: [String] = []) async throws -> AlertDraft {
+            id += 1
+            let (id, jobs) = (id, jobs.joined(separator: ","))
+            server.answer { request in
+                request.path.contains("recent") ? .text(Self.answer([Self.pipeline(id, status, failed: failed)]))
+                    : .text(#"{"data":{"p0":{"pipeline":{"id":"gid://gitlab/Ci::Pipeline/\#(id)","status":"\#(status)","jobs":{"nodes":[\#(jobs)]}}}}}"#)
+            }
+            return try #require(await clock.look().alert)
+        }
+        for (status, jobs, title, level) in [
+            ("SUCCESS", [job("staging_deploy", "SUCCESS"), job("staging_build", "SUCCESS")], "quiz: deployed to staging", Alert.Level.good),
+            ("SUCCESS", [job("staging_deploy", "MANUAL"), job("staging_build", "SUCCESS")], "quiz: staging_deploy waits to be started", .info),
+            ("SUCCESS", [job("pre-prod-deploy", "FAILED"), job("pre-prod-build", "SUCCESS")], "quiz: deploy to pre-prod failed", .warning),
+            ("SUCCESS", [job("pre-prod_deploy", "MANUAL"), job("qa-build", "FAILED")], "quiz: qa-build failed", .warning),
+            ("SUCCESS", [job("build", "FAILED")], "quiz: build failed", .warning),
+            ("FAILED", [job("deploy_prod", "SUCCESS"), job("look_around", "FAILED", byHand: false)], "quiz: deployed to production, but look_around failed", .warning),
+            ("MANUAL", [job("production_build", "MANUAL", byHand: false)], "quiz: production_build waits to be started", .info),
+            ("SUCCESS", [job("lint", "SUCCESS", byHand: false)], "quiz: pipeline passed", .good),
+            ("FAILED", [job("test", "FAILED", byHand: false)], "quiz: pipeline failed", .warning),
+            ("SUCCESS", [], "quiz: pipeline passed", .good),
+        ] {
+            let alert = try await hear(status, jobs)
+            #expect(alert.title == title && alert.level == level && alert.body == "Fix the timer", "\(alert)")
+            #expect(alert.details.contains { $0.label == "Failed job" } == (level == .warning && !title.hasSuffix("build failed") && !title.contains("look_around")), "\(alert.details)")
+        }
+        // The question goes to the right project, and nothing but reading is asked for.
+        let last = try #require(server.requests.last), question = try #require(last.path.removingPercentEncoding)
+        #expect(last.method == "GET" && last.headers["private-token"] == "glpat-abc" && question.contains(#"p0: project(fullPath: "web/quiz") { pipeline(id: "gid://gitlab/Ci::Pipeline/\#(id)")"#), "\(question)")
+        // Known already, or still running: nothing is asked.
+        let before = server.requests.count
+        await clock.look()
+        #expect(server.requests.count == before + 1)
+        server.answer { _ in .text(Self.answer([Self.pipeline(400, "RUNNING", finished: nil)])) }
+        await clock.look()
+        #expect(server.requests.count == before + 2)
+        // If it can't be found out, it is told as before. Nothing is lost.
+        for (body, status) in [("", 500), ("<html>", 200), (#"{"data":{"p0":null}}"#, 200), (#"{"data":null,"errors":[{}]}"#, 200), (#"{"data":{"p0":{"pipeline":{"id":"gid://gitlab/Ci::Pipeline/1","jobs":null}}}}"#, 200)] {
+            id += 1
+            let number = id
+            server.answer { $0.path.contains("recent") ? .text(Self.answer([Self.pipeline(number, "FAILED", failed: ["deploy"])])) : .text(body, status: status) }
+            let alert = try #require(await clock.look().alert)
+            #expect(alert.title == "quiz: pipeline failed" && alert.details.first == Detail("Failed job", "deploy"), "\(alert)")
+        }
+    }
+
+    @Test func asksForTheStepsOfFiveAtMost() throws {
+        func question(_ pipelines: [String], known: [String]?, server: String = "https://git.example.com:8443/x") throws -> String? {
+            GitLab.steps(try GitLab.read(Data(GitLabTests.answer(pipelines).utf8)).get().content, known: known, server: server)
+        }
+        let many = (1...9).map { GitLabTests.pipeline($0, "SUCCESS", finished: "2026-12-23T10:0\($0):00Z").replacingOccurrences(of: "/web/quiz", with: "/x/web/quiz") }
+        let asked = try #require(try question(many, known: ["9-SUCCESS-2026-12-23T10:09:00Z"]))
+        #expect(asked.components(separatedBy: "project(").count == 6 && asked.contains("Pipeline/8") && !asked.contains("Pipeline/9") && !asked.contains("Pipeline/3") && asked.contains(#"fullPath: "web/quiz""#), "the latest that are new: \(asked)")
+        #expect(try question(many, known: nil) == nil, "not on the first look")
+        #expect(try question([GitLabTests.pipeline(1, "RUNNING", finished: nil)], known: []) == nil)
+        // A path that leads nowhere, or to somewhere else, isn't asked about.
+        for path in ["/web/quiz/-/pipelines/1", "/x/web/\\\"quiz/-/pipelines/1", "//evil.example.com/a/b/-/pipelines/1", "/x/web/quiz/-/tree/main"] {
+            #expect(try question([GitLabTests.pipeline(1, "SUCCESS").replacingOccurrences(of: "/web/quiz/-/pipelines/1", with: path)], known: []) == nil, "\(path)")
+        }
     }
 
     /// A server that means no good, or has gone mad.
