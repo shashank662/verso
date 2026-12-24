@@ -294,7 +294,6 @@ public final class Controller {
             self?.endSetup(isFirst && !hasSeenAll ? SpeechNote(title: "The rest is in Settings", text: "Right-click me to get there, whenever you like.", lasts: 6, sign: "gearshape") : nil)
         }
         window.title = "Set up Verso"
-        window.hasShadow = true
         window.onCancel = close
         window.fill(with: ClickThroughHost(rootView: WelcomeView(model: model, isFirst: isFirst, sawAll: { hasSeenAll = true }, close: close)), corner: 16)
         (welcome, model.remark) = (window, nil)
@@ -1149,7 +1148,6 @@ public final class Controller {
         let window = FloatingPanel(size: Preferences.usualPanel, resizable: true)
         window.title = "Verso"
         window.minSize = Preferences.smallestPanel
-        window.hasShadow = true
         let page = ClickThroughHost(rootView: PanelRoot(model: model, window: window)), header = ClickThroughHost(rootView: PanelHeader(model: model))
         (page.sizingOptions, header.sizingOptions) = ([], [])
         window.fill(with: page, corner: 16, header: header, top: PanelHeader.height)
@@ -1230,7 +1228,6 @@ public final class Controller {
         if model.captureDraft.isEmpty || !model.captureKinds.contains(model.captureKind) { model.captureKind = model.captureKinds.contains(kind) ? kind : .idea }
         let window = capture ?? {
             let window = FloatingPanel(size: CGSize(width: 440, height: 130))
-            window.hasShadow = true
             window.onCancel = { [weak self] in self?.closeCapture() }
             window.onTab = { [weak self] step in
                 guard let self else { return }
@@ -1264,7 +1261,6 @@ public final class Controller {
         if pill == nil {
             let window = FloatingPanel(size: CGSize(width: 340, height: 48))
             window.takesKeys = false
-            window.hasShadow = true
             window.fill(with: ClickThroughHost(rootView: RecorderPill(model: model)), corner: 12)
             pill = window
         }

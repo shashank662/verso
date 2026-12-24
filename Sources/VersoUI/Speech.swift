@@ -176,7 +176,6 @@ final class SpeechWindow: FloatingPanel {
     init() {
         super.init(size: CGSize(width: 300, height: 80))
         takesKeys = false
-        hasShadow = false
         title = "Verso says"
         contentView = balloon
     }

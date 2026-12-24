@@ -19,7 +19,6 @@ final class IconWindow: FloatingPanel {
         icon = IconView(size: size)
         super.init(size: icon.frame.size)
         takesKeys = false
-        hasShadow = false
         contentView = icon
         title = "Verso"
     }

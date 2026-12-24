@@ -11,6 +11,8 @@ class FloatingPanel: NSPanel {
                    backing: .buffered, defer: true)
         isOpaque = false
         backgroundColor = .clear
+        // The shadow macOS draws comes with a hard black line around the window, and that one cuts the round corners.
+        hasShadow = false
         // Above ordinary windows, full-screen apps and the Dock, on every desktop.
         level = .statusBar
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]

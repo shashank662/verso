@@ -950,6 +950,12 @@ enum Drive {
             controller.prefs.theme = theme
             await eventually("the number on the icon goes with the theme") { Look.shared.palette.id == theme && controller.iconWindow.icon.accent == Theme.hex(Look.shared.side.accent) }
         }
+        // macOS draws a black line along with its shadow, square around the round corners.
+        controller.closePanel()
+        controller.showCapture()
+        controller.setUp()
+        let windows = NSApp.windows.filter { $0 is FloatingPanel }
+        expect(windows.count >= 4 && windows.allSatisfy { !$0.hasShadow }, "no window has a black line around it", "\(windows.filter(\.hasShadow).map(\.title))")
         finish(controller)
     }
 

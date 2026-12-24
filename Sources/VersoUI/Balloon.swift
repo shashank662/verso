@@ -249,7 +249,6 @@ final class Parting: FloatingPanel {
         seconds = push == nil ? 0.2 : 0.3
         super.init(size: frame.size)
         takesKeys = false
-        hasShadow = false
         ignoresMouseEvents = true
         let view = NSView(frame: CGRect(origin: .zero, size: frame.size))
         view.wantsLayer = true

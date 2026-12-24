@@ -566,7 +566,6 @@ final class SceneryWindow: FloatingPanel {
         let place = Self.place(around: figure, in: screen)
         super.init(size: place.size)
         takesKeys = false
-        hasShadow = false
         ignoresMouseEvents = true
         level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue - 1)
         setFrame(place, display: false)

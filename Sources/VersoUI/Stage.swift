@@ -83,7 +83,6 @@ final class Stage: FloatingPanel {
     init() {
         super.init(size: CGSize(width: 10, height: 10))
         takesKeys = false
-        hasShadow = false
         ignoresMouseEvents = true
         let view = NSView()
         view.layer = CALayer()
