@@ -1244,6 +1244,7 @@ public final class Controller {
         // Not when they have gone on somewhere else and left it open.
         resumesTyping = resumesTyping && capture.isKeyWindow
         capture.leave()
+        updatePill()
         // Something may have been waiting for its place.
         showNote()
         resumeTyping()
@@ -1273,6 +1274,7 @@ public final class Controller {
             if let self, let capture, capture.isOpen { fit(capture) }
         })), corner: 16)
         fit(window)
+        updatePill()
         giveKeyboard(window)
     }
 
@@ -1283,7 +1285,7 @@ public final class Controller {
 
     /// Shows the recorder next to the icon while the panel is closed.
     private func updatePill() {
-        guard voice.state != .idle, panel?.isOpen != true, iconWindow.isVisible, !iconWindow.icon.isHeld else {
+        guard voice.state != .idle, panel?.isOpen != true, capture?.isOpen != true, iconWindow.isVisible, !iconWindow.icon.isHeld else {
             guard let pill, pill.isOpen else { return }
             pill.leave()
             showNote()

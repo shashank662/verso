@@ -567,10 +567,23 @@ enum Drive {
         await hands.escape()
         await eventually("Escape closes it") { controller.capture?.isOpen == false }
         expect(model.captureDraft == "water plants tomorrow", "and keeps the words", model.captureDraft)
+        model.voice.state = .recording(since: .now)
+        model.voice.onChange(true)
+        expect(controller.pill?.isOpen == true, "recording has its own controls")
         controller.toggleCapture()
         await pause(350)
         expect(model.captureKind == .reminder, "and what they were going to be")
+        expect(controller.pill?.isOpen != true, "capture has the space to itself while recording")
         await hands.enter()
+        await eventually("the recorder returns after capture") { controller.pill?.isOpen == true && !window.isOpen }
+        controller.showCapture()
+        model.voice.cancel()
+        model.voice.state = .recording(since: .now)
+        model.voice.onChange(true)
+        expect(controller.pill?.isOpen != true, "starting to record leaves capture clear too")
+        model.voice.cancel()
+        controller.toggleCapture()
+        expect(controller.pill?.isOpen != true, "a stopped recorder stays away")
         await eventually("ready to finish later") { store.reminders.first?.title.lowercased() == "water plants" && store.reminders.first?.due != nil }
         finish(controller)
     }
