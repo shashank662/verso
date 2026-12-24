@@ -69,7 +69,7 @@ Switch on **Tasks have a person** in Settings, and a task can say who is on it: 
 
 ### Verso tells you
 
-The figure says alerts and reminders itself, with no more noise than a short sound, which you can switch off. What it says stays until you answer, also through a restart. Good news leaves by itself after a while, but only if somebody was at the Mac to read it. If you would rather have macOS notifications, choose them in Settings.
+The figure says alerts and reminders itself, with no more noise than a short sound, which you can switch off. What it says stays until you answer, also through a restart. Good news leaves by itself after a while, but only if somebody was at the Mac to read it. When several things wait, Clear all puts them away at once: alerts stay in their list, reminders stay open. If you would rather have macOS notifications, choose them in Settings.
 
 On weekdays at 7 pm it asks whether you are logging out and lists what is still open, ready to tick. It says nothing when everything is closed out, or while the Mac is asleep or locked. Time and switch are in Settings.
 
