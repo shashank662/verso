@@ -66,6 +66,43 @@ struct MailTests {
         #expect(look(state, [mail(4000, "C", "3")]).1?.title == "C")
     }
 
+    @Test func unreadAgain() throws {
+        let now = Date.now, order = MailOrder(validity: 3, next: 101)
+        func check(_ known: WatchState, _ mails: [Mail], _ uids: [String: UInt32], opening: MailOrder? = nil) -> (WatchState, AlertDraft?) {
+            var look = MailLook(ids: uids.keys.sorted(by: >), mails: mails)
+            (look.order, look.uids) = (opening, uids)
+            return WatchJudge.judge(watch(known), .found(Mail.finding(look, home, picks, known: known, now: now)), now: now)
+        }
+        // Already read when the inbox was opened. An hour later it is marked as unread.
+        var state = check(WatchState(), [], [:], opening: order).0
+        state.lookedAt = now - 3600
+        let old = mail(1, "Old", "Read", daysAgo: 0.1), new = mail(3, "New", "Hello")
+        let (next, alert) = check(state, [new, old], ["3": 101, "2": 100, "1": 99], opening: order)
+        #expect(alert?.title == "New" && next.seenItems == ["3", "2", "1"], "even one without headers has a UID")
+        #expect(check(state, [old], ["1": 99], opening: order).1 == nil)
+        #expect(check(state, [new], ["3": 102, "2": 101], opening: order).1?.title == "2 new mails")
+        #expect(check(state, [mail(4, "Back", "Moved", daysAgo: 2)], ["4": 102], opening: order).1 == nil)
+        for hours in [-9, 9] {
+            #expect(check(state, [mail(3, "New", "Hello", daysAgo: Double(hours) / 24)], ["3": 101], opening: order).1?.title == "New")
+        }
+        // A message arrived after opening, before the search. Another with a smaller UID only shows up next time.
+        let during = check(state, [new], ["3": 103], opening: order)
+        #expect(during.1?.title == "New" && during.0.mailOrder == order)
+        let later = check(during.0, [new, mail(2, "Also new", "Hello")], ["3": 103, "2": 102], opening: MailOrder(validity: 3, next: 104))
+        #expect(later.1?.title == "Also new" && later.0.mailOrder?.next == 104)
+        let reset = MailOrder(validity: 4, next: 2)
+        #expect(check(state, [old], ["1": 1], opening: reset).1?.title == "Old")
+        let silent = check(state, [old], ["1": 1])
+        #expect(silent.1?.title == "Old" && silent.0.mailOrder == nil)
+        let previous = #"{"failures":0,"problemReported":false,"recentAlerts":[],"seenItems":[],"lookedAt":123}"#
+        let older = try JSONDecoder().decode(WatchState.self, from: Data(previous.utf8))
+        #expect(older.mailOrder == nil && check(older, [old], ["1": 1], opening: order).1?.title == "Old")
+        for trouble in [CheckResult.unreadable("No"), .offline, .down("Busy")] {
+            let failed = WatchJudge.judge(watch(state), trouble, now: now).0
+            #expect(failed.mailOrder == order && failed.lookedAt == state.lookedAt && failed.seenItems == [])
+        }
+    }
+
     @Test func oddOnes() {
         let state = look(WatchState(), []).0
         #expect(look(state, [mail(1, "", "")]).1.map { $0.title == "Somebody" && $0.body == "(no subject)" } == true)

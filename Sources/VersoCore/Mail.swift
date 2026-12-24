@@ -26,12 +26,21 @@ public struct Mail: Hashable, Sendable {
     public init(id: String, thread: String, sender: String, subject: String, date: Date) { (self.id, self.thread, self.sender, self.subject, self.date) = (id, thread, sender, subject, date) }
 }
 
+/// UIDs only keep their meaning while the inbox has the same UIDVALIDITY.
+struct MailOrder: Hashable, Codable, Sendable {
+    let validity: UInt32
+    let next: UInt32
+}
+
 /// What a look into an inbox has brought.
 public struct MailLook: Hashable, Sendable {
     /// Everything unread that fits, the latest first, by its number.
     public var ids: [String]
     /// The ones among them that were not known yet, the latest first.
     public var mails: [Mail]
+    var order: MailOrder?
+    /// By Gmail id, even for the ones whose headers weren't fetched.
+    var uids: [String: UInt32] = [:]
     public init(ids: [String], mails: [Mail]) { (self.ids, self.mails) = (ids, mails) }
 }
 
@@ -89,14 +98,17 @@ extension Mail {
         var finding = Finding(value: count == 0 ? "Nothing new" : count == 1 ? "1 \(kind) mail" : "\(count) \(kind) mails",
                               details: known.seenItems == nil ? look.mails.prefix(1).map { Detail("Latest", $0.words) } : [], link: link(in: address))
         let new = Dictionary(look.mails.map { ($0.id, $0) }) { first, _ in first }
-        // One that is older than the last look was there before: somebody has marked it as unread again, or has read some of so many
-        // that older ones come into sight. A day more or less leaves room for clocks that are wrong.
+        finding.mailOrder = look.order
+        // Marking one as unread doesn't change its UID. Moving it back into the inbox does, so also check its date,
+        // with a day to spare for clocks that are wrong.
+        let next = known.mailOrder?.validity == look.order?.validity ? known.mailOrder?.next : nil
         let last = known.lookedAt.map { min($0, now).addingTimeInterval(-86400) } ?? .distantPast, isDeep = look.mails.contains { $0.date < last }
         finding.news = look.ids.map { id in
+            let wasThere = look.uids[id].map { $0 < (next ?? 0) } ?? false
             // Without words when they are known already, or are too many to be read. Those are the oldest.
-            guard let mail = new[id] else { var news = News(id: id, alert: AlertDraft(title: "", body: "")); news.isLate = isDeep; return news }
+            guard let mail = new[id] else { var news = News(id: id, alert: AlertDraft(title: "", body: "")); news.isLate = wasThere || isDeep; return news }
             var news = News(id: id, alert: AlertDraft(title: mail.who, body: mail.what, details: [Detail("In", address)], link: link(to: mail.thread, in: address)))
-            news.isLate = mail.date < last
+            news.isLate = wasThere || mail.date < last
             return news
         }
         return finding
