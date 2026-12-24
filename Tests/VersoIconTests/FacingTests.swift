@@ -57,6 +57,20 @@ import Testing
         }
     }
 
+    /// Clicks between his arms and legs belong to him, so there has to be something for macOS to find. Nobody may ever see it.
+    @Test func whatTakesTheClicksCannotBeSeen() throws {
+        let icon = IconView(size: 80), root = try #require(icon.layer), disc = try #require(root.sublayers?.first { $0.cornerRadius == 40 })
+        #expect((disc.backgroundColor?.alpha ?? 0) * 255 > 0.99, "with less, clicks could fall through")
+        for page in [0, 0.2, 0.5, 0.8, 1] {
+            func seen(_ isThere: Bool) -> Pixels {
+                disc.isHidden = !isThere
+                return Pixels(draw(104, 104) { $0.setFillColor(gray: page, alpha: 1); $0.fill(CGRect(x: 0, y: 0, width: 104, height: 104)); root.render(in: $0) })
+            }
+            let most = zip(seen(true).bytes, seen(false).bytes).map { abs(Int($0) - Int($1)) }.max() ?? 0
+            #expect(most <= (page == 1 ? 0 : 1), "on a page of \(page) it is \(most) steps of 255")
+        }
+    }
+
     @Test func theNumberWearsTheTheme() throws {
         let icon = IconView(size: 80)
         icon.setBadge(3)

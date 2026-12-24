@@ -198,11 +198,12 @@ final class IconView: NSView {
 
     private func layOut() {
         CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
-        // Barely visible, but enough for macOS to count the gaps between the spider's legs as part of the icon. Fully
-        // transparent corners still let clicks through to whatever is underneath.
+        // Something for macOS to find, so that the gaps between the spider's legs count as part of the icon. Fully transparent
+        // corners still let clicks through to whatever is underneath. One step of 255 is enough for that, and in white nobody can
+        // see it on any page. Any more was visible as a faint disc.
         touch.frame = area
         touch.cornerRadius = size / 2
-        touch.backgroundColor = CGColor(gray: 0, alpha: 0.02)
+        touch.backgroundColor = CGColor(gray: 1, alpha: 1 / 255)
         // Hangs from its top edge, so it swings like something on a thread.
         tilt.anchorPoint = CGPoint(x: 0.5, y: 1)
         tilt.bounds = CGRect(origin: .zero, size: area.size)
