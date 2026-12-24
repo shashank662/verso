@@ -148,6 +148,19 @@ struct PinTests {
         #expect(a.requests.isEmpty && b.requests.isEmpty)
     }
 
+    /// The pipelines of a merge request go by its name and not by that of the branch.
+    @Test func branchesWithAMergeRequest() async throws {
+        let server = try TestServer { _ in
+            let reply = #"{"name":"quiz","pipelines":{"nodes":[\#(Self.pipeline(ref: "refs/merge-requests/3952/head"))]}}"#
+            return .text(#"{"data":{"p0":\#(reply),"p1":\#(reply)}}"#)
+        }
+        let branch = Pin(server: server.url(), project: "web/quiz", ref: "feat/timer"), any = Pin(server: server.url(), project: "web/quiz")
+        let answers = await source(branch.server).look([branch, any])
+        let state = try #require(try answers[branch]?.get())
+        #expect(state.word == "Deployed" && state.ref == "feat/timer" && state.link != nil, "\(state)")
+        #expect(try answers[any]?.get().ref == "!3952")
+    }
+
     @Test func wildcard() async throws {
         let server = try TestServer { request in
             let first = #"{"data":{"p0":{"pipelines":{"nodes":[{"id":"1","ref":"main"},{"id":"gid://gitlab/Ci::Pipeline/9","ref":"release-19"},{"id":"gid://gitlab/Ci::Pipeline/8","ref":"release-18"}]}}}}"#

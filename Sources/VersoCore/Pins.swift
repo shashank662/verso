@@ -198,6 +198,9 @@ extension Pin {
         return Link(pin: pin, lookup: lookup)
     }
 
+    /// One branch, and not a pattern or whichever is the newest.
+    private var isExact: Bool { ref?.contains("*") == false }
+
     func matches(_ value: String) -> Bool {
         guard let ref else { return true }
         // Only * is special. Match the two ends first so the last piece cannot overlap an earlier one.
@@ -335,10 +338,11 @@ extension Pin {
                     var pipeline = project.pipeline
                     if ids[pin] == nil {
                         guard let nodes = project.pipelines?.nodes, !nodes.contains(where: { $0?.ref == nil }) else { continue }
-                        pipeline = nodes.compactMap { $0 }.first { pin.matches($0.ref ?? "") }
+                        // Asked for a branch, GitLab also counts the pipelines of its merge request, which go by another name.
+                        pipeline = nodes.compactMap { $0 }.first { pin.isExact || pin.matches($0.ref ?? "") }
                         if pipeline == nil, finding || nodes.isEmpty { answers[pin] = .success(State(word: "No pipeline yet", name: name)); continue }
                     }
-                    guard let pipeline, let ref = pipeline.ref, pin.matches(ref) else { continue }
+                    guard let pipeline, let ref = pipeline.ref, pin.isExact || pin.matches(ref) else { continue }
                     if finding {
                         guard let id = pipeline.id, id.wholeMatch(of: /gid:\/\/gitlab\/Ci::Pipeline\/\d+/) != nil else { continue }
                         ids[pin] = id
@@ -348,6 +352,7 @@ extension Pin {
                     guard pipeline.status != nil, let jobs = pipeline.jobs?.nodes, !jobs.contains(where: { $0 == nil }) else { continue }
                     var state = judge(pipeline)
                     (state.name, state.link) = (name, pin.destination(pipeline.path))
+                    state.ref = clean(pin.isExact ? pin.ref : ref.firstMatch(of: /^refs\/merge-requests\/(\d+)\//).map { "!" + $0.1 } ?? ref, 80)
                     answers[pin] = .success(state)
                 }
             }
