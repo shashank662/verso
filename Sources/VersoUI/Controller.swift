@@ -190,7 +190,7 @@ public final class Controller {
         icon.onFolder = { [weak self] in self?.learnMoves(in: $0) }
         icon.onText = { [weak self] text in
             guard let self else { return }
-            if model.addIdea(text) { say(SpeechNote(title: "Saved to Ideas", text: WatchJudge.clip(text, to: 120), lasts: 3)) }
+            if model.addIdea(text) { say(SpeechNote(title: "Saved to Ideas", text: WatchJudge.clip(text, to: 120), lasts: 3, sign: Pose.idea.symbol)) }
         }
         icon.makeMenu = { [weak self] in self?.menu() ?? NSMenu() }
 
@@ -246,7 +246,7 @@ public final class Controller {
             guard let self else { return }
             perform([.idea], else: .happy)
             guard panel?.isVisible != true else { return }
-            say(SpeechNote(title: "Voice note saved", lasts: 2.5))
+            say(SpeechNote(title: "Voice note saved", lasts: 2.5, sign: Pose.listening.symbol))
         }
         connectPhone()
         engine.announce = { [weak self] in self?.announce($0) }
@@ -290,7 +290,7 @@ public final class Controller {
         var hasSeenAll = false
         let window = welcome ?? FloatingPanel(size: WelcomeView.size), close: @MainActor () -> Void = { [weak self] in
             // Said once. Whoever comes from Settings knows the way there.
-            self?.endSetup(isFirst && !hasSeenAll ? SpeechNote(title: "The rest is in Settings", text: "Right-click me to get there, whenever you like.", lasts: 6) : nil)
+            self?.endSetup(isFirst && !hasSeenAll ? SpeechNote(title: "The rest is in Settings", text: "Right-click me to get there, whenever you like.", lasts: 6, sign: "gearshape") : nil)
         }
         window.title = "Set up Verso"
         window.hasShadow = true
@@ -1428,7 +1428,7 @@ public final class Controller {
         let steps = mine.map { Detail("You", alert.todos[$0].text) } + (mine.isEmpty && !others.isEmpty ? [Detail("To-dos", "\(others.count), but it isn’t clear for whom")] : [])
         return SpeechNote(id: id, title: alert.title, text: alert.body, details: steps + alert.details.filter { !alert.body.contains($0.value) },
                           mood: alert.level == .warning ? .late : alert.level == .good ? .good : nil, choices: choices,
-                          lasts: lasts(alert), alerts: [alert.id])
+                          lasts: lasts(alert), alerts: [alert.id], sign: alert.level == .info ? Pose.candidates(for: alert, source: store.watches.first { $0.id == alert.watchID }?.source).first?.symbol : nil)
     }
 
     /// The user's to-dos from a meeting go on the board. The bubble only goes once they are there.

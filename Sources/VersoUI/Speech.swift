@@ -63,7 +63,7 @@ struct SpeechNote: Identifiable, Equatable {
         if !reminders.isEmpty { return "bell" }
         if let first = mentions.first { return first.start == nil ? "gift" : "calendar" }
         if let mood { return mood == .good ? "checkmark" : "exclamationmark" }
-        return answer != nil ? "sparkles" : nil
+        return answer != nil ? "sparkles" : alerts.isEmpty ? nil : "bell"
     }
 
     /// The parts that are said, in this order. What there is to press is there from the start.
