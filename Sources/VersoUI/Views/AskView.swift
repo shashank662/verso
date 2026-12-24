@@ -11,7 +11,7 @@ struct AskView: View {
         }
         .onChange(of: model.isOpen, initial: true) {
             guard model.isOpen else { return }
-            model.ask.lookAround(); model.ask.markRead(); model.ask.lookForThreads()
+            model.lookAround(); model.ask.markRead(); model.ask.lookForThreads()
         }
         .onChange(of: model.ask.open) { if model.ask.open == nil { model.ask.lookForThreads() } }
     }
@@ -138,8 +138,8 @@ private struct ChatPage: View {
                 IconButton(symbol: "chevron.left", name: "All chats", size: 24) { desk.show(nil) }
                 Text(chat.title).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 6)
-                if let place = model.place(of: chat) {
-                    Button { model.visit(place) } label: {
+                if model.canVisit(chat) {
+                    Button { model.visit(chat) } label: {
                         HStack(spacing: 4) { Text(chat.assistant.title); Image(systemName: "arrow.up.forward").font(.system(size: 9, weight: .semibold)) }
                             .font(Theme.smallStrong).foregroundStyle(Theme.ink2).padding(.horizontal, 6).frame(height: 24).contentShape(.rect)
                     }

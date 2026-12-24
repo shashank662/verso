@@ -47,8 +47,17 @@ struct AssistantReaderTests {
         func begin(_ more: String) -> String { #"{"type":"system","subtype":"init","session_id":"s-1"\#(more)}"# }
         for fine in [#","tools":["WebFetch","WebSearch"],"mcp_servers":[]"#, #","tools":[]"#] { #expect(read(.claude, [begin(fine), result("Hi")]).last == .done, "\(fine)") }
         for wrong in ["", #","tools":["WebSearch","Bash"]"#, #","tools":["Read"],"mcp_servers":[]"#, #","tools":["WebSearch"],"mcp_servers":[{"name":"files","status":"connected"}]"#] {
-            #expect(read(.claude, [begin(wrong), message, start("text"), part("Hi"), result("Hi")]) == [.failed("Claude has access to more than it should have here, so I stopped it.")], "\(wrong)")
+            #expect(read(.claude, [begin(wrong), message, start("text"), part("Hi"), result("Hi")]) == [.failed(AssistantReader.tooMuch)], "\(wrong)")
         }
+    }
+
+    /// Not a word about what it has been given is no better.
+    @Test func claudeThatDoesntSayWhatItHas() {
+        for first in [message, start("text"), part("Hi"), result("Hi"), #"{"type":"assistant","session_id":"s-1","message":{"content":[{"type":"text","text":"Hi"}]}}"#, #"{"type":"user","message":{}}"#, #"{"type":"assistant","parent_tool_use_id":"t"}"#] {
+            #expect(read(.claude, [first, begin, part("Hi"), result("Hi")]) == [.failed(AssistantReader.tooMuch)], "\(first)")
+        }
+        #expect(read(.claude, [#"{"type":"system","subtype":"status"}"#, #"{"type":"rate_limit_event"}"#, begin, result("Hi")]).last == .done, "it may clear its throat first")
+        #expect(read(.claude, [result("Not logged in", isError: true)]) == [.failed("Not logged in")], "but may say at once why it can’t")
     }
 
     private func said(_ text: String, _ phase: String? = nil) -> String { #"{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"\#(text)"\#(phase.map { #","phase":"\#($0)""# } ?? "")}}"# }
@@ -113,7 +122,17 @@ struct AssistantReaderTests {
     @Test func nothingThatLooksLikeAKeyIsShown() {
         #expect(AssistantTools.explained("Bad key sk-ant-api03-Ab1Cd2Ef3Gh4Ij5Kl6Mn7 for you", .claude) == "Bad key … for you")
         #expect(AssistantTools.explained("header eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.x refused", .chatgpt) == "header … refused")
-        #expect(AssistantTools.explained("Can’t write /Users/somebody/Library/Application2 and extraordinarilylongwordswithoutnumbers", .claude).hasSuffix("/Users/somebody/Library/Application2 and extraordinarilylongwordswithoutnumbers"))
+        for (problem, shown) in [
+            ("only letters aBcDeFgHiJkLmNoPqRsTuVwXyZ here", "only letters … here"), ("small ones abcdefghijklmnopqrstuvwxyzabcdefgh too", "small ones … too"),
+            ("begins with /Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8/Qr9St0Uv1Wx2Yz3Ab4Cd5E= so", "begins with /…/… so"), ("https://me:hunter2@example.com/x failed", "https://…@example.com/x failed"),
+            ("https://example.com/x?key=a1b2c3&page=2", "https://example.com/x?key=…&page=2"), ("Authorization: Bearer a1b2c3d4", "Authorization: Bearer …"), (#"{"token":"a1b2c3d4","code":7}"#, #"{"token":"…","code":7}"#),
+        ] { #expect(AssistantTools.explained(problem, .t3code) == shown, "\(AssistantTools.explained(problem, .t3code))") }
+        for fine in ["Can’t write /Users/somebody/Library/Application2/Some Folder", "Your token expired yesterday", "Invalid API key · Please try later", "You’ve hit your limit, resets 3:30pm (Asia/Calcutta)", "No model called gpt-6.3-astra", "HTTP 503 from api.example.com"] {
+            #expect(AssistantTools.explained(fine, .t3code) == fine, "\(AssistantTools.explained(fine, .t3code))")
+        }
+        // Cut before it is looked at, the first half of a key would stay.
+        let long = AssistantTools.explained(String(repeating: "word ", count: 56) + "then sk-ant-api03-Ab1Cd2Ef3Gh4Ij5Kl6Mn7", .claude)
+        #expect(long.count <= 300 && !long.contains("sk-ant"), "\(long)")
     }
 
     @Test func links() {
@@ -159,12 +178,14 @@ struct ThreadReportTests {
         #expect(report.words(of: "r1") == "Done" && report.words(of: "r2") == "Other" && report.words(of: "r3") == "")
         #expect(report.said.count == 4 && report.said[0].isMine && !report.said[1].isMine)
         #expect(report.link == "https://app.t3.codes/threads/e/t1")
+        #expect(report.count == 5 && !report.isBusy, "all of them count")
     }
 
     @Test func theList() throws {
         let list = try #require(ThreadReport.list(#"[{"threadId":"a","title":"One","status":"running","settled":false,"link":"l","updatedAt":"2026-12-24T10:00:00.123Z"},{"threadId":"b","title":"Away","settled":true},{"threadId":"c","relationshipToParent":"subagent"},{"title":"none"},{"threadId":"d","title":"Two","status":"idle","updatedAt":"2026-12-24T10:00:00Z"}]"#))
         #expect(list.map(\.id) == ["a", "d"] && list[0].isBusy && !list[1].isBusy)
-        #expect(abs(list[0].date.timeIntervalSince(list[1].date) - 0.123) < 0.001)
+        #expect(abs(list[0].date.timeIntervalSince(list[1].date) - 0.123) < 0.001 && list[0].begun == nil)
+        #expect(ThreadReport.list(#"[{"threadId":"a","createdAt":"2026-12-24T10:00:00.000Z"}]"#)?.first?.begun == list[1].date)
         #expect(ThreadReport.list(#"[{"threadId":"b","title":"Away","settled":true}]"#, withSettled: true)?.map(\.id) == ["b"])
         #expect(ThreadReport.list("[]") == [] && ThreadReport.list("No project") == nil && ThreadReport.list("{}") == nil)
     }

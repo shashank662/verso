@@ -89,6 +89,8 @@ public enum AssistantFind: Hashable, Sendable { case there(session: String, run:
 /// A chat in the assistant's own list.
 public struct AssistantThread: Identifiable, Hashable, Sendable {
     public var id: String, title: String, link: String, isBusy: Bool, date: Date
+    /// nil when that isn't said.
+    public var begun: Date?
     public struct Said: Hashable, Sendable { public var isMine: Bool, run: String, text: String }
 }
 
@@ -113,7 +115,7 @@ public protocol AssistantLine: Sendable {
 /// Turns the lines that Claude's and ChatGPT's tools print into what has been said.
 struct AssistantReader {
     private(set) var text = "", isOver = false
-    private var session = "", problem: String?, block: String?, heardParts = false, isFinal = false, hasBegun = false
+    private var session = "", problem: String?, block: String?, heardParts = false, isFinal = false, hasBegun = false, isChecked = false
     let assistant: Assistant
 
     init(_ assistant: Assistant) { self.assistant = assistant }
@@ -128,10 +130,11 @@ struct AssistantReader {
         guard !isOver else { return [] }
         isOver = true
         if output.timedOut { return [.failed("It took too long, so I stopped waiting.")] }
-        let last = output.err.split(whereSeparator: \.isNewline).last { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.map { WatchJudge.clip(String($0), to: 240) }
-        return [.failed(problem ?? last ?? Self.silence)]
+        let last = output.err.split(whereSeparator: \.isNewline).last { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        return [.failed(problem ?? last.map(String.init) ?? Self.silence)]
     }
     static let silence = "It ended without an answer."
+    static let tooMuch = "Claude may have access to more than it should have here, so I stopped it."
 
     /// There is only a chat to come back to once something has been said in it.
     private mutating func said() -> [AssistantEvent] {
@@ -142,20 +145,23 @@ struct AssistantReader {
 
     private mutating func finish(_ problem: String?) -> [AssistantEvent] {
         isOver = true
-        if let problem { return [.failed(problem.isEmpty ? Self.silence : WatchJudge.clip(problem, to: 300))] }
+        if let problem { return [.failed(problem.isEmpty ? Self.silence : problem)] }
         return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? [.failed("It had nothing to say.")] : said() + [.done]
     }
 
     /// `claude -p --output-format stream-json --include-partial-messages`
     private mutating func claude(_ type: String, _ event: [String: Any]) -> [AssistantEvent] {
         if let id = event["session_id"] as? String { session = id }
+        // It says what it has been given before it begins. More than that, or not a word about it, and it does not get to begin.
+        let isRefusal = type == "result" && event["is_error"] as? Bool == true
+        if !isChecked, ["stream_event", "assistant", "user", "result"].contains(type), !isRefusal { return finish(Self.tooMuch) }
         // Said by one of its helpers and not to the user.
         if event["parent_tool_use_id"] is String { return [] }
         switch type {
         case "system" where event["subtype"] as? String == "init":
-            // It says what it has been given before it begins. More than that, and it does not get to begin.
             let tools = event["tools"] as? [String]
-            if tools == nil || !Set(tools ?? []).isSubset(of: AssistantTools.allowed) || (event["mcp_servers"] as? [Any])?.isEmpty == false { return finish("Claude has access to more than it should have here, so I stopped it.") }
+            if tools == nil || !Set(tools ?? []).isSubset(of: AssistantTools.allowed) || (event["mcp_servers"] as? [Any])?.isEmpty == false { return finish(Self.tooMuch) }
+            isChecked = true
             return []
         case "stream_event":
             guard let part = event["event"] as? [String: Any] else { return [] }
@@ -186,7 +192,7 @@ struct AssistantReader {
             if event["is_error"] as? Bool == true {
                 guard result.isEmpty else { return finish(result) }
                 // The reason is in what the tool says at its end.
-                problem = (event["errors"] as? [String])?.first.map { WatchJudge.clip($0, to: 300) }
+                problem = (event["errors"] as? [String])?.first
                 return []
             }
             if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text = result }
@@ -212,7 +218,7 @@ struct AssistantReader {
         case "turn.completed": return finish(nil)
         case "turn.failed": return finish((event["error"] as? [String: Any])?["message"] as? String ?? problem ?? "")
         // Also said when it only has to connect again, so this alone is not the end.
-        case "error": problem = (event["message"] as? String).map { WatchJudge.clip($0, to: 300) }; return []
+        case "error": problem = event["message"] as? String; return []
         default: return []
         }
     }
@@ -222,6 +228,8 @@ struct AssistantReader {
 struct ThreadReport: Equatable {
     var id = "", run = "", link = "", status = "", activeRun: String?, latestRun: String?, questions = 0, error: String?
     var said: [AssistantThread.Said] = []
+    /// All messages in it, also those that nobody has said.
+    var count = 0
 
     init?(_ json: String) {
         // Something may have been printed before it.
@@ -231,7 +239,9 @@ struct ThreadReport: Equatable {
         self.id = id
         (run, link, status) = (all["runId"] as? String ?? "", thread["link"] as? String ?? "", thread["status"] as? String ?? "")
         (activeRun, latestRun, questions, error) = (thread["activeRunId"] as? String, thread["latestRunId"] as? String, thread["pendingRequestCount"] as? Int ?? 0, all["error"] as? String)
-        said = (all["messages"] as? [[String: Any]] ?? []).compactMap { message in
+        let messages = all["messages"] as? [[String: Any]] ?? []
+        count = messages.count
+        said = messages.compactMap { message in
             guard let role = message["role"] as? String, role == "user" || role == "assistant", let text = message["text"] as? String, !text.isEmpty else { return nil }
             return .init(isMine: role == "user", run: message["runId"] as? String ?? "", text: text)
         }
@@ -240,8 +250,9 @@ struct ThreadReport: Equatable {
     /// Whether an answer is still to come. A message to a busy thread waits for its turn, so another run may be at work first.
     func isWorking(on run: String) -> Bool {
         if let activeRun { return activeRun == run || words(of: run).isEmpty }
-        return !["idle", "completed", "failed", "cancelled", "interrupted", "rolled_back"].contains(status)
+        return isBusy
     }
+    var isBusy: Bool { activeRun != nil || !["idle", "completed", "failed", "cancelled", "interrupted", "rolled_back"].contains(status) }
 
     /// The last thing it said in this run. What it said before that was about what it is doing.
     func words(of run: String) -> String { said.last { !$0.isMine && $0.run == run }?.text ?? "" }
@@ -251,8 +262,8 @@ struct ThreadReport: Equatable {
         return all.compactMap { thread in
             // What was put away there is not brought back up here.
             guard let id = thread["threadId"] as? String, withSettled || thread["settled"] as? Bool != true, thread["relationshipToParent"] as? String != "subagent" else { return nil }
-            let date = (thread["updatedAt"] as? String).flatMap { try? Date($0, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: $0.contains("."))) }
-            return AssistantThread(id: id, title: thread["title"] as? String ?? "", link: thread["link"] as? String ?? "", isBusy: thread["status"] as? String == "running", date: date ?? .distantPast)
+            func date(_ name: String) -> Date? { (thread[name] as? String).flatMap { try? Date($0, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: $0.contains("."))) } }
+            return AssistantThread(id: id, title: thread["title"] as? String ?? "", link: thread["link"] as? String ?? "", isBusy: thread["status"] as? String == "running", date: date("updatedAt") ?? .distantPast, begun: date("createdAt"))
         }
     }
 }
@@ -317,9 +328,20 @@ public final class AssistantTools: AssistantLine {
         case .chatgpt where has("not logged in", "401 unauthorized", "codex login", "log in again", "sign in again"): "ChatGPT isn’t signed in. Open its app, sign in there and try again."
         case .t3code where has("no running t3 code server", "could not reach the t3 code server"): "T3 Code isn’t running. Open it and try again."
         case .t3code where has("no t3 code project matches"): "T3 Code doesn’t know this folder yet. Open it there once as a project."
-        // Whatever looks like a key or a token stays out of it.
-        default: problem.replacing(/[A-Za-z0-9_\-.+\/=]{24,}/) { word in word.output.contains(where: \.isNumber) && word.output.contains(where: \.isLetter) && !word.output.hasPrefix("/") ? "…" : String(word.output) }
+        default: WatchJudge.clip(redacted(problem), to: 300)
         }
+    }
+
+    /// Whatever could be a password, a key or a token stays out of it. Better a word too few than one too many: this gets into
+    /// the chat, the bubble and onto the iPhone.
+    static func redacted(_ problem: String) -> String {
+        func isSecret(_ word: Substring, from length: Int) -> Bool {
+            word.count >= length && (word.count >= 32 || word.contains(where: \.isNumber) && word.contains(where: \.isLetter) || word.dropFirst().contains(where: \.isUppercase) && word.contains(where: \.isLowercase))
+        }
+        return problem
+            .replacing(/:\/\/[^\/\s@]+@/, with: "://…@")
+            .replacing(/((?i:key|token|secret|password|passwd|credentials?|authorization|bearer|cookie)["']?\s*[:= ]\s*["']?(?:(?i:bearer|basic)\s+)?)([^\s"',;&]+)/) { found in String(found.output.1) + (isSecret(found.output.2, from: 6) ? "…" : String(found.output.2)) }
+            .replacing(/[A-Za-z0-9_\-.+=~%]{20,}/) { isSecret($0.output, from: 20) ? "…" : String($0.output) }
     }
 
     public func ask(_ question: AssistantQuestion, heard: @escaping Heard) async {
@@ -361,7 +383,7 @@ public final class AssistantTools: AssistantLine {
     /// The tool explains itself in its last line.
     private static func problem(_ output: Shell.Output) -> String {
         let last = output.err.split(whereSeparator: \.isNewline).last { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        return output.timedOut || last == nil ? "T3 Code didn’t answer. Open it and try again." : explained(WatchJudge.clip(String(last ?? ""), to: 240), .t3code)
+        return output.timedOut || last == nil ? "T3 Code didn’t answer. Open it and try again." : explained(String(last ?? ""), .t3code)
     }
 
     private func askThread(_ tool: String, _ question: AssistantQuestion, _ heard: @escaping Heard) async {
@@ -380,11 +402,12 @@ public final class AssistantTools: AssistantLine {
     /// Threads go on by themselves. This only looks how far they are.
     public func follow(_ session: String, run: String, heard: @escaping Heard) async {
         guard let tool = tool(.t3code) else { return heard(.failed("T3 Code isn’t on this Mac any more.")) }
-        var run = run, link = "", looks = 0, misses = 0, silences = 0, before = ""
+        var run = run, told = "", looks = 0, misses = 0, silences = 0, before = ""
         // Whatever takes longer than half a day is better looked at over there.
         let end = ContinuousClock.now + .seconds(43_200)
         while ContinuousClock.now < end {
-            let pause = pauses[min(looks, pauses.count - 1)]
+            // What goes on is only certain for as long as nothing else has begun, so an answer without a name gets one at once.
+            let pause = run.isEmpty && looks == 0 ? 0 : pauses[min(looks, pauses.count - 1)]
             looks += 1
             try? await Task.sleep(for: .seconds(pause), tolerance: .seconds(pause / 5))
             guard !Task.isCancelled else { return }
@@ -397,14 +420,15 @@ public final class AssistantTools: AssistantLine {
                 continue
             }
             misses = 0
+            // It was the answer to a question of its own. The tool itself waits for the same one then.
             if run.isEmpty { run = report.activeRun ?? report.latestRun ?? "" }
-            if link.isEmpty, !report.link.isEmpty { link = report.link; heard(.began(session: session, run: run, link: link)) }
+            if told != run + "\n" + report.link { told = run + "\n" + report.link; heard(.began(session: session, run: run, link: report.link)) }
             let words = report.words(of: run)
             if !words.isEmpty, words != before { before = words; heard(.text(words)) }
             if report.questions > 0 { return heard(.asks) }
             if report.isWorking(on: run) { continue }
             guard words.isEmpty else { return heard(.done) }
-            if let error = report.error { return heard(.failed(WatchJudge.clip(error, to: 300))) }
+            if let error = report.error { return heard(.failed(Self.explained(error, .t3code))) }
             // Between two steps there can be a moment in which nothing seems to go on.
             silences += 1
             if silences > 3 { return heard(.failed(AssistantReader.silence)) }
@@ -420,24 +444,30 @@ public final class AssistantTools: AssistantLine {
         return ThreadReport.list(answer.all, withSettled: withSettled).map { .success($0) } ?? .failure(CheckProblem(Self.problem(answer.output)))
     }
 
+    /// How many messages are looked through. With fewer in it, a thread has been read from its beginning.
+    static let depth = 200
+
     public func find(_ question: AssistantQuestion, since: Date, known: Set<String>) async -> AssistantFind {
         guard let tool = tool(.t3code) else { return .unknown("T3 Code isn’t on this Mac.") }
         func plain(_ text: String) -> String { text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
-        let text = plain(question.text)
+        let text = plain(question.text), isNew = question.session.isEmpty
         var sessions = [question.session]
-        if question.session.isEmpty {
+        if isNew {
             switch await threads(in: question.place, withSettled: true) {
             case .failure(let problem): return .unknown(problem.message)
-            // Clocks are never quite the same.
-            case .success(let all): sessions = all.filter { $0.date > since.addingTimeInterval(-60) }.map(\.id)
+            // Clocks are never quite the same. One that doesn't say when it was begun could be it as well.
+            case .success(let all): sessions = all.filter { $0.begun.map { $0 > since.addingTimeInterval(-60) } ?? true }.map(\.id)
             }
         }
+        var isCertain = sessions.count <= 20
         for session in sessions.prefix(20) {
-            let answer = await call(tool, ["thread", "show", session, "--json", "--messages", "30"])
+            let answer = await call(tool, ["thread", "show", session, "--json", "--messages", "\(Self.depth)"])
             guard let report = ThreadReport(answer.all) else { return .unknown(Self.problem(answer.output)) }
             if let mine = report.said.last(where: { $0.isMine && !known.contains($0.run) && plain($0.text) == text }) { return .there(session: report.id, run: mine.run, link: report.link) }
+            // It could be further up, or be waiting for its turn. A new thread shows its first question at once.
+            if report.count >= Self.depth || (isNew ? !report.said.contains(where: \.isMine) : report.isBusy) { isCertain = false }
         }
-        return sessions.count > 20 ? .unknown("There is too much going on in T3 Code to find it.") : .nowhere
+        return isCertain ? .nowhere : .unknown("There is a lot going on in T3 Code. Look for it there.")
     }
 
     public func said(in session: String) async -> [AssistantThread.Said]? {

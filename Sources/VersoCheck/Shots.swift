@@ -110,7 +110,7 @@ enum Shots {
                 line.calls.first?.end(.failed("You’ve hit your limit · resets 3 pm"))
                 await panel("ask-trouble", .ask)
             }
-            model.canVisit = ["claude": true]
+            model.app = PretendLine.app
             line.threads = .success([
                 AssistantThread(id: "a", title: "Preload the next question", link: "", isBusy: true, date: .now.addingTimeInterval(-90)),
                 AssistantThread(id: "b", title: "Move the timer to the server’s end time", link: "", isBusy: false, date: .now.addingTimeInterval(-7000)),

@@ -104,13 +104,17 @@ extension Store {
         }
     }
 
-    public func setRun(_ run: String, of answer: Int) { write { try db.run("UPDATE messages SET run = ? WHERE id = ?", run, answer) } }
+    /// What the assistant calls its answers, in all chats.
+    public func namedRuns(besides marks: Set<String> = []) -> Set<String> {
+        Set((try? db.query("SELECT DISTINCT run FROM messages WHERE run <> ''") { $0.text(0) }) ?? []).subtracting(marks)
+    }
 
+    /// All of it at once, so that an answer that is on its way never lacks what is known about it. nil leaves `run` as it is.
     /// Returns false when it could not be saved.
     @discardableResult
-    public func setAnswer(_ id: Int, in chat: Int, _ body: String, _ state: ChatMessage.State, problem: String = "", isUnread: Bool, now: Date = .now) -> Bool {
+    public func setAnswer(_ id: Int, in chat: Int, _ body: String, _ state: ChatMessage.State, problem: String = "", run: String? = nil, isUnread: Bool, now: Date = .now) -> Bool {
         write {
-            try db.run("UPDATE messages SET body = ?, state = ?, problem = ? WHERE id = ?", body, state.rawValue, problem, id)
+            try db.run("UPDATE messages SET body = ?, state = ?, problem = ?, run = COALESCE(?, run) WHERE id = ?", body, state.rawValue, problem, run, id)
             try db.run("UPDATE chats SET updated_at = ?, unread = ? WHERE id = ?", now, isUnread, chat)
             try loadChats()
             return true

@@ -30,6 +30,10 @@ final class PretendLine: AssistantLine, @unchecked Sendable {
     var said: [AssistantThread.Said]? { get { lock.withLock { words } } set { lock.withLock { words = newValue } } }
 
     init(_ here: Set<Assistant> = Set(Assistant.allCases)) { self.here = here }
+    /// Their apps, as macOS would name them.
+    static func app(_ link: URL) -> (place: URL, id: String)? {
+        ["claude": "com.anthropic.claude", "codex": "com.openai.chat", "t3code": "com.t3tools.t3code"][link.scheme ?? ""].map { (URL(filePath: "/Applications/\($0).app"), $0) }
+    }
     func isHere(_ assistant: Assistant) -> Bool { lock.withLock { here.contains(assistant) } }
     private func take(_ question: AssistantQuestion, _ run: String?, _ heard: @escaping Heard) async {
         let call = Call(question, run: run, heard: heard)
@@ -81,8 +85,8 @@ extension Drive {
         guard let panel = controller.panel else { return expect(false, "the panel opens") }
         let hands = Hands(window: panel), model = controller.model, desk = model.ask, store = controller.store
         var visited: [URL] = []
-        model.visit = { visited.append($0) }
-        model.canVisit = ["claude": true, "codex": true, "t3code": true]
+        model.visitIn = { link, app in if app.lastPathComponent == "com.anthropic.claude.app" { visited.append(link) } }
+        model.app = PretendLine.app
 
         // The first question
         await hands.type("What is **a monad**?")
@@ -122,6 +126,11 @@ extension Drive {
         await hands.click("Open in Claude")
         await eventually("the app itself is one click away") { visited.last?.absoluteString.hasPrefix("claude://claude.ai/new?q=And%20in") == true }
         expect(desk.drafts[store.chats[0].id] == "too early", "half-written words wait")
+        model.app = { _ in (URL(filePath: "/Applications/Other.app"), "com.example.other") }
+        await hands.click("Open in Claude")
+        await eventually("an app that has taken these links over meanwhile doesn’t get the question") { model.toast?.text.hasPrefix("Claude can’t be opened") == true && visited.count == 1 }
+        expect(!model.canVisit(store.chats[0]), "and is not offered any more")
+        model.app = PretendLine.app
 
         // Back to the list
         await hands.escape()
@@ -220,9 +229,9 @@ extension Drive {
         await pause(400)
         guard let panel = controller.panel else { return expect(false, "the panel opens") }
         let hands = Hands(window: panel), model = controller.model, desk = model.ask, store = controller.store, link = "https://app.t3.codes/threads/e/t-1"
-        model.canVisit = ["t3code": true]
+        model.app = PretendLine.app
         var visited: [URL] = [], hasChosen = false
-        model.visit = { visited.append($0) }
+        model.visitIn = { link, _ in visited.append(link) }
         model.chooseFolder = { hasChosen = true }
 
         let asksWhich = await hands.sees("Which project?"); expect(asksWhich, "it needs to know the project")
@@ -325,6 +334,12 @@ extension Drive {
         // An answer that says it is over, from a tool that takes its time to end
         line.calls[3].heard(.failed("No credits left"))
         await eventually("(failed)") { last()?.problem == "No credits left" && last()?.run == "" }
+        try store.db.execute("CREATE TRIGGER full BEFORE UPDATE OF run ON messages BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+        if let answer = desk.messages.last { desk.retry(answer) }
+        await pause(150)
+        expect(line.calls.count == 4 && last().map { $0.state == .failed && $0.problem == "No credits left" } == true && !desk.isBusy(desk.open ?? 0), "nothing goes out when it can’t be written down that it may have", "\(line.calls.count) \(String(describing: last()))")
+        try store.db.execute("DROP TRIGGER full")
+        store.problem = nil
         if let answer = desk.messages.last { desk.retry(answer) }
         await eventually("(asked again)") { line.calls.count == 5 }
         line.calls[3].end()
@@ -344,10 +359,12 @@ extension Drive {
         store.problem = nil
         desk.show(nil)
         expect(store.messages(of: chat ?? 0).last.map { $0.body == "Tested" && $0.state == .done } == true, "and is saved as soon as that works")
+        expect(store.chats.first { $0.id == chat }?.isUnread == true, "nobody was at the Mac when it came, so it is still new")
+        try await answersToQuestions(line, controller)
 
         // Closed before anything was heard
         desk.begin("One more thing", shows: false)
-        await eventually("(asked)") { line.calls.count == 6 }
+        await eventually("(asked)") { line.calls.last?.question.text == "One more thing" }
         controller.stop(); controller.iconWindow.orderOut(nil)
         let later = PretendLine(), back = try await makeController(demo: false, at: store.home, line: later)
         back.start()
@@ -359,6 +376,51 @@ extension Drive {
         expect(back.model.ask.drafts[0] == "Buy milk\n\nHalf a thou", "half-written words are not replaced", "\(back.model.ask.drafts)")
         finish(back)
         finish(controller)
+    }
+
+    /// T3 Code has a question of its own. What answers it gets no name from the tool.
+    private static func answersToQuestions(_ line: PretendLine, _ controller: Controller) async throws {
+        let desk = controller.model.ask, store = controller.store, calls = line.calls.count
+        desk.begin("Tidy up", shows: true)
+        await eventually("(asked)") { line.calls.count == calls + 1 }
+        line.calls[calls].say("Which half?", session: "t-3", run: "r-1"); line.calls[calls].end(.asks)
+        await eventually("(it asks)") { desk.messages.last?.state == .asks }
+        guard let chat = desk.open else { return expect(false, "(open)") }
+        func last() -> ChatMessage? { store.messages(of: chat).last }
+        desk.reply("The left one")
+        await eventually("(answered)") { line.calls.count == calls + 2 }
+        line.calls[calls + 1].heard(.began(session: "t-3", run: "", link: ""))
+        await eventually("it has arrived, even without a name") { last()?.run == AskDesk.Mark.unnamed }
+        line.calls[calls + 1].heard(.began(session: "t-3", run: "r-1", link: ""))
+        line.calls[calls + 1].heard(.text("Which half?"))
+        await eventually("(named)") { last()?.run == "r-1" }
+        expect(desk.live.isEmpty, "what it said before is not said again", "\(desk.live)")
+        line.calls[calls + 1].heard(.began(session: "t-3", run: "", link: ""))
+        line.calls[calls + 1].end()
+        await eventually("and when it has nothing to add, it is simply done") { last().map { $0.state == .done && $0.body == "Done." && $0.run == "r-1" } ?? false }
+
+        // Verso ended before the answer had a name, and meanwhile something else was asked over there.
+        guard let answer = last()?.id else { return }
+        func interrupt(asks: Bool) throws {
+            try store.db.run("UPDATE messages SET state = 'running', body = '', run = ? WHERE id = ?", AskDesk.Mark.unnamed, answer)
+            try store.db.run("UPDATE messages SET state = ? WHERE id = (SELECT MAX(id) FROM messages WHERE chat_id = ? AND is_mine = 0 AND id < ?)", asks ? "asks" : "done", chat, answer)
+        }
+        desk.show(nil)
+        try interrupt(asks: true)
+        desk.pickUp()
+        await eventually("after that it goes on with what had asked, and not with whatever is the latest") { line.calls.count == calls + 3 && line.calls[calls + 2].run == "r-1" }
+        line.calls[calls + 2].say("Tidied", session: "t-3", run: "r-1"); line.calls[calls + 2].end()
+        await eventually("(tidied)") { last()?.body == "Tidied" }
+        let searches = line.searches.count
+        line.found = .nowhere
+        try interrupt(asks: false)
+        desk.pickUp()
+        await eventually("without that it is looked for") { line.searches.count == searches + 1 && last().map { $0.state == .failed && $0.problem.hasPrefix("It has arrived") } ?? false }
+        desk.show(chat)
+        if let answer = desk.messages.last { desk.retry(answer) }
+        await eventually("(looked again)") { line.searches.count == searches + 2 && !desk.isBusy(chat) }
+        expect(line.calls.count == calls + 3 && last()?.run == AskDesk.Mark.unnamed, "but never sent again, because it has arrived", "\(line.calls.count - calls)")
+        desk.show(nil)
     }
 
     /// The tabs in any order.

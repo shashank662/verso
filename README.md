@@ -116,7 +116,7 @@ Events wait in a private folder, so they arrive even if Verso was closed. There 
 Ask one of them under **Ask**, or from any app with `⌃⌥⌘A`. No other window opens. The answer comes into Verso, and if you have closed it meanwhile, the figure tells you when it is there. Every question can begin a new chat or go on with an earlier one.
 
 - **They have to be on your Mac and signed in:** Claude Code for Claude, the ChatGPT app for ChatGPT, T3 Code for its threads. Verso uses their own command line tools and never sees a password. What you ask counts towards your plan there.
-- **Claude and ChatGPT** get your question and what was said in that chat, and nothing else. They have no access to your files and can't run anything on your Mac. Claude may look things up on the web.
+- **Claude and ChatGPT** get your question and what was said in that chat, and nothing else. Verso starts them without any way to your files and without the means to run something on your Mac, and stops them should they try. Claude may look things up on the web.
 - **T3 Code** is different: its threads work in the project you choose, as if you had started them there, and can change files in it. Verso shows the threads that are there already, so you can go on with one of them.
 - An arrow at the top of each chat opens the app itself.
 

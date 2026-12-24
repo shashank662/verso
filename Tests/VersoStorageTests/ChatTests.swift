@@ -136,7 +136,7 @@ final class AssistantToolsTests: HomeTest {
         #expect(written("count") == "1", "it is not tried with fewer restrictions")
         // One that has more tools than it was given is stopped at once, before it has done anything.
         let bold = try pretend(#"cat > /dev/null; echo $$ > "$here/pid"; echo '{"type":"system","subtype":"init","session_id":"s","tools":["WebSearch","Bash"]}'; sleep 60; touch "$here/did""#), start = ContinuousClock.now
-        #expect(await ask(bold, .init(.claude, "Hi")) == [.failed("Claude has access to more than it should have here, so I stopped it.")])
+        #expect(await ask(bold, .init(.claude, "Hi")) == [.failed(AssistantReader.tooMuch)])
         #expect(ContinuousClock.now - start < .seconds(20) && written("did").isEmpty)
         let pid = try #require(pid_t(written("pid")))
         await eventually("it is gone") { kill(pid, 0) != 0 }
@@ -164,7 +164,7 @@ final class AssistantToolsTests: HomeTest {
 
     /// Stopping ends the tool and everything it started, and nothing more is heard of it.
     @Test func stopping() async throws {
-        let tools = try pretend(#"cat > /dev/null; echo $$ > "$here/pid"; echo '{"type":"assistant","session_id":"s","message":{"content":[{"type":"text","text":"One"}]}}'; sleep 60; echo '{"type":"result","result":"Two"}'"#)
+        let tools = try pretend(#"cat > /dev/null; echo $$ > "$here/pid"; echo '{"type":"system","subtype":"init","tools":[]}'; echo '{"type":"assistant","session_id":"s","message":{"content":[{"type":"text","text":"One"}]}}'; sleep 60; echo '{"type":"result","result":"Two"}'"#)
         let asking = Task { [heard] in await tools.ask(.init(.claude, "Hi")) { heard.add($0) } }
         await eventually("the first word comes") { heard.count == 2 }
         let pid = try #require(pid_t(written("pid")))
@@ -213,10 +213,18 @@ final class AssistantToolsTests: HomeTest {
         var tools = try thread(started, [show("running", active: "\"r1\"", questions: 1, said("Which one?"))])
         #expect(await ask(tools, .init(.t3code, "x", place: "/p")).suffix(2) == [.text("Which one?"), .asks])
         // The answer to it goes on with what was running.
-        tools = try thread(#"{"threadId":"t1","requestId":"q","delivery":"answered"}"#, [show("running", active: "\"r1\""), show("completed", said("Thanks"))])
-        #expect(await ask(tools, .init(.t3code, "The first", session: "t1")).suffix(2) == [.text("Thanks"), .done])
+        tools = try thread(#"{"threadId":"t1","requestId":"q","delivery":"answered"}"#, [show("running", active: "\"r1\"", latest: "\"r0\""), show("completed", latest: "\"r2\"", said("Thanks") + "," + said("Something else", "r2"))])
+        #expect(await ask(tools, .init(.t3code, "The first", session: "t1")) == [.began(session: "t1"), .began(session: "t1", run: "r1", link: link), .text("Thanks"), .done], "and not with what was asked after it")
+        let path = file("tool").path
+        tools = AssistantTools(room: room, pauses: [30]) { _ in path }
+        let answering = Task { [heard, tools] in heard.removeAll(); await tools.ask(.init(.t3code, "The first", session: "t1")) { heard.add($0) } }
+        await eventually("it gets its name at once, while nothing else can have begun") { heard.all.contains(.began(session: "t1", run: "r1", link: link)) }
+        answering.cancel()
+        await answering.value
         tools = try thread(started, [show("failed", error: "\"No credits left\"")])
         #expect(await ask(tools, .init(.t3code, "x", place: "/p")).last == .failed("No credits left"))
+        tools = try thread(started, [show("failed", error: "\"Refused: Bearer sk-ant-api03-Ab1Cd2Ef3Gh4Ij5Kl6Mn7\"")])
+        #expect(await ask(tools, .init(.t3code, "x", place: "/p")).last == .failed("Refused: Bearer …"))
         tools = try thread(started, [show("completed")])
         #expect(await ask(tools, .init(.t3code, "x", place: "/p")).last == .failed(AssistantReader.silence))
         #expect(written("count") == "5", "it looks a few times before it believes that")
@@ -233,10 +241,11 @@ final class AssistantToolsTests: HomeTest {
     }
 
     @Test func lookingForAQuestion() async throws {
-        func show(_ id: String, _ messages: String) -> String { #"{"thread":{"threadId":"\#(id)","link":"https://app.t3.codes/threads/\#(id)","status":"idle"},"messages":[\#(messages)],"error":null}"# }
+        func show(_ id: String, _ messages: String, _ status: String = "idle") -> String { #"{"thread":{"threadId":"\#(id)","link":"https://app.t3.codes/threads/\#(id)","status":"\#(status)"},"messages":[\#(messages)],"error":null}"# }
         func mine(_ text: String, _ run: String) -> String { #"{"role":"user","runId":"\#(run)","text":"\#(text)"}"# }
         let now = Date.now, old = now.addingTimeInterval(-3600).ISO8601Format(), new = now.ISO8601Format()
-        try Data(#"[{"threadId":"a","updatedAt":"\#(new)"},{"threadId":"b","updatedAt":"\#(new)","settled":true},{"threadId":"c","updatedAt":"\#(old)"}]"#.utf8).write(to: file("list"))
+        func list(_ more: String = "") throws { try Data(#"[{"threadId":"a","createdAt":"\#(new)"},{"threadId":"b","createdAt":"\#(new)","settled":true},{"threadId":"c","createdAt":"\#(old)","updatedAt":"\#(new)"}\#(more)]"#.utf8).write(to: file("list")) }
+        try list()
         try Data(show("a", mine("Something else", "r1")).utf8).write(to: file("a"))
         try Data(show("b", mine("Fix  the\\nlogin", "r2") + "," + mine("Fix the login", "r3") + #",{"role":"assistant","runId":"r3","text":"Fix the login"}"#).utf8).write(to: file("b"))
         try Data(show("c", mine("Old one", "r4")).utf8).write(to: file("c"))
@@ -244,10 +253,27 @@ final class AssistantToolsTests: HomeTest {
         func find(_ text: String, session: String = "", known: Set<String> = []) async -> AssistantFind { await tools.find(.init(.t3code, text, session: session, place: "/p"), since: now, known: known) }
         #expect(await find("Fix the login") == .there(session: "b", run: "r3", link: "https://app.t3.codes/threads/b"), "also in one that was put away already")
         #expect(await find("Fix the login", known: ["r3"]) == .there(session: "b", run: "r2", link: "https://app.t3.codes/threads/b"), "but not one that has its answer")
-        #expect(await find("Old one") == .nowhere, "threads that nothing has happened in since are not it")
+        #expect(await find("Old one") == .nowhere, "threads that were there before are not it")
         #expect(await find("Something") == .nowhere)
         #expect(await find("Something else", session: "a") == .there(session: "a", run: "r1", link: "https://app.t3.codes/threads/a"))
         #expect(await find("Something else", session: "gone") == .unknown("T3 Code didn’t answer. Open it and try again."), "no answer is not a no")
+
+        // Only a thread that was read to its beginning, and has nothing waiting, can be ruled out.
+        let lost = AssistantFind.unknown("There is a lot going on in T3 Code. Look for it there.")
+        for (count, status, found) in [(199, "idle", AssistantFind.nowhere), (200, "idle", lost), (3, "running", lost), (3, "queued", lost), (3, "completed", .nowhere)] {
+            try Data(show("long", (0..<count).map { mine("Step \($0)", "s\($0)") }.joined(separator: ","), status).utf8).write(to: file("long"))
+            #expect(await find("Fix the login", session: "long") == found, "\(count) messages, \(status)")
+        }
+        #expect(await find("Step 2", session: "long") == .there(session: "long", run: "s2", link: "https://app.t3.codes/threads/long"))
+        try list(#",{"threadId":"long"}"#)
+        #expect(await find("Step 2") == .there(session: "long", run: "s2", link: "https://app.t3.codes/threads/long"), "one that doesn’t say when it was begun could be it")
+        try Data(show("long", "").utf8).write(to: file("long"))
+        #expect(await find("Anything") == lost, "a new one that shows nothing yet could be it as well")
+        try Data(show("long", mine("Another", "x"), "running").utf8).write(to: file("long"))
+        #expect(await find("Anything") == .nowhere, "but not one that began with something else, however busy it is")
+        try list(String(repeating: #",{"threadId":"long"}"#, count: 19))
+        #expect(await find("Anything") == lost, "nobody can look through all of that")
+        try list()
         let closed = try pretend("echo 'No running T3 Code server' >&2; exit 1")
         #expect(await closed.find(.init(.t3code, "x", place: "/p"), since: now, known: []) == .unknown("T3 Code isn’t running. Open it and try again."))
     }

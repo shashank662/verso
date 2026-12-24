@@ -104,6 +104,12 @@ public final class AppModel {
     @ObservationIgnored var chooseFolder: () -> Void = {}
     /// Opens a page or another app. Tests only write down which.
     @ObservationIgnored var visit: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    /// Opens a link in this app and no other.
+    @ObservationIgnored var visitIn: (_ link: URL, _ app: URL) -> Void = { NSWorkspace.shared.open([$0], withApplicationAt: $1, configuration: NSWorkspace.OpenConfiguration()) }
+    /// The app that opens such a link right now, and its identifier.
+    @ObservationIgnored var app: (_ link: URL) -> (place: URL, id: String)? = { link in
+        NSWorkspace.shared.urlForApplication(toOpen: link).flatMap { place in Bundle(url: place)?.bundleIdentifier.map { (place, $0) } }
+    }
     @ObservationIgnored var recordShortcut: (Bool) -> Void = { _ in }
     /// Shows on the icon that something went well. Plays the first of these that has an animation.
     @ObservationIgnored var happy: ([Pose]) -> Void = { _ in }
@@ -346,19 +352,33 @@ public final class AppModel {
         show(.ask)
     }
 
-    /// Where a chat can be seen in the app it belongs to. nil when there is no such app.
-    func place(of chat: Chat) -> URL? {
-        let question = ask.messages.last(where: \.isMine)?.body ?? ""
-        return chat.assistant.links(session: chat.session, link: chat.link, question: question).first { url in
-            if let known = canVisit[url.scheme ?? ""] { return known }
+    /// Where a chat can be seen in the app it belongs to. nil when there is no such app, and without `app` it is on the web.
+    private func way(to chat: Chat) -> (link: URL, app: URL?)? {
+        for link in chat.assistant.links(session: chat.session, link: chat.link, question: ask.messages.last(where: \.isMine)?.body ?? "") {
+            guard let found = app(link) else { continue }
+            if link.scheme == "https" { return (link, nil) }
             // The question goes along, so it has to be the real app and not just any that says it opens these.
-            let app = NSWorkspace.shared.urlForApplication(toOpen: url).flatMap(Bundle.init(url:))?.bundleIdentifier
-            let can = url.scheme == "https" ? app != nil : app?.hasPrefix(chat.assistant.maker) == true
-            canVisit[url.scheme ?? ""] = can
-            return can
+            if found.id.hasPrefix(chat.assistant.maker) { return (link, found.place) }
         }
+        return nil
     }
-    @ObservationIgnored var canVisit: [String: Bool] = [:]
+    /// Remembered while the panel is open, because this is asked again with every word that comes in.
+    func canVisit(_ chat: Chat) -> Bool {
+        let key = "\(chat.assistant.rawValue) \(chat.link)"
+        if let known = visitable[key] { return known }
+        let can = way(to: chat) != nil
+        visitable[key] = can
+        return can
+    }
+    @ObservationIgnored private var visitable: [String: Bool] = [:]
+    /// Somebody may have installed or removed something since the panel was open the last time.
+    func lookAround() { ask.lookAround(); visitable = [:] }
+    /// Looks once more, because another app may have taken these links over since.
+    func visit(_ chat: Chat) {
+        visitable = [:]
+        guard let way = way(to: chat) else { return say("\(chat.assistant.title) can’t be opened. Is its app still there?") }
+        if let app = way.app { visitIn(way.link, app) } else { visit(way.link) }
+    }
 
     func deleteChat(_ chat: Int) {
         guard ask.delete(chat) else { return }

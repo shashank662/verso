@@ -1014,7 +1014,7 @@ public final class Controller {
         makeWay(briefly: true)
         model.now = .now
         applyLook()
-        model.ask.lookAround()
+        model.lookAround()
         // Starts as an idea, unless something half-written is waiting to be finished.
         if model.captureDraft.isEmpty || !model.captureKinds.contains(model.captureKind) { model.captureKind = model.captureKinds.contains(kind) ? kind : .idea }
         let window = capture ?? {
