@@ -205,7 +205,7 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
     private var script: (action: String, frames: [String]) {
         switch self {
         case .idle:
-            ("a calm idle loop", ["neutral", "breathing in, head and shoulders slightly up", "highest point of the breath", "breathing out, hair and clothes drift slightly", "neutral again", "eyes half closed", "eyes closed"])
+            ("a calm idle loop", ["neutral", "breathing in, chest filling, head almost still", "chest full, shoulders slightly up", "breathing out slowly, shoulders settling", "neutral again", "eyes half closed", "eyes closed"])
         case .speaking:
             ("talking to the viewer, as a seamless loop. One hand gestures along at chest height in every frame", ["mouth closed, friendly look", "mouth half open, eyebrows slightly up", "mouth wide open as in “ah”, hand opens towards the viewer", "mouth small and round as in “oh”", "mouth half open, a small nod down", "mouth wide open in a smile, hand turns", "mouth almost closed, back to frame 1"])
         case .paint:

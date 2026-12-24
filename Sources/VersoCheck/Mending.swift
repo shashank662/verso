@@ -441,13 +441,19 @@ enum Sheets {
 
     /// `lines` draws the grid that was not asked for, `stamp` a generator's mark in the last cell, `blade` a long sword in the middle frames.
     static func draw(_ columns: Int, _ rows: Int, count: Int, size: CGSize, backdrop: CGColor = CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1), stamp: Bool = false,
-                     lines: Bool = false, border: Bool = false, tall: CGFloat = 0.7, blade: Bool = false, move: (Int) -> CGPoint = { _ in .zero }) -> CGImage {
+                     lines: Bool = false, border: Bool = false, tall: CGFloat = 0.7, blade: Bool = false, resting: Bool = false, move: (Int) -> CGPoint = { _ in .zero }) -> CGImage {
         let c = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         c.setFillColor(backdrop); c.fill(CGRect(origin: .zero, size: size))
         let w = size.width / CGFloat(columns), h = size.height / CGFloat(rows)
         for i in 0..<count {
             let m = move(i), x = (CGFloat(i % columns) + 0.5) * w + m.x, y = size.height - CGFloat(i / columns + 1) * h + h * 0.08 + m.y
-            figure(c, x, y, h * tall, arm: CGFloat(i % 4) * 0.08)
+            figure(c, x, y, h * tall, arm: resting ? 0.15 : CGFloat(i % 4) * 0.08)
+            // For a blink only the eyes change. A swinging arm would cross the chest we measure.
+            if resting {
+                let high = h * tall, lid = i == 5 || i == 10 ? 0.04 : i == 6 || i == 8 ? 0.01 : 0.08
+                c.setFillColor(CGColor(gray: 0.1, alpha: 1))
+                for dx in [-0.12, 0.06] { c.fill(CGRect(x: x + dx * high, y: y + 0.69 * high, width: 0.06 * high, height: lid * high)) }
+            }
             if blade, (2...4).contains(i) {
                 c.setStrokeColor(CGColor(gray: 0.8, alpha: 1)); c.setLineWidth(h * 0.03)
                 c.move(to: CGPoint(x: x - w * 0.42, y: y + h * 0.3)); c.addLine(to: CGPoint(x: x + w * 0.42, y: y + h * 0.4)); c.strokePath()

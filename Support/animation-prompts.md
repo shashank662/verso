@@ -134,9 +134,9 @@ Using exactly the character in the picture, make one sprite sheet for a short an
 
 Frames:
 1. neutral
-2. breathing in, head and shoulders slightly up
-3. highest point of the breath
-4. breathing out, hair and clothes drift slightly
+2. breathing in, chest filling, head almost still
+3. chest full, shoulders slightly up
+4. breathing out slowly, shoulders settling
 5. neutral again
 6. eyes half closed
 7. eyes closed

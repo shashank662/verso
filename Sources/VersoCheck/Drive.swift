@@ -751,23 +751,40 @@ enum Drive {
         var calm = alert
         calm.level = .good
         expect(Pose.candidates(for: calm, source: .gitlab(server: "")) == [.gitlab, .good, .news], "and anything else after it")
-// Resting: on all day, so it has to be cheap, and it must not freeze
+
+        // Resting: on all day, so it has to be cheap, and it must not freeze
         for (columns, rows, count, size) in [(4, 2, 7, 44.0), (4, 2, 8, 76), (4, 4, 15, 76), (4, 4, 15, 160), (1, 1, 1, 76)] {
             let name = "\(count) frames at \(Int(size)) points"
-            guard let file = try SpriteSheet.convert(try save(Sheets.draw(columns, rows, count: count, size: CGSize(width: 1024, height: 1024)), "rest.png"), into: folder, pose: .idle), Resting.applies(to: file) else { expect(false, "an idle sheet becomes a resting figure", name); continue }
+            guard let file = try SpriteSheet.convert(try save(Sheets.draw(columns, rows, count: count, size: CGSize(width: 1024, height: 1024), resting: true), "rest.png"), into: folder, pose: .idle), Resting.applies(to: file) else { expect(false, "an idle sheet becomes a resting figure", name); continue }
             let rest = try Resting.load(file, size: size, scale: 2, cartoon: false)
             let pictures = Set(rest.images.map(ObjectIdentifier.init)).count, bytes = pictures * rest.images[0].bytesPerRow * rest.images[0].height
             expect(rest.frameRate <= 20 && (12...18).contains(rest.length), "it needs few redraws", "\(name): \(rest.frameRate) a second, \(rest.length) s")
             expect(pictures <= 20 && bytes < 5 << 20, "and little memory", "\(name): \(pictures) pictures, \(bytes / 1024) KB")
-            guard let low = SpriteSheet.Pixels(rest.images[0]), let still = Stance(of: rest) else { expect(false, "there is a figure", name); continue }
-            var highest = 0.0, feet = 0
+            guard let low = SpriteSheet.Pixels(rest.images[0]), let still = Stance(of: rest), let first = low.content(in: (0..<low.width, 0..<low.height)) else { expect(false, "there is a figure", name); continue }
+            let height = Double(first.y.count), middle = Int(still.middle * rest.scale)
+            let chest = first.y.upperBound - Int(0.40 * height)
+            // The measured feet are rounded to whole pixels. Leave out the row that can straddle the belt.
+            let belt = (first.y.upperBound - Int(0.24 * height) + 1) * low.width * 4
+            // Count the partly covered pixels too. The head rises by less than a pixel at the usual size.
+            func change(_ now: SpriteSheet.Pixels, _ indices: [Int]) -> Double {
+                Double(indices.reduce(0) { $0 + Int(now.bytes[$1]) - Int(low.bytes[$1]) }) / 255
+            }
+            let crown = (0..<(first.y.lowerBound + Int(height * 0.2))).map { ($0 * low.width + middle) * 4 + 3 }
+            let leftSide = (0..<middle).map { (chest * low.width + $0) * 4 + 3 }
+            let rightSide = (middle..<low.width).map { (chest * low.width + $0) * 4 + 3 }
+            var highest = 0.0, left = 0.0, right = 0.0, feet = 0, fixed = true
             for image in rest.images {
-                guard let now = SpriteSheet.Pixels(image), let area = now.content(in: (0..<now.width, 0..<now.height)), let first = low.content(in: (0..<low.width, 0..<low.height)) else { continue }
-                highest = max(highest, Double(first.y.lowerBound - area.y.lowerBound) / 2)
+                guard let now = SpriteSheet.Pixels(image), let area = now.content(in: (0..<now.width, 0..<now.height)) else { expect(false, "the figure stays in sight", name); continue }
+                highest = max(highest, change(now, crown))
+                left = max(left, change(now, leftSide))
+                right = max(right, change(now, rightSide))
+                fixed = fixed && now.bytes[belt...] == low.bytes[belt...]
                 feet = max(feet, abs(area.y.upperBound - first.y.upperBound))
                 expect(area.y.lowerBound >= 0 && (0..<now.width).allSatisfy { now.bytes[$0 * 4 + 3] < 250 } || area.y.lowerBound > 0, "the head is never cut off", name)
             }
-            expect((0.02...0.05).contains(highest / still.height), "it breathes visibly", "\(name): the head rises \(highest) of \(still.height) points")
+            expect(highest > 0 && highest <= 0.007 * height, "the head barely rises", "\(name): \(highest) of \(height) pixels")
+            expect([left, right].allSatisfy { (0.008...0.018).contains($0 / height) }, "the chest fills on both sides", "\(name): \(left), \(right) of \(height) pixels")
+            expect(fixed, "nothing below the belt moves", name)
             expect(feet <= 1, "with both feet on the ground", "\(name): \(feet) pixels")
             expect(abs(still.height - size / 1.036) < size * 0.05 || size == 160, "and is as tall as the icon", "\(name): \(still.height)")
         }
