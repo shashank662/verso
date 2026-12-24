@@ -12,9 +12,11 @@ final class Gate: @unchecked Sendable {
 /// A small web server on 127.0.0.1 that does exactly what a test tells it to, including behaving badly.
 final class TestServer: @unchecked Sendable {
     struct Request: Sendable {
+        var method: String
         var path: String
         /// Names in lower case.
         var headers: [String: String]
+        var body = Data()
     }
 
     struct Reply: Sendable {
@@ -145,12 +147,16 @@ final class TestServer: @unchecked Sendable {
 
     private func read(_ client: Int32) -> Request? {
         var text = Data(), buffer = [UInt8](repeating: 0, count: 4096)
-        while text.range(of: Data("\r\n\r\n".utf8)) == nil {
+        func more() -> Bool {
             let count = Darwin.read(client, &buffer, buffer.count)
-            guard count > 0, text.count < 256 * 1024 else { return nil }
+            guard count > 0, text.count < 256 * 1024 else { return false }
             text.append(contentsOf: buffer[..<count])
+            return true
         }
-        let lines = String(decoding: text, as: UTF8.self).components(separatedBy: "\r\n")
+        let gap = Data("\r\n\r\n".utf8)
+        while text.range(of: gap) == nil { guard more() else { return nil } }
+        guard let end = text.range(of: gap) else { return nil }
+        let lines = String(decoding: text[..<end.lowerBound], as: UTF8.self).components(separatedBy: "\r\n")
         let first = lines[0].split(separator: " ")
         guard first.count >= 2 else { return nil }
         var headers: [String: String] = [:]
@@ -158,6 +164,9 @@ final class TestServer: @unchecked Sendable {
             guard let colon = line.firstIndex(of: ":") else { continue }
             headers[line[..<colon].lowercased()] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
         }
-        return Request(path: String(first[1]), headers: headers)
+        // What was announced to come after the headers.
+        let length = headers["content-length"].flatMap(Int.init) ?? 0
+        while text.count - end.upperBound < length { guard more() else { return nil } }
+        return Request(method: String(first[0]), path: String(first[1]), headers: headers, body: Data(text[end.upperBound...].prefix(length)))
     }
 }
