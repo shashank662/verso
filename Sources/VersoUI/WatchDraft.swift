@@ -1,11 +1,20 @@
 import VersoCore
 import Foundation
 
+extension Forge {
+    var kind: WatchDraft.Kind { self == .github ? .github : .gitlab }
+    var tool: String { self == .github ? "gh" : "glab" }
+    var run: String { self == .github ? "workflow" : "pipeline" }
+    var runs: String { self == .github ? "Workflows" : "Pipelines" }
+    var menuTitle: String { "\(name) \(run)s" }
+}
+
 /// A watch while it is being filled in.
 struct WatchDraft: Identifiable, Equatable {
     enum Kind: String, CaseIterable, Identifiable {
         case price, site, page, json, feed, mail, gitlab, github, wispr, command, file, hook
         var id: Self { self }
+        var forge: Forge? { Forge(rawValue: rawValue) }
         var title: String {
             switch self {
             case .price: "Price"
@@ -97,7 +106,7 @@ struct WatchDraft: Identifiable, Equatable {
     var every = 300.0
     var labels: [String] = []
     var headerText = ""
-    /// GitLab's access token, or the app password for Gmail. Kept in the Keychain like every other header.
+    /// An access token, or the app password for Gmail. Kept in the Keychain like every other header.
     var token = ""
     var comments = true
     /// All new mail, and not only what is important.
@@ -117,6 +126,7 @@ struct WatchDraft: Identifiable, Equatable {
 
     init(kind: Kind) {
         (id, self.kind, ruleKind) = (-1, kind, kind.rules[0])
+        if kind == .github { target = "https://github.com" }
         every = switch kind { case .site: 60; case .mail, .gitlab, .github, .wispr: 120; case .page, .feed: 900; default: 300 }
     }
 
@@ -160,7 +170,11 @@ struct WatchDraft: Identifiable, Equatable {
         // Even if nobody has said yet that the address changed.
         if let origin, aside == nil, !Fetcher.isSameServer(origin, target) { return result }
         if kind == .mail { return Mail.password(token).map { [Self.passwordHeader: $0] } ?? [:] }
-        if kind == .gitlab { let token = token.trimmingCharacters(in: .whitespacesAndNewlines); return token.isEmpty ? [:] : [Self.tokenHeader: token] }
+        if let forge = kind.forge {
+            let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !token.isEmpty else { return [:] }
+            return forge == .github ? GitHub.headers(token) : [Self.tokenHeader: token]
+        }
         guard [.site, .page, .json, .feed].contains(kind) else { return result }
         for line in headerText.split(whereSeparator: \.isNewline) {
             guard let colon = line.firstIndex(of: ":") else { continue }
@@ -188,8 +202,8 @@ struct WatchDraft: Identifiable, Equatable {
 
     /// What has to stay secret, in whichever field this kind has for it.
     private var secret: String {
-        get { [.gitlab, .mail].contains(kind) ? token : headerText }
-        set { if [.gitlab, .mail].contains(kind) { token = newValue } else { headerText = newValue } }
+        get { kind.forge != nil || kind == .mail ? token : headerText }
+        set { if kind.forge != nil || kind == .mail { token = newValue } else { headerText = newValue } }
     }
 
     /// To be called when the address was changed. What came with one server is taken out for any other. It is back as soon as
@@ -213,6 +227,13 @@ struct WatchDraft: Identifiable, Equatable {
 
     /// The full address, with https:// added when it was left out.
     private var address: String? { Fetcher.webURL(cleanTarget)?.absoluteString }
+
+    var newToken: URL? {
+        guard kind == .github, let address, GitLab.isSafe(address), let url = URL(string: address), url.user == nil, url.password == nil,
+              url.query == nil, url.fragment == nil, url.path().trimmingCharacters(in: ["/"]).isEmpty else { return nil }
+        let fields = "name=Verso&description=Read-only%3A%20workflow%20runs%2C%20pull%20requests%20and%20their%20comments&expires_in=366&actions=read&pull_requests=read&issues=read"
+        return URL(string: "/settings/personal-access-tokens/new?" + fields, relativeTo: url)?.absoluteURL
+    }
 
     /// Where to look, or nil while something is missing.
     var source: WatchSource? {
@@ -260,8 +281,8 @@ struct WatchDraft: Identifiable, Equatable {
             case .hook: return "Give it a short name"
             }
         }
-        if kind == .gitlab, let address, !GitLab.isSafe(address) { return "The address has to start with https" }
-        if kind == .gitlab, headers.isEmpty { return "Enter a token for this server" }
+        if kind.forge != nil, let address, !GitLab.isSafe(address) { return "The address has to start with https" }
+        if kind.forge != nil, headers.isEmpty { return "Enter a token for this server" }
         if kind == .mail, headers.isEmpty { return token.isEmpty ? "Enter an app password" : "An app password has 16 letters" }
         if rule == nil { return ruleKind.needsNumber ? "Enter a number" : "Enter the words to look for" }
         if kind == .command, !pick.isEmpty, (try? NSRegularExpression(pattern: pick)) == nil { return "The pattern isn’t a valid regular expression" }

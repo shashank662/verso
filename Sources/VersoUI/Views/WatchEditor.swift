@@ -10,7 +10,7 @@ struct WatchEditor: View {
     @State private var leaves: [Extract.Leaf] = []
     @State private var leafFilter = ""
     @State private var showsHeaders = false
-    /// Servers that GitLab's command line tool is signed in to.
+    /// Servers that the command line tool is signed in to.
     @State private var signIns: [String] = []
     @State private var isAsking = false
     /// Somebody wants to enter another token or password. Until then the one in the Keychain stays, and is not asked for again.
@@ -58,10 +58,10 @@ struct WatchEditor: View {
         .onAppear { showsHeaders = !draft.headerText.isEmpty || draft.whereItWent != nil }
     }
 
-    /// A new connection to GitLab leads straight to what is going on there.
+    /// A new connection leads straight to what is going on there.
     private func save() {
-        let isNew = draft.id == 0 && draft.kind == .gitlab, server = draft.source?.address
-        if model.save(draft), isNew { model.pickPipeline(server, pipelines: true) }
+        let isNew = draft.id <= 0, source = draft.source
+        if model.save(draft), isNew, let forge = source?.forge { model.pickPipeline(source?.address, pipelines: forge == .gitlab) }
     }
 
     // MARK: Fields
@@ -97,23 +97,8 @@ struct WatchEditor: View {
         case .site: row("Web address", note: "It counts as down after two failed checks in a row.") { address }
         case .page: row("Web address", note: "Verso reads the page’s text the way it arrives. Text that a page adds later with scripts isn’t seen, so press Test to check.") { address }
         case .mail: mail
-        case .gitlab:
-            row("Your GitLab server") { box { Field("https://gitlab.com", text: $draft.target).textFieldStyle(.plain).onSubmit(runTest) } }
-            row("Access token", note: isKept ? nil : draft.whereItWent ?? "Make one under Preferences, Access tokens. The right to read (read_api) is enough: Verso only ever looks. It’s kept in your Keychain.") {
-                if isKept { kept } else { HStack(spacing: 8) {
-                    box { SecureField("glpat-…", text: $draft.token).textFieldStyle(.plain).accessibilityLabel("Access token") }
-                    if !signIns.isEmpty { Button(isAsking ? "Asking glab…" : "Use glab’s") { useSignIn() }.buttonStyle(QuietButtonStyle()).disabled(isAsking).help("Take over the sign-in of GitLab’s command line tool") }
-                } }
-            }
-            .task {
-                let servers = model.glab.servers
-                signIns = await Task.detached { servers() }.value
-                if draft.target.isEmpty, let host = signIns.first(where: { $0 != "gitlab.com" }) ?? signIns.first { draft.target = "https://\(host)" }
-            }
-            SettingRow(title: "Comments and approvals", note: "On merge requests of yours. After three comments I stay quiet about that one until you open it from here, or until the next day.") {
-                Toggle("Comments and approvals", isOn: $draft.comments).labelsHidden().toggleStyle(SwitchStyle())
-            }
-        case .github: EmptyView()
+        case .gitlab: connection(.gitlab)
+        case .github: connection(.github)
         case .wispr:
             row("Your meetings", note: "They’re read from Wispr Flow on this Mac. Nothing is sent anywhere, and Verso never changes anything there.") {
                 Text("Verso tells you when the notes of a meeting are ready. If they contain to-dos for you, you can put them on your board with one click.")
@@ -177,20 +162,47 @@ struct WatchEditor: View {
         }
     }
 
-    private func useSignIn() {
+    @ViewBuilder private func connection(_ forge: Forge) -> some View {
+        let github = forge == .github
+        let note = github ? "Press Get one, choose which repositories, and Generate. It can only read, and is kept in your Keychain. A token covers one owner: you or one organization."
+                          : "Make one under Preferences, Access tokens. The right to read (read_api) is enough: Verso only ever looks. It’s kept in your Keychain."
+        row("Your \(forge.name) server") { box { Field("https://\(forge.rawValue).com", text: $draft.target).textFieldStyle(.plain).onSubmit(runTest) } }
+        row("Access token", note: isKept ? nil : draft.whereItWent ?? note) {
+            if isKept { kept } else {
+                HStack(spacing: 8) {
+                    box { SecureField(github ? "github_pat_…" : "glpat-…", text: $draft.token).textFieldStyle(.plain).accessibilityLabel("Access token") }
+                    if !signIns.isEmpty {
+                        Button(isAsking ? "Asking \(forge.tool)…" : "Use \(forge.tool)’s") { useSignIn(forge) }
+                            .buttonStyle(QuietButtonStyle()).disabled(isAsking).help("Take over the sign-in of \(forge.name)’s command line tool")
+                    }
+                    if github { Button("Get one…") { if let url = draft.newToken { model.visit(url) } }.buttonStyle(QuietButtonStyle()).disabled(draft.newToken == nil) }
+                }
+            }
+        }
+        .task {
+            let servers = github ? model.gh.servers : model.glab.servers
+            signIns = await Task.detached { servers() }.value
+            if !github, draft.target.isEmpty, let host = signIns.first(where: { $0 != "gitlab.com" }) ?? signIns.first { draft.target = "https://\(host)" }
+        }
+        SettingRow(title: "Comments and approvals", note: "On \(forge.request)s of yours. After three comments I stay quiet about that one until you open it from here, or until the next day.") {
+            Toggle("Comments and approvals", isOn: $draft.comments).labelsHidden().toggleStyle(SwitchStyle())
+        }
+    }
+
+    private func useSignIn(_ forge: Forge) {
         let typed = draft.target.trimmingCharacters(in: .whitespacesAndNewlines)
         // Exactly the server that was typed. "gitlab.com.example.org" is somebody else entirely.
         guard let host = typed.isEmpty ? signIns.first : signIns.first(where: { Fetcher.isSameServer("https://\($0)", typed) }) else {
-            result = .unreadable("glab isn’t signed in to that server, only to \(signIns.joined(separator: " and "))")
+            result = .unreadable("\(forge.tool) isn’t signed in to that server, only to \(signIns.joined(separator: " and "))")
             return
         }
         isAsking = true
         Task {
             defer { isAsking = false }
-            let token = await GitLabTool.token(for: host)
+            let token = forge == .github ? await model.ghToken(host) : await GitLabTool.token(for: host)
             // The address may have been changed in the meantime.
-            guard draft.kind == .gitlab, draft.target.trimmingCharacters(in: .whitespacesAndNewlines) == typed else { return }
-            guard let token else { result = .unreadable("glab isn’t signed in to \(host). Run: glab auth login"); return }
+            guard draft.kind.forge == forge, draft.target.trimmingCharacters(in: .whitespacesAndNewlines) == typed else { return }
+            guard let token else { result = .unreadable("\(forge.tool) isn’t signed in to \(host). Run: \(forge.tool) auth login"); return }
             draft.use(token: token, for: typed.isEmpty ? "https://\(host)" : typed)
         }
     }

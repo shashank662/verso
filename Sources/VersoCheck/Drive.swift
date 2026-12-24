@@ -516,6 +516,9 @@ enum Drive {
         expect(try verso("notify", "x", "--link", "not a link") == 2, "mistakes are reported")
         expect(try verso("explode") == 2, "unknown commands are reported")
 
+        expect(try verso("connect", "github") == 0, "the command accepts GitHub")
+        await eventually("it asks gh for the sign-in") { controller.notes.contains { $0.title == "I can’t find your GitHub sign-in" } }
+
         // Verso is closed; things keep arriving
         if var watch = store.watches.first { watch.mutedUntil = .now.addingTimeInterval(100); store.updateWatch(watch) }
         _ = try verso("notify", "Quiet one", "--hook", "deploys")

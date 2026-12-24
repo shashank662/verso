@@ -211,7 +211,13 @@ public final class Controller {
         model.chooseSpider = { [weak self] in self?.chooseSpider() }
         model.forget = { [weak self] in self?.forget($0) }
         model.setUp = { [weak self] in self?.setUp() }
-        model.connect = { [weak self] in if $0 == .gitlab { await self?.connectGitLab() } else { self?.connectWispr() } }
+        model.connect = { [weak self] kind in
+            switch kind {
+            case .gitlab: await self?.connectGitLab()
+            case .github: await self?.connectGitHub()
+            default: self?.connectWispr()
+            }
+        }
         model.tryFestival = { [weak self] festival in
             guard let self else { return }
             if trying != nil { actLoad?.cancel(); actLoad = nil; iconWindow.endPerformance() }
@@ -1028,7 +1034,9 @@ public final class Controller {
         add("Write something down", .capture) { [weak self] in self?.showCapture() }
         add(voice.isRecording ? "Stop recording" : "Record a voice note", .voice) { [weak self] in self?.toggleVoice() }
         if model.ask.isAvailable { add("Ask an assistant", .ask) { [weak self] in self?.showCapture(.ask) } }
-        if model.pinServer != nil { add("GitLab pipelines…") { [weak self] in self?.showPanel(.watch); self?.model.pickPipeline() } }
+        for forge in Forge.allCases {
+            if let server = model.pinServer(for: forge) { add(forge.menuTitle + "…") { [weak self] in self?.showPanel(.watch); self?.model.pickPipeline(server) } }
+        }
         menu.addItem(.separator())
         for tab in model.tabs { add(tab.title) { [weak self] in self?.showPanel(tab) } }
         menu.addItem(.separator())
@@ -1513,23 +1521,44 @@ public final class Controller {
             case .idea, .notify: return [.idea]
             }
         }
-        for event in events where event.type == .connect { if event.title.lowercased().hasPrefix("wispr") { connectWispr() } else { Task { await connectGitLab() } } }
+        for event in events where event.type == .connect {
+            let title = event.title.lowercased()
+            if title.hasPrefix("wispr") { connectWispr() }
+            else if title.hasPrefix("github") { Task { await connectGitHub() } }
+            else { Task { await connectGitLab() } }
+        }
         if let biggest = candidates.max(by: { $0.count < $1.count }) { perform(biggest, else: .happy) }
     }
 
-    /// Takes over the sign-in of GitLab's command line tool and watches the pipelines it leads to. The token goes from there
-    /// straight into the Keychain.
     func connectGitLab(_ signIns: [GitLabTool.SignIn]? = nil) async {
         let known = if let signIns { signIns } else { await model.glab.signIns() }
+        connect(.gitlab, known.map { ($0.server, $0.token) })
+    }
+
+    func connectGitHub() async {
+        connect(.github, await model.gh.signIns().map { ($0.server, $0.token) })
+    }
+
+    /// The token goes from the command line tool straight into the Keychain.
+    private func connect(_ forge: Forge, _ known: [(server: String, token: String)]) {
         guard !known.isEmpty else {
-            say(SpeechNote(title: "I can’t find your GitLab sign-in", text: "Sign in with glab auth login, or add GitLab with a token of your own under Watch.", mood: .warn))
+            say(SpeechNote(title: "I can’t find your \(forge.name) sign-in", text: "Sign in with \(forge.tool) auth login, or add \(forge.name) with a token of your own under Watch.", mood: .warn))
             return
         }
-        let servers = known.filter { model.watchGitLab($0.server, token: $0.token) }.compactMap { URL(string: $0.server)?.host() }
-        guard !servers.isEmpty else { return }    // whatever went wrong has been said
-        say(SpeechNote(title: "GitLab is connected", text: "I’ll tell you when a pipeline of yours on \(servers.joined(separator: " or ")) passes or fails, and when somebody needs you there.", mood: .good,
+        let servers = known.filter { model.watch(forge, server: $0.server, token: $0.token) }.map(\.server)
+        guard let first = servers.first else { return }    // whatever went wrong has been said
+        let server = servers.first { $0 == prefs.pinServer } ?? first
+        let names = servers.compactMap { URL(string: $0)?.host() }.joined(separator: " or ")
+        let github = forge == .github
+        let text = github ? "I’ll tell you when your workflows finish, when somebody asks for your review, and about comments and approvals on your pull requests."
+                          : "I’ll tell you when a pipeline of yours on \(names) passes or fails, and when somebody needs you there."
+        say(SpeechNote(title: "\(forge.name) is connected", text: text, mood: .good,
                        // While somebody is setting up, one thing comes after the other.
-                       choices: isSettingUp ? [] : [.init(title: "Show my pipelines", isMain: true) { [weak self] in self?.showPanel(.watch); self?.model.pickPipeline(pipelines: true) }], lasts: 12))
+                       choices: isSettingUp ? [] : [.init(title: github ? "Show my pull requests" : "Show my pipelines", isMain: true) { [weak self] in
+                           self?.showPanel(.watch)
+                           if github { self?.prefs.gitLabPages[server] = .init(requests: true, author: .me) }
+                           self?.model.pickPipeline(server, pipelines: !github)
+                       }], lasts: 12))
     }
 
     /// Watches the notes that Wispr Flow makes of meetings, if it is here.

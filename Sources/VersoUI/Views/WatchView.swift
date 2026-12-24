@@ -24,7 +24,12 @@ struct WatchView: View {
                     Spacer()
                     if model.watchPage == .alerts, !alerts.isEmpty { Button("Clear", action: model.clearAlerts).buttonStyle(QuietButtonStyle()) }
                     Menu {
-                        ForEach(model.watchKinds) { kind in Button { model.start(kind) } label: { Image(systemName: kind.symbol); Text(kind == .gitlab && model.pinServer != nil ? "GitLab pipelines" : kind.title) } }
+                        ForEach(model.watchKinds) { kind in
+                            Button { model.start(kind) } label: {
+                                Image(systemName: kind.symbol)
+                                if let forge = kind.forge, model.pinServer(for: forge) != nil { Text(forge.menuTitle) } else { Text(kind.title) }
+                            }
+                        }
                     } label: { Text("Watch something") }
                         .menuStyle(.button).buttonStyle(PrimaryButtonStyle()).menuIndicator(.hidden).fixedSize()
                 }
@@ -138,7 +143,7 @@ struct WatchRow: View {
         .overlay(alignment: .bottomTrailing) {
             RowButtons(when: isHovering) {
                 if !watch.source.isInstant, !watch.paused, model.engine.waits(watch) == nil { IconButton(symbol: "arrow.clockwise", name: "Check now") { model.engine.checkNow(watch.id) } }
-                if let server = watch.pinServer { IconButton(symbol: "pin", name: "Pipelines of \(watch.name)…") { model.pickPipeline(server) } }
+                if let server = watch.pinServer, let forge = watch.source.forge { IconButton(symbol: "pin", name: "\(forge.runs) of \(watch.name)…") { model.pickPipeline(server) } }
                 IconButton(symbol: watch.paused ? "play" : "pause", name: watch.paused ? "Resume" : "Pause") { var changed = watch; changed.paused.toggle(); model.store.updateWatch(changed) }
                 LabelButton(labels: watch.labels, known: model.store.allLabels) { var changed = watch; changed.labels = $0; model.store.updateWatch(changed) }
                 Menu { menu } label: { Image(systemName: "ellipsis").frame(width: 26, height: 26).contentShape(.rect) }
@@ -154,11 +159,10 @@ struct WatchRow: View {
     }
 
     private func edit() { model.edit(watch) }
-    /// GitLab has something to show. For anything else there is only what it watches.
     private func open() { if let server = watch.pinServer { model.pickPipeline(server) } else { edit() } }
 
     @ViewBuilder private var menu: some View {
-        if let server = watch.pinServer { Button("Pipelines…") { model.pickPipeline(server) } }
+        if let server = watch.pinServer, let forge = watch.source.forge { Button("\(forge.runs)…") { model.pickPipeline(server) } }
         Button("Edit", action: edit)
         if let link = watch.source.link, let url = URL(string: link) {
             Button(url.isFileURL ? "Show in Finder" : "Open") { if url.isFileURL { NSWorkspace.shared.activateFileViewerSelecting([url]) } else { model.visit(url) } }

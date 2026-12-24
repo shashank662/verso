@@ -125,13 +125,15 @@ public final class AppModel {
     @ObservationIgnored var setUpPhone: () -> Void = {}
     /// Asks the questions of the first start again.
     @ObservationIgnored var setUp: () -> Void = {}
-    /// Takes over what somebody has on this Mac anyway: the sign-in of GitLab's command line tool, or the notes of Wispr Flow.
+    /// Takes over what somebody has on this Mac anyway: a command line tool’s sign-in, or the notes of Wispr Flow.
     @ObservationIgnored var connect: (WatchDraft.Kind) async -> Void = { _ in }
     /// What Verso would like to remark while somebody is setting up. It is written there then, and not said over his head.
     var remark: SpeechNote?
     // These reach out of Verso's own folder, so tests put something else here.
     @ObservationIgnored var login: (isOn: () -> Bool, set: (Bool) throws -> Void) = ({ LoginItem.isOn }, LoginItem.set)
     @ObservationIgnored var glab: (servers: @Sendable () -> [String], signIns: @Sendable () async -> [GitLabTool.SignIn]) = ({ GitLabTool.servers }, { await GitLabTool.signIns() })
+    @ObservationIgnored var gh: (servers: @Sendable () -> [String], signIns: @Sendable () async -> [GitHubTool.SignIn]) = ({ GitHubTool.servers }, { await GitHubTool.signIns() })
+    @ObservationIgnored var ghToken: @Sendable (String) async -> String? = { await GitHubTool.token(for: $0) }
     /// macOS is asked every time, and whoever shows it hears about a change.
     var startsAtLogin: Bool { access(keyPath: \.startsAtLogin); return login.isOn() }
     func startAtLogin(_ on: Bool) throws { try withMutation(keyPath: \.startsAtLogin) { try login.set(on) } }
@@ -429,19 +431,25 @@ public final class AppModel {
 
     // MARK: Watches
 
-    /// Somebody wants to watch something of this kind. GitLab is connected once. From then on this leads to what is going on there, and
-    /// nobody is asked for a token again.
-    func start(_ kind: WatchDraft.Kind) { if kind == .gitlab, pinServer != nil { pickPipeline() } else { edit(WatchDraft(kind: kind)) } }
+    /// Once connected, the same choice leads straight to the page.
+    func start(_ kind: WatchDraft.Kind) {
+        if let forge = kind.forge, let server = pinServer(for: forge) { pickPipeline(server) }
+        else { edit(WatchDraft(kind: kind)) }
+    }
 
-    /// Where pipelines can be pinned. nil without GitLab.
-    var pinServer: String? { store.watches.lazy.compactMap(\.pinServer).first }
+    var pinServer: String? { pinServer(for: nil) }
+    func pinServer(for forge: Forge?) -> String? {
+        let servers = store.watches.compactMap { forge == nil || $0.source.forge == forge ? $0.pinServer : nil }
+        return servers.first { $0 == prefs.pinServer } ?? servers.first
+    }
 
     func pickPipeline(_ server: String? = nil, pipelines: Bool = false) {
         if pins == nil { pins = PinDesk(store, prefs, engine) }
         // Where the pins are, so that they are what can be seen afterwards.
         (watchPage, watchFilter) = (.list, Filter())
-        if pipelines, let address = server ?? pinServer { prefs.gitLabPages[address, default: .init()].requests = false }
-        pins?.picking = server ?? pinServer
+        let address = server ?? pinServer
+        if pipelines, let address { prefs.gitLabPages[address, default: .init()].requests = false }
+        pins?.picking = address
     }
 
     func edit(_ draft: WatchDraft) { (editingWatch, watchBefore) = (draft, draft) }
@@ -483,6 +491,7 @@ public final class AppModel {
                 guard restoreHeaders(new, of: watch, else: "so the watch wasn’t added") else { store.deleteWatch(id); return false }
                 if !new.isEmpty { resume(id) }
             }
+            if case .github(let server, _) = source { prefs.gitLabPages[server] = .init(requests: true, author: .me) }
             let watch = store.watches.first { $0.id == id }
             reveal(&watchFilter, watch, labels: watch?.labels ?? [])
             happy([.guarding])
@@ -505,17 +514,20 @@ public final class AppModel {
         return save(WatchDraft(kind: .wispr))
     }
 
-    /// Watches the user's pipelines on a server. One that is watched already only gets the new token.
-    func watchGitLab(_ server: String, token: String) -> Bool {
-        var draft = WatchDraft(kind: .gitlab)
-        if let watch = store.watches.first(where: { if case .gitlab(let known, _) = $0.source { Fetcher.isSameServer(known, server) } else { false } }) {
+    func watchGitLab(_ server: String, token: String) -> Bool { watch(.gitlab, server: server, token: token) }
+
+    /// A server that is watched already only gets the new token.
+    func watch(_ forge: Forge, server: String, token: String) -> Bool {
+        func connected() -> Watch? { store.watches.first { $0.source.forge == forge && Fetcher.isSameServer($0.source.address ?? "", server) } }
+        var draft = WatchDraft(kind: forge.kind)
+        if let watch = connected() {
             guard let headers = headers(of: watch) else { store.problem = "The Keychain can’t be read right now. Try again in a moment."; return false }
             draft = WatchDraft(watch, headers: headers)
         }
         draft.use(token: token, for: server)
         let isEditing = editingWatch
         defer { editingWatch = isEditing }
-        guard save(draft), let watch = store.watches.first(where: { if case .gitlab(let known, _) = $0.source { Fetcher.isSameServer(known, server) } else { false } }) else { return false }
+        guard draft.missing == nil, save(draft), let watch = connected() else { return false }
         if watch.paused { resume(watch.id) }
         return true
     }

@@ -9,6 +9,7 @@ verso: hand something to the companion on your screen
   verso task <text>                         Add a task, e.g. "Fix login !high #auth by friday"
   verso remind <text>                       Add a reminder, e.g. "call mom tomorrow at 6"
   verso connect gitlab                      Watch your pipelines and to-dos, with the sign-in of glab
+  verso connect github                      Watch your workflows and reviews, with the sign-in of gh
   verso connect wispr                       Hear when the notes of a meeting are ready in Wispr Flow
 
 Options for notify:
@@ -77,7 +78,7 @@ case "task": kind = .task
 case "remind": kind = .remind
 case "connect":
     kind = .connect
-    guard ["gitlab", "wispr"].contains(words.first?.lowercased()) else { fail("only gitlab and wispr can be connected. Try: verso connect gitlab") }
+    guard ["gitlab", "github", "wispr"].contains(words.first?.lowercased()) else { fail("only gitlab, github and wispr can be connected. Try: verso connect gitlab") }
 default: fail("unknown command “\(command)”. Try: verso help")
 }
 if kind != .notify, hook != nil || link != nil || !details.isEmpty || level != .info { fail("those options only work with notify") }

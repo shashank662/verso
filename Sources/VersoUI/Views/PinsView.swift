@@ -11,19 +11,20 @@ struct PinOffer: View {
     @State private var isHovering = false
 
     var body: some View {
-        Button { model.pickPipeline(pipelines: true) } label: {
+        let forge = model.pinServer(for: .gitlab) == nil ? Forge.github : .gitlab
+        Button { model.pickPipeline(model.pinServer(for: forge), pipelines: true) } label: {
             HStack(spacing: 9) {
                 Image(systemName: "pin").font(.system(size: 13, weight: .medium)).foregroundStyle(model.accent.color).frame(width: 20)
-                Text("Pin a pipeline").font(Theme.strong).foregroundStyle(Theme.ink)
+                Text("Pin a \(forge.run)").font(Theme.strong).foregroundStyle(Theme.ink)
                 Text("and see here if it’s deployed").font(Theme.small).foregroundStyle(Theme.ink2)
                 Spacer(minLength: 0)
                 Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).foregroundStyle(model.accent.color).opacity(isHovering ? 0 : 1).padding(.trailing, 5)
             }
             .lineLimit(1).padding(.horizontal, 12).frame(height: 38).contentShape(.rect)
         }
-        .buttonStyle(.plain).accessibilityLabel("Pin a pipeline and see here if it’s deployed")
+        .buttonStyle(.plain).accessibilityLabel("Pin a \(forge.run) and see here if it’s deployed")
         .background(isHovering ? Theme.hover : Theme.raised, in: .rect(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
-        .overlay(alignment: .trailing) { RowButtons(when: isHovering) { IconButton(symbol: "xmark", name: "Never mind pipelines", size: 22) { model.prefs.offersPins = false } }.padding(.trailing, 8) }
+        .overlay(alignment: .trailing) { RowButtons(when: isHovering) { IconButton(symbol: "xmark", name: "Never mind \(forge.run)s", size: 22) { model.prefs.offersPins = false } }.padding(.trailing, 8) }
         .onHover { isHovering = $0 }
     }
 }
@@ -32,11 +33,13 @@ struct PinsView: View {
     let model: AppModel, desk: PinDesk
 
     var body: some View {
+        let kinds = Set(desk.visible.map { desk.forge($0.server) })
+        let title = kinds.count > 1 ? "Pins" : kinds.first?.runs ?? ""
         VStack(spacing: 0) {
             HStack {
-                Text("Pipelines").font(Theme.smallStrong).foregroundStyle(Theme.ink2)
+                Text(title).font(Theme.smallStrong).foregroundStyle(Theme.ink2)
                 Spacer()
-                IconButton(symbol: "plus", name: "All pipelines…", tint: model.accent.color, size: 22) { model.pickPipeline(pipelines: true) }
+                IconButton(symbol: "plus", name: "All \(title.lowercased())…", tint: model.accent.color, size: 22) { model.pickPipeline(pipelines: true) }
             }
             ForEach(desk.visible, id: \.self) { pin in
                 Rectangle().fill(Theme.line).frame(height: 0.5)
@@ -57,10 +60,11 @@ private struct PinRow: View {
     @State private var hovering = false
 
     var body: some View {
-        if let row = item.map({ PinLabel($0, everyone: everyone) }) ?? pin.map({ PinLabel($0, desk, isPinned: model.prefs.pins.contains($0)) }) {
-            let request = item?.isRequest == true, pinned = pin.map(model.prefs.pins.contains) == true
-            let url = request ? row.state?.request : row.state?.link ?? pin?.pipelines
-            let talk = request ? url.flatMap(Store.requestKey).flatMap { key in model.store.watches.lazy.compactMap { $0.state.gitlab?.talks?[key] }.first } : nil
+        let forge = desk.forge(pin?.server ?? desk.picking ?? "")
+        let request = item?.isRequest == true, pinned = pin.map(model.prefs.pins.contains) == true
+        let talk = request ? item?.state.request.flatMap(Store.requestKey).flatMap { key in model.store.watches.lazy.compactMap { $0.state.talks?[key] }.first } : nil
+        if let row = item.map({ PinLabel($0, everyone: everyone, approved: forge == .github && talk?.isApproved == true) }) ?? pin.map({ PinLabel($0, desk, isPinned: pinned) }) {
+            let url = request ? row.state?.request : row.state?.link ?? pin?.pipelines(on: forge)
             let unread = talk?.unread ?? 0
             let extra = unread == 0 ? "" : ", \(unread) new" + (talk?.quiet == nil ? "" : ", quiet")
             let action = pinned ? "Unpin" : "Pin"
@@ -71,21 +75,21 @@ private struct PinRow: View {
                         Image(systemName: "arrow.up.forward").font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.ink2).opacity(hovering ? 1 : 0)
                     }.contentShape(.rect)
                 }
-                .buttonStyle(.plain).accessibilityLabel("Open " + row.spoken + extra).help("Open in GitLab")
+                .buttonStyle(.plain).accessibilityLabel("Open " + row.spoken + extra).help("Open in \(forge.name)")
                 if let pin {
                     Button { desk.toggle(pin, model: model) } label: {
                         Image(systemName: pinned ? "pin.fill" : "pin").foregroundStyle(pinned ? model.accent.color : Theme.ink3)
                             .frame(width: 30, height: 34).contentShape(.rect)
                     }
                     .buttonStyle(.plain).accessibilityLabel("\(action) \(pin.project), \(pin.ref ?? "Any branch")")
-                    .accessibilityValue(row.state?.word ?? "").help(pinned ? "Unpin" : "Pin it to the top of Watch")
+                    .accessibilityValue(row.word).help(pinned ? "Unpin" : "Pin it to the top of Watch")
                 }
             }
             .onHover { hovering = $0 }
             .contextMenu {
-                if let url { Button(request ? "Open merge request" : "Open pipeline") { model.visit(url) } }
+                if let url { Button("Open \(request ? forge.request : forge.run)") { model.visit(url) } }
                 if let other = request ? row.state?.link : row.state?.request {
-                    Button(request ? "Open its pipeline" : "Open merge request") { model.visit(other) }
+                    Button(request ? "Open its \(forge.run)" : "Open \(forge.request)") { model.visit(other) }
                 }
                 if let url { Button("Copy link") { model.copy(url.absoluteString) } }
                 if let pin {
@@ -93,7 +97,7 @@ private struct PinRow: View {
                     Button(action) { desk.toggle(pin, model: model) }
                     if inWatch {
                         Button("Look again") { desk.look() }
-                        Button("All pipelines…") { model.pickPipeline(pin.server, pipelines: true) }
+                        Button("All \(forge.run)s…") { model.pickPipeline(pin.server, pipelines: true) }
                     }
                 }
             }
@@ -137,6 +141,7 @@ struct PinPicker: View {
     @State private var submitted: String?
     @FocusState private var typing: Bool
 
+    private var forge: Forge { desk.forge(server) }
     private var page: Preferences.GitLabPage { model.prefs.gitLabPages[server] ?? .init() }
     private var author: Pin.Author { page.author }
     private var query: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -157,17 +162,17 @@ struct PinPicker: View {
 
     private var remark: String {
         let problem = found?.problem ?? (branches && !query.isEmpty ? nil : list?.problem) ?? key.flatMap { desk.peopleProblem($0.account) }
-        if let problem { return problem.rawValue }
+        if let problem { return problem.words(on: forge) }
         guard branches ? pins.isEmpty : rows.isEmpty else { return "" }
         if !query.isEmpty {
-            if (branches || author == .everyone) && found == nil || !branches && list == nil { return "Asking GitLab…" }
+            if (branches || author == .everyone) && found == nil || !branches && list == nil { return "Asking \(forge.name)…" }
             return "Nothing found."
         }
-        guard list != nil else { return "Asking GitLab…" }
+        guard list != nil else { return "Asking \(forge.name)…" }
         switch author {
-        case .everyone: return page.requests ? "No open merge requests." : "No projects found."
-        case .me: return page.requests ? "You have no open merge requests." : "Nothing of yours lately."
-        case .person(let person): return page.requests ? "No open merge requests by \(person.first)." : "Nothing started by \(person.first) lately."
+        case .everyone: return page.requests ? "No open \(forge.request)s." : forge == .github ? "No repositories found." : "No projects found."
+        case .me: return page.requests ? "You have no open \(forge.request)s." : "Nothing of yours lately."
+        case .person(let person): return page.requests ? "No open \(forge.request)s by \(person.first)." : "Nothing started by \(person.first) lately."
         }
     }
 
@@ -181,8 +186,8 @@ struct PinPicker: View {
 
     private var filters: some View {
         HStack(spacing: 6) {
-            FilterChip(title: "Pipelines", isOn: !page.requests) { model.prefs.gitLabPages[server, default: .init()].requests = false }
-            FilterChip(title: "Merge requests", isOn: page.requests) { model.prefs.gitLabPages[server, default: .init()].requests = true }
+            FilterChip(title: forge.runs, isOn: !page.requests) { model.prefs.gitLabPages[server, default: .init()].requests = false }
+            FilterChip(title: forge == .github ? "Pull requests" : "Merge requests", isOn: page.requests) { model.prefs.gitLabPages[server, default: .init()].requests = true }
             Spacer(minLength: 0)
             Menu {
                 choice(.everyone)
@@ -225,21 +230,36 @@ struct PinPicker: View {
     private func leave(_ next: () -> Void) { desk.picking = nil; next() }
     private func editConnection() { if let watch = model.store.watches.first(where: { $0.pinServer == server }) { leave { model.edit(watch) } } }
 
+    @ViewBuilder private var title: some View {
+        if desk.servers.count > 1 {
+            Menu {
+                ForEach(desk.servers, id: \.self) { address in
+                    Toggle(desk.title(address), isOn: Binding { server == address } set: { _ in desk.picking = address })
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Text(desk.title(server)).font(Theme.title).lineLimit(1).truncationMode(.middle)
+                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.ink2)
+                }.contentShape(.rect)
+            }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).accessibilityLabel("Server: " + desk.title(server))
+        } else { Text(forge.name).font(Theme.title) }
+    }
+
     var body: some View {
         VStack(spacing: 10) {
             HStack(spacing: 6) {
-                Text("GitLab").font(Theme.title)
+                title
                 Spacer()
                 Menu {
-                    if desk.servers.count > 1 { Section("Server") { ForEach(desk.servers, id: \.self) { address in Button(Fetcher.webURL(address)?.host() ?? address) { desk.picking = address } } } }
-                    if let url = Fetcher.webURL(server) { Button("Open GitLab") { model.visit(url) } }
+                    if let url = Fetcher.webURL(server) { Button("Open \(forge.name)") { model.visit(url) } }
                     Button("Connection…", action: editConnection)
-                    Button("Connect another GitLab…") { leave { model.edit(WatchDraft(kind: .gitlab)) } }
+                    Button("Connect another \(forge.name)…") { leave { model.edit(WatchDraft(kind: forge.kind)) } }
                 } label: { Image(systemName: "ellipsis").frame(width: 26, height: 26).contentShape(.rect) }
-                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).foregroundStyle(Theme.ink2).fixedSize().accessibilityLabel("More for GitLab")
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).foregroundStyle(Theme.ink2).fixedSize().accessibilityLabel("More for \(forge.name)")
                 Button("Done") { desk.picking = nil }.buttonStyle(QuietButtonStyle()).accessibilityLabel("Done pinning")
             }
-            Field("Project, or a link from GitLab", text: $text).textFieldStyle(.plain).focused($typing)
+            Field(forge == .github ? "Repository, or a link from GitHub" : "Project, or a link from GitLab", text: $text).textFieldStyle(.plain).focused($typing)
                 .padding(.horizontal, 11).padding(.vertical, 8)
                 .background(Theme.raised, in: .rect(cornerRadius: 9)).overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.line))
                 .onSubmit { if branches && pins.isEmpty && !query.isEmpty { submitted = query } else { pinFirst() } }
@@ -247,7 +267,7 @@ struct PinPicker: View {
                 .onChange(of: page) { submitted = nil }
             filters
             if !remark.isEmpty { Text(remark).font(Theme.small).foregroundStyle(Theme.ink2).padding(.top, 10) }
-            if remark == Pin.Problem.refused.rawValue { Button("Enter a new token…", action: editConnection).buttonStyle(QuietButtonStyle()) }
+            if remark == Pin.Problem.refused.words(on: forge) { Button("Enter a new token…", action: editConnection).buttonStyle(QuietButtonStyle()) }
             ScrollView {
                 LazyVStack(spacing: 0) {
                     if branches {

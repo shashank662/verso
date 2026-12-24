@@ -100,6 +100,8 @@ func makeController(demo: Bool = true, at existing: Home? = nil, secrets: any Se
     var startsAtLogin = false
     controller.model.login = ({ startsAtLogin }, { startsAtLogin = $0 })
     controller.model.glab = ({ [] }, { [] })
+    controller.model.gh = ({ [] }, { [] })
+    controller.model.ghToken = { _ in nil }
     controller.prefs.transcribes = false
     // Most journeys look at what macOS is given. That Verso says everything itself has one of its own.
     if existing == nil { controller.prefs.usesBubble = false }

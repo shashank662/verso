@@ -402,7 +402,7 @@ struct PoseSlot: View {
         let celebration = model.prefs.poses[pose.rawValue], rest = model.prefs.poses[pose.restKey]
         let file = celebration ?? rest
         let remove = festival == nil ? "Remove" : celebration == nil ? "Remove resting state" : "Remove celebration"
-        let title = festival?.title ?? pose.title
+        let title = festival?.title ?? (pose == .gitlab ? "GitLab and GitHub" : pose.title)
         Button { if let festival { model.tryFestival(festival) } else if file == nil { model.choosePose(pose) } else { model.tryPose(pose) } } label: {
             HStack(spacing: 8) {
                 ZStack {
@@ -432,7 +432,7 @@ struct PoseSlot: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .help(festival != nil ? "See it now" : file == nil ? "Choose an animation for “\(pose.title)”" : "Play it")
+        .help(festival != nil ? "See it now" : file == nil ? "Choose an animation for “\(title)”" : "Play it")
         .accessibilityLabel("\(title) animation, \(celebration == nil ? "none yet" : "set")\(rest == nil ? "" : ", has a resting state")")
         .overlay(alignment: .trailing) {
             RowButtons(when: isHovering) {

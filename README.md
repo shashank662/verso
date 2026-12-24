@@ -87,7 +87,7 @@ Verso only reads your calendars. It says nothing at all about a new account unti
 
 ### Watchlist
 
-Prices, sites going down, web page changes, a value in a JSON response, RSS and Atom feeds, important mail in Gmail, GitLab, the notes of your meetings in Wispr Flow, the output of a command, and files or folders. Each watch has a Test button that shows what it sees right now.
+Prices, sites going down, web page changes, a value in a JSON response, RSS and Atom feeds, important mail in Gmail, GitLab, GitHub, the notes of your meetings in Wispr Flow, the output of a command, and files or folders. Each watch has a Test button that shows what it sees right now.
 
 - An outage needs two failed checks in a row, and Verso first makes sure it isn't your own connection.
 - A price hovering at your limit alerts once, not on every check.
@@ -99,7 +99,9 @@ Tokens for private addresses are kept in the login Keychain, through macOS's own
 
 **GitLab.** Hear when a pipeline of yours has deployed something, passes, fails or waits for you, with the branch, the time it took and the jobs that failed, and when somebody asks for your review, mentions you or assigns you something. Verso also tells you about comments and approvals on your own merge requests. After three comments it stays quiet about further comments on that request until you open it in Verso or the next day begins. It looks every two minutes, and every minute while something is running. If you use GitLab's command line tool, `verso connect gitlab` takes over its sign-in. Otherwise add GitLab under Watch with a token of your own: `read_api` is enough, since Verso only ever reads.
 
-**Pinned pipelines.** Click GitLab under Watch to see pipelines and open merge requests and filter them by author. Click a row to open it in GitLab, or the pin at the end to follow its branch. A pin follows the newest pipeline on a branch, whoever started it. Try `release-*` for a new branch with every release. A green pipeline can have a deploy step in it that failed or that nobody has started yet, so Verso looks at the jobs. It knows them by their names and those of their stages, such as `staging_deploy` or `production`. Pins stand at the top of Watch and in the menu of the figure, and stay quiet.
+**GitHub.** Hear when your workflows finish, when somebody asks for your review, and about comments and approvals on your pull requests. As on GitLab, after three comments it stays quiet. `verso connect github` takes over your sign-in from `gh`. Or add GitHub under Watch and press **Get one** for a token. Choose the repositories of one owner, yourself or an organization. Read access to Actions, pull requests and issues is enough. Verso keeps the token in your Keychain and only ever reads.
+
+**Pinned pipelines and workflows.** Click GitLab or GitHub under Watch to see pipelines or workflows and open requests, and filter them by author. Click a row to open it, or the pin at the end to follow its branch. A pin follows the newest run on a branch, whoever started it. Try `release-*` for a new branch with every release. A green pipeline can have a deploy step in it that failed or that nobody has started yet, so Verso looks at the jobs. It knows them by their names and those of their stages, such as `staging_deploy` or `production`. Pins stand at the top of Watch and in the menu of the figure, and stay quiet.
 
 **Gmail.** Add it under Watch with your address and an app password, and Verso tells you when something important arrives: who wrote, and what it is about. A click opens it, in the right account. It looks every two minutes for unread mail in the main inbox that Gmail itself has marked as important, or for all of it if you like, and for mail from anybody you name. Promotions, social mail, updates and forums stay out of it. Private accounts can wait until after work, as addresses at gmail.com do unless you say otherwise, and then everything comes in one piece.
 
@@ -112,6 +114,7 @@ Google makes the app password at [myaccount.google.com/apppasswords](https://mya
 ```
 verso notify "Deploy finished" "v2.3 is live" --hook deploys --detail env=prod --link https://example.com
 verso task "Rotate the keys !urgent by tomorrow"
+verso connect github
 git log -1 --format=%s | verso idea
 long-command; verso notify "Finished" "exit code $?"
 make 2>&1 | tail -3 | verso notify "Build finished" -
