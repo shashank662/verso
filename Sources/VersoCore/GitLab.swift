@@ -204,7 +204,7 @@ public enum GitLab {
         }
     }
 
-    static func news(about pipeline: Answer.Pipeline, in project: String, _ root: String, _ steps: Pin.Pipeline?) -> News {
+    static func news(about pipeline: Answer.Pipeline, in project: String, _ root: String, _ steps: Pin.Pipeline?, on forge: Forge = .gitlab) -> News {
         let title = pipeline.commit?.title.map { WatchJudge.clip($0, to: 120) } ?? "", ref = pipeline.ref ?? "", merge = pipeline.mergeRequest?.iid
         // GitLab's name for the branch of a merge request is of no use to anyone.
         let place = merge.map { "Merge request !\($0)" } ?? ref
@@ -215,14 +215,14 @@ public enum GitLab {
         let name = WatchJudge.clip(project, to: 60)
         let verdict = steps.map(Pin.judge), there = verdict.map { $0.place.isEmpty ? "" : " to \($0.place)" } ?? "", note = verdict?.note ?? ""
         switch (verdict?.word, pipeline.status) {
-        case ("Deployed", "FAILED"): (alert.title, alert.level) = ("\(name): deployed\(there), but \(note.hasSuffix("failed") ? note : "the pipeline failed")", .warning)
+        case ("Deployed", "FAILED"): (alert.title, alert.level) = ("\(name): deployed\(there), but \(note.hasSuffix("failed") ? note : "the \(forge.run) failed")", .warning)
         case ("Deployed", _): (alert.title, alert.level) = ("\(name): deployed\(there)", .good)
         case ("Deploy failed", _): (alert.title, alert.level) = ("\(name): deploy\(there) failed", .warning)
         case ("Not deployed", _) where verdict?.mark == .bad, ("Failed", "SUCCESS"): (alert.title, alert.level) = ("\(name): \(note)", .warning)
         case ("Not deployed yet", _) where !note.isEmpty: alert.title = "\(name): \(note)"
-        case (_, "SUCCESS"): (alert.title, alert.level) = ("\(name): pipeline passed", .good)
-        case (_, "FAILED"): (alert.title, alert.level) = ("\(name): pipeline failed", .warning)
-        default: alert.title = "\(name): pipeline waits for you to start the next step"
+        case (_, "SUCCESS"): (alert.title, alert.level) = ("\(name): \(forge.run) passed", .good)
+        case (_, "FAILED"): (alert.title, alert.level) = ("\(name): \(forge.run) failed", .warning)
+        default: alert.title = "\(name): \(forge.run) waits for you to start the next step"
         }
         if alert.level == .warning, let first = failed.first, !alert.title.contains(first) {
             alert.details.insert(Detail(failed.count == 1 ? "Failed job" : "Failed jobs", WatchJudge.clip(failed.joined(separator: ", "), to: 160)), at: 0)
@@ -279,10 +279,10 @@ public enum GitLab {
         let sorted = news.filter { $0.alert.level == .warning } + news.filter { $0.alert.level != .warning }
         func count(_ matching: (News) -> Bool, _ one: String, _ many: String) -> String? { let n = news.count(where: matching); return n == 0 ? nil : n == 1 ? "1 \(one)" : "\(n) \(many)" }
         let title = [
-            count({ $0.isPipeline && $0.alert.level == .warning }, "pipeline failed", "pipelines failed"),
+            count({ $0.isPipeline && $0.alert.level == .warning }, "\(forge.run) failed", "\(forge.run)s failed"),
             count({ $0.isTalk && $0.id.hasPrefix("comments-") }, "\(forge.request) with new comments", "\(forge.request)s with new comments"),
             count({ $0.isTalk && $0.id.hasPrefix("approved-") }, "approved", "approved"),
-            count({ $0.isPipeline && $0.alert.level == .good }, "pipeline passed", "pipelines passed"),
+            count({ $0.isPipeline && $0.alert.level == .good }, "\(forge.run) passed", "\(forge.run)s passed"),
             count({ $0.isPipeline && $0.alert.level == .info }, "waits for you", "wait for you"),
             count({ !$0.isPipeline && $0.id.hasPrefix("todo-") }, "to-do", "to-dos"),
         ].compactMap { $0 }.joined(separator: ", ")

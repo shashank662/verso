@@ -12,11 +12,13 @@ extension GitHub {
     }
 
     fileprivate struct Review: Decodable {
-        let id: Int, state: String, user: User, body: String?, submittedAt: String?, htmlUrl: String?
+        let id: Int, state: String, user: User?, body: String?, submittedAt: String?, htmlUrl: String?
     }
     fileprivate struct Comment: Decodable {
-        let id: Int, user: User, body: String, createdAt: String, htmlUrl: String?, pullRequestReviewId: Int?
+        let id: Int, user: User?, body: String?, createdAt: String, htmlUrl: String?, pullRequestReviewId: Int?
     }
+    /// What GitHub calls somebody whose account is gone.
+    fileprivate static let ghost = User(login: "ghost", type: nil)
 }
 
 extension GitHub.Source {
@@ -31,11 +33,12 @@ extension GitHub.Source {
         var submitted = [Int: Date](), drafts = Set<Int>()
         // GitHub lists reviews oldest first. Only the last decision by each person stands.
         for review in reviews {
-            guard review.id > 0, !review.user.login.isEmpty else { throw .away }
+            let author = review.user ?? GitHub.ghost
+            guard review.id > 0, !author.login.isEmpty else { throw .away }
             if review.state == "PENDING" { drafts.insert(review.id); continue }
             guard let date = GitHub.date(review.submittedAt) else { throw .away }
             submitted[review.id] = date
-            let name = review.user.login, user = name.lowercased(), text = Remark.words(review.body ?? "")
+            let name = author.login, user = name.lowercased(), text = Remark.words(review.body ?? "")
             if ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].contains(review.state) {
                 approvals.removeAll { $0.user == user }
                 if review.state == "APPROVED", user != me {
@@ -50,19 +53,25 @@ extension GitHub.Source {
                 guard user == me else { continue }
                 words = ""
             }
-            remarks.append(pull.remark(review.id, review.user, words, date, review.htmlUrl, me))
+            remarks.append(pull.remark(review.id, author, words, date, review.htmlUrl, me))
         }
         for comment in comments {
-            guard comment.id > 0, !comment.user.login.isEmpty, let date = GitHub.date(comment.createdAt) else { throw .away }
-            guard comment.user.person != nil else { continue }
-            remarks.append(pull.remark(comment.id, comment.user, Remark.words(comment.body), date, comment.htmlUrl, me))
+            let author = comment.user ?? GitHub.ghost
+            guard comment.id > 0, !author.login.isEmpty, let date = GitHub.date(comment.createdAt) else { throw .away }
+            guard author.person != nil else { continue }
+            remarks.append(pull.remark(comment.id, author, Remark.words(comment.body ?? ""), date, comment.htmlUrl, me))
         }
         for line in lines {
-            guard line.id > 0, !line.user.login.isEmpty, let id = line.pullRequestReviewId, let written = GitHub.date(line.createdAt) else { throw .away }
-            // A line written hours ago only becomes visible when its review is sent.
-            if drafts.contains(id) { continue }
-            guard let date = submitted[id] ?? (reviews.count >= 100 ? written : nil) else { throw .away }
-            remarks.append(pull.remark(line.id, line.user, Remark.words(line.body), date, line.htmlUrl, me))
+            let author = line.user ?? GitHub.ghost
+            guard line.id > 0, !author.login.isEmpty, let written = GitHub.date(line.createdAt) else { throw .away }
+            var date: Date? = written
+            // A line written hours ago only becomes visible when its review is sent. Very old ones don’t belong to any.
+            if let id = line.pullRequestReviewId {
+                if drafts.contains(id) { continue }
+                date = submitted[id] ?? (reviews.count >= 100 ? written : nil)
+            }
+            guard let date else { throw .away }
+            remarks.append(pull.remark(line.id, author, Remark.words(line.body ?? ""), date, line.htmlUrl, me))
         }
         return .init(request: pull.request, remarks: remarks, approvals: approvals, created: nil, since: since, served: now)
     }
@@ -87,9 +96,14 @@ extension GitHub.Source {
         var keys = Set<String>()
         let pulls = answer.items.prefix(20).compactMap(\.value).compactMap(own).filter { keys.insert($0.request.key).inserted }
         var talks = old?.talks ?? [:]
+        // The newest twenty are enough: whatever is said on another one moves it up. But it can’t be told which of the others are closed.
         let complete = !answer.cutShort && pulls.count == answer.items.count
         if complete { talks = talks.filter { keys.contains($0.key) } }
-        else { next.askedAt = old?.askedAt }
+        else if talks.count > 60 {
+            let latest = talks.sorted { ($0.value.checkedAt ?? $0.value.seenThrough ?? .distantPast) > ($1.value.checkedAt ?? $1.value.seenThrough ?? .distantPast) }.prefix(60)
+            talks = talks.filter { talk in keys.contains(talk.key) || latest.contains { $0.key == talk.key } }
+        }
+        if answer.incompleteResults == true { next.askedAt = old?.askedAt }
 
         var changed = [String](), result = [Talk.Conversation]()
         for pull in pulls {

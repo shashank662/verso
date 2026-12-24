@@ -540,7 +540,8 @@ extension GitHub.Source {
         for path in paths {
             if case .failure(.refused) = answers[path] { throw .refused }
             guard case .success(let runs) = answers[path] else { whole = false; continue }
-            if runs.cutShort { whole = false }
+            // A full page only hides something if it doesn’t reach back to the last look.
+            if runs.cutShort, let last = runs.all.last.flatMap({ GitHub.date($0.createdAt) }), let before = old?.askedAt, last > before { whole = false }
             all += builds(path, runs)
         }
         let query = "is:pr+is:open+archived:false+review-requested:" + escape(name)
@@ -549,7 +550,7 @@ extension GitHub.Source {
             let answer: GitHub.Search = try await ask("/search/issues?q=\(query)&sort=updated&per_page=20")
             reviews = answer.items.compactMap(\.value)
             heardReviews = true
-            if answer.cutShort { whole = false }
+            if answer.incompleteResults == true { whole = false }
         } catch {
             if error == .refused || (all.isEmpty && !whole) { throw error }
             whole = false
@@ -563,7 +564,7 @@ extension GitHub.Source {
             let duration = start.flatMap { start in end.map { $0.timeIntervalSince(start) } }
             let result = GitLab.Answer.Pipeline(id: build.id, status: build.status, source: nil, ref: Pin.clean(build.first.headBranch, 80),
                                                 duration: duration, finishedAt: build.ended, path: nil, commit: pipeline.commit)
-            var item = GitLab.news(about: result, in: build.pin.name, root, pipeline)
+            var item = GitLab.news(about: result, in: build.pin.name, root, pipeline, on: .github)
             item.id = build.id
             item.alert.link = checks(build.runs, in: build.pin.project)?.absoluteString
             if let number = build.number, let i = item.alert.details.firstIndex(where: { $0.label == "Branch" }) {
@@ -584,8 +585,7 @@ extension GitHub.Source {
 
         var ids = [Int]()
         for review in reviews {
-            guard let id = review.id, let project = project(review), let title = review.title else { whole = false; continue }
-            guard !ids.contains(id) else { continue }
+            guard let id = review.id, let project = project(review), let title = review.title, !ids.contains(id) else { continue }
             ids.append(id)
             guard old?.reviews?.contains(id) == false else { continue }
             let who = Pin.clean(review.user?.login ?? "Somebody", 50)

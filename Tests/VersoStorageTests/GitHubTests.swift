@@ -237,8 +237,8 @@ struct GitHubTests {
     @Test func deploymentNews() async throws {
         let memory = GitHubMemory(account: "sam", askedAt: try now, reviews: [])
         for (status, task, title) in [("success", "deploy_prod", "deployed to production"), ("failure", "deploy_qa", "deploy to QA failed"),
-                                      ("failure", "test", "pipeline failed"), ("success", "lint", "pipeline passed"),
-                                      ("waiting", "lint", "pipeline waits for you to start the next step")] {
+                                      ("failure", "test", "workflow failed"), ("success", "lint", "workflow passed"),
+                                      ("waiting", "lint", "workflow waits for you to start the next step")] {
             let api = source(["/user": user, authored: #"{"items":[]}"#, repos: book, mine: runs([run(1, status)]), jobs(1): job(task, status), reviews: #"{"items":[]}"#])
             let (found, _) = try await api.look(memory, now: now)
             let item = try #require(found.news?.first)
@@ -251,12 +251,14 @@ struct GitHubTests {
     @Test func partialAnswers() async throws {
         let when = try now, next = when.addingTimeInterval(120)
         let memory = GitHubMemory(account: "sam", askedAt: when, projects: [repo], reviews: [])
-        for (path, answer) in [(mine, "503"), (mine, runs([run(1)], count: 31)), (mine, runs(["null", run(1)])),
-                               (reviews, #"{"incomplete_results":true,"items":[]}"#), (reviews, "503"), (jobs(1), "503")] {
+        // One damaged entry, or more than fit on a page that reaches back far enough, keep nobody waiting.
+        for (path, answer, isWhole) in [(mine, "503", false), (mine, runs([run(1)], count: 31), true), (mine, runs(["null", run(1)]), true),
+                                        (reviews, #"{"incomplete_results":true,"items":[]}"#, false), (reviews, #"{"total_count":45,"items":[null]}"#, true),
+                                        (reviews, "503", false), (jobs(1), "503", false)] {
             var replies = ["/user": user, authored: #"{"items":[]}"#, repos: "[]", mine: runs([run(1)]), reviews: #"{"items":[]}"#, jobs(1): job("test")]
             replies[path] = answer
             let (found, saved) = try await source(replies).look(memory, now: next)
-            #expect(saved.askedAt == when && saved.projects == [repo])
+            #expect(saved.askedAt == (isWhole ? next : when) && saved.projects == [repo], "\(path) \(answer.prefix(40))")
             if path == jobs(1) { #expect(found.news?.isEmpty == true) }
         }
         let all = (1...6).map { run($0, sha: "a\($0)") }
@@ -393,7 +395,8 @@ extension GitHubTests {
         for bad in ["503", runs([first], count: 31)] {
             replies[mine + "&event=push"] = bad
             let (found, next) = try await source(replies).look(memory, now: when + 60, known: finding.news?.map(\.id))
-            #expect(next.askedAt == when)
+            // What came goes back further than the last look, so nothing can be missing.
+            #expect(next.askedAt == (bad == "503" ? when : when + 60))
             if bad == "503" { #expect(found.news?.isEmpty == true) }
         }
         let actor = "/repos/team/book/actions/runs?actor=sam&per_page=10"

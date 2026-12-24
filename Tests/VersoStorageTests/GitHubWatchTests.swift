@@ -120,6 +120,31 @@ struct GitHubWatchTests {
         #expect(fallback?.body == "Line 111" && fallback?.link == c.request)
     }
 
+    /// Accounts get deleted, and very old comments on a line belong to no review.
+    @Test func goneAccounts() async throws {
+        let c = try Clock()
+        await c.look(0)
+        func gone(_ text: String) -> String { text.replacing(/"user":\{[^}]*\}/, with: "\"user\":null") }
+        let alert = await c.look(1, reviews: [gone(c.review(1, "COMMENTED", "Bye"))], comments: [gone(c.comment(2))], lines: [c.comment(3)])
+        #expect(alert?.title == "3 comments on “New page”" && alert?.body.hasPrefix("ghost: Line 2\nRavi: Line 3") == true)
+        #expect(c.watch.state.github?.waiting == [])
+    }
+
+    /// Only the newest twenty are asked for. The others are still open, and nothing waits because of them.
+    @Test func moreThanTwenty() async throws {
+        let c = try Clock(), repo = c.address + "/api/v3/repos/team/book"
+        func list(_ ids: [Int], _ stamp: Int) -> String {
+            #"{"total_count":45,"items":["# + ids.map { #"{"number":\#($0),"title":"New page","repository_url":"\#(repo)","updated_at":"\#(c.date(stamp))"}"# }.joined(separator: ",") + "]}"
+        }
+        await c.look(0, search: list(Array(2...21), 0))
+        let first = try #require(c.watch.state.github?.askedAt)
+        #expect(c.watch.state.talks?.count == 20 && c.talk == nil)
+        let alert = await c.look(1, comments: [c.comment(1)], search: list([1], 1))
+        #expect(alert?.body == "Line 1" && c.watch.state.talks?.count == 21 && c.watch.state.github.flatMap(\.askedAt).map { $0 > first } == true)
+        for i in 1...4 { await c.look(10 + i, search: list((1...20).map { i * 100 + $0 }, 10 + i)) }
+        #expect((60...81).contains(c.watch.state.talks?.count ?? 0))
+    }
+
     @Test func approvals() async throws {
         let c = try Clock()
         let first = c.review(1, "APPROVED", "Looks **good**")
@@ -179,7 +204,7 @@ struct GitHubWatchTests {
         let c = try Clock()
         await c.look(0)
         let alert = await c.look(1, reviews: [c.review(1, "APPROVED", "Ship")], comments: [c.comment(2)], build: true)
-        #expect(alert?.title == "1 pipeline failed, 1 pull request with new comments, 1 approved" && alert?.level == .warning)
+        #expect(alert?.title == "1 workflow failed, 1 pull request with new comments, 1 approved" && alert?.level == .warning)
         #expect(alert?.body.contains("Ship") == true && alert?.link == c.address + "/team/book/actions/runs/52")
         #expect(c.watch.state.seenItems == ["team/book:abc:52.1:FAILED"])
         let changed = await c.look(2, comments: [c.comment(3, at: -7200)], login: "kim")

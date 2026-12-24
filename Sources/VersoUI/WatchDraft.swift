@@ -4,7 +4,6 @@ import Foundation
 extension Forge {
     var kind: WatchDraft.Kind { self == .github ? .github : .gitlab }
     var tool: String { self == .github ? "gh" : "glab" }
-    var run: String { self == .github ? "workflow" : "pipeline" }
     var runs: String { self == .github ? "Workflows" : "Pipelines" }
     var menuTitle: String { "\(name) \(run)s" }
 }

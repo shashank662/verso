@@ -7,6 +7,8 @@ public enum Forge: String, Hashable, Codable, Sendable, CaseIterable {
     public var name: String { self == .gitlab ? "GitLab" : "GitHub" }
     /// What somebody asks others to look at and take over.
     public var request: String { self == .gitlab ? "merge request" : "pull request" }
+    /// Everything that is done for one change, from the build to the deployment.
+    public var run: String { self == .gitlab ? "pipeline" : "workflow" }
     /// What goes in front of its number.
     public var mark: String { self == .gitlab ? "!" : "#" }
 }
