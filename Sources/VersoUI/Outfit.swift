@@ -10,8 +10,8 @@ struct Outfit: Sendable {
     var blinks: Bool { match != nil }
 
     /// Read at the same resolution every time. Even at the largest setting there are only 320 pixels to show.
-    static func pictures(_ file: URL) throws -> [CGImage] {
-        try IconLoader.load(file, size: 384, scale: 1, background: .keep).images
+    static func pictures(_ file: URL, cartoon: Bool = false) throws -> [CGImage] {
+        try IconLoader.load(file, size: 384, scale: 1, background: .keep, cartoon: cartoon).images
     }
 
     static func choose(idle: [CGImage], festive: [CGImage]) -> Outfit? {
@@ -239,10 +239,10 @@ extension Outfit {
 
         init(idle: URL, festive: URL) { self.idle = idle; self.festive = festive }
 
-        func dress(_ stance: Stance, size: CGFloat, scale: CGFloat, margin: CGFloat) throws -> Dressed? {
+        func dress(_ stance: Stance, size: CGFloat, scale: CGFloat, margin: CGFloat, cartoon: Bool) throws -> Dressed? {
             guard !Task.isCancelled else { return nil }
-            let shots = try Outfit.pictures(festive)
-            let usual = Resting.applies(to: idle) && cut?.blinks != false ? try Outfit.pictures(idle) : []
+            let shots = try Outfit.pictures(festive, cartoon: cartoon)
+            let usual = Resting.applies(to: idle) && cut?.blinks != false ? try Outfit.pictures(idle, cartoon: cartoon) : []
             if cut == nil { cut = Outfit.choose(idle: usual, festive: shots) }
             guard !Task.isCancelled else { return nil }
             return cut?.draw(idle: usual, festive: shots, stance: stance, size: size, scale: scale, margin: margin)

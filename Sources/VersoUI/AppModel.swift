@@ -199,7 +199,7 @@ public final class AppModel {
         case .ideas: store.ideas.count
         case .tasks: store.issues.count { $0.completedAt == nil }
         case .reminders: store.reminders.count
-        case .watch: store.alerts.count { !$0.seen && !isHeldBack($0) }
+        case .watch: alerts.count { !$0.seen }
         case .done: 0
         case .ask: store.chats.count { $0.isUnread }
         }
@@ -469,7 +469,7 @@ public final class AppModel {
         editingWatch = nil
         watchPage = .list
         askToNotify()
-        engine.checkNow(id, byHand: false)
+        engine.checkNow(id)
         return true
     }
 
@@ -506,17 +506,26 @@ public final class AppModel {
         guard let profile = profile(of: watch) else { return nil }
         return prefs.calendarChoices.opens(profile, after: now, chosen: calendars.chosen, calendar: calendar)
     }
-    /// Alerts from the other part of the day. Nothing points at them until it is their turn.
-    func isHeldBack(_ alert: Alert) -> Bool { store.watches.first { $0.id == alert.watchID }.map { opens($0, after: max(now, .now)) != nil } ?? false }
+    /// The watches from the other part of the day.
+    private var waitingWatches: Set<Int> { Set(store.watches.filter { opens($0, after: max(now, .now)) != nil }.map(\.id)) }
+    func isHeldBack(_ alert: Alert) -> Bool { alert.watchID.map(waitingWatches.contains) ?? false }
+    /// The alerts that may be seen. Nothing shows the others, counts them or takes them for read before it is their turn.
+    var alerts: [Alert] {
+        let waiting = waitingWatches
+        return waiting.isEmpty ? store.alerts : store.alerts.filter { !($0.watchID.map(waiting.contains) ?? false) }
+    }
+    func markAlertsSeen() { store.markAlertsSeen(butOf: waitingWatches) }
+    func clearAlerts() { store.clearAlerts(butOf: waitingWatches) }
+
     /// Whether any watch cares.
     var hasTimedWatches: Bool { store.watches.contains { profile(of: $0) != nil } }
+    func isTimed(_ alert: Alert) -> Bool { store.watches.contains { $0.id == alert.watchID && profile(of: $0) != nil } }
     private func profile(of watch: Watch) -> Profile? { if case .mail(_, let picks) = watch.source { picks.profile } else { nil } }
     func isMail(_ alert: Alert) -> Bool { store.watches.contains { if case .mail = $0.source { $0.id == alert.watchID } else { false } } }
-    /// The next moment at which an alert that nobody has looked at comes back, or has had its turn.
+    /// The next moment at which one part of the day is over and the other begins, if anything here depends on that.
     var nextTurn: Date {
-        let new = Set(store.alerts.filter { !$0.seen }.compactMap(\.watchID)), profiles = Set(store.watches.filter { new.contains($0.id) }.compactMap(profile))
-        // One is over when the other begins.
-        return profiles.isEmpty ? .distantFuture : [Profile.work, .personal].compactMap { prefs.calendarChoices.opens($0, after: .now, chosen: calendars.chosen, calendar: calendar) }.min() ?? .distantFuture
+        guard hasTimedWatches else { return .distantFuture }
+        return [Profile.work, .personal].compactMap { prefs.calendarChoices.opens($0, after: .now, chosen: calendars.chosen, calendar: calendar) }.min() ?? .distantFuture
     }
 
     /// “Mon to Fri, 9:30 AM to 6:45 PM”. nil without any.

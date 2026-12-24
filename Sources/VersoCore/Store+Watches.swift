@@ -156,9 +156,10 @@ extension Store {
         }
     }
 
-    public func markAlertsSeen() {
-        guard alerts.contains(where: { !$0.seen }) else { return }
-        write { try db.run("UPDATE alerts SET seen = 1 WHERE seen = 0"); try loadAlerts() }
+    /// `waiting` are the watches whose turn it isn't. What they have found hasn't been shown to anybody, so it stays as it is.
+    public func markAlertsSeen(butOf waiting: Set<Int> = []) {
+        guard alerts.contains(where: { !$0.seen && !($0.watchID.map(waiting.contains) ?? false) }) else { return }
+        write { try db.run("UPDATE alerts SET seen = 1 WHERE seen = 0 AND \(Self.isNotOf(waiting))"); try loadAlerts() }
     }
 
     public func markAlertSeen(_ id: Int) {
@@ -166,7 +167,9 @@ extension Store {
         write { try db.run("UPDATE alerts SET seen = 1 WHERE id = ?", id); try loadAlerts() }
     }
 
-    public func clearAlerts() { write { try db.run("DELETE FROM alerts"); try loadAlerts() } }
+    public func clearAlerts(butOf waiting: Set<Int> = []) { write { try db.run("DELETE FROM alerts WHERE \(Self.isNotOf(waiting))"); try loadAlerts() } }
+
+    private static func isNotOf(_ watches: Set<Int>) -> String { "(watch_id IS NULL OR watch_id NOT IN (\(watches.map(String.init).joined(separator: ","))))" }
 
     // MARK: Events from scripts
 

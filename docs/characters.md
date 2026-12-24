@@ -93,6 +93,6 @@ SHEETS
 | guarding | You add a watch |
 | leaving, hello, doze, held | The end of the day, you are back, nobody is around, you drag it |
 | paint, send | It paints a dialog, or sends something to your phone |
-| christmas, newyear, sankranti, flag, holi, eid, rakhi, ganesh, dussehra, diwali | That day. `flag` is for Republic Day and Independence Day |
+| christmas, newyear, sankranti, flag, holi, eid, rakhi, ganesh, dussehra, diwali | That day. `flag` is for Republic Day and Independence Day. The last calm picture of each is also what your character wears from three days before, so keep the hat on until the end |
 
 No animation is ever shown for longer than about three seconds, whatever its file says.

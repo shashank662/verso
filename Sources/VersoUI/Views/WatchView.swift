@@ -9,12 +9,12 @@ struct WatchView: View {
             WatchEditor(draft: Binding { model.editingWatch ?? WatchDraft(kind: .price) } set: { if model.editingWatch != nil { model.editingWatch = $0 } }, model: model)
         } else {
             VStack(spacing: 0) {
-                let unseen = model.store.alerts.count { !$0.seen }
+                let alerts = model.alerts, unseen = alerts.count { !$0.seen }
                 HStack(spacing: 6) {
-                    PageSwitch(pages: [("Watching", model.store.watches.count, false), ("Alerts", unseen > 0 ? unseen : model.store.alerts.count, unseen > 0)],
+                    PageSwitch(pages: [("Watching", model.store.watches.count, false), ("Alerts", unseen > 0 ? unseen : alerts.count, unseen > 0)],
                                selected: model.watchPage == .list ? 0 : 1) { model.watchPage = $0 == 0 ? .list : .alerts }
                     Spacer()
-                    if model.watchPage == .alerts, !model.store.alerts.isEmpty { Button("Clear") { model.store.clearAlerts() }.buttonStyle(QuietButtonStyle()) }
+                    if model.watchPage == .alerts, !alerts.isEmpty { Button("Clear", action: model.clearAlerts).buttonStyle(QuietButtonStyle()) }
                     Menu {
                         ForEach(model.watchKinds) { kind in Button { model.edit(WatchDraft(kind: kind)) } label: { Image(systemName: kind.symbol); Text(kind.title) } }
                     } label: { Text("Watch something") }
@@ -84,10 +84,14 @@ struct WatchRow: View {
         if watch.rule == .outage, watch.state.holds == true { return (Theme.late, "Down: \(watch.state.problem ?? "not answering")") }
         if let problem = watch.state.problem, watch.state.failures > 0 { return (Theme.warn, problem) }
         if let muted = watch.mutedUntil, muted > model.now { return (Theme.ink3, "Muted until \(Due.clock(muted, calendar: model.calendar))") }
+        if let turn { return (Theme.ink3, "Rests until \(Due(turn, hasTime: true, calendar: model.calendar).label(now: model.now, calendar: model.calendar).replacing(/^To(?=day|morrow)/, with: "to"))") }
         guard let checked = watch.checkedAt else { return (Theme.ink3, watch.source.isInstant ? "Waiting for something to happen" : "Checking for the first time…") }
         let ago = Self.ago(checked, now: model.now)
         return (Theme.good, watch.source.isInstant ? "Last change \(ago)" : "Checked \(ago)")
     }
+
+    /// When it goes on, if it belongs to the other part of the day. Until then it says nothing here either.
+    private var turn: Date? { model.engine.waits(watch) }
 
     static func ago(_ date: Date, now: Date) -> String {
         let seconds = now.timeIntervalSince(date)
@@ -102,7 +106,7 @@ struct WatchRow: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(watch.name).font(Theme.strong).lineLimit(1)
                     Spacer(minLength: 8)
-                    if let value = watch.state.value, watch.rule != .outage || watch.state.holds != true { Text(value).font(.system(size: 13, weight: .medium)).monospacedDigit().lineLimit(1).truncationMode(.tail).frame(maxWidth: 190, alignment: .trailing) }
+                    if let value = watch.state.value, watch.rule != .outage || watch.state.holds != true, turn == nil { Text(value).font(.system(size: 13, weight: .medium)).monospacedDigit().lineLimit(1).truncationMode(.tail).frame(maxWidth: 190, alignment: .trailing) }
                 }
                 Text(watch.summary).font(Theme.small).foregroundStyle(Theme.ink2).lineLimit(1)
                 HStack(spacing: 5) {
@@ -120,7 +124,7 @@ struct WatchRow: View {
         .onTapGesture(perform: edit)
         .overlay(alignment: .bottomTrailing) {
             RowButtons(when: isHovering) {
-                if !watch.source.isInstant, !watch.paused { IconButton(symbol: "arrow.clockwise", name: "Check now") { model.engine.checkNow(watch.id) } }
+                if !watch.source.isInstant, !watch.paused, turn == nil { IconButton(symbol: "arrow.clockwise", name: "Check now") { model.engine.checkNow(watch.id) } }
                 IconButton(symbol: watch.paused ? "play" : "pause", name: watch.paused ? "Resume" : "Pause") { var changed = watch; changed.paused.toggle(); model.store.updateWatch(changed) }
                 LabelButton(labels: watch.labels, known: model.store.allLabels) { var changed = watch; changed.labels = $0; model.store.updateWatch(changed) }
                 Menu { menu } label: { Image(systemName: "ellipsis").frame(width: 26, height: 26).contentShape(.rect) }
@@ -181,7 +185,7 @@ struct AlertList: View {
     @State private var fresh: Set<Int> = []
 
     var body: some View {
-        let alerts = model.store.alerts
+        let alerts = model.alerts
         if alerts.isEmpty { EmptyNote(title: "All quiet", text: "When a watch notices something, it shows up here with the details.") } else {
             ScrollView {
                 LazyVStack(spacing: 8) {
@@ -191,10 +195,10 @@ struct AlertList: View {
             }
             // This page can also exist while the panel is closed, or be left open by somebody who has gone. Nobody has seen anything
             // then. `now` moves on while the panel is open, so this notices when they are back.
-            .onChange(of: model.isOpen && model.now > .distantPast && model.isAttended() ? alerts.first?.id : nil, initial: true) { _, latest in
-                guard latest != nil else { return }
-                fresh.formUnion(model.store.alerts.filter { !$0.seen }.map(\.id))
-                model.store.markAlertsSeen()
+            .onChange(of: model.isOpen && model.now > .distantPast && model.isAttended() ? alerts.filter { !$0.seen }.map(\.id) : [], initial: true) { _, new in
+                guard !new.isEmpty else { return }
+                fresh.formUnion(new)
+                model.markAlertsSeen()
             }
         }
     }

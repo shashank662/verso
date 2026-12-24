@@ -29,9 +29,12 @@ final class IconWindow: FloatingPanel {
     var anchor: CGRect { CGRect(origin: icon.destination ?? pictureFrame.origin, size: pictureFrame.size) }
     /// The figure itself inside of that, which is where a speech bubble points.
     var figure: CGRect {
-        let stance = icon.stance, place = anchor
-        let usual = CGRect(x: place.minX + stance.middle - place.width * 0.36, y: place.minY + stance.bottom, width: place.width * 0.72, height: max(stance.height, 10))
-        return icon.outfitExtent.map { usual.union($0.offsetBy(dx: place.minX, dy: place.minY)) } ?? usual
+        let stance = icon.stance, place = anchor, middle = place.minX + stance.middle
+        let usual = CGRect(x: middle - place.width * 0.36, y: place.minY + stance.bottom, width: place.width * 0.72, height: max(stance.height, 10))
+        guard let all = icon.outfitExtent.map({ usual.union($0.offsetBy(dx: place.minX, dy: place.minY)) }) else { return usual }
+        // As far to one side as to the other. A flag in one hand must not make him speak past his own head.
+        let reach = max(middle - all.minX, all.maxX - middle)
+        return CGRect(x: middle - reach, y: all.minY, width: 2 * reach, height: all.height)
     }
 
     var isPerforming: Bool { stage != nil }

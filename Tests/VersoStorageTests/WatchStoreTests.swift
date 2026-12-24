@@ -137,7 +137,17 @@ final class WatchStoreTests: HomeTest {
         store.clearAlerts()
         #expect(store.alerts == [])
         #expect(try #require(store.record(id, state: WatchState(), draft: AlertDraft(title: "x", body: ""))).id > last, "an old notification must not lead to a new alert")
-        store.deleteWatch(id)
+        // Some have to wait, and nobody has seen those.
+        let other = try #require(store.addWatch(name: "o", source: page, rule: .changes))
+        for watch in [id, other] { store.record(watch, state: WatchState(), draft: AlertDraft(title: "of \(watch)", body: "")) }
+        _ = store.receive(InboxEvent(type: .notify, title: "of nobody"))
+        store.markAlertsSeen(butOf: [other])
+        #expect(Set(store.alerts.filter { !$0.seen }.map(\.title)) == ["of \(other)"] && store.alerts.count == 4)
+        store.clearAlerts(butOf: [other])
+        #expect(store.alerts.map(\.title) == ["of \(other)"] && !store.alerts[0].seen)
+        store.markAlertsSeen()
+        #expect(store.alerts.map(\.seen) == [true])
+        store.deleteWatch(id); store.deleteWatch(other)
         #expect(store.alerts == [] && store.watches == [])
         #expect(store.problem == nil)
         try expectScreenMatchesDisk(store)

@@ -39,8 +39,9 @@ extension Drive {
             model.addIdea("Idea \(i) #round")
             if let idea = store.ideas.first(where: { $0.body == "Idea \(i)" }) { model.finish(idea) }
             if let issue = model.addIssue(QuickParse().issue("Task \(i) !urgent")) { model.finish(issue) }
-            controller.announce([Alert(id: i, title: "Alert \(i)", body: "", details: [], level: .info, createdAt: .now, seen: true)])
+            controller.announce([store.happen("Alert \(i)")])
             await pause(60)
+            store.clearAlerts()
             controller.lookAtClock()
             icon.endPerformance()
         }

@@ -233,7 +233,7 @@ extension Drive {
 
         // macOS says no after all
         notifier.refuses = true
-        controller.announce([Alert(id: 1, title: "Down", body: "", details: [], level: .warning, createdAt: .now, seen: false)])
+        controller.announce([store.happen("Down", .warning)])
         expect(controller.notes.contains { $0.title == "Down" }, "an alert that macOS turns down is said by the icon")
         controller.notes.forEach(controller.dismiss)
         notifier.refuses = false
@@ -288,7 +288,7 @@ extension Drive {
             let soon = Due(Date.now.addingTimeInterval(3600), hasTime: true, calendar: store.calendar)
             store.addReminder(title: "From a script", due: soon)
             await eventually("the first reminder is the reason") { notifier.asked == 1 }
-            controller.announce([Alert(id: 1, title: "Meanwhile", body: "", details: [], level: .info, createdAt: .now, seen: false)])
+            controller.announce([store.happen("Meanwhile")])
             expect(controller.notes.contains { $0.title == "Meanwhile" }, "until there is an answer, the icon says it")
             expect(controller.model.canNotify, "and nobody is told that notifications are off")
             notifier.waits = false

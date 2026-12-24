@@ -37,7 +37,7 @@ public final class Controller {
 
     private var outsideClicks: Any?
     private var clock: Timer?
-    private var ringTimer: Timer?
+    private(set) var ringTimer: Timer?
     private var noteTimer: Task<Void, Never>?
     private var panelRelease: Task<Void, Never>?
     private var preparation: Task<Void, Never>?
@@ -72,7 +72,7 @@ public final class Controller {
     private var permission: Bool?
     private var knowsPermission = false
     private var isAsking = false, hasAsked = false
-    private var isWatching = false, isStopped = false
+    private var isWatching = false, isLeaving = false, isStopped = false
 
     init(home: Home, notifier: any Notifier, secrets: any Secrets, pushover: any PhoneLine, line: (any AssistantLine)? = nil, mail: (any MailLine)? = nil, isTest: Bool = false) throws {
         store = try Store(home: home)
@@ -138,13 +138,15 @@ public final class Controller {
 
     /// Everything typed is saved and a running recording is kept.
     public func stop() {
+        // What it has only just found is said after the next start.
+        isLeaving = true
+        engine.stop()
         isStopped = true
         model.flush()
         prefs.announcedUntil = lastLook
         prefs.flush()
         if voice.isRecording { voice.stop() }
         model.ask.leave()
-        engine.stop()
         model.calendars.stop()
         phone.stop()
         hotkeys.clear()
@@ -303,7 +305,7 @@ public final class Controller {
             if welcome.isVisible { welcome.leave(); stepBack() }
             return
         }
-        model.notesWaiting = notes.count
+        model.notesWaiting = open.count
         welcome.appear(at: Placement.speech(size: WelcomeView.size, speaker: iconWindow.anchor, in: area(for: iconWindow)).box, outOf: iconWindow.anchor)
     }
 
@@ -353,6 +355,8 @@ public final class Controller {
         observe({ [prefs.usesBubble, prefs.hasSound] }) { $0.planReminders(rebuild: true) }
         observe({ [prefs.wrapsUp, prefs.wrapUpMinutes] }) { $0.planReminders() }
         observe({ [prefs.calendarChoices, prefs.dayProfile] }) { $0.lookAtClock(); $0.engine.hoursChanged() }
+        observe({ [model.hasTimedWatches] }) { $0.planReminders() }
+        observe({ [store.alerts.map(\.id)] }) { if $0.notes.contains(where: $0.isGone) { $0.showNote() } }
         observe({ [prefs.shortcuts] }) { if !$0.isTest { $0.registerShortcuts() } }
         observe({ [prefs.poses[Pose.doze.rawValue], prefs.motion] }) { $0.keepVigil() }
         keepVigil()
@@ -391,7 +395,7 @@ public final class Controller {
             controller.updatePill()
             controller.showNote()
         }
-        on(.default, [.NSCalendarDayChanged, .NSSystemClockDidChange, .NSSystemTimeZoneDidChange]) { $0.planReminders(rebuild: true); $0.engine.hoursChanged(); $0.tidyOncePerDay(); $0.celebrate() }
+        on(.default, [.NSCalendarDayChanged, .NSSystemClockDidChange, .NSSystemTimeZoneDidChange]) { $0.planReminders(rebuild: true); $0.lookAtClock(); $0.engine.hoursChanged(); $0.tidyOncePerDay(); $0.celebrate() }
         // macOS tells everybody when the screen is locked and when it is not any more.
         on(DistributedNotificationCenter.default(), [Notification.Name("com.apple.screenIsLocked")]) { $0.leftAt = .now; $0.phone.look(isGone: true) }
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.screensDidSleepNotification]) { $0.phone.look(isGone: true) }
@@ -581,7 +585,7 @@ public final class Controller {
             var dressed: Outfit.Dressed?
             if let fitting, let loaded {
                 let stance = IconView.stance(of: loaded.0, at: size)
-                dressed = try? await fitting.dress(stance, size: size, scale: scale, margin: IconWindow.margin)
+                dressed = try? await fitting.dress(stance, size: size, scale: scale, margin: IconWindow.margin, cartoon: isCartoon)
             }
             guard let self, !Task.isCancelled else { return }
             guard let loaded else {
@@ -908,7 +912,7 @@ public final class Controller {
         model.isOpen = true
         applyLook()
         // Not repeated after the panel closes, when it would be old news. The rest waits until then.
-        notes.removeAll { $0.lasts != nil && ($0.alerts.isEmpty || $0.isSaid) }
+        notes.removeAll { $0.lasts != nil && ($0.alerts.isEmpty || $0.isSaid) && !isHeldBack($0) }
         for i in notes.indices { notes[i].isAside = true }
         capture?.leave()
         panelRelease?.cancel()
@@ -954,7 +958,7 @@ public final class Controller {
 
     /// Opens where something is waiting to be read.
     private func turnToNews(isFree: Bool) {
-        guard store.alerts.contains(where: { !$0.seen }) else { return }
+        guard model.alerts.contains(where: { !$0.seen }) else { return }
         if isFree { model.tab = .watch }
         model.watchPage = .alerts
     }
@@ -1117,9 +1121,10 @@ public final class Controller {
     }
 
     private func showNote() {
+        if notes.contains(where: isGone) { notes.removeAll(where: isGone) }
         let isCovered = panel?.isVisible == true, isFree = capture?.isVisible != true && pill?.isVisible != true && iconWindow.isVisible && !iconWindow.icon.isHeld
         // While somebody is setting up, only what is about right now goes first. The rest is said afterwards.
-        let open = notes.filter { !isHeldBack($0) }, next = open.first { isSettingUp ? $0.isUrgent : !isCovered || !$0.isAside }
+        let open = open, next = open.first { isSettingUp ? $0.isUrgent : !isCovered || !$0.isAside }
         showWelcome(isSettingUp && isFree && next == nil)
         guard let note = next, isFree else { hideBubble(); return }
         model.notesWaiting = open.count - 1
@@ -1153,6 +1158,10 @@ public final class Controller {
 
     /// It belongs to the other part of the day, so it stays in the list until that has come.
     private func isHeldBack(_ note: SpeechNote) -> Bool { !note.alerts.isEmpty && store.alerts.contains { note.alerts.contains($0.id) && model.isHeldBack($0) } }
+    /// What it was about has been cleared away, or went with its watch.
+    private func isGone(_ note: SpeechNote) -> Bool { !note.alerts.isEmpty && !store.alerts.contains { note.alerts.contains($0.id) } }
+    /// Everything that may be said now.
+    private var open: [SpeechNote] { notes.filter { !isHeldBack($0) } }
 
     /// A remark that needs no answer has been up for long enough. Unless nobody was there to read it: then it stays until
     /// somebody is back, and leaves after the usual time.
@@ -1294,8 +1303,9 @@ public final class Controller {
     }
 
     func announce(_ all: [Alert]) {
-        // Without a word, until it is their turn. Hardly anything looks for these before that.
         defer { all.forEach { tellPhone(.init(alert: $0.id)) } }
+        if isLeaving { notes += all.map(note(for:)); return }
+        // Without a word, until it is their turn. Hardly anything looks for these before that.
         all.filter(model.isHeldBack).forEach { say(note(for: $0)) }
         let alerts = all.filter { !model.isHeldBack($0) }
         guard !alerts.isEmpty else { return }
@@ -1304,11 +1314,14 @@ public final class Controller {
         // The one that matters most sets the mood when several arrive together.
         let main = alerts.first { $0.level == .warning } ?? alerts[0]
         perform(Pose.candidates(for: main, source: main.watchID.flatMap { id in store.watches.first { $0.id == id }?.source }), else: alerts.allSatisfy { $0.level == .good } ? .happy : .alert)
-        if speaksUp { tell(alerts); chime("Pop"); return }
-        if alerts.count > 3 {
-            let note = summary(of: alerts)
+        // macOS keeps what it has shown in a list of its own, where private things would still be when work begins. So he always
+        // says those himself.
+        let own = speaksUp ? alerts : alerts.filter(model.isTimed), others = speaksUp ? [] : alerts.filter { !model.isTimed($0) }
+        if !own.isEmpty { tell(own); chime("Pop") }
+        if others.count > 3 {
+            let note = summary(of: others)
             notifier.post(summary: note.title, body: note.text, sound: prefs.hasSound) { [weak self] in self?.refused(note) }
-        } else { for alert in alerts { notifier.post(alert, sound: prefs.hasSound) { [weak self] in guard let self else { return }; refused(note(for: alert)) } } }
+        } else { for alert in others { notifier.post(alert, sound: prefs.hasSound) { [weak self] in guard let self else { return }; refused(note(for: alert)) } } }
     }
 
     /// What a script adds gets the same reaction as if it had been typed. Several at once get one, for the biggest of them.
@@ -1559,7 +1572,7 @@ public final class Controller {
                 guard let self else { return }
                 let idle = idleTime(), isAlone = idle >= Self.nodsOffAfter && isHere()
                 if isDozing, !isAlone { wakeUp() }
-                else if !isDozing, isAlone, actLoad == nil, !iconWindow.isPerforming, !voice.isRecording, notes.isEmpty, panel?.isVisible != true, motion?.isMoving ?? true { perform([.doze], else: nil) }
+                else if !isDozing, isAlone, actLoad == nil, !iconWindow.isPerforming, !voice.isRecording, open.isEmpty, panel?.isVisible != true, motion?.isMoving ?? true { perform([.doze], else: nil) }
                 // Somebody who comes back should not have to wait for him.
                 let wait = isDozing || actLoad != nil ? 2 : idle < Self.nodsOffAfter ? max(Self.nodsOffAfter - idle, 5) : 60
                 try? await Task.sleep(for: .seconds(wait), tolerance: .seconds(wait / 10))
@@ -1581,7 +1594,7 @@ public final class Controller {
     /// Glad to see somebody again after a while. Only with an animation for it, and when there is nothing more important to say.
     func welcomeBack(now: Date = .now) {
         defer { leftAt = nil }
-        guard let leftAt, now.timeIntervalSince(leftAt) > 30 * 60, notes.isEmpty, panel?.isVisible != true, !voice.isRecording else { return }
+        guard let leftAt, now.timeIntervalSince(leftAt) > 30 * 60, open.isEmpty, panel?.isVisible != true, !voice.isRecording else { return }
         perform([.hello], else: nil)
     }
 
@@ -1589,7 +1602,7 @@ public final class Controller {
 
     private(set) var scenery: SceneryWindow?
 
-    /// Greets a special day, once, as soon as somebody is there.
+    /// Dresses for what is coming, and greets a special day, once, as soon as somebody is there.
     func celebrate(now: Date = .now) {
         outfitDate = now
         refreshOutfit()

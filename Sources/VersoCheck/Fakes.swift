@@ -35,6 +35,15 @@ final class FakeNotifier: Notifier {
     func clearReminders(where isOver: @escaping @MainActor (Int, String) -> Bool) { shown.removeAll { isOver($0.id, $0.rang) } }
 }
 
+extension Store {
+    /// Something that has happened, the way a script reports it.
+    func happen(_ title: String, _ level: Alert.Level = .info) -> Alert {
+        var event = InboxEvent(type: .notify, title: title)
+        event.level = level
+        return receive(event).alert ?? Alert(id: 0, title: "", body: "", details: [], level: level, createdAt: .now, seen: true)
+    }
+}
+
 /// A Keychain that can say no.
 final class FussySecrets: Secrets, @unchecked Sendable {
     private let memory = MemorySecrets()

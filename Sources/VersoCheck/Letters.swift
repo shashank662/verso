@@ -6,7 +6,10 @@ import AppKit
 final class PretendMail: MailLine, @unchecked Sendable {
     private let lock = NSLock()
     private var mails: [Mail] = [], trouble: MailTrouble?, all: [(address: String, password: String, picks: MailPicks, isFirst: Bool)] = []
+    private var waiting: String?
     var problem: MailTrouble? { get { lock.withLock { trouble } } set { lock.withLock { trouble = newValue } } }
+    /// The address of an inbox that never answers.
+    var slow: String? { get { lock.withLock { waiting } } set { lock.withLock { waiting = newValue } } }
     var looks: [(address: String, password: String, picks: MailPicks, isFirst: Bool)] { lock.withLock { all } }
 
     func arrive(_ sender: String, _ subject: String) {
@@ -14,6 +17,7 @@ final class PretendMail: MailLine, @unchecked Sendable {
     }
     func look(_ address: String, password: String, picks: MailPicks, known: Set<String>?) async throws(MailTrouble) -> MailLook {
         let (mails, trouble) = lock.withLock { all.append((address, password, picks, known == nil)); return (self.mails, self.trouble) }
+        if address == slow { try? await Task.sleep(for: .seconds(60)) }
         if let trouble { throw trouble }
         return MailLook(ids: mails.map(\.id), mails: known.map { known in mails.filter { !known.contains($0.id) } } ?? Array(mails.prefix(1)))
     }
@@ -80,6 +84,7 @@ extension Drive {
         await eventually("and was looked at right away") { store.watches[0].state.value == "1 important mail" }
         expect(line.looks.last.map { $0.address == "anna@gmail.com" && $0.password == "abcdefghijklmnop" && $0.isFirst } == true, "with the password from the Keychain", "\(line.looks.count) looks")
         expect(controller.notes.isEmpty && store.alerts.isEmpty, "nothing is said about what was there before")
+        await eventually("from now on he looks at the clock when one part of the day is over") { model.nextTurn < .distantFuture && controller.ringTimer.map { $0.fireDate <= model.nextTurn + 1 } == true }
         sees = await hands.sees("Important mail, after work · every 2 minutes"); expect(sees, "the list says what it does")
         // The hours can be changed without any calendars, and the icon knows about them.
         expect(controller.iconWindow.icon.makeMenu().items.contains { $0.title == "Profile" }, "the menu of the icon has the two profiles")
@@ -91,7 +96,7 @@ extension Drive {
 
         // A new one
         line.arrive("Ben Miller", "Contract for signature")
-        controller.engine.checkNow(id, byHand: false)
+        controller.engine.checkNow(id)
         await eventually("he says who wrote and what about") { controller.notes.first.map { $0.title == "Ben Miller" && $0.text == "Contract for signature" && $0.details == [Detail("In", "anna@gmail.com")] && $0.lasts == 20 } ?? false }
         expect(model.waiting == 1 && controller.bubble?.isVisible == true, "and it counts as new")
         expect(controller.notes.first?.choices.map(\.title) == ["Open", "Details"], "with a way to it", "\(controller.notes.first?.choices.map(\.title) ?? [])")
@@ -105,7 +110,7 @@ extension Drive {
         line.arrive("Mum", "Sunday?")
         line.arrive("Cleo", "Photos")
         let before = line.looks.count
-        controller.engine.checkNow(id, byHand: false)
+        controller.engine.checkNow(id)
         controller.engine.hoursChanged()
         await pause(400)
         expect(line.looks.count == before && controller.notes.isEmpty && model.waiting == 0, "nobody even looks", "\(line.looks.count - before)")
@@ -124,6 +129,28 @@ extension Drive {
         await eventually("it keeps nothing else waiting") { controller.bubble?.isVisible == true && model.notesWaiting == 0 }
         controller.notes.filter { $0.title == "Something about work" }.forEach(controller.dismiss)
         await pause(200)
+
+        // Nor does the panel say a word about it
+        model.show(.ideas)
+        model.watchPage = .list
+        controller.showPanel()
+        expect(model.tab == .ideas && model.watchPage == .list, "a click on him doesn’t lead there")
+        controller.showPanel(.watch)
+        guard let page = controller.panel.map(Hands.init) else { return expect(false, "(the panel)") }
+        let midnight = Due(.now, hasTime: false, calendar: store.calendar).adding(days: 1, calendar: store.calendar).startOfDay(calendar: store.calendar)
+        sees = await page.sees("Rests until tomorrow, \(Due.clock(midnight, calendar: store.calendar))"); expect(sees, "the watch says how long it rests")
+        expect(store.watches[0].state.value == "4 important mails" && page.find("4 important mails") == nil && page.find("Check now", role: "AXButton") == nil, "and nothing else", store.watches[0].state.value ?? "")
+        model.watchPage = .alerts
+        sees = await page.sees("All quiet"); expect(sees, "the list is empty")
+        expect(page.find("2 new mails") == nil && page.find("Clear", role: "AXButton") == nil && model.waiting == 0, "for all one can tell")
+        _ = store.happen("Build done")
+        sees = await page.sees("Build done"); expect(sees, "what is about work is there")
+        await eventually("and counts as read") { store.alerts.filter { !$0.seen }.map(\.title) == ["2 new mails"] }
+        await page.click("Clear", role: "AXButton")
+        await eventually("clearing takes only what could be seen") { store.alerts.map(\.title) == ["2 new mails", "Ben Miller"] && !store.alerts[0].seen }
+        controller.closePanel()
+        await pause(200)
+        expect(controller.notes.count == 1 && controller.bubble?.isVisible != true, "he still keeps it to himself")
         turn(.personal)
         await eventually("and is back after it") { controller.bubble?.isVisible == true && controller.notes.first?.title == "2 new mails" && model.waiting == 1 }
         controller.notes.forEach(controller.dismiss)
@@ -139,6 +166,22 @@ extension Drive {
         controller.announce([private_])
         await pause(200)
         expect(controller.bubble?.isVisible != true && controller.notes.map(\.title) == ["Mum"], "one that comes at the wrong time waits without a word")
+        store.clearAlerts()
+        controller.say(SpeechNote(title: "Something about work", lasts: 6))
+        controller.notes.filter { $0.title == "Something about work" }.forEach(controller.dismiss)
+        expect(controller.notes.isEmpty && controller.bubble?.isVisible != true, "what isn’t there any more is never said", "\(controller.notes.map(\.title))")
+
+        // Somebody has macOS say everything. That would keep private things in its own list.
+        let notifier = controller.notifier as! FakeNotifier
+        turn(.personal)
+        await pause(200)
+        prefs.usesBubble = false
+        guard let fresh = store.record(id, state: store.watches[0].state, draft: AlertDraft(title: "Mum", body: "Call me back")) else { return expect(false, "(another alert)") }
+        controller.announce([store.happen("Build done"), fresh])
+        expect(notifier.posted.map(\.title) == ["Build done"] && controller.notes.map(\.title) == ["Mum"], "private mail is only ever said by himself", "\(notifier.posted.map(\.title)), \(controller.notes.map(\.title))")
+        turn(.work)
+        await eventually("and steps back when work begins") { controller.bubble?.isVisible == false }
+        prefs.usesBubble = true
 
         // Changed, and removed
         if let watch = store.watches.first { model.edit(watch) }
@@ -151,6 +194,33 @@ extension Drive {
         expect(!controller.iconWindow.icon.makeMenu().items.contains { $0.title == "Profile" }, "nobody cares about the profile any more")
         if let watch = store.watches.first { model.delete(watch) }
         expect(store.watches.map(\.id) == [scripts] && controller.engine.secrets.headers(for: id, at: "https://imap.gmail.com") == [:], "without the watch, its password is gone as well")
+        await eventually("and so is what it had to say") { controller.notes.isEmpty && controller.bubble?.isVisible != true }
         finish(controller)
+        try await mailWhileQuitting()
+    }
+
+    /// It has found something, waits for another inbox to answer so that all of it can be told together, and is closed.
+    private static func mailWhileQuitting() async throws {
+        let line = PretendMail(), secrets = MemorySecrets(), controller = try await makeController(demo: false, secrets: secrets, mail: line), store = controller.store
+        (controller.prefs.usesBubble, controller.prefs.wrapsUp) = (true, false)
+        controller.start()
+        let ids = ["a@example.com", "b@example.com"].compactMap { address -> Int? in
+            let source = WatchSource.mail(address: address, picks: MailPicks()), id = store.addWatch(name: address, source: source, rule: .everything, every: 3600, paused: true, headerVersion: 1)
+            if let id { secrets.set(["app-password": "abcdefghijklmnop"], for: id, at: source.address ?? "") }
+            return id
+        }
+        for var watch in store.watches { watch.paused = false; store.updateWatch(watch) }
+        await eventually("(both have had their first look)") { store.watches.count == 2 && store.watches.allSatisfy { $0.state.seenItems != nil } }
+        line.slow = "b@example.com"
+        line.arrive("Ben Miller", "Contract for signature")
+        ids.reversed().forEach(controller.engine.checkNow)
+        await eventually("(found, but not said yet)") { store.alerts.count == 1 }
+        expect(controller.notes.isEmpty, "(it waits for the other one)")
+        controller.stop(); controller.iconWindow.orderOut(nil)
+        expect(controller.bubble?.isVisible != true, "nothing comes up while it closes")
+        let later = try await makeController(demo: false, at: store.home, secrets: secrets, mail: line)
+        later.start()
+        expect(later.notes.map(\.title) == ["Ben Miller"], "it is said after the next start", "\(later.notes.map(\.title))")
+        finish(later)
     }
 }

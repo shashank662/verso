@@ -151,7 +151,7 @@ public final class WatchEngine {
 
     /// When it may look again because of the time of day, if that isn't now. The very first look says nothing and only learns what
     /// is there, so it doesn't wait, and neither does one that has to find out whether it works again.
-    private func waits(_ watch: Watch) -> Date? { watch.state.seenItems == nil || watch.state.failures > 0 ? nil : opens(watch) }
+    public func waits(_ watch: Watch) -> Date? { watch.state.seenItems == nil || watch.state.failures > 0 ? nil : opens(watch) }
 
     /// The hours that belong to work were changed, or somebody says that it is something else now.
     public func hoursChanged() { if isActive { runDue() } }
@@ -261,10 +261,9 @@ public final class WatchEngine {
 
     private func isMuted(_ watch: Watch, _ now: Date) -> Bool { watch.mutedUntil.map { $0 > now } ?? false }
 
-    /// The "Check now" button. Somebody who presses it wants to know, whatever the time. After a watch was only edited, it is not
-    /// `byHand`.
-    public func checkNow(_ id: Int, byHand: Bool = true) {
-        guard isActive, let watch = store.watches.first(where: { $0.id == id }), !watch.source.isInstant, !isChecking(id), byHand || waits(watch) == nil else { return }
+    /// The "Check now" button, and a watch that is new or was edited. Not before it is its turn: nobody would hear what it finds.
+    public func checkNow(_ id: Int) {
+        guard isActive, let watch = store.watches.first(where: { $0.id == id }), !watch.source.isInstant, !isChecking(id), waits(watch) == nil else { return }
         queue.insert(id, at: 0)
         pump()
     }

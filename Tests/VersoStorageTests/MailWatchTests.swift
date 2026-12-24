@@ -53,7 +53,7 @@ final class MailWatchTests: HomeTest {
         await eventually("the first look doesn’t wait: it says nothing and shows that it works") { store.watches[0].state.value == "Nothing new" }
         inbox.arrive("From a friend")
         // Whatever makes the engine look around, nobody looks into this inbox.
-        for _ in 0..<4 { engine.hoursChanged(); engine.checkNow(id, byHand: false); try await Task.sleep(for: .milliseconds(400)) }
+        for _ in 0..<4 { engine.hoursChanged(); engine.checkNow(id); try await Task.sleep(for: .milliseconds(400)) }
         #expect(inbox.looks == 1 && said.all.isEmpty && !engine.isIdle, "but it will")
 
         opening = nil
@@ -64,12 +64,6 @@ final class MailWatchTests: HomeTest {
         inbox.arrive("Another")
         await eventually("nobody has to say that it is time") { said.count == 2 }
         #expect(Date.now >= end)
-        // By hand it is what somebody wants to know right now.
-        engine.opens = { _ in .now.addingTimeInterval(3600) }
-        inbox.arrive("Third")
-        await eventually("(at rest)") { !engine.isChecking(id) }
-        engine.checkNow(id)
-        await eventually("asked for by hand") { said.count == 3 }
     }
 
     /// Otherwise nobody would know before the evening whether a new password is right.
@@ -83,7 +77,7 @@ final class MailWatchTests: HomeTest {
         await eventually("it is refused") { store.watches[0].state.problem == "Make a new one." }
         engine.opens = { _ in .now.addingTimeInterval(3600) }
         inbox.problem = nil
-        engine.checkNow(id, byHand: false)
+        engine.checkNow(id)
         await eventually("and works again") { store.watches[0].state.problem == nil }
         let looks = inbox.looks
         try await Task.sleep(for: .seconds(1.5))
