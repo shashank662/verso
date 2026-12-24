@@ -13,6 +13,9 @@ struct WatchEditor: View {
     /// Servers that GitLab's command line tool is signed in to.
     @State private var signIns: [String] = []
     @State private var isAsking = false
+    /// Somebody wants to enter another token or password. Until then the one in the Keychain stays, and is not asked for again.
+    @State private var replaces = false
+    private var isKept: Bool { draft.id > 0 && !replaces && !draft.token.isEmpty && draft.whereItWent == nil }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -45,7 +48,7 @@ struct WatchEditor: View {
                 Text(draft.missing ?? "").font(Theme.small).foregroundStyle(Theme.ink2)
                 Spacer()
                 Button("Cancel") { model.cancelWatch() }.buttonStyle(QuietButtonStyle())
-                Button(draft.id > 0 ? "Save" : "Start watching") { model.save(draft) }.buttonStyle(PrimaryButtonStyle()).disabled(draft.missing != nil)
+                Button(draft.id > 0 ? "Save" : "Start watching") { save() }.buttonStyle(PrimaryButtonStyle()).disabled(draft.missing != nil)
             }
             .padding(.horizontal, Theme.gutter).frame(height: 54)
             .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
@@ -53,6 +56,12 @@ struct WatchEditor: View {
         .onChange(of: draft.source) { result = nil }
         .onChange(of: draft.target) { leaves = []; draft.addressChanged() }
         .onAppear { showsHeaders = !draft.headerText.isEmpty || draft.whereItWent != nil }
+    }
+
+    /// A new connection to GitLab leads straight to what is going on there.
+    private func save() {
+        let isNew = draft.id == 0 && draft.kind == .gitlab, server = draft.source?.address
+        if model.save(draft), isNew { model.pickPipeline(server) }
     }
 
     // MARK: Fields
@@ -70,6 +79,15 @@ struct WatchEditor: View {
             .background(Theme.raised, in: .rect(cornerRadius: 9)).overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.line))
     }
 
+    private var kept: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.good)
+            Text("Saved in your Keychain").font(Theme.body).foregroundStyle(Theme.ink)
+            Spacer()
+            Button("Replace…") { (replaces, draft.token) = (true, "") }.buttonStyle(QuietButtonStyle())
+        }
+    }
+
     @ViewBuilder private var target: some View {
         switch draft.kind {
         case .price:
@@ -82,10 +100,10 @@ struct WatchEditor: View {
         case .gitlab:
             row("Your GitLab server") { box { Field("https://gitlab.com", text: $draft.target).textFieldStyle(.plain).onSubmit(runTest) } }
             row("Access token", note: draft.whereItWent ?? "Make one under Preferences, Access tokens. The right to read (read_api) is enough: Verso only ever looks. It’s kept in your Keychain.") {
-                HStack(spacing: 8) {
+                if isKept { kept } else { HStack(spacing: 8) {
                     box { SecureField("glpat-…", text: $draft.token).textFieldStyle(.plain).accessibilityLabel("Access token") }
                     if !signIns.isEmpty { Button(isAsking ? "Asking glab…" : "Use glab’s") { useSignIn() }.buttonStyle(QuietButtonStyle()).disabled(isAsking).help("Take over the sign-in of GitLab’s command line tool") }
-                }
+                } }
             }
             .task {
                 signIns = await Task.detached { GitLabTool.servers }.value
@@ -133,10 +151,10 @@ struct WatchEditor: View {
     @ViewBuilder private var mail: some View {
         row("Gmail address") { box { Field("name@gmail.com", text: $draft.target).textFieldStyle(.plain).onSubmit(runTest) } }
         row("App password", note: draft.whereItWent ?? "Google makes it for you: 16 letters, only for Verso. It takes 2-Step Verification, and some companies don’t allow it. It’s kept in your Keychain, and you can take it back on the same page.") {
-            HStack(spacing: 8) {
+            if isKept { kept } else { HStack(spacing: 8) {
                 box { SecureField("abcd efgh ijkl mnop", text: $draft.token).textFieldStyle(.plain).onSubmit(runTest).accessibilityLabel("App password") }
                 Button("Get one…") { model.visit(Mail.passwords(for: Mail.address(draft.target))) }.buttonStyle(QuietButtonStyle())
-            }
+            } }
         }
         row("Tell me about", note: "Verso reads who wrote and what it’s about, nothing else. It never opens or changes a mail.") {
             FlowLayout(spacing: 6) {

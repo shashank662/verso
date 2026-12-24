@@ -1028,7 +1028,7 @@ public final class Controller {
         add("Write something down", .capture) { [weak self] in self?.showCapture() }
         add(voice.isRecording ? "Stop recording" : "Record a voice note", .voice) { [weak self] in self?.toggleVoice() }
         if model.ask.isAvailable { add("Ask an assistant", .ask) { [weak self] in self?.showCapture(.ask) } }
-        if model.pinServer != nil { add("Pin a pipeline…") { [weak self] in self?.showPanel(.watch); self?.model.pickPipeline() } }
+        if model.pinServer != nil { add("GitLab pipelines…") { [weak self] in self?.showPanel(.watch); self?.model.pickPipeline() } }
         menu.addItem(.separator())
         for tab in model.tabs { add(tab.title) { [weak self] in self?.showPanel(tab) } }
         menu.addItem(.separator())
@@ -1530,7 +1530,7 @@ public final class Controller {
         }
         let servers = known.filter { model.watchGitLab($0.server, token: $0.token) }.compactMap { URL(string: $0.server)?.host() }
         guard !servers.isEmpty else { return }    // whatever went wrong has been said
-        say(SpeechNote(title: "GitLab is connected", text: "I’ll tell you when a pipeline of yours on \(servers.joined(separator: " or ")) passes or fails, and when somebody needs you there.", mood: .good, lasts: 12))
+        say(SpeechNote(title: "GitLab is connected", text: "I’ll tell you when a pipeline of yours on \(servers.joined(separator: " or ")) passes or fails, and when somebody needs you there.", mood: .good, choices: [.init(title: "Show my pipelines", isMain: true) { [weak self] in self?.showPanel(.watch); self?.model.pickPipeline() }], lasts: 12))
     }
 
     /// Watches the notes that Wispr Flow makes of meetings, if it is here.

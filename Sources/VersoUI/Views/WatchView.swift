@@ -24,11 +24,7 @@ struct WatchView: View {
                     Spacer()
                     if model.watchPage == .alerts, !alerts.isEmpty { Button("Clear", action: model.clearAlerts).buttonStyle(QuietButtonStyle()) }
                     Menu {
-                        ForEach(model.watchKinds) { kind in Button { model.edit(WatchDraft(kind: kind)) } label: { Image(systemName: kind.symbol); Text(kind.title) } }
-                        if model.pinServer != nil {
-                            Divider()
-                            Button("Pin a pipeline…", systemImage: "pin") { model.pickPipeline() }
-                        }
+                        ForEach(model.watchKinds) { kind in Button { model.start(kind) } label: { Image(systemName: kind.symbol); Text(kind == .gitlab && model.pinServer != nil ? "GitLab pipelines" : kind.title) } }
                     } label: { Text("Watch something") }
                         .menuStyle(.button).buttonStyle(PrimaryButtonStyle()).menuIndicator(.hidden).fixedSize()
                 }
@@ -62,7 +58,7 @@ struct WatchView: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text("What should Verso keep an eye on?").font(Theme.title)
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 10) {
-                    ForEach(model.watchKinds) { kind in TemplateCard(kind: kind, tint: model.accent.color) { model.edit(WatchDraft(kind: kind)) } }
+                    ForEach(model.watchKinds) { kind in TemplateCard(kind: kind, tint: model.accent.color) { model.start(kind) } }
                 }
             }
             .padding(.horizontal, Theme.gutter).padding(.top, 8).padding(.bottom, 40)
@@ -138,11 +134,11 @@ struct WatchRow: View {
         .padding(12)
         .background(isHovering ? Theme.hover : Theme.raised, in: .rect(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
         .contentShape(.rect)
-        .onTapGesture(perform: edit)
+        .onTapGesture(perform: open)
         .overlay(alignment: .bottomTrailing) {
             RowButtons(when: isHovering) {
                 if !watch.source.isInstant, !watch.paused, model.engine.waits(watch) == nil { IconButton(symbol: "arrow.clockwise", name: "Check now") { model.engine.checkNow(watch.id) } }
-                if let server = watch.pinServer { IconButton(symbol: "pin", name: "Pin a pipeline of \(watch.name)…") { model.pickPipeline(server) } }
+                if let server = watch.pinServer { IconButton(symbol: "pin", name: "Pipelines of \(watch.name)…") { model.pickPipeline(server) } }
                 IconButton(symbol: watch.paused ? "play" : "pause", name: watch.paused ? "Resume" : "Pause") { var changed = watch; changed.paused.toggle(); model.store.updateWatch(changed) }
                 LabelButton(labels: watch.labels, known: model.store.allLabels) { var changed = watch; changed.labels = $0; model.store.updateWatch(changed) }
                 Menu { menu } label: { Image(systemName: "ellipsis").frame(width: 26, height: 26).contentShape(.rect) }
@@ -158,10 +154,12 @@ struct WatchRow: View {
     }
 
     private func edit() { model.edit(watch) }
+    /// GitLab has something to show. For anything else there is only what it watches.
+    private func open() { if let server = watch.pinServer { model.pickPipeline(server) } else { edit() } }
 
     @ViewBuilder private var menu: some View {
+        if let server = watch.pinServer { Button("Pipelines…") { model.pickPipeline(server) } }
         Button("Edit", action: edit)
-        if let server = watch.pinServer { Button("Pin a pipeline…") { model.pickPipeline(server) } }
         if let link = watch.source.link, let url = URL(string: link) {
             Button(url.isFileURL ? "Show in Finder" : "Open") { if url.isFileURL { NSWorkspace.shared.activateFileViewerSelecting([url]) } else { NSWorkspace.shared.open(url) } }
         }

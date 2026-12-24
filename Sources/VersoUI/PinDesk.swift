@@ -28,6 +28,7 @@ final class PinDesk {
     private(set) var offers = [String: [Pin]]()
     private(set) var trouble: Pin.Problem?
     @ObservationIgnored private var offeredAt = [String: Date]()
+    @ObservationIgnored private var previewedAt = Date.distantPast
     @ObservationIgnored private var offering: Task<Void, Never>?
     private struct Reading {
         var watch: Int, version: Int, state: Pin.State? = nil, read: Date? = nil, problem: Pin.Problem? = nil
@@ -100,18 +101,24 @@ final class PinDesk {
 
     // MARK: Choosing
 
-    /// GitLab takes seconds to list projects. So this is asked for as soon as somebody may want to choose, and kept for a while. After
-    /// that it finds out how the likely ones are doing, to be seen before anything is pinned.
+    /// GitLab takes seconds to list projects. So this is asked for as soon as somebody may want to choose, and kept for a while. With it
+    /// comes how the likely ones are doing, which is to be seen before anything is pinned.
     func prepare(_ server: String) {
-        guard !asleep, offering == nil, watch(server) != nil, clock().timeIntervalSince(offeredAt[server] ?? .distantPast) > 300 else { return }
+        let now = clock(), isOld = now.timeIntervalSince(offeredAt[server] ?? .distantPast) > 300
+        guard !asleep, offering == nil, watch(server) != nil, isOld || now.timeIntervalSince(previewedAt) >= 30 else { return }
+        if offers[server] == nil { trouble = nil }
         offering = Task {
             do throws(Pin.Problem) {
-                let pins = try await choices("", server: server)
-                guard !Task.isCancelled else { return }
-                (offers[server], offeredAt[server], trouble) = (pins, clock(), nil)
-                if let watch = watch(server) {
-                    let answers = await Pin.Source(watch, secrets: secrets, get: get).look(Array(pins.prefix(8)))
-                    if !Task.isCancelled { keep(answers.filter { if case .success = $0.value { true } else { false } }, from: watch) }
+                if isOld {
+                    let pins = try await choices("", server: server)
+                    guard !Task.isCancelled else { return }
+                    (offers[server], offeredAt[server], trouble) = (pins, clock(), nil)
+                }
+                if let watch = watch(server), let offer = offers[server] {
+                    let answers = await Pin.Source(watch, secrets: secrets, get: get).look(Array(offer.prefix(Pin.likely)))
+                    guard !Task.isCancelled else { return }
+                    keep(answers.filter { if case .success = $0.value { true } else { false } }, from: watch)
+                    previewedAt = clock()
                 }
             } catch { if !Task.isCancelled { trouble = error } }
             if !Task.isCancelled { offering = nil }
@@ -182,18 +189,20 @@ final class PinDesk {
 
 @MainActor
 struct PinLabel {
-    let state: Pin.State?, name: String, ref: String, word: String
-    init(_ pin: Pin, _ desk: PinDesk) {
+    let state: Pin.State?, name: String, ref: String, word: String, group: String
+    /// Something that isn't pinned has nothing to say about itself until it has been looked at.
+    init(_ pin: Pin, _ desk: PinDesk, isPinned: Bool = true) {
         state = desk.state(pin)
         name = state.flatMap { $0.name.isEmpty ? nil : $0.name } ?? WatchJudge.clip(pin.name, to: 60)
         ref = state.flatMap { $0.ref.isEmpty ? nil : $0.ref } ?? WatchJudge.clip(pin.ref ?? "Any branch", to: 80)
-        word = desk.word(pin)
+        word = isPinned || state != nil ? desk.word(pin) : ""
+        group = String(pin.project.dropLast(pin.name.count + 1))
     }
     var symbol: String {
         switch state?.mark ?? .none { case .good: "checkmark.circle.fill"; case .going: "circle.dotted"; case .waiting: "pause.circle"; case .bad: "xmark.circle.fill"; case .none: "circle" }
     }
     var place: String { state?.place ?? "" }
-    var detail: String { state.map { $0.note.isEmpty ? $0.title : $0.note } ?? "" }
+    var detail: String { state.map { $0.note.isEmpty ? $0.title : $0.note } ?? group }
     private var verdict: String { word + (place.isEmpty ? "" : (word == "Deployed" ? " to " : " · ") + place) }
     var subtitle: String { verdict + (state?.since.map { ", " + WatchRow.ago($0, now: .now) } ?? "") }
     var spoken: String {

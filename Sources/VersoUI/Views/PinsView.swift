@@ -37,7 +37,7 @@ struct PinsView: View {
             HStack {
                 Text("Pipelines").font(Theme.smallStrong).foregroundStyle(Theme.ink2)
                 Spacer()
-                IconButton(symbol: "plus", name: "Pin a pipeline…", tint: model.accent.color, size: 22) { model.pickPipeline() }
+                IconButton(symbol: "plus", name: "All pipelines…", tint: model.accent.color, size: 22) { model.pickPipeline() }
             }
             ForEach(desk.visible, id: \.self) { pin in
                 Rectangle().fill(Theme.line).frame(height: 0.5)
@@ -60,27 +60,8 @@ private struct PinRow: View {
     private func unpin() { desk.toggle(pin, model: model) }
 
     var body: some View {
-        let row = PinLabel(pin, desk), color = paint(row.state?.mark, model.accent.color)
-        let age = row.state?.since.map { WatchRow.ago($0, now: model.now) } ?? ""
-        Button(action: open) {
-            HStack(spacing: 9) {
-                Image(systemName: row.symbol).foregroundStyle(color).frame(width: 18)
-                VStack(spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(row.name).font(Theme.strong).layoutPriority(1)
-                        Text(row.ref).foregroundStyle(Theme.ink2)
-                        Spacer(minLength: 0)
-                        Text(row.word).font(Theme.smallStrong).foregroundStyle(color).fixedSize()
-                    }
-                    HStack(spacing: 6) {
-                        Text(row.detail)
-                        Spacer(minLength: 0)
-                        Text([row.place, age].filter { !$0.isEmpty }.joined(separator: ", ")).layoutPriority(1)
-                    }.foregroundStyle(Theme.ink2)
-                }.font(Theme.small).lineLimit(1)
-            }
-            .frame(height: 39).contentShape(.rect)
-        }
+        let row = PinLabel(pin, desk)
+        Button(action: open) { PinLine(row: row, model: model) }
         .buttonStyle(.plain).accessibilityLabel(row.spoken)
         .accessibilityAction(named: "Unpin", unpin)
         .accessibilityAction(named: "Look again") { desk.look() }
@@ -91,11 +72,38 @@ private struct PinRow: View {
             Button("Look again") { desk.look() }
             Button("Unpin", action: unpin)
             Divider()
-            Button("Pin a pipeline…") { model.pickPipeline(pin.server) }
+            Button("All pipelines…") { model.pickPipeline(pin.server) }
         }
     }
 }
 
+/// How one of them is doing, in two lines. The same where they are pinned and where they are chosen.
+private struct PinLine: View {
+    let row: PinLabel, model: AppModel
+
+    var body: some View {
+        let color = paint(row.state?.mark, model.accent.color), age = row.state?.since.map { WatchRow.ago($0, now: model.now) } ?? ""
+        HStack(spacing: 9) {
+            Image(systemName: row.symbol).foregroundStyle(color).frame(width: 18)
+            VStack(spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(row.name).font(Theme.strong).layoutPriority(1)
+                    Text(row.ref).foregroundStyle(Theme.ink2)
+                    Spacer(minLength: 0)
+                    Text(row.word).font(Theme.smallStrong).foregroundStyle(color).fixedSize()
+                }
+                HStack(spacing: 6) {
+                    Text(row.detail)
+                    Spacer(minLength: 0)
+                    Text([row.place, age].filter { !$0.isEmpty }.joined(separator: ", ")).layoutPriority(1)
+                }.foregroundStyle(Theme.ink2)
+            }.font(Theme.small).lineLimit(1)
+        }
+        .frame(height: 39).contentShape(.rect)
+    }
+}
+
+/// What is going on at GitLab, straight from there. Whatever is clicked stays in Watch.
 struct PinPicker: View {
     let model: AppModel, desk: PinDesk, server: String
     @State private var text = ""
@@ -108,7 +116,8 @@ struct PinPicker: View {
     private var shown: [Pin] { text.isEmpty ? desk.offers[server] ?? [] : results }
     private var remark: String {
         guard text.isEmpty else { return message }
-        guard let offer = desk.offers[server] else { return desk.trouble?.rawValue ?? "Asking GitLab…" }
+        if let trouble = desk.trouble { return trouble.rawValue }
+        guard let offer = desk.offers[server] else { return "Asking GitLab…" }
         return offer.isEmpty ? "No projects found." : ""
     }
 
@@ -116,16 +125,21 @@ struct PinPicker: View {
         if !text.isEmpty, let first = results.first, !model.prefs.pins.contains(first) { desk.toggle(first, model: model) }
     }
 
+    private func leave(_ next: () -> Void) { desk.picking = nil; next() }
+    private func editConnection() { if let watch = model.store.watches.first(where: { $0.pinServer == server }) { leave { model.edit(watch) } } }
+
     var body: some View {
         VStack(spacing: 10) {
-            HStack {
-                Text("Pin a pipeline").font(Theme.title)
+            HStack(spacing: 6) {
+                Text("GitLab pipelines").font(Theme.title)
                 Spacer()
-                if desk.servers.count > 1 {
-                    Menu {
-                        ForEach(desk.servers, id: \.self) { address in Button(address) { desk.picking = address } }
-                    } label: { Text(Fetcher.webURL(server)?.host() ?? server).lineLimit(1) }.frame(maxWidth: 150)
-                }
+                Menu {
+                    if desk.servers.count > 1 { Section("Server") { ForEach(desk.servers, id: \.self) { address in Button(Fetcher.webURL(address)?.host() ?? address) { desk.picking = address } } } }
+                    if let url = Fetcher.webURL(server) { Button("Open GitLab") { model.visit(url) } }
+                    Button("Connection…", action: editConnection)
+                    Button("Connect another GitLab…") { leave { model.edit(WatchDraft(kind: .gitlab)) } }
+                } label: { Image(systemName: "ellipsis").frame(width: 26, height: 26).contentShape(.rect) }
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).foregroundStyle(Theme.ink2).fixedSize().accessibilityLabel("More for GitLab")
                 Button("Done") { desk.picking = nil }.buttonStyle(QuietButtonStyle()).accessibilityLabel("Done pinning")
             }
             Field("Project, or a link from GitLab", text: $text).textFieldStyle(.plain).focused($typing)
@@ -134,23 +148,21 @@ struct PinPicker: View {
                 .onSubmit { if results.isEmpty, !text.isEmpty { submitted = text } else { pinFirst() } }
                 .onChange(of: text) { submitted = nil }
             if !remark.isEmpty { Text(remark).font(Theme.small).foregroundStyle(Theme.ink2).padding(.top, 10) }
+            // The one reason to ask for it again.
+            if remark == Pin.Problem.refused.rawValue { Button("Enter a new token…", action: editConnection).buttonStyle(QuietButtonStyle()) }
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(shown, id: \.self) { pin in
-                        let pinned = model.prefs.pins.contains(pin), ref = pin.ref ?? "Any branch", state = desk.state(pin)
+                        let pinned = model.prefs.pins.contains(pin), row = PinLabel(pin, desk, isPinned: pinned)
                         Button { desk.toggle(pin, model: model) } label: {
-                            HStack(spacing: 8) {
-                                Text(pin.name).font(Theme.strong).layoutPriority(2)
-                                Text(ref).font(Theme.small).foregroundStyle(Theme.ink2).layoutPriority(1)
-                                Spacer(minLength: 0)
-                                if let state { Text(state.word).font(Theme.smallStrong).foregroundStyle(paint(state.mark, model.accent.color)).fixedSize() } else {
-                                    Text(pin.project.dropLast(pin.name.count + 1)).font(Theme.small).foregroundStyle(Theme.ink3).truncationMode(.head)
-                                }
+                            HStack(spacing: 10) {
+                                PinLine(row: row, model: model)
                                 Image(systemName: pinned ? "pin.fill" : "pin").foregroundStyle(pinned ? model.accent.color : Theme.ink3).frame(width: 20)
                             }
-                            .lineLimit(1).padding(.horizontal, 10).frame(height: 34).contentShape(.rect)
+                            .padding(.horizontal, 6).contentShape(.rect)
                         }
-                        .buttonStyle(.plain).accessibilityLabel("\(pinned ? "Unpin" : "Pin") \(pin.project), \(ref)").accessibilityValue(state?.word ?? "").help(pin.project)
+                        .buttonStyle(.plain).accessibilityLabel("\(pinned ? "Unpin" : "Pin") \(pin.project), \(pin.ref ?? "Any branch")").accessibilityValue(row.state?.word ?? "").help(pinned ? "Unpin" : "Pin it to the top of Watch")
+                        .contextMenu { Button("Open") { if let url = row.state?.link { model.visit(url) } }.disabled(row.state?.link == nil) }
                         Rectangle().fill(Theme.line).frame(height: 0.5)
                     }
                 }.padding(.bottom, 52)
@@ -158,8 +170,7 @@ struct PinPicker: View {
         }
         .padding(.horizontal, Theme.gutter)
         .onAppear { typing = true }
-        // GitLab may be out of reach for a moment.
-        .onChange(of: model.now) { if text.isEmpty, desk.offers[server] == nil { desk.prepare(server) } }
+        .onChange(of: model.now) { if text.isEmpty { desk.prepare(server) } }
         .onChange(of: desk.servers) { if !desk.servers.contains(server) { desk.picking = desk.servers.first } }
         .task(id: [server, text, desk.asleep || !model.isOpen ? "rest" : "look"]) {
             results = []

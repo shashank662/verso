@@ -78,11 +78,33 @@ extension Drive {
         await pause()
         expect(menu().items.first?.title.hasPrefix("Write something down") == true && git.calls == asked, "without pins there is nothing else to ask", "\(menu().items.first?.title ?? "none"), \(git.calls)")
         model.watchPage = .alerts
-        guard let entry = menu().items.firstIndex(where: { $0.title == "Pin a pipeline…" }) else { return expect(false, "the figure’s menu offers it as well") }
         let figure = menu()
+        guard let entry = figure.items.firstIndex(where: { $0.title == "GitLab pipelines…" }) else { return expect(false, "the figure’s menu offers it as well") }
         figure.performActionForItem(at: entry)
         expect(desk.picking == git.server && model.isOpen && model.tab == .watch && model.watchPage == .list, "the figure’s menu leads there from any page")
         await hands.click("Done pinning")
+
+        // Connected once is connected. Whoever clicks on GitLab sees what is going on there, and never the question for a token.
+        model.start(.gitlab)
+        expect(desk.picking == git.server && model.editingWatch == nil, "choosing GitLab again opens the pipelines")
+        expect(await hands.sees("Pin books/quiz, staging-temp") && hands.find("Access token") == nil, "with everything in it, and nothing to fill in")
+        await hands.click("Done pinning")
+        await hands.click("GitLab", role: "AXStaticText")
+        expect(desk.picking == git.server && model.editingWatch == nil, "so does a click on the watch itself")
+        await hands.click("Done pinning")
+        if let watch = store.watches.first(where: { $0.pinServer != nil }) {
+            model.edit(watch)
+            expect(await hands.sees("Saved in your Keychain") && hands.find("Access token", role: "AXTextField") == nil, "its settings don’t ask for the token either")
+            model.editingWatch?.name = "Ours"
+            await hands.click("Save")
+            let after = store.watches.first { $0.id == watch.id }
+            expect(after?.name == "Ours" && after?.headerVersion == watch.headerVersion && after.flatMap(model.headers)?.values.first == "pretend", "and leave it as it is")
+            after.map { model.edit($0) }
+            await hands.click("Replace…")
+            expect(model.editingWatch?.token == "" && hands.find("Saved in your Keychain") == nil, "unless somebody wants to enter another one")
+            await hands.click("Cancel")
+            expect(store.watches.first { $0.id == watch.id }.flatMap(model.headers)?.values.first == "pretend", "which only counts once it is saved")
+        }
         await hands.click(offer)
         let row = await hands.waitFor("Pin books/quiz, staging-temp")
         expect(row?.value == "Deployed" && git.calls == asked, "the list is there at once, and says how each is doing", "\(row?.value ?? "none"), \(git.calls - asked) more")
@@ -123,7 +145,7 @@ extension Drive {
         await pause()
         expect(hands.find("Pipelines") == nil, "a filter hides the pins")
         model.watchFilter = Filter()
-        expect(await hands.click("Pin a pipeline…"), "the plus opens the picker")
+        expect(await hands.click("All pipelines…"), "the plus opens the picker")
         expect(await hands.click("Unpin books/quiz, staging-temp") && !desk.visible.contains(pin), "unpin")
         expect(await hands.click("Undo") && desk.visible.first == pin, "undo puts it back in place")
         await hands.click("Done pinning")
@@ -166,6 +188,12 @@ extension Drive {
         git.status = 403
         desk.look(); await done()
         expect(desk.problem(now: .now)?.contains("token") == true, "a refused token is explained")
+        git.time.addTimeInterval(400)
+        model.pickPipeline()
+        expect(await hands.sees("GitLab doesn’t accept its token"), "only then the page has something to say about it")
+        await hands.click("Enter a new token…")
+        expect(desk.picking == nil && model.editingWatch?.kind == .gitlab, "and leads to where another one can be entered")
+        await hands.click("Cancel")
         git.status = 200
         git.hold = true
         desk.look()

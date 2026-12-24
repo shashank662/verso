@@ -424,6 +424,10 @@ public final class AppModel {
 
     // MARK: Watches
 
+    /// Somebody wants to watch something of this kind. GitLab is connected once. From then on this leads to what is going on there, and
+    /// nobody is asked for a token again.
+    func start(_ kind: WatchDraft.Kind) { if kind == .gitlab, pinServer != nil { pickPipeline() } else { edit(WatchDraft(kind: kind)) } }
+
     /// Where pipelines can be pinned. nil without GitLab.
     var pinServer: String? { store.watches.lazy.compactMap(\.pinServer).first }
 

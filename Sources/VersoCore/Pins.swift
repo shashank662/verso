@@ -3,7 +3,8 @@ import Foundation
 /// Follows a branch, whoever started the pipeline. Only these three things are saved.
 public struct Pin: Hashable, Codable, Sendable {
     public let server: String, project: String, ref: String?
-    public static let limit = 8
+    /// How many there can be, and how many of the user's projects are looked at while they choose.
+    public static let limit = 8, likely = 8
     public var name: String { String(project.split(separator: "/").last ?? "") }
 
     public init(server: String, project: String, ref: String? = nil) { (self.server, self.project, self.ref) = (server, project, ref) }
@@ -389,7 +390,7 @@ extension Pin {
                 choices.append(Pin(server: server, project: path).choices(project.pipelines?.all.compactMap(\.ref) ?? [], most: text.isEmpty ? 5 : .max))
             }
             // The likely one of each project on top, so that nobody has to look for it. Everything else follows after that.
-            let likely = text.isEmpty ? choices.prefix(8).compactMap(\.first) : []
+            let likely = text.isEmpty ? choices.prefix(Pin.likely).compactMap(\.first) : []
             return likely + choices.flatMap { $0 }.filter { !likely.contains($0) }
         }
     }
