@@ -95,12 +95,13 @@ struct GitLabTests {
         let server = try TestServer { $0.path.contains("recent") ? .text(Self.answer([])) : .text(#"{"data":{"currentUser":{"username":"sam"}}}"#) }
         let clock = Clock(server)
         await clock.look()
-        let many = (10...15).map { Self.pipeline($0, "SUCCESS", finished: "2026-12-23T1\($0 - 10):00:00Z", commit: "Change \($0)") } + [Self.pipeline(16, "FAILED", failed: ["build"])]
+        let many = (10...15).map { Self.pipeline($0, "SUCCESS", finished: "2026-12-23T1\($0 - 10):00:00Z", commit: "Change \($0)") } + [Self.pipeline(16, "FAILED", finished: "2026-12-23T16:00:00Z", failed: ["build"])]
         server.answer { _ in .text(Self.answer(many, todos: [Self.todo(1, "review_requested")])) }
         let alert = try #require(await clock.look().alert)
-        #expect(alert.title == "1 pipeline failed, 6 pipelines passed, 1 to-do" && alert.level == .warning)
-        #expect(alert.body.hasPrefix("quiz: pipeline failed: Fix the timer") && alert.body.hasSuffix("and 4 more") && alert.details.count == 4, "\(alert)")
+        #expect(alert.title == "1 pipeline failed, 4 pipelines passed, 1 to-do" && alert.level == .warning)
+        #expect(alert.body.hasPrefix("quiz: pipeline failed: Fix the timer") && alert.body.hasSuffix("and 2 more") && alert.details.count == 2, "\(alert)")
         #expect(alert.link?.hasSuffix("/pipelines/16") == true, "what went wrong opens first")
+        #expect(await clock.look().alert?.title == "2 pipelines passed")
         // All good is good news.
         server.answer { _ in .text(Self.answer([Self.pipeline(20, "SUCCESS"), Self.pipeline(21, "SUCCESS")])) }
         let good = try #require(await clock.look().alert)
@@ -212,8 +213,10 @@ struct GitLabTests {
             request.path.removingPercentEncoding?.contains("first: 100) { pageInfo") == true
                 ? .text(Self.answer((1...30).map { Self.pipeline($0, "SUCCESS") })) : .text(Self.answer((1...10).map { Self.pipeline($0, "SUCCESS") }, more: true))
         }
-        #expect(await clock.look().alert?.title == "30 pipelines passed", "\(server.requests.last?.path.suffix(700) ?? "")")
+        #expect(await clock.look().alert?.title == "5 pipelines passed", "\(server.requests.last?.path.suffix(700) ?? "")")
         #expect(server.requests.count == before + 3, "with a single question more, and one for the steps")
+        for _ in 1...5 { #expect(await clock.look().alert?.title == "5 pipelines passed") }
+        #expect(await clock.look().alert == nil)
     }
 
     /// Steps that are started by hand may fail without the pipeline turning red, and GitLab calls it a success before anybody has
@@ -226,6 +229,7 @@ struct GitLabTests {
         func job(_ name: String, _ status: String, byHand: Bool = true) -> String { #"{"name":"\#(name)","status":"\#(status)","stage":{"name":"x"},"manualJob":\#(byHand),"allowFailure":\#(byHand)}"# }
         var id = 200
         func hear(_ status: String, _ jobs: [String], failed: [String] = []) async throws -> AlertDraft {
+            clock.now += 3600    // Judge the wording without the hourly limit.
             id += 1
             let (id, jobs) = (id, jobs.joined(separator: ","))
             server.answer { request in
@@ -276,9 +280,38 @@ struct GitLabTests {
         }
     }
 
+    @Test func everyFinishGetsItsTurn() async throws {
+        let start = try Date("2026-12-23T10:00:00Z", strategy: .iso8601)
+        let server = try TestServer { _ in .text(Self.answer([]), headers: ["Date": Self.header(start)]) }
+        let clock = Clock(server)
+        await clock.look()
+        let many = (1...7).map { Self.pipeline($0, "SUCCESS", finished: "2026-12-23T10:0\($0):00Z") }
+        func answer(_ seconds: Double, jobs: [Int]) {
+            let parts = jobs.enumerated().map { i, id in
+                #""p\#(i)":{"pipeline":{"id":"gid://gitlab/Ci::Pipeline/\#(id)","status":"SUCCESS","jobs":{"nodes":[{"name":"deploy_prod","status":"FAILED"}]}}}"#
+            }
+            server.answer { request in
+                request.path.contains("recent") ? .text(Self.answer(many), headers: ["Date": Self.header(start + seconds)])
+                    : .text(#"{"data":{\#(parts.joined(separator: ","))}}"#)
+            }
+        }
+        answer(480, jobs: [7, 6, 5, 4])
+        #expect(await clock.look().alert?.title == "4 pipelines failed")
+        #expect(clock.watch.state.seenItems?.count == 4 && clock.watch.state.gitlab?.askedAt == start)
+        answer(600, jobs: [3, 2])
+        #expect(await clock.look().alert?.title == "2 pipelines failed")
+        #expect(clock.watch.state.seenItems?.count == 6 && clock.watch.state.gitlab?.askedAt == start)
+        answer(960, jobs: [])
+        #expect(await clock.look().alert == nil)
+        answer(961, jobs: [])
+        #expect(await clock.look().alert?.title == "quiz: pipeline passed")
+        #expect(clock.watch.state.gitlab?.askedAt == start + 961 && clock.watch.state.seenItems?.count == 7)
+        #expect(await clock.look().alert == nil)
+    }
+
     @Test func asksForTheStepsOfFiveAtMost() throws {
         func question(_ pipelines: [String], known: [String]?, server: String = "https://git.example.com:8443/x") throws -> String? {
-            GitLab.steps(try GitLab.read(Data(GitLabTests.answer(pipelines).utf8)).get().content, known: known, server: server)
+            GitLab.steps(GitLab.pending(try GitLab.read(Data(GitLabTests.answer(pipelines).utf8)).get().content, known: known), server: server)
         }
         let many = (1...9).map { GitLabTests.pipeline($0, "SUCCESS", finished: "2026-12-23T10:0\($0):00Z").replacingOccurrences(of: "/web/quiz", with: "/x/web/quiz") }
         let asked = try #require(try question(many, known: ["9-SUCCESS-2026-12-23T10:09:00Z"]))
@@ -385,14 +418,14 @@ struct GitLabTests {
         #expect(isWhole && GitLab.finding(content, server: "https://git.example.com:8443/x", memory: nil, isWhole: true, served: now).news?.first?.alert.link == "https://git.example.com:8443/web/quiz/-/pipelines/59", "links lead to the server itself")
     }
 
-    @Test func manyInAnHourAreAllSaid() async throws {
+    @Test func onlySixInAnHourAreSaid() async throws {
         let server = try TestServer { $0.path.contains("recent") ? .text(Self.answer([])) : .text(#"{"data":{"currentUser":{"username":"sam"}}}"#) }
         let clock = Clock(server)
         await clock.look()
         for i in 1...20 {
             server.answer { _ in .text(Self.answer([Self.pipeline(100 + i, "SUCCESS")])) }
             clock.now -= 60
-            #expect(await clock.look().alert?.silent == false, "\(i)")
+            #expect(await clock.look().alert?.silent == (i > 6), "\(i)")
         }
     }
 

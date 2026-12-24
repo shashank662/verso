@@ -276,6 +276,21 @@ struct GitHubTests {
         }
     }
 
+    @Test func aMissingJobGetsFifteenMinutesOnTheServer() async throws {
+        let when = try now, memory = GitHubMemory(account: "sam", askedAt: when)
+        let answers = ["/user": user, repos: book, mine: runs([run(1)]), reviews: #"{"items":[]}"#, jobs(1): "503"]
+        for age in [899, 901] {
+            let served = try Date("2026-01-02T10:04:00Z", strategy: .iso8601) + Double(age)
+            let api = GitHub.Source(server: server, token: "pretend") { address, _ in
+                let text = answers[String(address.dropFirst("https://api.github.com".count))] ?? ""
+                return FetchReply(status: Int(text) ?? 200, body: Data(text.utf8), date: served)
+            }
+            let (found, saved) = try await api.look(memory, now: when + 120, comments: false)
+            #expect(found.news?.count == (age > 900 ? 1 : 0))
+            #expect(saved.askedAt == (age > 900 ? when + 120 : when))
+        }
+    }
+
     @Test func partialAnswers() async throws {
         let when = try now, next = when.addingTimeInterval(120)
         let memory = GitHubMemory(account: "sam", askedAt: when, projects: [repo], reviews: [])
@@ -285,6 +300,7 @@ struct GitHubTests {
                                         (reviews, "503", false), (jobs(1), "503", false)] {
             var replies = ["/user": user, authored: #"{"items":[]}"#, repos: "[]", mine: runs([run(1)]), reviews: #"{"items":[]}"#, jobs(1): job("test")]
             replies[path] = answer
+            if path == jobs(1) { replies[mine] = runs([run(1).replacing("10:04:00Z", with: "11:59:00Z")]) }
             let (found, saved) = try await source(replies).look(memory, now: next)
             #expect(saved.askedAt == (isWhole ? next : when) && saved.projects == [repo], "\(path) \(answer.prefix(40))")
             if path == jobs(1) { #expect(found.news?.isEmpty == true) }
@@ -293,7 +309,10 @@ struct GitHubTests {
         var replies = ["/user": user, authored: #"{"items":[]}"#, repos: "[]", mine: runs(all), reviews: #"{"items":[]}"#]
         for i in 1...5 { replies[jobs(i)] = job("test") }
         let (found, saved) = try await source(replies).look(memory, now: next)
-        #expect(saved.askedAt == next && found.news?.count == 6)
+        #expect(saved.askedAt == when && found.news?.count == 5)
+        replies[jobs(6)] = job("deploy_prod", "failure")
+        let (last, complete) = try await source(replies).look(saved, now: next, known: found.news?.map(\.id))
+        #expect(last.news?.filter { !$0.isLate }.map(\.alert.title) == ["book: deploy to production failed"] && complete.askedAt == next)
     }
 
     @Test func trouble() async throws {

@@ -197,8 +197,6 @@ public enum WatchJudge {
     static let failuresBeforeOutage = 2
     /// After this many alerts in an hour the rest are only listed, not announced.
     static let alertsPerHour = 6
-    /// Pipelines were started by the user, who wants to hear about each of them.
-    static let ownAlertsPerHour = 40
 
     /// `previousText` is the full text seen last time, used to point out what changed on a long page.
     public static func judge(_ watch: Watch, _ result: CheckResult, previousText: String? = nil, now: Date, opened: [String: Date] = [:], calendar: Calendar = .current) -> (WatchState, AlertDraft?) {
@@ -224,7 +222,7 @@ public enum WatchJudge {
         }
         if var alert = draft {
             alert.link = alert.link ?? watch.source.link
-            draft = limit(alert, &state, now, perHour: watch.source.forge == nil ? alertsPerHour : ownAlertsPerHour)
+            draft = limit(alert, &state, now)
         }
         return (state, draft)
     }
@@ -444,16 +442,16 @@ public enum WatchJudge {
 
     // MARK: Noise
 
-    static func limit(_ draft: AlertDraft, _ state: inout WatchState, _ now: Date, perHour: Int = alertsPerHour) -> AlertDraft {
+    static func limit(_ draft: AlertDraft, _ state: inout WatchState, _ now: Date) -> AlertDraft {
         var draft = draft
         // Either side of now: after the clock is set back, alerts "from the future" must not keep a watch quiet for good.
         state.recentAlerts.removeAll { abs(now.timeIntervalSince($0)) >= 3600 }
-        if state.recentAlerts.count >= perHour {
+        if state.recentAlerts.count >= alertsPerHour {
             draft.silent = true
             return draft
         }
         state.recentAlerts.append(now)
-        if state.recentAlerts.count == perHour {
+        if state.recentAlerts.count == alertsPerHour {
             draft.body += "\nThis one is busy. More alerts from it will only be listed until it calms down."
         }
         return draft

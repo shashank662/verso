@@ -134,12 +134,15 @@ public enum GitLab {
     private static func id(_ pipeline: Answer.Pipeline) -> String { "\(number(pipeline.id))-\(pipeline.status)-\(pipeline.finishedAt ?? "")" }
     private static func root(_ server: String) -> String { Fetcher.webURL(server).map { "\($0.scheme ?? "https")://\($0.host() ?? "")\($0.port.map { ":\($0)" } ?? "")" } ?? server }
 
-    /// A green pipeline says little where steps are started by hand: the one that deploys may have failed, or nobody has started it yet.
-    /// So this asks for the steps of what has just finished. It is a question of its own, because the usual one would get too large for
-    /// GitLab, and for five at most, because more than that are only counted anyway. nil when there is nothing to find out.
-    static func steps(_ content: Answer.Content, known: [String]?, server: String) -> String? {
-        guard let known else { return nil }    // the first look tells nothing
-        let parts = finished(content).map(\.1).filter { !known.contains(id($0)) }.prefix(5).enumerated().compactMap { i, pipeline -> String? in
+    static func pending(_ content: Answer.Content, known: [String]?) -> [Answer.Pipeline] {
+        guard let known else { return [] }    // the first look tells nothing
+        let seen = Set(known)
+        return finished(content).map(\.1).filter { !seen.contains(id($0)) }
+    }
+
+    /// A green pipeline can hide a failed deployment. Ask separately, five at a time, or the question gets too large.
+    static func steps(_ pending: [Answer.Pipeline], server: String) -> String? {
+        let parts = pending.prefix(5).enumerated().compactMap { i, pipeline -> String? in
             guard let path = pipeline.path, let link = try? Pin.link(root(server) + path, server: server), link.lookup != nil, pipeline.id.wholeMatch(of: /gid:\/\/gitlab\/Ci::Pipeline\/\d+/) != nil else { return nil }
             return "p\(i): project(fullPath: \(Pin.quote(link.pin.project))) { pipeline(id: \(Pin.quote(pipeline.id))) { \(Pin.fields) } }"
         }
@@ -155,7 +158,7 @@ public enum GitLab {
 
     /// Sums up an answer: how things stand, and everything in it that is worth an alert once.
     /// `served` is the time on the server when it answered, and `steps` is what is known about how the pipelines went in detail.
-    static func finding(_ content: Answer.Content, server: String, memory: GitLabMemory?, isWhole: Bool, served: Date, steps: [String: Pin.Pipeline] = [:], comments: [String: [Remark]] = [:], enabled: Bool = true) -> Finding {
+    static func finding(_ content: Answer.Content, server: String, memory: GitLabMemory?, isWhole: Bool, served: Date, pending: [Answer.Pipeline] = [], steps: [String: Pin.Pipeline] = [:], comments: [String: [Remark]] = [:], enabled: Bool = true) -> Finding {
         let root = root(server), projects = content.projects, finished = finished(content)
         let todos = content.currentUser?.todos?.all ?? [], running = all(content).count { active.contains($0.1.status) }
         let failed = finished.filter { $0.1.status == "FAILED" }.map(\.1)
@@ -166,7 +169,13 @@ public enum GitLab {
             guard ["mentioned", "directly_addressed", "review_submitted"].contains(todo.action), let key = todo.targetUrl.flatMap(Fetcher.webURL).flatMap(Store.requestKey) else { return false }
             return mine.contains(key)
         }
-        let news = finished.map { news(about: $1, in: $0, root, steps[$1.id]) } + todos.filter { number($0.id) > last && !doubles($0) && !isKnown($0, by: failed) }.map(news)
+        var waiting = Set(pending.dropFirst(5).map(\.id))
+        for pipeline in pending.prefix(5) {
+            if let nodes = steps[pipeline.id]?.jobs?.nodes, !nodes.contains(where: { $0 == nil }) { continue }
+            if let end = pipeline.finishedAt.flatMap(date), served.timeIntervalSince(end) <= 900 { waiting.insert(pipeline.id) }
+        }
+        let news = finished.filter { !waiting.contains($0.1.id) }.map { news(about: $1, in: $0, root, steps[$1.id]) }
+            + todos.filter { number($0.id) > last && !doubles($0) && !isKnown($0, by: failed) }.map(news)
         var details: [Detail] = []
         if running > 0 { details.append(Detail("Running now", "\(running)")) }
         details.append(Detail("Waiting for you", todos.isEmpty ? "nothing" : todos.count == 1 ? "1 to-do" : "\(todos.count) to-dos"))
@@ -175,7 +184,7 @@ public enum GitLab {
         // What was not answered has to be asked again, from the same moment on.
         let isEverything = isWhole && content.recent?.nodes != nil && content.currentUser?.todos?.nodes != nil && (memory?.projects.isEmpty != false || content.known?.nodes != nil)
         var new = GitLabMemory(account: content.currentUser?.username ?? "")
-        new.askedAt = isEverything ? served : memory?.askedAt
+        new.askedAt = isEverything && waiting.isEmpty ? served : memory?.askedAt
         new.lastTodo = max(memory?.lastTodo ?? 0, todos.map { number($0.id) }.max() ?? 0)
         if enabled {
             if isWhole, let nodes = content.currentUser?.authoredMergeRequests?.nodes, !nodes.contains(where: { $0 == nil }) {

@@ -110,7 +110,11 @@ public struct Checker: Sendable {
         let failure = Mutex<(any Error)?>(nil)
         let source = GitHub.Source(server: server, token: token) { address, headers in
             do { return try await fetcher.get(address, headers: headers) }
-            catch { failure.withLock { $0 = error }; throw error }
+            catch {
+                // A missing job list is retried separately from the rest of the watch.
+                if !address.hasSuffix("/jobs?per_page=100") { failure.withLock { $0 = error } }
+                throw error
+            }
         }
         let result: CheckResult
         do { result = .found(try await source.look(known.github, now: .now, known: known.seenItems, comments: enabled).finding) }
@@ -153,8 +157,9 @@ public struct Checker: Sendable {
             switch answer {
             case .failure(let refusal): return refusal.result
             case .success(let now) where now.content.currentUser?.username == name:
+                let pending = GitLab.pending(now.content, known: memory == nil ? nil : known.seenItems)
                 var steps: [String: Pin.Pipeline] = [:]
-                if let address = GitLab.steps(now.content, known: memory == nil ? nil : known.seenItems, server: server).flatMap({ GitLab.address(server, $0) }), let reply = try? await fetcher.get(address, headers: headers), (200..<300).contains(reply.status) {
+                if let address = GitLab.steps(pending, server: server).flatMap({ GitLab.address(server, $0) }), let reply = try? await fetcher.get(address, headers: headers), (200..<300).contains(reply.status) {
                     steps = GitLab.steps(reply.body)
                 }
                 let changed = enabled ? GitLab.changed(now.content, memory) : []
@@ -162,7 +167,7 @@ public struct Checker: Sendable {
                 if let address = GitLab.comments(changed).flatMap({ GitLab.address(server, $0) }), let reply = try? await fetcher.get(address, headers: headers), (200..<300).contains(reply.status) {
                     comments = GitLab.comments(reply.body, for: changed, user: name)
                 }
-                let finding = GitLab.finding(now.content, server: server, memory: memory, isWhole: now.isWhole, served: now.date ?? .now, steps: steps, comments: comments, enabled: enabled)
+                let finding = GitLab.finding(now.content, server: server, memory: memory, isWhole: now.isWhole, served: now.date ?? .now, pending: pending, steps: steps, comments: comments, enabled: enabled)
                 return GitLab.gives(away: token, finding) ? .unreadable("Its answer can’t be used") : .found(finding)
             case .success: user = nil
             }

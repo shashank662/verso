@@ -150,7 +150,9 @@ public enum GitHub {
                 if active < 8 { active += 1 }
                 else { await withCheckedContinuation { waiting.append($0) } }
             }
-            func leave() {
+            var served: Date?
+            func leave(_ date: Date?) {
+                if let date { served = date }
                 if waiting.isEmpty { active -= 1 } else { waiting.removeFirst().resume() }
             }
             func read(_ path: String, _ work: @escaping @Sendable () async -> Result<Data, Pin.Problem>) async -> Result<Data, Pin.Problem> {
@@ -176,7 +178,7 @@ public enum GitHub {
             let headers = ["Authorization": "Bearer " + token, "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"]
             await desk.enter()
             let reply = Task.isCancelled ? nil : try? await get(address, headers)
-            await desk.leave()
+            await desk.leave(reply?.date)
             guard let reply else { return .failure(.away) }
             if reply.status == 401 { return .failure(.refused) }
             if reply.status == 403 {
@@ -298,7 +300,7 @@ extension GitHub.Source {
             guard let answer = try answers[run.id]?.get() else { throw .away }
             let list = answer.jobs.compactMap(\.value)
             let count = answer.totalCount ?? answer.jobs.count
-            guard count > 100 || count <= answer.jobs.count else { throw .away }
+            guard list.count == answer.jobs.count, count > 100 || count <= answer.jobs.count else { throw .away }
             more = more || count > 100
             jobs += list.map { job in
                 let status = GitHub.status(job.status, job.conclusion)
@@ -596,13 +598,16 @@ extension GitHub.Source {
             return item
         }
         let jobs = await many(Array(fresh.prefix(5))) { i in try await item(finished[i], steps(finished[i])) }
+        let served = await desk.served ?? now
         var news = [News]()
         for (i, build) in finished.enumerated() {
-            if case .failure(.refused) = jobs[i] { throw .refused }
-            // Reporting the bare result now would hide a deployment when the retry succeeds.
-            if case .failure = jobs[i] { whole = false; continue }
+            let known = old == nil || build.known(seen)
+            if !known {
+                guard let answer = jobs[i] else { whole = false; continue }
+                if case .failure = answer, let end = GitHub.date(build.ended), served.timeIntervalSince(end) <= 900 { whole = false; continue }
+            }
             var result = (try? jobs[i]?.get()) ?? item(build, build.pipeline)
-            result.isLate = old == nil || build.known(seen)
+            result.isLate = known
             news.append(result)
         }
 
