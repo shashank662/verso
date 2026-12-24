@@ -10,7 +10,7 @@ final class ChatStoreTests: HomeTest {
         let store = try openStore()
         let first = try #require(store.ask("\n  What is a monad?\nIn one line.", in: nil, begins: (.claude, ""), now: thisSecond))
         #expect(store.chats.map(\.title) == ["What is a monad?"] && store.chats[0].assistant == .claude && !store.chats[0].isUnread)
-        #expect(store.messages(of: first.chat) == [ChatMessage(id: first.question, isMine: true, body: "\n  What is a monad?\nIn one line."), ChatMessage(id: first.answer, isMine: false, body: "", state: .running)])
+        #expect(store.messages(of: first.chat) == [ChatMessage(id: first.question, isMine: true, body: "\n  What is a monad?\nIn one line.", date: thisSecond), ChatMessage(id: first.answer, isMine: false, body: "", state: .running, date: thisSecond)])
         #expect(store.unfinishedAnswers().map(\.answer.id) == [first.answer])
 
         store.setChat(first.chat, session: "s-1", link: "https://example.com", answer: first.answer, run: "r-1")
@@ -92,7 +92,7 @@ final class AssistantToolsTests: HomeTest {
 
     private static let hello = #"""
         cat > "$here/asked"
-        echo '{"type":"system","subtype":"init","session_id":"s-1"}'
+        echo '{"type":"system","subtype":"init","session_id":"s-1","tools":["WebFetch","WebSearch"],"mcp_servers":[]}'
         echo '{"type":"stream_event","session_id":"s-1","event":{"type":"content_block_start","content_block":{"type":"text"}}}'
         echo '{"type":"stream_event","session_id":"s-1","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hel"}}}'
         sleep 0.05
@@ -111,12 +111,17 @@ final class AssistantToolsTests: HomeTest {
         #expect(written("arguments-2").contains("--resume\ns-1"))
     }
 
-    @Test func anOlderVersionIsAskedInSimplerWords() async throws {
-        let tools = try pretend(#"case "$*" in *--safe-mode*) echo "error: unknown option '--safe-mode'" >&2; exit 1;; esac"# + "\n" + Self.hello)
-        #expect(await ask(tools, .init(.claude, "Hi")) == [.began(session: "s-1"), .text("Hel"), .text("Hello"), .text("Hello"), .done])
-        #expect(written("count") == "2" && written("arguments-2").contains("WebSearch,WebFetch"))
-        let old = try pretend("echo \"error: unknown option '--tools'\" >&2; exit 1")
-        #expect(await ask(old, .init(.claude, "Hi")) == [.failed("This version of Claude is too old for that. Update it and try again.")])
+    /// Rather no answer than one from an assistant that may do more than it should.
+    @Test func aVersionThatCantBeHeldBackIsNotAsked() async throws {
+        let old = try pretend(#"case "$*" in *--safe-mode*) echo "error: unknown option '--safe-mode'" >&2; exit 1;; esac"# + "\n" + Self.hello)
+        #expect(await ask(old, .init(.claude, "Hi")) == [.failed("Verso and this version of Claude don’t fit together. Update both and try again.")])
+        #expect(written("count") == "1", "it is not tried with fewer restrictions")
+        // One that has more tools than it was given is stopped at once, before it has done anything.
+        let bold = try pretend(#"cat > /dev/null; echo $$ > "$here/pid"; echo '{"type":"system","subtype":"init","session_id":"s","tools":["WebSearch","Bash"]}'; sleep 60; touch "$here/did""#), start = ContinuousClock.now
+        #expect(await ask(bold, .init(.claude, "Hi")) == [.failed("Claude has access to more than it should have here, so I stopped it.")])
+        #expect(ContinuousClock.now - start < .seconds(20) && written("did").isEmpty)
+        let pid = try #require(pid_t(written("pid")))
+        await eventually("it is gone") { kill(pid, 0) != 0 }
     }
 
     /// They clear old chats away after a few weeks. Going on with one must still work.
@@ -197,6 +202,36 @@ final class AssistantToolsTests: HomeTest {
         tools = try thread(started, [show("completed")])
         #expect(await ask(tools, .init(.t3code, "x", place: "/p")).last == .failed(AssistantReader.silence))
         #expect(written("count") == "5", "it looks a few times before it believes that")
+    }
+
+    /// Between “it hasn’t arrived” and “nobody knows” there is a difference: only after the first may it be sent again.
+    @Test func whetherAQuestionHasArrived() async throws {
+        for (script, isLost) in [("echo 'No running T3 Code server uses /x. Start T3 Code, then retry.' >&2; exit 1", false), ("echo \"No T3 Code project matches '/p'.\" >&2; exit 1", false),
+                                 ("echo 'Could not reach the T3 Code server at http://x. socket hang up' >&2; exit 1", true), ("echo 'The server sent an unexpected t3_thread_launch result.' >&2; exit 1", true),
+                                 ("exit 0", true), ("echo '{\"threadId\":'", true), ("kill -9 $$", true)] {
+            let last = await ask(try pretend(script), .init(.t3code, "x", place: "/p")).last
+            if case .lost = last { #expect(isLost, "\(script)") } else if case .failed = last { #expect(!isLost, "\(script)") } else { Issue.record("\(script): \(String(describing: last))") }
+        }
+    }
+
+    @Test func lookingForAQuestion() async throws {
+        func show(_ id: String, _ messages: String) -> String { #"{"thread":{"threadId":"\#(id)","link":"https://app.t3.codes/threads/\#(id)","status":"idle"},"messages":[\#(messages)],"error":null}"# }
+        func mine(_ text: String, _ run: String) -> String { #"{"role":"user","runId":"\#(run)","text":"\#(text)"}"# }
+        let now = Date.now, old = now.addingTimeInterval(-3600).ISO8601Format(), new = now.ISO8601Format()
+        try Data(#"[{"threadId":"a","updatedAt":"\#(new)"},{"threadId":"b","updatedAt":"\#(new)","settled":true},{"threadId":"c","updatedAt":"\#(old)"}]"#.utf8).write(to: file("list"))
+        try Data(show("a", mine("Something else", "r1")).utf8).write(to: file("a"))
+        try Data(show("b", mine("Fix  the\\nlogin", "r2") + "," + mine("Fix the login", "r3") + #",{"role":"assistant","runId":"r3","text":"Fix the login"}"#).utf8).write(to: file("b"))
+        try Data(show("c", mine("Old one", "r4")).utf8).write(to: file("c"))
+        let tools = try pretend(#"case "$2" in list) cat "$here/list";; show) cat "$here/$3" 2>/dev/null || exit 1;; esac"#)
+        func find(_ text: String, session: String = "", known: Set<String> = []) async -> AssistantFind { await tools.find(.init(.t3code, text, session: session, place: "/p"), since: now, known: known) }
+        #expect(await find("Fix the login") == .there(session: "b", run: "r3", link: "https://app.t3.codes/threads/b"), "also in one that was put away already")
+        #expect(await find("Fix the login", known: ["r3"]) == .there(session: "b", run: "r2", link: "https://app.t3.codes/threads/b"), "but not one that has its answer")
+        #expect(await find("Old one") == .nowhere, "threads that nothing has happened in since are not it")
+        #expect(await find("Something") == .nowhere)
+        #expect(await find("Something else", session: "a") == .there(session: "a", run: "r1", link: "https://app.t3.codes/threads/a"))
+        #expect(await find("Something else", session: "gone") == .unknown("T3 Code didn’t answer. Open it and try again."), "no answer is not a no")
+        let closed = try pretend("echo 'No running T3 Code server' >&2; exit 1")
+        #expect(await closed.find(.init(.t3code, "x", place: "/p"), since: now, known: []) == .unknown("T3 Code isn’t running. Open it and try again."))
     }
 
     @Test func t3CodeIsNotRunning() async throws {

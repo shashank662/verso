@@ -20,7 +20,11 @@ final class PretendLine: AssistantLine, @unchecked Sendable {
     }
 
     private let lock = NSLock()
-    private var all: [Call] = [], here: Set<Assistant>, list: Result<[AssistantThread], CheckProblem> = .success([]), words: [AssistantThread.Said]?
+    private var all: [Call] = [], here: Set<Assistant>, list: Result<[AssistantThread], CheckProblem> = .success([]), words: [AssistantThread.Said]?, place = AssistantFind.nowhere, wanted: [AssistantQuestion] = []
+    /// Where a question is that nothing was heard of, and which ones were looked for.
+    var found: AssistantFind { get { lock.withLock { place } } set { lock.withLock { place = newValue } } }
+    var searches: [AssistantQuestion] { lock.withLock { wanted } }
+    func find(_ question: AssistantQuestion, since: Date, known: Set<String>) async -> AssistantFind { lock.withLock { wanted.append(question); return place } }
     var calls: [Call] { lock.withLock { all } }
     var threads: Result<[AssistantThread], CheckProblem> { get { lock.withLock { list } } set { lock.withLock { list = newValue } } }
     var said: [AssistantThread.Said]? { get { lock.withLock { words } } set { lock.withLock { words = newValue } } }
@@ -282,6 +286,77 @@ extension Drive {
         await eventually("(stopped)") { !back.model.ask.isBusy(chat) }
         if let answer = back.model.ask.messages.last { back.model.ask.retry(answer) }
         await eventually("so looking again never has it done twice") { later.calls.count == 3 && later.calls[2].run == "r-2" && later.calls[2].question.text.isEmpty }
+        finish(back)
+        finish(controller)
+        try await doubts()
+    }
+
+    /// When nobody knows whether a question has arrived, or an answer can't be saved.
+    private static func doubts() async throws {
+        let line = PretendLine(), controller = try await makeController(demo: false, line: line)
+        (controller.prefs.asksWhom, controller.prefs.askFolder) = (.t3code, "/Users/somebody/shop")
+        controller.start()
+        let desk = controller.model.ask, store = controller.store
+        func last() -> ChatMessage? { desk.open.flatMap { store.messages(of: $0).last } }
+        desk.begin("Fix the login", shows: true)
+        expect(last()?.run == AskDesk.Mark.unsure, "it is written down before the question goes out")
+        await eventually("(asked)") { line.calls.count == 1 }
+        line.calls[0].end(.lost("T3 Code didn’t answer."))
+        await eventually("nobody can say whether it has arrived") { last().map { $0.state == .failed && $0.problem.hasPrefix("I can’t tell") && $0.run == AskDesk.Mark.unsure } ?? false }
+        // It is there: then it is only waited for.
+        line.found = .there(session: "t-1", run: "r-1", link: "https://app.t3.codes/threads/e/t-1")
+        if let answer = desk.messages.last { desk.retry(answer) }
+        await eventually("it is looked for before anything is sent again") { line.searches.map(\.text) == ["Fix the login"] && line.calls.count == 2 && line.calls[1].run == "r-1" }
+        line.calls[1].say("Done", session: "t-1", run: "r-1"); line.calls[1].end()
+        await eventually("and its answer comes") { last().map { $0.state == .done && $0.body == "Done" } ?? false }
+
+        // It isn't: then it can be sent.
+        desk.reply("And the tests")
+        await eventually("(asked)") { line.calls.count == 3 }
+        line.calls[2].end(.lost("T3 Code didn’t answer."))
+        await eventually("(lost)") { !desk.isBusy(desk.open ?? 0) }
+        line.found = .unknown("T3 Code isn’t running.")
+        if let answer = desk.messages.last { desk.retry(answer) }
+        await eventually("as long as nobody knows, nothing is sent") { line.searches.count == 2 && !desk.isBusy(desk.open ?? 0) }
+        expect(line.calls.count == 3 && last()?.run == AskDesk.Mark.unsure, "however often it is tried", "\(line.calls.count)")
+        line.found = .nowhere
+        if let answer = desk.messages.last { desk.retry(answer) }
+        await eventually("once it certainly isn’t there, it goes out") { line.calls.count == 4 && line.calls[3].question == .init(.t3code, "And the tests", session: "t-1", place: "/Users/somebody/shop", retold: line.calls[3].question.retold) }
+        // An answer that says it is over, from a tool that takes its time to end
+        line.calls[3].heard(.failed("No credits left"))
+        await eventually("(failed)") { last()?.problem == "No credits left" && last()?.run == "" }
+        if let answer = desk.messages.last { desk.retry(answer) }
+        await eventually("(asked again)") { line.calls.count == 5 }
+        line.calls[3].end()
+        await pause(150)
+        expect(desk.isBusy(desk.open ?? 0) && last()?.state == .running, "the end of an old attempt does not end the new one")
+        line.calls[4].say("Tested", session: "t-1", run: "r-5")
+
+        // The disk is full just then
+        try store.db.execute("CREATE TRIGGER full BEFORE UPDATE ON messages BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+        line.calls[4].end()
+        await eventually("(over)") { !desk.isBusy(desk.open ?? 0) }
+        expect(store.problem != nil && last()?.state == .running, "(it could not be saved)")
+        let chat = desk.open
+        desk.show(nil); desk.show(chat)
+        expect(desk.messages.last.map { $0.body == "Tested" && $0.state == .done } == true, "an answer that can’t be saved can still be read", "\(String(describing: desk.messages.last))")
+        try store.db.execute("DROP TRIGGER full")
+        store.problem = nil
+        desk.show(nil)
+        expect(store.messages(of: chat ?? 0).last.map { $0.body == "Tested" && $0.state == .done } == true, "and is saved as soon as that works")
+
+        // Closed before anything was heard
+        desk.begin("One more thing", shows: false)
+        await eventually("(asked)") { line.calls.count == 6 }
+        controller.stop(); controller.iconWindow.orderOut(nil)
+        let later = PretendLine(), back = try await makeController(demo: false, at: store.home, line: later)
+        back.start()
+        await eventually("after a restart it is looked for, and never sent by itself") { later.searches.map(\.text) == ["One more thing"] && back.store.unfinishedAnswers().isEmpty }
+        expect(later.calls.isEmpty && back.store.messages(of: back.store.chats[0].id).last?.problem.contains("closed") == true, "it says that it didn’t get through")
+        // Words that were on the way to somebody else
+        back.model.ask.drafts[0] = "Half a thou"
+        back.model.askAbout("Buy milk")
+        expect(back.model.ask.drafts[0] == "Buy milk\n\nHalf a thou", "half-written words are not replaced", "\(back.model.ask.drafts)")
         finish(back)
         finish(controller)
     }

@@ -200,7 +200,6 @@ struct PanelHeader: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .help("Drag to change the order")
         .contextMenu {
             Button("Move left") { shift(tab, by: -1) }.disabled(model.tabs.first == tab)
             Button("Move right") { shift(tab, by: 1) }.disabled(model.tabs.last == tab)

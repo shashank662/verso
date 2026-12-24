@@ -216,7 +216,7 @@ private struct Answer: View {
             case .done: if !text.isEmpty { IconButton(symbol: "doc.on.doc", name: "Copy this answer", tint: Theme.ink3, size: 22) { model.copy(text) }.padding(.leading, -5) }
             case .running: HStack(spacing: 7) { ProgressView().controlSize(.mini); Text(chat.assistant.worksAlone ? "Working on it…" : text.isEmpty ? "Thinking…" : "Writing…").font(Theme.small).foregroundStyle(Theme.ink3) }
             case .asks: note(text.isEmpty ? "It has a question for you. Open it in \(chat.assistant.title) to see it, or answer here." : "It waits for your answer.", Theme.warn, nil)
-            case .failed: note(message.problem, message.problem == "Stopped." ? Theme.ink3 : Theme.warn, chat.assistant.worksAlone && !message.run.isEmpty ? "Look again" : "Try again")
+            case .failed: note(message.problem, [AskDesk.stopped, AskDesk.stoppedWaiting].contains(message.problem) ? Theme.ink3 : Theme.warn, ["", AskDesk.Mark.unsure].contains(message.run) ? "Try again" : "Look again")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -237,34 +237,43 @@ struct AnswerText: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            ForEach(Array(Markdown.blocks(text).enumerated()), id: \.offset) { _, block in
-                switch block {
-                case .text(let text): words(text)
-                case .heading(let text): words(text).fontWeight(.semibold).padding(.top, 3)
-                case .quote(let text): words(text).foregroundStyle(Theme.ink2).padding(.leading, 10).overlay(alignment: .leading) { Capsule().fill(Theme.line).frame(width: 2.5) }
-                case .rule: Rectangle().fill(Theme.line).frame(height: 1).padding(.vertical, 3)
-                case .item(let marker, let depth, let text):
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(marker).monospacedDigit().foregroundStyle(Theme.ink3).frame(minWidth: 12, alignment: .trailing)
-                        words(text)
-                    }
-                    .font(.system(size: 13)).padding(.leading, CGFloat(depth) * 14)
-                case .code(let code):
-                    ScrollView(.horizontal) { Text(code).font(.system(size: 11.5, design: .monospaced)).lineSpacing(1.5).textSelection(.enabled).fixedSize().padding(.leading, 10).padding(.trailing, 32).padding(.vertical, 8) }
-                        .scrollIndicators(.never)
-                        .background(Theme.raised, in: .rect(cornerRadius: 8)).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line))
-                        .overlay(alignment: .topTrailing) { IconButton(symbol: "doc.on.doc", name: "Copy this code", tint: Theme.ink3, size: 22) { copy(code) }.background(Theme.raised, in: .circle).padding(3) }
-                case .table(let rows):
-                    Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 5) {
-                        ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
-                            GridRow { ForEach(Array(row.enumerated()), id: \.offset) { _, cell in words(cell).fontWeight(i == 0 ? .semibold : .regular) } }
-                        }
-                    }
-                    .font(.system(size: 12))
-                }
-            }
+            // While an answer grows, only its last part changes.
+            ForEach(Array(Markdown.blocks(text).enumerated()), id: \.offset) { _, block in Part(block: block, copy: copy).equatable() }
         }
     }
 
-    private func words(_ text: String) -> some View { Text(Markdown.inline(text)).font(.system(size: 13)).lineSpacing(2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
+    private struct Part: View, Equatable {
+        let block: Markdown.Block
+        let copy: (String) -> Void
+        nonisolated static func == (a: Part, b: Part) -> Bool { a.block == b.block }
+
+        var body: some View {
+            switch block {
+            case .text(let text): words(text)
+            case .heading(let text): words(text).fontWeight(.semibold).padding(.top, 3)
+            case .quote(let text): words(text).foregroundStyle(Theme.ink2).padding(.leading, 10).overlay(alignment: .leading) { Capsule().fill(Theme.line).frame(width: 2.5) }
+            case .rule: Rectangle().fill(Theme.line).frame(height: 1).padding(.vertical, 3)
+            case .item(let marker, let depth, let text):
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(marker).monospacedDigit().foregroundStyle(Theme.ink3).frame(minWidth: 12, alignment: .trailing)
+                    words(text)
+                }
+                .font(.system(size: 13)).padding(.leading, CGFloat(depth) * 14)
+            case .code(let code):
+                ScrollView(.horizontal) { Text(code).font(.system(size: 11.5, design: .monospaced)).lineSpacing(1.5).textSelection(.enabled).fixedSize().padding(.leading, 10).padding(.trailing, 32).padding(.vertical, 8) }
+                    .scrollIndicators(.never)
+                    .background(Theme.raised, in: .rect(cornerRadius: 8)).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line))
+                    .overlay(alignment: .topTrailing) { IconButton(symbol: "doc.on.doc", name: "Copy this code", tint: Theme.ink3, size: 22) { copy(code) }.background(Theme.raised, in: .circle).padding(3) }
+            case .table(let rows):
+                Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 5) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
+                        GridRow { ForEach(Array(row.enumerated()), id: \.offset) { _, cell in words(cell).fontWeight(i == 0 ? .semibold : .regular) } }
+                    }
+                }
+                .font(.system(size: 12))
+            }
+        }
+
+        private func words(_ text: String) -> some View { Text(Markdown.inline(text)).font(.system(size: 13)).lineSpacing(2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
+    }
 }

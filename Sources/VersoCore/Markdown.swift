@@ -16,9 +16,12 @@ public enum Markdown {
         let lines = text.replacing("\r\n", with: "\n").replacing("\t", with: "    ").split(separator: "\n", omittingEmptySubsequences: false)
         var i = 0
         while i < lines.count {
-            let line = lines[i], bare = line.drop { $0 == " " }, indent = line.count - bare.count
+            let line = lines[i], bare = line.drop { $0 == " " }, indent = line.utf8.count - bare.utf8.count
             i += 1
-            if let fence = bare.prefixMatch(of: /`{3,}(?=[^`]*$)|~{3,}/)?.output {
+            // Most lines are plain words. Only those that begin like something else are looked at more closely.
+            guard let first = bare.first else { close(); continue }
+            let isMarked = "`~#-*_+•>|".contains(first) || first.isNumber
+            if isMarked, let fence = bare.prefixMatch(of: /`{3,}(?=[^`]*$)|~{3,}/)?.output {
                 close()
                 var code: [Substring] = []
                 // An open end means that the rest is still to come.
@@ -30,10 +33,9 @@ public enum Markdown {
                 }
                 while code.last?.allSatisfy(\.isWhitespace) == true { code.removeLast() }
                 if !code.isEmpty { blocks.append(.code(code.joined(separator: "\n"))) }
-            } else if bare.isEmpty { close() }
-            else if let heading = bare.wholeMatch(of: /#{1,6} +(.+?)(?: +#+)? */) { close(); blocks.append(.heading(String(heading.1))) }
-            else if bare.wholeMatch(of: /(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,}/) != nil { close(); blocks.append(.rule) }
-            else if let item = bare.wholeMatch(of: /([-*+•]|\d{1,4}[.)]) +(.*)/) {
+            } else if isMarked, let heading = bare.wholeMatch(of: /#{1,6} +(.+?)(?: +#+)? */) { close(); blocks.append(.heading(String(heading.1))) }
+            else if isMarked, bare.wholeMatch(of: /(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,}/) != nil { close(); blocks.append(.rule) }
+            else if isMarked, let item = bare.wholeMatch(of: /([-*+•]|\d{1,4}[.)]) +(.*)/) {
                 close()
                 var words = String(item.2), marker = item.1.first?.isNumber == true ? String(item.1.dropLast()) + "." : "•"
                 if let box = words.prefixMatch(of: /\[([ xX])\] +/) { marker = box.1 == " " ? "☐" : "☑"; words = String(words[box.range.upperBound...]) }

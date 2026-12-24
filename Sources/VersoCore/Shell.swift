@@ -47,23 +47,25 @@ public enum Shell {
         spawn(tool, arguments, input: input, timeout: timeout, QOS_CLASS_USER_INITIATED, Leash())
     }
 
-    /// Runs a tool that talks while it works, and hands over every line as it comes. Cancelling the task ends the tool.
-    static func talk(_ tool: String, _ arguments: [String], input: String, in folder: String, environment: [String: String], timeout: TimeInterval, isUrgent: Bool = true, heard: @escaping @Sendable (String) -> Void) async -> Output {
+    /// Runs a tool that talks while it works, and hands over every line as it comes. Cancelling the task ends the tool, and so does
+    /// `heard` when it returns false.
+    static func talk(_ tool: String, _ arguments: [String], input: String, in folder: String, environment: [String: String], timeout: TimeInterval, isUrgent: Bool = true, heard: @escaping @Sendable (String) -> Bool) async -> Output {
         let leash = Leash()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 // A thread of its own. This can take minutes, and the shared ones are few.
                 Thread.detachNewThread {
-                    var rest = Data()
+                    var rest = Data(), isEnough = false
                     let output = spawn(tool, arguments, input: input, timeout: timeout, isUrgent ? QOS_CLASS_USER_INITIATED : QOS_CLASS_UTILITY, leash, folder: folder, environment: environment) { chunk in
                         rest.append(contentsOf: chunk)
-                        while let end = rest.firstIndex(of: 10) {
-                            heard(String(decoding: rest[..<end], as: UTF8.self))
+                        while !isEnough, let end = rest.firstIndex(of: 10) {
+                            isEnough = !heard(String(decoding: rest[..<end], as: UTF8.self))
                             rest = Data(rest[rest.index(after: end)...])
                         }
                         if rest.count > 8 * 1024 * 1024 { rest = Data() }    // that is no line any more
+                        return !isEnough
                     }
-                    if !rest.isEmpty { heard(String(decoding: rest, as: UTF8.self)) }
+                    if !isEnough, !rest.isEmpty { _ = heard(String(decoding: rest, as: UTF8.self)) }
                     continuation.resume(returning: output)
                 }
             }
@@ -71,7 +73,7 @@ public enum Shell {
     }
 
     private static func spawn(_ program: String, _ words: [String], input: String?, timeout: TimeInterval, _ priority: qos_class_t, _ leash: Leash,
-                              folder: String = NSHomeDirectory(), environment own: [String: String]? = nil, heard: ((ArraySlice<UInt8>) -> Void)? = nil) -> Output {
+                              folder: String = NSHomeDirectory(), environment own: [String: String]? = nil, heard: ((ArraySlice<UInt8>) -> Bool)? = nil) -> Output {
         var inPipe: [Int32] = [-1, -1]
         defer { for fd in inPipe where fd >= 0 { close(fd) } }
         var outPipe: [Int32] = [-1, -1], errPipe: [Int32] = [-1, -1]
@@ -121,14 +123,14 @@ public enum Shell {
 
         var out = Data(), err = Data()
         var status: Int32 = 0
-        var exited = false, timedOut = false, pause: UInt64 = 1
+        var exited = false, timedOut = false, isEnough = false, pause: UInt64 = 1
         var deadline = DispatchTime.now().uptimeNanoseconds + UInt64(timeout * 1e9)
         var open: [Int32] = [outPipe[0], errPipe[0]]
         var buffer = [UInt8](repeating: 0, count: 32 * 1024)
 
         while !open.isEmpty || !exited {
             let now = DispatchTime.now().uptimeNanoseconds
-            if now >= deadline || leash.isCalledOff {
+            if now >= deadline || leash.isCalledOff || isEnough {
                 if exited { break }    // finished, but something it left behind still holds the pipe
                 timedOut = true
                 kill(-pid, SIGTERM)
@@ -153,7 +155,7 @@ public enum Shell {
                 let count = read(entry.fd, &buffer, buffer.count)
                 if count > 0 {
                     // Past the limit, keep reading and throw it away, so the command is not left blocked on a full pipe.
-                    if entry.fd == outPipe[0] { heard?(buffer[..<count]); if out.count < maxBytes { out.append(contentsOf: buffer[..<count]) } }
+                    if entry.fd == outPipe[0] { if heard?(buffer[..<count]) == false { isEnough = true }; if out.count < maxBytes { out.append(contentsOf: buffer[..<count]) } }
                     else if err.count < maxBytes { err.append(contentsOf: buffer[..<count]) }
                 } else if count == 0 || errno != EINTR {
                     open.removeAll { $0 == entry.fd }

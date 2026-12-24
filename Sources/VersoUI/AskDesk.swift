@@ -27,12 +27,23 @@ final class AskDesk {
     /// The first look at a thread that was begun in T3 Code.
     private(set) var isReading = false
 
-    private struct Work { let chat: Int, talking: Task<Void, Never> }
+    /// What is known of an answer in T3 Code that has no name yet.
+    enum Mark {
+        /// The question went out, and nothing has been heard of it. It may have arrived or not.
+        static let unsure = "?"
+        /// It has arrived, but the tool didn't say what it calls the answer.
+        static let unnamed = "~"
+    }
+    /// One attempt to get an answer. A later one for the same answer has another number.
+    private struct Work { let chat: Int, attempt: Int, talking: Task<Void, Never>; var run: String }
     /// Answers on their way.
     private var running: [Int: Work] = [:]
+    @ObservationIgnored private var attempts = 0
     @ObservationIgnored private var newest: [Int: String] = [:]
     @ObservationIgnored private var showing: [Int: Task<Void, Never>] = [:]
     @ObservationIgnored private var looking: Task<Void, Never>?
+    /// Answers that are complete but could not be saved. They can be read here, and saving is tried again now and then.
+    @ObservationIgnored private var unsaved: [Int: (chat: Int, message: ChatMessage)] = [:]
 
     /// Whether somebody is looking at the chat that is open here.
     @ObservationIgnored var isWatched: () -> Bool = { false }
@@ -73,10 +84,10 @@ final class AskDesk {
     func begin(_ text: String, shows: Bool) -> Bool {
         let who = current, text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, assistants.contains(who), !needsFolder else { return false }
-        let place = who == .t3code ? prefs.askFolder : ""
-        guard let new = store.ask(text, in: nil, begins: (who, place)) else { return false }
+        let place = who == .t3code ? prefs.askFolder : "", mark = who.worksAlone ? Mark.unsure : ""
+        guard let new = store.ask(text, in: nil, begins: (who, place), run: mark) else { return false }
+        ask(.init(who, text, place: place), new.answer, new.chat, mark)
         if shows { show(new.chat) }
-        ask(.init(who, text, place: place), new.answer, new.chat)
         return true
     }
 
@@ -85,20 +96,27 @@ final class AskDesk {
     func reply(_ text: String) -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let chat, !text.isEmpty, !isBusy(chat.id) else { return false }
-        let before = messages
-        guard let new = store.ask(text, in: chat.id) else { return false }
-        messages += [ChatMessage(id: new.question, isMine: true, body: text), ChatMessage(id: new.answer, isMine: false, body: "", state: .running)]
-        ask(question(text, in: chat, after: before), new.answer, chat.id)
+        let before = messages, mark = chat.assistant.worksAlone ? Mark.unsure : ""
+        guard let new = store.ask(text, in: chat.id, run: mark) else { return false }
+        messages += [ChatMessage(id: new.question, isMine: true, body: text), ChatMessage(id: new.answer, isMine: false, body: "", state: .running, run: mark, date: .now)]
+        ask(question(text, in: chat, after: before), new.answer, chat.id, mark)
         return true
     }
 
-    /// Asks once more. A thread that merely wasn't waited for goes on over there, and asking again would have it done twice.
+    /// Asks once more, unless the question may have arrived already. In a thread that does real work, it would be done twice.
     func retry(_ answer: ChatMessage) {
-        guard let chat, !isBusy(chat.id), let i = messages.firstIndex(where: { $0.id == answer.id }), store.setAnswer(answer.id, in: chat.id, "", .running, isUnread: false) else { return }
+        guard let chat, !isBusy(chat.id), let i = messages.firstIndex(where: { $0.id == answer.id }) else { return }
+        let before = messages[i], asked = messages[..<i].lastIndex(where: \.isMine)
+        let isThere = chat.assistant.worksAlone && !chat.session.isEmpty && !["", Mark.unsure].contains(before.run)
+        guard isThere || asked != nil, store.setAnswer(before.id, in: chat.id, "", .running, isUnread: false) else { return }
         (messages[i].body, messages[i].state, messages[i].problem) = ("", .running, "")
-        if chat.assistant.worksAlone, !chat.session.isEmpty, !answer.run.isEmpty { follow(answer, chat); return }
-        guard let asked = messages[..<i].lastIndex(where: \.isMine) else { return settle(answer.id, .failed, "The question is gone.") }
-        ask(question(messages[asked].body, in: chat, after: Array(messages[..<asked])), answer.id, chat.id)
+        guard !isThere, let asked else { return follow(before, chat) }
+        let question = question(messages[asked].body, in: chat, after: Array(messages[..<asked]))
+        if before.run == Mark.unsure { look(for: question, before, chat.id, asksAgain: true); return }
+        let mark = chat.assistant.worksAlone ? Mark.unsure : ""
+        store.setRun(mark, of: before.id)
+        messages[i].run = mark
+        ask(question, before.id, chat.id, mark)
     }
 
     private func question(_ text: String, in chat: Chat, after before: [ChatMessage]) -> AssistantQuestion {
@@ -109,31 +127,48 @@ final class AskDesk {
         return AssistantQuestion(chat.assistant, chat.session.isEmpty && chat.assistant != .t3code ? retold : text, session: chat.session, place: chat.place, retold: retold)
     }
 
-    private func ask(_ question: AssistantQuestion, _ answer: Int, _ chat: Int) { listen(to: answer, in: chat) { [line] in await line.ask(question, heard: $0) } }
+    private func ask(_ question: AssistantQuestion, _ answer: Int, _ chat: Int, _ run: String) { listen(to: answer, in: chat, run) { [line] in await line.ask(question, heard: $0) } }
     private func follow(_ answer: ChatMessage, _ chat: Chat) {
-        let run = answer.run == Self.unnamed ? "" : answer.run
-        listen(to: answer.id, in: chat.id) { [line] in await line.follow(chat.session, run: run, heard: $0) }
+        listen(to: answer.id, in: chat.id, answer.run) { [line] in await line.follow(chat.session, run: answer.run == Mark.unnamed ? "" : answer.run, heard: $0) }
     }
 
-    /// For an answer that is on its way although the tool gave it no name.
-    private static let unnamed = "?"
-
-    private func listen(to answer: Int, in chat: Int, _ talk: @escaping @Sendable (@escaping AssistantLine.Heard) async -> Void) {
-        let (events, mouth) = AsyncStream.makeStream(of: AssistantEvent.self)
-        running[answer] = Work(chat: chat, talking: Task { await talk { mouth.yield($0) }; mouth.finish() })
-        Task { [weak self] in
-            for await event in events { self?.hear(event, answer, chat) }
-            // It ended without saying how. That only happens when somebody stopped it.
-            self?.settle(answer, .failed, "Stopped.", isExpected: true)
+    /// Looks whether a question has arrived of which nothing was heard. Only if it certainly hasn't, it is asked again, and only if
+    /// somebody wanted that.
+    private func look(for question: AssistantQuestion, _ answer: ChatMessage, _ chat: Int, asksAgain: Bool) {
+        let others = Set(store.messages(of: chat).map(\.run)).subtracting(["", Mark.unsure, Mark.unnamed])
+        listen(to: answer.id, in: chat, Mark.unsure) { [line] heard in
+            let found = await line.find(question, since: answer.date, known: others)
+            guard !Task.isCancelled else { return }
+            switch found {
+            case .there(let session, let run, let link):
+                heard(.began(session: session, run: run, link: link))
+                await line.follow(session, run: run, heard: heard)
+            case .nowhere: if asksAgain { await line.ask(question, heard: heard) } else { heard(.failed(Self.interrupted)) }
+            case .unknown(let problem): heard(.lost(problem))
+            }
         }
     }
 
-    private func hear(_ event: AssistantEvent, _ answer: Int, _ chat: Int) {
-        guard running[answer] != nil else { return }
+    private func listen(to answer: Int, in chat: Int, _ run: String, _ talk: @escaping @Sendable (@escaping AssistantLine.Heard) async -> Void) {
+        let (events, mouth) = AsyncStream.makeStream(of: AssistantEvent.self)
+        attempts += 1
+        let attempt = attempts
+        running[answer] = Work(chat: chat, attempt: attempt, talking: Task { await talk { mouth.yield($0) }; mouth.finish() }, run: run)
+        Task { [weak self] in
+            for await event in events { self?.hear(event, answer, attempt) }
+            // It ended without saying how. That only happens when somebody stopped it.
+            self?.settle(answer, attempt, .failed, nil)
+        }
+    }
+
+    private func hear(_ event: AssistantEvent, _ answer: Int, _ attempt: Int) {
+        guard let work = running[answer], work.attempt == attempt else { return }
         switch event {
         case .began(let session, let run, let link):
-            let name = run.isEmpty ? Self.unnamed : run
-            store.setChat(chat, session: session, link: link, answer: answer, run: name)
+            // Only threads have answers that go on without Verso.
+            let name = work.run.isEmpty ? "" : run.isEmpty ? Mark.unnamed : run
+            running[answer]?.run = name
+            store.setChat(work.chat, session: session, link: link, answer: answer, run: name)
             if let i = messages.firstIndex(where: { $0.id == answer }) { messages[i].run = name }
         case .text(let text):
             newest[answer] = text
@@ -146,23 +181,34 @@ final class AskDesk {
                 showing[answer] = nil
                 if let text = newest[answer], live[answer] != text { live[answer] = text }
             }
-        case .done: settle(answer, .done)
-        case .asks: settle(answer, .asks)
-        case .failed(let problem): settle(answer, .failed, problem)
+        case .done: settle(answer, attempt, .done, "")
+        case .asks: settle(answer, attempt, .asks, "")
+        case .failed(let problem):
+            // It certainly hasn't arrived, so it can simply be asked again.
+            if work.run == Mark.unsure { running[answer]?.run = ""; store.setRun("", of: answer) }
+            settle(answer, attempt, .failed, problem)
+        case .lost(let problem): settle(answer, attempt, .failed, "I can’t tell whether this has arrived in T3 Code. \(problem)")
         }
     }
 
-    /// This was all.
-    private func settle(_ answer: Int, _ state: ChatMessage.State, _ problem: String = "", isExpected: Bool = false) {
-        guard let chat = running.removeValue(forKey: answer)?.chat else { return }
+    static let stopped = "Stopped.", stoppedWaiting = "I stopped waiting. It goes on in T3 Code."
+
+    /// This was all. Without a `problem`, because somebody stopped it.
+    private func settle(_ answer: Int, _ attempt: Int, _ state: ChatMessage.State, _ problem: String?) {
+        guard let work = running[answer], work.attempt == attempt else { return }
+        running[answer] = nil
         showing.removeValue(forKey: answer)?.cancel()
-        let text = newest.removeValue(forKey: answer) ?? "", isSeen = isExpected || (open == chat && isWatched())
-        let isSaved = store.setAnswer(answer, in: chat, text, state, problem: problem, isUnread: !isSeen)
-        // What could not be saved can be read here for as long as Verso runs.
-        live[answer] = isSaved ? nil : text
-        var settled = ChatMessage(id: answer, isMine: false, body: text, state: state, problem: problem)
-        if let i = messages.firstIndex(where: { $0.id == answer }) { settled.run = messages[i].run; messages[i] = settled }
-        if !isSeen, let chat = store.chats.first(where: { $0.id == chat }) { answered(chat, settled) }
+        live[answer] = nil
+        saveAgain()
+        let isSeen = problem == nil || (open == work.chat && isWatched()), stopped = ["", Mark.unsure].contains(work.run) ? Self.stopped : Self.stoppedWaiting
+        var message = ChatMessage(id: answer, isMine: false, body: newest.removeValue(forKey: answer) ?? "", state: state, problem: problem ?? stopped, run: work.run)
+        if let i = messages.firstIndex(where: { $0.id == answer }) { message.date = messages[i].date; messages[i] = message }
+        if !store.setAnswer(answer, in: work.chat, message.body, state, problem: message.problem, isUnread: !isSeen) { unsaved[answer] = (work.chat, message) }
+        if !isSeen, let chat = store.chats.first(where: { $0.id == work.chat }) { answered(chat, message) }
+    }
+
+    private func saveAgain() {
+        for (id, late) in unsaved where store.setAnswer(id, in: late.chat, late.message.body, late.message.state, problem: late.message.problem, isUnread: false) { unsaved[id] = nil }
     }
 
     /// Stops the answer that is on its way in this chat. A thread in T3 Code goes on, and is only not waited for any more.
@@ -172,18 +218,29 @@ final class AskDesk {
 
     func show(_ chat: Int?) {
         (open, isReading) = (chat, false)
-        messages = chat.map(store.messages(of:)) ?? []
+        if !unsaved.isEmpty { saveAgain() }
+        messages = chat.map(store.messages(of:))?.map(asItIs) ?? []
         markRead()
         guard let chat = self.chat, chat.assistant == .t3code, !chat.session.isEmpty, !isBusy(chat.id), messages.last.map({ $0.state == .done }) ?? true else { return }
         // What was said over there meanwhile.
         isReading = messages.isEmpty
         Task { [line] in
-            let said = await line.said(in: chat.session)
+            let said = await line.said(in: chat.session) ?? []
             guard open == chat.id else { return }
             isReading = false
-            guard let said, !said.isEmpty, !isBusy(chat.id), said.map(\.text).suffix(messages.count) != messages.map(\.body)[...] || messages.isEmpty else { return }
+            // The same, or not even all of what is here
+            guard !isBusy(chat.id), messages.map(\.body).suffix(said.count) != said.map(\.text)[...] else { return }
             messages = said.enumerated().map { i, one in ChatMessage(id: -1 - i, isMine: one.isMine, body: one.text, run: one.run) }
         }
+    }
+
+    /// The disk may know less than this desk does.
+    private func asItIs(_ message: ChatMessage) -> ChatMessage {
+        if let late = unsaved[message.id]?.message { return late }
+        guard message.state == .running, running[message.id] == nil else { return message }
+        var over = message
+        (over.state, over.problem) = (.failed, Self.interrupted)
+        return over
     }
 
     func markRead() { if let open, isWatched() { store.markChatRead(open) } }
@@ -260,22 +317,29 @@ final class AskDesk {
 
     // MARK: Coming and going
 
-    /// Goes on waiting for what was on its way when Verso was closed.
+    /// Goes on waiting for what was on its way when Verso was closed. Nothing is asked again without being told to.
     func pickUp() {
         for (chat, answer) in store.unfinishedAnswers() where running[answer.id] == nil {
-            if let known = store.chats.first(where: { $0.id == chat }), known.assistant.worksAlone, !known.session.isEmpty { follow(answer, known) }
-            else { store.setAnswer(answer.id, in: chat, answer.body, .failed, problem: Self.interrupted, isUnread: false) }
+            guard let known = store.chats.first(where: { $0.id == chat }), known.assistant.worksAlone else {
+                store.setAnswer(answer.id, in: chat, answer.body, .failed, problem: Self.interrupted, isUnread: false)
+                continue
+            }
+            if ["", Mark.unsure].contains(answer.run) || known.session.isEmpty {
+                let asked = store.messages(of: chat).last { $0.isMine && $0.id < answer.id }?.body ?? ""
+                look(for: .init(known.assistant, asked, session: known.session, place: known.place), answer, chat, asksAgain: false)
+            } else { follow(answer, known) }
         }
     }
-    private static let interrupted = "Verso was closed before the answer came."
+    private nonisolated static let interrupted = "Verso was closed before the answer came."
 
     /// Verso is about to end. The tools must not go on without it, and what has been said so far is kept.
     func leave() {
         looking?.cancel()
+        saveAgain()
         for (answer, work) in running {
             work.talking.cancel()
             // Threads are picked up again the next time.
-            if store.chats.first(where: { $0.id == work.chat }).map({ $0.assistant.worksAlone && !$0.session.isEmpty }) == true { continue }
+            if store.chats.first(where: { $0.id == work.chat })?.assistant.worksAlone == true { continue }
             store.setAnswer(answer, in: work.chat, newest[answer] ?? "", .failed, problem: Self.interrupted, isUnread: false)
         }
         running = [:]
@@ -287,6 +351,7 @@ struct DeadLine: AssistantLine {
     func isHere(_ assistant: Assistant) -> Bool { false }
     func ask(_ question: AssistantQuestion, heard: @escaping Heard) async { heard(.failed("There is nobody to ask.")) }
     func follow(_ session: String, run: String, heard: @escaping Heard) async { heard(.failed("There is nobody to ask.")) }
+    func find(_ question: AssistantQuestion, since: Date, known: Set<String>) async -> AssistantFind { .unknown("There is nobody to ask.") }
     func threads(in place: String) async -> Result<[AssistantThread], CheckProblem> { .success([]) }
     func said(in session: String) async -> [AssistantThread.Said]? { nil }
 }

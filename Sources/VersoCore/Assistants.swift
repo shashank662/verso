@@ -33,6 +33,9 @@ public enum Assistant: String, CaseIterable, Codable, Identifiable, Sendable {
         }
     }
 
+    /// How the identifiers of its maker's apps begin. A question is only handed to one of those.
+    public var maker: String { switch self { case .claude: "com.anthropic."; case .chatgpt: "com.openai."; case .t3code: "com.t3tools." } }
+
     /// A chat in T3 Code goes on by itself, whether or not anybody waits for it. The others end with the answer.
     public var worksAlone: Bool { self == .t3code }
 
@@ -71,10 +74,17 @@ public enum AssistantEvent: Hashable, Sendable {
     /// Everything that has been said so far.
     case text(String)
     case done
+    /// It won't come. The question has not reached anybody, or it has led to nothing.
     case failed(String)
+    /// Nothing more is heard, and nobody can say whether the question has arrived. In a thread that does real work, asking again
+    /// could have it done twice.
+    case lost(String)
     /// It has a question of its own and waits for the answer.
     case asks
 }
+
+/// Whether a question of which nothing was heard is in T3 Code after all.
+public enum AssistantFind: Hashable, Sendable { case there(session: String, run: String, link: String), nowhere, unknown(String) }
 
 /// A chat in the assistant's own list.
 public struct AssistantThread: Identifiable, Hashable, Sendable {
@@ -90,6 +100,8 @@ public protocol AssistantLine: Sendable {
     func ask(_ question: AssistantQuestion, heard: @escaping Heard) async
     /// Goes on waiting for an answer in a chat that works alone.
     func follow(_ session: String, run: String, heard: @escaping Heard) async
+    /// Looks for a question that was asked at that time or later. `known` are answers it can't belong to.
+    func find(_ question: AssistantQuestion, since: Date, known: Set<String>) async -> AssistantFind
     /// The chats of a project, the latest first.
     func threads(in place: String) async -> Result<[AssistantThread], CheckProblem>
     /// The last things that were said in one of them. nil when that can't be found out.
@@ -140,6 +152,11 @@ struct AssistantReader {
         // Said by one of its helpers and not to the user.
         if event["parent_tool_use_id"] is String { return [] }
         switch type {
+        case "system" where event["subtype"] as? String == "init":
+            // It says what it has been given before it begins. More than that, and it does not get to begin.
+            let tools = event["tools"] as? [String]
+            if tools == nil || !Set(tools ?? []).isSubset(of: AssistantTools.allowed) || (event["mcp_servers"] as? [Any])?.isEmpty == false { return finish("Claude has access to more than it should have here, so I stopped it.") }
+            return []
         case "stream_event":
             guard let part = event["event"] as? [String: Any] else { return [] }
             switch part["type"] as? String {
@@ -182,6 +199,8 @@ struct AssistantReader {
     private mutating func codex(_ type: String, _ event: [String: Any]) -> [AssistantEvent] {
         switch type {
         case "thread.started": session = event["thread_id"] as? String ?? ""; return []
+        case "item.started" where ["command_execution", "file_change", "mcp_tool_call"].contains((event["item"] as? [String: Any])?["type"] as? String):
+            return finish("ChatGPT wanted to use this Mac, which it may not do here, so I stopped it.")
         case "item.completed":
             guard let item = event["item"] as? [String: Any], item["type"] as? String == "agent_message", let words = item["text"] as? String, !words.isEmpty else { return [] }
             // On the way it says what it is doing. Once the answer itself begins, that has had its time.
@@ -227,11 +246,11 @@ struct ThreadReport: Equatable {
     /// The last thing it said in this run. What it said before that was about what it is doing.
     func words(of run: String) -> String { said.last { !$0.isMine && $0.run == run }?.text ?? "" }
 
-    static func list(_ json: String) -> [AssistantThread]? {
+    static func list(_ json: String, withSettled: Bool = false) -> [AssistantThread]? {
         guard let start = json.firstIndex(of: "["), let all = (try? JSONSerialization.jsonObject(with: Data(json[start...].utf8))) as? [[String: Any]] else { return nil }
         return all.compactMap { thread in
             // What was put away there is not brought back up here.
-            guard let id = thread["threadId"] as? String, thread["settled"] as? Bool != true, thread["relationshipToParent"] as? String != "subagent" else { return nil }
+            guard let id = thread["threadId"] as? String, withSettled || thread["settled"] as? Bool != true, thread["relationshipToParent"] as? String != "subagent" else { return nil }
             let date = (thread["updatedAt"] as? String).flatMap { try? Date($0, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: $0.contains("."))) }
             return AssistantThread(id: id, title: thread["title"] as? String ?? "", link: thread["link"] as? String ?? "", isBusy: thread["status"] as? String == "running", date: date ?? .distantPast)
         }
@@ -253,48 +272,53 @@ public final class AssistantTools: AssistantLine {
 
     public func isHere(_ assistant: Assistant) -> Bool { tool(assistant) != nil }
 
-    /// What this app inherited is not for the tools: started from within one of them, they would take themselves for a part of it.
+    /// The tools get what they need to run and to find their own sign-in. Anything else that this app has inherited is none of their
+    /// business, and might be somebody's password.
     static func environment(_ own: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
-        let homes = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "T3CODE_HOME"]
-        var kept = own.filter { name, _ in homes.contains(name) || !["CLAUDE", "CODEX", "T3CODE", "ANTHROPIC_", "OPENAI_"].contains { name.hasPrefix($0) } }
+        let needed: Set = ["HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "__CF_USER_TEXT_ENCODING", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "T3CODE_HOME", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR"]
+        var kept = own.filter { name, _ in needed.contains(name) || name.hasPrefix("LC_") || ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"].contains(name.uppercased()) }
         let usual = ["\(NSHomeDirectory())/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"], there = (own["PATH"] ?? "").split(separator: ":").map(String.init)
         kept["PATH"] = (usual + there.filter { !usual.contains($0) }).joined(separator: ":")
         (kept["NO_COLOR"], kept["TERM"]) = ("1", "dumb")
         return kept
     }
 
+    /// All that Claude may use.
+    static let allowed: Set = ["WebSearch", "WebFetch"]
     private static let manners = "Your answer is read in a very small window. Be brief unless asked for more. Use short paragraphs, short lists and code blocks. Avoid tables and headings."
 
     /// How to ask. The question itself is never in here, because other programs can read the arguments of a command.
     ///
-    /// The assistants may look things up on the web and nothing else: no files, no commands, none of the user's own extensions.
-    /// `isPlain` leaves out what an older version may not know. What keeps them away from the Mac is always there.
-    static func arguments(for question: AssistantQuestion, room: String, isPlain: Bool = false) -> [String] {
+    /// The assistants may look things up on the web and nothing else: no files, no commands, none of the user's own extensions. A
+    /// version that doesn't know one of these options refuses to start, and that is right: it is not asked with fewer of them.
+    static func arguments(for question: AssistantQuestion, room: String) -> [String] {
+        let isNew = question.session.isEmpty
         switch question.assistant {
         case .claude:
-            ["-p", "--output-format", "stream-json", "--verbose", "--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch", "--append-system-prompt", manners]
-                + (isPlain ? [] : ["--include-partial-messages", "--safe-mode"]) + (question.session.isEmpty ? [] : ["--resume", question.session])
+            let web = allowed.sorted().joined(separator: ",")
+            let words = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--safe-mode", "--strict-mcp-config", "--disable-slash-commands",
+                         "--tools", web, "--allowedTools", web, "--append-system-prompt", manners]
+            return isNew ? words : words + ["--resume", question.session]
         case .chatgpt:
-            ["exec"] + (question.session.isEmpty ? ["-s", "read-only", "-C", room] : ["resume"]) + ["--json", "--skip-git-repo-check"]
-                + (isPlain ? [] : ["--ignore-user-config", "--ignore-rules", "-c", "sandbox_mode=\"read-only\"", "-c", "approval_policy=\"never\"", "-c", "features.shell_tool=false", "-c", "web_search=\"live\"", "-c", "developer_instructions=\"\(manners)\""])
-                + (question.session.isEmpty ? [] : [question.session]) + ["-"]
+            let start = isNew ? ["exec", "-s", "read-only", "-C", room] : ["exec", "resume"], end = isNew ? ["-"] : [question.session, "-"]
+            let settings = ["sandbox_mode=\"read-only\"", "approval_policy=\"never\"", "features.shell_tool=false", "web_search=\"live\"", "developer_instructions=\"\(manners)\""]
+            return start + ["--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules"] + settings.flatMap { ["-c", $0] } + end
         case .t3code:
-            question.session.isEmpty ? ["thread", "start", question.place, "-", "--json", "--generate-title"] : ["thread", "send", question.session, "-", "--json"]
+            return isNew ? ["thread", "start", question.place, "-", "--json", "--generate-title"] : ["thread", "send", question.session, "-", "--json"]
         }
     }
-
-    private static func says(_ output: Shell.Output, _ words: [String]) -> Bool { output.status > 0 && words.contains { output.err.localizedCaseInsensitiveContains($0) } }
 
     /// What went wrong, in words that say what to do about it.
     static func explained(_ problem: String, _ assistant: Assistant) -> String {
         func has(_ words: String...) -> Bool { words.contains { problem.localizedCaseInsensitiveContains($0) } }
-        if has("unknown option", "unexpected argument", "unrecognized") { return "This version of \(assistant.title) is too old for that. Update it and try again." }
+        if has("unknown option", "unexpected argument", "unrecognized") { return "Verso and this version of \(assistant.title) don’t fit together. Update both and try again." }
         return switch assistant {
         case .claude where has("/login", "not logged in", "invalid api key", "authentication_error", "oauth token"): "Claude isn’t signed in on this Mac. Open Terminal, type claude and sign in there."
         case .chatgpt where has("not logged in", "401 unauthorized", "codex login", "log in again", "sign in again"): "ChatGPT isn’t signed in. Open its app, sign in there and try again."
         case .t3code where has("no running t3 code server", "could not reach the t3 code server"): "T3 Code isn’t running. Open it and try again."
         case .t3code where has("no t3 code project matches"): "T3 Code doesn’t know this folder yet. Open it there once as a project."
-        default: problem
+        // Whatever looks like a key or a token stays out of it.
+        default: problem.replacing(/[A-Za-z0-9_\-.+\/=]{24,}/) { word in word.output.contains(where: \.isNumber) && word.output.contains(where: \.isLetter) && !word.output.hasPrefix("/") ? "…" : String(word.output) }
         }
     }
 
@@ -305,17 +329,20 @@ public final class AssistantTools: AssistantLine {
         @Sendable func pass(_ events: [AssistantEvent]) {
             for event in events { if case .failed(let problem) = event { heard(.failed(Self.explained(problem, question.assistant))) } else { heard(event) } }
         }
-        var question = question, isPlain = false
+        var question = question
         while true {
             let reader = Mutex(AssistantReader(question.assistant))
-            let output = await Shell.talk(tool, Self.arguments(for: question, room: room.path, isPlain: isPlain), input: question.text, in: room.path, environment: Self.environment(), timeout: 900) { line in
-                pass(reader.withLock { $0.read(line) })
+            let output = await Shell.talk(tool, Self.arguments(for: question, room: room.path), input: question.text, in: room.path, environment: Self.environment(), timeout: 900) { line in
+                let (events, isOver) = reader.withLock { ($0.read(line), $0.isOver) }
+                pass(events)
+                return !isOver
             }
             guard !Task.isCancelled else { return }
-            // Both of these are said at once, before anything has been asked.
-            if reader.withLock({ !$0.isOver && $0.text.isEmpty }) {
-                if !isPlain, Self.says(output, ["unknown option", "unexpected argument", "unrecognized"]) { isPlain = true; continue }
-                if !question.session.isEmpty, Self.says(output, ["no conversation found", "no rollout found", "session not found", "thread not found"]) { (question.session, question.text) = ("", question.retold); continue }
+            // It says so at once, before anything has been asked.
+            if !question.session.isEmpty, reader.withLock({ !$0.isOver && $0.text.isEmpty }), output.status > 0,
+               ["no conversation found", "no rollout found", "session not found", "thread not found"].contains(where: { output.err.localizedCaseInsensitiveContains($0) }) {
+                (question.session, question.text) = ("", question.retold)
+                continue
             }
             pass(reader.withLock { $0.end(output) })
             return
@@ -327,7 +354,7 @@ public final class AssistantTools: AssistantLine {
     /// Everything it prints. A long thread can be more than what is kept of other commands.
     private func call(_ tool: String, _ arguments: [String], input: String = "", isUrgent: Bool = true) async -> (all: String, output: Shell.Output) {
         let lines = Mutex<[String]>([])
-        let output = await Shell.talk(tool, arguments, input: input, in: NSHomeDirectory(), environment: Self.environment(), timeout: 60, isUrgent: isUrgent) { line in lines.withLock { $0.append(line) } }
+        let output = await Shell.talk(tool, arguments, input: input, in: NSHomeDirectory(), environment: Self.environment(), timeout: 60, isUrgent: isUrgent) { line in lines.withLock { $0.append(line) }; return true }
         return (lines.withLock { $0.joined(separator: "\n") }, output)
     }
 
@@ -340,7 +367,12 @@ public final class AssistantTools: AssistantLine {
     private func askThread(_ tool: String, _ question: AssistantQuestion, _ heard: @escaping Heard) async {
         let answer = await call(tool, Self.arguments(for: question, room: ""), input: question.text)
         // Even if nobody waits for the answer any more, the thread is there now.
-        guard let report = ThreadReport(answer.all) else { if !Task.isCancelled { heard(.failed(Self.problem(answer.output))) }; return }
+        guard let report = ThreadReport(answer.all) else {
+            guard !Task.isCancelled else { return }
+            // These are said before anything has been sent. After any other trouble the question may be there all the same.
+            let isRefused = answer.output.status > 0 && ["no running t3 code server", "no t3 code project matches", "is not a thread id", "is waiting on", "the message is empty", "the title is empty", "has moved or been removed"].contains { answer.output.err.localizedCaseInsensitiveContains($0) }
+            return heard(isRefused ? .failed(Self.problem(answer.output)) : .lost(Self.problem(answer.output)))
+        }
         heard(.began(session: report.id, run: report.run, link: report.link))
         await follow(report.id, run: report.run, heard: heard)
     }
@@ -380,10 +412,32 @@ public final class AssistantTools: AssistantLine {
         heard(.failed("It is still working on this. Open it to see how far it is."))
     }
 
-    public func threads(in place: String) async -> Result<[AssistantThread], CheckProblem> {
+    public func threads(in place: String) async -> Result<[AssistantThread], CheckProblem> { await threads(in: place, withSettled: false) }
+
+    private func threads(in place: String, withSettled: Bool) async -> Result<[AssistantThread], CheckProblem> {
         guard let tool = tool(.t3code) else { return .failure(CheckProblem("T3 Code isn’t on this Mac.")) }
         let answer = await call(tool, ["thread", "list", "--project", place, "--json"])
-        return ThreadReport.list(answer.all).map { .success($0) } ?? .failure(CheckProblem(Self.problem(answer.output)))
+        return ThreadReport.list(answer.all, withSettled: withSettled).map { .success($0) } ?? .failure(CheckProblem(Self.problem(answer.output)))
+    }
+
+    public func find(_ question: AssistantQuestion, since: Date, known: Set<String>) async -> AssistantFind {
+        guard let tool = tool(.t3code) else { return .unknown("T3 Code isn’t on this Mac.") }
+        func plain(_ text: String) -> String { text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+        let text = plain(question.text)
+        var sessions = [question.session]
+        if question.session.isEmpty {
+            switch await threads(in: question.place, withSettled: true) {
+            case .failure(let problem): return .unknown(problem.message)
+            // Clocks are never quite the same.
+            case .success(let all): sessions = all.filter { $0.date > since.addingTimeInterval(-60) }.map(\.id)
+            }
+        }
+        for session in sessions.prefix(20) {
+            let answer = await call(tool, ["thread", "show", session, "--json", "--messages", "30"])
+            guard let report = ThreadReport(answer.all) else { return .unknown(Self.problem(answer.output)) }
+            if let mine = report.said.last(where: { $0.isMine && !known.contains($0.run) && plain($0.text) == text }) { return .there(session: report.id, run: mine.run, link: report.link) }
+        }
+        return sessions.count > 20 ? .unknown("There is too much going on in T3 Code to find it.") : .nowhere
     }
 
     public func said(in session: String) async -> [AssistantThread.Said]? {

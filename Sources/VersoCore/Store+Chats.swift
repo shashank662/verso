@@ -30,7 +30,8 @@ public struct ChatMessage: Identifiable, Hashable, Sendable {
     public var problem = ""
     /// What the assistant's own tool calls this answer.
     public var run = ""
-    public init(id: Int, isMine: Bool, body: String, state: State = .done, problem: String = "", run: String = "") { (self.id, self.isMine, self.body, self.state, self.problem, self.run) = (id, isMine, body, state, problem, run) }
+    public var date = Date.distantPast
+    public init(id: Int, isMine: Bool, body: String, state: State = .done, problem: String = "", run: String = "", date: Date = .distantPast) { (self.id, self.isMine, self.body, self.state, self.problem, self.run, self.date) = (id, isMine, body, state, problem, run, date) }
 }
 
 extension Store {
@@ -42,16 +43,16 @@ extension Store {
     }
 
     private func message(_ row: Row) -> ChatMessage {
-        ChatMessage(id: row.int(0), isMine: row.bool(1), body: row.text(2), state: .init(rawValue: row.text(3)) ?? .done, problem: row.text(4), run: row.text(5))
+        ChatMessage(id: row.int(0), isMine: row.bool(1), body: row.text(2), state: .init(rawValue: row.text(3)) ?? .done, problem: row.text(4), run: row.text(5), date: row.date(6))
     }
 
     public func messages(of chat: Int) -> [ChatMessage] {
-        (try? db.query("SELECT id, is_mine, body, state, problem, run FROM messages WHERE chat_id = ? ORDER BY id", chat, map: message)) ?? []
+        (try? db.query("SELECT id, is_mine, body, state, problem, run, created_at FROM messages WHERE chat_id = ? ORDER BY id", chat, map: message)) ?? []
     }
 
     /// Answers that were still on their way when the app was closed, and the chats they belong to.
     public func unfinishedAnswers() -> [(chat: Int, answer: ChatMessage)] {
-        (try? db.query("SELECT id, is_mine, body, state, problem, run, chat_id FROM messages WHERE state = 'running' ORDER BY id") { ($0.int(6), message($0)) }) ?? []
+        (try? db.query("SELECT id, is_mine, body, state, problem, run, created_at, chat_id FROM messages WHERE state = 'running' ORDER BY id") { ($0.int(7), message($0)) }) ?? []
     }
 
     /// The first line, as long as it fits.
@@ -68,15 +69,16 @@ extension Store {
         }
     }
 
-    /// Saves a question and the place for its answer, both or neither. `begins` starts a new chat with it.
-    public func ask(_ text: String, in chat: Int?, begins new: (assistant: Assistant, place: String)? = nil, now: Date = .now) -> (chat: Int, question: Int, answer: Int)? {
+    /// Saves a question and the place for its answer, both or neither. `begins` starts a new chat with it, and `run` says what is
+    /// known of the answer before the question goes out.
+    public func ask(_ text: String, in chat: Int?, begins new: (assistant: Assistant, place: String)? = nil, run: String = "", now: Date = .now) -> (chat: Int, question: Int, answer: Int)? {
         write {
             let id: Int
             if let chat { id = chat } else if let new {
                 id = try db.insert("INSERT INTO chats (assistant, place, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)", new.assistant.rawValue, new.place, Self.chatTitle(text), now, now)
             } else { throw CheckProblem("There is no chat for it.") }
             let question = try db.insert("INSERT INTO messages (chat_id, is_mine, body, created_at) VALUES (?, 1, ?, ?)", id, text, now)
-            let answer = try db.insert("INSERT INTO messages (chat_id, is_mine, body, state, created_at) VALUES (?, 0, '', 'running', ?)", id, now)
+            let answer = try db.insert("INSERT INTO messages (chat_id, is_mine, body, state, run, created_at) VALUES (?, 0, '', 'running', ?, ?)", id, run, now)
             try db.run("UPDATE chats SET updated_at = ?, unread = 0 WHERE id = ?", now, id)
             try loadChats()
             return (id, question, answer)
@@ -94,6 +96,8 @@ extension Store {
             if let answer, !run.isEmpty { try db.run("UPDATE messages SET run = ? WHERE id = ? AND run <> ?", run, answer, run) }
         }
     }
+
+    public func setRun(_ run: String, of answer: Int) { write { try db.run("UPDATE messages SET run = ? WHERE id = ?", run, answer) } }
 
     /// Returns false when it could not be saved.
     @discardableResult
@@ -117,11 +121,11 @@ extension Store {
         write { try db.run("UPDATE chats SET deleted_at = ? WHERE id = ?", isDeleted ? now : nil, chat); try loadChats(); return true } ?? false
     }
 
-    /// Chats in which something contains all of these words.
+    /// Chats in which something contains all of these words, as far as they are not too long ago to look through between two keys.
     public func chats(containing text: String) -> [Chat] {
         let words = text.split(separator: " ").map { "%" + $0.replacing(/[%_\\]/) { "\\" + $0.output } + "%" }.prefix(6)
         guard !words.isEmpty else { return [] }
-        let found = words.map { word in Set((try? db.query("SELECT chat_id FROM messages WHERE body LIKE ? ESCAPE '\\' UNION SELECT id FROM chats WHERE title LIKE ? ESCAPE '\\'", String(word), String(word)) { $0.int(0) }) ?? []) }
+        let found = words.map { word in Set((try? db.query("SELECT chat_id FROM messages WHERE id > (SELECT MAX(id) FROM messages) - 4000 AND body LIKE ? ESCAPE '\\' UNION SELECT id FROM chats WHERE title LIKE ? ESCAPE '\\'", String(word), String(word)) { $0.int(0) }) ?? []) }
         return chats.filter { chat in found.allSatisfy { $0.contains(chat.id) } }
     }
 }

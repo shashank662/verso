@@ -42,6 +42,15 @@ struct AssistantReaderTests {
         #expect(read(.claude, [begin, start("text"), part("Yes"), result("Yes"), part("more"), result("again")]).filter { $0 == .done }.count == 1, "it ends once")
     }
 
+    /// Before it begins, it says what it has been given.
+    @Test func claudeWithMoreThanItShouldHave() {
+        func begin(_ more: String) -> String { #"{"type":"system","subtype":"init","session_id":"s-1"\#(more)}"# }
+        for fine in [#","tools":["WebFetch","WebSearch"],"mcp_servers":[]"#, #","tools":[]"#] { #expect(read(.claude, [begin(fine), result("Hi")]).last == .done, "\(fine)") }
+        for wrong in ["", #","tools":["WebSearch","Bash"]"#, #","tools":["Read"],"mcp_servers":[]"#, #","tools":["WebSearch"],"mcp_servers":[{"name":"files","status":"connected"}]"#] {
+            #expect(read(.claude, [begin(wrong), message, start("text"), part("Hi"), result("Hi")]) == [.failed("Claude has access to more than it should have here, so I stopped it.")], "\(wrong)")
+        }
+    }
+
     private func said(_ text: String, _ phase: String? = nil) -> String { #"{"type":"item.completed","item":{"id":"i","type":"agent_message","text":"\#(text)"\#(phase.map { #","phase":"\#($0)""# } ?? "")}}"# }
     private let thread = #"{"type":"thread.started","thread_id":"0199-abc"}"#
 
@@ -55,6 +64,7 @@ struct AssistantReaderTests {
         #expect(read(.chatgpt, [thread, #"{"type":"error","message":"Reconnecting 1/5"}"#, said("ready"), end]).last == .done, "connecting again is not the end")
         #expect(read(.chatgpt, [thread, #"{"type":"error","message":"stream disconnected"}"#]) == [.failed("stream disconnected")])
         #expect(read(.chatgpt, [thread, #"{"type":"turn.failed","error":{"message":"usage limit reached"}}"#]) == [.failed("usage limit reached")])
+        for kind in ["command_execution", "file_change", "mcp_tool_call"] { #expect(read(.chatgpt, [thread, #"{"type":"item.started","item":{"type":"\#(kind)"}}"#, said("done"), end]) == [.failed("ChatGPT wanted to use this Mac, which it may not do here, so I stopped it.")]) }
     }
 
     // MARK: Asking
@@ -62,45 +72,48 @@ struct AssistantReaderTests {
     @Test func theQuestionIsNeverAnArgument() {
         for assistant in Assistant.allCases {
             for session in ["", "0199-abc"] {
-                for isPlain in [false, true] {
-                    let words = AssistantTools.arguments(for: .init(assistant, "my secret plan", session: session, place: "/p"), room: "/room", isPlain: isPlain)
-                    #expect(!words.contains { $0.contains("secret") }, "other programs can read arguments")
-                    #expect(words.contains(session) == !session.isEmpty)
-                }
+                let words = AssistantTools.arguments(for: .init(assistant, "my secret plan", session: session, place: "/p"), room: "/room")
+                #expect(!words.contains { $0.contains("secret") }, "other programs can read arguments")
+                #expect(words.contains(session) == !session.isEmpty)
             }
         }
     }
 
-    /// Whatever else is left out for an older version, these are not.
     @Test func theyStayAwayFromTheMac() {
-        for isPlain in [false, true] {
-            for session in ["", "s"] {
-                let claude = AssistantTools.arguments(for: .init(.claude, "?", session: session), room: "/room", isPlain: isPlain)
-                #expect(claude.firstIndex(of: "--tools").map { claude[$0 + 1] } == "WebSearch,WebFetch")
-                #expect(!claude.contains { $0.contains("dangerous") || $0.contains("bypass") })
-                let chatgpt = AssistantTools.arguments(for: .init(.chatgpt, "?", session: session), room: "/room", isPlain: isPlain)
-                #expect(!chatgpt.contains { $0.contains("workspace-write") || $0.contains("full-access") || $0.contains("dangerous") })
-                if session.isEmpty { #expect(chatgpt.firstIndex(of: "-s").map { chatgpt[$0 + 1] } == "read-only" && chatgpt.firstIndex(of: "-C").map { chatgpt[$0 + 1] } == "/room") }
-                #expect(chatgpt.last == "-")
-            }
+        for session in ["", "s"] {
+            let claude = AssistantTools.arguments(for: .init(.claude, "?", session: session), room: "/room")
+            #expect(claude.firstIndex(of: "--tools").map { claude[$0 + 1] } == "WebFetch,WebSearch")
+            #expect(Set(["--safe-mode", "--strict-mcp-config", "--disable-slash-commands"]).isSubset(of: claude))
+            #expect(!claude.contains { $0.contains("dangerous") || $0.contains("bypass") })
+            let chatgpt = AssistantTools.arguments(for: .init(.chatgpt, "?", session: session), room: "/room")
+            #expect(Set(["--ignore-user-config", "--ignore-rules", "sandbox_mode=\"read-only\"", "features.shell_tool=false"]).isSubset(of: chatgpt))
+            #expect(!chatgpt.contains { $0.contains("workspace-write") || $0.contains("full-access") || $0.contains("dangerous") })
+            if session.isEmpty { #expect(chatgpt.firstIndex(of: "-s").map { chatgpt[$0 + 1] } == "read-only" && chatgpt.firstIndex(of: "-C").map { chatgpt[$0 + 1] } == "/room") }
+            #expect(chatgpt.last == "-")
         }
     }
 
     @Test func whatWasInheritedStaysHere() {
-        let environment = AssistantTools.environment(["CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "x", "CODEX_SANDBOX": "x", "T3CODE_CLI_PATH": "x", "ANTHROPIC_API_KEY": "k", "OPENAI_API_KEY": "k",
+        let environment = AssistantTools.environment(["CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "x", "CODEX_SANDBOX": "x", "T3CODE_CLI_PATH": "x", "ANTHROPIC_API_KEY": "k", "OPENAI_API_KEY": "k", "GITLAB_TOKEN": "k", "DATABASE_URL": "k", "https_proxy": "p", "LC_ALL": "en",
                                                       "CODEX_HOME": "/c", "CLAUDE_CONFIG_DIR": "/d", "HOME": "/h", "LANG": "en", "PATH": "/usr/bin:/my/own"])
-        #expect(Set(environment.keys) == ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "HOME", "LANG", "PATH", "NO_COLOR", "TERM"])
+        #expect(Set(environment.keys) == ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "HOME", "LANG", "LC_ALL", "https_proxy", "PATH", "NO_COLOR", "TERM"], "nobody else’s keys")
         #expect(environment["PATH"]?.hasSuffix("/sbin:/my/own") == true && environment["PATH"]?.contains("/opt/homebrew/bin") == true)
         #expect(environment["PATH"]?.components(separatedBy: "/usr/bin").count == 2, "nothing twice")
     }
 
     @Test(arguments: [
-        ("Not logged in · Please run /login", Assistant.claude, "signed in"), ("error: unknown option '--safe-mode'", .claude, "Claude is too old"), ("You’ve hit your limit · resets 3pm", .claude, "resets 3pm"),
-        ("unexpected status 401 Unauthorized", .chatgpt, "Open its app"), ("error: unexpected argument '--json' found", .chatgpt, "ChatGPT is too old"),
+        ("Not logged in · Please run /login", Assistant.claude, "signed in"), ("error: unknown option '--safe-mode'", .claude, "Update both"), ("You’ve hit your limit · resets 3pm", .claude, "resets 3pm"),
+        ("unexpected status 401 Unauthorized", .chatgpt, "Open its app"), ("error: unexpected argument '--json' found", .chatgpt, "Update both"),
         ("No running T3 Code server uses /x. Start T3 Code, then retry.", .t3code, "isn’t running"), ("No T3 Code project matches '/x'. Pass a project id or a path inside a project.", .t3code, "as a project"),
     ] as [(String, Assistant, String)])
     func problemsSayWhatToDo(_ problem: String, _ assistant: Assistant, _ part: String) {
         #expect(AssistantTools.explained(problem, assistant).contains(part), "\(AssistantTools.explained(problem, assistant))")
+    }
+
+    @Test func nothingThatLooksLikeAKeyIsShown() {
+        #expect(AssistantTools.explained("Bad key sk-ant-api03-Ab1Cd2Ef3Gh4Ij5Kl6Mn7 for you", .claude) == "Bad key … for you")
+        #expect(AssistantTools.explained("header eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.x refused", .chatgpt) == "header … refused")
+        #expect(AssistantTools.explained("Can’t write /Users/somebody/Library/Application2 and extraordinarilylongwordswithoutnumbers", .claude).hasSuffix("/Users/somebody/Library/Application2 and extraordinarilylongwordswithoutnumbers"))
     }
 
     @Test func links() {
@@ -152,6 +165,7 @@ struct ThreadReportTests {
         let list = try #require(ThreadReport.list(#"[{"threadId":"a","title":"One","status":"running","settled":false,"link":"l","updatedAt":"2026-12-24T10:00:00.123Z"},{"threadId":"b","title":"Away","settled":true},{"threadId":"c","relationshipToParent":"subagent"},{"title":"none"},{"threadId":"d","title":"Two","status":"idle","updatedAt":"2026-12-24T10:00:00Z"}]"#))
         #expect(list.map(\.id) == ["a", "d"] && list[0].isBusy && !list[1].isBusy)
         #expect(abs(list[0].date.timeIntervalSince(list[1].date) - 0.123) < 0.001)
+        #expect(ThreadReport.list(#"[{"threadId":"b","title":"Away","settled":true}]"#, withSettled: true)?.map(\.id) == ["b"])
         #expect(ThreadReport.list("[]") == [] && ThreadReport.list("No project") == nil && ThreadReport.list("{}") == nil)
     }
 }

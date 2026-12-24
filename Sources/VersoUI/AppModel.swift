@@ -320,7 +320,8 @@ public final class AppModel {
     /// Takes something over as a question. It is only sent once somebody has looked at it.
     func askAbout(_ text: String) {
         ask.show(nil)
-        ask.drafts[0] = text
+        // Whatever was half-written there stays below it.
+        ask.drafts[0] = [text, ask.drafts[0]].compactMap { $0 }.joined(separator: "\n\n")
         show(.ask)
     }
 
@@ -329,7 +330,9 @@ public final class AppModel {
         let question = ask.messages.last(where: \.isMine)?.body ?? ""
         return chat.assistant.links(session: chat.session, link: chat.link, question: question).first { url in
             if let known = canVisit[url.scheme ?? ""] { return known }
-            let can = NSWorkspace.shared.urlForApplication(toOpen: url) != nil
+            // The question goes along, so it has to be the real app and not just any that says it opens these.
+            let app = NSWorkspace.shared.urlForApplication(toOpen: url).flatMap(Bundle.init(url:))?.bundleIdentifier
+            let can = url.scheme == "https" ? app != nil : app?.hasPrefix(chat.assistant.maker) == true
             canVisit[url.scheme ?? ""] = can
             return can
         }

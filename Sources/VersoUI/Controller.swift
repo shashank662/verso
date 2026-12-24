@@ -579,7 +579,11 @@ public final class Controller {
             // The recording may have ended while its animation was being read.
             if pose == .listening, !voice.isRecording { return }
             if pose == .held, !isCarried { return }
-            if pose == .doze, seconds == nil { if idleTime() < 5 { return }; isDozing = true }
+            if pose == .doze, seconds == nil {
+                guard act != nil else { vigil?.cancel(); return }    // a damaged picture is no better the next time
+                if idleTime() < 5 { return }
+                isDozing = true
+            }
             if let act { iconWindow.perform(act, rounds: seconds.map { max(1, Int(($0 / max(act.frames.length, 0.1)).rounded())) } ?? pose.rounds) } else if let reaction { iconWindow.icon.react(reaction) }
         }
     }
