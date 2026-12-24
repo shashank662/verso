@@ -154,11 +154,14 @@ final class PeopleStoreTests: HomeTest {
     @Test func aSearchForEverybodyStaysQuick() throws {
         let store = try openStore(people: true), names = (0..<60).map { "Name\($0) Family\($0)" }
         for (i, name) in names.enumerated() { _ = try add("Task \(i)", name, to: store) }
-        let time = ContinuousClock().measure {
+        // Its own time, not that of whatever else this Mac is doing.
+        let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        do {
             #expect(store.search(names.joined(separator: " "))?.issues == [])
             #expect(store.history(search: names.joined(separator: " ") + " " + (0..<1500).map { "word\($0)" }.joined(separator: " ")) == [])
         }
-        #expect(time < .seconds(5), "\(time)")
+        let time = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1e9
+        #expect(time < 5, "\(time) s")
     }
 
     // MARK: Off

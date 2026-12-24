@@ -21,8 +21,11 @@ struct CalendarRows: View {
                 if desk.accounts.isEmpty { Hint(text: "There are no calendars on this Mac yet. Add an account, and they show up here by themselves.") }
                 CalendarAccounts(model: model)
                 AddGoogleAccount()
-                if !desk.accounts.isEmpty { QuietHours(model: model) }
             }
+            // Private mail waits for the end of work as well, whether or not there are calendars.
+            let hasCalendars = desk.access == .full && !desk.accounts.isEmpty
+            if hasCalendars || model.hasTimedWatches { WorkHours(model: model) }
+            if hasCalendars { HowEarly(model: model) }
         }
         // Somebody may just have been to System Settings. This page outlives the window for a while, so it looks each time that opens.
         .task(id: model.isOpen) { if model.isOpen { await desk.look() } }
@@ -108,17 +111,17 @@ private struct CalendarAccounts: View {
     }
 }
 
-/// When work is, and how early to speak up.
-private struct QuietHours: View {
+/// When work is.
+private struct WorkHours: View {
     let model: AppModel
 
     var body: some View {
         @Bindable var prefs = model.prefs
         let calendar = model.calendar, days = (0..<7).map { (calendar.firstWeekday - 1 + $0) % 7 + 1 }, choices = prefs.calendarChoices
         SettingRow(title: "Work", note: !choices.hasWork ? "Without any time for it, nothing is said from work calendars." : choices.until < choices.from ? "Until the next day. Personal things wait until it’s over." : "Personal things wait until it’s over. Work ones wait until it starts.") {
-            time("Work starts", $prefs.calendarChoices.from)
+            DayTime(name: "Work starts", minutes: $prefs.calendarChoices.from, calendar: calendar)
             Text("to").font(Theme.small).foregroundStyle(Theme.ink2)
-            time("Work ends", $prefs.calendarChoices.until)
+            DayTime(name: "Work ends", minutes: $prefs.calendarChoices.until, calendar: calendar)
         }
         HStack(spacing: 5) {
             ForEach(days, id: \.self) { day in
@@ -127,7 +130,17 @@ private struct QuietHours: View {
                     .accessibilityLabel(calendar.standaloneWeekdaySymbols[day - 1])
             }
         }
-        SettingRow(title: "On days off", note: "From when on personal things are said.") { time("Days off start", $prefs.calendarChoices.free) }
+    }
+}
+
+/// When to speak up about what is in the calendars.
+private struct HowEarly: View {
+    let model: AppModel
+
+    var body: some View {
+        @Bindable var prefs = model.prefs
+        let choices = prefs.calendarChoices
+        SettingRow(title: "On days off", note: "From when on personal things are said.") { DayTime(name: "Days off start", minutes: $prefs.calendarChoices.free, calendar: model.calendar) }
         VStack(alignment: .leading, spacing: 6) {
             Text("Birthdays and anniversaries").font(Theme.body)
             FlowLayout(spacing: 6) {
@@ -141,10 +154,15 @@ private struct QuietHours: View {
         }
     }
 
-    private func time(_ name: String, _ minutes: Binding<Int>) -> some View {
-        DatePicker(name, selection: Binding { WrapUp.start(on: .now, minutes: minutes.wrappedValue, calendar: model.calendar) } set: { date in
-            minutes.wrappedValue = model.calendar.component(.hour, from: date) * 60 + model.calendar.component(.minute, from: date)
-        }, displayedComponents: .hourAndMinute)
-        .labelsHidden().datePickerStyle(.field).fixedSize()
+}
+
+private struct DayTime: View {
+    let name: String
+    /// After midnight.
+    @Binding var minutes: Int
+    let calendar: Calendar
+    var body: some View {
+        DatePicker(name, selection: Binding { WrapUp.start(on: .now, minutes: minutes, calendar: calendar) } set: { minutes = calendar.component(.hour, from: $0) * 60 + calendar.component(.minute, from: $0) }, displayedComponents: .hourAndMinute)
+            .labelsHidden().datePickerStyle(.field).fixedSize()
     }
 }

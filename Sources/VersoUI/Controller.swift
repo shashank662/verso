@@ -831,7 +831,7 @@ public final class Controller {
         if prefs.persona(named: Persona.spider) == nil { list(Persona.spider) { [weak self] in self?.chooseSpider() } }
         who.submenu = names
         menu.addItem(who)
-        if let profile = model.calendars.menuItem() { menu.addItem(profile) }
+        if let profile = model.calendars.menuItem(cares: model.hasTimedWatches) { menu.addItem(profile) }
         add("Change icon…") { [weak self] in self?.chooseIcon() }
         add("Back to the corner") { [weak self] in self?.prefs.place = nil; self?.closePanel(); self?.placeIcon(slides: true) }
         add("Hide for an hour") { [weak self] in self?.hide(for: .seconds(3600)) }

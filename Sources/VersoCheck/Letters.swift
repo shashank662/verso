@@ -81,6 +81,12 @@ extension Drive {
         expect(line.looks.last.map { $0.address == "anna@gmail.com" && $0.password == "abcdefghijklmnop" && $0.isFirst } == true, "with the password from the Keychain", "\(line.looks.count) looks")
         expect(controller.notes.isEmpty && store.alerts.isEmpty, "nothing is said about what was there before")
         sees = await hands.sees("Important mail, after work · every 2 minutes"); expect(sees, "the list says what it does")
+        // The hours can be changed without any calendars, and the icon knows about them.
+        expect(controller.iconWindow.icon.makeMenu().items.contains { $0.title == "Profile" }, "the menu of the icon has the two profiles")
+        controller.showPanel(settings: true)
+        await pause(300)
+        sees = await hands.sees("Personal things wait until it’s over. Work ones wait until it starts."); expect(sees, "the settings have the hours")
+        expect(hands.find("From when on personal things are said.") == nil, "and nothing about calendars that aren’t there")
         controller.closePanel()
 
         // A new one
@@ -142,6 +148,7 @@ extension Drive {
         if let draft = model.editingWatch { model.save(draft) }
         await eventually("other wishes begin anew, and say nothing about what is there") { store.watches[0].state.value == "4 unread mails" }
         expect(store.watches[0].summary == "All new mail · every 2 minutes" && line.looks.last?.isFirst == true, "(at any time)", store.watches[0].summary)
+        expect(!controller.iconWindow.icon.makeMenu().items.contains { $0.title == "Profile" }, "nobody cares about the profile any more")
         if let watch = store.watches.first { model.delete(watch) }
         expect(store.watches.map(\.id) == [scripts] && controller.engine.secrets.headers(for: id, at: "https://imap.gmail.com") == [:], "without the watch, its password is gone as well")
         finish(controller)

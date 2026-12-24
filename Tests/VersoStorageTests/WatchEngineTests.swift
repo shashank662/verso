@@ -622,7 +622,8 @@ final class WatchEngineTests: HomeTest {
     @Test func aLogThatCannotBeReadForAMoment() async throws {
         let rig = try rig()
         defer { rig.engine.stop() }
-        rig.engine.retryDelay = 0.3
+        // Ten tries, so there is time even when the Mac is busy.
+        rig.engine.retryDelay = 1
         try Data("start\n".utf8).write(to: file("app.log"))
         _ = try watch(rig, "Log", .file(path: file("app.log").path, matching: "error"), .everything)
         rig.engine.start()
