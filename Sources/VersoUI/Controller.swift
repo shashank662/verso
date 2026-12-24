@@ -564,6 +564,7 @@ public final class Controller {
 
     /// Where the icon belongs. `slides` is for when somebody is watching.
     func placeIcon(slides: Bool = false) {
+        defer { iconWindow.icon.placeBadge() }
         let size = CGSize(width: prefs.iconSize, height: prefs.iconSize), origin = Placement.origin(for: prefs.place, size: size, screens: screens)
         if slides {
             iconWindow.icon.fly(to: origin)
@@ -594,6 +595,7 @@ public final class Controller {
     }
 
     private func rememberPlace() {
+        defer { iconWindow.icon.placeBadge() }
         let picture = iconWindow.pictureFrame
         guard let screen = iconScreen else { return }
         let origin = Placement.clamped(picture.origin, picture.size, screen.frame)

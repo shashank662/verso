@@ -219,7 +219,8 @@ final class IconView: NSView {
         badge.cornerRadius = height / 2
         badge.backgroundColor = accent.cgColor
         badge.borderColor = rim.cgColor; badge.borderWidth = 1.5
-        badge.frame = CGRect(x: bounds.maxX - badgeWidth - 3, y: bounds.maxY - height - 3, width: badgeWidth, height: height)
+        badge.bounds.size = CGSize(width: badgeWidth, height: height)
+        placeBadge()
         if badgeText.superlayer == nil { badge.addSublayer(badgeText) }
         badgeText.font = NSFont.systemFont(ofSize: 11, weight: .bold)
         badgeText.fontSize = 11
@@ -394,6 +395,29 @@ final class IconView: NSView {
 
     private var count = 0
     private var badgeWidth: CGFloat { count > 99 ? 32 : count > 9 ? 27 : 19 }
+
+    /// The badge can straddle a seam. Try the nearest edges that leave the whole rectangle on screen.
+    func placeBadge() {
+        guard count > 0, let window else { return }
+        let frame = window.frame, size = badge.bounds.size
+        let usual = CGRect(x: frame.maxX - size.width - 3, y: frame.maxY - size.height - 3, width: size.width, height: size.height)
+        let screens = displays().filter { $0.intersects(usual) }
+        var best = usual, distance = CGFloat.infinity
+        for dx in [0] + screens.map({ usual.maxX - $0.maxX }) where dx >= 0 {
+            for dy in [0] + screens.map({ usual.maxY - $0.maxY }) where dy >= 0 && hypot(dx, dy) < distance {
+                let box = usual.offsetBy(dx: -dx, dy: -dy)
+                let covered = screens.reduce(CGFloat.zero) { sum, screen in
+                    let part = screen.intersection(box)
+                    return sum + (part.isNull ? 0 : part.width * part.height)
+                }
+                if covered >= box.width * box.height { best = box; distance = hypot(dx, dy) }
+            }
+        }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        badge.frame = best.offsetBy(dx: -frame.minX, dy: -frame.minY)
+        CATransaction.commit()
+    }
+
     func setBadge(_ count: Int) {
         guard count != self.count else { return }
         self.count = count
