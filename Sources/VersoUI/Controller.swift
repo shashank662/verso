@@ -144,7 +144,7 @@ public final class Controller {
         icon.onClick = { [weak self] in self?.togglePanel() }
         icon.onDragStart = { [weak self] in
             guard let self else { return }
-            closePanel(); capture?.leave(); pill?.leave(); makeWay(); clearScenery()
+            closePanel(); capture?.leave(); pill?.leave(); makeWay(briefly: true); clearScenery()
             isCarried = true
             perform([.held], else: nil)
         }
@@ -280,7 +280,19 @@ public final class Controller {
     }
 
     /// Something else takes the place over his head, or a hand has hold of him. `showNote` brings back what was there.
-    private func makeWay() { hideBubble(); showWelcome(false) }
+    private func makeWay(briefly: Bool = false) {
+        resumesTyping = briefly && welcome?.isKeyWindow == true
+        hideBubble()
+        showWelcome(false)
+    }
+
+    /// Somebody goes through the setup with the keyboard, and only did something else in between. Without it, their next Return
+    /// would end up in another app.
+    private var resumesTyping = false
+    private func resumeTyping() {
+        if resumesTyping, let welcome, welcome.isVisible { giveKeyboard(welcome) }
+        resumesTyping = false
+    }
 
     /// Calls `apply` whenever one of these values changes, for as long as the app runs. Only what `read` looks at counts:
     /// whatever `apply` looks at besides does not wake it up.
@@ -444,6 +456,7 @@ public final class Controller {
         if iconWindow.icon.isHeld { return }
         updatePill()
         showNote()
+        resumeTyping()
     }
 
     private func rememberPlace() {
@@ -937,14 +950,17 @@ public final class Controller {
 
     private func closeCapture() {
         guard let capture, capture.isVisible else { return }
+        // Not when they have gone on somewhere else and left it open.
+        resumesTyping = resumesTyping && capture.isKeyWindow
         capture.leave()
         // Something may have been waiting for its place.
         showNote()
+        resumeTyping()
     }
 
     func showCapture() {
         closePanel()
-        makeWay()
+        makeWay(briefly: true)
         model.now = .now
         applyLook()
         // Starts as an idea, unless something half-written is waiting to be finished.

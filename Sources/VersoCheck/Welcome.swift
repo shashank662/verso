@@ -255,6 +255,9 @@ extension Drive {
         guard let setup = controller.welcome else { return finish(controller) }
         /// Page 2 is there again, as it was.
         func isBack() -> Bool { isInPlace(controller) && page(controller) == 2 }
+        /// Who was given the keyboard, one after the other. Nobody really gets it here.
+        var typing: [NSWindow] = []
+        controller.giveKeyboard = { typing.append($0) }
 
         // Carried somewhere else, as the last page invites everybody to do
         let start = CGPoint(x: window.pictureFrame.midX, y: window.pictureFrame.midY), before = setup.frame
@@ -263,6 +266,7 @@ extension Drive {
         expect(!setup.isVisible && controller.welcome != nil, "it is out of the way while he is carried")
         await pause(120); icon.release(clicks: 1, at: now)
         await eventually("and next to him again where he was put") { isBack() }
+        expect(typing == [setup], "with the keyboard, for whoever goes on with Return")
         expect(hypot(setup.frame.minX - before.minX, setup.frame.minY - before.minY) > 200, "which is somewhere else", "\(before) \(setup.frame)")
         /// Right-click, and the line with this name.
         func choose(_ title: String) { let menu = icon.makeMenu(); menu.items.firstIndex { $0.title == title }.map(menu.performActionForItem) }
@@ -278,6 +282,7 @@ extension Drive {
         store.markAlertsSeen(); controller.notes.forEach(controller.dismiss)
         icon.press(at: start); icon.release(clicks: 1)
         await eventually("closed, the questions are back") { isBack() }
+        expect(typing.last === controller.panel, "without taking the keyboard, which may be needed somewhere else by now")
 
         // Quick capture, which the last page tells everybody about
         controller.toggleCapture()
@@ -286,6 +291,8 @@ extension Drive {
         if let capture = controller.capture { let hands = Hands(window: capture); await hands.type("Try this out"); await hands.enter() }
         await eventually("it works") { store.ideas.first?.body == "Try this out" }
         await eventually("and then the questions are back") { isBack() }
+        expect(typing.suffix(2) == [controller.capture, setup], "with the keyboard, or the next Return would end up in another app", "\(typing.map(\.title))")
+        typing = []
 
         // The recorder, without the microphone
         controller.voice.state = .recording(since: .now)
@@ -295,6 +302,7 @@ extension Drive {
         controller.voice.state = .idle
         await eventually("which begin once it is done, in its place") { isInPlace(controller) && page(controller) == 1 && controller.pill?.isVisible != true }
         await enter(controller); await turned(to: 2, controller, "(on)")
+        expect(typing.isEmpty, "nor does a recording end with taking the keyboard")
 
         // Gone for a while, a lid that closes, and another screen
         choose("Hide for an hour")
