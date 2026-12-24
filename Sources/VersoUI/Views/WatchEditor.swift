@@ -106,8 +106,12 @@ struct WatchEditor: View {
                 } }
             }
             .task {
-                signIns = await Task.detached { GitLabTool.servers }.value
+                let servers = model.glab.servers
+                signIns = await Task.detached { servers() }.value
                 if draft.target.isEmpty, let host = signIns.first(where: { $0 != "gitlab.com" }) ?? signIns.first { draft.target = "https://\(host)" }
+            }
+            SettingRow(title: "Comments and approvals", note: "On merge requests of yours. After three comments I stay quiet about that one until you’ve opened it, or until the next day.") {
+                Toggle("Comments and approvals", isOn: $draft.comments).labelsHidden().toggleStyle(SwitchStyle())
             }
         case .wispr:
             row("Your meetings", note: "They’re read from Wispr Flow on this Mac. Nothing is sent anywhere, and Verso never changes anything there.") {

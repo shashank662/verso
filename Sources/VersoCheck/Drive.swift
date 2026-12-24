@@ -477,6 +477,7 @@ enum Drive {
         if let watch = store.watches.first { model.delete(watch) }
         expect(store.watches.count == 1, "a watch can be removed")
         finish(controller)
+        try await comments()
     }
 
     static func scripts() async throws {

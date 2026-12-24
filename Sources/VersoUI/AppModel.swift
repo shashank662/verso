@@ -102,7 +102,7 @@ public final class AppModel {
     @ObservationIgnored var useIcon: (URL?) -> Void = { _ in }
     @ObservationIgnored var chooseFolder: () -> Void = {}
     /// Opens a page or another app. Tests only write down which.
-    @ObservationIgnored var visit: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    @ObservationIgnored var browse: (URL) -> Void = { NSWorkspace.shared.open($0) }
     /// Opens a link in this app and no other.
     @ObservationIgnored var visitIn: (_ link: URL, _ app: URL) -> Void = { NSWorkspace.shared.open([$0], withApplicationAt: $1, configuration: NSWorkspace.OpenConfiguration()) }
     /// The app that opens such a link right now, and its identifier.
@@ -402,10 +402,15 @@ public final class AppModel {
 
     // MARK: Opening things
 
+    func visit(_ url: URL) {
+        store.visited(url)
+        browse(url)
+    }
+
     func open(_ alert: Alert) {
         guard let place = alert.link.flatMap(Self.destination) else { return }
         // Shown in Finder instead of opened: a watched file could be a script.
-        if place.isFileURL { NSWorkspace.shared.activateFileViewerSelecting([place]) } else { NSWorkspace.shared.open(place) }
+        if place.isFileURL { NSWorkspace.shared.activateFileViewerSelecting([place]) } else { visit(place) }
     }
 
     /// Where a link leads: to a file, to a page in Wispr Flow or to a web page. Nothing else, however it got here.
@@ -503,14 +508,14 @@ public final class AppModel {
     /// Watches the user's pipelines on a server. One that is watched already only gets the new token.
     func watchGitLab(_ server: String, token: String) -> Bool {
         var draft = WatchDraft(kind: .gitlab)
-        if let watch = store.watches.first(where: { if case .gitlab(let known) = $0.source { Fetcher.isSameServer(known, server) } else { false } }) {
+        if let watch = store.watches.first(where: { if case .gitlab(let known, _) = $0.source { Fetcher.isSameServer(known, server) } else { false } }) {
             guard let headers = headers(of: watch) else { store.problem = "The Keychain can’t be read right now. Try again in a moment."; return false }
             draft = WatchDraft(watch, headers: headers)
         }
         draft.use(token: token, for: server)
         let isEditing = editingWatch
         defer { editingWatch = isEditing }
-        guard save(draft), let watch = store.watches.first(where: { if case .gitlab(let known) = $0.source { Fetcher.isSameServer(known, server) } else { false } }) else { return false }
+        guard save(draft), let watch = store.watches.first(where: { if case .gitlab(let known, _) = $0.source { Fetcher.isSameServer(known, server) } else { false } }) else { return false }
         if watch.paused { resume(watch.id) }
         return true
     }

@@ -14,7 +14,7 @@ public enum WatchSource: Hashable, Codable, Sendable {
     /// New entries in an RSS or Atom feed.
     case feed(url: String)
     /// The user's own pipelines and to-dos on a GitLab server.
-    case gitlab(server: String)
+    case gitlab(server: String, comments: Bool? = nil)
     /// New mail in a Gmail inbox.
     case mail(address: String, picks: MailPicks)
     /// The notes Wispr Flow makes of the user's meetings, on this Mac.
@@ -44,7 +44,7 @@ public enum WatchSource: Hashable, Codable, Sendable {
     /// The server a check depends on, if any.
     public var address: String? {
         switch self {
-        case .page(let url), .json(let url, _), .site(let url), .feed(let url), .gitlab(let url): url
+        case .page(let url), .json(let url, _), .site(let url), .feed(let url), .gitlab(let url, _): url
         case .price: "query1.finance.yahoo.com"
         case .mail: Mail.server
         case .wispr, .command, .file, .hook: nil
@@ -54,7 +54,7 @@ public enum WatchSource: Hashable, Codable, Sendable {
     /// What clicking an alert opens, when the check itself does not say.
     public var link: String? {
         switch self {
-        case .page(let url), .site(let url), .feed(let url), .gitlab(let url): url
+        case .page(let url), .site(let url), .feed(let url), .gitlab(let url, _): url
         case .price(let symbol): "https://finance.yahoo.com/quote/" + (symbol.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? symbol)
         case .file(let path, _): URL(fileURLWithPath: path).absoluteString
         case .mail(let address, _): Mail.link(in: address)
@@ -147,6 +147,7 @@ public struct Finding: Hashable, Sendable {
     public var news: [News]?
     public var gitlab: GitLabMemory?
     var mailOrder: MailOrder?
+    var conversations = [GitLab.Conversation]()
     /// Seconds after which to look again, if that is sooner than usual.
     public var again: Double?
 
@@ -186,7 +187,7 @@ public enum WatchJudge {
     static let ownAlertsPerHour = 40
 
     /// `previousText` is the full text seen last time, used to point out what changed on a long page.
-    public static func judge(_ watch: Watch, _ result: CheckResult, previousText: String? = nil, now: Date) -> (WatchState, AlertDraft?) {
+    public static func judge(_ watch: Watch, _ result: CheckResult, previousText: String? = nil, now: Date, opened: [String: Date] = [:], calendar: Calendar = .current) -> (WatchState, AlertDraft?) {
         var state = watch.state
         var draft: AlertDraft?
         switch result {
@@ -196,7 +197,18 @@ public enum WatchJudge {
             // An unchanged answer is still an answer, so it ends an outage too.
             if watch.rule == .outage { draft = recovered(watch, &state, now) }
             clearProblem(&state)
-        case .found(let seen):
+        case .found(var seen):
+            // Somebody may have opened the request while the answer was on its way.
+            if seen.conversations.isEmpty, seen.gitlab?.talks != nil {
+                for (key, date) in opened { seen.gitlab?.talks?[key]?.opened(date) }
+            }
+            for change in seen.conversations {
+                let key = change.request.key
+                let (talk, news) = Talk.check(change.request, before: seen.gitlab?.talks?[key], remarks: change.remarks, approvals: change.approvals,
+                                              since: change.since ?? change.served, created: change.since == nil ? nil : change.created, opened: opened[key], now: now, calendar: calendar)
+                seen.gitlab?.talks?[key] = talk
+                seen.news?.append(contentsOf: news)
+            }
             draft = found(seen, watch, &state, previousText, now)
         case .down(let reason, _):
             let wasReported = state.problemReported
@@ -351,7 +363,9 @@ public enum WatchJudge {
         let before = old.seenItems ?? [], known = Set(before)
         var listed = Set<String>()
         let all = news.filter { listed.insert($0.id).inserted }
-        state.seenItems = all.map(\.id) + before.filter { !listed.contains($0) }.prefix(max(0, 400 - all.count))
+        // Talk already knows which remarks and approvals are new. The same person can approve again.
+        let ids = all.map(\.id).filter { seen.gitlab == nil || (!$0.hasPrefix("approved-") && !$0.hasPrefix("comments-")) }
+        state.seenItems = ids + before.filter { !listed.contains($0) }.prefix(max(0, 400 - ids.count))
         state.gitlab = seen.gitlab
         if case .mail = watch.source { (state.lookedAt, state.mailOrder) = (now, seen.mailOrder) }
         // The first look only learns what is already there.
@@ -428,6 +442,10 @@ public enum WatchJudge {
 
     static func fingerprint(_ text: String) -> String {
         SHA256.hash(data: Data(text.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func clean(_ text: String?, _ length: Int) -> String {
+        clip((text ?? "").components(separatedBy: .controlCharacters).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines), to: length)
     }
 
     public static func clip(_ text: String, to limit: Int) -> String {

@@ -96,6 +96,7 @@ struct WatchDraft: Identifiable, Equatable {
     var headerText = ""
     /// GitLab's access token, or the app password for Gmail. Kept in the Keychain like every other header.
     var token = ""
+    var comments = true
     /// All new mail, and not only what is important.
     var takesAll = false
     /// Whose mail counts in any case, with commas in between.
@@ -128,7 +129,7 @@ struct WatchDraft: Identifiable, Equatable {
         case .mail(let address, let picks):
             kind = .mail; target = address; token = headers[Self.passwordHeader] ?? ""
             (takesAll, people, chosenTime) = (picks.isAll, picks.people.joined(separator: ", "), .some(picks.profile))
-        case .gitlab(let server): kind = .gitlab; target = server; token = headers[Self.tokenHeader] ?? ""
+        case .gitlab(let server, let enabled): kind = .gitlab; comments = enabled != false; target = server; token = headers[Self.tokenHeader] ?? ""
         case .wispr: kind = .wispr
         case .command(let line, let pick): kind = .command; command = line; self.pick = pick
         case .file(let path, let matching): kind = .file; target = path; self.matching = matching
@@ -218,7 +219,7 @@ struct WatchDraft: Identifiable, Equatable {
         case .json: path.trimmingCharacters(in: .whitespaces).isEmpty ? nil : address.map { .json(url: $0, path: path.trimmingCharacters(in: .whitespaces)) }
         case .feed: address.map { .feed(url: $0) }
         case .mail: Mail.address(cleanTarget).map { .mail(address: $0, picks: picks) }
-        case .gitlab: address.map { .gitlab(server: $0) }
+        case .gitlab: address.map { .gitlab(server: $0, comments: comments ? nil : false) }
         case .wispr: .wispr
         case .command: command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : .command(line: command.trimmingCharacters(in: .whitespacesAndNewlines), pick: pick.trimmingCharacters(in: .whitespaces))
         case .file: cleanTarget.isEmpty ? nil : .file(path: (cleanTarget as NSString).expandingTildeInPath, matching: matching.trimmingCharacters(in: .whitespaces))

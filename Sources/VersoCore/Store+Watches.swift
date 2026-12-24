@@ -49,10 +49,17 @@ extension Store {
         // Only a change that affects checking makes it check right away. Renaming should not.
         let recheck = fresh || old.every != watch.every || old.headerVersion != watch.headerVersion || (old.paused && !watch.paused)
         if recheck { postponed[watch.id] = nil }
+        var state = fresh ? WatchState() : old.state
+        // Changing the switch leaves pipelines and to-dos alone.
+        if fresh, case .gitlab(let server, _) = old.source, case .gitlab(server, _) = watch.source, old.rule == watch.rule {
+            state = old.state
+            state.gitlab?.talks = nil
+            state.gitlab?.waiting = nil
+        }
         let done: Bool? = write {
             try db.run("UPDATE watches SET name = ?, source = ?, rule = ?, every = ?, labels = ?, paused = ?, header_version = ?, muted_until = ?, state = ?, next_check_at = ? WHERE id = ?",
                        watch.name, Self.json(watch.source), Self.json(watch.rule), watch.every, Self.packed(watch.labels), watch.paused, watch.headerVersion, watch.mutedUntil,
-                       Self.json(fresh ? WatchState() : old.state), recheck ? Date?.none : old.nextCheckAt, watch.id)
+                       Self.json(state), recheck ? Date?.none : old.nextCheckAt, watch.id)
             if fresh { try db.run("DELETE FROM watch_texts WHERE watch_id = ?", watch.id) }
             if old.source != watch.source { try db.run("DELETE FROM samples WHERE watch_id = ?", watch.id) }
             try loadWatches()
@@ -241,5 +248,31 @@ extension Store {
         if watches.count != known { watchesChanged() }
         if event.type == .remind { remindersChanged() }
         return (true, announced.flatMap { id in alerts.first { $0.id == id } })
+    }
+}
+
+extension Store {
+    /// A link can lead straight to a comment or a change. Both open the same request.
+    public nonisolated static func requestKey(_ url: URL) -> String? {
+        guard let server = Fetcher.server(of: url.absoluteString), url.user == nil, url.password == nil else { return nil }
+        let path = url.path()
+        guard path.utf8.count <= 2048, let match = path.prefixMatch(of: /\/(?:[^\/]+\/){2,}-\/merge_requests\/[0-9]+(?=\/|$)|\/[^\/]+\/[^\/]+\/pull\/[0-9]+(?=\/|$)/) else { return nil }
+        return server + match.output
+    }
+
+    var openedRequests: [String: Date] { Self.decode([String: Date].self, setting("openedRequests") ?? "{}") ?? [:] }
+
+    public func visited(_ url: URL, now: Date = .now) {
+        guard let key = Self.requestKey(url) else { return }
+        var opened = openedRequests
+        opened[key] = now
+        if opened.count > 50, let oldest = opened.min(by: { $0.value < $1.value }) { opened[oldest.key] = nil }
+        write {
+            try db.run("INSERT OR REPLACE INTO settings (key, value) VALUES ('openedRequests', ?)", Self.json(opened))
+            for i in watches.indices where watches[i].state.gitlab?.talks?[key] != nil {
+                watches[i].state.gitlab?.talks?[key]?.opened(now)
+                try db.run("UPDATE watches SET state = ? WHERE id = ?", Self.json(watches[i].state), watches[i].id)
+            }
+        }
     }
 }

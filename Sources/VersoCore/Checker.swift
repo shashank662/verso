@@ -61,7 +61,7 @@ public struct Checker: Sendable {
                     guard let items = FeedParser.parse(reply.body) else { return .unreadable("That address isn’t an RSS or Atom feed") }
                     return .found(Finding(value: items.first?.title ?? "No entries yet", etag: reply.etag, items: items))
                 }
-            case .gitlab(let server): return try await gitlab(server, headers, known)
+            case .gitlab(let server, let comments): return try await gitlab(server, headers, known, comments != false)
             case .mail(let address, let picks): return await mail(address, picks, headers, known)
             case .wispr: return Wispr.check(in: wispr, etag: etag, known: known)
             case .command(let line, let pick): return await command(line, pick)
@@ -100,7 +100,7 @@ public struct Checker: Sendable {
         return .found(Finding(value: "Up, \(took) ms", number: Double(took), details: [Detail("Answered in", "\(took) ms"), Detail("Status", "HTTP \(reply.status)")], link: url))
     }
 
-    private func gitlab(_ server: String, _ headers: [String: String], _ known: WatchState) async throws -> CheckResult {
+    private func gitlab(_ server: String, _ headers: [String: String], _ known: WatchState, _ enabled: Bool) async throws -> CheckResult {
         guard let token = headers.values.first, !token.isEmpty else { return .unreadable("It needs a token") }
         guard GitLab.isSafe(server) else { return .unreadable("The address has to start with https, or others could read the token on its way") }
         typealias Reply = (content: GitLab.Answer.Content, isWhole: Bool, date: Date?)
@@ -122,11 +122,11 @@ public struct Checker: Sendable {
             }
             guard let name = user else { break }
             let memory = known.gitlab.flatMap { $0.account == name ? $0 : nil }
-            var size = GitLab.Size.fitting(memory, now: .now), answer = try await ask(GitLab.question(user: name, memory: memory, size: size, now: .now))
+            var size = GitLab.Size.fitting(memory, now: .now), answer = try await ask(GitLab.question(user: name, memory: memory, size: size, now: .now, comments: enabled))
             // More has happened than fits in. That is rare, and then it is asked for in one go.
             if case .success(let short) = answer, short.content.isCutShort, short.content.currentUser?.username == name {
                 size = .most
-                answer = try await ask(GitLab.question(user: name, memory: memory, size: size, now: .now))
+                answer = try await ask(GitLab.question(user: name, memory: memory, size: size, now: .now, comments: enabled))
             }
             switch answer {
             case .failure(let refusal): return refusal.result
@@ -135,7 +135,12 @@ public struct Checker: Sendable {
                 if let address = GitLab.steps(now.content, known: memory == nil ? nil : known.seenItems, server: server).flatMap({ GitLab.address(server, $0) }), let reply = try? await fetcher.get(address, headers: headers), (200..<300).contains(reply.status) {
                     steps = GitLab.steps(reply.body)
                 }
-                let finding = GitLab.finding(now.content, server: server, memory: memory, isWhole: now.isWhole, served: now.date ?? .now, steps: steps)
+                let changed = enabled ? GitLab.changed(now.content, memory) : []
+                var comments = [String: [Remark]]()
+                if let address = GitLab.comments(changed).flatMap({ GitLab.address(server, $0) }), let reply = try? await fetcher.get(address, headers: headers), (200..<300).contains(reply.status) {
+                    comments = GitLab.comments(reply.body, for: changed, user: name)
+                }
+                let finding = GitLab.finding(now.content, server: server, memory: memory, isWhole: now.isWhole, served: now.date ?? .now, steps: steps, comments: comments, enabled: enabled)
                 return GitLab.gives(away: token, finding) ? .unreadable("Its answer can’t be used") : .found(finding)
             case .success: user = nil
             }

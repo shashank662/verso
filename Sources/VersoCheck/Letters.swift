@@ -39,7 +39,7 @@ extension Drive {
         guard let panel = controller.panel else { return expect(false, "the panel opens") }
         let hands = Hands(window: panel)
         var visited: [String] = []
-        model.visit = { visited.append($0.absoluteString) }
+        model.browse = { visited.append($0.absoluteString) }
         line.arrive("Shop", "Your receipt")
 
         // Setting it up

@@ -245,7 +245,8 @@ public final class WatchEngine {
                 text = seen.value
             }
         }
-        let (state, draft) = WatchJudge.judge(watch, result, previousText: previous, now: now)
+        let opened = if case .gitlab = watch.source { store.openedRequests } else { [String: Date]() }
+        let (state, draft) = WatchJudge.judge(watch, result, previousText: previous, now: now, opened: opened, calendar: store.calendar)
         // An answer that was judged to be no answer, such as an empty page, must not replace the text to compare with.
         if state.digest == watch.state.digest { text = nil }
         // Never right away again, whatever interval was asked for.

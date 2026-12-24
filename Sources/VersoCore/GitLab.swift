@@ -20,6 +20,10 @@ public struct GitLabMemory: Hashable, Codable, Sendable {
     public var projects: [String] = []
     /// To-dos are numbered in the order they come up, so anything above this one is new.
     public var lastTodo = 0
+    /// nil until the first complete look at open requests.
+    public var talks: [String: Talk]?
+    /// Requests whose comments didn't arrive or didn't fit.
+    var waiting: [String]?
 }
 
 /// The user's own pipelines and to-dos on a GitLab server.
@@ -30,7 +34,7 @@ public enum GitLab {
     /// How soon to look again while something is running.
     static let whileRunning = 60.0
     /// Looks back a little further than the last check. What comes up twice is recognised.
-    private static let overlap = 900.0
+    static let overlap = 900.0
 
     static func address(_ server: String, _ query: String) -> String? {
         guard var parts = Fetcher.webURL(server).flatMap({ URLComponents(url: $0, resolvingAgainstBaseURL: false) }) else { return nil }
@@ -63,13 +67,13 @@ public enum GitLab {
         static func fitting(_ memory: GitLabMemory?, now: Date) -> Size { memory?.askedAt.map { now.timeIntervalSince($0) < 3600 } == true ? .usual : .afterAWhile }
     }
 
-    static func question(user: String, memory: GitLabMemory?, size: Size, now: Date) -> String {
+    static func question(user: String, memory: GitLabMemory?, size: Size, now: Date, comments: Bool = true) -> String {
         let name = user.filter { ($0.isLetter || $0.isNumber || "._-".contains($0)) && $0.isASCII }
         // The first time it looks back over a week, to learn where the user is at work.
         let after = (memory?.askedAt.map { min($0, now).addingTimeInterval(-overlap) } ?? now.addingTimeInterval(-7 * 86400)).formatted(.iso8601)
         let known = (memory?.projects ?? []).filter { $0.wholeMatch(of: /gid:\/\/gitlab\/Project\/\d+/) != nil }.map { "\"\($0)\"" }.joined(separator: ", ")
         return """
-        { currentUser { username todos(state: pending, first: 100) { nodes { id action body targetType targetUrl author { name } project { name } } } } \
+        { currentUser { username todos(state: pending, first: 100) { nodes { id action body targetType targetUrl author { name } project { name } } }\(comments ? " " + authored : "") } \
         recent: projects(membership: true, sort: "latest_activity_desc", first: \(size.projects)) { nodes { ...Mine } } \
         \(known.isEmpty ? "" : "known: projects(ids: [\(known)], first: 50) { nodes { ...Mine } } ")} \
         fragment Mine on Project { id name pipelines(username: "\(name)", updatedAfter: "\(after)", first: \(size.pipelines)) { pageInfo { hasNextPage } nodes { \
@@ -91,7 +95,7 @@ public enum GitLab {
         }
         struct Project: Decodable { var id: String?, name: String?, pipelines: List<Pipeline>? }
         struct Todo: Decodable { var id: String, action: String?, body: String?, targetType: String?, targetUrl: String?, author: Named?, project: Named? }
-        struct User: Decodable { var username: String?, todos: List<Todo>? }
+        struct User: Decodable { var username: String?, todos: List<Todo>?, authoredMergeRequests: List<Merge>? }
         struct Content: Decodable {
             var currentUser: User?, recent: List<Project>?, known: List<Project>?
             /// Each project once, although it may be in both lists.
@@ -147,12 +151,18 @@ public enum GitLab {
 
     /// Sums up an answer: how things stand, and everything in it that is worth an alert once.
     /// `served` is the time on the server when it answered, and `steps` is what is known about how the pipelines went in detail.
-    static func finding(_ content: Answer.Content, server: String, memory: GitLabMemory?, isWhole: Bool, served: Date, steps: [String: Pin.Pipeline] = [:]) -> Finding {
+    static func finding(_ content: Answer.Content, server: String, memory: GitLabMemory?, isWhole: Bool, served: Date, steps: [String: Pin.Pipeline] = [:], comments: [String: [Remark]] = [:], enabled: Bool = true) -> Finding {
         let root = root(server), projects = content.projects, finished = finished(content)
         let todos = content.currentUser?.todos?.all ?? [], running = all(content).count { active.contains($0.1.status) }
         let failed = finished.filter { $0.1.status == "FAILED" }.map(\.1)
         let last = memory?.lastTodo ?? .max
-        let news = finished.map { news(about: $1, in: $0, root, steps[$1.id]) } + todos.filter { number($0.id) > last && !isKnown($0, by: failed) }.map(news)
+        let conversations = enabled ? conversations(content, server: server, memory: memory, served: served, comments: comments) : []
+        let mine = Set(conversations.map { $0.request.key })
+        func doubles(_ todo: Answer.Todo) -> Bool {
+            guard ["mentioned", "directly_addressed", "review_submitted"].contains(todo.action), let key = todo.targetUrl.flatMap(Fetcher.webURL).flatMap(Store.requestKey) else { return false }
+            return mine.contains(key)
+        }
+        let news = finished.map { news(about: $1, in: $0, root, steps[$1.id]) } + todos.filter { number($0.id) > last && !doubles($0) && !isKnown($0, by: failed) }.map(news)
         var details: [Detail] = []
         if running > 0 { details.append(Detail("Running now", "\(running)")) }
         details.append(Detail("Waiting for you", todos.isEmpty ? "nothing" : todos.count == 1 ? "1 to-do" : "\(todos.count) to-dos"))
@@ -163,6 +173,18 @@ public enum GitLab {
         var new = GitLabMemory(account: content.currentUser?.username ?? "")
         new.askedAt = isEverything ? served : memory?.askedAt
         new.lastTodo = max(memory?.lastTodo ?? 0, todos.map { number($0.id) }.max() ?? 0)
+        if enabled {
+            if isWhole, let nodes = content.currentUser?.authoredMergeRequests?.nodes, !nodes.contains(where: { $0 == nil }) {
+                finding.conversations = conversations
+                new.talks = (memory?.talks ?? [:]).filter { mine.contains($0.key) }
+                let ids = changed(content, memory)
+                // A damaged reply shouldn't keep the next five waiting forever.
+                new.waiting = Array((ids.dropFirst(5) + ids.prefix(5).filter { comments[$0] == nil }).prefix(40))
+            } else if let talks = memory?.talks {
+                // Nothing missing from half an answer can be taken for a closed request.
+                (new.talks, new.waiting, new.askedAt) = (talks, memory?.waiting, memory?.askedAt)
+            }
+        }
         var listed = Set<String>()
         new.projects = Array((projects.filter { $0.pipelines?.all.isEmpty == false }.compactMap(\.id) + (memory?.projects ?? [])).filter { listed.insert($0).inserted }.prefix(30))
         (finding.news, finding.gitlab, finding.again) = (news, new, running > 0 ? whileRunning : nil)
@@ -229,6 +251,16 @@ public enum GitLab {
         guard !secret.isEmpty else { return false }
         func has(_ text: String?) -> Bool { text?.contains(secret) == true }
         func has(_ details: [Detail]) -> Bool { details.contains { has($0.label) || has($0.value) } }
+        func has(_ note: Remark) -> Bool { has(note.who) || has(note.text) || has(note.link) }
+        if let talks = finding.gitlab?.talks {
+            for (key, talk) in talks where has(key) || has(talk.only) || has(talk.firstLink) || talk.approved.contains(where: has) || talk.held.contains(where: has) { return true }
+        }
+        for change in finding.conversations {
+            let request = change.request
+            if has(request.title) || has(request.project) || has(request.number) || has(request.link) || has(request.key) || change.remarks.contains(where: has)
+                || change.approvals?.contains(where: { has($0.user) || has($0.name) }) == true { return true }
+        }
+        if finding.gitlab?.waiting?.contains(where: has) == true { return true }
         return has(finding.gitlab?.account) || finding.gitlab?.projects.contains { has($0) } == true
             || finding.news?.contains { has($0.id) || has($0.alert.title) || has($0.alert.body) || has($0.alert.link) || has($0.alert.details) } == true
     }
@@ -241,12 +273,14 @@ public enum GitLab {
         if news.count == 1 { return only.alert }
         let sorted = news.filter { $0.alert.level == .warning } + news.filter { $0.alert.level != .warning }
         func count(_ matching: (News) -> Bool, _ one: String, _ many: String) -> String? { let n = news.count(where: matching); return n == 0 ? nil : n == 1 ? "1 \(one)" : "\(n) \(many)" }
-        func isPipeline(_ item: News) -> Bool { !item.id.hasPrefix("todo-") }
+        func isPipeline(_ item: News) -> Bool { item.id.first?.isNumber == true }
         let title = [
             count({ isPipeline($0) && $0.alert.level == .warning }, "pipeline failed", "pipelines failed"),
+            count({ $0.id.hasPrefix("comments-") }, "merge request with new comments", "merge requests with new comments"),
+            count({ $0.id.hasPrefix("approved-") }, "approved", "approved"),
             count({ isPipeline($0) && $0.alert.level == .good }, "pipeline passed", "pipelines passed"),
             count({ isPipeline($0) && $0.alert.level == .info }, "waits for you", "wait for you"),
-            count({ !isPipeline($0) }, "to-do", "to-dos"),
+            count({ $0.id.hasPrefix("todo-") }, "to-do", "to-dos"),
         ].compactMap { $0 }.joined(separator: ", ")
         let lines = sorted.map { item in item.alert.body.isEmpty ? item.alert.title : "\(item.alert.title): \(item.alert.body)" }
         return AlertDraft(title: title, body: lines.prefix(4).map { WatchJudge.clip($0, to: 110) }.joined(separator: "\n") + (lines.count > 4 ? "\nand \(lines.count - 4) more" : ""),

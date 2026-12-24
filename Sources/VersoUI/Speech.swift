@@ -141,7 +141,7 @@ struct SpeechBubble: View {
                 }
                 IconButton(symbol: "xmark", name: "Dismiss", tint: Theme.ink3, size: 18, action: close)
             }
-            if !note.text.isEmpty { Text(note.text).font(.system(size: 12.5)).foregroundStyle(Theme.ink2).textRenderer(words(1)).lineLimit(4).fixedSize(horizontal: false, vertical: true) }
+            if !note.text.isEmpty { Text(note.text).font(.system(size: 12.5)).foregroundStyle(Theme.ink2).textRenderer(words(1)).lineLimit(note.text.hasSuffix(Talk.quietMessage) ? 10 : 4).fixedSize(horizontal: false, vertical: true) }
             ForEach(Array(note.details.prefix(3).enumerated()), id: \.offset) { i, detail in
                 Text("\(Text(detail.label).foregroundStyle(Theme.ink3))  \(Text(detail.value).foregroundStyle(Theme.ink2))").font(.system(size: 11)).textRenderer(words(2 + i)).lineLimit(1)
             }
