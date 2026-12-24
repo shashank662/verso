@@ -159,13 +159,28 @@ fresh "the build folder leads somewhere else"
 mkdir -p "$room/elsewhere/Verso.app"; print x > "$room/elsewhere/log.txt"; ln -s "$room/elsewhere" "$source/build"; run
 check "it is not followed" '(( code == 1 )) && [[ $output == *"is a link"* && -d $room/elsewhere/Verso.app && $(<"$room/elsewhere/log.txt") == x ]]'
 rm "$source/build"; mkdir "$source/build"; ln -s "$room/elsewhere/log.txt" "$source/build/log.txt"; ln -s "$room/elsewhere/Verso.app" "$source/build/Verso.app"; run
-check "nor are links in it" '(( code == 0 )) && [[ $(<"$room/elsewhere/log.txt") == x && -z $(ls -A "$room/elsewhere/Verso.app") && -d $source/build/Verso.app && ! -L $source/build/Verso.app && ! -L $source/build/log.txt ]]'
+check "the link at the app’s place stays, and so does the log" '(( code == 1 )) && [[ -L $source/build/Verso.app && -L $source/build/log.txt && $output == *"move it"* ]]'
+rm "$source/build/Verso.app"; run
+check "a link at the log’s place is replaced" '(( code == 0 )) && [[ $(<"$room/elsewhere/log.txt") == x && -z $(ls -A "$room/elsewhere/Verso.app") && -d $source/build/Verso.app && ! -L $source/build/Verso.app && ! -L $source/build/log.txt ]]'
 
-part="something else is at that place"
-for kind in app link file folder; do
+fresh "another app in the build folder"
+stranger "$source/build/Verso.app"; print x > "$source/build/log.txt"; run
+check "nothing is changed" '(( code == 1 )) && [[ $calls != *"swift build"* && $(<"$source/build/log.txt") == x && $output == *"build"*"move it"* && $(plutil -extract CFBundleIdentifier raw -o - "$source/build/Verso.app/Contents/Info.plist") == com.example.verso ]]'
+
+fresh "cut short while putting the app together"
+standIn ditto '/bin/kill -TERM $PPID; exit 1'; run
+check "no half-built app stays behind" '(( code == 1 )) && [[ $output == *Stopped* && $(ls -A "$source/build") == log.txt ]]'
+rm "$home/stand-ins/ditto"; run
+check "the next build works" '(( code == 0 )) && /usr/bin/codesign --verify --strict "$source/build/Verso.app"'
+touch "$source/build/Verso.app/old"; standIn ditto 'exit 1'; run
+check "a failed build leaves the last good one in place" '(( code != 0 )) && [[ -e $source/build/Verso.app/old && $(ls -A "$source/build" | wc -l) -eq 2 ]]'
+
+for kind in app link file folder Contents Contents/Info.plist; do
     fresh "something else is at that place: $kind"
     mkdir -p "$home/Applications" "$home/built/Verso.app/Contents"; cp "$source/Support/Info.plist" "$home/built/Verso.app/Contents/"
-    case $kind in app) stranger "$app" ;; link) ln -s "$home/built/Verso.app" "$app" ;; file) print x > "$app" ;; folder) mkdir "$app" ;; esac
+    case $kind in app) stranger "$app" ;; link) ln -s "$home/built/Verso.app" "$app" ;; file) print x > "$app" ;; folder) mkdir "$app" ;;
+        Contents*) mkdir -p "$app/${kind:h}"; ln -s "$home/built/Verso.app/$kind" "$app/$kind" ;;
+    esac
     before=$(look)
     run install
     check "it is not replaced" '(( code == 1 )) && [[ $(look) == "$before" && $output == *"something else"* ]] && isTidy'
@@ -287,6 +302,9 @@ check "the rest of the Library is untouched" '[[ -d $home/Library/LaunchAgents &
 fresh "the data is somewhere else"
 mkdir -p "$room/other disk" "${data:h}"; print x > "$room/other disk/verso.sqlite"; ln -s "$room/other disk" "$data"; answer delete
 check "a link is not followed" '(( code == 0 )) && [[ -L $data && -f "$room/other disk/verso.sqlite" && $output == *"so it stays"* ]]'
+fresh "the backups are somewhere else"
+mkdir -p "$data"; touch "$data/thesis.txt" "$room/other disk/verso-1.sqlite"; ln -s "$room/other disk" "$data/Backups"; answer delete
+check "a linked folder proves nothing" '(( code == 0 )) && [[ -f $data/thesis.txt && -L $data/Backups && $output != *"everything you wrote down"* ]]'
 fresh "a folder of the same name"
 for thing in thesis.txt Inbox/letter.json Backups/thesis.sqlite damaged.sqlite verso.sqlite/letter.txt Voice/song.m4a; do
     rm -rf "$data"; mkdir -p "$data/${thing:h}"; print x > "$data/$thing"; answer delete

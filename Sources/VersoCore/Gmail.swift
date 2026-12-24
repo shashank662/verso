@@ -47,13 +47,14 @@ public struct Gmail: MailLine {
         var talk = Talk(wire: wire)
         try await talk.begin()
         _ = try await talk.ask(login, otherwise: refusal)
-        _ = try await talk.ask("EXAMINE INBOX")
+        // A mail may arrive between opening and searching. Its number must not move the next look past it.
+        let opening = try await order(talk.ask("EXAMINE INBOX"))
         var uids = Set<UInt32>()
         for question in questions(picks) {
             for answer in try await talk.ask("UID SEARCH CHARSET UTF-8 X-GM-RAW {\(question.utf8.count)}", then: question) { uids.formUnion(answer.numbers) }
         }
         // Whatever comes in gets a higher number than everything before it. If there are more than these, older ones move up once
-        // some have been read, and are not known then either. Whoever asks can tell them by their date.
+        // some have been read, and are not known then either. Their UIDs tell them apart from new ones.
         let latest = Array(uids.sorted(by: >).prefix(200))
         let found = try await talk.fetch("X-GM-MSGID X-GM-THRID INTERNALDATE", of: latest)
         var seen = Set<String>()
@@ -74,7 +75,29 @@ public struct Gmail: MailLine {
         }
         // What has gone since the first question, or can't be had right now, isn't there. If it comes back, it is news then.
         let missing = Set(new.map(\.mail.id)).subtracting(mails.map(\.id))
-        return MailLook(ids: all.map(\.mail.id).filter { !missing.contains($0) }, mails: mails)
+        let present = all.filter { !missing.contains($0.mail.id) }
+        var look = MailLook(ids: present.map(\.mail.id), mails: mails)
+        look.uids = Dictionary(uniqueKeysWithValues: present.map { ($0.mail.id, $0.uid) })
+        look.order = opening
+        return look
+    }
+
+    /// Only the two response codes together tell us anything. A guess here could hide new mail.
+    private static func order(_ answers: [Answer]) -> MailOrder? {
+        var validity: UInt32?, next: UInt32?
+        for answer in answers where answer.kind == "OK" && !answer.isNumbered {
+            let text = String(decoding: answer.rest.prefix(32), as: UTF8.self).uppercased()
+            guard let code = text.prefixMatch(of: /\[(UIDVALIDITY|UIDNEXT) ([1-9][0-9]{0,9})\](?: |$)/), let number = UInt32(code.2) else { continue }
+            if code.1 == "UIDVALIDITY" {
+                guard validity == nil else { return nil }
+                validity = number
+            } else {
+                guard next == nil else { return nil }
+                next = number
+            }
+        }
+        guard let validity, let next else { return nil }
+        return MailOrder(validity: validity, next: next)
     }
 
     /// What to search for, in the words of Gmail's own search field. The second question is about people whose mail always counts.
@@ -323,6 +346,7 @@ extension Gmail {
         /// What follows. A zero stands for each of the literals, because that is the one byte an answer never contains.
         var rest: [UInt8]
         var literals: [[UInt8]]
+        var isNumbered: Bool
 
         init(_ line: [UInt8], _ literals: [[UInt8]] = []) {
             var words = line[...]
@@ -334,7 +358,8 @@ extension Gmail {
             mark = word()
             kind = word().uppercased()
             // "17 EXISTS" or "4 FETCH (…)". That number counts from the top and changes whenever a mail goes, so it is of no use.
-            if mark == "*", UInt64(kind) != nil { kind = word().uppercased() }
+            isNumbered = mark == "*" && UInt64(kind) != nil
+            if isNumbered { kind = word().uppercased() }
             (rest, self.literals) = (Array(words), literals)
         }
 

@@ -16,7 +16,9 @@ final class MailWatchTests: HomeTest {
         func look(_ address: String, password: String, picks: MailPicks, known: Set<String>?) async throws(MailTrouble) -> MailLook {
             let (mails, trouble) = lock.withLock { count += 1; passwords.append(password); return (self.mails, self.trouble) }
             if let trouble { throw trouble }
-            return MailLook(ids: mails.map(\.id), mails: known.map { known in mails.filter { !known.contains($0.id) } } ?? Array(mails.prefix(1)))
+            var look = MailLook(ids: mails.map(\.id), mails: known.map { known in mails.filter { !known.contains($0.id) } } ?? Array(mails.prefix(1)))
+            look.order = MailOrder(validity: 1, next: UInt32(mails.count + 1))
+            return look
         }
     }
 
@@ -41,6 +43,10 @@ final class MailWatchTests: HomeTest {
         #expect(said.all == [["Contract"]] && store.alerts.map(\.title) == ["Anna"])
         let fresh = try Store(home: home)
         #expect(fresh.alerts.map(\.body) == ["Contract"] && fresh.watches[0].state.seenItems == ["2", "1"] && fresh.watches[0].source == source && fresh.watches[0].state.lookedAt != nil, "a restart forgets nothing")
+        #expect(fresh.watches[0].state.mailOrder == MailOrder(validity: 1, next: 3))
+        var other = fresh.watches[0]
+        other.source = .mail(address: "other@example.com", picks: MailPicks())
+        #expect(fresh.updateWatch(other) && fresh.watches[0].state == WatchState())
         #expect(!(try String(decoding: Data(contentsOf: home.database), as: UTF8.self)).contains("abcdefghijklmnop"), "the password is not in the database")
     }
 

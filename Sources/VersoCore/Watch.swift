@@ -126,6 +126,7 @@ public struct WatchState: Hashable, Codable, Sendable {
     public var fileOffset: Int?
     public var fileModified: Date?
     public var gitlab: GitLabMemory?
+    var mailOrder: MailOrder?
     /// When an inbox was looked into the last time.
     public var lookedAt: Date?
     public var recentAlerts: [Date] = []
@@ -145,6 +146,7 @@ public struct Finding: Hashable, Sendable {
     /// Everything worth an alert, whether it has been reported before or not.
     public var news: [News]?
     public var gitlab: GitLabMemory?
+    var mailOrder: MailOrder?
     /// Seconds after which to look again, if that is sooner than usual.
     public var again: Double?
 
@@ -351,7 +353,7 @@ public enum WatchJudge {
         let all = news.filter { listed.insert($0.id).inserted }
         state.seenItems = all.map(\.id) + before.filter { !listed.contains($0) }.prefix(max(0, 400 - all.count))
         state.gitlab = seen.gitlab
-        if case .mail = watch.source { state.lookedAt = now }
+        if case .mail = watch.source { (state.lookedAt, state.mailOrder) = (now, seen.mailOrder) }
         // The first look only learns what is already there.
         guard old.seenItems != nil else { return nil }
         let fresh = all.filter { !known.contains($0.id) && !$0.isLate }

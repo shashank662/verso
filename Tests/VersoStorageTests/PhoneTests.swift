@@ -289,8 +289,20 @@ struct PushoverTests {
     /// Right before the Mac sleeps, the main thread does nothing but hold that up until this is through.
     @Test @MainActor func needsNothingFromTheMainThread() throws {
         let server = try TestServer { _ in Reply(body: Data(#"{"status":1}"#.utf8), pause: 0.1) }, line = Pushover(address: server.url()), group = DispatchGroup(), outcome = Mutex<PhoneOutcome?>(nil)
+        final class SlowSecrets: Secrets {
+            func headers(for watch: Int, at address: String) -> [String: String]? {
+                Thread.sleep(forTimeInterval: 0.05)
+                return ["user": access.user, "token": access.token, "key": access.key]
+            }
+            func set(_ headers: [String: String], for watch: Int, at address: String) -> Bool { false }
+        }
         group.enter()
-        Task.detached { let result = await line.send(Self.secretWords, with: access); outcome.withLock { $0 = result }; group.leave() }
+        Task.detached {
+            defer { group.leave() }
+            guard case .ready(let kept) = SlowSecrets().phone else { return }
+            let result = await line.send(Self.secretWords, with: kept)
+            outcome.withLock { $0 = result }
+        }
         #expect(group.wait(timeout: .now() + 5) == .success && outcome.withLock { $0 } == .delivered)
     }
 

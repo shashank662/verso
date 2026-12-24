@@ -51,7 +51,10 @@ readonly data="${home:?}/Library/Application Support/Verso"
 # MARK: What is what
 
 # Verso itself, and not another app of that name, a link, or something else.
-isVerso() { [[ -d $1 && ! -L $1 && $(plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plist" 2>/dev/null) == local.verso ]] }
+isVerso() {
+    [[ -d $1 && ! -L $1 && ! -L $1/Contents && -f $1/Contents/Info.plist && ! -L $1/Contents/Info.plist &&
+       $(plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plist" 2>/dev/null) == local.verso ]]
+}
 isAgent() { [[ -f $agent && ! -L $agent && $(plutil -extract Label raw -o - "$agent" 2>/dev/null) == local.verso ]] }
 # Verso may be gone already, but if something is still there, it has to be Verso.
 isCommand() {
@@ -63,7 +66,8 @@ isCommand() {
 isData() {
     local found
     [[ -d $data && ! -L $data ]] || return 1
-    found=("$data"/{verso,damaged-*,Backups/verso-*}.sqlite(N.))
+    found=("$data"/{verso,damaged-*}.sqlite(N.))
+    [[ -L $data/Backups ]] || found+=("$data"/Backups/verso-*.sqlite(N.))
     (( $#found ))
 }
 
@@ -154,9 +158,14 @@ ${errors:-$(tail -n 20 build/log.txt | cut -c 1-300)}
 All of the output is in build/log.txt."
 }
 
-build() {
-    # Everything in there is made anew, so it must not lead anywhere else.
+checkBuild() {
     [[ ! -L build ]] || stop "The folder “build” is a link to somewhere else. Remove it, then run this again."
+    [[ ! -e build/Verso.app && ! -L build/Verso.app ]] || isVerso build/Verso.app || stop "There is something else called Verso.app in build.
+Rename it or move it away, then run this again."
+}
+
+build() {
+    checkBuild
     findTools
     # Asked this way because a terminal that runs under Rosetta takes every Mac for one with an Intel chip.
     local arch=x86_64 bin
@@ -167,22 +176,30 @@ build() {
     quietly xcrun swift build -c release --arch $arch --product verso-cli
     bin=$(xcrun swift build -c release --arch $arch --show-bin-path)
 
-    rm -rf build/Verso.app
-    mkdir -p build/Verso.app/Contents/{MacOS,Helpers,Resources}
-    cp "$bin/Verso" build/Verso.app/Contents/MacOS/Verso
-    cp "$bin/verso-cli" build/Verso.app/Contents/Helpers/verso
-    quietly xcrun strip -x build/Verso.app/Contents/MacOS/Verso build/Verso.app/Contents/Helpers/verso
-    cp Support/Info.plist build/Verso.app/Contents/Info.plist
-    cp Support/AppIcon.icns build/Verso.app/Contents/Resources/AppIcon.icns
-    ditto Support/Characters build/Verso.app/Contents/Resources/Characters
+    # Leave the last good build alone until everything has worked, even when cut short.
+    room=$(mktemp -d build/.verso-build.XXXXXX)
+    trap '[[ -z $room ]] || rm -rf -- "$room"' EXIT
+    local app=$room/Verso.app
+    mkdir -p $app/Contents/{MacOS,Helpers,Resources}
+    cp "$bin/Verso" $app/Contents/MacOS/Verso
+    cp "$bin/verso-cli" $app/Contents/Helpers/verso
+    quietly xcrun strip -x $app/Contents/MacOS/Verso $app/Contents/Helpers/verso
+    cp Support/Info.plist $app/Contents/Info.plist
+    cp Support/AppIcon.icns $app/Contents/Resources/AppIcon.icns
+    ditto Support/Characters $app/Contents/Resources/Characters
     # Notes that Finder, iCloud or a browser left on the files. codesign refuses to work with some of them.
-    xattr -cr build/Verso.app
+    xattr -cr $app
 
     # Signed for this Mac only. macOS ties microphone and notification permission to the signature, and without the fixed
     # requirement below it would treat every rebuild as a new app and ask again.
-    quietly codesign --force --sign - --identifier local.verso.command build/Verso.app/Contents/Helpers/verso
-    quietly codesign --force --sign - --identifier local.verso -r='designated => identifier "local.verso"' build/Verso.app
-    quietly codesign --verify --strict build/Verso.app
+    quietly codesign --force --sign - --identifier local.verso.command $app/Contents/Helpers/verso
+    quietly codesign --force --sign - --identifier local.verso -r='designated => identifier "local.verso"' $app
+    quietly codesign --verify --strict $app
+    checkBuild
+    [[ ! -e build/Verso.app ]] || rm -rf build/Verso.app
+    mv -- "$app" build/Verso.app
+    rmdir "$room"
+    room=
     print -r -- "Built build/Verso.app ($(du -sh build/Verso.app | cut -f 1 | tr -d ' '))."
 }
 

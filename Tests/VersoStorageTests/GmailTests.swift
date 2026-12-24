@@ -230,6 +230,13 @@ private func mail(_ uid: Int, from sender: String = "Anna Schmidt", _ subject: S
     Mail(id: id(uid), thread: "\(1_700_000_000_000_000_000 + uid)", sender: sender, subject: subject, date: Date(timeIntervalSince1970: 1_798_084_800))
 }
 
+private func expected(_ uids: [Int], mails: [Mail]) -> MailLook {
+    var look = MailLook(ids: uids.map(id), mails: mails)
+    look.order = MailOrder(validity: 1, next: 9000)
+    look.uids = Dictionary(uniqueKeysWithValues: uids.map { (id($0), UInt32($0)) })
+    return look
+}
+
 // MARK: - Looking
 
 @Suite("Gmail", .timeLimit(.minutes(1)))
@@ -253,7 +260,7 @@ struct GmailTests {
     @Test(arguments: PostOffice.Cut.allCases) private func theWholeConversation(_ cut: PostOffice.Cut) async throws {
         let office = try PostOffice(cut) { Inbox.small.reply($0) }
         let result = await look(office, MailPicks(people: ["Zoë Müller", "ben@example.com"]), known: [id(8)])
-        #expect(result == .success(MailLook(ids: [id(9), id(8), id(7)], mails: [mail(9, from: "Ben", "Third"), mail(7, "First")])))
+        #expect(result == .success(expected([9, 8, 7], mails: [mail(9, from: "Ben", "Third"), mail(7, "First")])))
         #expect(office.visits.map(\.heard) == [[
             #"V1 LOGIN "anna@example.com" "abcdefghijklmnop""#,
             "V2 EXAMINE INBOX",
@@ -265,6 +272,27 @@ struct GmailTests {
             "V6 UID FETCH 9,7 (UID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)])",
             "V7 LOGOUT",
         ]])
+    }
+
+    @Test func theOrderAtOpening() async throws {
+        let office = try PostOffice { heard in
+            if heard.count == 2 { return .say("* ok [uidnext 8] Next\r\n* OK [UIDVALIDITY 4294967295]\r\n") }
+            if heard.count == 4 { return .say("* OK [UIDNEXT 10] Later\r\n* SEARCH 7 8\r\n") }
+            return Inbox.small.reply(heard)
+        }
+        let found = try await look(office).get()
+        #expect(found.order == MailOrder(validity: .max, next: 8) && found.uids[id(9)] == 9)
+        for answer in ["", "* OK [UIDNEXT 8]\r\n", "* OK [UIDVALIDITY 4294967296]\r\n* OK [UIDNEXT 8]\r\n"] {
+            let quiet = try Self.office(at: 2) { _ in .say(answer) }
+            #expect(try await look(quiet).get().order == nil)
+        }
+    }
+
+    @Test(arguments: ["", "* OK [UIDNEXT 0]", "* OK [UIDNEXT +1]", "* OK [UIDNEXT 01]", "* OK [UIDNEXT 4294967296]", "* OK [UIDNEXT 2",
+                      "* OK [UIDNEXT 3]x", "* NO [UIDNEXT 4]", "* 1 OK [UIDNEXT 4]", "* OK Soon [UIDNEXT 5]", "* OK [UIDNEXT 6 more]", "* OK [UIDNEXT 7]\r\n* OK [UIDNEXT 8]"])
+    func noOrder(_ line: String) async throws {
+        let office = try Self.office(at: 2) { _ in .say("* OK [UIDVALIDITY 1]\r\n\(line)\r\n") }
+        #expect(try await look(office).get().order == nil)
     }
 
     @Test func whatItLooksFor() {
@@ -313,27 +341,27 @@ struct GmailTests {
 
     @Test func theVeryFirstLook() async throws {
         let office = try PostOffice { Inbox.small.reply($0) }
-        #expect(await look(office, known: nil) == .success(MailLook(ids: [id(9), id(8), id(7)], mails: [mail(9, from: "Ben", "Third")])), "only the latest one is of interest")
+        #expect(await look(office, known: nil) == .success(expected([9, 8, 7], mails: [mail(9, from: "Ben", "Third")])), "only the latest one is of interest")
         #expect(office.heard.contains("V6 UID FETCH 9 (UID BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)])"), "and nothing is asked about the others")
-        #expect(await look(office, MailPicks(), known: nil) == .success(MailLook(ids: [id(8), id(7)], mails: [mail(8, "Second")])))
-        #expect(await look(office, MailPicks(), known: [id(7), id(8), "17"]) == .success(MailLook(ids: [id(8), id(7)], mails: [])))
+        #expect(await look(office, MailPicks(), known: nil) == .success(expected([8, 7], mails: [mail(8, "Second")])))
+        #expect(await look(office, MailPicks(), known: [id(7), id(8), "17"]) == .success(expected([8, 7], mails: [])))
         #expect(office.heard.count { $0.contains("BODY.PEEK") } == 0, "nothing new, nothing to ask")
     }
 
     @Test(arguments: ["* SEARCH\r\n", "* SEARCH \r\n", "* SEARCH 0\r\n", ""]) func nothingThere(_ answer: String) async throws {
         let office = try PostOffice { $0.last?.hasPrefix("in:inbox") == true ? .say(answer) : Inbox.small.reply($0) }
-        #expect(await look(office, known: nil) == .success(MailLook(ids: [], mails: [])))
+        #expect(await look(office, known: nil) == .success(expected([], mails: [])))
         #expect(office.heard.count { $0.contains("FETCH") } == 0)
     }
 
     @Test func neverMoreThanItHasTo() async throws {
         let letters = (1000..<1300).map { Inbox.Letter($0, "Number \($0)") }, inbox = Inbox(letters.shuffled(), found: (1000..<1250).shuffled(), fromPeople: (1200..<1300).shuffled())
         let office = try PostOffice(.anywhere) { inbox.reply($0) }, latest = (1100..<1300).reversed().map { $0 }
-        #expect(await look(office) == .success(MailLook(ids: latest.map(id), mails: latest.prefix(50).map { mail($0, "Number \($0)") })), "the latest ones, each of them once")
+        #expect(await look(office) == .success(expected(latest, mails: latest.prefix(50).map { mail($0, "Number \($0)") })), "the latest ones, each of them once")
         // The older half is known already, and so is everything new but 60.
         let known = Set(latest.filter { $0 < 1200 || $0 % 5 > 2 }.map(id)), new = latest.filter { !known.contains(id($0)) }
         #expect(new.count == 60)
-        #expect(await look(office, known: known) == .success(MailLook(ids: latest.map(id), mails: new.prefix(50).map { mail($0, "Number \($0)") })))
+        #expect(await look(office, known: known) == .success(expected(latest, mails: new.prefix(50).map { mail($0, "Number \($0)") })))
     }
 
     @Test func whatIsGoneMeanwhile() async throws {
@@ -347,13 +375,13 @@ struct GmailTests {
                 return reply
             }
         }
-        #expect(await look(try office([7, 9], [7, 9])) == .success(MailLook(ids: [id(9), id(7)], mails: [mail(9, from: "Ben", "Third"), mail(7, "First")])))
+        #expect(await look(try office([7, 9], [7, 9])) == .success(expected([9, 7], mails: [mail(9, from: "Ben", "Third"), mail(7, "First")])))
         // If it comes back, or can be had again, it has to be news.
-        #expect(await look(try office([7, 8, 9], [8])) == .success(MailLook(ids: [id(8)], mails: [mail(8, "Second")])))
-        #expect(await look(try office([7, 8, 9], [8]), known: [id(7)]) == .success(MailLook(ids: [id(8), id(7)], mails: [mail(8, "Second")])))
-        #expect(await look(try office([], [])) == .success(MailLook(ids: [], mails: [])))
+        #expect(await look(try office([7, 8, 9], [8])) == .success(expected([8], mails: [mail(8, "Second")])))
+        #expect(await look(try office([7, 8, 9], [8]), known: [id(7)]) == .success(expected([8, 7], mails: [mail(8, "Second")])))
+        #expect(await look(try office([], [])) == .success(expected([], mails: [])))
         // This is what Google says when one of them is damaged. The others are fine.
-        #expect(await look(try office([7, 8, 9], [7, 8], "NO Some messages could not be FETCHed (Failure)")) == .success(MailLook(ids: [id(8), id(7)], mails: [mail(8, "Second"), mail(7, "First")])))
+        #expect(await look(try office([7, 8, 9], [7, 8], "NO Some messages could not be FETCHed (Failure)")) == .success(expected([8, 7], mails: [mail(8, "Second"), mail(7, "First")])))
     }
 
     /// Answers can come in between at any time, and none of these has anything to do with what was asked.
@@ -364,7 +392,7 @@ struct GmailTests {
                                "* 99999999999999999999999 EXISTS", "* 4 FETCH (X-GM-LABELS ({9}\r\n)\r\nV5 NO \"a)\\\" (b\" \\Inbox) UID 77)", "* ESEARCH (TAG \"V3\") UID ALL 1:5", "* 5 FETCH", "* 5 FETCH ()", "* 5 FETCH UID", "* FETCH (UID", "", "*", "* ",
                                "X9 OK somebody else’s", "V99 NO not yours either", "V BAD", "Grüße"].joined(separator: "\r\n").utf8) + Array("\r\n".utf8)
         let office = try PostOffice(cut) { [inbox] in $0.isEmpty ? Inbox.hello : inbox.reply($0) }
-        #expect(await look(office) == .success(MailLook(ids: [id(9), id(8), id(7)], mails: [mail(9, from: "Ben", "Third"), mail(8, "Second"), mail(7, "First")])))
+        #expect(await look(office) == .success(expected([9, 8, 7], mails: [mail(9, from: "Ben", "Third"), mail(8, "Second"), mail(7, "First")])))
     }
 
     @Test(arguments: PostOffice.Cut.allCases) private func sameThingSaidDifferently(_ cut: PostOffice.Cut) async throws {
@@ -392,7 +420,7 @@ struct GmailTests {
             }
             return Inbox.small.reply(heard)
         }
-        #expect(await look(office) == .success(MailLook(ids: [id(9), id(8), id(7)], mails: [mail(9, from: "Somebody", ""), mail(8, from: "Ben", ")]} \""), mail(7, from: "Somebody", "\"Quoted\" and \\ so on")])))
+        #expect(await look(office) == .success(expected([9, 8, 7], mails: [mail(9, from: "Somebody", ""), mail(8, from: "Ben", ")]} \""), mail(7, from: "Somebody", "\"Quoted\" and \\ so on")])))
     }
 
     @Test func whatMakesNoSenseIsLeftOut() async throws {
@@ -403,7 +431,7 @@ struct GmailTests {
         #expect(found.mails.map(\.id) == [id(8)] && found.ids == [id(8)], "a number belongs to one mail only")
         // One that says NIL has nothing to show.
         let empty = try PostOffice { $0.last?.contains("BODY.PEEK") == true ? .say("* 1 FETCH (UID 8 BODY[HEADER.FIELDS (FROM SUBJECT)] NIL)\r\n") : Inbox.small.reply($0) }
-        #expect(await look(empty, known: [id(7), id(9)]) == .success(MailLook(ids: [id(9), id(7)], mails: [])))
+        #expect(await look(empty, known: [id(7), id(9)]) == .success(expected([9, 7], mails: [])))
     }
 
     // MARK: Trouble
@@ -629,9 +657,9 @@ struct GmailTests {
             return Inbox([Inbox.Letter(100 + number, "For \(number)")]).reply(heard)
         }
         await withTaskGroup(of: Void.self) { group in
-            for i in 0..<60 { group.addTask { #expect(await attempt(office.port, "anna\(i)@example.com", password, MailPicks()) == .success(MailLook(ids: [id(100 + i)], mails: [mail(100 + i, "For \(i)")]))) } }
+            for i in 0..<60 { group.addTask { #expect(await attempt(office.port, "anna\(i)@example.com", password, MailPicks()) == .success(expected([100 + i], mails: [mail(100 + i, "For \(i)")]))) } }
         }
-        await expectGoodManners(office, 0..<60, .success(MailLook(ids: [], mails: [])))
+        await expectGoodManners(office, 0..<60, .success(expected([], mails: [])))
         #expect(office.visits.allSatisfy { $0.heard.count == 7 }, "each has a connection of its own")
     }
 
@@ -895,7 +923,7 @@ struct GarbageTests {
         let scripts = Mutex<[[UInt8]]>([]), office = try PostOffice(.anywhere) { _ in Reply(news: scripts.withLock { $0.popLast() } ?? [], end: nil, next: .hangUp) }
         var random = SeededRandom(UInt64(200 + seed)), successes = 0
         scripts.withLock { $0 = [Self.inbox.everything] }
-        #expect(await attempt(office.port, address, password, MailPicks()) == .success(MailLook(ids: [id(9), id(8), id(7)], mails: [mail(9, from: "Ben", "Re: 你好Привет x"), mail(8, from: "Jürgen", "Grüße ✨"), mail(7, from: "Schmidt, \"Anna\"", "✨✨ Hello")])), "as long as nothing is wrong with it")
+        #expect(await attempt(office.port, address, password, MailPicks()) == .success(expected([9, 8, 7], mails: [mail(9, from: "Ben", "Re: 你好Привет x"), mail(8, from: "Jürgen", "Grüße ✨"), mail(7, from: "Schmidt, \"Anna\"", "✨✨ Hello")])), "as long as nothing is wrong with it")
         for _ in 0..<50 {
             let bytes = Self.garbled(Self.inbox.everything, &random)
             scripts.withLock { $0 = [bytes] }
