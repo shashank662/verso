@@ -188,7 +188,7 @@ public final class AppModel {
 
     func show(_ tab: Tab) {
         flush()
-        self.tab = tab
+        self.tab = tab == .ask && !ask.isAvailable ? tabs.first ?? .ideas : tab
         showsSettings = false
         isSearching = false
         focusRequest += 1

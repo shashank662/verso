@@ -266,7 +266,7 @@ public final class Controller {
             case .capture: self?.toggleCapture()
             case .voice: self?.toggleVoice()
             case .panel: self?.togglePanel()
-            case .ask: self?.toggleCapture(.ask)
+            case .ask: if self?.model.ask.isAvailable == true { self?.toggleCapture(.ask) }
             }
         }
     }
@@ -386,6 +386,10 @@ public final class Controller {
         observe({ [prefs.calendarChoices, prefs.dayProfile] }) { $0.lookAtClock(); $0.engine.hoursChanged() }
         observe({ [model.hasTimedWatches] }) { $0.planReminders() }
         observe({ [store.alerts.map(\.id)] }) { if $0.notes.contains(where: $0.isGone) { $0.showNote() } }
+        observe({ [model.ask.isAvailable] }) { controller in
+            if !model.ask.isAvailable, model.tab == .ask { model.tab = model.tabs.first ?? .ideas }
+            if !controller.isTest { controller.registerShortcuts() }
+        }
         observe({ [prefs.shortcuts] }) { if !$0.isTest { $0.registerShortcuts() } }
         observe({ [prefs.poses[Pose.doze.rawValue], prefs.motion] }) { $0.keepVigil() }
         keepVigil()
@@ -401,7 +405,13 @@ public final class Controller {
         say(SpeechNote(title: "That didn’t work", text: problem, mood: .warn, lasts: 8))
     }
 
-    private func registerShortcuts() { model.refusedShortcuts = hotkeys.register(prefs.shortcuts) }
+    var activeShortcuts: [String: Shortcut] {
+        var keys = prefs.shortcuts
+        if !model.ask.isAvailable { keys[Shortcut.Action.ask.rawValue] = nil }
+        return keys
+    }
+
+    private func registerShortcuts() { model.refusedShortcuts = hotkeys.register(activeShortcuts) }
 
     private func startMotion() {
         let policy = MotionPolicy { [weak self] in self?.iconWindow.icon.setMoving($0) }
