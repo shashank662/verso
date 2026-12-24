@@ -62,7 +62,8 @@ struct Blink {
         }
         let others = changes.dropFirst().map { points in points.count { point in eyes.map { !$0.x.contains(point.x) || !$0.y.contains(point.y) } ?? true } }
         rest = Double(others.max() ?? 0) / Double(max(figure.count, 1))
-        isResting = rest < (eyes == nil ? 0.004 : 0.02)
+        // Of real sheets, those for resting have stayed below 0.003, however much they were shaken, and celebrations begin at 0.023.
+        isResting = rest < (eyes == nil ? 0.004 : 0.01)
         closes = isResting && eyes != nil
         guard isResting else { poses = pictures; return }
         guard let eyes, let open = Pixels(pictures[0]) else { poses = Array(repeating: pictures[0], count: 3); return }

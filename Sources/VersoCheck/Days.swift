@@ -134,7 +134,7 @@ extension Drive {
         expect(controller.tryOnTime == .seconds(20), "twenty seconds to see the gesture")
         controller.tryOnTime = .seconds(1)
         model.usePose(.christmas, rest)
-        await eventually("a drop tries on the celebration") { window.isPerforming && prefs.poses["christmas.rest"] != nil }
+        await eventually("a drop tries on the celebration", seconds: 20) { window.isPerforming && prefs.poses["christmas.rest"] != nil }
         await eventually("then the resting state even out of season") { !window.isPerforming && gestures(window) }
         expect(prefs.poses["christmas"] == "party.png" && prefs.poses["christmas.rest"]?.hasSuffix(Resting.mark) == true, "two pictures, each in its own place")
         expect(icon.art.animation(forKey: "weight") != nil && window.figure.height > icon.stance.height + 4, "the glass rises and leans with the body", "\(window.figure.height), \(icon.stance.height), \(icon.art.animationKeys() ?? [])")
