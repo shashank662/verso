@@ -53,6 +53,16 @@ enum Shots {
             if let id = controller.store.addWatch(name: "GitLab", source: .gitlab(server: "https://gitlab.example.com"), rule: .everything, every: 120, state: state) { controller.store.record(id, state: state, draft: nil, next: .now.addingTimeInterval(60)) }
         }
         await panel("pipelines", .watch) { model.watchPage = .list }
+        if wanted("pins") {
+            let git = PretendGitLab(), desk = try git.connect(controller)
+            model.prefs.savePins(git.projects.indices.map(git.pin))
+            desk.look()
+            await panel("pins", .watch) { model.watchPage = .list }
+            await panel("pins-picker", .watch) { model.pickPipeline() }
+            desk.picking = nil
+            model.prefs.savePins([])
+            if let watch = controller.store.watches.first(where: { $0.pinServer == git.server }) { controller.store.deleteWatch(watch.id) }
+        }
         if ProcessInfo.processInfo.environment["VERSO_FIELDS"] != nil {
             func fields(in view: NSView) -> [NSTextField] { ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(fields) }
             for field in controller.panel?.contentView.map(fields) ?? [] where field.isEditable {

@@ -5,7 +5,15 @@ struct WatchView: View {
     @Bindable var model: AppModel
 
     var body: some View {
-        if model.editingWatch != nil {
+        content.onChange(of: model.pins != nil && model.isOpen ? model.now : nil, initial: true) {
+            if model.isOpen { model.pins?.look(ifOlderThan: 30) }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        if let desk = model.pins, let server = desk.picking {
+            PinPicker(model: model, desk: desk, server: server)
+        } else if model.editingWatch != nil {
             WatchEditor(draft: Binding { model.editingWatch ?? WatchDraft(kind: .price) } set: { if model.editingWatch != nil { model.editingWatch = $0 } }, model: model)
         } else {
             VStack(spacing: 0) {
@@ -17,6 +25,10 @@ struct WatchView: View {
                     if model.watchPage == .alerts, !alerts.isEmpty { Button("Clear", action: model.clearAlerts).buttonStyle(QuietButtonStyle()) }
                     Menu {
                         ForEach(model.watchKinds) { kind in Button { model.edit(WatchDraft(kind: kind)) } label: { Image(systemName: kind.symbol); Text(kind.title) } }
+                        if model.store.watches.contains(where: { $0.pinServer != nil }) {
+                            Divider()
+                            Button("Pin a pipeline…", systemImage: "pin") { model.pickPipeline() }
+                        }
                     } label: { Text("Watch something") }
                         .menuStyle(.button).buttonStyle(PrimaryButtonStyle()).menuIndicator(.hidden).fixedSize()
                 }
@@ -35,7 +47,10 @@ struct WatchView: View {
                       labels: Filter<WatchGroup>.labels(in: store.watches.map(\.labels)), total: store.watches.count)
             if shown.isEmpty { EmptyNote(title: "No matches", text: "Nothing fits these filters together.") }
             ScrollView {
-                LazyVStack(spacing: 8) { ForEach(shown) { WatchRow(watch: $0, model: model) } }.padding(.horizontal, Theme.gutter).padding(.bottom, 56)
+                LazyVStack(spacing: 8) {
+                    if !model.watchFilter.isActive, let desk = model.pins, !desk.visible.isEmpty { PinsView(model: model, desk: desk) }
+                    ForEach(shown) { WatchRow(watch: $0, model: model) }
+                }.padding(.horizontal, Theme.gutter).padding(.bottom, 56)
             }
         }
     }
@@ -143,6 +158,7 @@ struct WatchRow: View {
 
     @ViewBuilder private var menu: some View {
         Button("Edit", action: edit)
+        if let server = watch.pinServer { Button("Pin a pipeline…") { model.pickPipeline(server) } }
         if let link = watch.source.link, let url = URL(string: link) {
             Button(url.isFileURL ? "Show in Finder" : "Open") { if url.isFileURL { NSWorkspace.shared.activateFileViewerSelecting([url]) } else { NSWorkspace.shared.open(url) } }
         }

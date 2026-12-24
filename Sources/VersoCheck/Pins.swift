@@ -1,0 +1,199 @@
+import AppKit
+@testable import VersoCore
+@testable import VersoUI
+
+/// Only the watch itself asks the closed port. Pin requests go here, including those for the pictures.
+@MainActor
+final class PretendGitLab {
+    let server = "http://127.0.0.1:9"
+    var calls = 0, status = 200, fails = false
+    var hold = false, waiting: CheckedContinuation<Void, Never>?
+    var time = Date.now
+    let projects = ["quiz", "reader", "library", "notes"]
+    let refs = ["staging-temp", "main", "release-26-12-18", "preview"]
+    func pin(_ i: Int) -> Pin { Pin(server: server, project: "books/" + projects[i], ref: refs[i]) }
+
+    func connect(_ controller: Controller) throws -> PinDesk {
+        let model = controller.model
+        guard let id = controller.store.addWatch(name: "GitLab", source: .gitlab(server: server), rule: .everything, every: 120, paused: true, headerVersion: 1) else { throw CheckProblem("Couldn’t add the watch") }
+        controller.engine.secrets.set(["PRIVATE-TOKEN": "pretend"], for: id, at: server)
+        model.pickPipeline()
+        guard let desk = model.pins else { throw CheckProblem("Couldn’t pick a pipeline") }
+        desk.picking = nil
+        desk.clock = { self.time }
+        desk.get = { address, _ in await self.answer(address) }
+        return desk
+    }
+
+    private func answer(_ address: String) async -> FetchReply {
+        calls += 1
+        let query = URLComponents(string: address)?.queryItems?.first?.value ?? ""
+        let failed = fails
+        if hold {
+            hold = false
+            await withCheckedContinuation { waiting = $0 }
+        }
+        func reply(_ text: String) -> FetchReply { FetchReply(status: status, body: Data("{\"data\":{\(text)}}".utf8)) }
+        if query.contains("recent:") {
+            if query.contains("search:") {
+                let name = query.contains("\"old\"") ? "old" : "new"
+                return reply(#""recent":{"nodes":[{"fullPath":"books/\#(name)"}]}"#)
+            }
+            let rows = projects.indices.map { i in
+                let other = i == 2 ? #",{"ref":"release-26-12-15"}"# : ""
+                return #"{"fullPath":"books/\#(projects[i])","pipelines":{"nodes":[{"ref":"\#(refs[i])"}\#(other)]}}"#
+            }
+            return reply(#""recent":{"nodes":[\#(rows.joined(separator: ","))]}"#)
+        }
+        if query.contains(" { ref }") { return reply(#""project":{"pipeline":{"ref":"main"}}"#) }
+        let aliases = query.matches(of: /p(\d+): project\(fullPath: "books\/([^"]+)"/).map { match in
+            let name = String(match.2), i = projects.firstIndex(of: name) ?? 0
+            let state = [failed ? "FAILED" : "SUCCESS", "RUNNING", "FAILED", "MANUAL"][i]
+            let job = ["staging_deploy", "deploy_qa", "pre-prod-deploy", "deploy_preview"][i]
+            let title = ["Keep the timer on screen", "Remember the last page", "Add a shelf", "Sort by date"][i]
+            let date = Date.now.addingTimeInterval(-Double([300, 120, 780, 3600][i])).formatted(.iso8601)
+            let pipeline = #"{"id":"gid://gitlab/Ci::Pipeline/23","ref":"\#(refs[i])","status":"SUCCESS","createdAt":"\#(date)","path":"/books/\#(name)/-/pipelines/23","commit":{"title":"\#(title)"},"jobs":{"nodes":[{"name":"\#(job)","status":"\#(state)","startedAt":"\#(date)","finishedAt":"\#(date)"}]}}"#
+            let field = query.contains("pipeline(id:") && i == 2 ? #""pipeline":\#(pipeline)"# : #""pipelines":{"nodes":[\#(pipeline)]}"#
+            return #""p\#(match.1)":{"name":"\#(name)",\#(field)}"#
+        }
+        return reply(aliases.joined(separator: ","))
+    }
+}
+
+extension Drive {
+    static func pins() async throws {
+        let (controller, hands) = try await open(.watch)
+        defer { finish(controller) }
+        let model = controller.model, store = controller.store, git = PretendGitLab()
+        let desk = try git.connect(controller), pin = git.pin(0)
+        hands.window.setContentSize(Preferences.smallestPanel)
+        func menu() -> NSMenu { controller.iconWindow.icon.makeMenu() }
+        func done() async { await eventually("the look ends", seconds: 2) { !desk.asking } }
+        desk.look()
+        expect(menu().items.first?.title.hasPrefix("Write something down") == true && git.calls == 0, "without pins there is nothing to ask", "\(menu().items.first?.title ?? "none"), \(git.calls)")
+        model.pickPipeline()
+        expect(await hands.click("Pin books/quiz, staging-temp"), "pin from the list")
+        await done()
+        expect(desk.state(pin)?.word == "Deployed" && store.watches.first?.paused == true, "a paused watch still lends its sign-in")
+        expect(await hands.click("Pin books/library, release-*"), "follow each new release")
+        await done()
+        expect(desk.visible.last.flatMap(desk.state)?.ref == git.refs[2], "the pattern shows the branch it found")
+        await hands.click("Project, or a link from GitLab")
+        let calls = git.calls
+        git.hold = true
+        await hands.type("old")
+        expect(git.calls == calls, "typing waits a moment before asking")
+        await eventually("the search started", seconds: 2) { git.waiting != nil }
+        await hands.key("a", code: 0, .command)
+        await hands.type("new")
+        expect(await hands.sees("Pin books/new"), "the newer search comes in")
+        git.waiting?.resume(); git.waiting = nil
+        await pause()
+        expect(hands.find("Pin books/old") == nil && hands.find("Pin books/new") != nil, "the earlier search can’t put its results back")
+        await hands.key("a", code: 0, .command)
+        await hands.type(git.server + "/books/reader/-/pipelines/85")
+        expect(await hands.sees("Pin books/reader, main"), "a pipeline link leads to its branch")
+        await hands.enter()
+        await done()
+        expect(desk.visible.last == git.pin(1), "Return pins the first result")
+        await hands.escapeKey()
+        expect(desk.picking == nil && model.isOpen, "Escape returns to Watching")
+        if desk.picking != nil { desk.picking = nil }
+        var visited: URL?
+        model.visit = { visited = $0 }
+        expect(await hands.click("quiz, staging-temp: Deployed to staging"), "the row says what happened and where")
+        expect(visited?.absoluteString == git.server + "/books/quiz/-/pipelines/23", "the click opens the pipeline")
+        model.watchFilter.group = .gitlab
+        await pause()
+        expect(hands.find("Pipelines") == nil, "a filter hides the pins")
+        model.watchFilter = Filter()
+        expect(await hands.click("Pin a pipeline…"), "the plus opens the picker")
+        expect(await hands.click("Unpin books/quiz, staging-temp") && !desk.visible.contains(pin), "unpin")
+        expect(await hands.click("Undo") && desk.visible.first == pin, "undo puts it back in place")
+        await hands.click("Done pinning")
+        expect(desk.picking == nil, "Done returns to the list")
+        await done()
+        // Leave one branch so each look is a single question.
+        for other in desk.visible.dropFirst() { desk.toggle(other, model: model) }
+        await done()
+        model.show(.ideas)
+        await pause()
+        let before = git.calls
+        git.time.addTimeInterval(31)
+        git.hold = true
+        git.fails = true
+        let open = menu(), first = open.items.first
+        expect(first?.title == "quiz  staging-temp" && first?.subtitle?.hasPrefix("Deployed to staging") == true && open.items[1].isSeparatorItem, "the menu opens with what was known")
+        await eventually("the menu asks once", seconds: 2) { git.waiting != nil }
+        model.show(.watch)
+        await pause()
+        git.waiting?.resume(); git.waiting = nil
+        await done()
+        expect(first?.subtitle?.hasPrefix("Deploy failed") == true && git.calls == before + 1, "the same item changes and the tab doesn’t ask twice", "\(first?.subtitle ?? "none"), \(git.calls - before) requests")
+        visited = nil
+        open.performActionForItem(at: 0)
+        expect(visited?.path() == "/books/quiz/-/pipelines/23", "the menu opens the same pipeline")
+        model.show(.ideas)
+        await pause()
+        git.time.addTimeInterval(31)
+        model.show(.watch)
+        await eventually("opening the tab asks again after 30 seconds", seconds: 2) { git.calls == before + 2 }
+        await done()
+        model.now = .now
+        await pause()
+        expect(git.calls == before + 2, "nothing new is needed yet")
+        git.status = 503
+        git.time.addTimeInterval(31)
+        model.now = .now
+        await eventually("what’s known stays when the server goes away", seconds: 2) { desk.problem(now: .now)?.contains("Last checked") == true && desk.state(pin)?.word == "Deploy failed" }
+        git.status = 403
+        desk.look(); await done()
+        expect(desk.problem(now: .now)?.contains("token") == true, "a refused token is explained")
+        git.status = 200
+        git.hold = true
+        desk.look()
+        await eventually("an old answer is on its way", seconds: 2) { git.waiting != nil }
+        controller.sleep()
+        let asleep = git.calls
+        desk.look()
+        await pause()
+        expect(!desk.asking && git.calls == asleep, "nothing while asleep")
+        desk.wake()
+        git.fails = false
+        desk.look(); await done()
+        git.waiting?.resume(); git.waiting = nil
+        await pause()
+        expect(desk.state(pin)?.word == "Deployed" && desk.problem(now: .now) == nil, "a late answer from before sleep cannot replace a newer one")
+        git.hold = true
+        desk.look()
+        await eventually("another request started", seconds: 2) { git.waiting != nil }
+        desk.toggle(pin, model: model)
+        git.waiting?.resume(); git.waiting = nil
+        await pause()
+        expect(desk.state(pin) == nil && desk.visible.isEmpty, "unpinning drops answers still on their way")
+        model.undo(); await done()
+        for i in 1...8 {
+            desk.toggle(Pin(server: git.server, project: "books/" + String(repeating: "long-name", count: 12) + "\(i)", ref: pin.ref), model: model)
+        }
+        await done()
+        expect(desk.visible.count == 8 && model.toast?.text.contains("eight") == true, "the ninth is refused")
+        expect(Preferences(store: store).pins == desk.visible, "all eight survive in order")
+        let rows = await hands.thingsOnPage().filter { $0.label.hasPrefix("long-name") }
+        expect(!rows.isEmpty && rows.allSatisfy { $0.frame.width <= 440 && $0.frame.height < 50 }, "long rows stay inside the small window", "\(rows.first?.frame ?? .zero), \(rows.count)")
+        expect(model.waiting == 0 && store.alerts.isEmpty && controller.notes.isEmpty, "pins stay quiet")
+        if var watch = store.watches.first {
+            controller.engine.wake()
+            let calls = git.calls
+            watch.paused = false
+            store.updateWatch(watch)
+            controller.engine.checkNow(watch.id)
+            await eventually("finishing the watch checks the pins") { git.calls > calls && !controller.engine.isChecking(watch.id) }
+            await done()
+            store.deleteWatch(watch.id)
+            let gone = git.calls
+            desk.look()
+            await pause()
+            expect(git.calls == gone && desk.visible.isEmpty && model.prefs.pins.count == 8 && hands.find("Pipelines") == nil, "forgetting the watch hides its pins and keeps them")
+        }
+    }
+}
