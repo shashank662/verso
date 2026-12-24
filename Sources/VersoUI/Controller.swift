@@ -30,6 +30,7 @@ public final class Controller {
 
     private let hotkeys = Hotkeys()
     private var motion: MotionPolicy?
+    private var reducedMotion = Motion.isReduced
     private let launchGuard: LaunchGuard
     /// Set after repeated crashes: starts without the custom icon and the watchlist.
     private var isCareful: Bool
@@ -380,7 +381,7 @@ public final class Controller {
         iconWindow.icon.opacity = prefs.iconOpacity
         observe({ [prefs.iconOpacity] }) { $0.iconWindow.icon.opacity = prefs.iconOpacity }
         iconWindow.icon.mayHop = prefs.motion != .never
-        observe({ [prefs.motion] }) { $0.motion?.motion = prefs.motion; $0.iconWindow.icon.mayHop = prefs.motion != .never }
+        observe({ [prefs.motion] }) { $0.motionChanged() }
         observe({ [prefs.theme, prefs.appearance, prefs.accentFromIcon, prefs.opacity] }) { $0.applyLook() }
         observe({ [prefs.usesBubble, prefs.hasSound] }) { $0.planReminders(rebuild: true) }
         observe({ [prefs.wrapsUp] }) { controller in
@@ -400,7 +401,7 @@ public final class Controller {
             if !controller.isTest { controller.registerShortcuts() }
         }
         observe({ [prefs.shortcuts] }) { if !$0.isTest { $0.registerShortcuts() } }
-        observe({ [prefs.poses[Pose.doze.rawValue], prefs.motion] }) { $0.keepVigil() }
+        observe({ [prefs.poses[Pose.doze.rawValue]] }) { $0.keepVigil() }
         keepVigil()
         observe({ [voice.state] }) { $0.updatePill() }
         observe({ [model.waiting] }) { $0.iconWindow.icon.setBadge(model.waiting) }
@@ -427,6 +428,28 @@ public final class Controller {
         policy.motion = prefs.motion
         policy.start(window: iconWindow)
         motion = policy
+    }
+
+    func displayOptionsChanged() {
+        applyLook()
+        planMoves()
+        if reducedMotion != Motion.isReduced { motionChanged() }
+    }
+
+    private func motionChanged() {
+        reducedMotion = Motion.isReduced
+        motion?.motion = prefs.motion
+        iconWindow.icon.mayHop = prefs.motion != .never
+        // A new act may already be loading. It checks the current setting before taking the stage.
+        speakingUntil = .distantPast
+        iconWindow.endPerformance()
+        iconWindow.icon.stopReacting()
+        clearScenery()
+        keepVigil()
+        if voice.isRecording {
+            iconWindow.icon.setListening(true)
+            perform([.listening], else: nil)
+        }
     }
 
     private func observeSystem() {
@@ -460,7 +483,7 @@ public final class Controller {
             if controller.panel?.isOpen == true { controller.startClock() }
             Task { await controller.refreshPermission() }
         }
-        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.accessibilityDisplayOptionsDidChangeNotification]) { $0.applyLook(); $0.planMoves() }
+        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.accessibilityDisplayOptionsDidChangeNotification]) { $0.displayOptionsChanged() }
         on(.default, [.NSProcessInfoPowerStateDidChange]) { $0.planMoves() }
         // Moving the Liquid Glass slider in System Settings changes an open window right away.
         glassWatch = UserDefaults.standard.observe(\.NSGlassTintAmount) { [weak self] _, _ in Task { @MainActor in self?.applyLook() } }

@@ -364,13 +364,19 @@ final class IconView: NSView {
     func speak(for seconds: Double) { bob.add(Talking.animation(for: seconds, foot: foot), forKey: "talk") }
     var isTalking: Bool { bob.animation(forKey: "talk") != nil }
 
+    func stopReacting() {
+        bob.removeAnimation(forKey: "hop")
+        bob.removeAnimation(forKey: "talk")
+    }
+
     private var isListening = false
     func setListening(_ listening: Bool) {
         isListening = listening
         ring.isHidden = !listening
         ring.removeAllAnimations()
+        guard mayHop, !Motion.isReduced else { return }
         react(listening ? .listening : .idle)
-        guard listening, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        guard listening else { return }
         let pulse = CABasicAnimation(keyPath: "opacity")
         pulse.fromValue = 1; pulse.toValue = 0.35; pulse.duration = 0.9; pulse.autoreverses = true; pulse.repeatCount = .infinity
         pulse.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 30, preferred: 20)
