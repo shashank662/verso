@@ -9,6 +9,7 @@ public struct FetchReply: Sendable {
     var charset: String?
     /// What time it was on the server.
     var date: Date?
+    var rateLimited = false
 
     /// The body as text. UTF-8, unless the server says otherwise and that fits.
     var text: String {
@@ -144,7 +145,7 @@ public final class Fetcher: NSObject, URLSessionDataDelegate, @unchecked Sendabl
         entry.continuation.resume(returning: FetchReply(
             status: response.statusCode, body: entry.body, etag: response.value(forHTTPHeaderField: "ETag"),
             retryAfter: response.value(forHTTPHeaderField: "Retry-After").flatMap { Self.wait($0) }, charset: response.textEncodingName,
-            date: response.value(forHTTPHeaderField: "Date").flatMap(Self.date)))
+            date: response.value(forHTTPHeaderField: "Date").flatMap(Self.date), rateLimited: response.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0"))
     }
 
     /// Seconds or a date. Never more than a day, or one careless answer would silence a watch for good.

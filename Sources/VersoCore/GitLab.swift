@@ -178,7 +178,7 @@ public enum GitLab {
         }
     }
 
-    private static func news(about pipeline: Answer.Pipeline, in project: String, _ root: String, _ steps: Pin.Pipeline?) -> News {
+    static func news(about pipeline: Answer.Pipeline, in project: String, _ root: String, _ steps: Pin.Pipeline?) -> News {
         let title = pipeline.commit?.title.map { WatchJudge.clip($0, to: 120) } ?? "", ref = pipeline.ref ?? "", merge = pipeline.mergeRequest?.iid
         // GitLab's name for the branch of a merge request is of no use to anyone.
         let place = merge.map { "Merge request !\($0)" } ?? ref
