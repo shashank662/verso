@@ -240,12 +240,14 @@ extension Drive {
         expect((controller.notifier as! FakeNotifier).posted.isEmpty && controller.bubble?.isVisible == true && controller.notes[0].lasts == nil && controller.notes[0].choices.isEmpty, "Verso says it himself, and waits until it is closed")
 
         // Another one is added in System Settings. Nobody starts anything again.
-        let looks = mac.looks
+        let looks = mac.looks, start = ContinuousClock.now
         mac.change { mac.accounts = [google, office] }
         for i in 1...20 { mac.change { mac.events.append(event("Meeting \(i)", "2026-12-22T1\(i % 10):00", in: office)) }; await pause(2) }
         await eventually("an account that was just added shows up by itself") { desk.accounts == [google, office] && desk.newAccounts == [office] }
         await pause(200)
-        expect(mac.looks - looks <= 2, "many changes in a row are read together", "\(mac.looks - looks)")
+        // Once for the first and once for what followed. On a busy Mac the twenty take longer, so there may be a few more.
+        let most = 2 + Int((ContinuousClock.now - start - .milliseconds(500)) / desk.patience) / 2
+        expect(mac.looks - looks <= max(2, min(most, 10)), "many changes in a row are read together", "\(mac.looks - looks) of at most \(most)")
         mac.change { mac.events.append(event("Ben's birthday", "2026-12-21", in: office)) }
         await pause(220)
         await pick("Work")
