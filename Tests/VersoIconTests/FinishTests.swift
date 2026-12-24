@@ -194,7 +194,7 @@ private func brightestFringe(_ image: CGImage) -> Int {
         let time = try ContinuousClock().measure { icon = try load(file, scale: 2, cartoon: true) }
         expectSound(try #require(icon))
         print("90 frames of 500 by 500 as a cartoon: \(time)")
-        // Less than one second when optimised. Test builds aren't, and share the machine with the other tests.
-        #expect(try #require(icon).images.count == 90 && time < .seconds(8))
+        // Less than one second when optimised. Test builds aren't, share the machine with the other tests, and that may be an old one.
+        #expect(try #require(icon).images.count == 90 && time < .seconds(30))
     }
 }
