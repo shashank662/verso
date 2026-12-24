@@ -107,6 +107,56 @@ enum Shots {
             controller.prefs.opacity = 1
             await shoot("choices", controller.panel)
         }
+        if wanted("calendars") {
+            // Every state of that part of the settings, and what is said from there. On a Saturday, when nothing has to wait.
+            let mac = PretendCalendars(), desk = model.calendars, calendar = controller.store.calendar, saturday = Due(text: "2026-12-26T11:00")!.date(calendar: calendar), google = PretendCalendars.google, office = PretendCalendars.office
+            (desk.source, desk.clock, desk.patience) = (mac, { saturday }, .milliseconds(20))
+            func lists(in view: NSView) -> [NSScrollView] { (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(lists) }
+            func calendars(_ name: String, _ access: CalendarAccess = .full, _ accounts: [CalendarAccount] = [], further: CGFloat = 0) async {
+                (mac.allowed, mac.accounts) = (access, accounts)
+                controller.showPanel(.ideas)
+                model.showsSettings = true
+                await desk.look()
+                try? await Task.sleep(for: .milliseconds(150))
+                guard let panel = controller.panel, let list = panel.contentView.map(lists)?.first else { return }
+                let hands = Hands(window: panel)
+                func scroll(_ y: CGFloat) async { list.contentView.scroll(to: CGPoint(x: 0, y: y)); list.reflectScrolledClipView(list.contentView); try? await Task.sleep(for: .milliseconds(60)) }
+                // The page is only built as far as it was scrolled. Then the title goes to the top.
+                for y in stride(from: 0.0, to: 4000, by: 200) { if hands.find("Calendars", role: "AXStaticText") != nil { break }; await scroll(y) }
+                for _ in 0..<2 { if let title = hands.find("Calendars", role: "AXStaticText") { await scroll(list.contentView.bounds.minY + panel.convertToScreen(list.convert(list.bounds, to: nil)).maxY - title.frame.maxY - 8) } }
+                if further > 0 { await scroll(list.contentView.bounds.minY + further) }
+                await shoot("calendars-\(name)", panel)
+            }
+            await calendars("unasked", .unasked)
+            await calendars("refused", .refused)
+            await calendars("addonly", .addOnly)
+            await calendars("managed", .managed)
+            await calendars("none")
+            await calendars("new", .full, [google, office, PretendCalendars.contacts])
+            controller.prefs.calendarChoices.accounts = ["g1": .init(google, .personal), "g2": .init(office, .work, saysEverything: true), "b": .init(PretendCalendars.contacts, .personal), "old": .init(CalendarAccount(id: "old", title: "iCloud", calendars: []), .personal)]
+            await calendars("set", .full, [google, office, PretendCalendars.contacts])
+            await calendars("more", .full, [google, office, PretendCalendars.contacts], further: 330)
+            await calendars("rest", .full, [google, office, PretendCalendars.contacts], further: 600)
+            controller.closePanel()
+            Motion.reducedForTests = true    // all of it is there at once
+            for paints in [true, false] {
+                controller.prefs.paintsDialog = paints
+                func said(_ name: String, _ events: [(String, String)]) async {
+                    controller.notes.forEach(controller.dismiss)
+                    controller.prefs.heard = [:]
+                    controller.prefs.calendarChoices.accounts["g1"]?.saysEverything = true
+                    mac.events = events.map { PretendCalendars.event($0.0, $0.1, calendar: calendar) }
+                    await desk.look()
+                    await shoot("calendars-\(name)-\(paints ? "painted" : "bubble")", controller.bubble)
+                }
+                await said("one", [("Priya's birthday", "2026-12-26")])
+                await said("tomorrow", [("Anna & Ben's 10th wedding anniversary", "2026-12-27")])
+                await said("several", [("Priya bday", "2026-12-26"), ("Anna & Ben anniversary", "2026-12-27"), ("Golden wedding anniversary of Mr and Mrs Longname-Otherwise", "2026-12-26")])
+                await said("soon", [("Design review", "2026-12-26T11:05")])
+            }
+            controller.notes.forEach(controller.dismiss)
+            Motion.reducedForTests = nil
+        }
         controller.closePanel()
         controller.iconWindow.endPerformance()
         await shoot("icon", controller.iconWindow)
