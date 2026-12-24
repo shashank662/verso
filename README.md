@@ -14,6 +14,8 @@ Needs macOS 26 or later and Xcode. The app goes to `~/Applications/Verso.app`. R
 
 ## Use
 
+The first start asks a few short questions: who Verso should be, how it fits in, and what it should keep an eye on. Skip them if you like. All of it is in Settings, and “Set up again” there brings the questions back.
+
 | Do this | To |
 |---|---|
 | Click the icon | Open or close Verso |

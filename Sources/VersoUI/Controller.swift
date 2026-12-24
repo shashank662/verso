@@ -22,6 +22,8 @@ public final class Controller {
     private(set) var bubble: SpeechWindow?
     private(set) var capture: FloatingPanel?
     private(set) var pill: FloatingPanel?
+    /// The questions of the first start. There for as long as somebody isn't through with them, also while something else is in its place.
+    private(set) var welcome: FloatingPanel?
     private(set) var notes: [SpeechNote] = [] { didSet { rememberNotes() } }
 
     private let hotkeys = Hotkeys()
@@ -142,7 +144,7 @@ public final class Controller {
         icon.onClick = { [weak self] in self?.togglePanel() }
         icon.onDragStart = { [weak self] in
             guard let self else { return }
-            closePanel(); capture?.leave(); pill?.leave(); hideBubble(); clearScenery()
+            closePanel(); capture?.leave(); pill?.leave(); makeWay(); clearScenery()
             isCarried = true
             perform([.held], else: nil)
         }
@@ -166,7 +168,8 @@ public final class Controller {
         model.askToNotify = { [weak self] in self?.askToNotify() }
         model.chooseIcon = { [weak self] in self?.chooseIcon() }
         model.useIcon = { [weak self] in self?.useIcon($0) }
-        model.happy = { [weak self] in self?.perform($0, else: .happy) }
+        // Quietly while somebody is setting up, where it can be seen anyway.
+        model.happy = { [weak self] in if self?.welcome?.isVisible != true { self?.perform($0, else: .happy) } }
         model.usePose = { [weak self] in self?.usePose($0, $1) }
         model.choosePose = { [weak self] in self?.choosePose($0) }
         model.tryPose = { [weak self] in self?.perform([$0], else: .happy) }
@@ -174,6 +177,8 @@ public final class Controller {
         model.choose = { [weak self] in self?.choose($0) }
         model.chooseSpider = { [weak self] in self?.chooseSpider() }
         model.forget = { [weak self] in self?.forget($0) }
+        model.setUp = { [weak self] in self?.setUp() }
+        model.connect = { [weak self] in if $0 == .gitlab { await self?.connectGitLab() } else { self?.connectWispr() } }
         model.tryFestival = { [weak self] festival in
             guard let self else { return }
             show(festival, on: festival.next(from: .now, calendar: store.calendar).map { WrapUp.day($0, self.store.calendar) } ?? "")
@@ -221,15 +226,61 @@ public final class Controller {
                 .init(title: "Turn them back on", isMain: true) { [weak self] in self?.isCareful = false; self?.loadIcon(); self?.startWatching() },
             ]))
         }
-        guard !prefs.hasMet else { return }
+        // After a crash there are other worries. It can wait for the next start.
+        guard !prefs.hasMet, !isCareful else { return }
         prefs.hasMet = true
-        say(SpeechNote(title: "Hi, I’m Verso", text: "Click me to open, drag me anywhere, right-click for shortcuts. Drop a picture on me to change how I look.", choices: isTest ? [.init(title: "Got it", isMain: true) {}] : [
-            .init(title: "Start at login", isMain: true) { [weak self] in
-                do { try LoginItem.set(true) } catch { self?.say(SpeechNote(title: "That didn’t work", text: error.localizedDescription)) }
-            },
-            .init(title: "Not now") {},
-        ]))
+        // Whoever had data to repair has been here before.
+        if store.recoveryNote == nil { setUp(isFirst: true) }
     }
+
+    // MARK: Setting up
+
+    /// Asks the few questions of the first start. Every answer counts at once, so it can be left at any point.
+    func setUp(isFirst: Bool = false) {
+        applyLook()
+        var hasSeenAll = false
+        let window = welcome ?? FloatingPanel(size: WelcomeView.size), close: @MainActor () -> Void = { [weak self] in
+            // Said once. Whoever comes from Settings knows the way there.
+            self?.endSetup(isFirst && !hasSeenAll ? SpeechNote(title: "The rest is in Settings", text: "Right-click me to get there, whenever you like.", lasts: 6) : nil)
+        }
+        window.title = "Set up Verso"
+        window.hasShadow = true
+        window.onCancel = close
+        window.fill(with: ClickThroughHost(rootView: WelcomeView(model: model, isFirst: isFirst, sawAll: { hasSeenAll = true }, close: close)), corner: 16)
+        (welcome, model.remark) = (window, nil)
+        // Only now, or whatever is waiting to be said would take the panel's place for a moment.
+        model.showsSettings = false
+        closePanel()
+        showNote()
+        // Unless a recording is in its place. Then it follows as soon as that has ended.
+        if window.isVisible { giveKeyboard(window); perform([.hello], else: .happy) }
+    }
+
+    private func endSetup(_ farewell: SpeechNote?) {
+        guard let window = welcome else { return }
+        showWelcome(false)
+        (welcome, model.remark) = (nil, nil)
+        if let farewell { say(farewell) } else { showNote() }
+        // Its picture is still fading away. After that, what it takes up is given back.
+        Task { try? await Task.sleep(for: .milliseconds(600)); window.empty(); window.close() }
+    }
+
+    /// Whether the place over his head belongs to the setup. The panel has its own, where things are said as always.
+    private var isSettingUp: Bool { welcome != nil && panel?.isVisible != true }
+
+    /// Next to him, or put away until the place is free again.
+    private func showWelcome(_ isFree: Bool) {
+        guard let welcome else { return }
+        guard isFree else {
+            if welcome.isVisible { welcome.leave(); stepBack() }
+            return
+        }
+        model.notesWaiting = notes.count
+        welcome.appear(at: Placement.speech(size: WelcomeView.size, speaker: iconWindow.anchor, in: area(for: iconWindow)).box, outOf: iconWindow.anchor)
+    }
+
+    /// Something else takes the place over his head, or a hand has hold of him. `showNote` brings back what was there.
+    private func makeWay() { hideBubble(); showWelcome(false) }
 
     /// Calls `apply` whenever one of these values changes, for as long as the app runs. Only what `read` looks at counts:
     /// whatever `apply` looks at besides does not wake it up.
@@ -414,13 +465,15 @@ public final class Controller {
         let side = prefs.iconSize + 2 * IconWindow.margin
         iconWindow.setFrame(CGRect(x: middle.x - side / 2, y: middle.y - side / 2, width: side, height: side), display: true)
         if prefs.place != nil { rememberPlace() } else { placeIcon() }
+        // Its slider is in there, so it stays, and moves up and down with his head.
+        if welcome?.isVisible == true { showWelcome(true) }
     }
 
     /// Theme, light or dark, and accent.
     private func applyLook() {
         let wasSolid = Look.shared.isSolid
         Look.shared.use(prefs.theme, opacity: Glass.opacity(chosen: prefs.opacity))
-        for window in [panel, capture, pill] { if wasSolid != Look.shared.isSolid { window?.layGlass() } else { window?.surface?.repaint() } }
+        for window in [panel, capture, pill, welcome] { if wasSolid != Look.shared.isSolid { window?.layGlass() } else { window?.surface?.repaint() } }
         bubble?.balloon.repaint()
         let accent = (prefs.accentFromIcon ? iconAccent : nil) ?? Look.shared.accent
         if model.accent != accent { model.accent = accent }
@@ -891,7 +944,7 @@ public final class Controller {
 
     func showCapture() {
         closePanel()
-        hideBubble()
+        makeWay()
         model.now = .now
         applyLook()
         // Starts as an idea, unless something half-written is waiting to be finished.
@@ -936,7 +989,7 @@ public final class Controller {
             window.fill(with: ClickThroughHost(rootView: RecorderPill(model: model)), corner: 12)
             pill = window
         }
-        hideBubble()
+        makeWay()
         if let pill { fit(pill) }
     }
 
@@ -950,6 +1003,8 @@ public final class Controller {
     // MARK: Speaking
 
     func say(_ note: SpeechNote) {
+        // The setup has a line of its own for what needs no answer. What went well can be seen in it.
+        if isSettingUp, note.alerts.isEmpty, note.choices.isEmpty, !note.isUrgent { model.remark = note.tint == Theme.good ? nil : note; return }
         if note.lasts != nil, note.alerts.isEmpty {
             // A passing remark is about this moment. It goes first, briefly, and what needs an answer returns after it.
             notes.removeAll { $0.lasts != nil && $0.alerts.isEmpty }
@@ -959,8 +1014,11 @@ public final class Controller {
     }
 
     private func showNote() {
-        let isCovered = panel?.isVisible == true
-        guard let note = notes.first(where: { !isCovered || !$0.isAside }), capture?.isVisible != true, pill?.isVisible != true, iconWindow.isVisible, !iconWindow.icon.isHeld else { hideBubble(); return }
+        let isCovered = panel?.isVisible == true, isFree = capture?.isVisible != true && pill?.isVisible != true && iconWindow.isVisible && !iconWindow.icon.isHeld
+        // While somebody is setting up, only what is about right now goes first. The rest is said afterwards.
+        let next = notes.first { isSettingUp ? $0.isUrgent : !isCovered || !$0.isAside }
+        showWelcome(isSettingUp && isFree && next == nil)
+        guard let note = next, isFree else { hideBubble(); return }
         model.notesWaiting = notes.count - 1
         let window = bubble ?? SpeechWindow(), paint = prefs.paintsDialog ? note.seed : nil
         bubble = window
@@ -1155,7 +1213,7 @@ public final class Controller {
     /// Takes over the sign-in of GitLab's command line tool and watches the pipelines it leads to. The token goes from there
     /// straight into the Keychain.
     func connectGitLab(_ signIns: [GitLabTool.SignIn]? = nil) async {
-        let known = if let signIns { signIns } else { await GitLabTool.signIns() }
+        let known = if let signIns { signIns } else { await model.glab.signIns() }
         guard !known.isEmpty else {
             say(SpeechNote(title: "I can’t find your GitLab sign-in", text: "Sign in with glab auth login, or add GitLab with a token of your own under Watch.", tint: Theme.warn))
             return
@@ -1332,7 +1390,7 @@ public final class Controller {
     /// Greets a special day, once, as soon as somebody is there.
     func celebrate(now: Date = .now) {
         let day = WrapUp.day(now, store.calendar)
-        guard prefs.celebrates, prefs.celebratedDay != day, !isStopped, !isCareful, let festival = Festival.on(day, but: prefs.skippedDays), isHere() else { return }
+        guard prefs.celebrates, prefs.celebratedDay != day, !isStopped, !isCareful, welcome == nil, let festival = Festival.on(day, but: prefs.skippedDays), isHere() else { return }
         prefs.celebratedDay = day
         show(festival, on: day)
         chime("Glass")

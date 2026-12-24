@@ -95,6 +95,18 @@ public final class AppModel {
     @ObservationIgnored var choose: (Cast) -> Void = { _ in }
     @ObservationIgnored var chooseSpider: () -> Void = {}
     @ObservationIgnored var forget: (String) -> Void = { _ in }
+    /// Asks the questions of the first start again.
+    @ObservationIgnored var setUp: () -> Void = {}
+    /// Takes over what somebody has on this Mac anyway: the sign-in of GitLab's command line tool, or the notes of Wispr Flow.
+    @ObservationIgnored var connect: (WatchDraft.Kind) async -> Void = { _ in }
+    /// What Verso would like to remark while somebody is setting up. It is written there then, and not said over his head.
+    var remark: SpeechNote?
+    // These reach out of Verso's own folder, so tests put something else here.
+    @ObservationIgnored var login: (isOn: () -> Bool, set: (Bool) throws -> Void) = ({ LoginItem.isOn }, LoginItem.set)
+    @ObservationIgnored var glab: (servers: @Sendable () -> [String], signIns: @Sendable () async -> [GitLabTool.SignIn]) = ({ GitLabTool.servers }, { await GitLabTool.signIns() })
+    /// macOS is asked every time, and whoever shows it hears about a change.
+    var startsAtLogin: Bool { access(keyPath: \.startsAtLogin); return login.isOn() }
+    func startAtLogin(_ on: Bool) throws { try withMutation(keyPath: \.startsAtLogin) { try login.set(on) } }
     /// A character is on its way. Reading all its pictures takes a moment.
     var isDressing = false
     @ObservationIgnored private var toastTimer: Task<Void, Never>?
