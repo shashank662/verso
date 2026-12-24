@@ -12,6 +12,8 @@ public final class WatchEngine {
     public var announce: ([Alert]) -> Void = { _ in }
     /// Told when scripts added ideas, tasks or reminders.
     public var added: ([InboxEvent]) -> Void = { _ in }
+    /// When it is the turn of a watch that belongs to one part of the day, such as private mail. nil while it is.
+    public var opens: (Watch) -> Date? = { _ in nil }
 
     static let maxAtOnce = 4
     /// An alert waits at most this long for the other checks of its pass. With slow servers there may always be one running.
@@ -147,10 +149,17 @@ public final class WatchEngine {
         return isOnline || watch.source.address == nil || watch.source.address.flatMap(Fetcher.webURL)?.host().map(Checker.isLocal) == true
     }
 
+    /// When it may look again because of the time of day, if that isn't now. The very first look says nothing and only learns what
+    /// is there, so it doesn't wait, and neither does one that has to find out whether it works again.
+    private func waits(_ watch: Watch) -> Date? { watch.state.seenItems == nil || watch.state.failures > 0 ? nil : opens(watch) }
+
+    /// The hours that belong to work were changed, or somebody says that it is something else now.
+    public func hoursChanged() { if isActive { runDue() } }
+
     private func runDue(now: Date = .now) {
         guard isActive else { return }
         // While it waits for the Wi-Fi to come back, only what was asked for by hand runs. The rest follows after that.
-        for watch in store.watches where pause == nil && canRun(watch) {
+        for watch in store.watches where pause == nil && canRun(watch) && waits(watch) == nil {
             let next = watch.nextCheckAt ?? .distantPast
             // Whatever is nearly due joins in, so the radio and the processor wake once instead of several times. That means a
             // tenth of the planned wait, which is short when a first failure is about to be confirmed.
@@ -167,7 +176,7 @@ public final class WatchEngine {
     private func schedule() {
         timer?.cancel()
         timer = nil
-        guard isActive, pause == nil, let next = store.watches.filter(canRun).compactMap(\.nextCheckAt).min() else { return }
+        guard isActive, pause == nil, let next = store.watches.filter(canRun).compactMap({ watch in waits(watch).map { max($0, watch.nextCheckAt ?? $0) } ?? watch.nextCheckAt }).min() else { return }
         let wait = max(1, next.timeIntervalSinceNow)
         let timer = DispatchSource.makeTimerSource(queue: .main)
         // Wall-clock time, so a check that came due during sleep happens right after waking. The leeway lets macOS
@@ -252,9 +261,10 @@ public final class WatchEngine {
 
     private func isMuted(_ watch: Watch, _ now: Date) -> Bool { watch.mutedUntil.map { $0 > now } ?? false }
 
-    /// The "Check now" button.
-    public func checkNow(_ id: Int) {
-        guard isActive, let watch = store.watches.first(where: { $0.id == id }), !watch.source.isInstant, !isChecking(id) else { return }
+    /// The "Check now" button. Somebody who presses it wants to know, whatever the time. After a watch was only edited, it is not
+    /// `byHand`.
+    public func checkNow(_ id: Int, byHand: Bool = true) {
+        guard isActive, let watch = store.watches.first(where: { $0.id == id }), !watch.source.isInstant, !isChecking(id), byHand || waits(watch) == nil else { return }
         queue.insert(id, at: 0)
         pump()
     }

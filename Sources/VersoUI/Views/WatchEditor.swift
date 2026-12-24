@@ -78,6 +78,7 @@ struct WatchEditor: View {
             }
         case .site: row("Web address", note: "It counts as down after two failed checks in a row.") { address }
         case .page: row("Web address", note: "Verso reads the page’s text the way it arrives. Text that a page adds later with scripts isn’t seen, so press Test to check.") { address }
+        case .mail: mail
         case .gitlab:
             row("Your GitLab server") { box { Field("https://gitlab.com", text: $draft.target).textFieldStyle(.plain).onSubmit(runTest) } }
             row("Access token", note: draft.whereItWent ?? "Make one under Preferences, Access tokens. The right to read (read_api) is enough: Verso only ever looks. It’s kept in your Keychain.") {
@@ -125,6 +126,30 @@ struct WatchEditor: View {
                     IconButton(symbol: "doc.on.doc", name: "Copy") { model.copy(example) }
                 }
                 .padding(10).background(Theme.hover, in: .rect(cornerRadius: 9))
+            }
+        }
+    }
+
+    @ViewBuilder private var mail: some View {
+        row("Gmail address") { box { Field("name@gmail.com", text: $draft.target).textFieldStyle(.plain).onSubmit(runTest) } }
+        row("App password", note: draft.whereItWent ?? "Google makes it for you: 16 letters, only for Verso. It takes 2-Step Verification, and some companies don’t allow it. It’s kept in your Keychain, and you can take it back on the same page.") {
+            HStack(spacing: 8) {
+                box { SecureField("abcd efgh ijkl mnop", text: $draft.token).textFieldStyle(.plain).onSubmit(runTest).accessibilityLabel("App password") }
+                Button("Get one…") { model.visit(Mail.passwords(for: Mail.address(draft.target))) }.buttonStyle(QuietButtonStyle())
+            }
+        }
+        row("Tell me about", note: "Verso reads who wrote and what it’s about, nothing else. It never opens or changes a mail.") {
+            FlowLayout(spacing: 6) {
+                FilterChip(title: "What Gmail finds important", isOn: !draft.takesAll) { draft.takesAll = false }
+                FilterChip(title: "Everything in Primary", isOn: draft.takesAll) { draft.takesAll = true }
+            }
+        }
+        row("Always from (optional)", note: "Names or addresses, with commas in between. Their mail counts whatever Gmail thinks of it.") {
+            box { Field("Anna Schmidt, boss@example.com", text: $draft.people).textFieldStyle(.plain) }
+        }
+        row("When", note: model.workHours.map { "Work is \($0). You can change that in Settings, under Calendars." }) {
+            FlowLayout(spacing: 6) {
+                ForEach([("Any time", Profile?.none), ("After work", .personal), ("During work", .work)], id: \.0) { title, profile in FilterChip(title: title, isOn: draft.time == profile) { draft.time = profile } }
             }
         }
     }
@@ -236,6 +261,7 @@ struct WatchEditor: View {
     private func verdict(_ seen: Finding) -> String? {
         guard let source = draft.source, let rule = draft.rule else { return nil }
         if draft.ruleKind.needsNumber, seen.number == nil { return "This isn’t a number, so pick another value or rule." }
+        if draft.ruleKind == .everything { return "You’ll hear about the next one." }
         let (_, alert) = WatchJudge.judge(Watch(id: 0, name: draft.finalName, source: source, rule: rule), .found(seen), now: .now)
         return alert == nil ? "Nothing to report yet. You’ll hear when it \(draft.ruleKind.title)\(draft.ruleKind.needsNumber ? " \(draft.amount)\(draft.ruleKind == .moves ? "%" : "")" : draft.ruleKind.needsWords ? " “\(draft.words)”" : "")." : "This is already the case, so you’d hear about it right away."
     }

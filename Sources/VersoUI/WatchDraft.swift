@@ -4,7 +4,7 @@ import Foundation
 /// A watch while it is being filled in.
 struct WatchDraft: Identifiable, Equatable {
     enum Kind: String, CaseIterable, Identifiable {
-        case price, site, page, json, feed, gitlab, wispr, command, file, hook
+        case price, site, page, json, feed, mail, gitlab, wispr, command, file, hook
         var id: Self { self }
         var title: String {
             switch self {
@@ -13,6 +13,7 @@ struct WatchDraft: Identifiable, Equatable {
             case .page: "Web page"
             case .json: "JSON value"
             case .feed: "News feed"
+            case .mail: "Gmail"
             case .gitlab: "GitLab"
             case .wispr: "Wispr Flow"
             case .command: "Command"
@@ -27,6 +28,7 @@ struct WatchDraft: Identifiable, Equatable {
             case .page: "The text changes, or a word appears"
             case .json: "A number or word from an API"
             case .feed: "New posts, releases or videos"
+            case .mail: "Something important lands in your inbox"
             case .gitlab: "Your pipelines finish, or somebody needs you"
             case .wispr: "The notes of a meeting are ready, with your to-dos"
             case .command: "Whatever a shell command prints"
@@ -41,6 +43,7 @@ struct WatchDraft: Identifiable, Equatable {
             case .page: "doc.richtext"
             case .json: "curlybraces"
             case .feed: "dot.radiowaves.up.forward"
+            case .mail: "envelope"
             case .gitlab: "arrow.triangle.branch"
             case .wispr: "waveform.badge.mic"
             case .command: "terminal"
@@ -55,7 +58,7 @@ struct WatchDraft: Identifiable, Equatable {
             case .site: [.outage]
             case .page: [.changes, .contains, .lacks]
             case .json, .command: [.changes, .above, .below, .moves, .contains, .lacks, .outage]
-            case .feed, .gitlab, .wispr, .file, .hook: [.everything]
+            case .feed, .mail, .gitlab, .wispr, .file, .hook: [.everything]
             }
         }
     }
@@ -81,7 +84,7 @@ struct WatchDraft: Identifiable, Equatable {
     var id: Int
     var kind: Kind
     var name = ""
-    /// The ticker, web address, file path or hook name, depending on the kind.
+    /// The ticker, web address, mail address, file path or hook name, depending on the kind.
     var target = ""
     var path = ""
     var command = "", pick = ""
@@ -91,8 +94,14 @@ struct WatchDraft: Identifiable, Equatable {
     var every = 300.0
     var labels: [String] = []
     var headerText = ""
-    /// GitLab's access token. Kept in the Keychain like every other header.
+    /// GitLab's access token, or the app password for Gmail. Kept in the Keychain like every other header.
     var token = ""
+    /// All new mail, and not only what is important.
+    var takesAll = false
+    /// Whose mail counts in any case, with commas in between.
+    var people = ""
+    /// When to speak up about it. nil until somebody has chosen, and until then the address decides.
+    private var chosenTime: Profile??
     /// The server that the token or the headers came with, unless they were typed in just now. They must never go to another one.
     private var origin: String?
     /// Them, while the address says something else.
@@ -104,7 +113,7 @@ struct WatchDraft: Identifiable, Equatable {
 
     init(kind: Kind) {
         (id, self.kind, ruleKind) = (-1, kind, kind.rules[0])
-        every = switch kind { case .site: 60; case .gitlab, .wispr: 120; case .page, .feed: 900; default: 300 }
+        every = switch kind { case .site: 60; case .mail, .gitlab, .wispr: 120; case .page, .feed: 900; default: 300 }
     }
 
     init(_ watch: Watch, headers: [String: String]) {
@@ -116,6 +125,9 @@ struct WatchDraft: Identifiable, Equatable {
         case .page(let url): kind = .page; target = url
         case .json(let url, let path): kind = .json; target = url; self.path = path
         case .feed(let url): kind = .feed; target = url
+        case .mail(let address, let picks):
+            kind = .mail; target = address; token = headers[Self.passwordHeader] ?? ""
+            (takesAll, people, chosenTime) = (picks.isAll, picks.people.joined(separator: ", "), .some(picks.profile))
         case .gitlab(let server): kind = .gitlab; target = server; token = headers[Self.tokenHeader] ?? ""
         case .wispr: kind = .wispr
         case .command(let line, let pick): kind = .command; command = line; self.pick = pick
@@ -133,7 +145,8 @@ struct WatchDraft: Identifiable, Equatable {
         case .everything: ruleKind = .everything
         }
         headerText = headers.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: "\n")
-        (origin, isMissingSome) = (headers.isEmpty ? nil : watch.source.address, watch.hasHeaders && headers.isEmpty)
+        // All of Gmail is on one server.
+        (origin, isMissingSome) = (headers.isEmpty || kind == .mail ? nil : watch.source.address, watch.hasHeaders && headers.isEmpty)
     }
 
     /// "Authorization: Bearer abc", one per line. Only the first colon separates, since values may contain more.
@@ -141,6 +154,7 @@ struct WatchDraft: Identifiable, Equatable {
         var result: [String: String] = [:]
         // Even if nobody has said yet that the address changed.
         if let origin, aside == nil, !Fetcher.isSameServer(origin, target) { return result }
+        if kind == .mail { return Mail.password(token).map { [Self.passwordHeader: $0] } ?? [:] }
         if kind == .gitlab { let token = token.trimmingCharacters(in: .whitespacesAndNewlines); return token.isEmpty ? [:] : [Self.tokenHeader: token] }
         guard [.site, .page, .json, .feed].contains(kind) else { return result }
         for line in headerText.split(whereSeparator: \.isNewline) {
@@ -151,15 +165,26 @@ struct WatchDraft: Identifiable, Equatable {
         return result
     }
 
-    private static let tokenHeader = "PRIVATE-TOKEN"
+    private static let tokenHeader = "PRIVATE-TOKEN", passwordHeader = "app-password"
+
+    /// Whose time a mail account belongs to. Private mail can wait until after work, as long as nobody says otherwise.
+    var time: Profile? {
+        get { chosenTime ?? (cleanTarget.lowercased().contains(/@(gmail|googlemail)\.com$/) ? .personal : nil) }
+        set { chosenTime = .some(newValue) }
+    }
+    private var picks: MailPicks {
+        var known = Set<String>()
+        let names = people.split(whereSeparator: { ",;\n".contains($0) }).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && known.insert($0.lowercased()).inserted }
+        return MailPicks(isAll: takesAll, people: names, profile: time)
+    }
 
     /// Takes over a sign-in from somewhere else.
     mutating func use(token: String, for server: String) { (target, self.token, origin, aside) = (server, token, server, nil) }
 
     /// What has to stay secret, in whichever field this kind has for it.
     private var secret: String {
-        get { kind == .gitlab ? token : headerText }
-        set { if kind == .gitlab { token = newValue } else { headerText = newValue } }
+        get { [.gitlab, .mail].contains(kind) ? token : headerText }
+        set { if [.gitlab, .mail].contains(kind) { token = newValue } else { headerText = newValue } }
     }
 
     /// To be called when the address was changed. What came with one server is taken out for any other. It is back as soon as
@@ -192,6 +217,7 @@ struct WatchDraft: Identifiable, Equatable {
         case .page: address.map { .page(url: $0) }
         case .json: path.trimmingCharacters(in: .whitespaces).isEmpty ? nil : address.map { .json(url: $0, path: path.trimmingCharacters(in: .whitespaces)) }
         case .feed: address.map { .feed(url: $0) }
+        case .mail: Mail.address(cleanTarget).map { .mail(address: $0, picks: picks) }
         case .gitlab: address.map { .gitlab(server: $0) }
         case .wispr: .wispr
         case .command: command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : .command(line: command.trimmingCharacters(in: .whitespacesAndNewlines), pick: pick.trimmingCharacters(in: .whitespaces))
@@ -220,6 +246,7 @@ struct WatchDraft: Identifiable, Equatable {
             switch kind {
             case .price: return "Enter a ticker"
             case .site, .page, .feed, .gitlab: return cleanTarget.isEmpty ? "Enter a web address" : "That isn’t a web address"
+            case .mail: return cleanTarget.isEmpty ? "Enter your Gmail address" : "That isn’t a mail address"
             case .json: return address == nil ? (cleanTarget.isEmpty ? "Enter a web address" : "That isn’t a web address") : "Choose a value: press Test and pick one"
             case .wispr: return nil
             case .command: return "Enter a command"
@@ -229,6 +256,7 @@ struct WatchDraft: Identifiable, Equatable {
         }
         if kind == .gitlab, let address, !GitLab.isSafe(address) { return "The address has to start with https" }
         if kind == .gitlab, headers.isEmpty { return "Enter a token for this server" }
+        if kind == .mail, headers.isEmpty { return token.isEmpty ? "Enter an app password" : "An app password has 16 letters" }
         if rule == nil { return ruleKind.needsNumber ? "Enter a number" : "Enter the words to look for" }
         if kind == .command, !pick.isEmpty, (try? NSRegularExpression(pattern: pick)) == nil { return "The pattern isn’t a valid regular expression" }
         return nil
@@ -244,6 +272,7 @@ struct WatchDraft: Identifiable, Equatable {
         switch kind {
         case .price: cleanTarget.uppercased()
         case .site, .page, .feed: address.flatMap { URL(string: $0)?.host() }?.replacing(/^www\./, with: "") ?? "Watch"
+        case .mail: Mail.address(cleanTarget) ?? "Gmail"
         case .gitlab: "GitLab"
         case .wispr: "Wispr Flow"
         case .json: path.split(separator: ".").last.map(String.init) ?? "Value"
@@ -262,6 +291,7 @@ extension WatchSource {
         case .page: .page
         case .json: .json
         case .feed: .feed
+        case .mail: .mail
         case .gitlab: .gitlab
         case .wispr: .wispr
         case .command: .command
@@ -288,6 +318,7 @@ extension Watch {
             case .file(_, let matching) where !matching.isEmpty: "New lines with “\(WatchJudge.clip(matching, to: 30))”"
             case .file: "Every change"
             case .hook: "Every event"
+            case .mail(_, let picks): (picks.isAll ? "All new mail" : "Important mail") + (picks.profile == .personal ? ", after work" : picks.profile == .work ? ", during work" : "")
             case .gitlab: "Your pipelines and to-dos"
             case .wispr: "When meeting notes are ready"
             default: "Every new entry"

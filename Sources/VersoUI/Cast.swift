@@ -86,6 +86,7 @@ enum Cast: String, CaseIterable, Identifiable, Sendable {
         case .page: "hold+doc.text.fill hold+doc.text.fill think+magnifyingglass drag+magnifyingglass behindBack^exclamationmark interact+doc.text.fill talk+doc.text.fill"
         case .json: "interact+curlybraces interact+curlybraces switch0+curlybraces interact+curlybraces behindBack+curlybraces switch0+curlybraces talk+curlybraces"
         case .feed: "behindBack hang+newspaper.fill hold+newspaper.fill hold+newspaper.fill think+newspaper.fill behindBack+newspaper.fill talk+newspaper.fill"
+        case .mail: "behindBack^envelope.fill jump^envelope.fill hold+envelope.fill interact+envelope.open.fill think+envelope.open.fill hold+envelope.open.fill talk+envelope.open.fill"
         case .gitlab: "hold+arrow.triangle.branch interact+arrow.triangle.branch switch0+arrow.triangle.branch hang+arrow.triangle.branch cheer1^checkmark.seal.fill cheer0^checkmark.seal.fill talk"
         case .meeting: "hold+book.closed.fill hold+book.fill drag+pencil drag+pencil hold+book.fill hold+doc.text.fill talk+doc.text.fill"
         case .command: "hold+laptopcomputer hold+laptopcomputer drag+laptopcomputer hold+laptopcomputer behindBack+laptopcomputer cheer0^checkmark.circle.fill talk+laptopcomputer"

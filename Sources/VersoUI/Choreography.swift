@@ -118,7 +118,7 @@ struct Choreography: Sendable {
         case .diwali: return Choreography([key(1.6, stretch: -0.01), key(2.6, stretch: 0.015), key(3.4, stretch: -0.02), key(4.3, stretch: 0.03, .snap), key(4.9, turn: 3), key(5.4, turn: -3), key(5.9, turn: 1.5), key(6.4, stretch: -0.015)])
         case .eid, .rakhi, .ganesh: return Choreography([key(1.3, stretch: 0.015), key(2.3, stretch: 0.03, .snap), key(3.4, stretch: 0.015, turn: 1), key(4.4, stretch: 0.01, turn: -1), key(5.4, stretch: -0.025, turn: -2), key(6.4)])
         // A little life for the quiet ones: they give a bit whenever something changes in their hands.
-        case .task, .story, .noted, .news, .price, .site, .page, .json, .feed, .meeting, .command, .file, .hook:
+        case .task, .story, .noted, .news, .price, .site, .page, .json, .feed, .mail, .meeting, .command, .file, .hook:
             var keys: [Key] = []
             for picture in 1...6 {
                 let at = Double(picture), stretch = picture == 3 || picture == 4 ? 0.028 : 0.016, turn = picture % 2 == 0 ? 0.7 : -0.7

@@ -44,6 +44,7 @@ enum Shots {
             draft.target = "https://ci.example.org/build"; draft.addressChanged(); model.editingWatch = draft
         }
         await panel("gitlab", .watch) { var draft = WatchDraft(kind: .gitlab); draft.target = "https://gitlab.example.com"; draft.token = "glpat-0123456789abcdef"; model.editingWatch = draft }
+        await panel("mail", .watch) { var draft = WatchDraft(kind: .mail); draft.target = "anna@gmail.com"; draft.token = "abcd efgh ijkl mnop"; model.editingWatch = draft }
         if wanted("pipelines") {
             // One on the list, as it looks after a while.
             var state = WatchState()

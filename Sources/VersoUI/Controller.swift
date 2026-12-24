@@ -71,15 +71,15 @@ public final class Controller {
     private var isAsking = false, hasAsked = false
     private var isWatching = false, isStopped = false
 
-    init(home: Home, notifier: any Notifier, secrets: any Secrets, pushover: any PhoneLine, line: (any AssistantLine)? = nil, isTest: Bool = false) throws {
+    init(home: Home, notifier: any Notifier, secrets: any Secrets, pushover: any PhoneLine, line: (any AssistantLine)? = nil, mail: (any MailLine)? = nil, isTest: Bool = false) throws {
         store = try Store(home: home)
         self.notifier = notifier
         self.isTest = isTest
         launchGuard = LaunchGuard(file: home.root.appending(path: "starts"))
         isCareful = isTest ? false : launchGuard.isCrashLooping()
         prefs = Preferences(store: store)
-        // A test must never look into the notes of whoever runs it.
-        engine = WatchEngine(store: store, checker: isTest ? Checker(wispr: home.root.appending(path: "Wispr Flow", directoryHint: .isDirectory)) : Checker(), secrets: secrets)
+        // A test must never look into the notes or the mail of whoever runs it.
+        engine = WatchEngine(store: store, checker: isTest ? Checker(wispr: home.root.appending(path: "Wispr Flow", directoryHint: .isDirectory), mail: mail ?? NoMail()) : Checker(), secrets: secrets)
         voice = VoiceDesk(store: store, prefs: prefs)
         phone = PhoneDesk(line: pushover, secrets: secrets, saved: store.setting, save: store.set)
         // A test must never ask anybody anything either.
@@ -224,6 +224,7 @@ public final class Controller {
         }
         connectPhone()
         engine.announce = { [weak self] in self?.announce($0) }
+        engine.opens = { [weak self] in self?.model.opens($0) }
         engine.added = { [weak self] in self?.scriptsAdded($0) }
         store.remindersChanged = { [weak self] in self?.planReminders() }
         model.calendars.changed = { [weak self] in self?.lookAtClock() }
@@ -345,7 +346,7 @@ public final class Controller {
         observe({ [prefs.theme, prefs.appearance, prefs.accentFromIcon, prefs.opacity] }) { $0.applyLook() }
         observe({ [prefs.usesBubble, prefs.hasSound] }) { $0.planReminders(rebuild: true) }
         observe({ [prefs.wrapsUp, prefs.wrapUpMinutes] }) { $0.planReminders() }
-        observe({ [prefs.calendarChoices, prefs.dayProfile] }) { $0.lookAtClock() }
+        observe({ [prefs.calendarChoices, prefs.dayProfile] }) { $0.lookAtClock(); $0.engine.hoursChanged() }
         observe({ [prefs.shortcuts] }) { if !$0.isTest { $0.registerShortcuts() } }
         observe({ [prefs.poses[Pose.doze.rawValue], prefs.motion] }) { $0.keepVigil() }
         keepVigil()
@@ -1084,10 +1085,10 @@ public final class Controller {
     private func showNote() {
         let isCovered = panel?.isVisible == true, isFree = capture?.isVisible != true && pill?.isVisible != true && iconWindow.isVisible && !iconWindow.icon.isHeld
         // While somebody is setting up, only what is about right now goes first. The rest is said afterwards.
-        let next = notes.first { isSettingUp ? $0.isUrgent : !isCovered || !$0.isAside }
+        let open = notes.filter { !isHeldBack($0) }, next = open.first { isSettingUp ? $0.isUrgent : !isCovered || !$0.isAside }
         showWelcome(isSettingUp && isFree && next == nil)
         guard let note = next, isFree else { hideBubble(); return }
-        model.notesWaiting = notes.count - 1
+        model.notesWaiting = open.count - 1
         let window = bubble ?? SpeechWindow(), paint = prefs.paintsDialog ? note.seed : nil
         bubble = window
         if window.isVisible, let showing, showing == note, showing.title == note.title, showing.text == note.text, showing.details == note.details { fitBubble(); return }
@@ -1112,7 +1113,12 @@ public final class Controller {
         }
     }
 
-    private static let goodNewsLasts = 8.0
+    private static let goodNewsLasts = 8.0, mailLasts = 20.0
+    /// Good news is glad to be heard, and mail waits in the inbox anyway. Neither needs an answer. Anything else does.
+    private func lasts(_ alert: Alert) -> Double? { alert.level == .good ? Self.goodNewsLasts : alert.level == .info && model.isMail(alert) ? Self.mailLasts : nil }
+
+    /// It belongs to the other part of the day, so it stays in the list until that has come.
+    private func isHeldBack(_ note: SpeechNote) -> Bool { !note.alerts.isEmpty && store.alerts.contains { note.alerts.contains($0.id) && model.isHeldBack($0) } }
 
     /// A remark that needs no answer has been up for long enough. Unless nobody was there to read it: then it stays until
     /// somebody is back, and leaves after the usual time.
@@ -1198,13 +1204,12 @@ public final class Controller {
         let id = UUID(), mine = alert.waiting(.mine), others = alert.waiting(.unclear)
         if !mine.isEmpty { choices.append(.init(title: mine.count == 1 ? "Add my to-do" : "Add my \(mine.count) to-dos", isMain: true, closes: false) { [weak self] in self?.takeOn(mine, from: alert, id) }) }
         else if !others.isEmpty { choices.append(.init(title: "Pick to-dos", isMain: true) { [weak self] in self?.showPanel(.watch) }) }
-        if let place = alert.link.flatMap(AppModel.destination) { choices.append(.init(title: place.isFileURL ? "Show in Finder" : "Open", isMain: choices.isEmpty) { [weak self] in self?.model.open(alert) }) }
+        if let place = alert.link.flatMap(AppModel.destination) { choices.append(.init(title: place.isFileURL ? "Show in Finder" : "Open", isMain: choices.isEmpty) { [weak self] in self?.model.open(alert); self?.store.markAlertSeen(alert.id) }) }
         if choices.count < 2 || !mine.isEmpty { choices.append(.init(title: "Details", isMain: choices.isEmpty) { [weak self] in self?.showPanel(.watch) }) }
         let steps = mine.map { Detail("You", alert.todos[$0].text) } + (mine.isEmpty && !others.isEmpty ? [Detail("To-dos", "\(others.count), but it isn’t clear for whom")] : [])
         return SpeechNote(id: id, title: alert.title, text: alert.body, details: steps + alert.details.filter { !alert.body.contains($0.value) },
                           tint: alert.level == .warning ? Theme.late : alert.level == .good ? Theme.good : model.accent.color, choices: choices,
-                          // Good news is glad to be heard and needs no answer. Anything else waits for one.
-                          lasts: alert.level == .good ? Self.goodNewsLasts : nil, alerts: [alert.id])
+                          lasts: lasts(alert), alerts: [alert.id])
     }
 
     /// The user's to-dos from a meeting go on the board. The bubble only goes once they are there.
@@ -1232,8 +1237,7 @@ public final class Controller {
         let left = prefs.unanswered
         let alerts = left.compactMap { entry in store.alerts.first { $0.id == entry.alert && !$0.seen } }
         let reminders = left.compactMap { entry in store.reminders.first { $0.id == entry.reminder && !isOver($0.id, entry.rang ?? "") } }
-        // After a long list it is kinder to say how many there are.
-        if alerts.count > 3 { say(summary(of: alerts)) } else { alerts.forEach { say(note(for: $0)) } }
+        tell(alerts)
         if reminders.count > 3 { say(ringing(reminders)) } else { reminders.forEach { say(ringing([$0])) } }
         // Only now: with the first of them back, the list would otherwise forget the others for a moment.
         remembersNotes = true
@@ -1241,12 +1245,23 @@ public final class Controller {
         resumePhone()
     }
 
+    /// After a long list it is kinder to say how many there are. Mail is always told by itself, because it may have to wait for its
+    /// part of the day.
+    private func tell(_ alerts: [Alert]) {
+        let mail = alerts.filter(model.isMail), others = alerts.filter { !model.isMail($0) }
+        if others.count > 3 { say(summary(of: others)) } else { others.forEach { say(note(for: $0)) } }
+        mail.forEach { say(note(for: $0)) }
+    }
+
     private func summary(of alerts: [Alert]) -> SpeechNote {
         SpeechNote(title: "\(alerts.count) things happened", text: alerts.prefix(4).map(\.title).joined(separator: "\n"), tint: alerts.contains { $0.level == .warning } ? Theme.late : nil, choices: [.init(title: "Show me", isMain: true) { [weak self] in self?.showPanel(.watch) }],
                    lasts: alerts.allSatisfy { $0.level == .good } ? Self.goodNewsLasts : nil, alerts: alerts.map(\.id))
     }
 
-    func announce(_ alerts: [Alert]) {
+    func announce(_ all: [Alert]) {
+        // Without a word, until it is their turn. Hardly anything looks for these before that.
+        all.filter(model.isHeldBack).forEach { say(note(for: $0)) }
+        let alerts = all.filter { !model.isHeldBack($0) }
         guard !alerts.isEmpty else { return }
         defer { alerts.forEach { tellPhone(.init(alert: $0.id)) } }
         // The first alert can come from a script, before anything on screen had a reason to ask.
@@ -1254,16 +1269,11 @@ public final class Controller {
         // The one that matters most sets the mood when several arrive together.
         let main = alerts.first { $0.level == .warning } ?? alerts[0]
         perform(Pose.candidates(for: main, source: main.watchID.flatMap { id in store.watches.first { $0.id == id }?.source }), else: alerts.allSatisfy { $0.level == .good } ? .happy : .alert)
+        if speaksUp { tell(alerts); chime("Pop"); return }
         if alerts.count > 3 {
             let note = summary(of: alerts)
-            if speaksUp { say(note); chime("Pop") } else { notifier.post(summary: note.title, body: note.text, sound: prefs.hasSound) { [weak self] in self?.refused(note) } }
-            return
-        }
-        for alert in alerts {
-            let note = note(for: alert)
-            if speaksUp { say(note) } else { notifier.post(alert, sound: prefs.hasSound) { [weak self] in self?.refused(note) } }
-        }
-        if speaksUp { chime("Pop") }
+            notifier.post(summary: note.title, body: note.text, sound: prefs.hasSound) { [weak self] in self?.refused(note) }
+        } else { for alert in alerts { notifier.post(alert, sound: prefs.hasSound) { [weak self] in guard let self else { return }; refused(note(for: alert)) } } }
     }
 
     /// What a script adds gets the same reaction as if it had been typed. Several at once get one, for the biggest of them.
@@ -1365,7 +1375,7 @@ public final class Controller {
         // One that came due a moment ago, just before its timer. The new timer must not skip it.
         if let due = ReminderPlan.rings(for: store.reminders, now: min(lastLook, .now), calendar: store.calendar, limit: 1).first, due.date <= .now { next = .now }
         if prefs.wrapsUp { next = min(next, WrapUp.next(after: .now, minutes: prefs.wrapUpMinutes, handled: prefs.wrappedUpDay, snoozedUntil: wrapUpSnooze, calendar: store.calendar)) }
-        next = min(next, model.calendars.next(showing: notes.flatMap(\.mentions)))
+        next = min(next, model.calendars.next(showing: notes.flatMap(\.mentions)), model.nextTurn)
         ringTimer?.invalidate()
         let timer = Timer(fire: next.addingTimeInterval(0.2), interval: 0, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.lookAtClock() } }
         timer.tolerance = 0.5
@@ -1417,6 +1427,8 @@ public final class Controller {
         }
         lookAtCalendars()
         planReminders()
+        // Mail may have its turn now, or have had it.
+        if notes.contains(where: { !$0.alerts.isEmpty }) { showNote() }
         guard !due.isEmpty else { return }
         defer { rung.forEach { tellPhone(.init(reminder: $0.reminderID, rang: $0.rang)) } }
         perform([.reminder], else: .alert)
@@ -1617,4 +1629,9 @@ final class MenuAction: NSObject {
         }
         return item
     }
+}
+
+/// No inbox at the other end.
+struct NoMail: MailLine {
+    func look(_ address: String, password: String, picks: MailPicks, known: Set<String>?) async throws(MailTrouble) -> MailLook { throw .offline }
 }

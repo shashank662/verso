@@ -54,29 +54,30 @@ SHEETS
 19 listening LOOP: hand behind the ear, nods slowly
 20 gitlab: a toy rocket lifts off from the palm
 21 meeting: writes with a quill, hands over the page
-22 price: a chart climbs on a small board, catches a gold coin
-23 site: plugs two cable ends together, a spark
-24 page: searches a sheet with a magnifying glass
-25 json: a blank glass tile turns above the hand
-26 feed: catches a newspaper, reads it
-27 command: types on a laptop, turns the screen to me
-28 file: a folder springs open, papers fly
-29 hook: catches a parcel, opens it, warm light
-30 paint: sweeps a wide brush over the head, a dark blue stroke follows
-31 send: folds a paper plane, throws it up to the right
-32 hello: notices me, smiles, waves
-33 held LOOP: hangs by the collar, head always at the same spot, legs swing
-34 doze LOOP: asleep standing, head sinks and rises, bubble at the nose
-35 christmas: red hat, shakes a present, golden stars burst out
-36 newyear: party popper, confetti, raises a glass
-37 sankranti: flies a small red and yellow kite, left and right
-38 flag: waves a small flag of India (green is #0B6623), salutes
-39 holi: throws pink powder, clouds of colour, laughs
-40 eid: lifts a lit brass lantern, golden crescent and stars
-41 rakhi: red and gold thread around the wrist, offers sweets
-42 ganesh: marigold garland, tosses petals, offers white modak
-43 dussehra: shoots a glowing arrow up, golden sparks rain
-44 diwali: lights a clay lamp, swings a sparkler, palms together
+22 mail: catches a letter fluttering down, opens it, reads the first line
+23 price: a chart climbs on a small board, catches a gold coin
+24 site: plugs two cable ends together, a spark
+25 page: searches a sheet with a magnifying glass
+26 json: a blank glass tile turns above the hand
+27 feed: catches a newspaper, reads it
+28 command: types on a laptop, turns the screen to me
+29 file: a folder springs open, papers fly
+30 hook: catches a parcel, opens it, warm light
+31 paint: sweeps a wide brush over the head, a dark blue stroke follows
+32 send: folds a paper plane, throws it up to the right
+33 hello: notices me, smiles, waves
+34 held LOOP: hangs by the collar, head always at the same spot, legs swing
+35 doze LOOP: asleep standing, head sinks and rises, bubble at the nose
+36 christmas: red hat, shakes a present, golden stars burst out
+37 newyear: party popper, confetti, raises a glass
+38 sankranti: flies a small red and yellow kite, left and right
+39 flag: waves a small flag of India (green is #0B6623), salutes
+40 holi: throws pink powder, clouds of colour, laughs
+41 eid: lifts a lit brass lantern, golden crescent and stars
+42 rakhi: red and gold thread around the wrist, offers sweets
+43 ganesh: marigold garland, tosses petals, offers white modak
+44 dussehra: shoots a glowing arrow up, golden sparks rain
+45 diwali: lights a clay lamp, swings a sparkler, palms together
 ```
 
 ## What the words mean
@@ -88,7 +89,7 @@ SHEETS
 | done, squash, finisher, cleared | You finish a task, a bug, something big, or the last thing for today |
 | idea, noted, reminder | An idea or a reminder is saved, a reminder rings |
 | news, good, trouble | Any alert, good news, something went wrong |
-| price, site, page, json, feed, gitlab, meeting, command, file, hook | An alert from that kind of watch |
+| price, site, page, json, feed, mail, gitlab, meeting, command, file, hook | An alert from that kind of watch |
 | guarding | You add a watch |
 | leaving, hello, doze, held | The end of the day, you are back, nobody is around, you drag it |
 | paint, send | It paints a dialog, or sends something to your phone |

@@ -191,7 +191,7 @@ public final class AppModel {
 
     /// How many things are waiting: late reminders, and alerts and answers not looked at yet.
     var waiting: Int {
-        store.reminders.count { $0.isLate(at: now, calendar: calendar) } + store.alerts.count { !$0.seen } + (ask.isAvailable ? count(of: .ask) : 0)
+        store.reminders.count { $0.isLate(at: now, calendar: calendar) } + count(of: .watch) + (ask.isAvailable ? count(of: .ask) : 0)
     }
 
     func count(of tab: Tab) -> Int {
@@ -199,7 +199,7 @@ public final class AppModel {
         case .ideas: store.ideas.count
         case .tasks: store.issues.count { $0.completedAt == nil }
         case .reminders: store.reminders.count
-        case .watch: store.alerts.count { !$0.seen }
+        case .watch: store.alerts.count { !$0.seen && !isHeldBack($0) }
         case .done: 0
         case .ask: store.chats.count { $0.isUnread }
         }
@@ -413,7 +413,7 @@ public final class AppModel {
         return url.isFileURL || (url.scheme == "wispr-flow" && url.host() == "open") ? url : Fetcher.webURL(link)
     }
 
-    static func invitation(_ place: URL) -> String { place.isFileURL ? "Show in Finder" : place.scheme == "wispr-flow" ? "Open in Wispr Flow" : "Open \(place.host() ?? "link")" }
+    static func invitation(_ place: URL) -> String { place.isFileURL ? "Show in Finder" : place.scheme == "wispr-flow" ? "Open in Wispr Flow" : place.host() == "mail.google.com" ? "Open in Gmail" : "Open \(place.host() ?? "link")" }
 
     func copy(_ text: String) {
         NSPasteboard.general.clearContents()
@@ -469,7 +469,7 @@ public final class AppModel {
         editingWatch = nil
         watchPage = .list
         askToNotify()
-        engine.checkNow(id)
+        engine.checkNow(id, byHand: false)
         return true
     }
 
@@ -497,6 +497,42 @@ public final class AppModel {
         guard save(draft), let watch = store.watches.first(where: { if case .gitlab(let known) = $0.source { Fetcher.isSameServer(known, server) } else { false } }) else { return false }
         if watch.paused { resume(watch.id) }
         return true
+    }
+
+    // MARK: Whose time it is
+
+    /// When it is the turn of a watch that belongs to one part of the day, such as private mail. nil while it is.
+    func opens(_ watch: Watch, after now: Date = .now) -> Date? {
+        guard let profile = profile(of: watch) else { return nil }
+        return prefs.calendarChoices.opens(profile, after: now, chosen: calendars.chosen, calendar: calendar)
+    }
+    /// Alerts from the other part of the day. Nothing points at them until it is their turn.
+    func isHeldBack(_ alert: Alert) -> Bool { store.watches.first { $0.id == alert.watchID }.map { opens($0, after: max(now, .now)) != nil } ?? false }
+    /// Whether any watch cares.
+    var hasTimedWatches: Bool { store.watches.contains { profile(of: $0) != nil } }
+    private func profile(of watch: Watch) -> Profile? { if case .mail(_, let picks) = watch.source { picks.profile } else { nil } }
+    func isMail(_ alert: Alert) -> Bool { store.watches.contains { if case .mail = $0.source { $0.id == alert.watchID } else { false } } }
+    /// The next moment at which an alert that nobody has looked at comes back, or has had its turn.
+    var nextTurn: Date {
+        let new = Set(store.alerts.filter { !$0.seen }.compactMap(\.watchID)), profiles = Set(store.watches.filter { new.contains($0.id) }.compactMap(profile))
+        // One is over when the other begins.
+        return profiles.isEmpty ? .distantFuture : [Profile.work, .personal].compactMap { prefs.calendarChoices.opens($0, after: .now, chosen: calendars.chosen, calendar: calendar) }.min() ?? .distantFuture
+    }
+
+    /// “Mon to Fri, 9:30 AM to 6:45 PM”. nil without any.
+    var workHours: String? {
+        let choices = prefs.calendarChoices
+        guard choices.hasWork else { return nil }
+        let days = (0..<7).map { (calendar.firstWeekday - 1 + $0) % 7 + 1 }, names = calendar.shortStandaloneWeekdaySymbols
+        // Days next to each other are named by the first and the last of them.
+        let runs = days.reduce(into: [[Int]]()) { runs, day in
+            guard choices.workdays.contains(day) else { runs.append([]); return }
+            if runs.isEmpty { runs.append([]) }
+            runs[runs.count - 1].append(day)
+        }.filter { !$0.isEmpty }
+        let when = runs.map { run in run.count > 2 ? "\(names[run[0] - 1]) to \(names[run[run.count - 1] - 1])" : run.map { names[$0 - 1] }.joined(separator: ", ") }.joined(separator: ", ")
+        func clock(_ minutes: Int) -> String { Due.clock(WrapUp.start(on: .now, minutes: minutes, calendar: calendar), calendar: calendar) }
+        return "\(when), \(clock(choices.from)) to \(clock(choices.until))"
     }
 
     private func resume(_ id: Int) {

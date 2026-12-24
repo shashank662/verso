@@ -15,6 +15,8 @@ public enum WatchSource: Hashable, Codable, Sendable {
     case feed(url: String)
     /// The user's own pipelines and to-dos on a GitLab server.
     case gitlab(server: String)
+    /// New mail in a Gmail inbox.
+    case mail(address: String, picks: MailPicks)
     /// The notes Wispr Flow makes of the user's meetings, on this Mac.
     case wispr
     /// What a shell command prints. `pick` is an optional regular expression that selects part of it.
@@ -34,7 +36,7 @@ public enum WatchSource: Hashable, Codable, Sendable {
 
     public var usesHeaders: Bool {
         switch self {
-        case .page, .json, .site, .feed, .gitlab: true
+        case .page, .json, .site, .feed, .gitlab, .mail: true
         default: false
         }
     }
@@ -44,6 +46,7 @@ public enum WatchSource: Hashable, Codable, Sendable {
         switch self {
         case .page(let url), .json(let url, _), .site(let url), .feed(let url), .gitlab(let url): url
         case .price: "query1.finance.yahoo.com"
+        case .mail: Mail.server
         case .wispr, .command, .file, .hook: nil
         }
     }
@@ -54,6 +57,7 @@ public enum WatchSource: Hashable, Codable, Sendable {
         case .page(let url), .site(let url), .feed(let url), .gitlab(let url): url
         case .price(let symbol): "https://finance.yahoo.com/quote/" + (symbol.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? symbol)
         case .file(let path, _): URL(fileURLWithPath: path).absoluteString
+        case .mail(let address, _): Mail.link(in: address)
         case .wispr: Wispr.home
         case .json, .command, .hook: nil
         }
@@ -320,7 +324,7 @@ public enum WatchJudge {
             return recovered(watch, &state, now, details: seen.details, link: seen.link)
 
         case .everything:
-            if let news = seen.news { return announce(news, seen, old, &state, now) }
+            if let news = seen.news { return announce(news, watch, seen, old, &state) }
             guard let items = seen.items else { return nil }
             let before = old.seenItems ?? [], known = Set(before)
             var listed = Set<String>()
@@ -339,7 +343,7 @@ public enum WatchJudge {
     }
 
     /// Reports what was not there before.
-    private static func announce(_ news: [News], _ seen: Finding, _ old: WatchState, _ state: inout WatchState, _ now: Date) -> AlertDraft? {
+    private static func announce(_ news: [News], _ watch: Watch, _ seen: Finding, _ old: WatchState, _ state: inout WatchState) -> AlertDraft? {
         let before = old.seenItems ?? [], known = Set(before)
         var listed = Set<String>()
         let all = news.filter { listed.insert($0.id).inserted }
@@ -348,6 +352,7 @@ public enum WatchJudge {
         // The first look only learns what is already there.
         guard old.seenItems != nil else { return nil }
         let fresh = all.filter { !known.contains($0.id) }
+        if case .mail = watch.source { return Mail.alert(for: fresh, inbox: seen.link) }
         guard let account = seen.gitlab?.account else { return fresh.first?.alert }
         // The same goes for somebody else's token.
         return old.gitlab?.account == account ? GitLab.alert(for: fresh) : nil

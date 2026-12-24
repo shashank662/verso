@@ -1,0 +1,91 @@
+import Foundation
+import Testing
+@testable import VersoCore
+
+/// Mail on the watchlist, from a new one in the inbox to the alert, at the right time of day.
+@MainActor @Suite("Mail watches")
+final class MailWatchTests: HomeTest {
+    /// An inbox in memory.
+    private final class Inbox: MailLine, @unchecked Sendable {
+        private let lock = NSLock()
+        private var mails: [Mail] = [], trouble: MailTrouble?, count = 0, passwords: [String] = []
+        func arrive(_ subject: String) { lock.withLock { let id = "\(mails.count + 1)"; mails.insert(Mail(id: id, thread: id, sender: "Anna", subject: subject, date: .now), at: 0) } }
+        var problem: MailTrouble? { get { lock.withLock { trouble } } set { lock.withLock { trouble = newValue } } }
+        var looks: Int { lock.withLock { count } }
+        var used: [String] { lock.withLock { passwords } }
+        func look(_ address: String, password: String, picks: MailPicks, known: Set<String>?) async throws(MailTrouble) -> MailLook {
+            let (mails, trouble) = lock.withLock { count += 1; passwords.append(password); return (self.mails, self.trouble) }
+            if let trouble { throw trouble }
+            return MailLook(ids: mails.map(\.id), mails: known.map { known in mails.filter { !known.contains($0.id) } } ?? Array(mails.prefix(1)))
+        }
+    }
+
+    private let inbox = Inbox(), said = Collector<[String]>(), secrets = MemorySecrets(), source = WatchSource.mail(address: "anna@example.com", picks: MailPicks(profile: .personal))
+    private func rig(every: Double = 3600) throws -> (store: Store, engine: WatchEngine, id: Int) {
+        let store = try openStore(), engine = WatchEngine(store: store, checker: Checker(mail: inbox), secrets: secrets)
+        engine.announce = { [said] in said.add($0.map(\.body)) }
+        let id = try #require(store.addWatch(name: "Mail", source: source, rule: .everything, every: every, headerVersion: 1))
+        secrets.set(["app-password": "abcdefghijklmnop"], for: id, at: source.address ?? "")
+        return (store, engine, id)
+    }
+
+    @Test func aNewMailIsToldOnce() async throws {
+        let (store, engine, id) = try rig()
+        defer { engine.stop() }
+        inbox.arrive("Old one")
+        engine.start()
+        await eventually("the first look") { store.watches[0].state.value == "1 important mail" }
+        #expect(said.all.isEmpty && inbox.used == ["abcdefghijklmnop"])
+        inbox.arrive("Contract")
+        for look in 2...3 { engine.checkNow(id); await eventually("look \(look)") { inbox.looks == look && !engine.isChecking(id) } }
+        #expect(said.all == [["Contract"]] && store.alerts.map(\.title) == ["Anna"])
+        try expectScreenMatchesDisk(store)
+        #expect(!(try String(decoding: Data(contentsOf: home.database), as: UTF8.self)).contains("abcdefghijklmnop"), "the password is not in the database")
+    }
+
+    @Test func itWaitsForItsPartOfTheDay() async throws {
+        let (store, engine, id) = try rig(every: 1)
+        defer { engine.stop() }
+        var opening: Date? = .now.addingTimeInterval(3600)
+        engine.opens = { _ in opening }
+        engine.start()
+        await eventually("the first look doesn’t wait: it says nothing and shows that it works") { store.watches[0].state.value == "Nothing new" }
+        inbox.arrive("From a friend")
+        // Whatever makes the engine look around, nobody looks into this inbox.
+        for _ in 0..<4 { engine.hoursChanged(); engine.checkNow(id, byHand: false); try await Task.sleep(for: .milliseconds(400)) }
+        #expect(inbox.looks == 1 && said.all.isEmpty && !engine.isIdle, "but it will")
+
+        opening = nil
+        engine.hoursChanged()
+        await eventually("then it is told, whenever it came") { said.all == [["From a friend"]] }
+        let end = Date.now.addingTimeInterval(1.5)
+        engine.opens = { _ in end > .now ? end : nil }
+        inbox.arrive("Another")
+        await eventually("nobody has to say that it is time") { said.count == 2 }
+        #expect(Date.now >= end)
+        // By hand it is what somebody wants to know right now.
+        engine.opens = { _ in .now.addingTimeInterval(3600) }
+        inbox.arrive("Third")
+        await eventually("(at rest)") { !engine.isChecking(id) }
+        engine.checkNow(id)
+        await eventually("asked for by hand") { said.count == 3 }
+    }
+
+    /// Otherwise nobody would know before the evening whether a new password is right.
+    @Test func oneThatIsInTroubleLooksWheneverItCan() async throws {
+        let (store, engine, id) = try rig(every: 1)
+        defer { engine.stop() }
+        engine.start()
+        await eventually("(the first look)") { store.watches[0].state.seenItems == [] }
+        inbox.problem = .refused("Make a new one.")
+        engine.checkNow(id)
+        await eventually("it is refused") { store.watches[0].state.problem == "Make a new one." }
+        engine.opens = { _ in .now.addingTimeInterval(3600) }
+        inbox.problem = nil
+        engine.checkNow(id, byHand: false)
+        await eventually("and works again") { store.watches[0].state.problem == nil }
+        let looks = inbox.looks
+        try await Task.sleep(for: .seconds(1.5))
+        #expect(inbox.looks == looks, "and from then on it waits")
+    }
+}

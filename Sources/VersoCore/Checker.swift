@@ -7,11 +7,12 @@ public struct Checker: Sendable {
     private let onlineProbe: String
     /// Where Wispr Flow keeps its notes.
     public let wispr: URL
+    private let mailbox: any MailLine
 
-    /// The addresses and the folder can point to something made up in tests.
+    /// The addresses, the folder and the way to the mail can lead to something made up in tests.
     public init(fetcher: Fetcher = Fetcher(), priceHost: String = "https://query1.finance.yahoo.com",
-                onlineProbe: String = "http://captive.apple.com/hotspot-detect.html", wispr: URL = Wispr.folder) {
-        (self.fetcher, self.priceHost, self.onlineProbe, self.wispr) = (fetcher, priceHost, onlineProbe, wispr)
+                onlineProbe: String = "http://captive.apple.com/hotspot-detect.html", wispr: URL = Wispr.folder, mail: any MailLine = Gmail()) {
+        (self.fetcher, self.priceHost, self.onlineProbe, self.wispr, self.mailbox) = (fetcher, priceHost, onlineProbe, wispr, mail)
     }
 
     /// Performs the check. Before blaming the other side for a failure, makes sure this Mac is really online: hotel
@@ -61,6 +62,7 @@ public struct Checker: Sendable {
                     return .found(Finding(value: items.first?.title ?? "No entries yet", etag: reply.etag, items: items))
                 }
             case .gitlab(let server): return try await gitlab(server, headers, known)
+            case .mail(let address, let picks): return await mail(address, picks, headers, known)
             case .wispr: return Wispr.check(in: wispr, etag: etag, known: known)
             case .command(let line, let pick): return await command(line, pick)
             case .file, .hook: return .same
@@ -135,6 +137,16 @@ public struct Checker: Sendable {
             }
         }
         return .unreadable("GitLab’s answers don’t fit together")
+    }
+
+    private func mail(_ address: String, _ picks: MailPicks, _ headers: [String: String], _ known: WatchState) async -> CheckResult {
+        guard let password = headers.values.first, !password.isEmpty else { return .unreadable("It needs an app password") }
+        do {
+            let look = try await mailbox.look(address, password: password, picks: picks, known: known.seenItems.map(Set.init))
+            return .found(Mail.finding(look, address, picks, isFirst: known.seenItems == nil))
+        } catch {
+            return switch error { case .offline: .offline; case .refused(let why): .unreadable(why); case .failed(let why): .down(why) }
+        }
     }
 
     /// A check that ended early, with its outcome.

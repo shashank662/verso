@@ -7,7 +7,7 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
     case idle, speaking, paint, listening, idea, task, story, noted, reminder, done, leaving, send, hello, held, doze
     case strike, finisher, bug, squash, guarding, cleared
     case news, good, trouble
-    case price, site, page, json, feed, gitlab, meeting, command, file, hook
+    case price, site, page, json, feed, mail, gitlab, meeting, command, file, hook
     case christmas, newyear, sankranti, flag, holi, eid, rakhi, ganesh, dussehra, diwali
 
     var id: Self { self }
@@ -16,7 +16,7 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
     /// The moments that deserve more than a nod.
     static let moves: [Pose] = [.strike, .finisher, .bug, .squash, .guarding, .cleared]
     static let alerts: [Pose] = [.news, .good, .trouble]
-    static let watches: [Pose] = [.price, .site, .page, .json, .feed, .gitlab, .meeting, .command, .file, .hook]
+    static let watches: [Pose] = [.price, .site, .page, .json, .feed, .mail, .gitlab, .meeting, .command, .file, .hook]
     static let festive: [Pose] = [.christmas, .newyear, .sankranti, .flag, .holi, .rakhi, .ganesh, .dussehra, .diwali, .eid]
 
     var title: String {
@@ -50,6 +50,7 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
         case .page: "Web page"
         case .json: "JSON value"
         case .feed: "Feed"
+        case .mail: "Mail"
         case .gitlab: "GitLab"
         case .meeting: "Meeting notes"
         case .command: "Command"
@@ -99,6 +100,7 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
         case .page: WatchDraft.Kind.page.symbol
         case .json: WatchDraft.Kind.json.symbol
         case .feed: WatchDraft.Kind.feed.symbol
+        case .mail: WatchDraft.Kind.mail.symbol
         case .gitlab: WatchDraft.Kind.gitlab.symbol
         case .meeting: WatchDraft.Kind.wispr.symbol
         case .command: WatchDraft.Kind.command.symbol
@@ -147,7 +149,7 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
         case .held: [0.16, 0.13, 0.16, 0.13, 0.13, 0.16, 0.13]
         case .doze: [0.60, 0.40, 0.70, 0.80, 0.40, 0.35, 0.45]
         case .christmas, .newyear, .sankranti, .flag, .holi, .eid, .rakhi, .ganesh, .dussehra, .diwali: [0.34, 0.42, 0.46, 0.48, 0.48, 0.50, 0.62]
-        case .idle, .speaking, .listening, .idea, .task, .story, .noted, .done, .leaving, .hello, .news, .good, .price, .site, .page, .json, .feed, .gitlab, .meeting, .command, .file, .hook: []
+        case .idle, .speaking, .listening, .idea, .task, .story, .noted, .done, .leaving, .hello, .news, .good, .price, .site, .page, .json, .feed, .mail, .gitlab, .meeting, .command, .file, .hook: []
         }
     }
 
@@ -172,6 +174,7 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
             case .page: .page
             case .json: .json
             case .feed: .feed
+            case .mail: .mail
             case .gitlab: .gitlab
             case .wispr: .meeting
             case .command: .command
@@ -246,6 +249,8 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
             ("examining a small glowing number tile", ["a blank glowing tile floats above the open hand", "the tile turns slowly to the side", "the tile seen from its edge", "the tile turns back, now in a different colour", "eyebrows go up", "tapping the tile with one finger", "the tile settles, a nod"])
         case .feed:
             ("catching a newspaper", ["looking up", "a rolled newspaper flies in from the side", "reaching for it", "catching it", "unfolding it", "reading, eyebrows up", "holding it up towards the viewer"])
+        case .mail:
+            ("receiving a letter", ["looking up, one hand ready", "a sealed envelope flutters down from above", "catching it between two fingers", "breaking the seal with the thumb", "unfolding the letter", "reading the first line, eyebrows up", "holding the letter out towards the viewer"])
         case .gitlab:
             ("launching a tiny rocket from the open palm", ["neutral, a tiny toy rocket stands on the open palm", "leaning in, a small spark at the rocket's end", "smoke puffs out around the hand", "the rocket lifts off, eyes follow it", "the rocket high above, a thin trail of smoke", "shielding the eyes with one hand, looking up, a grin", "neutral, proud"])
         case .meeting:
@@ -315,7 +320,7 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
     // MARK: For an agent
 
     /// Those seen most often come first, so that it is fine to stop early.
-    private static let bySight: [Pose] = [.speaking, .paint, .done, .task, .idea, .news, .good, .meeting, .gitlab, .leaving, .held, .listening, .noted, .send, .hello, .doze, .strike, .story]
+    private static let bySight: [Pose] = [.speaking, .paint, .done, .task, .idea, .news, .good, .mail, .meeting, .gitlab, .leaving, .held, .listening, .noted, .send, .hello, .doze, .strike, .story]
 
     /// Everything somebody needs who makes the sheets with an image generator and can work with files on their own.
     static func brief(for poses: [Pose]) -> String {
@@ -388,6 +393,7 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
         case .page: "moves a magnifying glass over a sheet of paper, finds a bright spot"
         case .json: "a small blank glass tile turns above the open hand and changes colour"
         case .feed: "catches a rolled newspaper, unfolds it, reads with raised eyebrows"
+        case .mail: "catches a letter that flutters down, opens it, reads the first line with raised eyebrows"
         case .gitlab: "holds a tiny toy rocket on the open palm, it lifts off in a puff of smoke, looks up after it with a grin"
         case .meeting: "writes quickly into a small notebook with a quill, tears out the page and hands it to the viewer"
         case .command: "sits typing on a small laptop, presses one last key, turns the screen to the viewer"
