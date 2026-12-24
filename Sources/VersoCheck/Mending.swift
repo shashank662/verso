@@ -258,6 +258,11 @@ extension Drive {
 
         // Typed words are worth more than heard ones
         if let voice = store.addVoice(file: "none.m4a", duration: 1, peaks: []) {
+            controller.voice.read = { _, _ in "heard" }
+            await controller.voice.pickUp()
+            expect(store.ideas.first { $0.id == voice }?.transcript == Idea.Transcript.none, "automatic transcription stays off")
+            await controller.voice.transcribe(voice)
+            expect(store.ideas.first { $0.id == voice }?.body == "heard", "Turn into text works even when automatic transcription is off")
             store.editIdea(voice, body: "typed")
             store.finishIdea(voice)
             store.setTranscript(voice, .done, text: "heard")

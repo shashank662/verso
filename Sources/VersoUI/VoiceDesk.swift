@@ -112,22 +112,24 @@ public final class VoiceDesk {
         guard let done = await VoiceFiles.finish(raw) else { return }
         guard let id = store.addVoice(file: done.file, duration: done.duration, peaks: done.peaks, labels: labels) else { return }
         if !recovered { onSaved(id) }
-        await transcribe(id)
+        await transcribe(id, automatically: true)
     }
 
     /// Finishes what an earlier run could not: recordings cut off by a crash, and ones still waiting for text.
     func pickUp() async {
         for file in VoiceFiles.orphans(in: store.home.voice, known: store.knownRecordings()) { await keep(file, labels: ["recovered"], recovered: true) }
-        for idea in store.ideas where idea.transcript == .pending { await transcribe(idea.id) }
+        for idea in store.ideas where idea.transcript == .pending { await transcribe(idea.id, automatically: true) }
     }
 
-    func transcribe(_ id: Int) async {
+    @ObservationIgnored var read: (URL, Locale) async throws -> String = { try await Transcriber.transcribe($0, language: $1) }
+
+    func transcribe(_ id: Int, automatically: Bool = false) async {
         guard let idea = store.ideas.first(where: { $0.id == id }), let name = idea.audioFile, transcribing.insert(id).inserted else { return }
         defer { transcribing.remove(id) }
-        guard prefs.transcribes else { store.setTranscript(id, .none); return }
+        guard !automatically || prefs.transcribes else { store.setTranscript(id, .none); return }
         store.setTranscript(id, .pending)
         do {
-            let text = try await Transcriber.transcribe(store.home.voice.appending(path: name), language: Locale(identifier: prefs.language))
+            let text = try await read(store.home.voice.appending(path: name), Locale(identifier: prefs.language))
             store.setTranscript(id, .done, text: text)
         } catch { store.setTranscript(id, .failed) }
     }
