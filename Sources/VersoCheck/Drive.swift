@@ -939,17 +939,18 @@ enum Drive {
         controller.prefs.opacity = 1
         controller.start(); controller.showPanel(.ideas); await pause(300)
         let accent = controller.model.accent
-        for opacity in [0.9, 0.62, 0.317, 0.2, 0.1, 0] {
+        var glass: NSView?
+        for opacity in [0.9, 0.62, 0.317, 0.21, 0.2, 0.19, 0.1, 0] {
             controller.prefs.opacity = opacity
             await eventually("the window follows the slider") { Look.shared.opacity == opacity }
-            let surface = controller.panel?.surface, pane = controller.panel?.contentView as? Pane
-            await eventually("clear glass below a fifth, and a glow so that words can be read on it") {
-                (pane?.glass.style == .clear) == (opacity < 0.2) && (surface?.pages.shadow != nil) == (opacity < 0.2)
-            }
+            let pane = controller.panel?.contentView as? Pane
+            expect(glass == nil || pane?.glass === glass, "it is the same glass at every step, so nothing jumps on the way", "\(opacity)")
+            glass = pane?.glass
+            await eventually("words get a soft edge once much shines through") { (controller.panel?.surface?.pages.shadow != nil) == (opacity < 0.55) }
             await pause(60)
             guard let layer = controller.panel?.surface?.layer, let ground = layer.backgroundColor.flatMap({ NSColor(cgColor: $0) })?.usingColorSpace(.sRGB) else { expect(false, "the window has a ground"); continue }
             let isDark = controller.panel?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua, palette = Palette.named(.tokyoNight), wanted = Theme.hex(isDark ? palette.dark.ground : palette.light.ground)
-            expect(abs(ground.alphaComponent - Glass.wash(opacity)) < 0.01, "only the ground lets more through", "\(ground.alphaComponent) at \(opacity)")
+            expect(abs(ground.alphaComponent - opacity) < 0.01, "only the ground lets more through", "\(ground.alphaComponent) at \(opacity)")
             expect(abs(ground.redComponent - wanted.redComponent) < 0.01 && abs(ground.greenComponent - wanted.greenComponent) < 0.01 && abs(ground.blueComponent - wanted.blueComponent) < 0.01, "and keeps its colour")
             expect(controller.model.accent == accent, "the highlight colour stays")
         }
