@@ -94,7 +94,7 @@ struct WelcomeView: View {
         guard startsAtLogin != model.startsAtLogin else { return }
         do { try model.startAtLogin(startsAtLogin) } catch {
             // No reason to be stuck here.
-            model.remark = SpeechNote(title: "I can’t start at login", text: "\(error.localizedDescription) You can try again in Settings.", tint: Theme.warn)
+            model.remark = SpeechNote(title: "I can’t start at login", text: "\(error.localizedDescription) You can try again in Settings.", mood: .warn)
         }
         startsAtLogin = model.startsAtLogin
     }

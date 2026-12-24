@@ -141,12 +141,6 @@ struct SettingsView: View {
                         FilterChip(title: "Verso", isOn: prefs.usesBubble) { prefs.usesBubble = true }
                         FilterChip(title: "macOS notifications", isOn: !prefs.usesBubble) { prefs.usesBubble = false; model.askToNotify() }
                     }
-                    if prefs.usesBubble {
-                        row("Dialog") {
-                            FilterChip(title: "Painted", isOn: prefs.paintsDialog) { prefs.paintsDialog = true }
-                            FilterChip(title: "Speech bubble", isOn: !prefs.paintsDialog) { prefs.paintsDialog = false }
-                        }
-                    }
                     if !prefs.usesBubble, !model.canNotify {
                         HStack { Text("Notifications are turned off for Verso in macOS.").font(Theme.small).foregroundStyle(Theme.late); Spacer(); Button("Open System Settings") { SystemSettings.open(.notifications) }.buttonStyle(QuietButtonStyle()) }
                     }

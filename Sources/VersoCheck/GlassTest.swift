@@ -68,7 +68,7 @@ extension GlassTest {
         for (i, wait) in [60, 60, 90, 250, 500, 1700].enumerated() {
             if i == 0 {
                 controller.say(SpeechNote(title: "quiz: pipeline passed", text: "Preload the next question while the student is still answering", details: [Detail("Branch", "feature/preload"), Detail("Took", "4 min")],
-                                          tint: Theme.good, choices: [.init(title: "Open", isMain: true) {}, .init(title: "Details") {}]))
+                                          mood: .good, choices: [.init(title: "Open", isMain: true) {}, .init(title: "Details") {}]))
             }
             try? await Task.sleep(for: .milliseconds(wait))
             shoot("\(i)")

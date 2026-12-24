@@ -494,7 +494,7 @@ extension Drive {
         (controller.prefs.wrapsUp, controller.prefs.usesBubble) = (false, true)
         controller.start()
         await pause(150)
-        var flying: Int { NSApp.windows.count { $0 is Flakes && $0.isVisible } }
+        var flying: Int { NSApp.windows.count { $0 is Parting && $0.isVisible } }
         /// Takes hold of the dialog and moves it this far within this time.
         func pull(_ way: CGVector, seconds: Double) {
             guard let note = controller.notes.first else { return expect(false, "(there is something to pull)") }
@@ -512,19 +512,22 @@ extension Drive {
         await eventually("and it swings back to where it was") { bubble.frame.origin == home.origin && Motion.running == 0 }
         pull(CGVector(dx: -110, dy: 40), seconds: 0.09)
         expect(controller.notes.map(\.title) == ["Second"], "a flick throws it away", "\(controller.notes.map(\.title))")
-        expect(bubble.isVisible && flying == 1, "the next one is there while the paint of the last is still flying", "\(flying)")
+        expect(bubble.isVisible && flying == 1, "the next one is there while the last one is still flying off", "\(flying)")
         await pause(500)
         pull(CGVector(dx: -300, dy: 0), seconds: 1.5)
         expect(controller.notes.isEmpty && !bubble.isVisible, "carried far enough, it goes as well")
         await eventually("and nothing is left on the screen", seconds: 4) { flying == 0 }
 
-        // The same with a bubble, which has no paint to blow away
-        controller.prefs.paintsDialog = false
-        controller.announce([try await alert(controller, "Third", level: .warning)])
+        // Closed with its cross it shrinks back to him, and with Reduce Motion it is simply gone
+        controller.announce([try await alert(controller, "Third", level: .warning), try await alert(controller, "And third", level: .warning)])
         await pause(500)
-        pull(CGVector(dx: 100, dy: 60), seconds: 0.08)
-        expect(controller.notes.isEmpty && !bubble.isVisible && flying == 0, "a speech bubble can be thrown away too")
-        controller.prefs.paintsDialog = true
+        controller.notes.first.map(controller.dismiss)
+        expect(bubble.isVisible && flying == 1, "the last one shrinks away behind the next one")
+        await eventually("in no time") { flying == 0 }
+        Motion.reducedForTests = true
+        controller.notes.first.map(controller.dismiss)
+        expect(!bubble.isVisible && flying == 0, "with Reduce Motion it is simply gone")
+        Motion.reducedForTests = nil
         // Moving the icon in the middle of it takes nothing away
         controller.announce([try await alert(controller, "Fourth", level: .warning)])
         await pause(300)

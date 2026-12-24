@@ -471,7 +471,7 @@ extension Controller {
         }
         phone.complain = { [weak self] why in
             guard let self else { return }
-            say(SpeechNote(title: "That didn’t reach your iPhone", text: why, tint: Theme.warn, choices: [.init(title: "Settings", isMain: true) { [weak self] in self?.model.setUpPhone() }]))
+            say(SpeechNote(title: "That didn’t reach your iPhone", text: why, mood: .warn, choices: [.init(title: "Settings", isMain: true) { [weak self] in self?.model.setUpPhone() }]))
         }
     }
 

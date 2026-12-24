@@ -344,7 +344,7 @@ extension Drive {
         await eventually("(and back)") { isBack() }
 
         // What he would have said in passing is written there
-        controller.say(SpeechNote(title: "I can’t wear that", text: "It isn’t a picture", tint: Theme.warn, lasts: 6))
+        controller.say(SpeechNote(title: "I can’t wear that", text: "It isn’t a picture", mood: .warn, lasts: 6))
         expect(await hands.sees("I can’t wear that. It isn’t a picture"), "a remark is written there")
         expect(isBack() && controller.notes.count == 2, "and nothing covers anything")
         await click("Dismiss", controller)
@@ -542,7 +542,7 @@ extension Drive {
         await pause(300)
         Shell2.shoot(window, "\(folder)/welcome-3-both-\(theme).png")
         await click("Connect GitLab", controller); await pause(300)
-        model.remark = SpeechNote(title: "I can’t find your GitLab sign-in", text: "Sign in with glab auth login, or add GitLab with a token of your own under Watch.", tint: Theme.warn)
+        model.remark = SpeechNote(title: "I can’t find your GitLab sign-in", text: "Sign in with glab auth login, or add GitLab with a token of your own under Watch.", mood: .warn)
         if let alert = controller.store.alerts.first { controller.announce([alert]) }
         await pause(300)
         Shell2.shoot(window, "\(folder)/welcome-3-remark-\(theme).png")

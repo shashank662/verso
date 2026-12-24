@@ -6,27 +6,14 @@ import SwiftUI
 @testable import VersoCore
 @testable import VersoUI
 
-/// Films a dialog being painted, read and wiped off, without a screen: Core Animation draws the very same layers into memory, for
-/// one moment after the other. So it can be looked at frame by frame, also while the Mac is locked.
+/// Films the scenery of the special days without a screen: Core Animation draws the very same layers into memory, for one moment
+/// after the other. So it can be looked at frame by frame, also while the Mac is locked.
 @MainActor
-enum PaintFilm {
-    static let size = CGSize(width: 560, height: 420), scale: CGFloat = 2
-
-    /// The words as they are on screen, but as a picture: a view without a window doesn't draw itself.
-    private static func words(_ note: SpeechNote, _ controller: Controller) async throws -> (view: NSView, size: CGSize) {
-        controller.prefs.usesBubble = true
-        controller.say(note)
-        try? await Task.sleep(for: .seconds(4))
-        guard let content = controller.bubble?.balloon.content, let shot = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { throw CheckProblem("The words could not be drawn") }
-        content.cacheDisplay(in: content.bounds, to: shot)
-        let view = NSView(frame: content.bounds)
-        view.wantsLayer = true
-        view.layer?.contents = shot.cgImage
-        return (view, content.bounds.size)
-    }
+enum SceneFilm {
+    static let scale: CGFloat = 2
 
     /// `start` is when its animations were added.
-    private static func film(_ root: CALayer, from start: CFTimeInterval, seconds: Double, rate: Double, over backdrop: CGImage, size: CGSize = size) throws -> [CGImage] {
+    private static func film(_ root: CALayer, from start: CFTimeInterval, seconds: Double, rate: Double, over backdrop: CGImage, size: CGSize) throws -> [CGImage] {
         guard let device = MTLCreateSystemDefaultDevice() else { throw CheckProblem("There is no graphics chip to ask") }
         let (w, h) = (Int(size.width * scale), Int(size.height * scale)), format = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
         format.usage = [.renderTarget, .shaderRead]
@@ -132,79 +119,5 @@ enum PaintFilm {
             try await video(frames.map { ($0, 1 / rate) }, to: out.appending(path: "\(festival.rawValue).mp4"), rounds: 1)
             print("\(festival.rawValue): \(frames.count) frames")
         }
-    }
-
-    static func run(to folder: String, figure: String?) async throws {
-        let out = URL(filePath: folder, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        let controller = try await makeController(demo: false), model = controller.model
-        controller.prefs.appearance = .dark
-        controller.prefs.wrapsUp = false
-        controller.start()
-        try? await Task.sleep(for: .milliseconds(300))
-        let note = SpeechNote(title: "Notes are ready: Quiz release planning", text: "The release moves to Monday, so the quiz page gets one more round of testing.",
-                              details: [Detail("You", "Test the quiz page on a slow phone"), Detail("You", "Send the numbers to Ada Lovelace")], tint: model.accent.color,
-                              choices: [.init(title: "Add my 2 to-dos", isMain: true) {}, .init(title: "Open") {}, .init(title: "Details") {}])
-        let words = try await words(note, controller), seed: UInt64 = 12, speaker = CGRect(x: 400, y: 14, width: 62, height: 84)
-
-        // The backdrop with whoever speaks
-        let (w, h) = (Int(size.width * scale), Int(size.height * scale))
-        guard let page = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-              let sky = CGGradient(colorsSpace: nil, colors: [Theme.hex(0x3B4A6B).cgColor, Theme.hex(0xB79C86).cgColor, Theme.hex(0x4B6584).cgColor] as CFArray, locations: [0, 0.6, 1]) else { return }
-        page.scaleBy(x: scale, y: scale)
-        page.drawLinearGradient(sky, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
-        if let figure, let source = CGImageSourceCreateWithURL(URL(filePath: figure) as CFURL, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
-            let width = speaker.height * CGFloat(image.width) / CGFloat(image.height)
-            page.interpolationQuality = .high
-            page.draw(image, in: CGRect(x: speaker.midX - width / 2, y: speaker.minY, width: width, height: speaker.height))
-        }
-        guard let backdrop = page.makeImage() else { return }
-
-        func balloon() -> (Balloon, CGRect) {
-            let balloon = Balloon(), spot = Placement.speech(size: words.size, speaker: speaker, in: CGRect(origin: .zero, size: size), gap: Brush.reach), place = spot.box.insetBy(dx: -Balloon.room, dy: -Balloon.room)
-            balloon.appearance = NSAppearance(named: .darkAqua)
-            balloon.paint = seed
-            balloon.tint = NSColor(model.accent.color)
-            balloon.frame = place
-            balloon.fill(with: words.view)
-            balloon.point(at: CGPoint(x: spot.tip.x - place.minX, y: spot.tip.y - place.minY), side: spot.side)
-            return (balloon, place)
-        }
-        /// Views only put their layers together inside of a window, so this does it for them.
-        func tree(_ view: NSView) -> CALayer {
-            let layer = view.layer ?? CALayer()
-            layer.frame = view.frame
-            for child in view.subviews { let below = tree(child); if below.superlayer !== layer { layer.addSublayer(below) } }
-            return layer
-        }
-        let rate = 60.0
-        Motion.reducedForTests = false
-        let (first, place) = balloon()
-        let painted = CALayer(); painted.addSublayer(tree(first))
-        let begin = CACurrentMediaTime()
-        first.brushOn()
-        let paint = try film(painted, from: begin, seconds: 0.8, rate: rate, over: backdrop)
-        let (second, _) = balloon(), end = CACurrentMediaTime()
-        let flakes = Flakes(second.detach(), at: place, colors: first.colors, route: first.route, wind: CGVector(dx: 85, dy: 46), begins: end), blown = CALayer()
-        // Out of its window, or its layers belong to that and are drawn nowhere else.
-        if let view = flakes.contentView {
-            let place = flakes.frame
-            flakes.contentView = nil
-            view.frame = place
-            blown.addSublayer(tree(view))
-            if ProcessInfo.processInfo.environment["VERSO_LAYERS"] != nil {
-                func list(_ layer: CALayer, _ depth: Int) { print(String(repeating: "  ", count: depth), type(of: layer), layer.frame, "mask", layer.mask != nil, layer.mask?.animationKeys() ?? [], layer.contents == nil ? "" : "picture"); (layer.sublayers ?? []).forEach { list($0, depth + 1) } }
-                list(blown, 0)
-            }
-        }
-        let wipe = try film(blown, from: end, seconds: 1.3, rate: rate, over: backdrop)
-        let film = paint.map { (image: $0, seconds: 1 / rate) } + [(paint.last!, 1.1)] + wipe.map { ($0, 1 / rate) } + [(backdrop, 0.5)]
-        try await video(film.map { (image: $0.0, seconds: $0.1) }, to: out.appending(path: "dialog.mp4"))
-        for (name, frames, picks) in [("paint", paint, [4, 10, 16, 22, 28, 36]), ("wipe", wipe, [2, 8, 14, 20, 32, 48])] {
-            for pick in picks where frames.indices.contains(pick) { try NSBitmapImageRep(cgImage: frames[pick]).representation(using: .png, properties: [:])?.write(to: out.appending(path: String(format: "%@-%02d.png", name, pick))) }
-        }
-        print("\(paint.count) and \(wipe.count) frames")
-        controller.stop()
-        try? FileManager.default.removeItem(at: controller.store.home.root)
     }
 }

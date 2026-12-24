@@ -208,21 +208,18 @@ enum Shots {
             await calendars("rest", .full, [google, office, PretendCalendars.contacts], further: 600)
             controller.closePanel()
             Motion.reducedForTests = true    // all of it is there at once
-            for paints in [true, false] {
-                controller.prefs.paintsDialog = paints
-                func said(_ name: String, _ events: [(String, String)]) async {
-                    controller.notes.forEach(controller.dismiss)
-                    controller.prefs.heard = [:]
-                    controller.prefs.calendarChoices.accounts["g1"]?.saysEverything = true
-                    mac.events = events.map { PretendCalendars.event($0.0, $0.1, calendar: calendar) }
-                    await desk.look()
-                    await shoot("calendars-\(name)-\(paints ? "painted" : "bubble")", controller.bubble)
-                }
-                await said("one", [("Priya's birthday", "2026-12-26")])
-                await said("tomorrow", [("Anna & Ben's 10th wedding anniversary", "2026-12-27")])
-                await said("several", [("Priya bday", "2026-12-26"), ("Anna & Ben anniversary", "2026-12-27"), ("Golden wedding anniversary of Mr and Mrs Longname-Otherwise", "2026-12-26")])
-                await said("soon", [("Design review", "2026-12-26T11:05")])
+            func said(_ name: String, _ events: [(String, String)]) async {
+                controller.notes.forEach(controller.dismiss)
+                controller.prefs.heard = [:]
+                controller.prefs.calendarChoices.accounts["g1"]?.saysEverything = true
+                mac.events = events.map { PretendCalendars.event($0.0, $0.1, calendar: calendar) }
+                await desk.look()
+                await shoot("calendars-\(name)-said", controller.bubble)
             }
+            await said("one", [("Priya's birthday", "2026-12-26")])
+            await said("tomorrow", [("Anna & Ben's 10th wedding anniversary", "2026-12-27")])
+            await said("several", [("Priya bday", "2026-12-26"), ("Anna & Ben anniversary", "2026-12-27"), ("Golden wedding anniversary of Mr and Mrs Longname-Otherwise", "2026-12-26")])
+            await said("soon", [("Design review", "2026-12-26T11:05")])
             controller.notes.forEach(controller.dismiss)
             Motion.reducedForTests = nil
         }
@@ -260,7 +257,7 @@ enum Shots {
         }
         if wanted("pipeline") {
             controller.prefs.usesBubble = true
-            controller.say(SpeechNote(title: "quiz: pipeline passed", text: "Preload the next question while the student is still answering", details: [Detail("Branch", "feature/preload"), Detail("Took", "6 min")], tint: Theme.good,
+            controller.say(SpeechNote(title: "quiz: pipeline passed", text: "Preload the next question while the student is still answering", details: [Detail("Branch", "feature/preload"), Detail("Took", "6 min")], mood: .good,
                                       choices: [.init(title: "Open", isMain: true) {}, .init(title: "Details") {}]))
             try? await Task.sleep(for: .seconds(3))
             await shoot("pipeline", controller.bubble)

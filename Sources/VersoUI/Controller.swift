@@ -255,7 +255,7 @@ public final class Controller {
         store.remindersChanged = { [weak self] in self?.planReminders() }
         model.calendars.changed = { [weak self] in self?.lookAtClock() }
         model.calendars.lost = { [weak self] in
-            self?.say(SpeechNote(title: "I can’t see your calendars any more", text: "So I can’t tell you about birthdays. The settings say what to do, under Calendars.", tint: Theme.warn, choices: [.init(title: "Settings", isMain: true) { [weak self] in self?.showPanel(settings: true) }]))
+            self?.say(SpeechNote(title: "I can’t see your calendars any more", text: "So I can’t tell you about birthdays. The settings say what to do, under Calendars.", mood: .warn, choices: [.init(title: "Settings", isMain: true) { [weak self] in self?.showPanel(settings: true) }]))
         }
         notifier.onResponse = { [weak self] in self?.respond(to: $0) }
         hotkeys.onPress = { [weak self] action in
@@ -269,9 +269,9 @@ public final class Controller {
     }
 
     private func greet() {
-        if let note = store.recoveryNote { say(SpeechNote(title: "Your data was repaired", text: note, tint: Theme.warn)) }
+        if let note = store.recoveryNote { say(SpeechNote(title: "Your data was repaired", text: note, mood: .warn)) }
         if isCareful {
-            say(SpeechNote(title: "Starting carefully", text: "Verso closed unexpectedly a few times in a row, so this time it left out your custom icon, the watchlist and your calendars.", tint: Theme.warn, choices: [
+            say(SpeechNote(title: "Starting carefully", text: "Verso closed unexpectedly a few times in a row, so this time it left out your custom icon, the watchlist and your calendars.", mood: .warn, choices: [
                 .init(title: "Turn them back on", isMain: true) { [weak self] in self?.isCareful = false; self?.loadIcon(); self?.startWatching() },
             ]))
         }
@@ -394,7 +394,7 @@ public final class Controller {
 
     private func sayProblem() {
         guard let problem = store.problem else { return }
-        say(SpeechNote(title: "That didn’t work", text: problem, tint: Theme.warn, lasts: 8))
+        say(SpeechNote(title: "That didn’t work", text: problem, mood: .warn, lasts: 8))
     }
 
     private func registerShortcuts() { model.refusedShortcuts = hotkeys.register(prefs.shortcuts) }
@@ -749,7 +749,7 @@ public final class Controller {
             case .success(let file):
                 wear(file, for: .idle, who)
                 iconWindow.icon.react(.happy)
-            case .failure(let problem): say(SpeechNote(title: "I can’t wear that", text: problem.message, tint: Theme.warn, lasts: 6))
+            case .failure(let problem): say(SpeechNote(title: "I can’t wear that", text: problem.message, mood: .warn, lasts: 6))
             }
         }
     }
@@ -789,7 +789,7 @@ public final class Controller {
                 guard prefs.persona(named: persona.name) == nil else { persona.files.forEach(removePicture); become(persona.name); return }
                 prefs.add(persona)
                 become(persona.name)
-            } catch { say(SpeechNote(title: "\(cast.name) can’t come", text: (error as? CheckProblem)?.message ?? error.localizedDescription, tint: Theme.warn, lasts: 8)) }
+            } catch { say(SpeechNote(title: "\(cast.name) can’t come", text: (error as? CheckProblem)?.message ?? error.localizedDescription, mood: .warn, lasts: 8)) }
         }
     }
 
@@ -868,7 +868,7 @@ public final class Controller {
                 guard who == prefs.persona.name else { return }
                 if name.hasSuffix(Resting.mark), let festival = Festival.allCases.first(where: { $0.pose == pose }) { model.tryFestival(festival) }
                 else { perform([pose], else: nil, for: pose.rounds == nil ? 2 : nil) }
-            case .failure(let problem): say(SpeechNote(title: "I can’t use that one", text: problem.message, tint: Theme.warn, lasts: 6))
+            case .failure(let problem): say(SpeechNote(title: "I can’t use that one", text: problem.message, mood: .warn, lasts: 6))
             }
         }
     }
@@ -908,7 +908,7 @@ public final class Controller {
             defer { model.isDressing = false }
             let sets = await Task.detached { Self.sheetSets(in: folder) }.value
             guard !sets.isEmpty else {
-                say(SpeechNote(title: "I can’t find any moves in there", text: "The pictures have to be named after their occasion, such as speaking.png.", tint: Theme.warn, lasts: 8))
+                say(SpeechNote(title: "I can’t find any moves in there", text: "The pictures have to be named after their occasion, such as speaking.png.", mood: .warn, lasts: 8))
                 return
             }
             var refused: [String] = [], learned: [Pose] = [], arrived: [String] = [], who = current
@@ -944,9 +944,9 @@ public final class Controller {
             if let last = arrived.last {
                 become(last)
                 let moves = learned.isEmpty ? "" : "\(learned.count) \(learned.count == 1 ? "move" : "moves") learned. "
-                say(SpeechNote(title: arrived.count == 1 ? "\(last) is here" : "\(arrived.count) characters are here", text: (moves + trouble).trimmingCharacters(in: .whitespaces), tint: refused.isEmpty ? Theme.good : Theme.warn, lasts: 8))
+                say(SpeechNote(title: arrived.count == 1 ? "\(last) is here" : "\(arrived.count) characters are here", text: (moves + trouble).trimmingCharacters(in: .whitespaces), mood: refused.isEmpty ? .good : .warn, lasts: 8))
             } else {
-                say(SpeechNote(title: learned.isEmpty ? "I can’t use these" : learned.count == 1 ? "\(who) has a new move" : "\(who) has \(learned.count) new moves", text: trouble, tint: learned.isEmpty ? Theme.warn : Theme.good, lasts: 8))
+                say(SpeechNote(title: learned.isEmpty ? "I can’t use these" : learned.count == 1 ? "\(who) has a new move" : "\(who) has \(learned.count) new moves", text: trouble, mood: learned.isEmpty ? .warn : .good, lasts: 8))
                 if preview == nil, who == prefs.persona.name, let first = learned.first(where: { $0.rounds != nil }) { perform([first], else: nil) }
             }
             if let preview, preview.who == prefs.persona.name {
@@ -1277,7 +1277,7 @@ public final class Controller {
 
     func say(_ note: SpeechNote) {
         // The setup has a line of its own for what needs no answer. What went well can be seen in it.
-        if isSettingUp, note.alerts.isEmpty, note.choices.isEmpty, !note.isUrgent { model.remark = note.tint == Theme.good ? nil : note; return }
+        if isSettingUp, note.alerts.isEmpty, note.choices.isEmpty, !note.isUrgent { model.remark = note.mood == .good ? nil : note; return }
         if note.lasts != nil, note.alerts.isEmpty {
             // A passing remark is about this moment. It goes first, briefly, and what needs an answer returns after it.
             notes.removeAll { $0.lasts != nil && $0.alerts.isEmpty }
@@ -1294,7 +1294,7 @@ public final class Controller {
         showWelcome(isSettingUp && isFree && next == nil)
         guard let note = next, isFree else { hideBubble(); return }
         model.notesWaiting = open.count - 1
-        let window = bubble ?? SpeechWindow(), paint = prefs.paintsDialog ? note.seed : nil
+        let window = bubble ?? SpeechWindow(), isAnother = showing != note
         bubble = window
         if window.isVisible, let showing, showing == note, showing.title == note.title, showing.text == note.text, showing.details == note.details { fitBubble(); return }
         noteTimer?.cancel()
@@ -1302,14 +1302,14 @@ public final class Controller {
         showing = note
         let isSpoken = !note.isSaid && !Motion.isReduced
         if let i = notes.firstIndex(of: note) { notes[i].isSaid = true }
-        let host = ClickThroughHost(rootView: SpeechBubble(note: note, model: model, isSpoken: isSpoken, isPainted: paint != nil, close: { [weak self] in self?.dismiss(note) }, clearAll: { [weak self] in self?.dismissAll() },
-                                                           answered: { [weak self] in self?.farewell = .taken }, dragged: { [weak self] in self?.bubbleDragged(note, isOver: $0) },
+        let host = ClickThroughHost(rootView: SpeechBubble(note: note, model: model, isSpoken: isSpoken, close: { [weak self] in self?.dismiss(note) }, clearAll: { [weak self] in self?.dismissAll() },
+                                                           dragged: { [weak self] in self?.bubbleDragged(note, isOver: $0) },
                                                            showAll: { [weak self] in self?.dismiss(note); self?.showPanel(.tasks) },
                                                            resized: { [weak self] in self?.fitBubble() }))
-        // The next one is painted while the last one is still blowing away.
-        if window.isVisible, window.balloon.paint != nil { window.wipe(farewell ?? .blown, speaker: iconWindow.figure) }
-        farewell = nil
-        window.say(host, tint: note.tint.map { NSColor($0) }, paint: paint, isNew: isSpoken, speaker: iconWindow.figure, in: area(for: iconWindow), avoiding: isCovered ? panel?.home : nil)
+        // The next one pops up while the last one is still on its way out.
+        if isAnother, !Motion.isReduced { window.part(thrown: push) }
+        push = nil
+        window.say(host, accent: model.accent, tint: note.tint.map { NSColor($0) }, symbol: note.symbol, isNew: isSpoken, speaker: iconWindow.figure, in: area(for: iconWindow), avoiding: isCovered ? panel?.home : nil)
         if isSpoken { speak(for: note.speakingTime) }
         // Somebody who dresses up for the day needs no scenery.
         if let festival = note.festival, prefs.poses[festival.pose.rawValue] == nil { decorate(festival) }
@@ -1366,11 +1366,11 @@ public final class Controller {
     private func hideBubble() {
         noteTimer?.cancel()
         returnWatch?.cancel()
-        // One that only makes way for something else comes back as it is. One that is over is wiped off.
-        let isOver = !notes.contains { $0.id == showing?.id }, how = farewell ?? .blown
-        (showing, farewell) = (nil, nil)
+        // One that only makes way for something else comes back as it is.
+        let isOver = !notes.contains { $0.id == showing?.id }, push = push
+        (showing, self.push) = (nil, nil)
         guard let bubble, bubble.isVisible else { return }
-        if isOver { bubble.wipe(how, speaker: iconWindow.figure) } else { bubble.leave() }
+        if isOver { bubble.part(thrown: push) } else { bubble.leave() }
         // Its picture is still fading away. After that, what it takes up is given back.
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(600))
@@ -1378,8 +1378,8 @@ public final class Controller {
         }
     }
 
-    /// How the dialog on screen is about to go, if not just like that.
-    private var farewell: SpeechWindow.Farewell?
+    /// How fast the dialog on screen is being thrown away, and where to.
+    private var push: CGVector?
     private var speakingUntil = Date.distantPast
     private var isCarried = false
 
@@ -1387,7 +1387,7 @@ public final class Controller {
         guard let bubble, bubble.isVisible else { return }
         guard isOver else { bubble.drag(to: hand, at: now); return }
         guard let push = bubble.letGo(at: now) else { return }
-        farewell = .flicked(push)
+        self.push = push
         dismiss(note)
     }
 
@@ -1395,7 +1395,7 @@ public final class Controller {
     private func speak(for seconds: Double) {
         let isBusy = iconWindow.isPerforming || actLoad != nil
         speakingUntil = .now.addingTimeInterval(seconds)
-        if !isBusy, prefs.paintsDialog, prefs.poses[Pose.paint.rawValue] != nil { perform([.paint], else: nil); return }
+        if !isBusy, prefs.poses[Pose.paint.rawValue] != nil { perform([.paint], else: nil); return }
         if !isBusy, prefs.poses[Pose.speaking.rawValue] != nil { perform([.speaking], else: nil, for: seconds) } else { iconWindow.speak(for: seconds) }
     }
 
@@ -1427,7 +1427,7 @@ public final class Controller {
         if choices.count < 2 || !mine.isEmpty { choices.append(.init(title: "Details", isMain: choices.isEmpty) { [weak self] in self?.showPanel(.watch) }) }
         let steps = mine.map { Detail("You", alert.todos[$0].text) } + (mine.isEmpty && !others.isEmpty ? [Detail("To-dos", "\(others.count), but it isn’t clear for whom")] : [])
         return SpeechNote(id: id, title: alert.title, text: alert.body, details: steps + alert.details.filter { !alert.body.contains($0.value) },
-                          tint: alert.level == .warning ? Theme.late : alert.level == .good ? Theme.good : model.accent.color, choices: choices,
+                          mood: alert.level == .warning ? .late : alert.level == .good ? .good : nil, choices: choices,
                           lasts: lasts(alert), alerts: [alert.id])
     }
 
@@ -1437,7 +1437,7 @@ public final class Controller {
         store.markAlertSeen(alert.id)
         notes.removeAll { $0.id == note }
         guard !tasks.isEmpty else { return showNote() }    // they are there already
-        say(SpeechNote(title: tasks.count == 1 ? "It’s on your board" : "They’re on your board", text: model.project?.name ?? "", tint: Theme.good,
+        say(SpeechNote(title: tasks.count == 1 ? "It’s on your board" : "They’re on your board", text: model.project?.name ?? "", mood: .good,
                        choices: [.init(title: "Undo") { [store] in store.takeBack(tasks, from: alert.id) }], lasts: 6))
     }
 
@@ -1474,7 +1474,7 @@ public final class Controller {
     }
 
     private func summary(of alerts: [Alert]) -> SpeechNote {
-        SpeechNote(title: "\(alerts.count) things happened", text: alerts.prefix(4).map(\.title).joined(separator: "\n"), tint: alerts.contains { $0.level == .warning } ? Theme.late : nil, choices: [.init(title: "Show me", isMain: true) { [weak self] in self?.showPanel(.watch) }],
+        SpeechNote(title: "\(alerts.count) things happened", text: alerts.prefix(4).map(\.title).joined(separator: "\n"), mood: alerts.contains { $0.level == .warning } ? .late : nil, choices: [.init(title: "Show me", isMain: true) { [weak self] in self?.showPanel(.watch) }],
                    lasts: alerts.allSatisfy { $0.level == .good } ? Self.goodNewsLasts : nil, alerts: alerts.map(\.id))
     }
 
@@ -1519,22 +1519,22 @@ public final class Controller {
     func connectGitLab(_ signIns: [GitLabTool.SignIn]? = nil) async {
         let known = if let signIns { signIns } else { await model.glab.signIns() }
         guard !known.isEmpty else {
-            say(SpeechNote(title: "I can’t find your GitLab sign-in", text: "Sign in with glab auth login, or add GitLab with a token of your own under Watch.", tint: Theme.warn))
+            say(SpeechNote(title: "I can’t find your GitLab sign-in", text: "Sign in with glab auth login, or add GitLab with a token of your own under Watch.", mood: .warn))
             return
         }
         let servers = known.filter { model.watchGitLab($0.server, token: $0.token) }.compactMap { URL(string: $0.server)?.host() }
         guard !servers.isEmpty else { return }    // whatever went wrong has been said
-        say(SpeechNote(title: "GitLab is connected", text: "I’ll tell you when a pipeline of yours on \(servers.joined(separator: " or ")) passes or fails, and when somebody needs you there.", tint: Theme.good, lasts: 12))
+        say(SpeechNote(title: "GitLab is connected", text: "I’ll tell you when a pipeline of yours on \(servers.joined(separator: " or ")) passes or fails, and when somebody needs you there.", mood: .good, lasts: 12))
     }
 
     /// Watches the notes that Wispr Flow makes of meetings, if it is here.
     func connectWispr() {
         guard Wispr.isInstalled(in: engine.checker.wispr) else {
-            say(SpeechNote(title: "I can’t find Wispr Flow", text: "Its notes would have to be on this Mac.", tint: Theme.warn))
+            say(SpeechNote(title: "I can’t find Wispr Flow", text: "Its notes would have to be on this Mac.", mood: .warn))
             return
         }
         guard model.watchMeetings() else { return }    // whatever went wrong has been said
-        say(SpeechNote(title: "Wispr Flow is connected", text: "I’ll tell you when the notes of a meeting are ready, and put your to-dos on your board if you like.", tint: Theme.good, lasts: 10))
+        say(SpeechNote(title: "Wispr Flow is connected", text: "I’ll tell you when the notes of a meeting are ready, and put your to-dos on your board if you like.", mood: .good, lasts: 10))
     }
 
     /// macOS turned a notification down after all, for example because it was switched off a moment ago.
@@ -1561,7 +1561,7 @@ public final class Controller {
     /// goes on counting it as new.
     private func tell(_ answer: ChatMessage, in chat: Chat) {
         let (title, text) = news(answer, in: chat, longest: 260)
-        var note = SpeechNote(title: title, text: text, tint: answer.state == .done ? model.accent.color : Theme.warn, lasts: answer.state == .done ? 20 : answer.state == .asks ? 30 : 15, answer: answer.id)
+        var note = SpeechNote(title: title, text: text, mood: answer.state == .done ? nil : .warn, lasts: answer.state == .done ? 20 : answer.state == .asks ? 30 : 15, answer: answer.id)
         note.choices = [.init(title: "Show", isMain: true) { [weak self] in self?.model.ask.show(chat.id); self?.showPanel(.ask) }]
         if answer.state == .done { note.choices.append(.init(title: "Copy") { [weak self] in self?.model.copy(answer.body) }) }
         say(note)
@@ -1623,10 +1623,10 @@ public final class Controller {
         guard reminders.count == 1, let reminder = reminders.first else {
             // As many as fit, and how many more there are.
             let lines = reminders.prefix(5).map { WatchJudge.clip($0.title, to: 40) } + (reminders.count > 5 ? ["and \(reminders.count - 5) more"] : [])
-            return SpeechNote(title: "\(reminders.count) reminders are due", text: lines.joined(separator: "\n"), tint: model.accent.color,
+            return SpeechNote(title: "\(reminders.count) reminders are due", text: lines.joined(separator: "\n"),
                               choices: [.init(title: "Show me", isMain: true) { [weak self] in self?.showPanel(.reminders) }], reminders: reminders)
         }
-        return SpeechNote(title: reminder.title, text: reminder.notes, tint: model.accent.color, choices: [
+        return SpeechNote(title: reminder.title, text: reminder.notes, choices: [
             .init(title: "Done", isMain: true, closes: false) { [weak self] in self?.model.finish(reminder) },
             .init(title: "10 minutes", closes: false) { [weak self] in self?.model.snooze(reminder, .tenMinutes) },
             .init(title: "1 hour", closes: false) { [weak self] in self?.model.snooze(reminder, .hour) },
@@ -1700,14 +1700,14 @@ public final class Controller {
             guard !left.isEmpty else { return nil }
             // Still the same note, only in other words. It is not said all over again.
             var other = desk.note(about: left)
-            (other.id, other.isAside, other.isSaid, other.tint) = (note.id, note.isAside, note.isSaid, note.tint)
+            (other.id, other.isAside, other.isSaid) = (note.id, note.isAside, note.isSaid)
             return other
         }
         if notes.map(\.mentions) != before.map(\.mentions) { showNote() }
         guard !new.isEmpty else { return }
         defer { for mention in new { tellPhone(.init(mention: mention.keys.min())) } }
         perform([.reminder], else: new.allSatisfy(\.kind.isHappy) ? .happy : .alert)
-        let said = Mention.bundles(new).map { var note = desk.note(about: $0); note.tint = model.accent.color; return note }
+        let said = Mention.bundles(new).map(desk.note)
         // What is about to start goes in front of anything else that is waiting. A birthday can wait its turn.
         notes = said.filter { $0.mentions[0].start != nil } + notes + said.filter { $0.mentions[0].start == nil }
         showNote()
@@ -1793,7 +1793,7 @@ public final class Controller {
     func show(_ festival: Festival, on day: String) {
         let (title, text) = festival.greeting(on: day, but: prefs.skippedDays.subtracting([festival.rawValue]))
         perform([festival.pose], else: .happy)
-        say(SpeechNote(title: title, text: text, tint: Color(nsColor: Theme.hex(festival.tint)), lasts: 3, festival: festival))
+        say(SpeechNote(title: title, text: text, lasts: 3, festival: festival))
     }
 
     private func decorate(_ festival: Festival) {

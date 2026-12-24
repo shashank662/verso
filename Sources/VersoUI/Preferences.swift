@@ -104,7 +104,6 @@ public final class Preferences {
     /// Verso says alerts and reminders itself, in a speech bubble. Otherwise they are macOS notifications.
     var usesBubble: Bool { didSet { store.set("alerts.bubble", usesBubble ? "1" : "0") } }
     /// He paints what he has to say into the air. Otherwise it is in a speech bubble.
-    var paintsDialog: Bool { didSet { store.set("alerts.painted", paintsDialog ? "1" : "0") } }
     /// Every reminder that was due before this has been announced. Kept, so that one that came due while Verso was not running
     /// is still said afterwards.
     var announcedUntil: Date? { didSet { store.set("alerts.until", announcedUntil.map { String($0.timeIntervalSince1970) }) } }
@@ -183,7 +182,6 @@ public final class Preferences {
         opacity = store.setting("look.opacity").flatMap(Double.init).map { min(max($0, 0.2), 1) }
         accentFromIcon = flag("look.accentFromIcon", false)
         usesBubble = flag("alerts.bubble", true)
-        paintsDialog = flag("alerts.painted", true)
         announcedUntil = store.setting("alerts.until").flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
         unanswered = decoded("alerts.unanswered") ?? []
         hasSound = flag("alerts.sound", true)

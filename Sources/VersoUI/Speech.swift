@@ -2,7 +2,7 @@ import AppKit
 import VersoCore
 import SwiftUI
 
-/// What Verso says, in a dialog over its head: painted into the air, or in a speech bubble.
+/// What Verso says, in a balloon over its head.
 struct SpeechNote: Identifiable, Equatable {
     struct Choice: Identifiable, Equatable {
         let id = UUID()
@@ -18,7 +18,7 @@ struct SpeechNote: Identifiable, Equatable {
     var title: String
     var text = ""
     var details: [Detail] = []
-    var tint: Color?
+    var mood: Mood?
     var choices: [Choice] = []
     /// Seconds until it goes away by itself. nil waits for an answer.
     var lasts: Double?
@@ -42,8 +42,29 @@ struct SpeechNote: Identifiable, Equatable {
     /// Was already waiting when the panel was opened. It waits on until the panel closes, instead of covering it.
     var isAside = false
     static func == (a: SpeechNote, b: SpeechNote) -> Bool { a.id == b.id }
-    /// Every dialog has brush strokes of its own.
-    var seed: UInt64 { UInt64(truncatingIfNeeded: id.hashValue) }
+
+    /// How good or bad it is. Most things are neither.
+    enum Mood { case good, warn, late }
+    @MainActor var tint: Color? {
+        switch mood {
+        case .good: Theme.good
+        case .warn: Theme.warn
+        case .late: Theme.late
+        case nil: festival.map { Color(nsColor: Theme.hex($0.tint)) }
+        }
+    }
+
+    /// What is on its star, if it is more than a passing remark.
+    var sign: String?
+    var symbol: String? {
+        if let sign { return sign }
+        if let festival { return festival.pose.symbol }
+        if isWrapUp { return Pose.leaving.symbol }
+        if !reminders.isEmpty { return "bell" }
+        if let first = mentions.first { return first.start == nil ? "gift" : "calendar" }
+        if let mood { return mood == .good ? "checkmark" : "exclamationmark" }
+        return answer != nil ? "sparkles" : nil
+    }
 
     /// The parts that are said, in this order. What there is to press is there from the start.
     fileprivate var parts: [String] { [title, text] + details.prefix(3).map { "\($0.label)  \($0.value)" } }
@@ -80,28 +101,23 @@ private struct SpokenWords: TextRenderer {
     }
 }
 
-/// What is written in the bubble.
+/// What is written in the balloon.
 struct SpeechBubble: View {
-    static let corner: CGFloat = 16
     let note: SpeechNote
     let model: AppModel
     /// Whether it is being said right now, word by word. Otherwise all of it is simply there.
     var isSpoken = false
-    var isPainted = false
     let close: () -> Void
     /// This one and everything behind it.
     var clearAll: () -> Void = {}
-    /// Something was pressed, and Verso is about to do it.
-    var answered: () -> Void = {}
     /// A hand has hold of it and moves, or lets go.
     var dragged: (_ isOver: Bool) -> Void = { _ in }
     var showAll: () -> Void = {}
     var resized: () -> Void = {}
     @State private var said = 0.0
     @State private var isSaid = false
-    @State private var isReady = false
-    /// The brush is a moment ahead of the words.
-    private var pause: Double { isPainted ? 0.26 : 0 }
+    /// The balloon is a moment ahead of the words.
+    private let pause = 0.12
 
     /// The part of the text up to here belongs to what was said before it.
     private func words(_ part: Int) -> SpokenWords {
@@ -110,7 +126,6 @@ struct SpeechBubble: View {
     }
 
     private func press(_ choice: SpeechNote.Choice) {
-        if choice.isMain { answered() }
         choice.action()
         if choice.closes { close() }
     }
@@ -118,8 +133,7 @@ struct SpeechBubble: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
-                if let tint = note.tint, !isPainted { Circle().fill(tint).frame(width: 7, height: 7) }
-                Text(note.title).font(isPainted ? .system(size: 14.5, weight: .semibold, design: .serif) : .system(size: 13.5, weight: .semibold, design: .rounded)).textRenderer(words(0)).fixedSize(horizontal: false, vertical: true)
+                Text(note.title).font(.system(size: 14, weight: .bold, design: .rounded)).textRenderer(words(0)).fixedSize(horizontal: false, vertical: true).padding(.leading, note.symbol == nil ? 0 : 13)
                 Spacer(minLength: 4)
                 if model.notesWaiting > 0 {
                     Button("Clear all \(model.notesWaiting + 1)", action: clearAll).buttonStyle(.plain).font(Theme.small).foregroundStyle(Theme.ink3).lineLimit(1).fixedSize()
@@ -133,22 +147,11 @@ struct SpeechBubble: View {
             }
             if note.isWrapUp { WrapUpList(model: model, showAll: showAll) }
             if !note.choices.isEmpty {
-                FlowLayout(spacing: 5) {
-                    ForEach(Array(note.choices.enumerated()), id: \.element.id) { i, choice in
-                        let button = Button(choice.title) { press(choice) }
-                        if isPainted {
-                            // One dab after the other.
-                            button.buttonStyle(DabButtonStyle(isMain: choice.isMain, seed: note.seed &+ UInt64(i)))
-                                .scaleEffect(isReady ? 1 : 0.7, anchor: .leading).opacity(isReady ? 1 : 0)
-                                .animation(.spring(duration: 0.34, bounce: 0.3).delay(0.2 + 0.07 * Double(i)), value: isReady)
-                        } else if choice.isMain { button.buttonStyle(PrimaryButtonStyle()) } else { button.buttonStyle(QuietButtonStyle()) }
-                    }
-                }
-                .padding(.top, 3)
+                FlowLayout(spacing: 7) { ForEach(note.choices) { choice in Button(choice.title) { press(choice) }.buttonStyle(InkButtonStyle(isMain: choice.isMain)) } }.padding(.top, 4)
             }
         }
-        .padding(.leading, isPainted ? Brush.margin : 15).padding(.trailing, isPainted ? Brush.margin : 11).padding(.vertical, isPainted ? 11 : 10)
-        .frame(width: (note.isWrapUp ? 300 : 246) + (isPainted ? 32 : 0))
+        .padding(.leading, 15).padding(.trailing, 11).padding(.vertical, 11)
+        .frame(width: note.isWrapUp ? 306 : 258)
         .contentShape(.rect)
         .gesture(DragGesture(minimumDistance: 7, coordinateSpace: .global).onChanged { _ in dragged(false) }.onEnded { _ in dragged(true) })
         .foregroundStyle(Theme.ink)
@@ -156,8 +159,7 @@ struct SpeechBubble: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in resized() }
         .accessibilityElement(children: .contain)
         .task {
-            guard isSpoken, !isSaid else { var now = Transaction(); now.disablesAnimations = true; withTransaction(now) { isReady = true }; return }
-            isReady = true
+            guard isSpoken, !isSaid else { return }
             withAnimation(.linear(duration: note.speakingTime).delay(pause)) { said = Double(note.parts.reduce(0) { $0 + $1.count }) + 6 }
             try? await Task.sleep(for: .seconds(note.speakingTime + pause + 0.05))
             isSaid = true
@@ -165,193 +167,7 @@ struct SpeechBubble: View {
     }
 }
 
-// MARK: The bubble
-
-/// What is around the words: a few strokes of paint with a line that leads to whoever is speaking, or a bubble with a tail.
-///
-/// It is solid and not made of glass like the other windows. It has to be readable at a glance over anything, however see-through
-/// the panel is, and it belongs to the character more than to the Mac.
-final class Balloon: NSView {
-    /// On which side of the words the speaker is.
-    enum Side { case below, above, left, right }
-    nonisolated static let tail = CGSize(width: 26, height: 14)
-    /// See-through space all around, for whatever reaches beyond the box: the tail, loose bristles and the shadow.
-    static let room: CGFloat = 44
-
-    private(set) var content: NSView?
-    // The view that pops up. A part of its own, because a window's outermost view is not Verso's to transform.
-    private var cloud = NSView(), shape = CAShapeLayer(), line = CAShapeLayer()
-    private(set) var side = Side.below
-    /// Where the speaker's mouth is, in this view.
-    private(set) var tip = CGPoint.zero
-    /// Colours the outline, or the line under the paint.
-    var tint: NSColor? { didSet { repaint() } }
-    /// The number that makes the strokes. nil for a bubble.
-    var paint: UInt64? { didSet { if paint != oldValue { surface = nil; lay() } } }
-    /// The strokes for a box of this size, since they take a moment to make.
-    private var surface: (size: CGSize, path: CGPath)?
-
-    init() {
-        super.init(frame: .zero)
-        wantsLayer = true
-        autoresizesSubviews = false
-        prepare()
-    }
-
-    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("Created in code only") }
-
-    private func prepare() {
-        (cloud, shape, line) = (NSView(), CAShapeLayer(), CAShapeLayer())
-        cloud.wantsLayer = true
-        cloud.autoresizesSubviews = false
-        addSubview(cloud)
-        shape.zPosition = -1
-        shape.lineJoin = .round
-        line.zPosition = -2
-        cloud.layer?.addSublayer(line)
-        cloud.layer?.addSublayer(shape)
-    }
-
-    /// Hands over the picture with everything in it, and starts again with an empty one.
-    func detach() -> NSView {
-        let old = cloud
-        old.removeFromSuperview()
-        content = nil
-        prepare()
-        return old
-    }
-
-    func fill(with view: NSView?) {
-        content?.removeFromSuperview()
-        content = view
-        if let view { cloud.addSubview(view) }
-        lay()
-    }
-
-    /// `mouth` in this view's own coordinates.
-    func point(at mouth: CGPoint, side: Side) {
-        (tip, self.side) = (mouth, side)
-        lay()
-    }
-
-    override func setFrameSize(_ size: NSSize) { super.setFrameSize(size); lay() }
-
-    var body: CGRect { bounds.insetBy(dx: Self.room, dy: Self.room) }
-    var route: (path: CGPath, width: CGFloat) { Brush.route(body, side: side, tip: tip) }
-
-    private func lay() {
-        // In the middle of being painted it would now be the wrong way.
-        if cloud.frame != bounds { cloud.layer?.mask = nil }
-        cloud.frame = bounds
-        guard body.width > 40, body.height > 20 else { return }
-        content?.frame = body
-        CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
-        (shape.frame, line.frame) = (bounds, bounds)
-        if let paint {
-            if surface?.size != body.size { surface = (body.size, Brush.surface(CGRect(origin: .zero, size: body.size), seed: paint)) }
-            var place = CGAffineTransform(translationX: body.minX, y: body.minY)
-            shape.path = surface?.path.copy(using: &place)
-            line.path = Brush.line(body, side: side, tip: tip, seed: paint)
-            shape.lineWidth = 1
-        } else {
-            shape.path = Self.outline(body.insetBy(dx: 0.75, dy: 0.75), corner: SpeechBubble.corner, side: side, tip: tip)
-            line.path = nil
-            shape.lineWidth = 1.5
-        }
-        shape.shadowPath = paint == nil ? nil : shape.path
-        repaint()
-    }
-
-    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); repaint() }
-
-    func repaint() {
-        let isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua, tones = isDark ? Look.shared.tones.dark : Look.shared.tones.light
-        CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
-        shape.fillColor = Theme.hex(tones.raised).cgColor
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            let color = tint ?? Theme.hex(tones.accent)
-            line.fillColor = color.cgColor
-            // A thin rim lifts the paint off a background of the same colour.
-            shape.strokeColor = paint == nil ? color.withAlphaComponent(0.75).cgColor : Theme.hex(tones.ink).withAlphaComponent(0.13).cgColor
-        }
-        (shape.shadowColor, shape.shadowOpacity, shape.shadowRadius, shape.shadowOffset) = (.black, paint == nil ? 0 : isDark ? 0.42 : 0.2, 9, CGSize(width: 0, height: -3))
-    }
-
-    /// The colours its flakes have.
-    var colors: [CGColor] { [shape.fillColor, line.fillColor].compactMap { $0 } }
-
-    // MARK: Painting it
-
-    /// Paints it on, from the figure back and forth. Handed to the window server, so it stays smooth whatever this app is doing.
-    func brushOn() {
-        guard let layer = cloud.layer, !Motion.isReduced else { fadeIn(); return }
-        let route = route, mask = CAShapeLayer(), stroke = CABasicAnimation(keyPath: "strokeEnd")
-        (mask.frame, mask.path) = (cloud.bounds, route.path)
-        (mask.fillColor, mask.strokeColor, mask.lineWidth, mask.lineJoin, mask.lineCap) = (nil, .black, route.width, .round, .round)
-        (stroke.fromValue, stroke.toValue, stroke.duration) = (0, 1, min(0.26 + 0.11 * Double(Brush.rows(in: body)), 0.8))
-        stroke.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.4, 0.35, 1)
-        stroke.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-        CATransaction.begin(); defer { CATransaction.commit() }
-        CATransaction.setCompletionBlock { [weak layer, weak mask] in if let mask, layer?.mask === mask { layer?.mask = nil } }
-        mask.add(stroke, forKey: "paint")
-        layer.mask = mask
-    }
-
-    func fadeIn() {
-        let appear = CABasicAnimation(keyPath: "opacity")
-        (appear.fromValue, appear.toValue, appear.duration) = (0, 1, 0.12)
-        cloud.layer?.add(appear, forKey: "appear")
-    }
-
-    /// A rounded box, drawn in one line with the tail.
-    static func outline(_ box: CGRect, corner: CGFloat, side: Side, tip: CGPoint) -> CGPath {
-        let path = CGMutablePath(), corner = min(corner, box.height / 2), half = tail.width / 2
-        /// Goes along one edge from the middle of the box's previous corner, with a detour to the speaker if it is that edge.
-        func edge(_ here: Side, _ end: CGPoint, _ next: CGPoint) {
-            if here == side {
-                let isLevel = side == .below || side == .above, low = isLevel ? box.minX : box.minY, high = isLevel ? box.maxX : box.maxY
-                let middle = min(max(isLevel ? tip.x : tip.y, low + corner + half + 2), high - corner - half - 2)
-                // The direction this edge is drawn in.
-                let way: CGFloat = isLevel ? (end.x > box.midX ? 1 : -1) : (end.y > box.midY ? 1 : -1)
-                /// A place along the edge, and how far out from it towards the speaker.
-                func spot(_ along: CGFloat, _ out: CGFloat = 0) -> CGPoint {
-                    let far = out * (isLevel ? tip.y - end.y : tip.x - end.x)
-                    return isLevel ? CGPoint(x: middle + along * way, y: end.y + far) : CGPoint(x: end.x + far, y: middle + along * way)
-                }
-                // Drawn like in a comic: full where it leaves the box, and then to a point.
-                path.addLine(to: spot(-half))
-                path.addQuadCurve(to: tip, control: spot(-half * 0.36, 0.22))
-                path.addQuadCurve(to: spot(half), control: spot(half * 0.36, 0.22))
-            }
-            path.addArc(tangent1End: end, tangent2End: next, radius: corner)
-        }
-        let (a, b, c, d) = (CGPoint(x: box.minX, y: box.minY), CGPoint(x: box.maxX, y: box.minY), CGPoint(x: box.maxX, y: box.maxY), CGPoint(x: box.minX, y: box.maxY))
-        path.move(to: CGPoint(x: box.minX + corner, y: box.minY))
-        edge(.below, b, c); edge(.right, c, d); edge(.above, d, a); edge(.left, a, b)
-        path.closeSubpath()
-        return path
-    }
-
-    // MARK: Popping up
-
-    /// Shoots out of the speaker's mouth and swings into its size. Handed to the window server, so it stays smooth whatever
-    /// this app is doing.
-    func pop() {
-        fadeIn()
-        guard let layer = cloud.layer, !Motion.isReduced else { return }
-        let grow = CASpringAnimation(perceptualDuration: 0.38, bounce: 0.34)
-        grow.keyPath = "transform"
-        grow.fromValue = NSValue(caTransform3D: scaled(0.25)); grow.toValue = NSValue(caTransform3D: CATransform3DIdentity)
-        grow.duration = grow.settlingDuration
-        grow.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-        layer.add(grow, forKey: "grow")
-    }
-
-    /// Scales around the tip of the tail. A view's layer turns around its corner, so the tip is brought back to where it was.
-    private func scaled(_ scale: CGFloat) -> CATransform3D {
-        CATransform3DTranslate(CATransform3DScale(CATransform3DMakeTranslation(tip.x, tip.y, 0), scale, scale, 1), -tip.x, -tip.y, 0)
-    }
-}
+// MARK: The window
 
 /// The window of the dialog. Everything around it lets clicks through to what is underneath.
 final class SpeechWindow: FloatingPanel {
@@ -365,20 +181,19 @@ final class SpeechWindow: FloatingPanel {
         contentView = balloon
     }
 
-    /// `speaker` is the figure it belongs to, and `busy` an area that should stay free if there is any other way. `paint` is the
-    /// number for its strokes, or nil for a bubble. What has been said before is simply there again.
-    func say(_ view: NSView, tint: NSColor?, paint: UInt64?, isNew: Bool, speaker: CGRect, in screen: CGRect, avoiding busy: CGRect?) {
+    /// `speaker` is the figure it belongs to, and `busy` an area that should stay free if there is any other way. What has been said
+    /// before is simply there again.
+    func say(_ view: NSView, accent: Accent, tint: NSColor?, symbol: String?, isNew: Bool, speaker: CGRect, in screen: CGRect, avoiding busy: CGRect?) {
         let isUp = isVisible
         letGoOfIt()
-        balloon.paint = paint
+        (balloon.accent, balloon.tint, balloon.symbol) = (accent, tint, symbol)
         balloon.fill(with: view)
-        balloon.tint = tint
         fit(speaker: speaker, in: screen, avoiding: busy)
         guard !isUp else { return }
         animationBehavior = .none
         balloon.layoutSubtreeIfNeeded()
         orderFrontRegardless()
-        if !isNew { balloon.fadeIn() } else if paint == nil { balloon.pop() } else { balloon.brushOn() }
+        if isNew { balloon.pop() } else { balloon.fadeIn() }
     }
 
     func fit(speaker: CGRect, in screen: CGRect, avoiding busy: CGRect?) {
@@ -386,7 +201,7 @@ final class SpeechWindow: FloatingPanel {
         guard let content = balloon.content, grip == nil else { return }
         swing.stop()
         content.layoutSubtreeIfNeeded()
-        let spot = Placement.speech(size: content.fittingSize, speaker: speaker, in: screen, avoiding: busy, gap: balloon.paint == nil ? Balloon.tail.height + 2 : Brush.reach)
+        let spot = Placement.speech(size: content.fittingSize, speaker: speaker, in: screen, avoiding: busy)
         let place = spot.box.insetBy(dx: -Balloon.room, dy: -Balloon.room)
         setFrame(place, display: false)
         balloon.point(at: CGPoint(x: spot.tip.x - place.minX, y: spot.tip.y - place.minY), side: spot.side)
@@ -395,30 +210,12 @@ final class SpeechWindow: FloatingPanel {
 
     // MARK: Taking it away
 
-    enum Farewell: Equatable {
-        /// By itself, or because it was closed.
-        case blown
-        /// Verso does something with it, so the paint flies to him.
-        case taken
-        /// Thrown away by hand, this fast.
-        case flicked(CGVector)
-    }
-
-    /// Wipes the paint off. The window is gone at once, and only what is left of the paint takes a moment longer.
-    func wipe(_ how: Farewell, speaker: CGRect) {
+    /// Makes room at once, and only its picture takes a moment longer: it shrinks back into his mouth, or flies the way it was thrown.
+    func part(thrown push: CGVector? = nil) {
         guard isVisible else { return }
-        guard balloon.paint != nil, !Motion.isReduced else { leave(); return }
-        let wind: CGVector
-        switch how {
-        case .blown: wind = CGVector(dx: speaker.midX > frame.midX ? -85 : 85, dy: 46)
-        case .taken: wind = CGVector(dx: (speaker.midX - frame.midX) * 1.5, dy: (speaker.midY - frame.midY) * 1.5)
-        case .flicked(let push):
-            let fast = max(hypot(push.dx, push.dy), 1), usual = min(max(fast, 160), 420)
-            wind = CGVector(dx: push.dx / fast * usual, dy: push.dy / fast * usual)
-        }
-        let route = balloon.route, colors = balloon.colors, place = frame
-        let flakes = Flakes(balloon.detach(), at: place, colors: colors, route: route, wind: wind)
-        flakes.fly()
+        guard !Motion.isReduced else { leave(); return }
+        let place = frame, tip = balloon.tip
+        Parting(balloon.detach(), at: place, tip: tip, thrown: push).go()
         letGoOfIt()
         animationBehavior = .none
         orderOut(nil)
@@ -470,7 +267,7 @@ extension Placement {
     struct Spot: Equatable { var box: CGRect, tip: CGPoint, side: Balloon.Side }
 
     /// Over the speaker's head if there is room, otherwise wherever there is, and always fully on screen.
-    static func speech(size: CGSize, speaker: CGRect, in screen: CGRect, avoiding busy: CGRect? = nil, margin: CGFloat = 8, gap: CGFloat = Balloon.tail.height + 2) -> Spot {
+    static func speech(size: CGSize, speaker: CGRect, in screen: CGRect, avoiding busy: CGRect? = nil, margin: CGFloat = 12, gap: CGFloat = Balloon.reach) -> Spot {
         let area = screen.insetBy(dx: margin, dy: margin), size = CGSize(width: min(size.width, area.width), height: min(size.height, area.height))
         func across(_ middle: CGFloat) -> CGFloat { min(max(middle - size.width / 2, area.minX), area.maxX - size.width).rounded() }
         func up(_ y: CGFloat) -> CGFloat { min(max(y, area.minY), area.maxY - size.height).rounded() }

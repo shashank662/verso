@@ -2,6 +2,20 @@ import AppKit
 import QuartzCore
 import VersoCore
 
+/// Numbers that look random and can be repeated.
+struct Dice {
+    private var state: UInt64
+    init(_ seed: UInt64) { state = seed }
+    mutating func next() -> CGFloat {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return CGFloat((z ^ (z >> 31)) >> 11) / 9_007_199_254_740_992
+    }
+    mutating func between(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * next() }
+}
+
 /// A little something next to the figure on a special day: snow and a tree, a kite, a few lamps. Only for characters that have no
 /// animation of their own for it.
 ///
@@ -16,11 +30,11 @@ struct Scenery {
     /// The figure. It stands on the ground.
     let figure: CGRect
     let begins: CFTimeInterval
-    private var dice: Brush.Dice
+    private var dice: Dice
     private let root = CALayer()
 
     init(size: CGSize, figure: CGRect, begins: CFTimeInterval = CACurrentMediaTime(), seed: UInt64 = 7) {
-        (self.size, self.figure, self.begins, dice) = (size, figure, begins, Brush.Dice(seed))
+        (self.size, self.figure, self.begins, dice) = (size, figure, begins, Dice(seed))
         root.frame = CGRect(origin: .zero, size: size)
     }
 
@@ -99,7 +113,7 @@ struct Scenery {
     }
     /// Loose dust: many specks, closer together in the middle.
     private static let puff = sprite(128) { context in
-        var dice = Brush.Dice(3)
+        var dice = Dice(3)
         for _ in 0..<420 {
             let far = 60 * pow(dice.next(), 0.75), turn = dice.between(0, 2 * .pi), side = dice.between(1.5, 7) * (1.25 - far / 70)
             context.setAlpha(dice.between(0.25, 0.8) * (1 - far / 66))
@@ -313,10 +327,20 @@ struct Scenery {
 
     // MARK: Petals
 
+    /// Three of them, drawn once.
+    private static let petal: [CGImage] = [9, 12, 6].compactMap { bend in
+        sprite(32) { context in
+            context.move(to: CGPoint(x: 3, y: 14))
+            context.addQuadCurve(to: CGPoint(x: 29, y: 19), control: CGPoint(x: 15, y: 16 + bend))
+            context.addQuadCurve(to: CGPoint(x: 3, y: 14), control: CGPoint(x: 18, y: 16 - bend * 0.7))
+            context.fillPath()
+        }
+    }
+
     /// Petals drifting down.
     private func petals(_ colors: [UInt32], rate: Float) {
-        rain(colors.flatMap { color in Flakes.shapes.map { picture in
-            cell(picture, color, rate: rate / Float(colors.count * Flakes.shapes.count), life: Float(size.height / 34), speed: 36) {
+        rain(colors.flatMap { color in Self.petal.map { picture in
+            cell(picture, color, rate: rate / Float(colors.count * Self.petal.count), life: Float(size.height / 34), speed: 36) {
                 ($0.velocityRange, $0.emissionLongitude, $0.emissionRange, $0.xAcceleration, $0.scale, $0.scaleRange, $0.spin, $0.spinRange) = (14, Self.down, 0.8, -2, 0.4, 0.14, 0.4, 2.2)
             }
         } }, since: 5)
