@@ -212,21 +212,21 @@ final class IconView: NSView {
         bob.frame = turn.bounds
         art.frame = artFrame
         let circle = CGPath(ellipseIn: area.insetBy(dx: -4, dy: -4), transform: nil)
-        for (layer, color, width) in [(ring, NSColor.systemRed, 3.0), (target, NSColor.controlAccentColor, 3.0)] {
+        for (layer, color, width) in [(ring, NSColor.systemRed, 3.0), (target, accent, 3.0)] {
             layer.path = circle; layer.fillColor = nil; layer.strokeColor = color.cgColor; layer.lineWidth = width
         }
         ring.isHidden = !isListening
         target.isHidden = true
         let height: CGFloat = 19
         badge.cornerRadius = height / 2
-        badge.backgroundColor = NSColor.systemRed.cgColor
-        badge.borderColor = .white; badge.borderWidth = 1.5
+        badge.backgroundColor = accent.cgColor
+        badge.borderColor = rim.cgColor; badge.borderWidth = 1.5
         badge.frame = CGRect(x: bounds.maxX - badgeWidth - 3, y: bounds.maxY - height - 3, width: badgeWidth, height: height)
         if badgeText.superlayer == nil { badge.addSublayer(badgeText) }
         badgeText.font = NSFont.systemFont(ofSize: 11, weight: .bold)
         badgeText.fontSize = 11
         badgeText.alignmentMode = .center
-        badgeText.foregroundColor = .white
+        badgeText.foregroundColor = Theme.ink(on: accent).cgColor
         badgeText.contentsScale = scale
         badgeText.frame = CGRect(x: 0, y: -2.5, width: badgeWidth, height: height)
         badge.isHidden = count == 0
@@ -388,8 +388,17 @@ final class IconView: NSView {
         ring.add(pulse, forKey: "pulse")
     }
 
+    private(set) var accent = Theme.accentLight
+    private var rim = NSColor.white
+    /// The number wears the colour of the theme. The rim keeps it apart from whatever is behind it.
+    func wear(_ accent: NSColor, rim: NSColor) {
+        guard accent != self.accent || rim != self.rim else { return }
+        (self.accent, self.rim) = (accent, rim)
+        layOut()
+    }
+
     private var count = 0
-    private var badgeWidth: CGFloat { count > 9 ? 27 : 19 }
+    private var badgeWidth: CGFloat { count > 99 ? 32 : count > 9 ? 27 : 19 }
     func setBadge(_ count: Int) {
         guard count != self.count else { return }
         self.count = count

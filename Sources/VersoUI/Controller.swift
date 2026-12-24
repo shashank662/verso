@@ -587,6 +587,7 @@ public final class Controller {
         }
         if NSApp.appearance != appearance { NSApp.appearance = appearance }
         Look.shared.use(isDark: NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+        iconWindow.icon.wear(Look.shared.isDark ? accent.dark : accent.light, rim: Theme.hex(Look.shared.side.ground))
     }
 
     private var season: Pose? {

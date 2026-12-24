@@ -199,16 +199,17 @@ struct CheckStyle: ToggleStyle {
 
 /// Switches between two pages. Looks different from a filter, because it does something different.
 struct PageSwitch: View {
-    let pages: [(title: String, count: Int, isUrgent: Bool)]
+    let pages: [(title: String, count: Int, isNews: Bool)]
     let selected: Int
     let choose: (Int) -> Void
+    @Environment(\.accent) private var accent
     var body: some View {
         HStack(spacing: 2) {
             ForEach(Array(pages.enumerated()), id: \.offset) { i, page in
                 Button { choose(i) } label: {
                     HStack(spacing: 5) {
                         Text(page.title).foregroundStyle(i == selected ? Theme.ink : Theme.ink2)
-                        if page.count > 0 { Text(page.count, format: .number).monospacedDigit().foregroundStyle(page.isUrgent ? Theme.late : Theme.ink3) }
+                        if page.count > 0 { Text(page.count, format: .number).monospacedDigit().foregroundStyle(page.isNews ? accent.color : Theme.ink3) }
                     }
                     .font(.system(size: 12.5, weight: i == selected ? .semibold : .medium))
                     .padding(.horizontal, 12).frame(height: 26)

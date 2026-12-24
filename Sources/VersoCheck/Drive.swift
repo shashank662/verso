@@ -925,6 +925,10 @@ enum Drive {
             expect(abs(ground.redComponent - wanted.redComponent) < 0.01 && abs(ground.greenComponent - wanted.greenComponent) < 0.01 && abs(ground.blueComponent - wanted.blueComponent) < 0.01, "and keeps its colour")
             expect(controller.model.accent == accent, "the highlight colour stays")
         }
+        for theme in [Palette.ID.catppuccin, .flexoki, .tokyoNight] {
+            controller.prefs.theme = theme
+            await eventually("the number on the icon goes with the theme") { Look.shared.palette.id == theme && controller.iconWindow.icon.accent == Theme.hex(Look.shared.side.accent) }
+        }
         finish(controller)
     }
 

@@ -57,6 +57,18 @@ import Testing
         }
     }
 
+    @Test func theNumberWearsTheTheme() throws {
+        let icon = IconView(size: 80)
+        icon.setBadge(3)
+        let root = try #require(icon.layer)
+        for id in Palette.ID.allCases { for side in [Tones(.named(id)).light, Tones(.named(id)).dark] {
+            icon.wear(Theme.hex(side.accent), rim: Theme.hex(side.ground))
+            let seen = Pixels(draw(104, 104) { root.render(in: $0) })
+            // Next to the number, and on the rim. It comes out upside down here.
+            #expect(seen[85, 91].isNear(Int(side.accent)) && seen[91, 100].isNear(Int(side.ground)), "\(id)")
+        } }
+    }
+
     @Test func thePictureTurnsButTheBadgeStaysPut() throws {
         let icon = IconView(size: 80)
         icon.show(picture)

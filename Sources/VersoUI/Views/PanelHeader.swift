@@ -178,7 +178,8 @@ struct PanelHeader: View {
     private func tabButton(_ tab: AppModel.Tab, _ fit: TabFit, _ span: TabFit.Span) -> some View {
         let isActive = model.tab == tab && !model.showsSettings && !model.isSearching
         let count = model.count(of: tab)
-        let isAlert = tab == .watch && count > 0
+        // The same news as in the number on the icon, and in the same colour.
+        let isNews = tab == .watch || tab == .ask
         return Button {
             guard Date.now.timeIntervalSince(letGo) > 0.25 else { return }
             // Once more on the open one leads from a chat back to all of them.
@@ -191,7 +192,7 @@ struct PanelHeader: View {
                     .overlay(alignment: .leading) { Text(tab.title).font(.system(size: fit.letters, weight: isActive ? .semibold : .medium)).foregroundStyle(isActive ? Theme.ink : Theme.ink2).fixedSize() }
                 if count > 0 {
                     Text(count, format: .number).font(.system(size: fit.digits, weight: .medium)).monospacedDigit()
-                        .foregroundStyle(isAlert ? Theme.late : Theme.ink3)
+                        .foregroundStyle(isNews ? model.accent.color : Theme.ink3)
                 }
             }
             .lineLimit(1).fixedSize()
