@@ -126,20 +126,43 @@ extension Drive {
         let other = job(.done)
         await eventually("the new character has its own return", seconds: 12) { other.exists }
         expect(other.name != larger.name, "the resting figure matters")
+        worker.delay = .seconds(20)
         prefs.poses["christmas.rest"] = "hat.rest.png"
-        await eventually("the outfit starts with its ordinary gesture") { icon.outfitExtent != nil }
-        let fallback = icon.art.animation(forKey: "frames")?.duration
+        func breathes() -> Bool { abs((icon.art.animation(forKey: "frames")?.duration ?? 0) - 15) < 0.01 }
+        await eventually("the outfit starts with three breaths") { icon.outfitExtent != nil && breathes() }
+        let hat = job(nil, outfit: "hat.rest.png"), dressed = icon.art
+        func news(_ title: String) async {
+            controller.announce([controller.store.happen(title)])
+            await eventually(title) { window.isPerforming }
+        }
+        func drawn() -> Bool {
+            guard let act = window.playing else { return false }
+            return act.smooth == nil && act.frames.durations == Resting.gesture.map(\.seconds) && Set(act.frames.images.map(ObjectIdentifier.init)).count == 4
+        }
+        await news("Before the helper has finished")
+        expect(drawn(), "four drawings play without waiting")
         let hold = try Act.load(home.icon.appending(path: "wave.png"), pose: .held, size: prefs.iconSize, scale: 2, takingOverFrom: icon.stance)
         window.perform(hold, rounds: nil)
-        await eventually("the festive gesture is ready", seconds: 14) { job(nil, outfit: "hat.rest.png").exists }
-        await pause(150)
-        expect(icon.art.animation(forKey: "frames")?.duration == fallback, "the gesture waits while a move plays")
+        await eventually("the festive gesture is ready", seconds: 14) { hat.exists && worker.process == nil }
+        expect(window.playing?.frames.images.first === hold.frames.images.first && breathes(), "finishing changes neither the move nor the loop")
         window.endPerformance()
-        let loop = Double(Resting.moments.count * 5) / Resting.rate + Timeline.gesture.first.map(\.seconds).reduce(0, +)
-        await eventually("the breathing loop uses the finished gesture") { abs((icon.art.animation(forKey: "frames")?.duration ?? 0) - loop) < 0.01 }
+        await news("After the helper has finished")
+        let layer = window.stage?.contentView?.layer?.sublayers?.first?.sublayers?.first
+        expect(window.playing?.smooth?.timeline == .gesture && layer?.animation(forKey: "act")?.repeatCount == 1 && layer?.animation(forKey: "body") == nil, "the film plays once without a hop")
+        if let act = window.playing {
+            expect(act.frame == icon.art.frame && act.foot == CGPoint(x: icon.stance.middle - icon.size / 2, y: icon.stance.bottom - icon.size / 2), "the film stands where the outfit stood")
+        }
+        await window.performance?.value
+        expect(window.playing == nil && breathes(), "the film goes away and the breaths stay")
+        try Data().write(to: hat.file)
+        await news("A damaged gesture")
+        expect(drawn(), "the drawings take over for one performance")
+        window.endPerformance()
+        await eventually("the helper replaces the damaged gesture", seconds: 14) { hat.exists && worker.process == nil && hat.read()?.smooth != nil }
+        worker.delay = .milliseconds(80)
         prefs.poses.removeValue(forKey: "christmas.rest")
         prefs.poses["christmas"] = "cap.png"
-        await eventually("an outfit without a gesture just breathes") { icon.outfitExtent != nil && abs((icon.art.animation(forKey: "frames")?.duration ?? 0) - Double(Resting.moments.count) / Resting.rate) < 0.01 }
+        await eventually("an outfit without a gesture just breathes") { icon.art !== dressed && icon.outfitExtent != nil && breathes() }
         expect(!job(nil, outfit: "cap.png").exists, "no gesture invented")
         prefs.motion = .never
         await pause(200)

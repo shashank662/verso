@@ -15,7 +15,6 @@ public struct IconFrames: Sendable {
 
     /// A long hold between breaths needn’t raise the rate of the whole loop.
     var preferredRate: Float?
-    var gestureStart: Int?
 
     public var isAnimated: Bool { images.count > 1 }
     /// Seconds for one round.

@@ -51,11 +51,10 @@ public final class Controller {
     private var outfitPose: Pose?
     private var trying: Pose?
     private var tryOn: Task<Void, Never>?
-    var tryOnTime = Duration.seconds(20)
+    var tryOnTime = Duration.seconds(8)
     private var fitting: Outfit.Fitting?
     var smoothing: Smoothing?
     private var restingJob: SmoothJob?
-    private var gesture: IconFrames?
     private var actLoad: Task<Void, Never>?
     private var glassWatch: NSKeyValueObservation?, nightWatch: NSKeyValueObservation?
     private var resizeWatch: (any NSObjectProtocol)?
@@ -172,12 +171,6 @@ public final class Controller {
 
     private func connect() {
         let icon = iconWindow.icon
-        iconWindow.onRest = { [weak self] in self?.useGesture() }
-        smoothing?.finished = { [weak self] job, frames in
-            guard let self, job == restingJob else { return }
-            gesture = frames
-            useGesture()
-        }
         icon.onClick = { [weak self] in self?.togglePanel() }
         icon.onDragStart = { [weak self] in
             guard let self else { return }
@@ -241,7 +234,7 @@ public final class Controller {
             if voice.isRecording { perform([.listening], else: nil); return }
             // The paint is up, and he goes on with what he was saying.
             let rest = speakingUntil.timeIntervalSinceNow
-            if rest > 0.4 { perform([.speaking], else: nil, for: rest) }
+            if rest > 0.4, gesture == nil { perform([.speaking], else: nil, for: rest) }
         }
         voice.onSaved = { [weak self] _ in
             guard let self else { return }
@@ -539,7 +532,6 @@ public final class Controller {
         rememberPlace()
         // Between two displays there can be a corner that belongs to neither.
         if iconWindow.icon.isHeld { return }
-        useGesture()
         faceIcon()
         updatePill()
         showNote()
@@ -605,7 +597,7 @@ public final class Controller {
         trying = nil
     }
 
-    /// Start the twenty seconds when the celebration is over and the outfit is ready. Nothing is saved.
+    /// Show the gesture when the celebration is over and the outfit is ready. Nothing is saved.
     private func tryOutfit(_ pose: Pose) {
         stopTrying()
         guard !isStopped, !isCareful, prefs.celebrates, prefs.dressesUp, prefs.iconFile != nil, prefs.persona.outfit(pose) != nil else { refreshOutfit(); return }
@@ -617,6 +609,7 @@ public final class Controller {
             await self?.iconWindow.performance?.value
             await iconLoad?.value
             guard !Task.isCancelled else { return }
+            self?.perform([], else: nil, telling: true)
             try? await Task.sleep(for: tryOnTime)
             guard !Task.isCancelled, let self else { return }
             stopTrying()
@@ -627,8 +620,8 @@ public final class Controller {
     private func loadIcon() {
         guard !isStopped else { return }
         smoothing?.stop()
+        if iconWindow.playing?.isGesture == true { iconWindow.endPerformance() }
         restingJob = nil
-        gesture = nil
         outfitPose = season
         guard let name = prefs.iconFile, !isCareful else {
             iconLoad?.cancel()
@@ -649,14 +642,16 @@ public final class Controller {
             if fitting?.idle != url || fitting?.festive != festive { fitting = Outfit.Fitting(idle: url, festive: festive) }
         } else { fitting = nil }
         let fitting = fitting
+        // Measure the feet at 2× like the helper, even on a 1× display.
+        let referenceScale = fitting?.festive.lastPathComponent.hasSuffix(Resting.mark) == true ? 2 : scale
         iconLoad?.cancel()
         iconLoad = Task { [weak self] in
             // Dragging the size slider asks many times a second. Only the last one is worth decoding.
             try? await Task.sleep(for: .milliseconds(120))
             guard !Task.isCancelled else { return }
             let loaded = await Task.detached(priority: .userInitiated) { () -> (IconFrames, Accent?)? in
-                guard let frames = try? isResting ? Resting.load(url, size: size, scale: scale, cartoon: isCartoon)
-                    : IconLoader.load(url, size: size, scale: scale, background: background, cartoon: isCartoon) else { return nil }
+                guard let frames = try? isResting ? Resting.load(url, size: size, scale: referenceScale, cartoon: isCartoon)
+                    : IconLoader.load(url, size: size, scale: referenceScale, background: background, cartoon: isCartoon) else { return nil }
                 return (frames, IconLoader.accent(of: frames).map { Accent(light: NSColor(cgColor: $0.light) ?? Theme.accentLight, dark: NSColor(cgColor: $0.dark) ?? Theme.accentDark) })
             }.value
             guard !Task.isCancelled else { return }
@@ -677,10 +672,8 @@ public final class Controller {
             }
             iconWindow.icon.show(loaded.0, isResting: isResting, outfit: dressed)
             shownFile = name
-            if smoothing != nil {
-                restingJob = SmoothJob(root: store.home.root, idle: name, outfit: dressed == nil ? nil : fitting?.festive.lastPathComponent, size: size, cartoon: isCartoon, background: background.rawValue)
-                planMoves()
-            }
+            restingJob = SmoothJob(root: store.home.root, idle: name, outfit: dressed == nil ? nil : fitting?.festive.lastPathComponent, size: size, cartoon: isCartoon, background: background.rawValue)
+            planMoves()
             faceIcon(animated: false)
             fitBubble()
             iconAccent = loaded.1
@@ -693,8 +686,14 @@ public final class Controller {
         smoothing != nil && !isStopped && prefs.motion != .never && !Motion.isReduced && !ProcessInfo.processInfo.isLowPowerModeEnabled
     }
 
-    private func moveJob(_ pose: Pose) -> SmoothJob? {
-        guard canSmooth, var job = restingJob, let move = prefs.poses[pose.rawValue] else { return nil }
+    private var gesture: Outfit.Fitting? {
+        restingJob?.outfit?.hasSuffix(Resting.mark) == true ? fitting : nil
+    }
+
+    private func moveJob(_ pose: Pose?) -> SmoothJob? {
+        guard canSmooth, var job = restingJob else { return nil }
+        guard let pose else { return job }
+        guard let move = prefs.poses[pose.rawValue] else { return nil }
         job.move = move
         job.pose = pose.rawValue
         return job
@@ -704,7 +703,7 @@ public final class Controller {
         guard let smoothing else { return }
         guard canSmooth, let rest = restingJob else { smoothing.stop(); return }
         var jobs = [SmoothJob]()
-        if rest.outfit?.hasSuffix(Resting.mark) == true { jobs.append(rest) }
+        if gesture != nil { jobs.append(rest) }
         let moves = Pose.allCases.compactMap { pose -> SmoothJob? in
             guard let job = moveJob(pose) else { return nil }
             if !Pose.festive.contains(pose) || (pose == outfitPose && rest.outfit != nil) { jobs.append(job) }
@@ -726,19 +725,6 @@ public final class Controller {
             }
         }
         smoothing.plan(jobs, keeping: Set(([rest] + moves).map(\.name)), others: others)
-    }
-
-    private func useGesture() {
-        guard let gesture, canSmooth, iconWindow.isVisible, !iconWindow.isPerforming, !iconWindow.icon.isHeld, actLoad == nil else { return }
-        if speakingUntil > .now {
-            Task { [weak self, speakingUntil] in
-                try? await Task.sleep(for: .seconds(max(0, speakingUntil.timeIntervalSinceNow)))
-                self?.useGesture()
-            }
-            return
-        }
-        self.gesture = nil
-        iconWindow.icon.useGesture(gesture)
     }
 
     /// Copies the picture, so the original can be moved or deleted. nil goes back to the spider.
@@ -826,26 +812,38 @@ public final class Controller {
     // MARK: Animations for occasions
 
     /// Plays the first of these that the user has made, or else the built-in reaction. `seconds` is for one that repeats for
-    /// as long as something takes.
-    func perform(_ poses: [Pose], else reaction: MascotLayer.Mood?, for seconds: Double? = nil) {
+    /// as long as something takes. When he has news, the gesture in his outfit takes precedence.
+    func perform(_ poses: [Pose], else reaction: MascotLayer.Mood?, for seconds: Double? = nil, telling: Bool = false) {
+        let outfit = telling ? gesture : nil
+        guard outfit != nil || !poses.isEmpty else { return }
+        if outfit != nil, iconWindow.icon.isHeld || !iconWindow.isVisible { return }
         wakeUp()
-        guard let pose = poses.first(where: { prefs.poses[$0.rawValue] != nil }), let name = prefs.poses[pose.rawValue], prefs.motion != .never, !isCareful else {
-            if let reaction { iconWindow.icon.react(reaction) }
+        let pose = outfit == nil ? poses.first { prefs.poses[$0.rawValue] != nil } : nil
+        guard pose != nil || outfit != nil, prefs.motion != .never, !isCareful else {
+            if let reaction, outfit == nil { iconWindow.icon.react(reaction) }
             return
         }
-        let url = store.home.icon.appending(path: name), size = prefs.iconSize, scale = iconWindow.screen?.backingScaleFactor ?? 2
-        let job = moveJob(pose), idle = prefs.iconFile.map { store.home.icon.appending(path: $0) }
-        let stance = pose.isOneWay ? iconWindow.icon.screenStance : iconWindow.icon.stance
+        let folder = store.home.icon, size = prefs.iconSize, scale = iconWindow.screen?.backingScaleFactor ?? 2
+        let job = moveJob(pose), idle = prefs.iconFile.map { folder.appending(path: $0) }, cartoon = prefs.isCartoon
+        let stance = pose?.isOneWay == true ? iconWindow.icon.screenStance : iconWindow.icon.stance
+        let name = pose.flatMap { prefs.poses[$0.rawValue] }
         actLoad?.cancel()
         actLoad = Task { [weak self] in
             // Read when needed instead of kept in memory: these moments are rare.
-            let act = await Task.detached(priority: .userInitiated) {
-                job?.read() ?? (try? Act.load(url, pose: pose, size: size, scale: scale, takingOverFrom: stance, like: idle))
+            let act = await Task.detached(priority: .userInitiated) { () -> Act? in
+                if let ready = job?.read() { return ready }
+                if let outfit {
+                    guard let drawings = try? await outfit.dress(stance, size: size, scale: scale, margin: IconWindow.margin, cartoon: cartoon, drawingsOnly: true) else { return nil }
+                    return Act.gesture(drawings.frames, stance: stance)
+                }
+                guard let name else { return nil }
+                return try? Act.load(folder.appending(path: name), pose: pose, size: size, scale: scale, takingOverFrom: stance, like: idle)
             }.value
             guard let self, !Task.isCancelled else { return }
             actLoad = nil
+            if let outfit, outfit !== gesture || iconWindow.icon.isHeld || size != prefs.iconSize { return }
             if let job, act?.smooth == nil, job == moveJob(pose) { smoothing?.request(job) }
-            defer { useGesture() }
+            guard prefs.motion != .never else { return }
             // The recording may have ended while its animation was being read.
             if pose == .listening, !voice.isRecording { return }
             if pose == .held, !isCarried { return }
@@ -854,7 +852,10 @@ public final class Controller {
                 if idleTime() < 5 { return }
                 isDozing = true
             }
-            if let act { iconWindow.perform(act, rounds: seconds.map { max(1, Int(($0 / max(act.frames.length, 0.1)).rounded())) } ?? pose.rounds) } else if let reaction { iconWindow.icon.react(reaction) }
+            if let act {
+                let rounds = seconds.map { max(1, Int(($0 / max(act.frames.length, 0.1)).rounded())) } ?? pose?.rounds
+                iconWindow.perform(act, rounds: act.isGesture ? 1 : rounds)
+            } else if let reaction, outfit == nil { iconWindow.icon.react(reaction) }
         }
     }
 
@@ -1064,7 +1065,6 @@ public final class Controller {
     public func unhide() {
         hiding?.cancel()
         iconWindow.orderFrontRegardless()
-        useGesture()
         updatePill()
         showNote()
     }
@@ -1395,7 +1395,7 @@ public final class Controller {
 
     /// Moves the icon as if it were saying this. An animation made for the occasion goes first and does its own thing.
     private func speak(for seconds: Double) {
-        let isBusy = iconWindow.isPerforming || actLoad != nil
+        let isBusy = gesture != nil || iconWindow.isPerforming || actLoad != nil
         speakingUntil = .now.addingTimeInterval(seconds)
         if !isBusy, prefs.poses[Pose.paint.rawValue] != nil { perform([.paint], else: nil); return }
         if !isBusy, prefs.poses[Pose.speaking.rawValue] != nil { perform([.speaking], else: nil, for: seconds) } else { iconWindow.speak(for: seconds) }
@@ -1491,7 +1491,8 @@ public final class Controller {
         if knowsPermission, permission == nil { askToNotify() }
         // The one that matters most sets the mood when several arrive together.
         let main = alerts.first { $0.level == .warning } ?? alerts[0]
-        perform(Pose.candidates(for: main, source: main.watchID.flatMap { id in store.watches.first { $0.id == id }?.source }), else: alerts.allSatisfy { $0.level == .good } ? .happy : .alert)
+        let source = main.watchID.flatMap { id in store.watches.first { $0.id == id }?.source }
+        perform(Pose.candidates(for: main, source: source), else: alerts.allSatisfy { $0.level == .good } ? .happy : .alert, telling: main.level != .warning)
         // macOS keeps what it has shown in a list of its own, where private things would still be when work begins. So he always
         // says those himself.
         let own = speaksUp ? alerts : alerts.filter(model.isTimed), others = speaksUp ? [] : alerts.filter { !model.isTimed($0) }
@@ -1568,6 +1569,7 @@ public final class Controller {
         var note = SpeechNote(title: title, text: text, mood: answer.state == .done ? nil : .warn, lasts: answer.state == .done ? 20 : answer.state == .asks ? 30 : 15, answer: answer.id)
         note.choices = [.init(title: "Show", isMain: true) { [weak self] in self?.model.ask.show(chat.id); self?.showPanel(.ask) }]
         if answer.state == .done { note.choices.append(.init(title: "Copy") { [weak self] in self?.model.copy(answer.body) }) }
+        perform([], else: nil, telling: true)
         say(note)
         tellPhone(.init(answer: answer.id))
         chime("Pop")
@@ -1661,7 +1663,7 @@ public final class Controller {
         if notes.contains(where: { !$0.alerts.isEmpty }) { showNote() }
         guard !due.isEmpty else { return }
         defer { rung.forEach { tellPhone(.init(reminder: $0.reminderID, rang: $0.rang)) } }
-        perform([.reminder], else: .alert)
+        perform([.reminder], else: .alert, telling: true)
         // A crash right after saying one can make it come up twice.
         let unsaid = due.filter { reminder in !shown.contains(reminder.id) && !notes.contains { $0.reminders.contains { $0.id == reminder.id && $0.due == reminder.due } } }
         guard !unsaid.isEmpty else { return }
@@ -1689,7 +1691,7 @@ public final class Controller {
         }
         // In front of anything else that is waiting: this one is about right now.
         notes.insert(note, at: 0)
-        perform([.leaving], else: .alert)
+        perform([.leaving], else: .alert, telling: true)
         showNote()
         chime("Pop")
     }
@@ -1710,7 +1712,7 @@ public final class Controller {
         if notes.map(\.mentions) != before.map(\.mentions) { showNote() }
         guard !new.isEmpty else { return }
         defer { for mention in new { tellPhone(.init(mention: mention.keys.min())) } }
-        perform([.reminder], else: new.allSatisfy(\.kind.isHappy) ? .happy : .alert)
+        perform([.reminder], else: new.allSatisfy(\.kind.isHappy) ? .happy : .alert, telling: true)
         let said = Mention.bundles(new).map(desk.note)
         // What is about to start goes in front of anything else that is waiting. A birthday can wait its turn.
         notes = said.filter { $0.mentions[0].start != nil } + notes + said.filter { $0.mentions[0].start == nil }

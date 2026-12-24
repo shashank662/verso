@@ -159,7 +159,7 @@ struct OutfitTests {
         #expect(masked.isResting && !masked.closes)
         let faces = (0..<7).map { festive($0, mask: true) }
         let loop = try #require(Resting.loop(IconFrames(images: faces, durations: [], scale: 1), side: 48, scale: 1))
-        #expect(Set(loop.images.map(ObjectIdentifier.init)).count == 22 && abs(loop.length - 77.47) < 0.001)
+        #expect(Set(loop.images.map(ObjectIdentifier.init)).count == 18 && abs(loop.length - 15) < 0.001)
         var action = shots
         action[1] = figure(hat: true)
         #expect(SpriteSheet.blink(action)?.isResting == false)
@@ -210,24 +210,25 @@ struct OutfitTests {
         let stance = Stance(height: 64, bottom: 2, middle: 36)
         let dressed = try #require(cut.draw(idle: idle, festive: shots, stance: stance, size: 72, scale: 1, margin: 12))
         let loop = dressed.frames
-        #expect(abs(loop.length - 77.47) < 0.001 && loop.frameRate == 20)
-        #expect(Set(loop.images.map(ObjectIdentifier.init)).count == 24)
-        let start = try #require(loop.durations.firstIndex(of: 0.32)) - 1
-        #expect(abs(loop.durations.prefix(start).reduce(0, +) - 15) < 0.001)
-        #expect(Array(loop.durations[start..<start + 8]) == [0.25, 0.32, 0.32, 0.32, 0.32, 0.32, 0.32, 0.30])
-        #expect(loop.images.count == start * 5 + 8)
-        #expect([start - 1, start + 8, loop.images.count - 1].allSatisfy { loop.images[$0] === loop.images[0] })
+        #expect(abs(loop.length - 15) < 0.001 && loop.frameRate == 20)
+        #expect(Set(loop.images.map(ObjectIdentifier.init)).count == 20 && loop.images.first === loop.images.last)
+        let drawings = try #require(cut.draw(idle: idle, festive: shots, stance: stance, size: 72, scale: 1, margin: 12, drawingsOnly: true))
+        let act = try #require(Act.gesture(drawings.frames, stance: stance))
+        let frames = act.frames
+        #expect(frames.durations == [0.25, 0.32, 0.32, 0.32, 0.32, 0.32, 0.32, 0.30])
+        #expect(frames.length <= Pose.longest && act.body == nil && !act.isOneWay)
+        #expect(Set(frames.images.map(ObjectIdentifier.init)).count == 4)
         for (j, point) in [CGPoint(x: 66, y: 35), CGPoint(x: 71, y: 16), CGPoint(x: 76, y: 20), CGPoint(x: 70, y: 43)].enumerated() {
-            let index = start + [0, 1, 2, 7][j], pixels = Pixels(loop.images[index])
+            let pixels = Pixels(frames.images[[0, 1, 2, 7][j]])
             #expect(pixels[Int(point.x), Int(point.y)].isNear(0xFFAA22))
             #expect(pixels.visible?.bottom == Pixels(loop.images[0]).visible?.bottom)
         }
-        #expect(loop.images[start + 1] === loop.images[start + 3] && loop.images[start + 3] === loop.images[start + 5])
-        #expect(loop.images[start + 2] === loop.images[start + 4] && loop.images[start + 4] === loop.images[start + 6])
+        #expect(frames.images[1] === frames.images[3] && frames.images[3] === frames.images[5])
+        #expect(frames.images[2] === frames.images[4] && frames.images[4] === frames.images[6])
         #expect(dressed.extent.maxY > 71 && dressed.extent.maxX >= 68)
         let open = Pixels(loop.images[0])
         #expect(open[41, 35].brightness < 100)
-        #expect(loop.images.prefix(start).contains { Pixels($0)[41, 35].brightness > 180 })
+        #expect(loop.images.contains { Pixels($0)[41, 35].brightness > 180 })
         let without = try #require(Outfit.choose(idle: [], festive: shots, resting: true))
         #expect(without.height == 204 && without.index == 0)
         #expect(Outfit.choose(idle: [], festive: Array(shots.dropLast()), resting: true) == nil)

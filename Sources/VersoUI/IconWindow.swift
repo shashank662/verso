@@ -11,7 +11,6 @@ final class IconWindow: FloatingPanel {
     private(set) var stage: Stage?
     private(set) var performance: Task<Void, Never>?
     private(set) var playing: Act?
-    var onRest: () -> Void = {}
     /// An animation came to its own end.
     var onPerformed: () -> Void = {}
 
@@ -63,7 +62,7 @@ final class IconWindow: FloatingPanel {
         }
         icon.isAway = true
         // It may be in the middle of a sentence.
-        if talkingUntil > .now { stage.speak(for: talkingUntil.timeIntervalSinceNow, act) }
+        if talkingUntil > .now, !Motion.isReduced { stage.speak(for: talkingUntil.timeIntervalSinceNow, act) }
         guard let length else { return }
         performance = Task { [weak self] in
             try? await Task.sleep(for: .seconds(length))
@@ -94,7 +93,6 @@ final class IconWindow: FloatingPanel {
         stage.orderOut(nil)
         stage.clear()
         stage.close()
-        onRest()
     }
 
     override func orderOut(_ sender: Any?) {
@@ -299,17 +297,6 @@ final class IconView: NSView {
 
     func setMoving(_ moving: Bool) {
         isMoving = moving
-        applyMotion()
-    }
-
-    /// Keep the breaths and blinks, replacing only the gesture between them.
-    func useGesture(_ gesture: IconFrames) {
-        guard let old = picture, let start = old.gestureStart else { return }
-        let section = start..<(start + Resting.gesture.count)
-        var images = old.images, durations = old.durations
-        images.replaceSubrange(section, with: gesture.images)
-        durations.replaceSubrange(section, with: gesture.durations)
-        picture = IconFrames(images: images, durations: durations, scale: old.scale, preferredRate: Float(Resting.rate))
         applyMotion()
     }
 

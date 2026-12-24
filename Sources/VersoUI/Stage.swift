@@ -30,9 +30,23 @@ struct Act: Sendable {
     let body: Choreography?
     let isOneWay: Bool
     var smooth: Film?
+    var isGesture = false
 
     /// Where the feet are, measured from the middle of the picture.
     var foot: CGPoint { CGPoint(x: stance.middle - frame.width / 2, y: stance.bottom - frame.height / 2) }
+
+    /// The outfit fills the icon and its margin. Its feet were measured from inside that margin.
+    static func gesture(_ drawings: IconFrames, stance: Stance, film: Film? = nil) -> Act? {
+        let frames: IconFrames
+        if film != nil { frames = drawings } else {
+            // One picture at rest, then drawings four to seven.
+            guard drawings.images.count == 5 else { return nil }
+            frames = IconFrames(images: Resting.gesture.map { drawings.images[$0.frame - 3] }, durations: Resting.gesture.map(\.seconds), scale: drawings.scale)
+        }
+        let margin = IconWindow.margin
+        let own = Stance(height: stance.height, bottom: stance.bottom + margin, middle: stance.middle + margin)
+        return Act(frames: frames, frame: CGRect(origin: CGPoint(x: -margin, y: -margin), size: frames.pointSize), stance: own, body: nil, isOneWay: false, smooth: film, isGesture: true)
+    }
 
     /// Makes the figure as tall as the one it takes over from and puts it on the same spot. Fitted into the icon's square
     /// like any other picture, it would shrink whenever there is a sword or a jump in one of the frames.
@@ -116,11 +130,11 @@ final class Stage: FloatingPanel {
         turn.bounds = CGRect(origin: .zero, size: place.size)
         turn.position = CGPoint(x: place.midX - frame.minX, y: place.midY - frame.minY)
         face(like: icon, act, animated: false)
-        for key in ["act", "again", "end", "body"] { picture.removeAnimation(forKey: key) }
+        for key in ["act", "again", "end", "body", "talk"] { picture.removeAnimation(forKey: key) }
         picture.frame = act.frame
         picture.contentsScale = act.frames.scale
         // With Reduce Motion on, one telling picture from the middle is shown for a moment instead.
-        let isStill = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let isStill = Motion.isReduced
         picture.contents = isStill ? act.frames.images[act.frames.images.count / 2] : act.frames.images.last
         guard !isStill else { return rounds.map { _ in 2.5 } }
         if let film = act.smooth { return play(film, act, rounds: rounds) }
