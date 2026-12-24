@@ -125,7 +125,7 @@ Ask one of them under **Ask**, or from any app with `⌃⌥⌘A`. No other windo
 
 - **They have to be on your Mac and signed in:** Claude Code for Claude, the ChatGPT app for ChatGPT, the [Antigravity CLI](https://antigravity.google/cli) for Antigravity (sign in with `agy login` in Terminal), T3 Code for its threads. Verso uses their own command line tools and never sees a password. What you ask counts towards your plan there.
 - **Claude, ChatGPT and Antigravity** get your question and what was said in that chat, and nothing else. Verso starts them without any way to your files and without the means to run something on your Mac, and stops them should they have more than that. They may look things up on the web.
-- Google’s terms allow other programs to ask **Antigravity** through its own, unchanged command line tool. That is all Verso does, one question at a time and only when you ask one.
+- MCP servers, hooks and plugins that you have given **Antigravity** stay out of it as well. Google’s terms allow other programs to ask through its own, unchanged command line tool. That is all Verso does, and only when you ask something.
 - **T3 Code** is different: its threads work in the project you choose, as if you had started them there, and can change files in it. Verso shows the threads that are there already, so you can go on with one of them.
 - An arrow at the top of a chat opens the app itself. Antigravity’s has no way to show a chat, so there it is missing.
 

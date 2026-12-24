@@ -85,8 +85,8 @@ struct AssistantReaderTests {
     private func agyStart(agent: String? = "verso", mode: String? = "request-review") -> String {
         #"{"event":"init","conversation_id":"c-1","init":{"cwd":"/x""# + (agent.map { #","agent":"\#($0)""# } ?? "") + #","tools":["run_command","search_web","write_to_file"]"# + (mode.map { #","permission_mode":"\#($0)""# } ?? "") + "}}"
     }
-    private func agyEnd(_ response: String, _ status: String = "SUCCESS", error: String? = nil) -> String {
-        #"{"event":"result","result":{"conversation_id":"c-1","status":"\#(status)","response":"\#(response)""# + (error.map { #","error":"\#($0)""# } ?? "") + #","num_turns":1}}"#
+    private func agyEnd(_ response: String, _ status: String = "SUCCESS", error: String? = nil, reason: String? = nil) -> String {
+        #"{"event":"result","result":{"conversation_id":"c-1","status":"\#(status)","response":"\#(response)""# + (error.map { #","error":"\#($0)""# } ?? "") + (reason.map { #","finished_reason":"\#($0)""# } ?? "") + #","num_turns":1}}"#
     }
     private var agyAsked: String { agy(0, "user_input", "DONE") }
 
@@ -120,24 +120,29 @@ struct AssistantReaderTests {
         var reader = AssistantReader(.antigravity)
         for line in hello + Array(repeating: miss, count: 5) { #expect(reader.read(line).isEmpty && !reader.isOver, "it gives up by itself first where it can say why") }
         #expect(reader.read(miss) == [.failed(AssistantReader.nobody)] && reader.isOver)
-        let slow = Array(repeating: miss, count: 5) + [agy(2, "agent_response", "ACTIVE", text: "a")] + Array(repeating: miss, count: 5) + [agyEnd("a")]
+        let slow = Array(repeating: miss, count: 5) + [agy(2, "agent_response", "ACTIVE", text: "a"), agy(2, "agent_response", "DONE", text: #"\n"#)] + Array(repeating: miss, count: 5) + [agy(8, "agent_response", "DONE", text: "b"), agyEnd("a")]
         #expect(read(.antigravity, hello + slow).last == .done, "only when it is that often in a row")
+        // It begins to answer every time, and never gets to the end.
+        let halves = (1...20).flatMap { [agy($0 * 2, "agent_response", "ACTIVE", text: "The an"), agy($0 * 2, "agent_response", "ERROR"), agy($0 * 2 + 1, "error_message", "DONE")] }
+        let events = read(.antigravity, hello + halves)
+        #expect(events.last == .failed(AssistantReader.nobody) && events.count { $0 == .text("The an") } == 6 && events.dropLast().last == .text(""), "and nothing of it stays")
     }
 
     /// Its first line names everything there is, whoever may use it. What counts is who it is, and that Verso's rules are in force.
     @Test func antigravityHasToBeHeldBack() {
         let answer = [agyAsked, agy(1, "agent_response", "ACTIVE", text: "Hi"), agyEnd("Hi")], tooMuch = [AssistantEvent.failed(AssistantReader.tooMuch(.antigravity))]
-        for fine in [agyStart(), agyStart(mode: "strict"), agyStart(mode: "auto")] { #expect(read(.antigravity, [fine] + answer).last == .done) }
-        for wrong in [agyStart(agent: nil), agyStart(agent: "somebody"), agyStart(mode: nil), agyStart(mode: "always-proceed"), #"{"event":"init","conversation_id":"c-1"}"#] { #expect(read(.antigravity, [wrong] + answer) == tooMuch, "\(wrong)") }
+        for fine in [agyStart(), agyStart(mode: "auto")] { #expect(read(.antigravity, [fine] + answer).last == .done) }
+        // Any other mode is the user's own, so what Verso set for this question didn't count.
+        for wrong in [agyStart(agent: nil), agyStart(agent: "somebody"), agyStart(mode: nil), agyStart(mode: "always-proceed"), agyStart(mode: "proceed-in-sandbox"), agyStart(mode: "strict"), #"{"event":"init","conversation_id":"c-1"}"#] { #expect(read(.antigravity, [wrong] + answer) == tooMuch, "\(wrong)") }
         for first in answer { #expect(read(.antigravity, [first, agyStart()] + answer) == tooMuch, "not a word about it is no better") }
         // It is refused what it wasn't given, and goes on without it.
-        for name in ["run_command", "read_file", "call_mcp_tool"] {
+        for name in ["run_command", "read_file", "view_file", "write_to_file", "read_url_content", "call_mcp_tool", "something_new"] {
             let refused = [agy(1, "tool", "ACTIVE", tool: name), agy(1, "tool", "ERROR", tool: name), agy(2, "agent_response", "ACTIVE", text: "I can’t."), agyEnd("I can’t.")]
             #expect(read(.antigravity, [agyStart()] + refused).last == .done, "\(name)")
             #expect(read(.antigravity, [agyStart(), agy(1, "tool", "ACTIVE", tool: name), agy(1, "tool", "DONE", tool: name)] + answer) == tooMuch, "unless it does get through")
         }
         #expect(read(.antigravity, [agyStart(), agy(1, "subagent", "DONE", tool: "invoke_subagent")] + answer) == tooMuch)
-        #expect(read(.antigravity, [agyStart(), agy(1, "tool", "DONE", tool: "manage_task"), agy(2, "agent_response", "ACTIVE", text: "Hi"), agyEnd("Hi")]).last == .done, "it always has that one, for what it has running")
+        for name in ["search_web", "manage_task", "update_steps"] { #expect(read(.antigravity, [agyStart(), agy(1, "tool", "DONE", tool: name), agy(2, "agent_response", "ACTIVE", text: "Hi"), agyEnd("Hi")]).last == .done, "\(name) is about the web or the chat itself") }
     }
 
     @Test func antigravityFails() {
@@ -146,6 +151,9 @@ struct AssistantReaderTests {
         #expect(read(.antigravity, [agyEnd("", "ERROR", error: "authentication failed or timed out")], end: .init(status: 1, out: "", err: "Error: authentication required.", timedOut: false)) == [.failed("authentication failed or timed out")])
         #expect(read(.antigravity, [agyStart(), agy(1, "agent_response", "ACTIVE", text: "Half"), agyEnd("", "CANCELED")]) == [.began(session: "c-1"), .text("Half"), .failed(AssistantReader.silence)])
         #expect(read(.antigravity, [], end: .init(status: 2, out: "", err: "flags provided but not defined: -agent", timedOut: false)) == [.failed("flags provided but not defined: -agent")])
+        // It has a time limit too, and calls what it has by then a success.
+        #expect(read(.antigravity, [agyStart(), agy(1, "agent_response", "ACTIVE", text: "Half"), agyEnd("Half", reason: "print_timeout")]) == [.began(session: "c-1"), .text("Half"), .failed(AssistantReader.tooLong)])
+        #expect(read(.antigravity, [agyStart(), agyEnd("", reason: "print_timeout")]) == [.failed(AssistantReader.tooLong)])
     }
 
     @Test func theQuestionIsNeverAnArgument() {
@@ -179,8 +187,8 @@ struct AssistantReaderTests {
     @Test func whatAntigravityMayUse() throws {
         let words = AssistantTools.arguments(for: .init(.antigravity, "?"), room: "/room"), place = try #require(words.firstIndex(of: "--settings"))
         let settings = try #require(JSONSerialization.jsonObject(with: Data(words[place + 1].utf8)) as? [String: Any]), rules = try #require(settings["permissions"] as? [String: [String]])
-        #expect(Set(try #require(rules["deny"])) == ["command(*)", "unsandboxed(*)", "read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "download_url(*)", "mcp(*)"] && rules.count == 1)
-        #expect(settings["toolPermission"] as? String == "request-review" && settings["agentMode"] as? String == "" && settings["allowNonWorkspaceAccess"] as? Bool == false)
+        #expect(Set(try #require(rules["deny"])) == ["command(*)", "unsandboxed(*)", "read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "mcp(*)"] && rules.count == 1)
+        #expect(settings["modelProvider"] as? String == "" && settings["toolPermission"] as? String == "request-review" && settings["agentMode"] as? String == "" && settings["allowNonWorkspaceAccess"] as? Bool == false)
         let file = AssistantTools.agentFile.components(separatedBy: "\n"), body = try #require(file.dropFirst().firstIndex(of: "---"))
         #expect(file[0] == "---" && file[1] == "name: verso" && file.filter { $0.contains("- ") } == ["  - search_web"], "no other tool")
         for line in ["excludeDefaultComponents: true", "mainAgent: true", "subagent: false", "commandExecutionPolicy: \"off\""] { #expect(file[..<body].contains(line), "\(line)") }

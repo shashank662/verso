@@ -151,8 +151,13 @@ extension Drive {
         await eventually("and one more") { line.calls.count == 4 && line.calls[3].question == .init(.antigravity, "Name a planet") }
         guard line.calls.count == 4 else { return finish(controller) }
         // The connection broke, and it began again.
-        line.calls[3].say("Mar", session: "c-1"); line.calls[3].heard(.text("")); line.calls[3].heard(.text("Mars.")); line.calls[3].end()
-        await eventually("what broke off is gone") { store.chats[0].session == "c-1" && store.messages(of: store.chats[0].id).last.map { $0.state == .done && $0.body == "Mars." } == true }
+        line.calls[3].say("Mar", session: "c-1")
+        await eventually("(it begins)") { desk.live.values.contains("Mar") }
+        line.calls[3].heard(.text(""))
+        await eventually("what broke off is gone") { desk.live.values.contains("") }
+        expect(await hands.sees("Thinking…"), "and it is on its way again")
+        line.calls[3].heard(.text("Mars.")); line.calls[3].end()
+        await eventually("until it is all there") { store.chats[0].session == "c-1" && store.messages(of: store.chats[0].id).last.map { $0.state == .done && $0.body == "Mars." } == true }
         expect(await hands.sees("Mars.") && hands.find("Open in Antigravity") == nil && hands.find("Antigravity") != nil, "its app can’t show a chat, so there is no way there")
         model.deleteChat(store.chats[0].id)
         await eventually("(back in the list)") { desk.open == nil && desk.entries.isEmpty }

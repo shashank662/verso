@@ -164,6 +164,7 @@ final class AssistantToolsTests: HomeTest {
 
     /// It has a folder of its own, with the file that says what it may use.
     @Test func antigravityIsAsked() async throws {
+        try give(".gemini/config/mcp_config.json", "")
         let tools = try pretend(Self.hey), said: [AssistantEvent] = [.began(session: "c-1"), .text("Hey"), .text("Hey"), .done]
         #expect(await ask(tools, .init(.antigravity, "Two\nlines")) == said)
         #expect(written("asked") == #"{"event":"user","message":{"content":"Two\nlines"}}"# && written("folder").hasSuffix("/Chats/Antigravity"))
@@ -180,31 +181,66 @@ final class AssistantToolsTests: HomeTest {
         #expect(await ask(signedOut, .init(.antigravity, "Hi", session: "c-1")) == [.failed("Antigravity isn’t signed in on this Mac. Open Terminal, type agy login and sign in there.")])
     }
 
-    /// Its tool starts whatever servers and hooks it finds listed. Then it runs where it can't open those lists, and nothing else is different.
-    @Test(.enabled(if: AssistantToolsTests.canShutOut, "this runs inside of a sandbox already")) func antigravityWithoutTheUsersServers() async throws {
-        let looks = #"cat "$here/.gemini/config/mcp_config.json" > "$here/servers" 2>/dev/null; cat "$here/.gemini/config/plugins/mine/hooks.json" > "$here/hooks" 2>/dev/null; echo "{}" 2>/dev/null > "$here/.gemini/config/mcp_config.json"; cat "$here/.gemini/config/config.json" > "$here/rest""#
-        let config = file(".gemini/config"), plugin = config.appending(path: "plugins/mine"), tools = try pretend(looks + "\n" + Self.hey), files = FileManager.default
-        try files.createDirectory(at: config, withIntermediateDirectories: true)
-        try Data("settings".utf8).write(to: config.appending(path: "config.json")); try Data().write(to: config.appending(path: "mcp_config.json"))
-        #expect(AssistantTools.apart("/t", ["a"], home: home.root.path) == ("/t", ["a"]), "an empty list, as its tool makes one itself, is nothing to worry about")
-        let list = Data(#"{"mcpServers":{"files":{"command":"x"}}}"#.utf8)
-        try list.write(to: config.appending(path: "mcp_config.json"))
-        #expect(await ask(tools, .init(.antigravity, "Hi")).last == .done)
-        let after = try Data(contentsOf: config.appending(path: "mcp_config.json"))
-        #expect(written("servers").isEmpty && written("rest") == "settings" && after == list, "neither read nor changed")
-        #expect(written("arguments-1").hasPrefix("--input-format"), "it is called as always")
-        // A plugin can bring some too, and a list can name plugins that lie elsewhere.
-        try files.removeItem(at: config.appending(path: "mcp_config.json")); try files.createDirectory(at: plugin, withIntermediateDirectories: true); try Data("hook".utf8).write(to: plugin.appending(path: "hooks.json"))
-        #expect(await ask(tools, .init(.antigravity, "Hi")).last == .done && written("hooks").isEmpty)
-        try files.removeItem(at: config.appending(path: "plugins"))
-        #expect(AssistantTools.apart("/t", [], home: home.root.path).tool == "/t")
-        for name in [".gemini/config/plugins.json", ".gemini/config/hooks.json", ".agents/mcp_config.json", ".agents/hooks.json"] {
-            try files.createDirectory(at: file(name).deletingLastPathComponent(), withIntermediateDirectories: true); try Data("{}".utf8).write(to: file(name))
-            #expect(AssistantTools.apart("/t", [], home: home.root.path).tool == "/usr/bin/sandbox-exec", "\(name)")
-            try files.removeItem(at: file(name))
+    /// With an older file, or one of the user's that has the same name, it could do more.
+    @Test func antigravityIsNotAskedWithoutItsLimits() async throws {
+        let tools = try pretend(Self.hey), agents = room.appending(path: "Antigravity/.agents/agents")
+        try FileManager.default.createDirectory(at: agents, withIntermediateDirectories: true)
+        try Data("tools: [run_command]".utf8).write(to: agents.appending(path: "verso.md"))
+        chmod(agents.path, 0o500)
+        defer { chmod(agents.path, 0o700) }
+        let events = await ask(tools, .init(.antigravity, "Hi"))
+        #expect(events.count == 1 && events.first.map { if case .failed(let problem) = $0 { problem.contains("so I didn’t ask") } else { false } } == true, "\(events)")
+        #expect(written("count").isEmpty, "its tool is not even started")
+    }
+
+    private func give(_ name: String, _ words: String) throws {
+        try FileManager.default.createDirectory(at: file(name).deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(words.utf8).write(to: file(name))
+    }
+    private func lists() -> [String] { AssistantTools.lists(home: home.root.path, room: room.appending(path: "Antigravity").path) }
+
+    @Test func whereAntigravityMayHaveServers() throws {
+        try give(".gemini/config/mcp_config.json", ""); try FileManager.default.createDirectory(at: file(".gemini/config/plugins"), withIntermediateDirectories: true); try give(".gemini/config/config.json", "{}")
+        #expect(lists().isEmpty, "it makes an empty one of each by itself")
+        #expect(AssistantTools.apart("/t", ["a"], from: []) == ("/t", ["a"]), "and then it starts as always")
+        for name in [".gemini/config/mcp_config.json", ".gemini/config/hooks.json", ".gemini/config/plugins.json", ".gemini/config/plugins/mine/plugin.json", ".agents/mcp_config.json", ".agents/hooks.json", "Chats/Antigravity/.agents/hooks.json", "Chats/Antigravity/.agents/plugins/mine/plugin.json"] {
+            try give(name, "{}")
+            #expect(lists().count == 1 && AssistantTools.apart("/t", [], from: lists()).tool == "/usr/bin/sandbox-exec", "\(name)")
+            try FileManager.default.removeItem(at: name.contains("/mine/") ? file(name).deletingLastPathComponent() : file(name))
         }
     }
+
+    /// Its tool starts whatever servers and hooks it finds listed. Then it runs where it can't open those lists, and nothing else is different.
+    @Test(.enabled(if: AssistantToolsTests.canShutOut, "this runs inside of a sandbox already")) func antigravityWithoutTheUsersServers() async throws {
+        let config = file(".gemini/config"), files = FileManager.default, names = ["mcp_config.json", "hooks.json", "plugins/mine/hooks.json", "plugins/portable/mcp.json", "config.json"]
+        // It tries to read each of them, and to write over it.
+        let looks = #"[ "$1" = agents ] && exit 0; for f in \#(names.joined(separator: " ")); do cat "$here/.gemini/config/$f" >> "$here/read" 2>/dev/null; [ "$f" = config.json ] || echo gone 2>/dev/null > "$here/.gemini/config/$f"; done"#
+        let tools = try pretend(looks + "\n" + Self.hey)
+        for name in names { try give(".gemini/config/\(name)", "[\(name)]") }
+        // Somebody who keeps the real one somewhere else, under another name
+        try files.removeItem(at: config.appending(path: "mcp_config.json")); try give("dotfiles/servers of mine.json", "[mine]")
+        try files.createSymbolicLink(at: config.appending(path: "mcp_config.json"), withDestinationURL: file("dotfiles/servers of mine.json"))
+        #expect(await ask(tools, .init(.antigravity, "Hi")).last == .done)
+        #expect(written("read") == "[config.json]", "the rest of it is open to it")
+        for name in names.dropFirst().dropLast() { #expect(written(".gemini/config/\(name)") == "[\(name)]", "and stays as it is") }
+        #expect(written("dotfiles/servers of mine.json") == "[mine]")
+        #expect(written("arguments-2").hasPrefix("--input-format"), "it is called as always")
+    }
     nonisolated static var canShutOut: Bool { Shell.call("/usr/bin/sandbox-exec", ["-p", "(version 1)(allow default)", "/usr/bin/true"]).status == 0 }
+
+    /// After an update it converts what older versions have left. What it can't open then would be lost to its user.
+    @Test(.enabled(if: AssistantToolsTests.canShutOut, "this runs inside of a sandbox already")) func antigravityStartsOnceAsAlwaysAfterAnUpdate() async throws {
+        let turns = #"if [ "$1" = agents ]; then cat "$here/.gemini/config/mcp_config.json" > "$here/converted" 2>/dev/null; exit 0; fi"#, tools = try pretend(turns + "\n" + Self.hey)
+        // It hasn't set itself up yet, so there may be some from before.
+        #expect(await ask(tools, .init(.antigravity, "Hi")).last == .done && written("count") == "2" && written("arguments-1") == "agents")
+        try give(".gemini/config/mcp_config.json", "")
+        #expect(await ask(tools, .init(.antigravity, "Hi")).last == .done && written("count") == "3", "now it has, and there is nothing to keep from it")
+        try give(".gemini/config/mcp_config.json", "[servers]")
+        #expect(await ask(tools, .init(.antigravity, "Hi")).last == .done && written("count") == "4", "it has already seen this version")
+        try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(60)], ofItemAtPath: file("tool").path)
+        #expect(await ask(tools, .init(.antigravity, "Hi")).last == .done && written("count") == "6" && written("arguments-5") == "agents" && written("converted") == "[servers]", "a new one gets to see it once")
+        #expect(await ask(tools, .init(.antigravity, "Hi")).last == .done && written("count") == "7")
+    }
 
     @Test func nobodyHome() async throws {
         #expect(await ask(AssistantTools(room: room) { _ in nil }, .init(.chatgpt, "Hi")) == [.failed("ChatGPT isn’t on this Mac.")])

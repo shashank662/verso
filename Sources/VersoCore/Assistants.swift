@@ -144,11 +144,11 @@ struct AssistantReader {
     mutating func end(_ output: Shell.Output) -> [AssistantEvent] {
         guard !isOver else { return [] }
         isOver = true
-        if output.timedOut { return [.failed("It took too long, so I stopped waiting.")] }
+        if output.timedOut { return [.failed(Self.tooLong)] }
         let last = output.err.split(whereSeparator: \.isNewline).last { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
         return [.failed(problem ?? last.map(String.init) ?? Self.silence)]
     }
-    static let silence = "It ended without an answer."
+    static let silence = "It ended without an answer.", tooLong = "It took too long, so I stopped waiting."
     static func tooMuch(_ assistant: Assistant) -> String { "\(assistant.title) may have access to more than it should have here, so I stopped it." }
     static let nobody = "Google hasn’t answered, several times in a row. Your limit there may be used up. Try again later."
 
@@ -221,10 +221,10 @@ struct AssistantReader {
     private mutating func antigravity(_ type: String, _ event: [String: Any]) -> [AssistantEvent] {
         switch type {
         case "init":
-            // Verso's agent has the web and nothing else, and in this mode the rules that came along don't count. The tools it lists
-            // here are all that exist, whoever may use them, so they say nothing.
+            // Verso's agent has the web and nothing else, and any other mode than these means that Verso's rules didn't count. The
+            // tools it lists here are all that exist, whoever may use them, so they say nothing.
             let begin = event["init"] as? [String: Any]
-            guard begin?["agent"] as? String == AssistantTools.agent, let mode = begin?["permission_mode"] as? String, mode != "always-proceed" else { return finish(Self.tooMuch(assistant)) }
+            guard begin?["agent"] as? String == AssistantTools.agent, ["request-review", "auto"].contains(begin?["permission_mode"] as? String) else { return finish(Self.tooMuch(assistant)) }
             (session, isChecked) = (event["conversation_id"] as? String ?? "", true)
             return []
         case "step_update":
@@ -232,8 +232,8 @@ struct AssistantReader {
             // Said by one of its helpers and not to the user.
             guard let part = event["step_update"] as? [String: Any], part["conversation_id"] as? String == session else { return [] }
             let state = part["state"] as? String
-            // What it wasn't given is refused, and it goes on without. Should one of these ever get through, nothing holds it any more.
-            if state == "DONE", let name = part["tool_name"] as? String, AssistantTools.kept.contains(name) { return finish(Self.tooMuch(assistant)) }
+            // What it wasn't given is refused, and it goes on without. Should anything else ever get through, nothing holds it any more.
+            if state == "DONE", let name = part["tool_name"] as? String, !AssistantTools.harmless.contains(name) { return finish(Self.tooMuch(assistant)) }
             switch part["step_type"] as? String {
             case "agent_response":
                 let number = part["step_index"] as? Int
@@ -245,14 +245,16 @@ struct AssistantReader {
                 }
                 var more = part["text_delta"] as? String ?? ""
                 // It ends every part with a line break of its own.
-                if state == "DONE" { while more.last?.isNewline == true { more.removeLast() } }
+                if state == "DONE" {
+                    while more.last?.isNewline == true { more.removeLast() }
+                    if number == step || !more.isEmpty { misses = 0 }
+                }
                 guard !more.isEmpty else { return [] }
                 if number != step {
                     (step, before) = (number, text)
                     // After it has looked something up, it goes on in a new paragraph.
                     if !text.isEmpty { text += "\n\n" }
                 }
-                misses = 0
                 text += more
                 return said()
             case "error_message":
@@ -269,6 +271,8 @@ struct AssistantReader {
                 return []
             }
             guard isChecked else { return finish(Self.tooMuch(assistant)) }
+            // It has a limit of its own, and calls that a success too.
+            if result?["finished_reason"] as? String == "print_timeout" { return finish(Self.tooLong) }
             if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text = (result?["response"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
             return finish(nil)
         default: return []
@@ -397,10 +401,11 @@ public final class AssistantTools: AssistantLine {
         \(manners) Notices about background tasks, subagents or a restart have nothing to do with the question. Never mention them.
 
         """
-    /// Everything else is forbidden as well. This counts in each of its modes, and more than what the user may have allowed it.
-    private static let rules = #"{"toolPermission":"request-review","agentMode":"","allowNonWorkspaceAccess":false,"permissions":{"deny":["command(*)","unsandboxed(*)","read_file(*)","write_file(*)","read_url(*)","execute_url(*)","download_url(*)","mcp(*)"]}}"#
-    /// Some of what is kept from it, by the names it has for them.
-    static let kept: Set = ["run_command", "read_file", "write_file", "edit_file", "invoke_subagent", "run_workflow", "schedule", "swarm", "call_mcp_tool"]
+    /// Everything else is forbidden as well. This counts in each of its modes, and more than what the user may have allowed it. It
+    /// asks with the sign-in, also where the user has set it to a key: Verso doesn't get to see that one.
+    private static let rules = #"{"modelProvider":"","toolPermission":"request-review","agentMode":"","allowNonWorkspaceAccess":false,"permissions":{"deny":["command(*)","unsandboxed(*)","read_file(*)","write_file(*)","read_url(*)","execute_url(*)","mcp(*)"]}}"#
+    /// The search, and what is only about the chat itself. It adds some of those whatever the file says.
+    static let harmless: Set = ["search_web", "manage_task", "update_steps", "ask_question", "send_message", "wait", "wait_5_seconds", "finish"]
 
     /// How to ask. The question itself is never in here, because other programs can read the arguments of a command.
     ///
@@ -434,14 +439,42 @@ public final class AssistantTools: AssistantLine {
         return String(decoding: line, as: UTF8.self) + "\n"
     }
 
-    /// With every question, Antigravity starts the MCP servers and hooks that somebody has given it, and lets the model read what
-    /// those servers hold, whatever the rules say. It has no option against that, so macOS keeps it from opening the files they
-    /// are listed in. Where there are none, it starts as always.
-    static func apart(_ tool: String, _ arguments: [String], home: String) -> (tool: String, arguments: [String]) {
-        let own = home + "/.gemini/config", files = FileManager.default
-        let lists = [own + "/mcp_config.json", own + "/hooks.json", own + "/plugins.json", home + "/.agents/mcp_config.json", home + "/.agents/hooks.json"]
-        guard lists.contains(where: { (try? files.attributesOfItem(atPath: $0)[.size] as? Int) ?? 0 > 0 }) || (try? files.contentsOfDirectory(atPath: own + "/plugins"))?.contains(where: { !$0.hasPrefix(".") }) == true else { return (tool, arguments) }
-        return ("/usr/bin/sandbox-exec", ["-p", ##"(version 1)(allow default)(deny file-read-data file-write* (regex #"/(mcp_config|mcp|hooks)\.json$"))"##, tool] + arguments)
+    /// Where somebody has listed MCP servers, hooks and plugins for Antigravity. Its tool starts them with every question, and lets
+    /// the model read what the servers hold, whatever the rules say.
+    static func lists(home: String, room: String) -> [String] {
+        let files = FileManager.default
+        return ["\(home)/.gemini/config", "\(home)/.agents", "\(room)/.agents"].flatMap { place in ["mcp_config.json", "hooks.json", "plugins.json", "plugins"].map { "\(place)/\($0)" } }.filter { path in
+            var isFolder: ObjCBool = false
+            guard files.fileExists(atPath: path, isDirectory: &isFolder) else { return false }
+            // It makes an empty one of each by itself.
+            if isFolder.boolValue { return (try? files.contentsOfDirectory(atPath: path))?.contains { !$0.hasPrefix(".") } ?? true }
+            return (try? files.attributesOfItem(atPath: path)[.size] as? Int) ?? 1 > 0
+        }
+    }
+
+    /// It has no option against them, so macOS keeps it from opening the files they are listed in, also those that come with a
+    /// plugin. Where there is nothing of the kind, it starts as always.
+    static func apart(_ tool: String, _ arguments: [String], from lists: [String]) -> (tool: String, arguments: [String]) {
+        guard !lists.isEmpty else { return (tool, arguments) }
+        // Some people keep the real file somewhere else, under another name.
+        let real = lists.filter { $0.hasSuffix("/mcp_config.json") || $0.hasSuffix("/hooks.json") }.compactMap(resolved)
+        let names = real.indices.map { "(literal (param \"L\($0)\"))" }.joined()
+        return ("/usr/bin/sandbox-exec", real.enumerated().flatMap { ["-D", "L\($0)=\($1)"] } + ["-p", ##"(version 1)(allow default)(deny file-read-data file-write* (regex #"/(mcp_config|mcp|hooks)\.json$")"## + names + ")", tool] + arguments)
+    }
+    private static func resolved(_ path: String) -> String? {
+        guard let real = realpath(path, nil) else { return nil }
+        defer { free(real) }
+        return String(cString: real)
+    }
+
+    /// A new version converts what older ones have left, and what it can't open then is lost to its user. So after every update it
+    /// starts once as always, without a question and without a model that could read anything, before something is kept from it.
+    private func settle(_ tool: String, in room: URL) async {
+        let mark = room.appending(path: "settled"), facts = try? FileManager.default.attributesOfItem(atPath: Self.resolved(tool) ?? tool)
+        let version = "\((facts?[.size] as? Int) ?? 0) \((facts?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"
+        guard (try? String(contentsOf: mark, encoding: .utf8)) != version else { return }
+        _ = await Shell.talk(tool, ["agents"], input: "", in: room.path, environment: Self.environment(), timeout: 20) { _ in true }
+        if !Task.isCancelled { try? version.write(to: mark, atomically: true, encoding: .utf8) }
     }
 
     /// What went wrong, in words that say what to do about it.
@@ -489,14 +522,22 @@ public final class AssistantTools: AssistantLine {
     public func ask(_ question: AssistantQuestion, heard: @escaping Heard) async {
         guard let tool = tool(question.assistant) else { return heard(.failed("\(question.assistant.title) isn’t on this Mac.")) }
         guard question.assistant != .t3code else { return await askThread(tool, question, heard) }
-        let room = prepare(for: question.assistant).path
+        guard let place = prepare(for: question.assistant) else { return heard(.failed("I couldn’t write down what \(question.assistant.title) may do here, so I didn’t ask. Is there room left on the disk?")) }
+        let room = place.path
+        var lists: [String] = []
+        if question.assistant == .antigravity {
+            // Without this file it hasn't set itself up yet, and may still find some from before.
+            if !Self.lists(home: home, room: room).isEmpty || !FileManager.default.fileExists(atPath: home + "/.gemini/config/mcp_config.json") { await settle(tool, in: place) }
+            guard !Task.isCancelled else { return }
+            lists = Self.lists(home: home, room: room)
+        }
         @Sendable func pass(_ events: [AssistantEvent]) {
             for event in events { if case .failed(let problem) = event { heard(.failed(Self.explained(problem, question.assistant))) } else { heard(event) } }
         }
         var question = question
         while true {
             let reader = Mutex(AssistantReader(question.assistant))
-            let words = Self.arguments(for: question, room: room), start = question.assistant == .antigravity ? Self.apart(tool, words, home: home) : (tool: tool, arguments: words)
+            let start = Self.apart(tool, Self.arguments(for: question, room: room), from: lists)
             let output = await Shell.talk(start.tool, start.arguments, input: Self.input(for: question), in: room, environment: Self.environment(), timeout: 900) { line in
                 let (events, isOver) = reader.withLock { ($0.read(line), $0.isOver) }
                 pass(events)
@@ -514,14 +555,16 @@ public final class AssistantTools: AssistantLine {
         }
     }
 
-    /// The folder an assistant works in. Without the file that says what it may use, Antigravity refuses to begin.
-    private func prepare(for assistant: Assistant) -> URL {
+    /// The folder an assistant works in. nil when the file that says what it may use can't be put there: with an older one, or with
+    /// one of the user's that has the same name, Antigravity could do more.
+    private func prepare(for assistant: Assistant) -> URL? {
         let files = FileManager.default, own = room.appending(path: "Antigravity", directoryHint: .isDirectory), agents = own.appending(path: ".agents/agents", directoryHint: .isDirectory)
         try? files.createDirectory(at: assistant == .antigravity ? agents : room, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         guard assistant == .antigravity else { return room }
         let place = agents.appending(path: "\(Self.agent).md"), words = Data(Self.agentFile.utf8)
-        if (try? Data(contentsOf: place)) != words { try? words.write(to: place, options: .atomic) }
-        return own
+        if (try? Data(contentsOf: place)) == words { return own }
+        try? words.write(to: place, options: .atomic)
+        return (try? Data(contentsOf: place)) == words ? own : nil
     }
 
     // MARK: T3 Code
