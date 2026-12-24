@@ -76,8 +76,15 @@ struct Accent: Equatable, Sendable {
     @MainActor var opposite: Color { Theme.pick(colors.dark, colors.light) }
 }
 
+/// Written out instead of `@Entry`. The plug-in for SwiftUI's own macros only comes with Xcode, and Verso can also be built
+/// with nothing but the Command Line Tools.
 extension EnvironmentValues {
-    @Entry var accent = Accent()
+    private enum AccentKey: EnvironmentKey { static let defaultValue = Accent() }
+
+    var accent: Accent {
+        get { self[AccentKey.self] }
+        set { self[AccentKey.self] = newValue }
+    }
 }
 
 // MARK: Buttons
