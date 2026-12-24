@@ -1464,13 +1464,15 @@ public final class Controller {
         chime("Pop")
     }
 
-    /// Says what the calendars have for this moment. What is over by now, or not in there any more, is taken back.
+    /// Says what the calendars have for this moment, and takes back what isn't for it: what is over or deleted, and what is personal
+    /// once work has started. Unless somebody has closed it, that comes again when its time does.
     private func lookAtCalendars() {
-        let desk = model.calendars, due = desk.due(), before = notes
-        notes = notes.compactMap { note in
-            guard !note.mentions.isEmpty else { return note }
-            let left = desk.current(note.mentions)
-            guard left != note.mentions else { return note }
+        guard !isStopped else { return }
+        let desk = model.calendars, (kept, new) = desk.update(notes.map(\.mentions)), before = notes
+        var changed: [Mention] = []
+        notes = zip(notes, kept).compactMap { note, left in
+            guard left != note.mentions else { return note }    // also everything that isn't from a calendar
+            changed += left.filter { !note.mentions.contains($0) }
             guard !left.isEmpty else { return nil }
             // Still the same note, only in other words. It is not said all over again.
             var other = desk.note(about: left)
@@ -1478,9 +1480,10 @@ public final class Controller {
             return other
         }
         if notes.map(\.mentions) != before.map(\.mentions) { showNote() }
-        let new = due.filter { mention in !notes.contains { $0.mentions.contains { $0.isSame(as: mention) } } }
+        // The iPhone gets the same words. What still waits for it was written when others were right.
+        for mention in changed { phone.settle { $0.mention.map(mention.keys.contains) ?? false } }
+        defer { for mention in changed + new { tellPhone(.init(mention: mention.keys.min())) } }
         guard !new.isEmpty else { return }
-        defer { for mention in new { tellPhone(.init(mention: mention.keys.min())) } }
         perform([.reminder], else: new.allSatisfy(\.kind.isHappy) ? .happy : .alert)
         let said = Mention.bundles(new).map { var note = desk.note(about: $0); note.tint = model.accent.color; return note }
         // What is about to start goes in front of anything else that is waiting. A birthday can wait its turn.

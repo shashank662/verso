@@ -75,10 +75,11 @@ private struct CalendarAccounts: View {
         }
         ForEach(new + desk.accounts.filter { !new.contains($0) }) { row($0) }
         ForEach(desk.goneAccounts, id: \.id) { gone in
+            let name = "“\(gone.choice.title)”" + (gone.choice.owner.map { " (\($0))" } ?? ""), isMaybeBack = new.contains(where: gone.choice.mayBe)
             HStack(spacing: 12) {
-                Hint(text: "“\(gone.title)” is no longer on this Mac. Add it again, or forget it.")
+                Hint(text: isMaybeBack ? "\(name) from before is gone. If the new one is the same, choose for it, and this goes away." : "\(name) is no longer on this Mac. Add it again, or forget it.")
                 Spacer(minLength: 0)
-                Button("Forget") { desk.forget(gone.id) }.buttonStyle(QuietButtonStyle()).accessibilityLabel("Forget \(gone.title)")
+                Button("Forget") { desk.forget(gone.id) }.buttonStyle(QuietButtonStyle()).accessibilityLabel("Forget \(name)")
             }
         }
     }

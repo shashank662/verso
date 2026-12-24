@@ -139,17 +139,17 @@ final class CalendarDesk {
     var newAccounts: [CalendarAccount] { accounts.filter { prefs.calendarChoices.accounts[$0.id] == nil } }
 
     /// Those that were in use and aren't on this Mac any more.
-    var goneAccounts: [(id: String, title: String)] {
+    var goneAccounts: [(id: String, choice: CalendarChoices.Account)] {
         guard access == .full else { return [] }
-        return prefs.calendarChoices.accounts.filter { id, account in account.profile != nil && !accounts.contains { $0.id == id } }.map { ($0.key, $0.value.title) }.sorted { ($0.1, $0.0) < ($1.1, $1.0) }
+        return prefs.calendarChoices.accounts.filter { id, choice in choice.profile != nil && !accounts.contains { $0.id == id } }.map { ($0.key, $0.value) }.sorted { ($0.choice.title, $0.id) < ($1.choice.title, $1.id) }
     }
 
     /// Puts accounts into a profile. nil switches them off.
-    func claim(_ accounts: [CalendarAccount], _ profile: Profile?) {
+    func claim(_ claimed: [CalendarAccount], _ profile: Profile?) {
         var all = prefs.calendarChoices.accounts
-        for account in accounts {
-            // Signed in to again, but with other calendars. The one it was before isn't missing any more.
-            for gone in goneAccounts where gone.title == account.title { all[gone.id] = nil }
+        for account in claimed {
+            // A new one may be one from before, and then that isn't missed any more.
+            if all[account.id] == nil { all = all.filter { id, choice in accounts.contains { $0.id == id } || !choice.mayBe(account) } }
             all[account.id] = .init(account, profile, saysEverything: all[account.id]?.saysEverything ?? false)
         }
         prefs.calendarChoices.accounts = all
@@ -165,21 +165,20 @@ final class CalendarDesk {
         set { prefs.dayProfile = newValue.map { .init(profile: $0, day: WrapUp.day(clock(), store.calendar)) } }
     }
 
-    private var agenda: Agenda { Agenda(occasions, prefs.calendarChoices, chosen: chosen, now: clock(), calendar: store.calendar) }
-    private func isHeard(_ mention: Mention) -> Bool { mention.keys.contains { prefs.heard[$0] != nil } }
+    private func agenda(at now: Date) -> Agenda { Agenda(occasions, prefs.calendarChoices, chosen: chosen, now: now, calendar: store.calendar) }
 
-    /// What is to be said now, unless it has been answered already.
+    /// What may be seen and heard right now, unless somebody has closed it already. Nothing else is for any dialog or the iPhone.
     func due() -> [Mention] {
-        guard !isStopped else { return [] }
+        let now = clock()
+        return isStopped ? [] : unheard(agenda(at: now).due(at: now))
+    }
+    private func unheard(_ mentions: [Mention]) -> [Mention] { mentions.filter { !$0.keys.contains { prefs.heard[$0] != nil } } }
+
+    /// How the dialogs go on, one entry for each, and what none of them says yet. `next` only waits while they are like that.
+    func update(_ dialogs: [[Mention]]) -> (kept: [[Mention]], new: [Mention]) {
         isAsleep = false
         keepUp()
-        return agenda.due(at: clock()).filter { !isHeard($0) }
-    }
-
-    /// What of these still holds: not over, not deleted, and in the words it has by now.
-    func current(_ mentions: [Mention]) -> [Mention] {
-        let now = clock(), all = agenda.mentions.filter { now < $0.until }
-        return mentions.compactMap { old in all.first { $0.isSame(as: old) } }
+        return Mention.share(due(), among: dialogs)
     }
 
     /// Somebody has closed the dialog about these. That settles it, whatever happens to Verso, the Mac or its clock.
@@ -189,15 +188,16 @@ final class CalendarDesk {
         prefs.heard = prefs.heard.filter { $0.value >= old }.merging(mentions.flatMap(\.keys).map { ($0, today) }) { $1 }
     }
 
-    /// When to look at the clock again, if `shown` is what stands in a dialog right now.
+    /// When to look at the clock again, if `shown` is what all the dialogs say right now.
     func next(showing shown: [Mention]) -> Date {
         guard !isStopped, access == .full else { return .distantFuture }
         keepUp()
-        let now = clock(), agenda = agenda
-        // After the clock was changed, for example. Whoever looks says it, and then it isn't new any more.
-        let isNow = shown.contains { $0.until <= now } || agenda.due(at: now).contains { mention in !isHeard(mention) && !shown.contains { $0.isSame(as: mention) } }
-        let next = isNow ? now : min(agenda.next(after: now), shown.map(\.until).min() ?? .distantFuture)
-        return .now.addingTimeInterval(next.timeIntervalSince(now))
+        // One moment for all of it, or what changes in between would be missed.
+        let now = clock(), agenda = agenda(at: now)
+        // At once if they aren't what they should be, for example because the clock was changed. `update` makes them exactly that, so
+        // this can't go on and on.
+        guard Set(shown) == Set(unheard(agenda.due(at: now))) else { return .now }
+        return .now.addingTimeInterval(agenda.next(after: now).timeIntervalSince(now))
     }
 
     func note(about mentions: [Mention]) -> SpeechNote {

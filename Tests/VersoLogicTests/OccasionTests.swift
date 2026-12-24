@@ -200,14 +200,46 @@ private func choices(everything: Bool = false, ahead: Int = 1, _ change: (inout 
     @Test func theSameInTwoCalendars() {
         let twin = event("Happy birthday Priya!", "2026-12-22", in: "job"), full = event("Priya Sharma’s 30th Birthday", "2026-12-22", yearly: true, "Birthdays", isFromBirthdays: true)
         let both = agenda([priya, twin], "2026-12-22 20:00").mentions
-        #expect(both.count == 1 && both[0].profiles == [.personal, .work] && both[0].keys.count == 3, "\(both)")
+        #expect(both.count == 2 && Set(both.map(\.profile)) == [.personal, .work] && both.allSatisfy { $0.keys.count == 3 && $0.keys == both[0].keys }, "one for each, with one memory: \(both)")
         #expect(said([priya, twin], "2026-12-22 10:00").count == 1 && said([priya, twin], "2026-12-22 20:00").count == 1, "whoever is on may say it")
         #expect(said([priya, full], "2026-12-22 20:00") == ["Priya Sharma’s 30th birthday is today"] && said([full, priya], "2026-12-22 20:00") == ["Priya Sharma’s 30th birthday is today"])
         #expect(said([priya, event("Priyanka's birthday", "2026-12-22"), event("Priya's anniversary", "2026-12-22")], "2026-12-22 20:00").count == 3, "these are different")
+        #expect(said([event("My birthday", "2026-12-22"), event("My wife's birthday", "2026-12-22")], "2026-12-22 20:00") == ["Happy birthday!", "Your wife’s birthday is today"], "and so are these")
         #expect(said([priya, event("Priya's birthday", "2026-12-23")], "2026-12-22 20:00") == ["Priya’s birthday is today", "Tomorrow: Priya’s birthday"])
-        let all = choices(everything: true), call = event("Call", "2026-12-26 12:00"), again = event("call", "2026-12-26 12:00", in: "job")
+        let all = choices(everything: true), call = event("Call", "2026-12-26 12:00"), again = event("call", "2026-12-26 12:00", id: "another")
         #expect(agenda([call, again], "2026-12-26 11:55", all).mentions.count == 1 && agenda([call, event("Call", "2026-12-26 13:00")], "2026-12-26 11:55", all).mentions.count == 2)
         #expect(agenda([event("🎉", "2026-12-26"), event("🏖", "2026-12-26")], "2026-12-26 11:55", all).mentions.count == 2)
+    }
+
+    /// What somebody has written down about a friend is nobody's business at work, not even as the fuller wording of the same birthday.
+    @Test func eachProfileHasItsOwnWords() {
+        let full = event("Priya Sharma’s 30th Birthday", "2026-12-22"), short = event("Priya bday", "2026-12-22", in: "job"), fullAtWork = event("Priya Sharma’s 30th Birthday", "2026-12-22", in: "job")
+        for order in [[full, short], [short, full], [short, full, priya]] {
+            #expect(said(order, "2026-12-22 11:00") == ["Priya’s birthday is today"] && said(order, "2026-12-22 19:00") == ["Priya Sharma’s 30th birthday is today"])
+            #expect(said(order, "2026-12-22 11:00", chosen: .personal) == ["Priya Sharma’s 30th birthday is today"] && said(order, "2026-12-22 19:00", chosen: .work) == ["Priya’s birthday is today"], "also by hand")
+        }
+        #expect(said([fullAtWork, priya], "2026-12-22 11:00") == ["Priya Sharma’s 30th birthday is today"] && said([fullAtWork, priya], "2026-12-22 19:00") == ["Priya’s birthday is today"], "and the other way round")
+        // An invitation that is in both, under names of their own
+        let all = choices(everything: true), mine = event("Physio, tell nobody", "2026-12-22 15:00", id: "x"), theirs = event("Busy", "2026-12-22 15:00", id: "x", in: "job")
+        #expect(said([mine, theirs], "2026-12-22 14:55", all) == ["Busy"] && said([mine, theirs], "2026-12-22 14:55", all, chosen: .personal) == ["Physio, tell nobody"])
+        let little = choices(everything: true) { $0.accounts["job"]?.saysEverything = false }
+        #expect(said([mine, theirs], "2026-12-22 14:55", little).isEmpty, "at work only what was asked for there")
+        // Whoever has closed it at work isn't told again in the evening, and the other way round.
+        let atWork = agenda([full, short, priya], "2026-12-22 11:00").due(at: moment("2026-12-22 11:00"))[0], after = agenda([full, short, priya], "2026-12-22 19:00").due(at: moment("2026-12-22 19:00"))[0]
+        #expect(atWork.isSame(as: after) && atWork.keys == after.keys && atWork.words != after.words)
+        #expect(atWork.isSame(as: agenda([full], "2026-12-22 19:00").mentions[0]), "even if one of them is deleted meanwhile")
+    }
+
+    /// Two people with one first name. Guessing which of them is meant could cost the other one her birthday.
+    @Test func twoOfTheSameName() {
+        let sharma = event("Priya Sharma bday", "2026-12-22"), kapoor = event("Priya Kapoor bday", "2026-12-22"), some = event("Priya bday", "2026-12-22", in: "job")
+        let atWork = agenda([sharma, kapoor, some], "2026-12-22 11:00").due(at: moment("2026-12-22 11:00")), after = agenda([sharma, kapoor, some], "2026-12-22 19:00").due(at: moment("2026-12-22 19:00"))
+        #expect(atWork.map(\.words) == ["Priya’s birthday"] && after.map(\.words) == ["Priya Kapoor’s birthday", "Priya Sharma’s birthday"])
+        #expect(!after.contains { $0.isSame(as: atWork[0]) }, "both are still said in the evening")
+        #expect(said([sharma, kapoor, priya], "2026-12-22 19:00").count == 2, "in one calendar the short one adds nothing")
+        // The same event under two names, each of which has another event as well: all of it is one.
+        let bridge = [event("Anna Berg bday", "2026-12-22", id: "x"), event("Anne Berg bday", "2026-12-22", id: "y"), event("Anne Berg bday", "2026-12-22", id: "x", in: "job")]
+        #expect(agenda(bridge, "2026-12-22 19:00").due(at: moment("2026-12-22 19:00")).count == 1)
     }
 
     /// What it is remembered by survives everything that doesn't make it something new.
@@ -271,6 +303,9 @@ private func choices(everything: Bool = false, ahead: Int = 1, _ change: (inout 
         // Unless the calendar has a day for it in such years: Google takes the last of February.
         let google = event("Leela's birthday", "2027-02-28", yearly: true), first = event("Leela's birthday", "2027-03-01", yearly: true)
         #expect(find([leap, google], "2027-02-28 12:00") == ["Leela’s birthday is today"] && find([leap, first], "2027-02-28 12:00") == ["Tomorrow: Leela’s birthday"] && find([leap, first], "2027-02-21 12:00").isEmpty)
+        // A calendar for work has no say in what the personal ones leave out. 28 February 2027 is a Sunday, so nobody would hear of her.
+        let atWork = event("Leela's birthday", "2027-02-28", yearly: true, in: "job"), later = event("Leela's birthday", "2027-03-01", yearly: true, in: "job")
+        #expect(find([leap, atWork], "2027-02-28 12:00") == ["Leela’s birthday is today"] && find([leap, later], "2027-02-28 12:00") == ["Leela’s birthday is today"])
         // An age that belongs to the other year isn't said.
         let aged = event("Leela’s 32nd Birthday", "2028-02-29", yearly: true, "Birthdays", isFromBirthdays: true)
         #expect(find([aged], "2027-02-28 12:00") == ["Leela’s birthday is today"] && find([aged], "2028-02-29 20:00") == ["Leela’s 32nd birthday is today"])
@@ -286,8 +321,8 @@ private func choices(everything: Bool = false, ahead: Int = 1, _ change: (inout 
             let c = calendar(random.pick(["Asia/Kolkata", "America/New_York", "Australia/Lord_Howe", "Africa/Cairo"])), first = Due(year: 2027, month: random.pick([3, 4, 10, 11]), day: random.number(1...28))
             let events = (0..<random.number(1...14)).map { i -> CalendarEvent in
                 let day = first.adding(days: random.number(0...12), calendar: c), isAllDay = random.oneIn(2)
-                let title = random.pick(["Priya's birthday", "Ben bday", "Anna & Ben anniversary", "Review", "Call", "Trip \(i)", "🎂 Clara"])
-                return CalendarEvent(id: "\(i)", title: title, start: isAllDay ? day.startOfDay(calendar: c) : day.at(random.number(0...1439), c), isAllDay: isAllDay, isYearly: random.oneIn(2), account: random.pick(["own", "job", "new"]))
+                let title = random.pick(["Priya's birthday", "Priya Sharma bday", "Priya Kapoor’s birthday", "Ben bday", "Anna & Ben anniversary", "Review", "Call", "Trip \(i)", "🎂 Clara"])
+                return CalendarEvent(id: random.oneIn(4) ? "same" : "\(i)", title: title, start: isAllDay ? day.startOfDay(calendar: c) : day.at(random.number(0...1439), c), isAllDay: isAllDay, isYearly: random.oneIn(2), account: random.pick(["own", "job", "new"]))
             }
             let choices = choices(everything: random.oneIn(2), ahead: random.pick([0, 1, 7])) { $0.from = random.number(0...1439); $0.until = random.number(0...1439); $0.free = random.number(0...1439); $0.workdays = Set((1...7).filter { _ in random.oneIn(2) }) }
             var now = first.startOfDay(calendar: c), heard: Set<String> = [], looks = 0
@@ -297,7 +332,9 @@ private func choices(everything: Bool = false, ahead: Int = 1, _ change: (inout 
                 #expect(next > now && next.timeIntervalSince(now) <= 25 * 3600, "it always looks ahead, and never for long")
                 #expect(Set(due.flatMap(\.keys)).count == due.reduce(0) { $0 + $1.keys.count }, "nothing is there twice")
                 for mention in due where heard.isDisjoint(with: mention.keys) {
-                    #expect(mention.profiles.contains(agenda.isWork(at: now) ? .work : .personal), "\(mention.words)")
+                    let profile = agenda.isWork(at: now) ? Profile.work : .personal
+                    #expect(mention.profile == profile, "\(mention.words)")
+                    #expect(events.contains { choices.accounts[$0.account]?.profile == profile && Occasion($0, calendar: c).words == mention.words }, "in the words of one of its own calendars: \(mention.words)")
                     // Said right when it was allowed for the first time, not somewhere on the way.
                     #expect(!Agenda(Occasion.all(in: events, now: now - 1, calendar: c), choices, now: now - 1, calendar: c).due(at: now - 1).contains { $0.isSame(as: mention) } || now == first.startOfDay(calendar: c), "\(mention.words) at \(wall(now, c))")
                     heard.formUnion(mention.keys)
@@ -306,6 +343,62 @@ private func choices(everything: Bool = false, ahead: Int = 1, _ change: (inout 
                 looks += 1
             }
             #expect(looks < 200)
+        }
+    }
+}
+
+/// What stands in the dialogs, whatever happens to the clock, the profile and the calendars.
+@Suite("What is on screen") struct OccasionDialogs {
+    private func mention(_ title: String, _ id: String, ahead: Int = 0) -> Mention {
+        let c = calendar(), now = moment("2026-12-26 12:00")
+        return Agenda([Occasion(event(title, ahead == 0 ? "2026-12-26" : "2026-12-27", id: id), calendar: c)], choices(), now: now, calendar: c).due(at: now)[0]
+    }
+
+    @Test func eachThingIsInOneOfThem() {
+        let anna = mention("Anna Berg bday", "a"), ben = mention("Ben bday", "b"), clara = mention("Clara bday", "c", ahead: 1), renamed = mention("Anne Berg bday", "a")
+        func share(_ due: [Mention], _ shown: [[Mention]]) -> [[String]] { let (kept, new) = Mention.share(due, among: shown); return kept.map { $0.map(\.words) } + [new.map(\.words)] }
+        #expect(share([anna, ben], []) == [["Anna Berg’s birthday", "Ben’s birthday"]] && share([], [[anna], [], [ben]]) == [[], [], [], []])
+        #expect(share([ben, clara], [[anna, ben], []]) == [["Ben’s birthday"], [], ["Clara’s birthday"]], "one is over, and one is new")
+        #expect(share([renamed], [[anna]]) == [["Anne Berg’s birthday"], []], "in the words it has by now")
+        // Two dialogs about what turned out to be one, and the other way round
+        var both = anna; both.keys.formUnion(ben.keys)
+        #expect(share([both], [[anna], [ben]]) == [["Anna Berg’s birthday"], [], []] && share([anna, ben], [[both]]) == [["Anna Berg’s birthday", "Ben’s birthday"], []])
+        // A dialog has three lines. The rest gets one of its own instead of being cut off.
+        var all = anna; all.keys.formUnion(ben.keys.union(clara.keys).union(mention("Dev bday", "d").keys))
+        #expect(share([anna, ben, clara, mention("Dev bday", "d")], [[all]]).map(\.count) == [3, 1])
+    }
+
+    /// Any calendars, with a clock that jumps, profiles picked by hand, and somebody who closes a dialog now and then.
+    @Test(arguments: 0..<8) func theyShowExactlyWhatIsDue(_ seed: Int) {
+        var random = Seeded(seed + 50)
+        for _ in 0..<12 {
+            let c = calendar(random.pick(["Asia/Kolkata", "America/New_York", "Africa/Cairo"])), first = Due(year: 2027, month: random.pick([3, 4, 11]), day: random.number(1...28))
+            var choices = choices(everything: random.oneIn(2), ahead: random.pick([0, 1, 7])) { $0.from = random.number(0...1439); $0.until = random.number(0...1439); $0.workdays = Set((1...7).filter { _ in !random.oneIn(3) }) }
+            func some(_ i: Int) -> CalendarEvent {
+                let day = first.adding(days: random.number(0...5), calendar: c), isAllDay = !random.oneIn(3)
+                return CalendarEvent(id: "\(random.number(0...9))", title: random.pick(["Priya bday", "Priya Sharma’s birthday", "Ben's 30th birthday", "Ben bday", "Review", "Physio", "My birthday"]), start: isAllDay ? day.startOfDay(calendar: c) : day.at(random.number(0...1439), c), isAllDay: isAllDay, account: random.pick(["own", "job"]))
+            }
+            var events = (0..<random.number(1...12)).map(some), shown: [[Mention]] = [], heard: Set<String> = [], chosen: Profile?, now = first.startOfDay(calendar: c)
+            for _ in 0..<60 {
+                switch random.number(0...9) {
+                case 0: chosen = random.pick([nil, .work, .personal])
+                case 1: now -= Double(random.number(0...200_000))
+                case 2: if !events.isEmpty { events.remove(at: random.number(0...events.count - 1)) }
+                case 3: events.append(some(99))
+                case 4: choices.accounts["own"]?.profile = random.pick([.personal, .work, nil])
+                case 5, 6: if !shown.isEmpty { heard.formUnion(shown.remove(at: random.number(0...shown.count - 1)).flatMap(\.keys)) }
+                default: now += Double(random.number(0...40_000))
+                }
+                let agenda = Agenda(Occasion.all(in: events, now: now, calendar: c), choices, chosen: chosen, now: now, calendar: c), due = agenda.due(at: now).filter { heard.isDisjoint(with: $0.keys) }
+                let (kept, new) = Mention.share(due, among: shown)
+                shown = kept.filter { !$0.isEmpty } + Mention.bundles(new)
+                let all = shown.flatMap { $0 }
+                #expect(Set(all) == Set(due) && all.count == due.count, "all of it, once, and nothing else")
+                #expect(all.allSatisfy { $0.profile == (agenda.isWork(at: now) ? .work : .personal) && heard.isDisjoint(with: $0.keys) } && shown.allSatisfy { $0.count <= Mention.most })
+                // Nothing left to do: another look at the same moment changes nothing.
+                let again = Mention.share(due, among: shown)
+                #expect(again.kept == shown && again.new.isEmpty)
+            }
         }
     }
 }
@@ -348,12 +441,37 @@ private func choices(everything: Bool = false, ahead: Int = 1, _ change: (inout 
         #expect(choices.accounts.keys.sorted() == ["1", "9"] && choices.accounts["9"]?.profile == .work && choices.accounts["9"]?.saysEverything == true)
         choices = before
         choices.recognise([own, account("9", "Google", "c@example.com")]); #expect(choices == before, "somebody else’s account is new, whatever it is called")
+        // Nearly every account is called “Google” and has a “Calendar”. Only an address says whose it is.
+        for (title, calendars) in [("Google", ["Calendar"]), ("Google", ["Family", "Holidays"]), ("Exchange", ["Calendar", "me@home"]), ("iCloud @ home", ["Work @ the office", "a@b"]), ("Google", ["abc123@group.calendar.google.com"]), ("Google", [])] {
+            var unclear = CalendarChoices()
+            let gone = CalendarAccount(id: "1", title: title, calendars: calendars), back = CalendarAccount(id: "2", title: title, calendars: calendars)
+            unclear.accounts = ["1": .init(gone, .personal, saysEverything: true)]
+            unclear.recognise([back]); #expect(unclear.accounts.keys.sorted() == ["1"], "\(title) \(calendars)")
+        }
+        // Two people who show each other their calendars have the same ones in both accounts.
+        var shared = CalendarChoices()
+        shared.accounts = ["1": .init(account("1", "Google", "a@example.com", "b@example.com"), .personal)]
+        shared.recognise([account("2", "Google", "a@example.com", "b@example.com")]); #expect(shared.accounts["2"] == nil)
+        for title in ["b@example.com", "Google (B@Example.com)"] {
+            shared.accounts = ["1": .init(account("1", title, "a@example.com", "b@example.com"), .work)]
+            shared.recognise([account("2", title, "a@example.com", "b@example.com")]); #expect(shared.accounts.keys.sorted() == ["2"] && shared.accounts["2"]?.profile == .work, "with an address of its own it is clear: \(title)")
+        }
         choices.recognise([account("9", "Google", "b@example.com"), account("8", "Google", "b@example.com")]); #expect(choices == before, "two of the same can’t be told apart")
         choices.accounts["3"] = .init(account("3", "Google", "b@example.com"), .personal)
         choices.recognise([account("9", "Google", "b@example.com")]); #expect(choices.accounts["9"] == nil, "nor whose it was, if there were two")
         choices = before
         choices.recognise([account("1", "Mine", "Family", "Trips", "a@example.com")])
         #expect(choices.accounts["1"]?.title == "Mine" && choices.accounts["1"]?.calendars.count == 3 && choices.accounts["1"]?.profile == .personal, "it keeps up with new names")
+    }
+
+    /// Good for a hint, and for clearing away the old one once somebody has chosen for the new one.
+    @Test func someMayBeBack() {
+        func account(_ title: String, _ calendars: String...) -> CalendarAccount { CalendarAccount(id: "1", title: title, calendars: calendars) }
+        func mayBe(_ gone: CalendarAccount, _ new: CalendarAccount) -> Bool { CalendarChoices.Account(gone, .personal).mayBe(new) }
+        let plain = account("Google", "Calendar"), own = account("Google", "a@example.com"), job = account("Google", "b@example.com")
+        #expect(mayBe(plain, plain) && mayBe(plain, account("Google", "Family")) && mayBe(own, own) && mayBe(own, account("Google", "a@example.com", "Trips")))
+        #expect(mayBe(plain, own) && mayBe(own, plain), "with only one address nobody can say")
+        #expect(!mayBe(own, job) && !mayBe(plain, account("iCloud", "Calendar")), "two addresses, or two names, are two accounts")
     }
 
     /// Kept as text in the settings. Whatever can't be read there is as usual.
