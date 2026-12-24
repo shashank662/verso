@@ -5,7 +5,7 @@ import Synchronization
 
 /// Stands in for Pushover and remembers what it was given. It leads nowhere.
 final class PretendPhone: PhoneLine, Sendable {
-    private struct State { var got: [(message: PhoneMessage, access: PhoneAccess, at: Date)] = [], answers: [PhoneOutcome] = [], isHeldUp = false }
+    private struct State { var got: [(message: PhoneMessage, access: PhoneAccess, at: Date)] = [], answers: [PhoneOutcome] = [], isHeldUp = false, only: String? }
     private let state = Mutex(State())
 
     var got: [PhoneMessage] { state.withLock { $0.got.map(\.message) } }
@@ -13,15 +13,15 @@ final class PretendPhone: PhoneLine, Sendable {
     var times: [Date] { state.withLock { $0.got.map(\.at) } }
     /// What it says to the next ones. After that everything is delivered.
     func answer(_ outcomes: PhoneOutcome...) { state.withLock { $0.answers = outcomes } }
-    /// Nobody hears back until this is false again.
-    func holdUp(_ isHeldUp: Bool) { state.withLock { $0.isHeldUp = isHeldUp } }
+    /// Nobody hears back until this is false again, or only that one doesn't.
+    func holdUp(_ isHeldUp: Bool, only title: String? = nil) { state.withLock { ($0.isHeldUp, $0.only) = (isHeldUp, title) } }
 
     func send(_ message: PhoneMessage, with access: PhoneAccess) async -> PhoneOutcome {
         let answer = state.withLock { state -> PhoneOutcome in
             state.got.append((message, access, .now))
             return state.answers.isEmpty ? .delivered : state.answers.removeFirst()
         }
-        while state.withLock({ $0.isHeldUp }) { try? await Task.sleep(for: .milliseconds(5)) }
+        while state.withLock({ $0.isHeldUp && ($0.only ?? message.title) == message.title }) { try? await Task.sleep(for: .milliseconds(5)) }
         return answer
     }
 }
@@ -49,7 +49,7 @@ extension Drive {
     static func phone() async throws {
         // One of them alone, or several side by side, when it has to be quick.
         let only = ProcessInfo.processInfo.environment["VERSO_PART"]
-        for (name, part) in [("connecting", connecting), ("leaving", leavingTheMac), ("macos", withNotifications), ("always", always), ("others", others), ("troubles", troubles), ("restarts", restarts), ("lid", lid)] as [(String, () async throws -> Void)] where only == nil || only == name { try await part() }
+        for (name, part) in [("connecting", connecting), ("leaving", leavingTheMac), ("between", between), ("macos", withNotifications), ("always", always), ("others", others), ("troubles", troubles), ("restarts", restarts), ("lid", lid)] as [(String, () async throws -> Void)] where only == nil || only == name { try await part() }
     }
 
     /// Connected, and everything is said by Verso itself.
@@ -70,8 +70,8 @@ extension Drive {
 
     /// As if it had crashed: nothing is told that the end is near.
     private static func crash(_ controller: Controller) {
-        controller.phone.isHere = { true }; controller.phone.idleTime = { 0 }
-        controller.engine.stop(); controller.bubble?.orderOut(nil); controller.iconWindow.orderOut(nil)
+        controller.phone.isHere = { true }; controller.phone.idleTime = { 0 }; controller.phone.isOpen = { _ in true }
+        controller.model.calendars.stop(); controller.engine.stop(); controller.bubble?.orderOut(nil); controller.iconWindow.orderOut(nil)
     }
 
     private static func noticed(_ controller: Controller, _ title: String, _ body: String = "", link: String? = nil, level: Alert.Level = .info) throws -> Alert {
@@ -90,15 +90,21 @@ extension Drive {
     /// The next look, compared with what it should be in seconds.
     private static func looks(_ phone: PhoneDesk, in seconds: Double) -> Bool { phone.nextLook.map { abs($0.timeIntervalSinceNow - seconds) < 1.5 } ?? false }
     private static func settled() async { await pause(60) }
+    /// Whatever could go by now has gone.
+    private static func quiet(_ phone: PhoneDesk) async { repeat { await settled() } while phone.isSending }
 
     // MARK: Setting it up
 
     private static func connecting() async throws {
         let line = PretendPhone(), secrets = PhoneSecrets(), controller = try await makeController(demo: false, secrets: secrets, pushover: line), phone = controller.phone, model = controller.model, store = controller.store
-        var copied: [String] = [], opened: [String] = [], planes = 0
+        // A clipboard, though not the real one
+        let board = NSPasteboard(name: NSPasteboard.Name("verso-check-\(UUID().uuidString)")), confidential = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+        var copied: String? { board.string(forType: .string) }
+        var opened: [String] = [], planes = 0
         controller.prefs.usesBubble = true
         controller.start()
-        (phone.copy, phone.browse, phone.sent) = ({ copied.append($0) }, { opened.append($0.absoluteString) }, { planes += 1 })
+        expect(phone.board == nil, "a test never gets near the real clipboard")
+        (phone.board, phone.browse, phone.sent) = (board, { opened.append($0.absoluteString) }, { planes += 1 })
         await pause(150)
 
         controller.announce([try noticed(controller, "Nobody hears this")])
@@ -141,7 +147,8 @@ extension Drive {
         await hands.type(codes.token)
         expect(phone.token == codes.token && phone.user == codes.user, "so it can be pasted right away")
         await hands.click("Copy the encryption key", role: "AXButton")
-        await eventually("the key can be copied") { copied == [phone.key] && phone.hasCopied && hands.find("Encryption key, done") != nil }
+        await eventually("the key can be copied") { copied == phone.key && phone.hasCopied && hands.find("Encryption key, done") != nil }
+        expect(phone.keyLeaves.map { abs($0.timeIntervalSinceNow - 180) < 2 } == true && model.toast?.text == "Copied for 3 minutes", "for a few minutes, and it says so", model.toast?.text ?? "")
         let key = phone.key
         expect(key.count == 64 && key.allSatisfy(\.isHexDigit), "it is one that Verso has made")
         expect(isInSight(hands, "Connect and send a test") && isInSight(hands, "Nothing can be sent while this Mac sleeps."), "all of it fits into the smallest window")
@@ -183,7 +190,7 @@ extension Drive {
         expect(["When to send", "Send a test", "Copy the key", "Disconnect", "Nothing can be sent while this Mac sleeps."].allSatisfy { isInSight(hands, $0) }, "after that there is only little left")
         expect(isInSight(hands, "Sent. If your iPhone can’t show what it says, paste the key"), "and what to do if the iPhone can’t read it")
         await hands.click("Copy the key", role: "AXButton")
-        await eventually("the key in use can be copied again") { copied.last == key }
+        await eventually("the key in use can be copied again") { copied == key }
         await hands.click("Send a test", role: "AXButton")
         await eventually("a test can be sent any time") { line.got.count == 5 && planes == 2 && phone.testedAt != nil }
         line.answer(.failed("The connection dropped.", mayHaveArrived: true))
@@ -199,7 +206,7 @@ extension Drive {
         await hands.click("Disconnect", role: "AXButton")
         await eventually("codes that could not be removed are not called gone") { phone.isOn && phone.problem?.contains("didn’t let go of the codes") == true }
         phone.copyKey()
-        await eventually("nor is a key copied that can’t be read") { model.toast?.text.contains("can’t be read right now") == true && copied.count == 2 }
+        await eventually("nor is a key copied that can’t be read") { model.toast?.text.contains("can’t be read right now") == true && copied == key }
         secrets.fussy.isLocked = false
         await hands.click("Disconnect", role: "AXButton")
         await eventually("disconnected, the Keychain is empty") { !phone.isOn && secrets.fussy.phone == .missing && phone.problem == nil }
@@ -212,10 +219,28 @@ extension Drive {
         model.undo()
         await eventually("even when the Keychain is in the way, the codes are not lost") { !phone.isOn && phone.user == codes.user && phone.token == codes.token && phone.key == key && phone.problem != nil }
 
-        // The clipboard, though not the real one
-        let board = NSPasteboard.withUniqueName()
-        PhoneDesk.put("0123", on: board)
-        expect(board.string(forType: .string) == "0123" && board.types?.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) == true, "a key is marked as confidential on the clipboard", "\(board.types ?? [])")
+        // What lies on the clipboard for how long
+        phone.keyTime = 0.4
+        phone.copyKey()
+        expect(board.pasteboardItems?.map(\.types) == [[confidential, .string]], "a key is marked as confidential, and that is the first thing to be seen of it", "\(board.pasteboardItems?.map(\.types) ?? [])")
+        await pause(250)
+        phone.copyKey()
+        await pause(250)
+        expect(copied == phone.key, "copied once more, it stays for as long again")
+        await eventually("then it is taken off", seconds: 2) { board.pasteboardItems?.isEmpty != false }
+        expect(phone.keyLeaves == nil, "and nothing goes on running for it")
+        func copy(_ text: String) { board.clearContents(); board.setString(text, forType: .string) }
+        phone.copyKey()
+        copy("Something of the user’s own")
+        await pause(600)
+        expect(copied == "Something of the user’s own" && phone.keyLeaves == nil, "what somebody has copied since is none of its business", copied ?? "nothing")
+        phone.keyTime = 180
+        phone.copyKey(); controller.stop()
+        expect(copied == nil && phone.keyLeaves == nil, "quitting takes it off at once", copied ?? "")
+        phone.copyKey()
+        expect(copied == nil, "and after that nothing is put there any more")
+        copy("Something of the user’s own"); phone.stop()
+        expect(copied == "Something of the user’s own", "what isn’t from here stays, then too")
         board.releaseGlobally()
         finish(controller)
         expect(!secrets.heldUpMain, "the Keychain never holds up the main thread")
@@ -227,7 +252,7 @@ extension Drive {
         let line = PretendPhone(), who = Somebody(), secrets = PhoneSecrets(), controller = try await open(line, who, secrets: secrets), phone = controller.phone, store = controller.store, model = controller.model
         var sent: Int { line.got.count - 1 }    // the first one was the test
         /// Nobody is here for a while, and then they are back.
-        func leave() async { who.idle = { 500 }; phone.look(); await settled(); who.idle = { 0 } }
+        func leave() async { who.idle = { 500 }; phone.look(); await quiet(phone); who.idle = { 0 } }
         expect(phone.nextLook == nil, "while nothing waits, nothing runs")
 
         // Here, and then not
@@ -301,18 +326,26 @@ extension Drive {
             expect(sent == 4 && phone.nextLook == nil, "a reminder that was \(name) is not sent", "\(line.got.map(\.title))")
             store.delete(.reminder(reminder.id)); controller.notes.forEach(controller.dismiss)
         }
+        // Corrected while it waits
+        if let reminder = ring(controller, "Call the plumber", notes: "About the sink"), let due = reminder.due {
+            var other = reminder; (other.title, other.notes) = ("Call the electrician", "About the lamp")
+            await settled(); store.updateReminder(other); await leave()
+            expect(sent == 5 && line.got.last == PhoneMessage(title: "Call the electrician", text: "About the lamp", date: due.date(calendar: store.calendar)), "what goes out is what it says by then", "\(line.got.last.map { "\($0)" } ?? "")")
+            store.delete(.reminder(reminder.id)); controller.notes.forEach(controller.dismiss)
+        } else { expect(false, "a reminder rings") }
+
         // Good news leaves by itself, but only when somebody is there to hear it.
         let good = try noticed(controller, "Passed", level: .good)
         controller.say(SpeechNote(title: good.title, lasts: 0.1, alerts: [good.id])); controller.tellPhone(.init(alert: good.id))
         await eventually("(good news passes)") { controller.notes.isEmpty }
         await leave()
-        expect(sent == 4, "good news that was heard is not sent")
+        expect(sent == 5, "good news that was heard is not sent")
 
         // Answered while it is on its way
         line.answer(.failed("The connection dropped.", mayHaveArrived: true)); line.holdUp(true)
         controller.announce([try noticed(controller, "Too late")]); await settled()
         who.idle = { 500 }; phone.look()
-        await eventually("(it is on its way)") { sent == 5 }
+        await eventually("(it is on its way)") { sent == 6 }
         controller.notes.forEach(controller.dismiss); who.idle = { 0 }
         line.holdUp(false)
         await settled()
@@ -397,6 +430,120 @@ extension Drive {
         expect(phone.nextLook == nil && !secrets.heldUpMain, "nothing is left running")
     }
 
+    /// They go one by one, and while one of them is on its way everything can change.
+    private static func between() async throws {
+        let line = PretendPhone(), who = Somebody(), secrets = PhoneSecrets(), controller = try await open(line, who, secrets: secrets), phone = controller.phone, store = controller.store
+        let offline = PhoneOutcome.failed("This Mac is offline.", mayHaveArrived: false)
+        var known = 1    // the first one was the test
+        func went() -> [String] { defer { known = line.got.count }; return line.got.dropFirst(known).map(\.title) }
+        func close(_ title: String) { controller.notes.filter { $0.title == title }.forEach(controller.dismiss) }
+        func leave() async { who.idle = { 500 }; phone.look(); await quiet(phone); who.idle = { 0 } }
+        /// These are waiting, somebody leaves, and the first of them is on its way.
+        @discardableResult func takeOff(_ names: String..., answer: PhoneOutcome = .delivered) async throws -> [Alert] {
+            controller.notes.forEach(controller.dismiss); store.markAlertsSeen()
+            phone.wakePause = 0; phone.wake()
+            line.answer(answer); line.holdUp(true)
+            let alerts = try names.map { try noticed(controller, $0) }
+            controller.announce(alerts); await settled()
+            who.idle = { 500 }; phone.look()
+            await eventually("(the first is on its way)") { line.got.count == known + 1 }
+            return alerts
+        }
+        func land() async { line.holdUp(false); await quiet(phone) }
+
+        // Somebody comes back
+        try await takeOff("One", "Two", "Three")
+        who.idle = { 0 }; await land()
+        expect(went() == ["One"] && looks(phone, in: 120), "whoever comes back while the first is on its way gets no more of them", "\(line.got.map(\.title))")
+        close("Two"); await leave()
+        expect(went() == ["Three"], "after leaving again, what is still open follows")
+
+        // For a moment, just long enough to read. They came up while nobody was here.
+        controller.notes.forEach(controller.dismiss); store.markAlertsSeen()
+        let alerts = try ["One", "Two", "Three"].map { try noticed(controller, $0) }
+        who.idle = { 500 }; line.holdUp(true); controller.announce(alerts)
+        await eventually("(the first is on its way)") { line.got.count == known + 1 }
+        store.markAlertSeen(alerts[1].id); await land(); who.idle = { 0 }
+        expect(went() == ["One", "Three"], "nor does what was read in the meantime", "\(line.got.map(\.title))")
+
+        // Or is here all the time
+        phone.isAlways = true
+        try await takeOff("One", "Two", "Three")
+        close("Two"); await land()
+        expect(went() == ["One", "Three"], "what is closed while another one is on its way stays here")
+        phone.isAlways = false
+
+        // More of them arrive
+        try await takeOff("One", "Two")
+        controller.announce(try ["Three", "Four", "Five"].map { try noticed(controller, $0) }); await settled()
+        await land()
+        expect(went() == ["One", "4 things are waiting for you"] && line.got.last?.text == "Two\nThree\nFour\nFive", "what arrives in the meantime counts for the next one", "\(line.got.map(\.title))")
+        // Or become fewer
+        phone.pauses = [0.2]
+        let four = try await takeOff("One", "Two", "Three", "Four", answer: offline)
+        four.prefix(2).forEach { store.markAlertSeen($0.id) }
+        await land(); await eventually("(it tries again)") { line.got.count == known + 3 }
+        expect(went() == ["4 things are waiting for you", "Three", "Four"], "of a list that didn’t get through only what is still open follows, one by one then")
+
+        // The pause after a failure is for all of them
+        phone.pauses = [15]
+        for answer in [offline, .failed("The connection dropped.", mayHaveArrived: true), .refused("Pushover says: no.")] {
+            try await takeOff("One", "Two", "Three", answer: answer)
+            controller.announce([try noticed(controller, "Four")]); await settled()
+            await land()
+            phone.look(isGone: true); await quiet(phone)
+            phone.isAlways = true; phone.isAlways = false; await quiet(phone)
+            controller.announce([try noticed(controller, "Five")]); await quiet(phone)
+            controller.lookAtClock(); await quiet(phone)
+            expect(went() == ["One"] && looks(phone, in: 15), "after a failure all of them wait, and nothing gets them to hurry", "\(line.got.map(\.title)) \(phone.nextLook?.timeIntervalSinceNow ?? -1)")
+        }
+
+        // A reminder rings again before the last time got through.
+        let start = Due(Date.now.addingTimeInterval(3600), hasTime: true, calendar: store.calendar)
+        controller.notes.forEach(controller.dismiss); store.markAlertsSeen()
+        guard let pills = store.addReminder(title: "Pills", due: start, repeats: .daily) else { return expect(false, "a reminder is added") }
+        let rings = ReminderPlan.rings(for: store.reminders, now: .now, calendar: store.calendar).map(\.date)
+        phone.pauses = [0.2]; phone.wake(); line.answer(offline); line.holdUp(true)
+        controller.lookAtClock(now: rings[0].addingTimeInterval(1))
+        await eventually("(it is on its way)") { line.got.count == known + 1 }
+        controller.lookAtClock(now: rings[1].addingTimeInterval(1)); await settled()
+        await land(); await pause(500)
+        expect(line.got.dropFirst(known).map(\.date) == [rings[0], rings[1]], "a reminder that rings again before it got through goes once more, not twice", "\(line.got.dropFirst(known).map(\.date))")
+        _ = went(); store.delete(.reminder(pills)); controller.notes.forEach(controller.dismiss)
+
+        // Disconnected, by mistake
+        try await takeOff("One", "Two", "Three", answer: offline)
+        phone.disconnect()
+        await eventually("(disconnected)") { !phone.isOn }
+        await land()
+        expect(went() == ["One"] && phone.nextLook == nil && phone.problem == nil, "once it is disconnected nothing follows")
+        close("Two"); controller.model.undo()
+        await eventually("(connected again)") { phone.isOn }
+        await quiet(phone); await settled()
+        expect(went() == ["One", "Three"], "taken back, nothing is lost that still waits", "\(line.got.map(\.title))")
+        // And for good
+        try await takeOff("From before", "This too", answer: offline)
+        phone.disconnect()
+        await eventually("(disconnected)") { !phone.isOn }
+        await land(); _ = went()
+        (phone.user, phone.token) = codes; phone.connect()
+        await eventually("(connected anew)") { phone.isOn && !phone.isBusy }
+        phone.look(isGone: true); await quiet(phone)
+        expect(went() == ["Verso can reach you here"] && phone.nextLook == nil, "a new connection begins with what comes after it", "\(line.got.map(\.title))")
+        // Even if something from before only lands by then
+        try await takeOff("Still in the air", answer: offline)
+        phone.disconnect()
+        await eventually("(disconnected)") { !phone.isOn }
+        _ = went(); line.holdUp(true, only: "Still in the air")
+        (phone.user, phone.token) = codes; phone.connect()
+        await eventually("(connected anew)") { phone.isOn && !phone.isBusy }
+        line.holdUp(false); await pause(150)
+        phone.look(isGone: true); await quiet(phone)
+        expect(went() == ["Verso can reach you here"] && phone.nextLook == nil && phone.problem == nil, "nor does what was still in the air come back", "\(line.got.map(\.title)) \(phone.problem ?? "")")
+        finish(controller)
+        expect(!secrets.heldUpMain, "the Keychain never holds up the main thread")
+    }
+
     /// The same when macOS shows everything.
     private static func withNotifications() async throws {
         let line = PretendPhone(), who = Somebody(), controller = try await open(line, who), phone = controller.phone, store = controller.store, notifier = controller.notifier as! FakeNotifier
@@ -445,7 +592,7 @@ extension Drive {
 
     /// Birthdays, and what an assistant has answered.
     private static func others() async throws {
-        let line = PretendPhone(), who = Somebody(), controller = try await open(line, who), phone = controller.phone, store = controller.store, desk = controller.model.calendars
+        let line = PretendPhone(), who = Somebody(), secrets = PhoneSecrets(), controller = try await open(line, who, secrets: secrets), phone = controller.phone, store = controller.store, desk = controller.model.calendars
         let mac = PretendCalendars(), today = Due(.now, hasTime: false, calendar: store.calendar)
         (mac.allowed, mac.accounts) = (.full, [PretendCalendars.google])
         mac.events = [PretendCalendars.event("Priya's birthday", today.text, calendar: store.calendar)]
@@ -466,6 +613,66 @@ extension Drive {
         controller.notes.forEach(controller.dismiss)
         who.idle = { 500 }; phone.look(); await settled()
         expect(line.got.count == 2, "but not once it has been read here", "\(line.got.map(\.title))")
+        who.idle = { 0 }
+
+        // An entry gets another name while it waits. It is known by its id and by its name, and Verso can't tell which is which.
+        func entry(_ name: String, _ id: String) -> CalendarEvent { PretendCalendars.event("\(name)'s birthday", today.text, id: id, calendar: store.calendar) }
+        func leave() async { who.idle = { 500 }; phone.look(); await quiet(phone); who.idle = { 0 } }
+        for (i, (before, after)) in [("Mina", "Minoo"), ("Omar", "Omari"), ("Tara", "Tarani"), ("Uma", "Umadevi"), ("Leo", "Leonie"), ("Noor", "Noora")].enumerated() {
+            mac.events = [entry(before, "entry \(i)")]; await desk.look()
+            await eventually("(it is said)") { controller.notes.map(\.title) == ["\(before)’s birthday is today"] }
+            let said = Date.now, count = line.got.count
+            await pause(120)
+            mac.events = [entry(after, "entry \(i)")]; await desk.look()
+            await eventually("(in its new words)") { controller.notes.map(\.title) == ["\(after)’s birthday is today"] }
+            await leave()
+            expect(line.got.dropFirst(count).map(\.title) == ["\(after)’s birthday is today"], "an entry goes out in the words it has by then", "\(line.got.dropFirst(count).map(\.title))")
+            expect(line.got.last.map { $0.date <= said } == true, "with the time at which it first came up")
+            controller.notes.forEach(controller.dismiss)
+        }
+
+        // Private, and it is time for work before anybody leaves
+        mac.events = [entry("Ravi", "private")]; await desk.look()
+        await eventually("(a private one is said)") { controller.notes.map(\.title) == ["Ravi’s birthday is today"] }
+        let said = Date.now, gone = line.got.count
+        await pause(120)
+        desk.chosen = .work; await settled()
+        await leave()
+        expect(line.got.count == gone && phone.nextLook == nil && controller.notes.isEmpty, "nothing private goes out during work, and nothing runs for it", "\(line.got.dropFirst(gone).map(\.title))")
+        who.idle = { 500 }
+        desk.chosen = .personal
+        await eventually("after work it follows by itself") { line.got.count == gone + 1 && line.got.last?.title == "Ravi’s birthday is today" }
+        expect(line.got.last.map { $0.date > said } == true && controller.notes.count == 1, "like the dialog, which has come back as well")
+        who.idle = { 0 }; controller.notes.forEach(controller.dismiss)
+
+        // The same goes for private mail.
+        let mailbox = store.addWatch(name: "Mail", source: .mail(address: "anna@gmail.com", picks: MailPicks(profile: .personal)), rule: .everything, paused: true) ?? 0
+        func letter(from sender: String) { if let alert = store.record(mailbox, state: WatchState(), draft: AlertDraft(title: sender, body: "Hello", link: "https://mail.google.com/mail/")) { controller.announce([alert]) } }
+        letter(from: "Mum")
+        await leave()
+        expect(line.got.last.map { $0.title == "Mum" && $0.text == "Hello" && $0.link == "https://mail.google.com/mail/" } == true, "mail reaches whoever has left", "\(line.got.last?.title ?? "none")")
+        controller.notes.forEach(controller.dismiss)
+        let letters = line.got.count
+        desk.chosen = .work; await settled()
+        letter(from: "Dad")
+        await leave()
+        expect(line.got.count == letters && phone.nextLook == nil, "private mail doesn’t during work")
+        who.idle = { 500 }
+        desk.chosen = .personal
+        await eventually("and follows after it") { line.got.count == letters + 1 && line.got.last?.title == "Dad" }
+        who.idle = { 0 }; controller.notes.forEach(controller.dismiss)
+
+        // The lid is closed, and what the calendars said is asked for once more
+        mac.events = [entry("Vera", "late")]; await desk.look()
+        await eventually("(one is waiting)") { controller.notes.map(\.title) == ["Vera’s birthday is today"] }
+        phone.wakePause = 0
+        controller.sleep()
+        let looks = mac.looks
+        expect(line.got.last?.title == "Vera’s birthday is today", "what the calendars had to say goes before the Mac sleeps")
+        await pause(250)
+        expect(mac.looks == looks, "and nobody reads them while it does", "\(mac.looks - looks) times")
+        phone.wake(); controller.lookAtClock(); await settled()
+        controller.notes.forEach(controller.dismiss)
 
         // An assistant
         func answer(_ question: String, _ text: String) -> Int {
@@ -490,6 +697,30 @@ extension Drive {
         controller.notes.forEach(controller.dismiss)
         who.idle = { 500 }; phone.look(); await settled()
         expect(line.got.count == count, "or has put away")
+
+        // Over a restart. The calendars are only read a moment after it.
+        who.idle = { 0 }
+        let home = store.home
+        mac.events = [entry("Yara", "told already")]; await desk.look()
+        await eventually("(it is said)") { controller.notes.contains { $0.title == "Yara’s birthday is today" } }
+        await leave()
+        expect(line.got.last?.title == "Yara’s birthday is today", "(this one is told before it)")
+        mac.events.append(entry("Zara", "over a restart")); await desk.look()
+        await eventually("(it is said)") { controller.notes.contains { $0.title == "Zara’s birthday is today" } }
+        _ = answer("Is it done", "It is.")
+        await settled()
+        let before = Date.now
+        crash(controller)
+        mac.events[0] = entry("Yarina", "told already")
+        await pause(150)
+        let fresh = PretendPhone(), next = try await makeController(demo: false, at: home, secrets: secrets, pushover: fresh)
+        (next.prefs.usesBubble, next.prefs.wrapsUp, next.prefs.celebrates, next.isHere, next.idleTime) = (true, false, false, { true }, { 500 })
+        (next.model.calendars.source, next.model.calendars.patience) = (mac, .milliseconds(40))
+        next.start()
+        await eventually("what waits goes after a crash") { Set(fresh.got.map(\.title)) == ["Zara’s birthday is today", "Is it done"] }
+        await quiet(next.phone); await settled()
+        expect(fresh.got.count == 2 && fresh.got.allSatisfy { $0.date <= before }, "once, with the time from before, and nothing twice that has another name by now", "\(fresh.got.map { ($0.title, $0.date.timeIntervalSince(before)) })")
+        finish(next)
         finish(controller)
     }
 
@@ -508,12 +739,17 @@ extension Drive {
         controller.showPanel(.watch); controller.model.watchPage = .alerts; await pause(300)
         controller.announce([try noticed(controller, "Read right away")])
         await eventually("even when it is read the moment it arrives") { line.got.last?.title == "Read right away" }
+        await settled()
+        controller.announce(try ["First", "Second", "Third"].map { try noticed(controller, $0) })
+        await eventually("several of them too") { line.got.suffix(3).map(\.title) == ["First", "Second", "Third"] }
+        await quiet(phone)
+        expect(planes == 4, "with one paper plane for all that go together", "\(planes)")
         controller.closePanel()
         who.isHere = false
         controller.announce([try noticed(controller, "To nobody")])
         await eventually("(sent)") { line.got.last?.title == "To nobody" }
         await settled()
-        expect(planes == 3, "the paper plane is only for somebody who is here to see it", "\(planes)")
+        expect(planes == 4, "the paper plane is only for somebody who is here to see it", "\(planes)")
         who.isHere = true
 
         // The plane itself, for a character who has one
@@ -650,6 +886,13 @@ extension Drive {
         expect(line.got.isEmpty && controller.notes.contains { $0.title == "Ring" }, "a ring that comes up again after a crash is only heard here", "\(line.got.map(\.title)) \(controller.notes.map(\.title))")
         controller.notes.forEach(controller.dismiss)
 
+        // As an older version has noted it down, without a time
+        let earlier = try noticed(controller, "From an older version")
+        controller.store.set("phone.memory", #"{"waiting":[{"about":{"alert":\#(earlier.id)},"tries":2}],"told":[]}"#)
+        try await again(); line.answer(.failed("The connection dropped.", mayHaveArrived: true)); await leave()
+        expect(line.got == [PhoneMessage(title: "From an older version", date: earlier.createdAt)] && controller.phone.nextLook == nil, "what an older version has left is understood", "\(line.got)")
+        controller.phone.wakePause = 0; controller.phone.wake(); controller.notes.forEach(controller.dismiss)
+
         // Dealt with elsewhere, right before the end
         controller.announce([try noticed(controller, "Read")]); await settled()
         controller.store.markAlertsSeen()
@@ -659,11 +902,12 @@ extension Drive {
         // It ends in the middle of sending
         line.holdUp(true); who.isHere = false
         let middle = line
-        controller.announce([try noticed(controller, "In the middle")])
+        controller.announce(try ["In the middle", "Right behind it", "At the end"].map { try noticed(controller, $0) })
         await eventually("(it is on its way)") { middle.got.count == 1 }
-        try await again(); controller.phone.look(isGone: true); await settled()
-        expect(line.got.isEmpty, "what may have been sent in the last moment is not sent again")
+        try await again(); controller.phone.look(isGone: true); await quiet(controller.phone)
+        expect(line.got.map(\.title) == ["Right behind it", "At the end"], "what may have been sent in the last moment is not sent again, and the others are not lost", "\(line.got.map(\.title))")
         middle.holdUp(false)
+        controller.notes.forEach(controller.dismiss)
 
         // Twice without an answer before it, once after it
         let unsure = PhoneOutcome.failed("The connection dropped.", mayHaveArrived: true)
@@ -698,6 +942,25 @@ extension Drive {
         let begin = Date.now
         controller.stop()
         expect((0.1...1.5).contains(Date.now.timeIntervalSince(begin)), "quitting waits for what has just been handed over, and no longer", "\(Date.now.timeIntervalSince(begin))")
+        try await again(); await quiet(controller.phone)
+        expect(line.got.isEmpty, "(it isn’t sent again)")
+        // This time it doesn't get out, and that is clear before it ends.
+        line.answer(.failed("This Mac is offline.", mayHaveArrived: false)); line.holdUp(true)
+        let lost = line
+        controller.announce(try ["Not out", "Behind it"].map { try noticed(controller, $0) })
+        await eventually("(it is on its way)") { lost.got.map(\.title) == ["Not out"] }
+        Task.detached { try? await Task.sleep(for: .milliseconds(200)); lost.holdUp(false) }
+        try await again(quits: true); await quiet(controller.phone)
+        expect(lost.got.count == 1 && line.got.map(\.title) == ["Not out", "Behind it"], "what didn’t get out before quitting follows after the next start", "\(lost.got.map(\.title)) \(line.got.map(\.title))")
+
+        // A refusal in the last moment is nothing to begin talking about.
+        line.answer(.refused("Pushover says: no.")); line.holdUp(true)
+        let refused = line, talk = controller.notes.count + 1
+        controller.announce([try noticed(controller, "Refused at the end")])
+        await eventually("(it is on its way)") { refused.got.last?.title == "Refused at the end" }
+        Task.detached { try? await Task.sleep(for: .milliseconds(100)); refused.holdUp(false) }
+        controller.stop()
+        expect(controller.notes.count == talk, "whoever quits is not held up with a complaint", "\(controller.notes.map(\.title))")
         try await again()
 
         // With macOS notifications nothing is left in a bubble to go by
@@ -712,7 +975,8 @@ extension Drive {
 
         // Years of it
         who.isHere = false
-        for i in 0..<450 { controller.phone.offer(PhoneMessage(title: "\(i)"), about: .init(alert: 100_000 + i)) }
+        (controller.phone.isOpen, controller.phone.words) = ({ _ in true }, { PhoneMessage(title: "\($0.alert ?? 0)") })
+        for i in 0..<450 { controller.phone.offer(.init(alert: 100_000 + i), date: .now) }
         await eventually("(450 are one message)") { line.got.count == 2 }
         await settled()
         expect(line.got[1].title == "450 things are waiting for you" && (controller.store.setting("phone.memory")?.count ?? .max) < 5000, "it only remembers the latest", "\(controller.store.setting("phone.memory")?.count ?? -1) letters")
@@ -726,6 +990,8 @@ extension Drive {
         let line = PretendPhone(), who = Somebody(), controller = try await open(line, who), phone = controller.phone
         expect(phone.wakePause == 15 && phone.lastMinute == 5 && phone.patience == 120, "(as it is outside of a test)")
         func seconds(_ work: () -> Void) -> Double { let start = Date.now; work(); return Date.now.timeIntervalSince(start) }
+        var planes = 0
+        phone.sent = { planes += 1 }
         expect(seconds(controller.sleep) < 0.2, "with nothing to send, nothing keeps the Mac from sleeping")
 
         controller.announce([try noticed(controller, "One"), try noticed(controller, "Two"), try noticed(controller, "Three")])
@@ -735,6 +1001,7 @@ extension Drive {
         controller.sleep()
         expect(line.got.map(\.title).dropFirst() == ["One", "Two", "Three"] && phone.nextLook == nil, "what waits goes in the last moment before it sleeps", "\(line.got.map(\.title))")
         await settled()
+        expect(planes == 0, "without a paper plane that nobody would see")
         controller.notes.forEach(controller.dismiss)
 
         phone.lastMinute = 0.4
@@ -745,13 +1012,47 @@ extension Drive {
         line.holdUp(false); await settled()
         controller.notes.forEach(controller.dismiss)
 
+        // One is on its way already, and another one has just come up
+        phone.lastMinute = 5
+        line.holdUp(true); who.isHere = false
+        controller.announce([try noticed(controller, "On its way")]); await eventually("(it is on its way)") { line.got.last?.title == "On its way" }
+        controller.announce([try noticed(controller, "Behind it")]); await settled()
+        Task.detached { try? await Task.sleep(for: .milliseconds(200)); line.holdUp(false) }
+        controller.sleep()
+        expect(line.got.suffix(2).map(\.title) == ["On its way", "Behind it"] && phone.nextLook == nil, "what comes up behind another one still goes before it sleeps", "\(line.got.map(\.title))")
+        await settled(); controller.notes.forEach(controller.dismiss)
+
+        // The first of them takes too long, or doesn't get through. Then the others follow once it is awake.
+        phone.wakePause = 0; phone.lastMinute = 0.3
+        for (names, answer, isSlow) in [(["Too slow", "Second", "Third"], .delivered, true), (["Offline", "Second", "Third"], .failed("This Mac is offline.", mayHaveArrived: false), false)] as [([String], PhoneOutcome, Bool)] {
+            who.isHere = true; phone.wake()
+            controller.announce(try names.map { try noticed(controller, $0) }); await settled()
+            let count = line.got.count
+            line.answer(answer); line.holdUp(isSlow); who.isHere = false
+            controller.sleep()
+            line.holdUp(false); await quiet(phone); await settled()
+            expect(line.got.dropFirst(count).map(\.title) == [names[0]] && phone.nextLook == nil, "nothing starts while it sleeps", "\(line.got.dropFirst(count).map(\.title))")
+            phone.wake(); await quiet(phone); await settled()
+            expect(line.got.dropFirst(count + 1).map(\.title) == (isSlow ? [] : ["Offline"]) + ["Second", "Third"], "but once it is awake", "\(line.got.dropFirst(count).map(\.title))")
+            controller.notes.forEach(controller.dismiss)
+        }
+        // It is about to sleep, stays awake after all without a word, and is about to sleep once more.
+        who.isHere = true; phone.wake()
+        controller.announce(try ["Cut short", "The next time"].map { try noticed(controller, $0) }); await settled()
+        line.holdUp(true); controller.sleep(); line.holdUp(false); await quiet(phone)
+        expect(line.got.last?.title == "Cut short", "(one is left)")
+        controller.sleep()
+        expect(line.got.last?.title == "The next time", "what is left goes when it is about to sleep again")
+        await settled(); controller.notes.forEach(controller.dismiss)
+        phone.lastMinute = 0.4
+
         // Awake again
         phone.wakePause = 0.5
         who.isHere = false; who.idle = { 9999 }
         phone.wake(); ring(controller, "Overslept"); await pause(200)
-        expect(line.got.last?.title == "Slow" && phone.nextLook != nil, "whoever opens the lid gets a moment to sit down")
+        expect(line.got.last?.title == "The next time" && phone.nextLook != nil, "whoever opens the lid gets a moment to sit down")
         who.isHere = true; who.idle = { 0 }; await pause(700)
-        expect(line.got.last?.title == "Slow" && looks(phone, in: 120), "and is not told on the iPhone what can be seen here", "\(line.got.map(\.title))")
+        expect(line.got.last?.title == "The next time" && looks(phone, in: 120), "and is not told on the iPhone what can be seen here", "\(line.got.map(\.title))")
         controller.notes.forEach(controller.dismiss)
         who.isHere = false
         phone.wake(); controller.announce([try noticed(controller, "Nobody came")])

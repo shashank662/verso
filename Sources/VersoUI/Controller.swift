@@ -420,7 +420,6 @@ public final class Controller {
         prefs.flush()
         if voice.isRecording { voice.stop() }
         engine.sleep()
-        model.calendars.sleep()
         ringTimer?.invalidate(); ringTimer = nil
         clock?.invalidate(); clock = nil
         clearScenery()
@@ -428,6 +427,8 @@ public final class Controller {
         notes.removeAll { $0.isWrapUp }
         showNote()
         phone.sleep()
+        // Only now, because the iPhone is told what is in them.
+        model.calendars.sleep()
     }
 
     /// Verso floats next to the app you are in and never takes its place. macOS sometimes makes it the active app anyway, for
@@ -1242,7 +1243,8 @@ public final class Controller {
         // Only now: with the first of them back, the list would otherwise forget the others for a moment.
         remembersNotes = true
         rememberNotes()
-        resumePhone()
+        // What the iPhone hasn't been told yet goes on waiting.
+        phone.look()
     }
 
     /// After a long list it is kinder to say how many there are. Mail is always told by itself, because it may have to wait for its
@@ -1260,10 +1262,10 @@ public final class Controller {
 
     func announce(_ all: [Alert]) {
         // Without a word, until it is their turn. Hardly anything looks for these before that.
+        defer { all.forEach { tellPhone(.init(alert: $0.id)) } }
         all.filter(model.isHeldBack).forEach { say(note(for: $0)) }
         let alerts = all.filter { !model.isHeldBack($0) }
         guard !alerts.isEmpty else { return }
-        defer { alerts.forEach { tellPhone(.init(alert: $0.id)) } }
         // The first alert can come from a script, before anything on screen had a reason to ask.
         if knowsPermission, permission == nil { askToNotify() }
         // The one that matters most sets the mood when several arrive together.
@@ -1426,6 +1428,8 @@ public final class Controller {
             if model.openToday(at: now).isEmpty { prefs.wrappedUpDay = WrapUp.day(now, store.calendar) } else { wrapUp(now: now) }
         }
         lookAtCalendars()
+        // What was private during work can go to the iPhone after it.
+        phone.lookSoon()
         planReminders()
         // Mail may have its turn now, or have had it.
         if notes.contains(where: { !$0.alerts.isEmpty }) { showNote() }
@@ -1469,10 +1473,8 @@ public final class Controller {
     private func lookAtCalendars() {
         guard !isStopped else { return }
         let desk = model.calendars, (kept, new) = desk.update(notes.map(\.mentions)), before = notes
-        var changed: [Mention] = []
         notes = zip(notes, kept).compactMap { note, left in
             guard left != note.mentions else { return note }    // also everything that isn't from a calendar
-            changed += left.filter { !note.mentions.contains($0) }
             guard !left.isEmpty else { return nil }
             // Still the same note, only in other words. It is not said all over again.
             var other = desk.note(about: left)
@@ -1480,10 +1482,8 @@ public final class Controller {
             return other
         }
         if notes.map(\.mentions) != before.map(\.mentions) { showNote() }
-        // The iPhone gets the same words. What still waits for it was written when others were right.
-        for mention in changed { phone.settle { $0.mention.map(mention.keys.contains) ?? false } }
-        defer { for mention in changed + new { tellPhone(.init(mention: mention.keys.min())) } }
         guard !new.isEmpty else { return }
+        defer { for mention in new { tellPhone(.init(mention: mention.keys.min())) } }
         perform([.reminder], else: new.allSatisfy(\.kind.isHappy) ? .happy : .alert)
         let said = Mention.bundles(new).map { var note = desk.note(about: $0); note.tint = model.accent.color; return note }
         // What is about to start goes in front of anything else that is waiting. A birthday can wait its turn.

@@ -193,7 +193,7 @@ public final class Pushover: PhoneLine {
     }
 
     /// What an answer means. After a 4xx the same again makes no sense. Everything that is not a clear answer is a bad moment.
-    static func outcome(_ status: Int, _ body: Data, hiding access: PhoneAccess? = nil) -> PhoneOutcome {
+    static func outcome(_ status: Int, _ body: Data, hiding access: PhoneAccess) -> PhoneOutcome {
         let answer = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
         switch status {
         case 200 where answer?["status"] as? Int == 1: return .delivered
@@ -201,11 +201,25 @@ public final class Pushover: PhoneLine {
         case 408, 503: return .failed("Pushover isn’t working right now (\(status)).", mayHaveArrived: false)
         case 429: return .refused("This month’s messages are used up. Pushover counts from zero again on the 1st.")
         case 200 where answer?["status"] != nil, 400..<500:
-            var reasons = (answer?["errors"] as? [String] ?? []).prefix(3).map { WatchJudge.clip($0, to: 120) }.joined(separator: ", ")
-            // Should it ever repeat what it was given, that is not for a window.
-            for secret in [access?.token, access?.user].compactMap(\.self) { reasons = reasons.replacing(secret, with: "…") }
+            // Without the codes first, or half of one could be left at the end.
+            let reasons = (answer?["errors"] as? [String] ?? []).prefix(3).map { WatchJudge.clip(hide(access, in: $0), to: 120) }.joined(separator: ", ")
             return .refused(reasons.isEmpty ? "Pushover turned it down (\(status))." : "Pushover says: \(reasons).")
         default: return .failed("Pushover isn’t working right now (\(status)).", mayHaveArrived: true)
+        }
+    }
+
+    /// Should Pushover ever repeat what it was given, that is not for a window: not whole and not in part, not in other letters and
+    /// not percent-encoded either.
+    private static func hide(_ access: PhoneAccess, in text: String) -> String {
+        let codes = [access.token, access.user, access.key].map { $0.lowercased() }
+        return text.replacing(/[A-Za-z0-9%]{6,}/) { run in
+            var word = run.output.lowercased()
+            // “%61” is an “a”. “%2561” becomes one the second time.
+            while case let plain = word.replacing(/%([0-9a-f]{2})/, with: { String(UnicodeScalar(UInt8($0.output.1, radix: 16) ?? 0)).lowercased() }), plain != word { word = plain }
+            let letters = Array(word)
+            // Six in a row are no accident.
+            let isCode = letters.indices.dropLast(5).contains { i in codes.contains { $0.contains(String(letters[i..<i + 6])) } }
+            return isCode ? "…" : String(run.output)
         }
     }
 

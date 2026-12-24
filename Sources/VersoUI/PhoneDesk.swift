@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import Synchronization
 import VersoCore
 
 /// Passes on to the user's iPhone what Verso has to say while nobody is at the Mac.
@@ -40,6 +41,8 @@ final class PhoneDesk {
     @ObservationIgnored private let save: @MainActor (_ key: String, _ value: String?) -> Void
     /// Whether nobody has dealt with it yet.
     @ObservationIgnored var isOpen: (Preferences.Unanswered) -> Bool = { _ in true }
+    /// What there is to say about it at this moment. nil while there is nothing, as about something private during work.
+    @ObservationIgnored var words: (Preferences.Unanswered) -> PhoneMessage? = { _ in nil }
     /// Not locked, and the display is on.
     @ObservationIgnored var isHere: () -> Bool = Presence.isHere
     /// Seconds since anything was touched.
@@ -51,7 +54,7 @@ final class PhoneDesk {
     /// A line at the bottom of the panel, with a way back if there is one.
     @ObservationIgnored var say: (_ text: String, _ undo: (@MainActor () -> Void)?) -> Void = { _, _ in }
     /// These two reach beyond the app. Only the installed one lets them, see `reachOut`.
-    @ObservationIgnored var copy: (String) -> Void = { _ in }
+    @ObservationIgnored var board: NSPasteboard?
     @ObservationIgnored var browse: (URL) -> Void = { _ in }
 
     /// Untouched for this long, the Mac counts as left.
@@ -62,17 +65,18 @@ final class PhoneDesk {
     @ObservationIgnored var wakePause: TimeInterval = 15
     /// How long the Mac may be kept from falling asleep.
     @ObservationIgnored var lastMinute: TimeInterval = 5
+    /// How long the key stays on the clipboard.
+    @ObservationIgnored var keyTime: TimeInterval = 180
 
     // MARK: What it remembers
 
-    /// Something that waits for nobody to be here.
+    /// Something that waits for nobody to be here. What it says is not kept, because it can be something else by the time it goes.
     private struct Waiting: Codable, Equatable {
         var about: Preferences.Unanswered
+        /// When it came up. nil if an older version has noted it down.
+        var date: Date?
         /// How often it went out without a word about whether it arrived.
         var tries = 0
-        /// What it says is not kept over a restart. It is asked for again then.
-        var message: PhoneMessage?
-        private enum CodingKeys: CodingKey { case about, tries }
     }
 
     private struct Memory: Codable, Equatable {
@@ -85,22 +89,41 @@ final class PhoneDesk {
         didSet { if memory != oldValue { save("phone.memory", (try? JSONEncoder().encode(memory)).map { String(decoding: $0, as: UTF8.self) }) } }
     }
     @ObservationIgnored private var hasComplained = false
-    /// Announced a moment ago, so nobody can have dealt with it yet.
+    /// Announced a moment ago with “Always”. It goes even if it counted as read right away, because the page with it was open.
     @ObservationIgnored private var fresh: Set<Preferences.Unanswered> = []
-    /// What is on its way right now, without what has been dealt with since.
-    @ObservationIgnored private var flying: [Waiting]?
-    /// Can be waited for without the main thread doing anything.
-    @ObservationIgnored private let flight = DispatchGroup()
+
+    /// One message on its way.
+    private final class Flight: Sendable {
+        /// What it is about, without what has been dealt with since.
+        @MainActor var things: [Waiting]
+        private let isUp = DispatchGroup()
+        private let outcome = Mutex<PhoneOutcome?>(nil)
+
+        @MainActor init(_ things: [Waiting]) { self.things = things; isUp.enter() }
+        func land(_ outcome: PhoneOutcome) { self.outcome.withLock { $0 = outcome }; isUp.leave() }
+        /// How it went, or nil if that isn't clear by then. The main thread can wait for it, since it has no part in it.
+        func outcome(by end: DispatchTime) -> PhoneOutcome? { isUp.wait(timeout: end) == .success ? outcome.withLock { $0 } : nil }
+    }
+
+    /// Never more than one, because between two of them everything can change.
+    @ObservationIgnored private var flight: Flight?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var failures = 0
     // Measured by how long the Mac has been awake, so setting its clock doesn't shift them.
     @ObservationIgnored private var retryAt = 0.0
     @ObservationIgnored private var wokeAt = -Double.infinity
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+    @ObservationIgnored private var isAsleep = false
     @ObservationIgnored private var isStopped = false
+    /// Which state of the clipboard is the one with the key, and when that is over.
+    @ObservationIgnored private var copied: (count: Int, timer: Timer)?
 
     /// When it looks again. nil while there is no reason to.
     var nextLook: Date? { timer?.fireDate }
+    /// Something is on its way.
+    var isSending: Bool { flight != nil }
+    /// When the key is taken off the clipboard. nil while it isn't there.
+    var keyLeaves: Date? { copied?.timer.fireDate }
 
     init(line: any PhoneLine, secrets: any Secrets, saved: (_ key: String) -> String?, save: @escaping @MainActor (_ key: String, _ value: String?) -> Void) {
         (self.line, self.secrets, self.save) = (line, secrets, save)
@@ -110,15 +133,16 @@ final class PhoneDesk {
 
     // MARK: Something was announced
 
-    /// It goes on to the iPhone as soon as nobody is here, unless somebody deals with it before that. Never twice.
-    func offer(_ message: PhoneMessage, about: Preferences.Unanswered) {
-        guard isOn, !isStopped, !memory.told.contains(about), !memory.waiting.contains(where: { $0.about == about }) else { return }
-        var new = memory
-        // A reminder that rings again says the same as before.
-        if let reminder = about.reminder { new.waiting.removeAll { $0.about.reminder == reminder } }
-        new.waiting.append(Waiting(about: about, message: message))
-        memory = new
-        fresh.insert(about)
+    /// It goes on to the iPhone as soon as nobody is here, unless somebody deals with it before that.
+    func offer(_ about: Preferences.Unanswered, date: Date) {
+        guard isOn, !isStopped, !memory.told.contains(where: about.isSame) else { return }
+        // Not every sleep that is announced happens.
+        isAsleep = false
+        if !memory.waiting.contains(where: { $0.about.isSame(as: about) }) {
+            // A reminder that rings again says the same as before.
+            memory.waiting = memory.waiting.filter { !$0.about.isSameReminder(as: about) } + [Waiting(about: about, date: date)]
+            if isAlways { fresh.insert(about) }
+        }
         // What arrives together is announced one by one, so this lets the others catch up.
         look(in: 0)
     }
@@ -126,13 +150,7 @@ final class PhoneDesk {
     /// Somebody has answered, read or put these away.
     func settle(_ isSettled: (Preferences.Unanswered) -> Bool) {
         if memory.waiting.contains(where: { isSettled($0.about) }) { memory.waiting.removeAll { isSettled($0.about) } }
-        flying?.removeAll { isSettled($0.about) }
-    }
-
-    /// After a restart, with what there still is to say about something, if anything.
-    func resume(_ message: (Preferences.Unanswered) -> PhoneMessage?) {
-        if !memory.waiting.isEmpty { memory.waiting = memory.waiting.compactMap { waiting in message(waiting.about).map { Waiting(about: waiting.about, tries: waiting.tries, message: $0) } } }
-        look()
+        flight?.things.removeAll { isSettled($0.about) }
     }
 
     // MARK: When to send
@@ -150,51 +168,74 @@ final class PhoneDesk {
     func look(isGone: Bool = false) {
         timer?.invalidate(); timer = nil
         // While something is on its way, the next look comes as soon as it is clear how that went.
-        guard isOn, !isStopped, flying == nil else { return }
+        guard isOn, !isStopped, !isAsleep, flight == nil else { return }
         let open = memory.waiting.filter { fresh.contains($0.about) || isOpen($0.about) }
-        fresh = []
         if open.count < memory.waiting.count { memory.waiting = open }
-        guard !open.isEmpty else { return }
-        let wait = wait(isGone: isGone)
-        if wait > 0 { look(in: max(wait, 0.05)) } else { send(open) }
+        let ready = open.compactMap { thing in message(thing).map { (thing, $0) } }, wait = wait(isGone: isGone)
+        guard !ready.isEmpty, wait <= 0 else {
+            fresh = []
+            if !ready.isEmpty { look(in: max(wait, 0.05)) }
+            return
+        }
+        // Up to three go one by one. More of them become a single message with a list.
+        send(ready.count > 3 ? ready : [ready[0]])
     }
+
+    /// What couldn't be said a moment ago may be possible now.
+    func lookSoon() { if isOn, !memory.waiting.isEmpty { look(in: 0) } }
 
     private func look(in seconds: TimeInterval) {
         timer?.invalidate()
-        let timer = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.look() } }
-        timer.tolerance = min(seconds / 10, 10)
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
+        timer = after(seconds) { $0.look() }
     }
 
-    /// The Mac is about to sleep, and waits a little for whoever asks it to. What still has to go goes now or hours later.
+    private func after(_ seconds: TimeInterval, _ action: @escaping @MainActor (PhoneDesk) -> Void) -> Timer {
+        let timer = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in MainActor.assumeIsolated { if let self { action(self) } } }
+        timer.tolerance = min(seconds / 10, 10)
+        RunLoop.main.add(timer, forMode: .common)
+        return timer
+    }
+
+    /// The Mac is about to sleep, and waits a little for whoever asks it to. What still has to go goes now or hours later. Until
+    /// this is through nobody can come back, so all of it goes in one go.
     func sleep() {
+        let end = DispatchTime.now() + lastMinute
+        isAsleep = false
         look(isGone: true)
+        while let flight, let outcome = flight.outcome(by: end) { landed(flight, outcome, isGone: true) }
         timer?.invalidate(); timer = nil
-        if flying != nil { _ = flight.wait(timeout: .now() + lastMinute) }
+        // What is left waits, even if something lands in one of the short moments in which macOS wakes up by itself.
+        isAsleep = true
     }
 
     /// The Mac is awake again, perhaps somewhere else, so earlier failures mean nothing any more.
     func wake() {
-        (wokeAt, retryAt, failures) = (now, 0, 0)
+        (isAsleep, wokeAt, retryAt, failures) = (false, now, 0, 0)
         look()
     }
 
-    /// What is on its way gets a moment to leave, since it counts as told already.
+    /// What is on its way gets a moment to leave, since it counts as told already. The rest goes on waiting after the next start.
     func stop() {
         isStopped = true
         timer?.invalidate(); timer = nil
-        if flying != nil { _ = flight.wait(timeout: .now() + min(lastMinute, 2)) }
+        takeBackKey()
+        if let flight, let outcome = flight.outcome(by: .now() + min(lastMinute, 2)) { landed(flight, outcome) }
     }
 
     // MARK: Sending
 
-    /// Up to three go one by one. More of them become a single message with a list.
-    private static func pack(_ things: [Waiting]) -> [(message: PhoneMessage, about: Set<Preferences.Unanswered>)] {
-        guard things.count > 3 else { return things.compactMap { thing in thing.message.map { ($0, [thing.about]) } } }
-        let messages = things.compactMap(\.message)
+    /// In the words it has right now. It can have been corrected since it came up, or be private by now.
+    private func message(_ thing: Waiting) -> PhoneMessage? {
+        guard var message = words(thing.about) else { return nil }
+        if let date = thing.date { message.date = date }
+        return message
+    }
+
+    /// One of them stays as it is. Several become a list.
+    private static func pack(_ messages: [PhoneMessage]) -> PhoneMessage {
+        guard messages.count > 1 else { return messages[0] }
         let lines = messages.prefix(8).map { WatchJudge.clip($0.title, to: 60) } + (messages.count > 8 ? ["and \(messages.count - 8) more"] : [])
-        return [(PhoneMessage(title: "\(messages.count) things are waiting for you", text: lines.joined(separator: "\n"), date: messages.map(\.date).max() ?? .now), Set(things.map(\.about)))]
+        return PhoneMessage(title: "\(messages.count) things are waiting for you", text: lines.joined(separator: "\n"), date: messages.map(\.date).max() ?? .now)
     }
 
     /// Everything that can take a moment: the Keychain and the network.
@@ -206,55 +247,46 @@ final class PhoneDesk {
         }
     }
 
-    private func send(_ things: [Waiting]) {
-        let parcels = Self.pack(things)
-        // They count as told before they leave. Should Verso end in the middle of it, nothing is ever told twice.
-        memory = Memory(told: Array((memory.told + things.map(\.about)).suffix(200)))
-        flying = things
-        flight.enter()
-        // One after the other, and none of it needs the main thread, which may be holding up the Mac's sleep.
-        let work = Task.detached(priority: .userInitiated) { [line, secrets, flight, messages = parcels.map(\.message)] in
-            defer { flight.leave() }
-            var outcomes: [PhoneOutcome] = []
-            for message in messages {
-                outcomes.append(await Self.hand(message, to: line, secrets))
-                // What one of them ran into waits for the others as well.
-                if outcomes.last != .delivered { break }
-            }
-            return outcomes
+    private func send(_ parcel: [(thing: Waiting, message: PhoneMessage)]) {
+        let message = Self.pack(parcel.map(\.message)), things = parcel.map(\.thing), about = Set(things.map(\.about)), flight = Flight(things)
+        // Only this counts as told, and that is saved before it leaves. Should Verso end in the middle of it, nothing is told twice,
+        // and what waits behind it is not lost.
+        memory = Memory(waiting: memory.waiting.filter { !about.contains($0.about) }, told: Array((memory.told + things.map(\.about)).suffix(200)))
+        fresh.subtract(about)
+        self.flight = flight
+        // None of it needs the main thread, which may be holding up the Mac's sleep.
+        Task.detached(priority: .userInitiated) { [line, secrets, weak self] in
+            let outcome = await Self.hand(message, to: line, secrets)
+            flight.land(outcome)
+            await self?.landed(flight, outcome)
         }
-        Task { landed(parcels.map(\.about), await work.value) }
     }
 
-    private func landed(_ parcels: [Set<Preferences.Unanswered>], _ outcomes: [PhoneOutcome]) {
-        let left = flying ?? []
-        flying = nil
-        guard isOn else { return }
+    private func landed(_ flight: Flight, _ outcome: PhoneOutcome, isGone: Bool = false) {
+        // Whoever has waited for it has seen to this already.
+        guard flight === self.flight else { return }
+        self.flight = nil
         var back: [Waiting] = []
-        for (i, parcel) in parcels.enumerated() {
-            var things = left.filter { parcel.contains($0.about) }
-            if i < outcomes.count {
-                guard case .failed(_, let mayHaveArrived) = outcomes[i] else { continue }
-                if mayHaveArrived { for j in things.indices { things[j].tries += 1 } }
-                // It may well be on the iPhone, three times over.
-                things.removeAll { $0.tries >= 3 }
-            }
-            back += things
+        if case .failed(_, let mayHaveArrived) = outcome {
+            back = flight.things.map { var thing = $0; thing.tries += mayHaveArrived ? 1 : 0; return thing }
+            // It may well be on the iPhone, three times over. And a reminder that has rung again since says the same.
+            back.removeAll { thing in thing.tries >= 3 || memory.waiting.contains { $0.about.isSameReminder(as: thing.about) } }
         }
         if !back.isEmpty {
             let again = Set(back.map(\.about))
             memory = Memory(waiting: back + memory.waiting, told: memory.told.filter { !again.contains($0) })
         }
-        switch outcomes.last {
+        guard isOn else { return }
+        switch outcome {
         case .delivered: itWorks()
         case .refused(let why):
             fail(why)
-            if !hasComplained { hasComplained = true; complain(why) }
+            if !hasComplained, !isStopped { hasComplained = true; complain(why) }
         case .failed(let why, _): fail(back.isEmpty ? why : why + " Verso tries again by itself.")
-        case nil: break
         }
-        if outcomes.first == .delivered, isSomebodyHere { sent() }
-        look()
+        look(isGone: isGone)
+        // Once for all that went in a row.
+        if outcome == .delivered, self.flight == nil, !isGone, !isStopped, isSomebodyHere { sent() }
     }
 
     private func itWorks() { (failures, retryAt, problem, hasComplained) = (0, 0, nil, false) }
@@ -280,6 +312,8 @@ final class PhoneDesk {
             case .delivered:
                 guard await keep(access) else { problem = "It’s on its way to your iPhone, but your Keychain didn’t take the codes. Try again in a moment."; return }
                 itWorks()
+                // It begins with what comes up from now on, whatever is left from an earlier connection.
+                (memory.waiting, flight) = ([], nil)
                 (isOn, testedAt, isLookedFor) = (true, .now, false)
                 (user, token, key, hasCopied) = ("", "", PhoneAccess.newKey(), false)
                 sent()
@@ -313,8 +347,8 @@ final class PhoneDesk {
         Task {
             let before = await kept()
             guard await keep(nil) else { problem = "Your Keychain didn’t let go of the codes. Try again in a moment."; return }
+            // What is waiting stays until somebody connects anew, because this can be taken back.
             (isOn, testedAt, problem) = (false, nil, nil)
-            memory.waiting = []
             look()
             guard case .ready(let access) = before else { return }
             say("Your iPhone is disconnected") { [self] in reconnect(access) }
@@ -324,7 +358,7 @@ final class PhoneDesk {
     private func reconnect(_ access: PhoneAccess) {
         guard !isOn else { return }
         Task {
-            if await keep(access) { isOn = true; return }
+            if await keep(access) { isOn = true; look(); return }
             // Then they are at least back where they were typed in.
             (user, token, key, problem) = (access.user, access.token, access.key, "Your Keychain didn’t take the codes back. Connect once more in a moment.")
         }
@@ -332,27 +366,50 @@ final class PhoneDesk {
 
     /// The one for the iPhone: what Verso has made, or what is in use already.
     func copyKey() {
-        guard isOn else { copy(key); hasCopied = true; say("Copied", nil); return }
+        guard isOn else { put(key); hasCopied = true; return }
         Task {
             guard case .ready(let access) = await kept() else { say("Your Keychain can’t be read right now. Try again in a moment.", nil); return }
-            copy(access.key)
-            say("Copied", nil)
+            put(access.key)
         }
     }
 
-    /// Marked as confidential, so that clipboard managers leave it out. It is not kept on this Mac, though: with the iPhone close
-    /// by, macOS hands it over, and it can be pasted right there.
-    static func put(_ secret: String, on board: NSPasteboard) {
-        board.clearContents()
-        board.setString(secret, forType: .string)
-        board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+    /// Onto the clipboard, for a few minutes. It is not kept on this Mac: with the iPhone close by, macOS hands it over, and it can
+    /// be pasted right there.
+    private func put(_ secret: String) {
+        guard !isStopped else { return }
+        say("Copied for 3 minutes", nil)
+        guard let board else { return }
+        let item = NSPasteboardItem()
+        // Marked as confidential, so that clipboard managers leave it out. That comes first: they can look at any moment, and macOS
+        // shows them the parts of an item in this order, one after the other.
+        item.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+        item.setString(secret, forType: .string)
+        copied?.timer.invalidate()
+        copied = (board.clearContents(), after(keyTime) { $0.takeBackKey() })
+        board.writeObjects([item])
+    }
+
+    /// Unless something else has been copied since. That is none of its business.
+    private func takeBackKey() {
+        guard let copied else { return }
+        copied.timer.invalidate()
+        self.copied = nil
+        if board?.changeCount == copied.count { board?.clearContents() }
     }
 
     /// For the installed app. A test must neither touch the clipboard nor open a browser.
     func reachOut() {
-        copy = { Self.put($0, on: .general) }
+        board = .general
         browse = { NSWorkspace.shared.open($0) }
     }
+}
+
+private extension Preferences.Unanswered {
+    /// A calendar entry has several, with spaces in between. It loses some of them when it gets another name, for example.
+    var keys: Set<String> { Set((mention ?? "").split(separator: " ").map(String.init)) }
+    func isSame(as other: Self) -> Bool { self == other || !keys.isDisjoint(with: other.keys) }
+    func isAbout(_ mention: Mention) -> Bool { !keys.isDisjoint(with: mention.keys) }
+    func isSameReminder(as other: Self) -> Bool { reminder != nil && reminder == other.reminder }
 }
 
 // MARK: In the app
@@ -361,7 +418,8 @@ extension Controller {
     func connectPhone() {
         phone.isHere = { [weak self] in self?.isHere() ?? true }
         phone.idleTime = { [weak self] in self?.idleTime() ?? 0 }
-        phone.isOpen = { [weak self] in self?.message(about: $0) != nil }
+        phone.isOpen = { [weak self] in self?.isUnanswered($0) ?? false }
+        phone.words = { [weak self] in self?.message(about: $0) }
         phone.sent = { [weak self] in self?.perform([.send], else: nil) }
         model.isAttended = { [phone] in phone.isSomebodyHere }
         phone.say = { [weak self] in self?.model.say($0, undo: $1) }
@@ -377,36 +435,51 @@ extension Controller {
         }
     }
 
-    /// What the iPhone is told about an alert or a ring. nil once somebody has dealt with it.
+    /// Whether nobody has answered, read or closed it yet.
+    private func isUnanswered(_ about: Preferences.Unanswered) -> Bool {
+        if let id = about.alert { return store.alerts.contains { $0.id == id && !$0.seen } }
+        if let id = about.answer { return store.unreadAnswer(id) != nil }
+        // Birthdays and the like stand in a dialog until somebody closes it. Before the calendars have been read nobody knows.
+        if about.mention != nil { return model.calendars.access == .unasked || notes.contains { $0.mentions.contains(where: about.isAbout) } }
+        guard let id = about.reminder, let rang = about.rang else { return false }
+        return !isOver(id, rang)
+    }
+
+    /// What there is to say about it right now, in the same words as here.
     private func message(about: Preferences.Unanswered) -> PhoneMessage? {
-        if let alert = store.alerts.first(where: { $0.id == about.alert && !$0.seen }) {
-            // The same words as in the bubble.
+        if let alert = store.alerts.first(where: { $0.id == about.alert }) {
+            guard !model.isHeldBack(alert) else { return nil }
             let note = note(for: alert)
             return PhoneMessage(title: note.title, text: ([note.text] + note.details.map { "\($0.label): \($0.value)" }).filter { !$0.isEmpty }.joined(separator: "\n"), link: alert.link, date: alert.createdAt)
         }
-        // Birthdays and the like. Whoever has closed the dialog knows about them.
-        if let key = about.mention { return model.calendars.due().first { $0.keys.contains(key) }.map { mention in
+        // Only what may be said at this time, and in the words for it.
+        if about.mention != nil { return model.calendars.due().first(where: about.isAbout).map { mention in
             let note = model.calendars.note(about: [mention])
             return PhoneMessage(title: note.title, text: note.text, date: min(mention.start ?? .now, .now))
         } }
-        // What an assistant has answered, until somebody has looked at it.
         if let id = about.answer { return store.unreadAnswer(id).map { chat, answer in
             let (title, text) = news(answer, in: chat, longest: 600)
             return PhoneMessage(title: title, text: text)
         } }
-        guard let rang = about.rang, let reminder = store.reminders.first(where: { $0.id == about.reminder }), !isOver(reminder.id, rang) else { return nil }
+        guard let rang = about.rang, let reminder = store.reminders.first(where: { $0.id == about.reminder }) else { return nil }
         return PhoneMessage(title: reminder.title, text: reminder.notes, date: Due(text: rang)?.date(calendar: store.calendar) ?? .now)
     }
 
-    func tellPhone(_ about: Preferences.Unanswered) { if let message = message(about: about) { phone.offer(message, about: about) } }
-    func resumePhone() { phone.resume(message) }
+    /// Something was announced.
+    func tellPhone(_ about: Preferences.Unanswered) {
+        guard phone.isOn else { return }
+        var about = about
+        // With all of its keys, as nobody can tell which of them it keeps.
+        if about.mention != nil { about.mention = model.calendars.due().first(where: about.isAbout)?.keys.sorted().joined(separator: " ") }
+        // An alert about private mail may have to wait. It is remembered all the same.
+        let date = store.alerts.first { $0.id == about.alert }?.createdAt ?? message(about: about)?.date
+        if isUnanswered(about), let date { phone.offer(about, date: date) }
+    }
 
     /// Whatever has left the list since has been answered here.
     func settlePhone(_ before: [SpeechNote]) {
         let alerts = Set(before.flatMap(\.alerts)).subtracting(notes.flatMap(\.alerts)), reminders = Set(before.flatMap { $0.reminders.map(\.id) }).subtracting(notes.flatMap { $0.reminders.map(\.id) })
         if !alerts.isEmpty || !reminders.isEmpty { phone.settle { alerts.contains($0.alert ?? 0) || reminders.contains($0.reminder ?? 0) } }
-        let mentions = Set(before.flatMap(\.mentions).flatMap(\.keys)).subtracting(notes.flatMap(\.mentions).flatMap(\.keys))
-        if !mentions.isEmpty { phone.settle { $0.mention.map(mentions.contains) ?? false } }
         // Answers leave the list by themselves, and that only means something while there is somebody to see it.
         let answers = Set(before.compactMap(\.answer)).subtracting(notes.compactMap(\.answer))
         if !answers.isEmpty, phone.isSomebodyHere { phone.settle { answers.contains($0.answer ?? 0) } }
