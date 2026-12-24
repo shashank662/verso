@@ -244,9 +244,9 @@ struct PushoverTests {
         #expect(server.requests.count == 2)
         // This server knows nothing of encryption and never answers the greeting.
         #expect(await send("https://127.0.0.1:\(server.port)/") == .failed("It took longer than 20 seconds to answer.", mayHaveArrived: false), "without a secure connection nothing has left")
-        let address = server.url()
-        server.stop()
-        #expect(await send(address) == .failed("The server refused the connection.", mayHaveArrived: false))
+        let nobody = try DeadPort()
+        #expect(await send("http://127.0.0.1:\(nobody.number)/") == .failed("The server refused the connection.", mayHaveArrived: false))
+        withExtendedLifetime(nobody) {}
         #expect(Pushover.outcome(URLError(.notConnectedToInternet), hasLeft: false) == .failed("This Mac is offline.", mayHaveArrived: false))
         if case .failed(let why, _) = Pushover.outcome(URLError(.unknown), hasLeft: true) { #expect(!why.hasSuffix("..") && why.hasSuffix(".")) } else { Issue.record("an unknown error is one that passes") }
     }

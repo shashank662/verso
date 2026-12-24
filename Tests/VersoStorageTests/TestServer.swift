@@ -170,3 +170,22 @@ final class TestServer: @unchecked Sendable {
         return Request(method: String(first[0]), path: String(first[1]), headers: headers, body: Data(text[end.upperBound...].prefix(length)))
     }
 }
+
+/// A port at which nobody answers. It is taken, so that no other test can start a server there in the meantime.
+final class DeadPort {
+    let number: UInt16
+    private let socket = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+
+    init() throws {
+        var address = sockaddr_in(), length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        (address.sin_family, address.sin_addr.s_addr) = (sa_family_t(AF_INET), inet_addr("127.0.0.1"))
+        let socket = socket
+        let isTaken = withUnsafeMutablePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(socket, $0, length) == 0 && getsockname(socket, $0, &length) == 0 }
+        }
+        number = UInt16(bigEndian: address.sin_port)
+        guard isTaken else { throw CocoaError(.fileNoSuchFile) }
+    }
+
+    deinit { close(socket) }
+}
