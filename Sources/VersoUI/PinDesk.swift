@@ -141,7 +141,9 @@ final class PinDesk {
             guard let item = menu.items.first(where: { $0.identifier?.rawValue == pin.server + ":" + pin.project + ":" + (pin.ref ?? "") }) else { continue }
             item.title = WatchJudge.clip(row.name + "  " + row.ref, to: 55)
             item.subtitle = row.subtitle
-            item.image = NSImage(systemSymbolName: row.symbol, accessibilityDescription: nil)
+            // A menu has the colours of macOS and not those of the theme.
+            let color: NSColor = switch row.state?.mark ?? .none { case .good: .systemGreen; case .going: .controlAccentColor; case .waiting: .systemOrange; case .bad: .systemRed; case .none: .tertiaryLabelColor }
+            item.image = NSImage(systemSymbolName: row.symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(paletteColors: row.symbol.hasSuffix(".fill") ? [.white, color] : [color]))
             item.setAccessibilityLabel(row.spoken)
         }
     }

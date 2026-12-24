@@ -69,6 +69,11 @@ struct PinTests {
         #expect(verdict([step("deploy")], "NOT_KNOWN").word == "Not known")
         #expect(verdict([step("deploy", "FUTURE")]).mark == .none)
         #expect(verdict([step("deploy", "SKIPPED")]).note == "It was skipped")
+        // More jobs than GitLab hands out at once: nothing is claimed about the ones out of sight.
+        for (status, word, mark) in [("SUCCESS", "Passed", Pin.State.Mark.none), ("FAILED", "Failed", .bad), ("RUNNING", "Running", .going)] {
+            let state = Pin.judge(.init(status: status, jobs: .init(nodes: [step("deploy")], pageInfo: .init(hasNextPage: true))))
+            #expect(state.word == word && state.mark == mark && state.note.hasPrefix("It has too many jobs"))
+        }
         for (status, word) in ["CANCELED": "Cancelled", "SKIPPED": "Skipped", "MANUAL": "Waiting", "FAILED": "Failed"] { #expect(verdict([], status).word == word) }
     }
 
@@ -183,7 +188,7 @@ struct PinTests {
         let good = try #require(try answers[pins[1]]?.get())
         #expect(good.name.count == 60 && good.title.count == 120 && !good.title.contains("\n") && good.link == nil && good.word == "Deployed")
         for pin in pins.suffix(2) { #expect(throws: Pin.Problem.away) { try answers[pin]?.get() } }
-        for body in ["", "{", #"{"data":{"p0":{"pipelines":{"nodes":[{"status":"SUCCESS","ref":"x","jobs":{"nodes":[],"pageInfo":{"hasNextPage":true}}}]}}}}"#, #"{"data":{"p0":{"pipelines":{"nodes":null}}}}"#, #"{"data":{"p0":{"pipelines":{"nodes":[{"status":"SUCCESS","ref":"x","jobs":{"nodes":null}}]}}}}"#] {
+        for body in ["", "{", #"{"data":{"p0":{"pipelines":{"nodes":null}}}}"#, #"{"data":{"p0":{"pipelines":{"nodes":[{"status":"SUCCESS","ref":"x","jobs":{"nodes":null}}]}}}}"#] {
             server.answer { _ in .text(body) }
             let result = await client.look([pins[0]])
             #expect(throws: Pin.Problem.away) { try result[pins[0]]?.get() }

@@ -97,6 +97,15 @@ public struct Pin: Hashable, Codable, Sendable {
 
     /// A manual step can fail without turning the pipeline red. A build can also be the whole deployment.
     static func judge(_ pipeline: Pipeline) -> State {
+        if pipeline.jobs?.pageInfo?.hasNextPage == true {
+            // One out of sight might be the one that failed. All that is certain is how the pipeline itself is doing.
+            var whole = pipeline
+            whole.jobs = nil
+            var state = judge(whole)
+            if state.mark == .good { state.mark = .none }
+            state.note = "It has too many jobs to tell more"
+            return state
+        }
         let steps = (pipeline.jobs?.all ?? []).map(Step.init), status = pipeline.status ?? "UNKNOWN"
         let possible = steps.filter { !$0.excluded }
         var candidates = possible.filter { $0.deploys || $0.place != nil }
@@ -334,8 +343,7 @@ extension Pin {
                         answers[pin] = nil
                         continue
                     }
-                    // An unseen job might be the one that failed.
-                    guard pipeline.status != nil, let jobs = pipeline.jobs?.nodes, pipeline.jobs?.pageInfo?.hasNextPage != true, !jobs.contains(where: { $0 == nil }) else { continue }
+                    guard pipeline.status != nil, let jobs = pipeline.jobs?.nodes, !jobs.contains(where: { $0 == nil }) else { continue }
                     var state = judge(pipeline)
                     (state.name, state.link) = (name, pin.destination(pipeline.path))
                     answers[pin] = .success(state)
