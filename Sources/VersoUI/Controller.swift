@@ -50,7 +50,7 @@ public final class Controller {
     private var iconLoad: Task<Void, Never>?
     private var outfitDate = Date.now
     private var outfitPose: Pose?
-    private var trying: Pose?
+    private var trying: (pose: Pose, day: String)?
     private var tryOn: Task<Void, Never>?
     var tryOnTime = Duration.seconds(8)
     private var fitting: Outfit.Fitting?
@@ -227,7 +227,7 @@ public final class Controller {
             if trying != nil { actLoad?.cancel(); actLoad = nil; iconWindow.endPerformance() }
             clearScenery()
             show(festival, on: festival.next(from: .now, calendar: store.calendar).map { WrapUp.day($0, self.store.calendar) } ?? "")
-            tryOutfit(festival.pose)
+            tryOutfit(festival.pose, for: festival)
         }
         model.recordShortcut = { [weak self] isRecording in
             guard let self, !isTest else { return }
@@ -617,11 +617,11 @@ public final class Controller {
 
     private var season: Pose? {
         guard prefs.celebrates, prefs.dressesUp, !isCareful else { return nil }
-        return trying ?? Festival.outfit(on: outfitDate, calendar: store.calendar, but: prefs.skippedDays)?.pose
+        return trying?.pose ?? Festival.outfit(on: outfitDate, calendar: store.calendar, but: prefs.skippedDays)?.pose
     }
 
     private func refreshOutfit() {
-        if !prefs.dressesUp || !prefs.celebrates { stopTrying() }
+        if !prefs.dressesUp || !prefs.celebrates || trying.map({ prefs.skippedDays.contains($0.day) }) == true { stopTrying() }
         let pose = season, file = pose.flatMap(prefs.persona.outfit)
         if prefs.iconFile == nil ? pose != outfitPose : file != fitting?.festive.lastPathComponent { loadIcon() }
     }
@@ -633,10 +633,10 @@ public final class Controller {
     }
 
     /// Show the gesture when the celebration is over and the outfit is ready. Nothing is saved.
-    private func tryOutfit(_ pose: Pose) {
+    private func tryOutfit(_ pose: Pose, for day: Festival? = nil) {
         stopTrying()
         guard !isStopped, !isCareful, prefs.celebrates, prefs.dressesUp, prefs.iconFile != nil, prefs.persona.outfit(pose) != nil else { refreshOutfit(); return }
-        trying = pose
+        trying = (pose, day?.rawValue ?? pose.rawValue)
         loadIcon()
         tryOn = Task { [weak self, actLoad, iconLoad, tryOnTime] in
             await actLoad?.value
