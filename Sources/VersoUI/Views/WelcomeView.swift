@@ -12,8 +12,7 @@ struct WelcomeView: View {
     @State private var page = 0
     /// The only answer that waits until its page is left with Next: a look at it must not sign anybody up.
     @State private var startsAtLogin: Bool
-    /// Servers that GitLab's command line tool is signed in to.
-    @State private var servers: [String] = []
+    @State private var servers: [Forge: [String]] = [:]
     @State private var connecting: Set<WatchDraft.Kind> = []
 
     init(model: AppModel, isFirst: Bool, sawAll: @escaping () -> Void, close: @escaping () -> Void) {
@@ -68,7 +67,11 @@ struct WelcomeView: View {
         .foregroundStyle(Theme.ink).font(Theme.body)
         .environment(\.accent, model.accent).tint(model.accent.color)
         // Looked up again on every page: somebody may have signed in meanwhile.
-        .task(id: page) { servers = await Task.detached { [servers = model.glab.servers] in servers() }.value }
+        .task(id: page) {
+            servers = await Task.detached { [glab = model.glab.servers, gh = model.gh.servers] in
+                [Forge.gitlab: glab(), .github: gh()]
+            }.value
+        }
     }
 
     private func dots(_ count: Int) -> some View {
@@ -143,13 +146,18 @@ private struct FitPage: View {
 /// Only what is on this Mac already and takes one click. Everything else has to be filled in, and has its place under Watch.
 private struct EyePage: View {
     let model: AppModel
-    let servers: [String]
+    let servers: [Forge: [String]]
     @Binding var connecting: Set<WatchDraft.Kind>
 
     var body: some View {
-        let kinds = model.watchKinds, offers = kinds.filter { $0 == .wispr || ($0 == .gitlab && !servers.isEmpty) }
+        let kinds = model.watchKinds, offers = kinds.filter { $0 == .wispr || $0.forge.flatMap { servers[$0] }?.isEmpty == false }
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(offers) { offer($0, $0 == .gitlab ? "Your pipelines and to-dos, with glab’s sign-in for \(servers.joined(separator: " and "))." : "Your to-dos once a meeting’s notes are ready. Read on this Mac.") }
+            ForEach(offers) { kind in
+                if let forge = kind.forge, let hosts = servers[forge] {
+                    let what = forge == .github ? "Your workflows and reviews" : "Your pipelines and to-dos"
+                    offer(kind, "\(what), with \(forge.tool)’s sign-in for \(hosts.joined(separator: " and ")).")
+                } else { offer(kind, "Your to-dos once a meeting’s notes are ready. Read on this Mac.") }
+            }
             Text(offers.isEmpty ? "Whatever you like. Add it under Watch, at any time:" : "Anything else can be added under Watch, at any time.").font(Theme.small).foregroundStyle(Theme.ink2)
             if offers.isEmpty {
                 FlowLayout(spacing: 9) {

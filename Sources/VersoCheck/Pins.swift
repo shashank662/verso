@@ -91,8 +91,12 @@ final class PretendGitLab {
 }
 
 extension Drive {
-    /// AppKit tracks the menu in a loop of its own. Pick from the actual menu made by SwiftUI.
     static func author(_ name: String, _ hands: Hands, picture: String? = nil) async {
+        await choose(name, in: "Author: ", hands, picture: picture)
+    }
+
+    /// AppKit tracks the menu in a loop of its own. Pick from the actual menu made by SwiftUI.
+    static func choose(_ name: String, in button: String, _ hands: Hands, picture: String? = nil) async {
         @MainActor final class Choice: NSObject {
             let name: String, picture: String?
             init(_ name: String, _ picture: String?) { (self.name, self.picture) = (name, picture) }
@@ -112,11 +116,17 @@ extension Drive {
         let choice = Choice(name, picture)
         NotificationCenter.default.addObserver(choice, selector: #selector(Choice.pick), name: NSMenu.didBeginTrackingNotification, object: nil)
         defer { NotificationCenter.default.removeObserver(choice) }
-        expect(await hands.click("Author: "), "open the author menu")
+        expect(await hands.click(button), "open the \(button) menu")
         await pause()
     }
 
     static func pins() async throws {
+        let only = ProcessInfo.processInfo.environment["VERSO_PART"]
+        if only == nil || only == "gitlab" { try await gitLabPins() }
+        if only == nil || only == "github" { try await gitHubPins() }
+    }
+
+    private static func gitLabPins() async throws {
         let (controller, hands) = try await open(.watch)
         defer { finish(controller) }
         let model = controller.model, store = controller.store, git = PretendGitLab()

@@ -382,10 +382,21 @@ extension Drive {
         guard let window = controller.welcome else { return finish(controller) }
         var hands = Hands(window: window)
         await pause(200)
-        expect(hands.find("Connect GitLab") == nil && hands.find("Connect Wispr Flow") == nil, "with neither of them here nothing is offered")
+        expect(hands.find("Connect GitLab") == nil && hands.find("Connect GitHub") == nil && hands.find("Connect Wispr Flow") == nil, "without a sign-in or meeting notes nothing is offered")
         expect(hands.find("Whatever you like. Add it under Watch") != nil && WatchDraft.Kind.allCases.allSatisfy { ($0 == .wispr) == (hands.find($0.title) == nil) }, "but it says what there is")
         await escape(controller)
         controller.notes.forEach(controller.dismiss)
+
+        model.gh = ({ ["code.example.com"] }, { [.init(server: "http://127.0.0.1:8", token: "pretend-gh")] })
+        controller.setUp(); await third()
+        hands = Hands(window: controller.welcome ?? window)
+        expect(await hands.sees("Connect GitHub"), "a sign-in with gh is offered")
+        await click("Connect GitHub", controller)
+        await eventually("it is connected right there") { hands.find("GitHub is connected") != nil && store.watches.first?.source == .github(server: "http://127.0.0.1:8") }
+        expect(store.watches.first.flatMap(model.headers) == GitHub.headers("pretend-gh") && controller.notes.isEmpty && isInPlace(controller), "with the token saved and no interruption")
+        await escape(controller)
+        if let watch = store.watches.first { model.delete(watch) }
+        model.gh = ({ [] }, { [] })
 
         // Signed in with glab, on a server where nobody answers
         let server = "http://127.0.0.1:9"

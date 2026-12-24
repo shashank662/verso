@@ -4,7 +4,7 @@ import VersoCore
 
 extension Watch {
     var pinServer: String? {
-        guard case .gitlab(let server, _) = source, hasHeaders, GitLab.isSafe(server) else { return nil }
+        guard source.forge != nil, let server = source.address, hasHeaders, GitLab.isSafe(server) else { return nil }
         return server
     }
 }
@@ -23,7 +23,7 @@ final class PinDesk {
     private(set) var asleep = false
     private(set) var asking = false
     /// The server somebody is choosing from.
-    var picking: String?
+    var picking: String? { didSet { if let picking { prefs.pinServer = picking } } }
     private struct Reading {
         var watch: Int, version: Int, state: Pin.State? = nil, read: Date? = nil, problem: Pin.Problem? = nil
     }
@@ -39,17 +39,60 @@ final class PinDesk {
         return store.watches.compactMap(\.pinServer).filter { seen.insert($0).inserted }
     }
     private func watch(_ server: String) -> Watch? { store.watches.first { $0.pinServer == server } }
+    func forge(_ server: String) -> Forge { watch(server)?.source.forge ?? .gitlab }
+    func title(_ server: String) -> String {
+        let kind = forge(server)
+        if servers.contains(where: { $0 != server && forge($0) == kind }) { return Fetcher.webURL(server)?.host() ?? server }
+        return kind.name
+    }
+
+    // The source shares repository lists. A job or the user’s name can be asked for twice as well.
+    private actor Questions {
+        var answers = [String: Task<FetchReply, Error>]()
+        func ask(_ address: String, _ headers: [String: String], with get: @escaping Pin.Source.Get) async throws -> FetchReply {
+            if let task = answers[address] { return try await task.value }
+            let task = Task { try await get(address, headers) }
+            answers[address] = task
+            do {
+                let reply = try await task.value
+                if reply.status != 200 { answers[address] = nil }
+                return reply
+            } catch { answers[address] = nil; throw error }
+        }
+    }
+
+    @ObservationIgnored private var sources = [Account: (start: Date, source: GitHub.Source)]()
+    private func source(_ watch: Watch) -> any PinSource {
+        guard case .github(let server, _) = watch.source else { return Pin.Source(watch, secrets: secrets, get: get) }
+        let key = Account(server: server, id: watch.id, version: watch.headerVersion), start = clock()
+        if let recent = sources[key], start.timeIntervalSince(recent.start) < 5 { return recent.source }
+        let token = GitHub.token(in: secrets.headers(for: watch.id, at: server)) ?? "", memory = watch.state.github
+        let source = GitHub.Source(server: server, token: token, login: memory?.account, projects: memory?.projects ?? []) { [questions = Questions(), get] in
+            try await questions.ask($0, $1, with: get)
+        }
+        sources[key] = (start, source)
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            if self?.sources[key]?.start == start { self?.sources[key] = nil }
+        }
+        return source
+    }
+
     var visible: [Pin] { prefs.pins.filter { watch($0.server) != nil } }
     private func reading(_ pin: Pin) -> Reading? {
         guard let reading = readings[pin], let watch = watch(pin.server), watch.id == reading.watch, watch.headerVersion == reading.version else { return nil }
         return reading
     }
     func state(_ pin: Pin) -> Pin.State? { reading(pin)?.state }
-    func word(_ pin: Pin) -> String { state(pin)?.word ?? (reading(pin)?.problem == nil ? "Asking GitLab…" : "Unknown") }
+    func word(_ pin: Pin) -> String {
+        let host = forge(pin.server)
+        guard let word = state(pin)?.word else { return reading(pin)?.problem == nil ? "Asking \(host.name)…" : "Unknown" }
+        return host == .github && word == "No pipeline yet" ? "No workflow yet" : word
+    }
     func problem(now: Date) -> String? {
-        let failed = visible.compactMap(reading).filter { $0.problem != nil }
-        guard let reason = failed.first?.problem else { return nil }
-        return reason.rawValue + (failed.compactMap(\.read).min().map { ". Last checked " + WatchRow.ago($0, now: now) } ?? "")
+        let failed = visible.filter { reading($0)?.problem != nil }
+        guard let pin = failed.first, let reason = reading(pin)?.problem else { return nil }
+        return reason.words(on: forge(pin.server)) + (failed.compactMap { reading($0)?.read }.min().map { ". Last checked " + WatchRow.ago($0, now: now) } ?? "")
     }
 
     private func cancel() { work?.cancel(); work = nil; asking = false }
@@ -67,7 +110,7 @@ final class PinDesk {
             await withTaskGroup(of: (Watch, Pin.Answers).self) { group in
                 for (server, pins) in groups {
                     guard let watch = watch(server) else { continue }
-                    let source = Pin.Source(watch, secrets: secrets, get: get)
+                    let source = source(watch)
                     group.addTask { (watch, await source.look(pins)) }
                 }
                 for await (started, answers) in group {
@@ -130,7 +173,7 @@ final class PinDesk {
         case .everyone: return nil
         case .person(let person): return person.username
         case .me:
-            if let name = watch(key.account.server)?.state.gitlab?.account, !name.isEmpty { return name }
+            if let state = watch(key.account.server)?.state, let name = state.github?.account ?? state.gitlab?.account, !name.isEmpty { return name }
             guard let name = directories[key.account]?.people?.me?.username, !name.isEmpty else { return nil }
             return name
         }
@@ -147,7 +190,7 @@ final class PinDesk {
         var directory = directories[key] ?? Directory()
         guard current(key), let watch = watch(key.server), clock().timeIntervalSince(directory.read) >= 300 else { return }
         do throws(Pin.Problem) {
-            directory.people = try await Pin.Source(watch, secrets: secrets, get: get).people()
+            directory.people = try await source(watch).people()
             directory.problem = directory.people?.me?.username.isEmpty == false ? nil : .away
         } catch { directory.problem = error }
         guard current(key) else { return }
@@ -161,7 +204,7 @@ final class PinDesk {
         guard clock().timeIntervalSince(list?.read ?? .distantPast) >= 60 else { return }
         if !text.isEmpty { try? await Task.sleep(for: .milliseconds(400)) }
         guard current(account), let watch = watch(account.server) else { return }
-        let source = Pin.Source(watch, secrets: secrets, get: get)
+        let source = source(watch)
         var next = list ?? List()
         next.problem = nil
         do throws(Pin.Problem) {
@@ -205,8 +248,8 @@ final class PinDesk {
             // Still among the suggestions, so how it is doing can still be seen.
             if !lists.values.contains(where: { $0.pins.contains(pin) }) { readings[pin] = nil }
             if asking { cancel(); look() }
-            model.say("Pipeline unpinned") { [weak self] in self?.insert(pin, at: index) }
-        } else if list.count == Pin.limit { model.say("You can pin up to eight pipelines.") }
+            model.say(forge(pin.server).run.capitalized + " unpinned") { [weak self] in self?.insert(pin, at: index) }
+        } else if list.count == Pin.limit { model.say("You can pin up to eight \(forge(pin.server).run)s.") }
         else { insert(pin, at: list.count) }
     }
 
@@ -226,7 +269,7 @@ final class PinDesk {
         guard !pins.isEmpty else { return }
         self.menu = menu
         for pin in pins {
-            let item = MenuAction.item("", keys: nil) { [weak self, weak model] in if let url = self?.state(pin)?.link ?? pin.pipelines { model?.visit(url) } }
+            let item = MenuAction.item("", keys: nil) { [weak self, weak model] in if let self, let url = self.state(pin)?.link ?? pin.pipelines(on: self.forge(pin.server)) { model?.visit(url) } }
             item.identifier = NSUserInterfaceItemIdentifier(pin.server + ":" + pin.project + ":" + (pin.ref ?? ""))
             menu.addItem(item)
         }
@@ -263,9 +306,11 @@ struct PinLabel {
         detail = state.map { $0.note.isEmpty ? $0.title : $0.note } ?? group
         place = state?.place ?? ""
     }
-    init(_ row: Pin.Row, everyone: Bool) {
-        state = row.state
-        word = row.state.word
+    init(_ row: Pin.Row, everyone: Bool, approved: Bool) {
+        var verdict = row.state
+        if approved, verdict.word == "Open" || verdict.word == "Passed" { (verdict.word, verdict.mark) = ("Approved", .good) }
+        state = verdict
+        word = verdict.word
         name = row.isRequest ? row.state.title : row.state.name
         ref = row.isRequest ? "" : row.state.ref
         if let number = row.number {
