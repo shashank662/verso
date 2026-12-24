@@ -365,14 +365,15 @@ extension Controller {
         phone.sent = { [weak self] in self?.perform([.send], else: nil) }
         model.isAttended = { [phone] in phone.isSomebodyHere }
         phone.say = { [weak self] in self?.model.say($0, undo: $1) }
+        model.setUpPhone = { [weak self] in
+            // Settings may be open at another place.
+            self?.closePanel(); self?.releasePanel()
+            self?.phone.isLookedFor = true
+            self?.showPanel(settings: true)
+        }
         phone.complain = { [weak self] why in
             guard let self else { return }
-            say(SpeechNote(title: "That didn’t reach your iPhone", text: why, tint: Theme.warn, choices: [.init(title: "Settings", isMain: true) { [weak self] in
-                // Settings may be open at another place.
-                self?.closePanel(); self?.releasePanel()
-                self?.phone.isLookedFor = true
-                self?.showPanel(settings: true)
-            }]))
+            say(SpeechNote(title: "That didn’t reach your iPhone", text: why, tint: Theme.warn, choices: [.init(title: "Settings", isMain: true) { [weak self] in self?.model.setUpPhone() }]))
         }
     }
 
@@ -383,6 +384,16 @@ extension Controller {
             let note = note(for: alert)
             return PhoneMessage(title: note.title, text: ([note.text] + note.details.map { "\($0.label): \($0.value)" }).filter { !$0.isEmpty }.joined(separator: "\n"), link: alert.link, date: alert.createdAt)
         }
+        // Birthdays and the like. Whoever has closed the dialog knows about them.
+        if let key = about.mention { return model.calendars.due().first { $0.keys.contains(key) }.map { mention in
+            let note = model.calendars.note(about: [mention])
+            return PhoneMessage(title: note.title, text: note.text, date: min(mention.start ?? .now, .now))
+        } }
+        // What an assistant has answered, until somebody has looked at it.
+        if let id = about.answer { return store.unreadAnswer(id).map { chat, answer in
+            let (title, text) = news(answer, in: chat, longest: 600)
+            return PhoneMessage(title: title, text: text)
+        } }
         guard let rang = about.rang, let reminder = store.reminders.first(where: { $0.id == about.reminder }), !isOver(reminder.id, rang) else { return nil }
         return PhoneMessage(title: reminder.title, text: reminder.notes, date: Due(text: rang)?.date(calendar: store.calendar) ?? .now)
     }
@@ -394,5 +405,10 @@ extension Controller {
     func settlePhone(_ before: [SpeechNote]) {
         let alerts = Set(before.flatMap(\.alerts)).subtracting(notes.flatMap(\.alerts)), reminders = Set(before.flatMap { $0.reminders.map(\.id) }).subtracting(notes.flatMap { $0.reminders.map(\.id) })
         if !alerts.isEmpty || !reminders.isEmpty { phone.settle { alerts.contains($0.alert ?? 0) || reminders.contains($0.reminder ?? 0) } }
+        let mentions = Set(before.flatMap(\.mentions).flatMap(\.keys)).subtracting(notes.flatMap(\.mentions).flatMap(\.keys))
+        if !mentions.isEmpty { phone.settle { $0.mention.map(mentions.contains) ?? false } }
+        // Answers leave the list by themselves, and that only means something while there is somebody to see it.
+        let answers = Set(before.compactMap(\.answer)).subtracting(notes.compactMap(\.answer))
+        if !answers.isEmpty, phone.isSomebodyHere { phone.settle { answers.contains($0.answer ?? 0) } }
     }
 }

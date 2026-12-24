@@ -55,6 +55,13 @@ extension Store {
         (try? db.query("SELECT id, is_mine, body, state, problem, run, created_at, chat_id FROM messages WHERE state = 'running' ORDER BY id") { ($0.int(7), message($0)) }) ?? []
     }
 
+    /// An answer that nobody has looked at yet, with the chat it is in.
+    public func unreadAnswer(_ id: Int) -> (chat: Chat, answer: ChatMessage)? {
+        guard let found = (try? db.first("SELECT id, is_mine, body, state, problem, run, created_at, chat_id FROM messages WHERE id = ? AND is_mine = 0", id) { ($0.int(7), message($0)) }) ?? nil,
+              let chat = chats.first(where: { $0.id == found.0 && $0.isUnread }) else { return nil }
+        return (chat, found.1)
+    }
+
     /// The first line, as long as it fits.
     nonisolated static func chatTitle(_ text: String) -> String {
         WatchJudge.clip(text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? "Chat", to: 80)

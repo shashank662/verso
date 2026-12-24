@@ -1313,17 +1313,25 @@ public final class Controller {
 
     // MARK: Assistants
 
+    /// What there is to say about an answer, or about the reason why there is none.
+    func news(_ answer: ChatMessage, in chat: Chat, longest: Int) -> (title: String, text: String) {
+        let who = chat.assistant.title, words = WatchJudge.clip(Markdown.plain(answer.body).split(whereSeparator: \.isNewline).joined(separator: "\n"), to: longest)
+        return switch answer.state {
+        case .failed: ("\(who) couldn’t answer", answer.problem)
+        case .asks: ("\(who) has a question", words.isEmpty ? chat.title : words)
+        case .done, .running: (WatchJudge.clip(chat.title, to: 46), words)
+        }
+    }
+
     /// An answer has come, or won't, while nobody was looking at it. He says how it begins. The whole of it is in the panel, which
     /// goes on counting it as new.
     private func tell(_ answer: ChatMessage, in chat: Chat) {
-        let words = WatchJudge.clip(Markdown.plain(answer.body).split(whereSeparator: \.isNewline).joined(separator: "\n"), to: 260), who = chat.assistant.title
-        let show = SpeechNote.Choice(title: "Show", isMain: true) { [weak self] in self?.model.ask.show(chat.id); self?.showPanel(.ask) }
-        switch answer.state {
-        case .failed: say(SpeechNote(title: "\(who) couldn’t answer", text: answer.problem, tint: Theme.warn, choices: [show], lasts: 15))
-        case .asks: say(SpeechNote(title: "\(who) has a question", text: words.isEmpty ? chat.title : words, tint: Theme.warn, choices: [show], lasts: 30))
-        case .done, .running:
-            say(SpeechNote(title: WatchJudge.clip(chat.title, to: 46), text: words, tint: model.accent.color, choices: [show, .init(title: "Copy") { [weak self] in self?.model.copy(answer.body) }], lasts: 20))
-        }
+        let (title, text) = news(answer, in: chat, longest: 260)
+        var note = SpeechNote(title: title, text: text, tint: answer.state == .done ? model.accent.color : Theme.warn, lasts: answer.state == .done ? 20 : answer.state == .asks ? 30 : 15, answer: answer.id)
+        note.choices = [.init(title: "Show", isMain: true) { [weak self] in self?.model.ask.show(chat.id); self?.showPanel(.ask) }]
+        if answer.state == .done { note.choices.append(.init(title: "Copy") { [weak self] in self?.model.copy(answer.body) }) }
+        say(note)
+        tellPhone(.init(answer: answer.id))
         chime("Pop")
     }
 
@@ -1460,6 +1468,7 @@ public final class Controller {
         if notes.map(\.mentions) != before.map(\.mentions) { showNote() }
         let new = due.filter { mention in !notes.contains { $0.mentions.contains { $0.isSame(as: mention) } } }
         guard !new.isEmpty else { return }
+        defer { for mention in new { tellPhone(.init(mention: mention.keys.min())) } }
         perform([.reminder], else: new.allSatisfy(\.kind.isHappy) ? .happy : .alert)
         let said = Mention.bundles(new).map { var note = desk.note(about: $0); note.tint = model.accent.color; return note }
         // What is about to start goes in front of anything else that is waiting. A birthday can wait its turn.

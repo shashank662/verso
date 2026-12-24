@@ -197,6 +197,9 @@ private struct MorePage: View {
                 if !here.isEmpty { Toggle("Ask assistants", isOn: $prefs.asks).labelsHidden().toggleStyle(SwitchStyle()) }
             }
             SettingRow(title: "I lead a team", note: "Tasks can say who is on them.") { Toggle("I lead a team", isOn: $model.hasPeople).labelsHidden().toggleStyle(SwitchStyle()) }
+            SettingRow(title: "On your iPhone", note: model.phone.isOn ? "I tell you there while you’re away." : "I can tell you there while you’re away. It takes the app Pushover.") {
+                if model.phone.isOn { Text("Connected").font(Theme.small).foregroundStyle(Theme.good) } else { Button("Set up…") { model.setUpPhone() }.buttonStyle(QuietButtonStyle()).accessibilityLabel("Set up the iPhone") }
+            }
         }
     }
 }

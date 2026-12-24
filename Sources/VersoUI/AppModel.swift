@@ -115,6 +115,8 @@ public final class AppModel {
     @ObservationIgnored var choose: (Cast) -> Void = { _ in }
     @ObservationIgnored var chooseSpider: () -> Void = {}
     @ObservationIgnored var forget: (String) -> Void = { _ in }
+    /// Opens Settings where the iPhone is.
+    @ObservationIgnored var setUpPhone: () -> Void = {}
     /// Asks the questions of the first start again.
     @ObservationIgnored var setUp: () -> Void = {}
     /// Takes over what somebody has on this Mac anyway: the sign-in of GitLab's command line tool, or the notes of Wispr Flow.

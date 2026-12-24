@@ -45,7 +45,7 @@ struct PhoneRows: View {
     // MARK: Not yet
 
     @ViewBuilder private var steps: some View {
-        note("Alerts and reminders can reach your iPhone through the app Pushover, readable only there. It’s free for 30 days, then about $5 once.")
+        note("What Verso has to say can reach your iPhone through the app Pushover, readable only there. It’s free for 30 days, then about $5 once.")
         step(1, "Pushover on your iPhone", "Get the app and sign up there.") { way("https://pushover.net/clients/ios") }
         step(2, "User key", "Shown on pushover.net.", isDone: PhoneAccess.code(phone.user) != nil) { code("User key", $phone.user, .user); way("https://pushover.net") }
         step(3, "API token", "Make an app there. Call it Verso.", isDone: PhoneAccess.code(phone.token) != nil) { code("API token", $phone.token, .token); way("https://pushover.net/apps/build") }

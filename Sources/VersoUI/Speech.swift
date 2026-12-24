@@ -32,6 +32,8 @@ struct SpeechNote: Identifiable, Equatable {
     var alerts: [Int] = []
     /// What it says from the calendars. Once that is over, or deleted there, the note goes too.
     var mentions: [Mention] = []
+    /// The answer of an assistant this is about.
+    var answer: Int?
     /// About this very moment, so it doesn't wait until somebody is done with something else.
     var isUrgent: Bool { isWrapUp || !reminders.isEmpty || mentions.contains { $0.start != nil } }
     /// Has been said out loud. When it comes back, after the icon was moved for example, it is simply there again.

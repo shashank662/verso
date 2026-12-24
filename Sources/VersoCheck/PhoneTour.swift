@@ -49,7 +49,7 @@ extension Drive {
     static func phone() async throws {
         // One of them alone, or several side by side, when it has to be quick.
         let only = ProcessInfo.processInfo.environment["VERSO_PART"]
-        for (name, part) in [("connecting", connecting), ("leaving", leavingTheMac), ("macos", withNotifications), ("always", always), ("troubles", troubles), ("restarts", restarts), ("lid", lid)] as [(String, () async throws -> Void)] where only == nil || only == name { try await part() }
+        for (name, part) in [("connecting", connecting), ("leaving", leavingTheMac), ("macos", withNotifications), ("always", always), ("others", others), ("troubles", troubles), ("restarts", restarts), ("lid", lid)] as [(String, () async throws -> Void)] where only == nil || only == name { try await part() }
     }
 
     /// Connected, and everything is said by Verso itself.
@@ -440,6 +440,56 @@ extension Drive {
         expect(controller.notes.count == 1, "(Verso says it)")
         controller.notes.forEach(controller.dismiss); await leave()
         expect(sent == 3, "answering there counts too")
+        finish(controller)
+    }
+
+    /// Birthdays, and what an assistant has answered.
+    private static func others() async throws {
+        let line = PretendPhone(), who = Somebody(), controller = try await open(line, who), phone = controller.phone, store = controller.store, desk = controller.model.calendars
+        let mac = PretendCalendars(), today = Due(.now, hasTime: false, calendar: store.calendar)
+        (mac.allowed, mac.accounts) = (.full, [PretendCalendars.google])
+        mac.events = [PretendCalendars.event("Priya's birthday", today.text, calendar: store.calendar)]
+        (desk.source, desk.patience) = (mac, .milliseconds(40))
+        controller.prefs.calendarChoices.accounts = [PretendCalendars.google.id: .init(PretendCalendars.google, .personal)]
+        controller.prefs.dayProfile = .init(profile: .personal, day: WrapUp.day(.now, store.calendar))
+        await desk.look()
+        await eventually("(a birthday is said)") { controller.notes.map(\.title) == ["Priya’s birthday is today"] }
+        await settled()
+        expect(line.got.count == 1, "while somebody is here it stays here")
+        who.idle = { 500 }; phone.look()
+        await eventually("a birthday reaches whoever has left") { line.got.count == 2 && line.got.last?.title == "Priya’s birthday is today" }
+        who.idle = { 0 }
+        controller.notes.forEach(controller.dismiss)
+        mac.events.append(PretendCalendars.event("Ben's birthday", today.text, calendar: store.calendar))
+        await desk.look()
+        await eventually("(another one)") { controller.notes.map(\.title) == ["Ben’s birthday is today"] }
+        controller.notes.forEach(controller.dismiss)
+        who.idle = { 500 }; phone.look(); await settled()
+        expect(line.got.count == 2, "but not once it has been read here", "\(line.got.map(\.title))")
+
+        // An assistant
+        func answer(_ question: String, _ text: String) -> Int {
+            guard let new = store.ask(question, in: nil, begins: (.t3code, "/p")) else { return 0 }
+            store.setAnswer(new.answer, in: new.chat, text, .done, isUnread: true)
+            if let chat = store.chats.first(where: { $0.id == new.chat }), let said = store.messages(of: new.chat).last { controller.model.ask.answered(chat, said) }
+            return new.chat
+        }
+        who.idle = { 500 }
+        _ = answer("Fix the login", "**Fixed.**\n\n- one test added")
+        await eventually("an answer reaches them as well") { line.got.last.map { $0.title == "Fix the login" && $0.text == "Fixed.\n• one test added" } ?? false }
+        let count = line.got.count
+        who.idle = { 0 }
+        let chat = answer("And the tests", "All green.")
+        await settled()
+        expect(line.got.count == count && controller.notes.contains { $0.title == "And the tests" }, "(here again, it is said here)")
+        store.markChatRead(chat)
+        who.idle = { 500 }; phone.look(); await settled()
+        expect(line.got.count == count, "not one that somebody has looked at")
+        who.idle = { 0 }
+        _ = answer("Once more", "Still green.")
+        controller.notes.forEach(controller.dismiss)
+        who.idle = { 500 }; phone.look(); await settled()
+        expect(line.got.count == count, "or has put away")
         finish(controller)
     }
 
