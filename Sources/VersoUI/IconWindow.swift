@@ -219,7 +219,8 @@ final class IconView: NSView {
         badge.cornerRadius = height / 2
         badge.backgroundColor = accent.cgColor
         badge.borderColor = rim.cgColor; badge.borderWidth = 1.5
-        badge.frame = CGRect(x: bounds.maxX - badgeWidth - 3, y: bounds.maxY - height - 3, width: badgeWidth, height: height)
+        badge.bounds.size = CGSize(width: badgeWidth, height: height)
+        placeBadge()
         if badgeText.superlayer == nil { badge.addSublayer(badgeText) }
         badgeText.font = NSFont.systemFont(ofSize: 11, weight: .bold)
         badgeText.fontSize = 11
@@ -364,13 +365,19 @@ final class IconView: NSView {
     func speak(for seconds: Double) { bob.add(Talking.animation(for: seconds, foot: foot), forKey: "talk") }
     var isTalking: Bool { bob.animation(forKey: "talk") != nil }
 
+    func stopReacting() {
+        bob.removeAnimation(forKey: "hop")
+        bob.removeAnimation(forKey: "talk")
+    }
+
     private var isListening = false
     func setListening(_ listening: Bool) {
         isListening = listening
         ring.isHidden = !listening
         ring.removeAllAnimations()
+        // He leans in and straightens up again in any case. Only the endless pulse is movement.
         react(listening ? .listening : .idle)
-        guard listening, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        guard listening, mayHop, !Motion.isReduced else { return }
         let pulse = CABasicAnimation(keyPath: "opacity")
         pulse.fromValue = 1; pulse.toValue = 0.35; pulse.duration = 0.9; pulse.autoreverses = true; pulse.repeatCount = .infinity
         pulse.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 30, preferred: 20)
@@ -388,6 +395,29 @@ final class IconView: NSView {
 
     private var count = 0
     private var badgeWidth: CGFloat { count > 99 ? 32 : count > 9 ? 27 : 19 }
+
+    /// The badge can straddle a seam. Try the nearest edges that leave the whole rectangle on screen.
+    func placeBadge() {
+        guard count > 0 else { return }
+        let frame = window?.frame ?? bounds, size = badge.bounds.size
+        let usual = CGRect(x: frame.maxX - size.width - 3, y: frame.maxY - size.height - 3, width: size.width, height: size.height)
+        let screens = window == nil ? [] : displays().filter { $0.intersects(usual) }
+        var best = usual, distance = CGFloat.infinity
+        for dx in [0] + screens.map({ usual.maxX - $0.maxX }) where dx >= 0 {
+            for dy in [0] + screens.map({ usual.maxY - $0.maxY }) where dy >= 0 && hypot(dx, dy) < distance {
+                let box = usual.offsetBy(dx: -dx, dy: -dy)
+                let covered = screens.reduce(CGFloat.zero) { sum, screen in
+                    let part = screen.intersection(box)
+                    return sum + (part.isNull ? 0 : part.width * part.height)
+                }
+                if covered > box.width * box.height - 0.5 { best = box; distance = hypot(dx, dy) }
+            }
+        }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        badge.frame = best.offsetBy(dx: -frame.minX, dy: -frame.minY)
+        CATransaction.commit()
+    }
+
     func setBadge(_ count: Int) {
         guard count != self.count else { return }
         self.count = count

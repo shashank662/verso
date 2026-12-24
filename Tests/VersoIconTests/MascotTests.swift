@@ -158,6 +158,17 @@ private func difference(_ a: Pixels, _ b: Pixels) -> Double {
         }
     }
 
+    @Test("Movement switched off during a recording leaves him upright after it") func leaningEnds() throws {
+        let icon = IconView(size: 72), spider = try #require(icon.art as? MascotLayer), resting = still(spider)
+        icon.setListening(true)
+        #expect(still(spider).bytes != resting.bytes)
+        icon.mayHop = false
+        icon.setListening(true)
+        #expect(icon.layer?.sublayers?.contains { $0.animation(forKey: "pulse") != nil } == false, "the ring holds still")
+        icon.setListening(false)
+        #expect(still(spider).bytes == resting.bytes)
+    }
+
     @Test("Starts moving from the resting pose, blinks, and keeps going") func idle() throws {
         let spider = MascotLayer(size: 72), stage = try Stage(spider)
         let resting = try stage.picture(at: 0)

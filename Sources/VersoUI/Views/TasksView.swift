@@ -10,6 +10,7 @@ struct TasksView: View {
         let store = model.store
         if let project = model.project {
             let all = store.issues.filter { $0.projectID == project.id }
+            let detail = model.openIssue.flatMap(store.issue)
             let open = all.filter { $0.completedAt == nil }
             let shown = all.filter { model.issueFilter.allows($0, labels: $0.labels, person: $0.person, now: model.now, calendar: model.calendar) }
             ZStack(alignment: .trailing) {
@@ -31,8 +32,8 @@ struct TasksView: View {
                     board(project, shown)
                 }
                 // Takes the keyboard away from the board while a task is open, so typing can't land behind it.
-                .disabled(model.openIssue != nil)
-                if let id = model.openIssue, let issue = store.issue(id) {
+                .disabled(detail != nil)
+                if let issue = detail {
                     Color.black.opacity(0.18).contentShape(.rect).onTapGesture { model.flush(); model.openIssue = nil }.accessibilityHidden(true)
                     IssueDetail(issue: issue, model: model).id(issue.id)
                         .frame(width: 400).background(Theme.ground).overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 1) }
@@ -47,7 +48,7 @@ struct TasksView: View {
     private func projectMenu(_ project: Project) -> some View {
         Menu {
             ForEach(model.store.projects) { other in
-                Button { model.flush(); model.prefs.project = other.id; model.openIssue = nil; model.issueFilter = Filter() } label: {
+                Button { model.flush(); model.openProject(other.id); model.openIssue = nil } label: {
                     if other.id == project.id { Image(systemName: "checkmark") }
                     Text("\(other.name) (\(model.store.openCount(inProject: other.id)))")
                 }
@@ -259,8 +260,7 @@ struct NewProject: View {
 
     private func create() {
         guard let id = model.store.addProject(name: name, key: finalKey) else { isTaken = !name.isEmpty; return }
-        model.prefs.project = id
-        model.issueFilter = Filter()
+        model.openProject(id)
         close()
     }
 }

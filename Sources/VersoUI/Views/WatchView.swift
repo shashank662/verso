@@ -124,7 +124,7 @@ struct WatchRow: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(watch.name).font(Theme.strong).lineLimit(1)
                     Spacer(minLength: 8)
-                    if let value = watch.state.value, watch.rule != .outage || watch.state.holds != true, turn == nil { Text(value).font(.system(size: 13, weight: .medium)).monospacedDigit().lineLimit(1).truncationMode(.tail).frame(maxWidth: 190, alignment: .trailing) }
+                    if let value = model.value(of: watch) { Text(value).font(.system(size: 13, weight: .medium)).monospacedDigit().lineLimit(1).truncationMode(.tail).frame(maxWidth: 190, alignment: .trailing) }
                 }
                 Text(watch.summary).font(Theme.small).foregroundStyle(Theme.ink2).lineLimit(1)
                 HStack(spacing: 5) {

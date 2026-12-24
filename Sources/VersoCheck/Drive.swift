@@ -327,12 +327,37 @@ enum Drive {
 
         // Projects
         if let other = store.addProject(name: "Side project", key: "SP") {
-            model.prefs.project = other
+            model.openProject(other)
             model.addIssue(QuickParse().issue("First here"))
             expect(store.issues.contains { $0.key == "SP-1" }, "each project numbers its own tasks")
+            model.issueFilter.labels = ["hidden"]
+            model.openProject(other)
+            expect(model.issueFilter.labels == ["hidden"], "the same board keeps its filter")
+            model.show(.done)
+            if let entry = store.history(kind: .issue).first {
+                HistoryRow(entry: entry, model: model).open()
+                expect(model.openIssue == issue.id && model.project?.id == issue.projectID, "Done opens the finished task on its board")
+                let added = model.addIssue(model.parser.issue("New here"))
+                expect(model.issueFilter.labels.isEmpty && added?.labels == [], "changing boards from Done leaves the old labels behind")
+            } else { expect(false, "the finished task is in Done") }
+            model.openIssue = nil
+            model.openProject(other)
             store.deleteProject(other)
             expect(model.project?.key == "ME", "the board falls back when a project is deleted")
             await pause(200)
+        }
+        model.issueFilter = Filter()
+        model.addIdea("Turn this into a task")
+        if let idea = store.ideas.first {
+            model.turn(idea, into: .tasks)
+            model.openIssue = store.issues.first { $0.title == idea.body }?.id
+            await pause(350)
+            expect(model.openIssue != nil, "the new task is open")
+            model.undo()
+            await pause(350)
+            await hands.click("Second", role: "AXStaticText")
+            await eventually("Undo leaves the board ready to open another card") { store.issue(model.openIssue ?? -1)?.title == "Second" }
+            model.openIssue = nil
         }
         let size = controller.panel?.frame.size
         model.show(.ideas)
@@ -476,6 +501,24 @@ enum Drive {
         expect(notifier.summaries == ["5 things happened"], "many at once become one notification")
         if let watch = store.watches.first { model.delete(watch) }
         expect(store.watches.count == 1, "a watch can be removed")
+        let blank = WatchDraft(kind: .site)
+        model.edit(blank)
+        model.editingWatch?.name = "First"
+        model.cancelWatch()
+        model.undo()
+        expect(model.editingWatch?.name == "First", "Undo brings back a discarded draft")
+        model.editingWatch?.name = blank.name
+        model.cancelWatch()
+        expect(model.toast == nil, "putting the original name back leaves no changes to discard")
+        model.edit(blank)
+        model.editingWatch?.name = "First"
+        model.cancelWatch()
+        expect(model.toast?.undo != nil, "it still knows what changed")
+        model.edit(WatchDraft(kind: .price))
+        model.editingWatch?.name = "Second"
+        expect(model.toast == nil, "another watch puts the discard offer away")
+        model.undo()
+        expect(model.editingWatch?.name == "Second", "Undo cannot replace a new watch")
         finish(controller)
         try await comments()
     }
@@ -567,10 +610,23 @@ enum Drive {
         await hands.escape()
         await eventually("Escape closes it") { controller.capture?.isOpen == false }
         expect(model.captureDraft == "water plants tomorrow", "and keeps the words", model.captureDraft)
+        model.voice.state = .recording(since: .now)
+        model.voice.onChange(true)
+        expect(controller.pill?.isOpen == true, "recording has its own controls")
         controller.toggleCapture()
         await pause(350)
         expect(model.captureKind == .reminder, "and what they were going to be")
+        expect(controller.pill?.isOpen != true, "capture has the space to itself while recording")
         await hands.enter()
+        await eventually("the recorder returns after capture") { controller.pill?.isOpen == true && !window.isOpen }
+        controller.showCapture()
+        model.voice.cancel()
+        model.voice.state = .recording(since: .now)
+        model.voice.onChange(true)
+        expect(controller.pill?.isOpen != true, "starting to record leaves capture clear too")
+        model.voice.cancel()
+        controller.toggleCapture()
+        expect(controller.pill?.isOpen != true, "a stopped recorder stays away")
         await eventually("ready to finish later") { store.reminders.first?.title.lowercased() == "water plants" && store.reminders.first?.due != nil }
         finish(controller)
     }
@@ -682,7 +738,12 @@ enum Drive {
         try Pictures.gif(at: gif)
         prefs.theme = .verso
         prefs.accentFromIcon = true
-        controller.useIcon(gif)
+        let settings = SettingsView(model: model), folder = controller.store.home.root.appending(path: "Moves", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: gif, to: folder.appending(path: "done.gif"))
+        expect(settings.dropIcon([folder]), "Settings accepts a folder")
+        await eventually("a folder dropped in Settings teaches a move") { prefs.poses["done"] != nil }
+        expect(settings.dropIcon([gif]), "Settings still accepts a picture")
         await eventually("a GIF becomes the icon", seconds: 6) { prefs.iconFile != nil }
         await eventually("and colours the interface", seconds: 6) { model.accent != Accent() }
         try FileManager.default.removeItem(at: gif)
@@ -727,6 +788,15 @@ enum Drive {
     static func keeping() async throws {
         let (controller, hands) = try await open(.tasks)
         let store = controller.store, home = store.home
+        let model = controller.model
+        model.ideaDraft = "A thought"
+        controller.closePanel()
+        expect(store.setting("drafts")?.contains("A thought") == true, "closing the panel keeps drafts on disk")
+        controller.showCapture(.reminder)
+        model.captureDraft = "Tomorrow"
+        controller.toggleCapture()
+        expect(store.setting("drafts")?.contains("Tomorrow") == true, "closing capture keeps its words too")
+        controller.showPanel(.tasks)
         guard let id = store.addIssue(title: "Original", project: store.projects[0].id) else { return expect(false, "a task is added") }
         controller.model.openIssue = id
         await pause(400)
@@ -735,8 +805,28 @@ enum Drive {
             await hands.key("a", code: 0, .command)
             await hands.type("Typed just before quitting")
         }
+        model.issueDraft = "Task"
+        model.reminderDraft = "Ring"
+        model.noteDrafts[id] = "Note"
+        model.stepDrafts[id] = "Step"
+        model.ask.drafts = [0: "New?", 1: "Again?"]
+        model.edit(WatchDraft(kind: .site))
+        model.editingWatch?.headerText = "Never write this"
         controller.stop()
-        let reopened = try Store(home: home)
+        let back = try await makeController(demo: false, at: home), drafts = back.model
+        let reopened = back.store
+        expect(drafts.ideaDraft == "A thought" && drafts.issueDraft == "Task" && drafts.reminderDraft == "Ring", "all three composers survive quitting")
+        expect(drafts.captureDraft == "Tomorrow" && drafts.captureKind == .reminder, "capture remembers the kind as well")
+        expect(drafts.noteDrafts[id] == "Note" && drafts.stepDrafts[id] == "Step" && drafts.ask.drafts == model.ask.drafts, "each task and chat keeps its own words")
+        expect(drafts.editingWatch == nil && reopened.setting("drafts")?.contains("Never write this") == false, "watch credentials stay out of drafts")
+        drafts.ideaDraft = ""; drafts.issueDraft = ""; drafts.reminderDraft = ""; drafts.captureDraft = ""
+        drafts.noteDrafts = [id: ""]; drafts.stepDrafts = [:]; drafts.ask.drafts = [:]
+        back.stop()
+        expect(reopened.setting("drafts") == nil, "the last empty field leaves nothing on disk")
+        reopened.set("drafts", "{")
+        let damaged = try await makeController(demo: false, at: home)
+        expect(damaged.model.ideaDraft.isEmpty && damaged.model.ask.drafts.isEmpty, "a damaged draft is ignored")
+        damaged.stop()
         expect(reopened.issue(id)?.title == "Typed just before quitting", "quitting saves what was being typed", reopened.issue(id)?.title ?? "nil")
         expect(!home.backupFiles().isEmpty || (try? home.backUp()) == true, "there is a backup")
 
@@ -931,6 +1021,18 @@ enum Drive {
         let next = WrapUp.next(after: .now, minutes: prefs.wrapUpMinutes, handled: prefs.wrappedUpDay, snoozedUntil: Date.now.addingTimeInterval(900), calendar: calendar)
         expect(abs(next.timeIntervalSinceNow - 900) < 2, "for fifteen minutes")
 
+        controller.wrapUp()
+        controller.showPanel(settings: true)
+        prefs.wrapsUp = false
+        await pause()
+        controller.closePanel()
+        expect(!asks && controller.wrapUpSnooze == nil, "turning off the evening question takes it and its snooze away")
+        controller.wrapUp()
+        expect(asks, "asking by hand still works")
+        controller.notes.forEach(controller.dismiss)
+        prefs.wrapsUp = true
+        await pause()
+
         // Closing out
         store.finishIssue(started); store.finishIssue(due)
         if let reminder = store.reminders.first(where: { $0.title == "Send the report" }) { store.completeReminder(reminder.id) }
@@ -1007,9 +1109,12 @@ enum Drive {
             expect(abs(ground.redComponent - wanted.redComponent) < 0.01 && abs(ground.greenComponent - wanted.greenComponent) < 0.01 && abs(ground.blueComponent - wanted.blueComponent) < 0.01, "and keeps its colour")
             expect(controller.model.accent == accent, "the highlight colour stays")
         }
+        let news = SpeechNote(title: "Still here", mood: .warn)
+        controller.say(news)
         for theme in [Palette.ID.catppuccin, .flexoki, .tokyoNight] {
             controller.prefs.theme = theme
             await eventually("the number on the icon goes with the theme") { Look.shared.palette.id == theme && controller.iconWindow.icon.accent == Theme.hex(Look.shared.side.accent) }
+            expect(controller.bubble?.balloon.accent == controller.model.accent && controller.bubble?.balloon.tint == news.tint.map { NSColor($0) }, "the same open balloon wears the new colours")
         }
         // macOS draws a black line along with its shadow, square around the round corners.
         controller.closePanel()

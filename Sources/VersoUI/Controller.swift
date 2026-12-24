@@ -30,6 +30,7 @@ public final class Controller {
 
     private let hotkeys = Hotkeys()
     private var motion: MotionPolicy?
+    private var reducedMotion = Motion.isReduced
     private let launchGuard: LaunchGuard
     /// Set after repeated crashes: starts without the custom icon and the watchlist.
     private var isCareful: Bool
@@ -50,7 +51,7 @@ public final class Controller {
     private var iconLoad: Task<Void, Never>?
     private var outfitDate = Date.now
     private var outfitPose: Pose?
-    private var trying: Pose?
+    private var trying: (pose: Pose, day: String)?
     private var tryOn: Task<Void, Never>?
     var tryOnTime = Duration.seconds(8)
     private var fitting: Outfit.Fitting?
@@ -63,7 +64,7 @@ public final class Controller {
     private var iconAccent: Accent?
     private var tokens: [(NotificationCenter, any NSObjectProtocol)] = []
     private var lastLook = Date.now
-    private var wrapUpSnooze: Date?
+    private(set) var wrapUpSnooze: Date?
     /// Lets a window take typing. Tests replace this, so that nobody using this Mac loses their keyboard.
     var giveKeyboard: (NSWindow) -> Void = { $0.makeKey() }
     /// Whether somebody is at the Mac. Tests answer for themselves.
@@ -153,6 +154,7 @@ public final class Controller {
         stopTrying()
         actLoad?.cancel()
         model.flush()
+        model.saveDrafts()
         prefs.announcedUntil = lastLook
         prefs.flush()
         if voice.isRecording { voice.stop() }
@@ -199,6 +201,7 @@ public final class Controller {
         model.chooseFolder = { [weak self] in self?.chooseFolder() }
         model.ask.answered = { [weak self] in self?.tell($1, in: $0) }
         model.useIcon = { [weak self] in self?.useIcon($0) }
+        model.learnMoves = icon.onFolder
         // Quietly while somebody is setting up, where it can be seen anyway.
         model.happy = { [weak self] in if self?.welcome?.isOpen != true { self?.perform($0, else: .happy) } }
         model.removeResting = { [weak self] pose in
@@ -226,7 +229,7 @@ public final class Controller {
             if trying != nil { actLoad?.cancel(); actLoad = nil; iconWindow.endPerformance() }
             clearScenery()
             show(festival, on: festival.next(from: .now, calendar: store.calendar).map { WrapUp.day($0, self.store.calendar) } ?? "")
-            tryOutfit(festival.pose)
+            tryOutfit(festival.pose, for: festival)
         }
         model.recordShortcut = { [weak self] isRecording in
             guard let self, !isTest else { return }
@@ -266,7 +269,7 @@ public final class Controller {
             case .capture: self?.toggleCapture()
             case .voice: self?.toggleVoice()
             case .panel: self?.togglePanel()
-            case .ask: self?.toggleCapture(.ask)
+            case .ask: if self?.model.ask.isAvailable == true { self?.toggleCapture(.ask) }
             }
         }
     }
@@ -379,15 +382,27 @@ public final class Controller {
         iconWindow.icon.opacity = prefs.iconOpacity
         observe({ [prefs.iconOpacity] }) { $0.iconWindow.icon.opacity = prefs.iconOpacity }
         iconWindow.icon.mayHop = prefs.motion != .never
-        observe({ [prefs.motion] }) { $0.motion?.motion = prefs.motion; $0.iconWindow.icon.mayHop = prefs.motion != .never }
+        observe({ [prefs.motion] }) { $0.motionChanged() }
         observe({ [prefs.theme, prefs.appearance, prefs.accentFromIcon, prefs.opacity] }) { $0.applyLook() }
         observe({ [prefs.usesBubble, prefs.hasSound] }) { $0.planReminders(rebuild: true) }
-        observe({ [prefs.wrapsUp, prefs.wrapUpMinutes] }) { $0.planReminders() }
+        observe({ [prefs.wrapsUp] }) { controller in
+            if !prefs.wrapsUp {
+                controller.wrapUpSnooze = nil
+                controller.notes.removeAll { $0.isWrapUp }
+                controller.showNote()
+            }
+            controller.planReminders()
+        }
+        observe({ [prefs.wrapUpMinutes] }) { $0.planReminders() }
         observe({ [prefs.calendarChoices, prefs.dayProfile] }) { $0.lookAtClock(); $0.engine.hoursChanged() }
         observe({ [model.hasTimedWatches] }) { $0.planReminders() }
         observe({ [store.alerts.map(\.id)] }) { if $0.notes.contains(where: $0.isGone) { $0.showNote() } }
+        observe({ [model.ask.isAvailable] }) { controller in
+            if !model.ask.isAvailable, model.tab == .ask { model.tab = model.tabs.first ?? .ideas }
+            if !controller.isTest { controller.registerShortcuts() }
+        }
         observe({ [prefs.shortcuts] }) { if !$0.isTest { $0.registerShortcuts() } }
-        observe({ [prefs.poses[Pose.doze.rawValue], prefs.motion] }) { $0.keepVigil() }
+        observe({ [prefs.poses[Pose.doze.rawValue]] }) { $0.keepVigil() }
         keepVigil()
         observe({ [voice.state] }) { $0.updatePill() }
         observe({ [model.waiting] }) { $0.iconWindow.icon.setBadge(model.waiting) }
@@ -401,13 +416,41 @@ public final class Controller {
         say(SpeechNote(title: "That didn’t work", text: problem, mood: .warn, lasts: 8))
     }
 
-    private func registerShortcuts() { model.refusedShortcuts = hotkeys.register(prefs.shortcuts) }
+    var activeShortcuts: [String: Shortcut] {
+        var keys = prefs.shortcuts
+        if !model.ask.isAvailable { keys[Shortcut.Action.ask.rawValue] = nil }
+        return keys
+    }
+
+    private func registerShortcuts() { model.refusedShortcuts = hotkeys.register(activeShortcuts) }
 
     private func startMotion() {
         let policy = MotionPolicy { [weak self] in self?.iconWindow.icon.setMoving($0) }
         policy.motion = prefs.motion
         policy.start(window: iconWindow)
         motion = policy
+    }
+
+    func displayOptionsChanged() {
+        applyLook()
+        planMoves()
+        if reducedMotion != Motion.isReduced { motionChanged() }
+    }
+
+    private func motionChanged() {
+        reducedMotion = Motion.isReduced
+        motion?.motion = prefs.motion
+        iconWindow.icon.mayHop = prefs.motion != .never
+        // A new act may already be loading. It checks the current setting before taking the stage.
+        speakingUntil = .distantPast
+        iconWindow.endPerformance()
+        iconWindow.icon.stopReacting()
+        clearScenery()
+        keepVigil()
+        if voice.isRecording {
+            iconWindow.icon.setListening(true)
+            perform([.listening], else: nil)
+        }
     }
 
     private func observeSystem() {
@@ -441,7 +484,7 @@ public final class Controller {
             if controller.panel?.isOpen == true { controller.startClock() }
             Task { await controller.refreshPermission() }
         }
-        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.accessibilityDisplayOptionsDidChangeNotification]) { $0.applyLook(); $0.planMoves() }
+        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.accessibilityDisplayOptionsDidChangeNotification]) { $0.displayOptionsChanged() }
         on(.default, [.NSProcessInfoPowerStateDidChange]) { $0.planMoves() }
         // Moving the Liquid Glass slider in System Settings changes an open window right away.
         glassWatch = UserDefaults.standard.observe(\.NSGlassTintAmount) { [weak self] _, _ in Task { @MainActor in self?.applyLook() } }
@@ -521,6 +564,7 @@ public final class Controller {
 
     /// Where the icon belongs. `slides` is for when somebody is watching.
     func placeIcon(slides: Bool = false) {
+        defer { iconWindow.icon.placeBadge() }
         let size = CGSize(width: prefs.iconSize, height: prefs.iconSize), origin = Placement.origin(for: prefs.place, size: size, screens: screens)
         if slides {
             iconWindow.icon.fly(to: origin)
@@ -551,6 +595,7 @@ public final class Controller {
     }
 
     private func rememberPlace() {
+        defer { iconWindow.icon.placeBadge() }
         let picture = iconWindow.pictureFrame
         guard let screen = iconScreen else { return }
         let origin = Placement.clamped(picture.origin, picture.size, screen.frame)
@@ -578,8 +623,6 @@ public final class Controller {
     private func applyLook() {
         let wasSolid = Look.shared.isSolid
         Look.shared.use(prefs.theme, opacity: Glass.opacity(chosen: prefs.opacity))
-        for window in [panel, capture, pill, welcome] { if wasSolid != Look.shared.isSolid { window?.layGlass() } else { window?.surface?.repaint() } }
-        bubble?.balloon.repaint()
         let accent = (prefs.accentFromIcon ? iconAccent : nil) ?? Look.shared.accent
         if model.accent != accent { model.accent = accent }
         let appearance: NSAppearance? = switch prefs.appearance {
@@ -589,16 +632,22 @@ public final class Controller {
         }
         if NSApp.appearance != appearance { NSApp.appearance = appearance }
         Look.shared.use(isDark: NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+        for window in [panel, capture, pill, welcome] { if wasSolid != Look.shared.isSolid { window?.layGlass() } else { window?.surface?.repaint() } }
+        if let balloon = bubble?.balloon {
+            balloon.accent = accent
+            balloon.tint = showing?.tint.map { NSColor($0) }
+            balloon.repaint()
+        }
         iconWindow.icon.wear(Look.shared.isDark ? accent.dark : accent.light, rim: Theme.hex(Look.shared.side.ground))
     }
 
     private var season: Pose? {
         guard prefs.celebrates, prefs.dressesUp, !isCareful else { return nil }
-        return trying ?? Festival.outfit(on: outfitDate, calendar: store.calendar, but: prefs.skippedDays)?.pose
+        return trying?.pose ?? Festival.outfit(on: outfitDate, calendar: store.calendar, but: prefs.skippedDays)?.pose
     }
 
     private func refreshOutfit() {
-        if !prefs.dressesUp || !prefs.celebrates { stopTrying() }
+        if !prefs.dressesUp || !prefs.celebrates || trying.map({ prefs.skippedDays.contains($0.day) }) == true { stopTrying() }
         let pose = season, file = pose.flatMap(prefs.persona.outfit)
         if prefs.iconFile == nil ? pose != outfitPose : file != fitting?.festive.lastPathComponent { loadIcon() }
     }
@@ -610,10 +659,10 @@ public final class Controller {
     }
 
     /// Show the gesture when the celebration is over and the outfit is ready. Nothing is saved.
-    private func tryOutfit(_ pose: Pose) {
+    private func tryOutfit(_ pose: Pose, for day: Festival? = nil) {
         stopTrying()
         guard !isStopped, !isCareful, prefs.celebrates, prefs.dressesUp, prefs.iconFile != nil, prefs.persona.outfit(pose) != nil else { refreshOutfit(); return }
-        trying = pose
+        trying = (pose, day?.rawValue ?? pose.rawValue)
         loadIcon()
         tryOn = Task { [weak self, actLoad, iconLoad, tryOnTime] in
             await actLoad?.value
@@ -1065,6 +1114,7 @@ public final class Controller {
     }
 
     private func putWindowsAway() {
+        if !isStopped, capture?.isOpen == true { model.saveDrafts() }
         for window in [panel, capture, pill, welcome, leavingSetup] { window?.orderOut(nil) }
     }
 
@@ -1104,7 +1154,7 @@ public final class Controller {
         // Not repeated after the panel closes, when it would be old news. The rest waits until then.
         notes.removeAll { $0.lasts != nil && ($0.alerts.isEmpty || $0.isSaid) && !isHeldBack($0) }
         for i in notes.indices { notes[i].isAside = true }
-        capture?.leave()
+        if let capture, capture.isOpen { model.saveDrafts(); capture.leave() }
         panelRelease?.cancel()
         let window = panel ?? makePanel()
         panel = window
@@ -1192,6 +1242,7 @@ public final class Controller {
     func closePanel() {
         guard let panel, panel.isOpen else { return }
         model.flush()
+        if !isStopped { model.saveDrafts() }
         prefs.flush()
         model.isOpen = false
         panel.leave()
@@ -1232,7 +1283,9 @@ public final class Controller {
         guard let capture, capture.isOpen else { return }
         // Not when they have gone on somewhere else and left it open.
         resumesTyping = resumesTyping && capture.isKeyWindow
+        model.saveDrafts()
         capture.leave()
+        updatePill()
         // Something may have been waiting for its place.
         showNote()
         resumeTyping()
@@ -1262,6 +1315,7 @@ public final class Controller {
             if let self, let capture, capture.isOpen { fit(capture) }
         })), corner: 16)
         fit(window)
+        updatePill()
         giveKeyboard(window)
     }
 
@@ -1272,7 +1326,7 @@ public final class Controller {
 
     /// Shows the recorder next to the icon while the panel is closed.
     private func updatePill() {
-        guard voice.state != .idle, panel?.isOpen != true, iconWindow.isVisible, !iconWindow.icon.isHeld else {
+        guard voice.state != .idle, panel?.isOpen != true, capture?.isOpen != true, iconWindow.isVisible, !iconWindow.icon.isHeld else {
             guard let pill, pill.isOpen else { return }
             pill.leave()
             showNote()
