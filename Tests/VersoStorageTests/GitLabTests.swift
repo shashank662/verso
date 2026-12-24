@@ -33,7 +33,8 @@ struct GitLabTests {
         let checker: Checker, headers: [String: String]
         var watch: Watch, now = Date(timeIntervalSince1970: 1_766_484_000)
         init(_ server: TestServer, token: String = "glpat-abc", folder: String = "") {
-            checker = Checker(fetcher: Fetcher(silence: 3, total: 5), onlineProbe: server.url("/probe"))
+            // Patient, because a Mac that is busy with something else can take seconds to answer itself.
+            checker = Checker(fetcher: Fetcher(silence: 20, total: 30), onlineProbe: server.url("/probe"))
             headers = token.isEmpty ? [:] : ["PRIVATE-TOKEN": token]
             watch = Watch(id: 1, name: "GitLab", source: .gitlab(server: server.url(folder)), rule: .everything, every: 120)
         }
@@ -326,7 +327,8 @@ struct GitLabTests {
         let other = try TestServer { _ in .text("{}") }
         let server = try TestServer { _ in .redirect(to: other.url("/api/graphql")) }
         await Clock(server, token: "glpat-abc").look()
-        #expect(other.requests.count >= 1 && other.requests.allSatisfy { $0.headers["private-token"] == nil })
+        #expect(other.requests.allSatisfy { $0.headers["private-token"] == nil }, "the token went to another server")
+        #expect(!other.requests.isEmpty, "(the detour was taken)")
     }
 
     /// Out of the office, or the server is being updated: no reason to disturb anybody, and nothing is lost.
