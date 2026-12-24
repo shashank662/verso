@@ -1,0 +1,201 @@
+import VersoCore
+import SwiftUI
+
+/// Everything ever ticked off, newest first. Kept until the user removes it.
+struct DoneView: View {
+    let model: AppModel
+    @State private var kind: HistoryEntry.Kind?
+    @State private var labels: Set<String> = []
+    @State private var entries: [HistoryEntry] = []
+    @State private var hasMore = false
+    private let page = 100
+
+    private struct Query: Equatable { var kind: HistoryEntry.Kind?; var labels: Set<String>; var version: Int }
+
+    var body: some View {
+        let store = model.store
+        let counts = store.historyCounts(), total = counts.values.reduce(0, +)
+        VStack(spacing: 0) {
+            if total == 0 {
+                EmptyNote(title: "Nothing finished yet", text: "Tick off a task, reminder or idea and it moves here. This list is never cleaned up.")
+            } else {
+                FlowLayout(spacing: 6) {
+                    FilterChip(title: "All", count: total, isOn: kind == nil && labels.isEmpty) { kind = nil; labels = [] }
+                    ForEach(HistoryEntry.Kind.allCases, id: \.self) { option in
+                        if let count = counts[option], count < total || kind == option { FilterChip(title: option.title, count: count, isOn: kind == option) { kind = kind == option ? nil : option } }
+                    }
+                    ForEach(store.historyLabels().prefix(12), id: \.label) { entry in
+                        FilterChip(title: "#" + entry.label, count: entry.count, tint: Theme.color(of: entry.label), isOn: labels.contains(entry.label)) {
+                            if labels.remove(entry.label) == nil { labels.insert(entry.label) }
+                        }
+                    }
+                }
+                .padding(.horizontal, Theme.gutter).padding(.bottom, 6)
+                if entries.isEmpty { EmptyNote(title: "No matches", text: "Nothing fits these filters together.") }
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(sections, id: \.title) { section in
+                            Section {
+                                ForEach(section.entries) { entry in
+                                    HistoryRow(entry: entry, model: model).onAppear { if entry.id == entries.last?.id, hasMore { loadMore() } }
+                                }
+                            } header: {
+                                Text(section.title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.ink2)
+                                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Theme.gutter).frame(height: 30)
+                            }
+                        }
+                    }
+                    .padding(.bottom, 56)
+                }
+            }
+        }
+        .onChange(of: Query(kind: kind, labels: labels, version: store.historyVersion), initial: true) { old, new in
+            // Undoing something far down the list should not throw the reader back to the top.
+            let keep = old.kind == new.kind && old.labels == new.labels ? max(page, entries.count) : page
+            entries = store.history(kind: kind, labels: labels, limit: keep)
+            hasMore = entries.count == keep
+        }
+    }
+
+    private func loadMore() {
+        let more = model.store.history(kind: kind, labels: labels, after: entries.last, limit: page)
+        entries += more
+        hasMore = more.count == page
+    }
+
+    private var sections: [(title: String, entries: [HistoryEntry])] {
+        var result: [(title: String, entries: [HistoryEntry])] = []
+        for entry in entries {
+            let title = Calendar.bucket(entry.doneAt, now: model.now, calendar: model.calendar)
+            if result.last?.title == title { result[result.count - 1].entries.append(entry) } else { result.append((title, [entry])) }
+        }
+        return result
+    }
+}
+
+extension HistoryEntry.Kind {
+    var title: String { switch self { case .issue: "Tasks"; case .reminder: "Reminders"; case .idea: "Ideas" } }
+    var symbol: String { switch self { case .issue: "checkmark.square"; case .reminder: "bell"; case .idea: "lightbulb" } }
+}
+
+struct HistoryRow: View {
+    let entry: HistoryEntry
+    let model: AppModel
+    @State private var isHovering = false
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: "checkmark").font(.system(size: 10, weight: .heavy)).foregroundStyle(model.accent.color)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(entry.title).font(Theme.body).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                FlowLayout(spacing: 6) {
+                    HStack(spacing: 4) { Image(systemName: entry.kind.symbol); Text(entry.doneAt, format: .dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()) }.foregroundStyle(Theme.ink3)
+                    if !entry.tag.isEmpty { Text(entry.tag).foregroundStyle(Theme.ink2) }
+                    ForEach(entry.labels, id: \.self) { LabelChip(label: $0) }
+                }
+                .font(Theme.small)
+            }
+        }
+        .padding(.horizontal, Theme.gutter).padding(.vertical, 7)
+        .background(isHovering ? Theme.hover.opacity(0.6) : .clear)
+        .contentShape(.rect)
+        .onTapGesture { open() }
+        .overlay(alignment: .topTrailing) {
+            RowButtons(when: isHovering) {
+                IconButton(symbol: "arrow.uturn.backward", name: "Put back", action: putBack)
+                IconButton(symbol: "trash", name: "Remove from this list for good") { model.store.removeFromHistory(entry.id) }
+            }
+            .padding(.trailing, 12).padding(.top, 4)
+        }
+        .onHover { isHovering = $0 }
+        .contextMenu {
+            Button("Put back", action: putBack)
+            Button("Copy text") { model.copy(entry.title) }
+            Divider()
+            Button("Remove for good", role: .destructive) { model.store.removeFromHistory(entry.id) }
+        }
+    }
+
+    private func putBack() {
+        model.say(model.store.putBack(entry) ? "Put back" : entry.kind == .reminder ? "This one repeats, so it’s already on your list" : "The original no longer exists")
+    }
+
+    /// Finished tasks keep their details, however old they are.
+    private func open() {
+        guard entry.kind == .issue, let issue = model.store.issue(entry.itemID) else { return }
+        model.prefs.project = issue.projectID
+        model.show(.tasks)
+        model.openIssue = issue.id
+    }
+}
+
+/// One search over everything.
+struct SearchView: View {
+    @Bindable var model: AppModel
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        let store = model.store
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(Theme.ink3)
+                Field("Search ideas, tasks, reminders, watches and everything done", text: $model.searchText).textFieldStyle(.plain).font(.system(size: 14.5)).focused($isFocused)
+                if !model.searchText.isEmpty { IconButton(symbol: "xmark.circle.fill", name: "Clear", tint: Theme.ink3, size: 22) { model.searchText = "" } }
+            }
+            .padding(.leading, 14).padding(.trailing, 8).frame(height: 40)
+            .background(Theme.raised, in: .rect(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(model.accent.color, lineWidth: 1.5))
+            .padding(.horizontal, Theme.gutter).padding(.bottom, 12)
+            .takesFocus($isFocused)
+            .onExitCommand { model.isSearching = false }
+
+            let text = model.searchText.trimmingCharacters(in: .whitespaces)
+            if let hits = store.search(text) {
+                let ideas = store.ideas.filter { hits.ideas.contains($0.id) }
+                let issues = store.issues.filter { hits.issues.contains($0.id) && $0.completedAt == nil }
+                let reminders = store.reminders.filter { hits.reminders.contains($0.id) }
+                let watches = store.watches.filter { $0.name.localizedCaseInsensitiveContains(text) || $0.labels.contains { $0.localizedCaseInsensitiveContains(text) } }
+                let done = store.history(search: text, limit: 50)
+                if ideas.isEmpty, issues.isEmpty, reminders.isEmpty, watches.isEmpty, done.isEmpty {
+                    EmptyNote(title: "Nothing found", text: "No idea, task, reminder or watch contains “\(text)”.")
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            group("Ideas", ideas.prefix(50)) { idea in result(idea.body.isEmpty ? "Voice note" : idea.body, idea.kind == .voice ? "mic" : "lightbulb", idea.createdAt.formatted(date: .abbreviated, time: .shortened)) { model.ideaFilter = Filter(); model.show(.ideas) } }
+                            group("Tasks", issues.prefix(50)) { issue in result(issue.title, issue.kind.symbol, "\(issue.key) · \(store.columns.first { $0.id == issue.columnID }?.name ?? "")") { model.prefs.project = issue.projectID; model.issueFilter = Filter(); model.show(.tasks); model.openIssue = issue.id } }
+                            group("Reminders", reminders.prefix(50)) { reminder in result(reminder.title, "bell", reminder.due?.label(now: model.now, calendar: model.calendar) ?? "No date") { model.reminderFilter = Filter(); model.show(.reminders); model.openReminder = reminder.id; model.findReminder = reminder.id } }
+                            group("Watch", watches.prefix(50)) { watch in result(watch.name, watch.source.symbol, watch.state.value ?? "") { model.watchFilter = Filter(); model.watchPage = .list; model.show(.watch) } }
+                            group("Done", done[...]) { entry in HistoryRow(entry: entry, model: model) }
+                        }
+                        .padding(.bottom, 40)
+                    }
+                }
+            } else { EmptyNote(title: "Find anything", text: "Start typing. The beginnings of words are enough: “quiz pre” finds “preload the quiz”.") }
+        }
+    }
+
+    @ViewBuilder private func group<Item: Identifiable>(_ title: String, _ items: ArraySlice<Item>, @ViewBuilder row: @escaping (Item) -> some View) -> some View {
+        if !items.isEmpty {
+            Text("\(title)  \(items.count)").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.ink2).padding(.horizontal, Theme.gutter).frame(height: 30)
+            ForEach(items, content: row)
+        }
+    }
+
+    private func result(_ title: String, _ symbol: String, _ detail: String, open: @escaping () -> Void) -> some View { SearchResult(title: title, symbol: symbol, detail: detail, open: open) }
+}
+
+struct SearchResult: View {
+    let title: String, symbol: String, detail: String
+    let open: () -> Void
+    @State private var isHovering = false
+    var body: some View {
+        Button(action: open) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: symbol).font(.system(size: 12)).foregroundStyle(Theme.ink3).frame(width: 16)
+                Text(title).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(2).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                Text(detail).font(Theme.small).foregroundStyle(Theme.ink2).lineLimit(1)
+            }
+            .padding(.horizontal, Theme.gutter).padding(.vertical, 7).background(isHovering ? Theme.hover.opacity(0.6) : .clear).contentShape(.rect)
+        }
+        .buttonStyle(.plain).onHover { isHovering = $0 }
+    }
+}

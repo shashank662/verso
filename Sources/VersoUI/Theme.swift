@@ -1,0 +1,608 @@
+import AppKit
+import VersoCore
+import SwiftUI
+
+/// Colours, type and spacing. The colours come from the theme in use, and the accent may come from the icon.
+@MainActor
+enum Theme {
+    /// The one that goes with how the Mac looks right now.
+    static func pick(_ light: Color, _ dark: Color) -> Color { Look.shared.isDark ? dark : light }
+    nonisolated static func plain(_ color: NSColor) -> Color {
+        guard let c = color.usingColorSpace(.sRGB) else { return Color(nsColor: color) }
+        return Color(.sRGB, red: c.redComponent, green: c.greenComponent, blue: c.blueComponent, opacity: c.alphaComponent)
+    }
+    nonisolated static func hex(_ value: UInt32, _ alpha: CGFloat = 1) -> NSColor {
+        NSColor(srgbRed: CGFloat(value >> 16 & 0xff) / 255, green: CGFloat(value >> 8 & 0xff) / 255, blue: CGFloat(value & 0xff) / 255, alpha: alpha)
+    }
+
+    static var ground: Color { Look.shared.shades.ground }
+    static var raised: Color { Look.shared.shades.raised }
+    static var hover: Color { Look.shared.shades.hover }
+    static var ink: Color { Look.shared.shades.ink }
+    static var ink2: Color { Look.shared.shades.ink2 }
+    static var ink3: Color { Look.shared.shades.ink3 }
+    static var line: Color { Look.shared.shades.line }
+
+    static var late: Color { Look.shared.shades.late }
+    static var good: Color { Look.shared.shades.good }
+    static var warn: Color { Look.shared.shades.warn }
+
+    /// Verso's own colours, used until another theme or icon is chosen.
+    nonisolated static let accentLight = hex(0x5440CC), accentDark = hex(0xFFC44D)
+
+    // Type. Everything readable is 13 or 14 points; 11.5 is the floor for supporting detail.
+    static let body = Font.system(size: 13.5)
+    static let strong = Font.system(size: 13.5, weight: .semibold)
+    static let small = Font.system(size: 11.5)
+    static let smallStrong = Font.system(size: 11.5, weight: .medium)
+    static let title = Font.system(size: 17, weight: .semibold, design: .rounded)
+    static let code = Font.system(size: 11.5, weight: .medium, design: .monospaced)
+
+    static let gutter: CGFloat = 18
+    static let corner: CGFloat = 10
+
+    /// Black or white, whichever reads better on a colour.
+    nonisolated static func ink(on color: NSColor) -> NSColor {
+        let c = color.usingColorSpace(.sRGB) ?? color
+        func linear(_ v: CGFloat) -> CGFloat { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        let luminance = 0.2126 * linear(c.redComponent) + 0.7152 * linear(c.greenComponent) + 0.0722 * linear(c.blueComponent)
+        return luminance > 0.30 ? hex(0x1B1922) : .white
+    }
+
+    /// Each label keeps its colour everywhere, worked out from its name.
+    static func color(of label: String) -> Color {
+        let sum = label.unicodeScalars.reduce(UInt32(5381)) { ($0 << 5) &+ $0 &+ $1.value }
+        let hues = Look.shared.shades.hues
+        return hues[Int(sum % UInt32(hues.count))]
+    }
+}
+
+/// The accent and the colour of text placed on it.
+struct Accent: Equatable, Sendable {
+    let light: NSColor, dark: NSColor
+    private let colors: (light: Color, dark: Color), inks: (light: Color, dark: Color)
+
+    init(light: NSColor = Theme.accentLight, dark: NSColor = Theme.accentDark) {
+        (self.light, self.dark) = (light, dark)
+        colors = (Theme.plain(light), Theme.plain(dark))
+        inks = (Theme.plain(Theme.ink(on: light)), Theme.plain(Theme.ink(on: dark)))
+    }
+
+    static func == (a: Accent, b: Accent) -> Bool { a.light == b.light && a.dark == b.dark }
+
+    @MainActor var color: Color { Theme.pick(colors.light, colors.dark) }
+    @MainActor var ink: Color { Theme.pick(inks.light, inks.dark) }
+    /// The colour of the other side, for things drawn on a dark capsule by day and on a light one by night.
+    @MainActor var opposite: Color { Theme.pick(colors.dark, colors.light) }
+}
+
+extension EnvironmentValues {
+    @Entry var accent = Accent()
+}
+
+// MARK: Buttons
+
+/// A small round button with a symbol. Always has a spoken name and a tooltip.
+struct IconButton: View {
+    let symbol: String
+    let name: String
+    var tint = Theme.ink2
+    var size: CGFloat = 26
+    let action: () -> Void
+    @State private var isHovering = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.48, weight: .medium))
+                .foregroundStyle(isEnabled ? tint : Theme.ink3)
+                .frame(width: size, height: size)
+                .background(isHovering && isEnabled ? Theme.hover : .clear, in: .circle)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .help(name)
+        .accessibilityLabel(name)
+    }
+}
+
+struct PrimaryButtonStyle: ButtonStyle {
+    @Environment(\.accent) private var accent
+    @Environment(\.isEnabled) private var isEnabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(Theme.strong)
+            .foregroundStyle(isEnabled ? accent.ink : Theme.ink3)
+            .padding(.horizontal, 14).frame(height: 30)
+            .background(isEnabled ? AnyShapeStyle(accent.color.opacity(configuration.isPressed ? 0.8 : 1)) : AnyShapeStyle(Theme.hover), in: .capsule)
+            .contentShape(.capsule)
+    }
+}
+
+/// A text field with its prompt in the theme's own pale ink. SwiftUI does not pass a colour on to the field, which then draws
+/// the prompt like text that is already there.
+struct Field: View {
+    let prompt: String
+    @Binding var text: String
+    let axis: Axis
+
+    init(_ prompt: String, text: Binding<String>, axis: Axis = .horizontal) { (self.prompt, _text, self.axis) = (prompt, text, axis) }
+
+    var body: some View {
+        TextField("", text: $text, axis: axis)
+            .accessibilityLabel(prompt)
+            .overlay(alignment: .topLeading) {
+                if text.isEmpty { Text(prompt).foregroundStyle(Theme.ink3).lineLimit(1).truncationMode(.tail).allowsHitTesting(false).accessibilityHidden(true) }
+            }
+    }
+}
+
+struct QuietButtonStyle: ButtonStyle {
+    var tint = Theme.ink
+    @State private var isHovering = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 12).frame(height: 28)
+            .background(configuration.isPressed || isHovering ? Theme.hover : .clear, in: .capsule)
+            .overlay(Capsule(style: .circular).strokeBorder(Theme.line))
+            .contentShape(.capsule)
+            .onHover { isHovering = $0 }
+    }
+}
+
+/// macOS greys out its own switches in windows of an app that is not in front, which Verso never is. These keep their colour.
+struct SwitchStyle: ToggleStyle {
+    @Environment(\.accent) private var accent
+    @Environment(\.labelsVisibility) private var labels
+    func makeBody(configuration: Configuration) -> some View {
+        Button { withAnimation(Feel.quick) { configuration.isOn.toggle() } } label: {
+            HStack(spacing: 8) {
+                if labels != .hidden { configuration.label }
+                Capsule().fill(configuration.isOn ? accent.color : Theme.ink3.opacity(0.45)).frame(width: 36, height: 21)
+                    .overlay(alignment: configuration.isOn ? .trailing : .leading) { Circle().fill(configuration.isOn ? accent.ink : .white).padding(2.5) }
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
+    }
+}
+
+struct CheckStyle: ToggleStyle {
+    @Environment(\.accent) private var accent
+    func makeBody(configuration: Configuration) -> some View {
+        Button { configuration.isOn.toggle() } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                RoundedRectangle(cornerRadius: 4).fill(configuration.isOn ? accent.color : .clear)
+                    .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(configuration.isOn ? .clear : Theme.ink3, lineWidth: 1.5))
+                    .overlay { if configuration.isOn { Image(systemName: "checkmark").font(.system(size: 8.5, weight: .heavy)).foregroundStyle(accent.ink) } }
+                    .frame(width: 15, height: 15).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
+                configuration.label
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
+    }
+}
+
+/// Switches between two pages. Looks different from a filter, because it does something different.
+struct PageSwitch: View {
+    let pages: [(title: String, count: Int, isUrgent: Bool)]
+    let selected: Int
+    let choose: (Int) -> Void
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(pages.enumerated()), id: \.offset) { i, page in
+                Button { choose(i) } label: {
+                    HStack(spacing: 5) {
+                        Text(page.title).foregroundStyle(i == selected ? Theme.ink : Theme.ink2)
+                        if page.count > 0 { Text(page.count, format: .number).monospacedDigit().foregroundStyle(page.isUrgent ? Theme.late : Theme.ink3) }
+                    }
+                    .font(.system(size: 12.5, weight: i == selected ? .semibold : .medium))
+                    .padding(.horizontal, 12).frame(height: 26)
+                    .background(i == selected ? Theme.raised : .clear, in: .capsule)
+                    .overlay(Capsule(style: .circular).strokeBorder(i == selected ? Theme.line : .clear))
+                    .contentShape(.capsule)
+                }
+                .buttonStyle(.plain).accessibilityAddTraits(i == selected ? .isSelected : [])
+            }
+        }
+        .padding(2).background(Theme.hover, in: .capsule)
+    }
+}
+
+/// The tick. Fills in first, so it is clear what happened, and then the item leaves.
+struct TickButton: View {
+    let name: String
+    var isDone = false
+    let action: () -> Void
+    @State private var isHovering = false
+    @State private var isTicked = false
+    @Environment(\.accent) private var accent
+
+    var body: some View {
+        Button {
+            guard !isTicked else { return }
+            withAnimation(Feel.bouncy) { isTicked = true }
+            Task {
+                try? await Task.sleep(for: .milliseconds(260))
+                action()
+                isTicked = false
+            }
+        } label: {
+            let filled = isTicked || isDone
+            ZStack {
+                Circle().fill(filled ? accent.color : Theme.raised)
+                Circle().strokeBorder(filled ? .clear : isHovering ? accent.color : Theme.ink3, lineWidth: 1.5)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 9, weight: .heavy))
+                    .foregroundStyle(filled ? accent.ink : accent.color)
+                    .opacity(filled || isHovering ? 1 : 0)
+            }
+            .frame(width: 18, height: 18)
+            .scaleEffect(isTicked ? 1.15 : 1)
+            .padding(4)
+            .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .help(name)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(isDone ? .isSelected : [])
+    }
+}
+
+// MARK: Chips
+
+/// One way to narrow a list, with how much it would leave.
+struct FilterChip: View {
+    let title: String
+    var count: Int?
+    var tint: Color?
+    let isOn: Bool
+    let action: () -> Void
+    @State private var isHovering = false
+    @Environment(\.accent) private var accent
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Text(title).foregroundStyle(isOn ? accent.ink : tint ?? Theme.ink)
+                if let count { Text(count, format: .number).foregroundStyle(isOn ? accent.ink.opacity(0.75) : Theme.ink3).monospacedDigit() }
+            }
+            .font(.system(size: 12, weight: .medium))
+            .lineLimit(1)
+            .padding(.horizontal, 10).frame(height: 25)
+            .background(isOn ? accent.color : isHovering ? Theme.hover : Theme.raised, in: .capsule)
+            .overlay(Capsule(style: .circular).strokeBorder(isOn ? .clear : Theme.line))
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+struct LabelChip: View {
+    let label: String
+    var body: some View {
+        Text("#" + label)
+            .font(Theme.smallStrong)
+            .foregroundStyle(Theme.color(of: label))
+            .lineLimit(1)
+            .padding(.horizontal, 6).frame(height: 18)
+            .background(Theme.color(of: label).opacity(Contrast.labelTint), in: .rect(cornerRadius: 5))
+    }
+}
+
+/// The row of filters under every composer: ready-made groups first, then the user's labels.
+struct FilterBar<Group: Grouping>: View {
+    @Binding var filter: Filter<Group>
+    let groups: [(group: Group, count: Int)]
+    let labels: [(label: String, count: Int)]
+    let total: Int
+    /// Labels beyond this many go into a menu, so the bar never eats the list.
+    private let shown = 7
+
+    var body: some View {
+        if groups.isEmpty && labels.isEmpty && !filter.isActive { EmptyView() } else {
+            FlowLayout(spacing: 6) {
+                FilterChip(title: "All", count: total, isOn: !filter.isActive) { filter = Filter() }
+                ForEach(groups, id: \.group) { entry in
+                    FilterChip(title: entry.group.title, count: entry.count, tint: entry.group.isUrgent ? Theme.late : nil, isOn: filter.group == entry.group) {
+                        filter.group = filter.group == entry.group ? nil : entry.group
+                    }
+                }
+                // A chosen label always stays visible, wherever it ranks.
+                let visible = labels.enumerated().filter { $0.offset < shown || filter.labels.contains($0.element.label) }.map(\.element)
+                ForEach(visible, id: \.label) { entry in
+                    FilterChip(title: "#" + entry.label, count: entry.count, tint: Theme.color(of: entry.label), isOn: filter.labels.contains(entry.label)) { toggle(entry.label) }
+                }
+                let hidden = labels.filter { entry in !visible.contains { $0.label == entry.label } }
+                if !hidden.isEmpty {
+                    Menu("\(hidden.count) more") {
+                        ForEach(hidden, id: \.label) { entry in Button("#\(entry.label) (\(entry.count))") { toggle(entry.label) } }
+                    }
+                    .menuStyle(.button).buttonStyle(.plain).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink2).fixedSize().frame(height: 25)
+                }
+            }
+            .padding(.horizontal, Theme.gutter)
+            .padding(.bottom, 10)
+        }
+    }
+
+    private func toggle(_ label: String) {
+        if filter.labels.remove(label) == nil { filter.labels.insert(label) }
+    }
+}
+
+/// Lays children out in rows, like words in a paragraph.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(subviews, width: proposal.width ?? .infinity)
+        return CGSize(width: proposal.width ?? rows.width, height: rows.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (view, spot) in zip(subviews, arrange(subviews, width: bounds.width).spots) {
+            view.place(at: CGPoint(x: bounds.minX + spot.minX, y: bounds.minY + spot.minY), proposal: ProposedViewSize(spot.size))
+        }
+    }
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> (spots: [CGRect], width: CGFloat, height: CGFloat) {
+        var spots: [CGRect] = [], rowStart = 0, x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, widest: CGFloat = 0
+        /// Chips are taller than plain text. Centring each row keeps them on one line.
+        func finishRow() { for i in rowStart..<spots.count { spots[i].origin.y = y + (rowHeight - spots[i].height) / 2 } }
+        for view in subviews {
+            let ideal = view.sizeThatFits(.unspecified)
+            let size = ideal.width <= width ? ideal : view.sizeThatFits(ProposedViewSize(width: width, height: nil))
+            if x > 0, x + size.width > width {
+                finishRow()
+                (rowStart, x, y, rowHeight) = (spots.count, 0, y + rowHeight + spacing, 0)
+            }
+            spots.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+            widest = max(widest, x - spacing)
+        }
+        finishRow()
+        return (spots, widest, y + rowHeight)
+    }
+}
+
+// MARK: Labels
+
+/// Adds and removes labels. Typing a new word creates it.
+struct LabelEditor: View {
+    let labels: [String]
+    let known: [String]
+    let save: ([String]) -> Void
+    @State private var text = ""
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Field("Add a label", text: $text)
+                .textFieldStyle(.plain).font(Theme.body).focused($isFocused)
+                .padding(.horizontal, 10).frame(height: 30)
+                .background(Theme.hover, in: .rect(cornerRadius: 7))
+                .onSubmit {
+                    let added = Store.cleanLabels(text.split(separator: " ").map(String.init))
+                    text = ""
+                    if !added.isEmpty { save(Store.cleanLabels(labels + added)) }
+                }
+            let query = text.lowercased().replacing("#", with: "")
+            let choices = Store.cleanLabels(labels + known).filter { query.isEmpty || $0.contains(query) }.prefix(16)
+            if choices.isEmpty {
+                Text(text.isEmpty ? "No labels yet. Type one and press Return." : "Press Return to create #\(query)").font(Theme.small).foregroundStyle(Theme.ink2)
+            } else {
+                FlowLayout(spacing: 6) {
+                    ForEach(Array(choices), id: \.self) { label in
+                        FilterChip(title: "#" + label, tint: Theme.color(of: label), isOn: labels.contains(label)) {
+                            save(labels.contains(label) ? labels.filter { $0 != label } : labels + [label])
+                        }
+                    }
+                }
+            }
+        }
+        .padding(14).frame(width: 260)
+        .takesFocus($isFocused)
+    }
+}
+
+/// The tag button that opens the editor.
+struct LabelButton: View {
+    let labels: [String]
+    let known: [String]
+    let save: ([String]) -> Void
+    @State private var isOpen = false
+    var body: some View {
+        IconButton(symbol: "number", name: "Labels") { isOpen = true }
+            .popover(isPresented: $isOpen, arrowEdge: .bottom) { LabelEditor(labels: labels, known: known, save: save) }
+    }
+}
+
+// MARK: Text
+
+/// A field that grows with its text. Return sends, Option-Return starts a new line.
+struct Composer<Trailing: View>: View {
+    let prompt: String
+    @Binding var text: String
+    /// Changes whenever the field should take the keyboard.
+    var focusRequest = 0
+    let submit: () -> Void
+    @ViewBuilder var trailing: Trailing
+    @FocusState private var isFocused: Bool
+    @Environment(\.accent) private var accent
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 6) {
+            Field(prompt, text: $text, axis: .vertical)
+                .keepsText(text, when: isFocused)
+                .textFieldStyle(.plain).font(.system(size: 14.5)).lineLimit(1...7)
+                .focused($isFocused)
+                .onSubmit(submit)
+                .padding(.vertical, 6)
+                .accessibilityLabel(prompt)
+            trailing.padding(.bottom, 2)
+        }
+        .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 5)
+        .background(Theme.raised, in: .rect(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(isFocused ? accent.color : Theme.line, lineWidth: isFocused ? 1.5 : 1))
+        .takesFocus($isFocused)
+        .onChange(of: focusRequest) {
+            // Let go first: after the window was closed, the field may believe it still has the keyboard when it doesn't.
+            isFocused = false
+            Task { isFocused = true }
+        }
+    }
+}
+
+/// What is shown when a list has nothing in it.
+struct EmptyNote: View {
+    let title: String
+    let text: String
+    var body: some View {
+        VStack(spacing: 6) {
+            Text(title).font(Theme.title).foregroundStyle(Theme.ink)
+            Text(text).font(Theme.body).foregroundStyle(Theme.ink2).multilineTextAlignment(.center).lineSpacing(2)
+        }
+        .frame(maxWidth: 320)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 56).padding(.horizontal, Theme.gutter)
+    }
+}
+
+/// A group heading that folds its rows away.
+struct SectionHeader: View {
+    let title: String
+    let count: Int
+    var tint = Theme.ink2
+    @Binding var isFolded: Bool
+    var body: some View {
+        Button { withAnimation(Feel.quick) { isFolded.toggle() } } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).rotationEffect(.degrees(isFolded ? -90 : 0)).foregroundStyle(Theme.ink3)
+                Text(title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(tint)
+                Text(count, format: .number).font(Theme.small).foregroundStyle(Theme.ink3).monospacedDigit()
+                Spacer()
+            }
+            .padding(.horizontal, Theme.gutter).frame(height: 30)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(title), \(count)")
+        .accessibilityHint(isFolded ? "Unfolds the list" : "Folds the list")
+    }
+}
+
+/// A coloured strip for things the user should know about.
+struct Banner: View {
+    let text: String
+    var tint = Theme.warn
+    var button: String?
+    var action: () -> Void = {}
+    var close: (() -> Void)?
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(text).font(.system(size: 12.5)).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if let button { Button(button, action: action).buttonStyle(QuietButtonStyle()) }
+            if let close { IconButton(symbol: "xmark", name: "Dismiss", size: 22, action: close) }
+        }
+        .padding(.leading, 12).padding(.trailing, 8).padding(.vertical, 8)
+        .background(tint.opacity(0.14), in: .rect(cornerRadius: Theme.corner))
+        .padding(.horizontal, Theme.gutter).padding(.bottom, 10)
+    }
+}
+
+extension View {
+    /// Moves the keyboard into a field that has just appeared. Asking once, while the field is still being put on screen,
+    /// is sometimes ignored, and then typing would end up in whichever field had the keyboard before.
+    ///
+    /// `settled` is called once the field really has it. Until then focus may flicker, and a field that saves when it loses
+    /// focus must not take that for an answer.
+    func takesFocus(_ focus: FocusState<Bool>.Binding, settled: @escaping () -> Void = {}) -> some View {
+        task {
+            for _ in 0..<8 {
+                focus.wrappedValue = true
+                try? await Task.sleep(for: .milliseconds(40))
+                if Task.isCancelled { return }
+                if focus.wrappedValue { break }
+            }
+            settled()
+        }
+    }
+
+    /// macOS selects everything in a field that is given the keyboard, so the next key would wipe out what was there.
+    /// This puts the cursor behind the last character instead. A click into the middle of the text is left alone.
+    func keepsText(_ text: String, when isFocused: Bool) -> some View {
+        onChange(of: isFocused) {
+            guard isFocused, !text.isEmpty else { return }
+            Task { for wait in [0, 25, 60] { try? await Task.sleep(for: .milliseconds(wait)); Keyboard.unselect(text) } }
+        }
+    }
+
+}
+
+/// Buttons that show while the pointer is over a row, without the row changing its size.
+///
+/// They are not even made before that. A list would otherwise spend most of its time on buttons that nobody sees. Once made they
+/// stay, because a menu or an editor that was opened from one of them belongs to it. VoiceOver and Switch Control come without a
+/// pointer, so for them the buttons are always there.
+struct RowButtons<Content: View>: View {
+    let isShown: Bool
+    @ViewBuilder var content: Content
+    @State private var wasShown = false
+    @Environment(\.accessibilityVoiceOverEnabled) private var hasVoiceOver
+    @Environment(\.accessibilitySwitchControlEnabled) private var hasSwitchControl
+
+    init(when isShown: Bool, @ViewBuilder content: () -> Content) { (self.isShown, self.content) = (isShown, content()) }
+
+    var body: some View {
+        if isShown || wasShown || hasVoiceOver || hasSwitchControl || RowButtonsForTests.areAlwaysMade {
+            HStack(spacing: 0) { content }
+                .background(Theme.raised, in: .capsule).overlay(Capsule(style: .circular).strokeBorder(Theme.line))
+                .opacity(isShown ? 1 : 0).allowsHitTesting(isShown)
+                .onAppear { wasShown = true }
+        }
+    }
+}
+
+/// Tests find things the way VoiceOver does.
+@MainActor enum RowButtonsForTests { static var areAlwaysMade = false }
+
+/// Apple's own springs, for what moves inside a window. Nothing moves with Reduce Motion on.
+@MainActor
+enum Feel {
+    private static func unlessReduced(_ animation: Animation) -> Animation? { Motion.isReduced ? nil : animation }
+    /// Something small that answers a click.
+    static var quick: Animation? { unlessReduced(.snappy(duration: 0.26)) }
+    /// Something larger that slides, and lists that close a gap.
+    static var smooth: Animation? { unlessReduced(.smooth(duration: 0.32)) }
+    /// Something that is allowed to be proud of itself.
+    static var bouncy: Animation? { unlessReduced(.bouncy(duration: 0.34, extraBounce: 0.12)) }
+}
+
+/// The few things about typing that SwiftUI leaves to AppKit.
+@MainActor
+enum Keyboard {
+    /// Clears the selection in the field that holds exactly this text, if all of it is selected.
+    static func unselect(_ text: String) {
+        for window in NSApp.windows where window.isVisible {
+            guard let field = window.firstResponder as? NSTextView, field.string == text else { continue }
+            let length = (text as NSString).length
+            if length > 0, field.selectedRange() == NSRange(location: 0, length: length) { field.setSelectedRange(NSRange(location: length, length: 0)) }
+        }
+    }
+
+    /// Takes the keyboard away from every field, so that nothing is typed into by accident.
+    static func rest() { for window in NSApp.windows where window.isVisible && window.firstResponder is NSTextView { window.makeFirstResponder(nil) } }
+}

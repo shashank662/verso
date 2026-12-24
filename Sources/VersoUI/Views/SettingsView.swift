@@ -1,0 +1,408 @@
+import VersoCore
+import SwiftUI
+
+struct SettingsView: View {
+    @Bindable var model: AppModel
+    @State private var languages: [Locale] = []
+    @State private var startsAtLogin = LoginItem.isOn
+    @State private var hasCommand = CommandTool.isInstalled
+    @State private var isDropping = false
+
+    var body: some View {
+        @Bindable var prefs = model.prefs
+        ScrollView {
+            // Lazy, so that opening it builds what fits on the screen and not all of it.
+            LazyVStack(alignment: .leading, spacing: 24) {
+                section("Character") {
+                    CharacterPicker(model: model)
+                }
+                section("Icon") {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(prefs.iconFile == nil ? "The built-in spider" : "The picture of \(prefs.persona.name)").font(Theme.strong)
+                            Text("Drop a GIF, WebP, APNG or any picture here or straight onto the icon. A folder of sheets works too.").font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                        Button("Choose…") { model.chooseIcon() }.buttonStyle(QuietButtonStyle())
+                    }
+                    .padding(12).background(isDropping ? model.accent.color.opacity(0.14) : Theme.raised, in: .rect(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(isDropping ? model.accent.color : Theme.line, style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
+                    .dropDestination(for: URL.self) { urls, _ in guard let url = urls.first(where: \.isFileURL) else { return false }; model.useIcon(url); return true } isTargeted: { isDropping = $0 }
+                    if prefs.iconFile != nil {
+                        row("Background") {
+                            FilterChip(title: "Keep", isOn: prefs.iconBackground == .keep) { prefs.iconBackground = .keep }
+                            FilterChip(title: "Remove", isOn: prefs.iconBackground == .remove) { prefs.iconBackground = .remove }
+                            FilterChip(title: "Circle", isOn: prefs.iconBackground == .circle) { prefs.iconBackground = .circle }
+                        }
+                        row("Finish") {
+                            FilterChip(title: "As it is", isOn: !prefs.isCartoon) { prefs.isCartoon = false }
+                            FilterChip(title: "Cartoon", isOn: prefs.isCartoon) { prefs.isCartoon = true }
+                        }
+                    }
+                    LevelRow(title: "Size", name: "Icon size", range: Preferences.sizes, value: { prefs.iconSize }, set: { prefs.iconSize = $0 }, says: { "\(Int($0.rounded()))" })
+                    LevelRow(title: "Opacity", name: "Icon opacity", range: Preferences.opacities, value: { prefs.iconOpacity }, set: { prefs.iconOpacity = $0 }, note: { _ in "Always solid while you point at it." })
+                    row("Movement", note: "It always holds still in Low Power Mode and when the screen is off.") {
+                        FilterChip(title: "Always", isOn: prefs.motion == .always) { prefs.motion = .always }
+                        FilterChip(title: "When I point at it", isOn: prefs.motion == .hover) { prefs.motion = .hover }
+                        FilterChip(title: "Never", isOn: prefs.motion == .never) { prefs.motion = .never }
+                    }
+                }
+                section("Animations") {
+                    Text("Give each occasion its own. Drop a sprite sheet on plain green, a GIF or a picture on a slot. An image generator such as Gemini can draw the sheets: each slot has a button that copies its prompt.")
+                        .font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        Button("Copy one prompt for all of them") { model.copy(Pose.promptForAll) }.buttonStyle(QuietButtonStyle())
+                        if !prefs.poses.isEmpty { Button("Remove all") { for pose in Pose.allCases where prefs.poses[pose.rawValue] != nil { model.usePose(pose, nil) } }.buttonStyle(QuietButtonStyle(tint: Theme.late)) }
+                    }
+                    ForEach([("Big moments", Pose.moves), ("Everyday", Pose.everyday), ("Any alert", Pose.alerts), ("By kind of watch", Pose.watches)], id: \.0) { group in
+                        Text(group.0).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.ink2)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 126), spacing: 8)], spacing: 8) { ForEach(group.1) { PoseSlot(pose: $0, model: model) } }
+                    }
+                }
+                section("Special days") {
+                    row("Celebrate them", note: "One short greeting when you start your day.") {
+                        Toggle("Celebrate special days", isOn: $prefs.celebrates).labelsHidden().toggleStyle(SwitchStyle())
+                    }
+                    if prefs.celebrates {
+                        Text("Click a day to see it now. Right-click the ones you don’t celebrate.").font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 126), spacing: 8)], spacing: 8) { ForEach(Festival.allCases.filter { !prefs.skippedDays.contains($0.rawValue) }) { PoseSlot(pose: $0.pose, model: model, festival: $0) } }
+                        if !prefs.skippedDays.isEmpty {
+                            FlowLayout(spacing: 6) { ForEach(Festival.allCases.filter { prefs.skippedDays.contains($0.rawValue) }) { day in Button("Add \(day.title)") { prefs.skippedDays.remove(day.rawValue) }.buttonStyle(QuietButtonStyle(tint: Theme.ink3)) } }
+                        }
+                    }
+                }
+                section("Theme") {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 126), spacing: 10)], spacing: 10) {
+                        ForEach(Palette.all) { palette in
+                            ThemeCard(palette: palette, isOn: prefs.theme == palette.id) {
+                                prefs.theme = palette.id
+                                // A named theme is chosen for its colours. Verso's own is made to go with the icon.
+                                prefs.accentFromIcon = palette.id == .verso
+                            }
+                        }
+                    }
+                    Text(Palette.named(prefs.theme).credit.map { "\(Palette.named(prefs.theme).note) \($0)." } ?? Palette.named(prefs.theme).note)
+                        .font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+                    row("Light or dark") {
+                        FilterChip(title: "Follow macOS", isOn: prefs.appearance == .system) { prefs.appearance = .system }
+                        FilterChip(title: "Light", isOn: prefs.appearance == .light) { prefs.appearance = .light }
+                        FilterChip(title: "Dark", isOn: prefs.appearance == .dark) { prefs.appearance = .dark }
+                    }
+                    GlassRows(prefs: prefs)
+                    if prefs.iconFile != nil {
+                        row("Highlight colour") {
+                            FilterChip(title: "From the theme", isOn: !prefs.accentFromIcon) { prefs.accentFromIcon = false }
+                            FilterChip(title: "From my icon", isOn: prefs.accentFromIcon) { prefs.accentFromIcon = true }
+                        }
+                    }
+                }
+                section("Shortcuts that work in every app") {
+                    ForEach(Shortcut.Action.allCases, id: \.self) { action in
+                        row(action.title) {
+                            ShortcutField(shortcut: prefs.shortcuts[action.rawValue], isRefused: model.refusedShortcuts.contains(action), recording: model.recordShortcut) { prefs.shortcuts[action.rawValue] = $0 }
+                        }
+                    }
+                }
+                section("Alerts and reminders") {
+                    row("Who tells you", note: prefs.usesBubble ? "Next to him, until you answer. You can also flick it away." : model.canNotify ? "In the top right corner, also while Verso isn’t running." : nil) {
+                        FilterChip(title: "Verso", isOn: prefs.usesBubble) { prefs.usesBubble = true }
+                        FilterChip(title: "macOS notifications", isOn: !prefs.usesBubble) { prefs.usesBubble = false; model.askToNotify() }
+                    }
+                    if prefs.usesBubble {
+                        row("Dialog") {
+                            FilterChip(title: "Painted", isOn: prefs.paintsDialog) { prefs.paintsDialog = true }
+                            FilterChip(title: "Speech bubble", isOn: !prefs.paintsDialog) { prefs.paintsDialog = false }
+                        }
+                    }
+                    if !prefs.usesBubble, !model.canNotify {
+                        HStack { Text("Notifications are turned off for Verso in macOS.").font(Theme.small).foregroundStyle(Theme.late); Spacer(); Button("Open System Settings") { SystemSettings.open(.notifications) }.buttonStyle(QuietButtonStyle()) }
+                    }
+                    row("Sound") { Toggle("Sound", isOn: $prefs.hasSound).labelsHidden().toggleStyle(SwitchStyle()) }
+                }
+                section("Before you leave") {
+                    row("Ask me to close out my tasks", note: "Monday to Friday. Skipped when nothing is open, and never while your Mac is asleep or locked.") {
+                        if prefs.wrapsUp {
+                            DatePicker("Time", selection: Binding { WrapUp.start(on: .now, minutes: prefs.wrapUpMinutes, calendar: model.calendar) } set: { date in
+                                prefs.wrapUpMinutes = model.calendar.component(.hour, from: date) * 60 + model.calendar.component(.minute, from: date)
+                            }, displayedComponents: .hourAndMinute)
+                            .labelsHidden().datePickerStyle(.field).fixedSize()
+                        }
+                        Toggle("Ask me to close out my tasks", isOn: $prefs.wrapsUp).labelsHidden().toggleStyle(SwitchStyle())
+                    }
+                }
+                section("Voice notes") {
+                    row("Turn speech into text", note: "Done on this Mac. Recordings are never sent anywhere.") { Toggle("Turn speech into text", isOn: $prefs.transcribes).labelsHidden().toggleStyle(SwitchStyle()) }
+                    if prefs.transcribes, !languages.isEmpty {
+                        row("Language") {
+                            Picker("Language", selection: $prefs.language) {
+                                if !languages.contains(where: { $0.identifier == prefs.language }) { Text(Transcriber.name(Locale(identifier: prefs.language))).tag(prefs.language) }
+                                ForEach(languages, id: \.identifier) { Text(Transcriber.name($0)).tag($0.identifier) }
+                            }
+                            .labelsHidden().fixedSize()
+                        }
+                    }
+                }
+                section("Verso") {
+                    row("Start at login", note: "Also brings Verso back by itself if it ever crashes.") {
+                        Toggle("Start at login", isOn: Binding { startsAtLogin } set: { on in
+                            do { try LoginItem.set(on) } catch { model.say("That didn’t work. \(error.localizedDescription)") }
+                            startsAtLogin = LoginItem.isOn
+                        })
+                        .labelsHidden().toggleStyle(SwitchStyle())
+                    }
+                    row("Terminal command", note: "Lets scripts send alerts, ideas, tasks and reminders. Try: verso help") {
+                        Button(hasCommand ? "Remove" : "Install verso") {
+                            if hasCommand { CommandTool.remove() } else {
+                                do { model.say("Installed as \(try CommandTool.install().path)") } catch { model.say((error as? CheckProblem)?.message ?? error.localizedDescription) }
+                            }
+                            hasCommand = CommandTool.isInstalled
+                        }
+                        .buttonStyle(QuietButtonStyle())
+                    }
+                    row("Your data", note: "One database and your recordings, backed up daily. Nothing is uploaded.") {
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.store.home.database]) }.buttonStyle(QuietButtonStyle())
+                    }
+                    HStack { Spacer(); Button("Quit Verso") { NSApp.terminate(nil) }.buttonStyle(QuietButtonStyle(tint: Theme.late)) }
+                }
+            }
+            .padding(.horizontal, Theme.gutter).padding(.top, 2).padding(.bottom, 40)
+            .frame(maxWidth: 560).frame(maxWidth: .infinity)
+        }
+        .task { languages = await Transcriber.languages() }
+    }
+
+    private func section(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(.system(size: 14.5, weight: .semibold, design: .rounded))
+            content()
+        }
+    }
+
+    private func row(_ title: String, note: String? = nil, @ViewBuilder _ control: () -> some View) -> some View { SettingRow(title: title, note: note) { control() } }
+}
+
+/// Who the icon is. Those that come with Verso are there from the start, and everybody else moves in with a folder of sheets.
+private struct CharacterPicker: View {
+    let model: AppModel
+    @State private var renaming: String?
+    @State private var newName = ""
+
+    var body: some View {
+        let prefs = model.prefs, here = prefs.persona.name, guests = Cast.allCases.filter { prefs.persona(named: $0.name) == nil }
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 62, maximum: 80), spacing: 6)], spacing: 8) {
+            ForEach(prefs.personas) { persona in
+                CharacterFace(name: persona.name, isHere: persona.name == here, load: { [home = model.store.home.icon] in persona.file.flatMap { IconLoader.thumbnail(home.appending(path: $0), side: 88) } }) { model.become(persona.name) }
+                    .contextMenu {
+                        Button("Rename…") { (renaming, newName) = (persona.name, persona.name) }
+                        if prefs.personas.count > 1 { Button("Remove", role: .destructive) { model.forget(persona.name) } }
+                    }
+            }
+            ForEach(guests) { cast in CharacterFace(name: cast.name, isHere: false, isGuest: true, load: { cast.portrait() }) { model.choose(cast) }.help(cast.about) }
+            if prefs.persona(named: Persona.spider) == nil { CharacterFace(name: Persona.spider, isHere: false, isGuest: true, load: { nil }) { model.chooseSpider() } }
+        }
+        .disabled(model.isDressing).opacity(model.isDressing ? 0.55 : 1)
+        if let old = renaming {
+            HStack(spacing: 8) {
+                Field("Name", text: $newName).textFieldStyle(.plain).font(Theme.body).padding(.horizontal, 10).frame(height: 30).background(Theme.raised, in: .rect(cornerRadius: 8)).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line)).onSubmit { rename(old) }
+                Button("Save") { rename(old) }.buttonStyle(QuietButtonStyle())
+                Button("Cancel") { renaming = nil }.buttonStyle(QuietButtonStyle())
+            }
+        }
+        Text("For somebody new, drop a folder of sheets onto the icon. It has the name of the character and at least an “idle” in it.").font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func rename(_ old: String) {
+        let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.count <= 24 else { model.say("A name has 1 to 24 letters"); return }
+        if name != old, let other = model.prefs.persona(named: name), other.name != old { model.say("There is a \(other.name) already"); return }
+        model.prefs.change(old) { $0.name = name }
+        renaming = nil
+    }
+}
+
+private struct CharacterFace: View {
+    let name: String, isHere: Bool
+    /// Not moved in yet.
+    var isGuest = false
+    let load: @Sendable () -> CGImage?
+    let choose: () -> Void
+    @State private var picture: NSImage?
+    @State private var isHovering = false
+    @Environment(\.accent) private var accent
+
+    var body: some View {
+        Button(action: choose) {
+            VStack(spacing: 4) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12).fill(isHovering ? Theme.hover : Theme.raised)
+                    if let picture { Image(nsImage: picture).resizable().scaledToFit().padding(5) } else { Image(systemName: "ant").font(.system(size: 17)).foregroundStyle(Theme.ink3) }
+                }
+                .frame(width: 54, height: 54)
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(isHere ? accent.color : Theme.line, lineWidth: isHere ? 2 : 1))
+                Text(name).font(.system(size: 11, weight: isHere ? .semibold : .medium)).foregroundStyle(isHere ? Theme.ink : Theme.ink2).lineLimit(1)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain).onHover { isHovering = $0 }
+        .accessibilityLabel("Character \(name)").accessibilityAddTraits(isHere ? .isSelected : [])
+        .task(id: name) { let load = load; picture = await Task.detached(priority: .utility) { load() }.value.map { NSImage(cgImage: $0, size: .zero) } }
+    }
+}
+
+/// What it is on the left, and how to change it on the right.
+private struct SettingRow<Control: View>: View {
+    let title: String
+    var note: String?
+    @ViewBuilder var control: Control
+    var body: some View {
+        HStack(alignment: .center, spacing: 6) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(Theme.body)
+                if let note { Text(note).font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true) }
+            }
+            Spacer(minLength: 12)
+            control
+        }
+        .frame(minHeight: 28)
+    }
+}
+
+/// A slider and what it stands at. It reads the value by itself, so moving it redraws this one row and not the whole page.
+private struct LevelRow: View {
+    let title: String, name: String
+    let range: ClosedRange<Double>
+    let value: @MainActor () -> Double
+    let set: @MainActor (Double) -> Void
+    var note: (Double) -> String? = { _ in nil }
+    var says: (Double) -> String = { $0.formatted(.percent.precision(.fractionLength(0))) }
+
+    var body: some View {
+        let level = value()
+        SettingRow(title: title, note: note(level)) {
+            Slider(value: Binding(get: value, set: set), in: range).frame(width: 150).accessibilityLabel(name)
+            Text(says(level)).font(Theme.small).monospacedDigit().foregroundStyle(Theme.ink2).frame(width: 38, alignment: .trailing)
+        }
+    }
+}
+
+/// How see-through the windows are.
+private struct GlassRows: View {
+    let prefs: Preferences
+    var body: some View {
+        let isOwn = prefs.opacity != nil
+        SettingRow(title: "Glass", note: isOwn ? nil : "Follows the Liquid Glass slider in System Settings, Appearance.") {
+            FilterChip(title: "Match macOS", isOn: !isOwn) { prefs.opacity = nil }
+            FilterChip(title: "My own", isOn: isOwn) { if prefs.opacity == nil { prefs.opacity = Look.shared.opacity } }
+        }
+        if isOwn {
+            LevelRow(title: "Opacity", name: "Opacity", range: 0.2...1, value: { prefs.opacity ?? 1 }, set: { prefs.opacity = $0 },
+                     note: { $0 < Glass.clearest ? "Text can get hard to read over a bright window." : nil })
+        }
+    }
+}
+
+/// A theme drawn in its own colours: the light half and the dark half, side by side.
+struct ThemeCard: View {
+    let palette: Palette
+    let isOn: Bool
+    let choose: () -> Void
+    @State private var isHovering = false
+    @Environment(\.accent) private var accent
+
+    var body: some View {
+        let tones = Tones.of(palette)
+        Button(action: choose) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 0) { half(tones.light); half(tones.dark) }
+                    .frame(height: 58).clipShape(.rect(cornerRadius: 9))
+                    .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(isOn ? accent.color : isHovering ? Theme.ink3 : Theme.line, lineWidth: isOn ? 2.5 : 1))
+                Text(palette.title).font(.system(size: 12.5, weight: isOn ? .semibold : .medium)).foregroundStyle(isOn ? Theme.ink : Theme.ink2)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain).onHover { isHovering = $0 }
+        .accessibilityLabel("Theme \(palette.title)").accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
+    private func half(_ side: Palette.Side) -> some View {
+        func color(_ value: UInt32) -> Color { Color(nsColor: Theme.hex(value)) }
+        return ZStack(alignment: .topLeading) {
+            color(side.ground)
+            VStack(alignment: .leading, spacing: 5) {
+                Capsule().fill(color(side.ink)).frame(width: 34, height: 4)
+                Capsule().fill(color(side.ink2)).frame(width: 24, height: 3)
+                HStack(spacing: 3) {
+                    Capsule().fill(color(side.accent)).frame(width: 14, height: 9)
+                    ForEach([side.late, side.good, side.warn], id: \.self) { Circle().fill(color($0)).frame(width: 5.5, height: 5.5) }
+                }
+                .padding(.top, 2)
+            }
+            .padding(.horizontal, 7).padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading)
+            .background(color(side.raised), in: .rect(cornerRadius: 6)).padding(.horizontal, 5).padding(.vertical, 6)
+        }
+        // Half of a card that is as narrow as the grid ever makes it.
+        .frame(minWidth: 0, maxWidth: .infinity).clipped()
+    }
+}
+
+/// One occasion and its animation. Click a filled one to see it play.
+struct PoseSlot: View {
+    let pose: Pose
+    let model: AppModel
+    /// A special day can be seen with and without an animation of its own.
+    var festival: Festival?
+    @State private var isHovering = false
+    @State private var isTargeted = false
+    @State private var picture: NSImage?
+
+    var body: some View {
+        let file = model.prefs.poses[pose.rawValue]
+        let title = festival?.title ?? pose.title
+        Button { if let festival { model.tryFestival(festival) } else if file == nil { model.choosePose(pose) } else { model.tryPose(pose) } } label: {
+            HStack(spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 7).fill(Theme.hover)
+                    if let picture { Image(nsImage: picture).resizable().scaledToFit().padding(2) } else { Image(systemName: pose.symbol).font(.system(size: 13)).foregroundStyle(Theme.ink3) }
+                }
+                .frame(width: 34, height: 34)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(file == nil && festival == nil ? Theme.ink2 : Theme.ink).lineLimit(festival == nil ? 2 : 1).multilineTextAlignment(.leading)
+                    if let day = festival?.next(from: .now, calendar: model.calendar) { Text(day, format: .dateTime.day().month().year()).font(.system(size: 10.5)).foregroundStyle(Theme.ink3).lineLimit(1) }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(6).frame(height: 46)
+            .background(isTargeted ? model.accent.color.opacity(0.16) : isHovering ? Theme.hover.opacity(0.6) : Theme.raised, in: .rect(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(isTargeted ? model.accent.color : Theme.line, style: StrokeStyle(lineWidth: 1, dash: file == nil && !isTargeted ? [4, 3] : [])))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help(festival != nil ? "See it now" : file == nil ? "Choose an animation for “\(pose.title)”" : "Play it")
+        .accessibilityLabel("\(title) animation, \(file == nil ? "none yet" : "set")")
+        .overlay(alignment: .trailing) {
+            RowButtons(when: isHovering) {
+                IconButton(symbol: "doc.on.doc", name: "Copy a prompt for this animation", size: 22) { model.copy(pose.prompt) }
+                if festival != nil, file == nil { IconButton(symbol: "plus", name: "Choose an animation", size: 22) { model.choosePose(pose) } }
+                if file != nil { IconButton(symbol: "xmark", name: "Remove", size: 22) { model.usePose(pose, nil) } }
+            }
+            .padding(.trailing, 4)
+        }
+        .onHover { isHovering = $0 }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let url = urls.first(where: \.isFileURL) else { return false }
+            model.usePose(pose, url)
+            return true
+        } isTargeted: { isTargeted = $0 }
+        .contextMenu {
+            Button("Choose…") { model.choosePose(pose) }
+            Button("Copy prompt") { model.copy(pose.prompt) }
+            if let festival { Button("I don’t celebrate this") { model.prefs.skippedDays.insert(festival.rawValue) } }
+            if file != nil { Button("Remove", role: .destructive) { model.usePose(pose, nil) } }
+        }
+        .task(id: file) {
+            guard let file else { picture = nil; return }
+            let url = model.store.home.icon.appending(path: file)
+            picture = await Task.detached(priority: .utility) { IconLoader.thumbnail(url, side: 68) }.value.map { NSImage(cgImage: $0, size: .zero) }
+        }
+    }
+}

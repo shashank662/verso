@@ -1,0 +1,56 @@
+import VersoCore
+import SwiftUI
+
+/// Shown next to the icon while recording with the panel closed.
+struct RecorderPill: View {
+    let model: AppModel
+    var body: some View {
+        RecorderRow(model: model).frame(width: 340).foregroundStyle(Theme.ink).font(Theme.body)
+            .environment(\.accent, model.accent).tint(model.accent.color)
+    }
+}
+
+/// Write something down from any app: shortcut, type, Return.
+struct CaptureView: View {
+    @Bindable var model: AppModel
+    let close: () -> Void
+    let resized: () -> Void
+
+    var body: some View {
+        let parser = QuickParse(calendar: model.calendar), kind = model.captureKind
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 6) {
+                ForEach(AppModel.CaptureKind.allCases, id: \.self) { option in FilterChip(title: option.title, isOn: kind == option) { model.captureKind = option } }
+                Spacer()
+                Text("⇥ switches").font(Theme.small).foregroundStyle(Theme.ink3).accessibilityHidden(true)
+            }
+            Composer(prompt: kind == .idea ? "What’s on your mind?" : kind == .task ? "What needs doing?" : "Remind me to…", text: $model.captureDraft, focusRequest: model.focusRequest, submit: save) { EmptyView() }
+            if !model.captureDraft.isEmpty {
+                switch kind {
+                case .idea:
+                    let labels = parser.idea(model.captureDraft).labels
+                    if !labels.isEmpty { FlowLayout(spacing: 4) { ForEach(labels, id: \.self) { LabelChip(label: $0) } } }
+                case .task: ParsedPreview(parsed: parser.issue(model.captureDraft), isTask: true, model: model)
+                case .reminder: ParsedPreview(parsed: parser.reminder(model.captureDraft), model: model)
+                }
+            }
+        }
+        .padding(12).frame(width: 440)
+        .foregroundStyle(Theme.ink)
+        .environment(\.accent, model.accent).tint(model.accent.color)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in resized() }
+    }
+
+    private func save() {
+        let text = model.captureDraft
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let parser = QuickParse(calendar: model.calendar)
+        let isSaved = switch model.captureKind {
+        case .idea: model.addIdea(text)
+        case .task: model.addIssue(parser.issue(text)) != nil
+        case .reminder: model.addReminder(parser.reminder(text))
+        }
+        // Kept if saving failed, so the words are not lost.
+        if isSaved { model.captureDraft = ""; close() }
+    }
+}

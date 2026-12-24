@@ -1,0 +1,273 @@
+import VersoCore
+import SwiftUI
+
+struct WatchView: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        if model.editingWatch != nil {
+            WatchEditor(draft: Binding { model.editingWatch ?? WatchDraft(kind: .price) } set: { if model.editingWatch != nil { model.editingWatch = $0 } }, model: model)
+        } else {
+            VStack(spacing: 0) {
+                let unseen = model.store.alerts.count { !$0.seen }
+                HStack(spacing: 6) {
+                    PageSwitch(pages: [("Watching", model.store.watches.count, false), ("Alerts", unseen > 0 ? unseen : model.store.alerts.count, unseen > 0)],
+                               selected: model.watchPage == .list ? 0 : 1) { model.watchPage = $0 == 0 ? .list : .alerts }
+                    Spacer()
+                    if model.watchPage == .alerts, !model.store.alerts.isEmpty { Button("Clear") { model.store.clearAlerts() }.buttonStyle(QuietButtonStyle()) }
+                    Menu {
+                        ForEach(model.watchKinds) { kind in Button { model.edit(WatchDraft(kind: kind)) } label: { Image(systemName: kind.symbol); Text(kind.title) } }
+                    } label: { Text("Watch something") }
+                        .menuStyle(.button).buttonStyle(PrimaryButtonStyle()).menuIndicator(.hidden).fixedSize()
+                }
+                .padding(.horizontal, Theme.gutter).padding(.bottom, 12)
+                if !model.prefs.usesBubble, !model.canNotify, !model.store.watches.isEmpty { NotificationsOff(model: model) }
+                if model.watchPage == .alerts { AlertList(model: model) } else { list }
+            }
+        }
+    }
+
+    @ViewBuilder private var list: some View {
+        let store = model.store
+        let shown = store.watches.filter { model.watchFilter.allows($0, labels: $0.labels, now: model.now, calendar: model.calendar) }
+        if store.watches.isEmpty { templates } else {
+            FilterBar(filter: $model.watchFilter, groups: Filter<WatchGroup>.groups(in: store.watches, now: model.now, calendar: model.calendar),
+                      labels: Filter<WatchGroup>.labels(in: store.watches.map(\.labels)), total: store.watches.count)
+            if shown.isEmpty { EmptyNote(title: "No matches", text: "Nothing fits these filters together.") }
+            ScrollView {
+                LazyVStack(spacing: 8) { ForEach(shown) { WatchRow(watch: $0, model: model) } }.padding(.horizontal, Theme.gutter).padding(.bottom, 56)
+            }
+        }
+    }
+
+    private var templates: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("What should Verso keep an eye on?").font(Theme.title)
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 10) {
+                    ForEach(model.watchKinds) { kind in TemplateCard(kind: kind, tint: model.accent.color) { model.edit(WatchDraft(kind: kind)) } }
+                }
+            }
+            .padding(.horizontal, Theme.gutter).padding(.top, 8).padding(.bottom, 40)
+        }
+    }
+}
+
+struct TemplateCard: View {
+    let kind: WatchDraft.Kind
+    let tint: Color
+    let action: () -> Void
+    @State private var isHovering = false
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 5) {
+                Image(systemName: kind.symbol).font(.system(size: 16, weight: .medium)).foregroundStyle(tint).frame(height: 22)
+                Text(kind.title).font(Theme.strong).foregroundStyle(Theme.ink)
+                Text(kind.example).font(Theme.small).foregroundStyle(Theme.ink2).lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+            .background(isHovering ? Theme.hover : Theme.raised, in: .rect(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain).onHover { isHovering = $0 }
+    }
+}
+
+struct WatchRow: View {
+    let watch: Watch
+    let model: AppModel
+    @State private var isHovering = false
+    @State private var samples: [Double] = []
+
+    private var status: (color: Color, text: String) {
+        if watch.paused { return (Theme.ink3, "Paused") }
+        if watch.rule == .outage, watch.state.holds == true { return (Theme.late, "Down: \(watch.state.problem ?? "not answering")") }
+        if let problem = watch.state.problem, watch.state.failures > 0 { return (Theme.warn, problem) }
+        if let muted = watch.mutedUntil, muted > model.now { return (Theme.ink3, "Muted until \(Due.clock(muted, calendar: model.calendar))") }
+        guard let checked = watch.checkedAt else { return (Theme.ink3, watch.source.isInstant ? "Waiting for something to happen" : "Checking for the first time…") }
+        let ago = Self.ago(checked, now: model.now)
+        return (Theme.good, watch.source.isInstant ? "Last change \(ago)" : "Checked \(ago)")
+    }
+
+    static func ago(_ date: Date, now: Date) -> String {
+        let seconds = now.timeIntervalSince(date)
+        return seconds < 60 ? "just now" : date.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
+    }
+
+    var body: some View {
+        let status = status
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: watch.source.symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(watch.paused ? Theme.ink3 : model.accent.color).frame(width: 20, height: 20)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(watch.name).font(Theme.strong).lineLimit(1)
+                    Spacer(minLength: 8)
+                    if let value = watch.state.value, watch.rule != .outage || watch.state.holds != true { Text(value).font(.system(size: 13, weight: .medium)).monospacedDigit().lineLimit(1).truncationMode(.tail).frame(maxWidth: 190, alignment: .trailing) }
+                }
+                Text(watch.summary).font(Theme.small).foregroundStyle(Theme.ink2).lineLimit(1)
+                HStack(spacing: 5) {
+                    Circle().fill(status.color).frame(width: 6, height: 6)
+                    Text(status.text).font(Theme.small).foregroundStyle(status.color == Theme.good ? Theme.ink3 : status.color).lineLimit(2)
+                    Spacer(minLength: 8)
+                    if samples.count > 2 { Sparkline(values: samples, tint: model.accent.color).frame(width: 84, height: 18) }
+                }
+                if !watch.labels.isEmpty { FlowLayout(spacing: 4) { ForEach(watch.labels, id: \.self) { LabelChip(label: $0) } } }
+            }
+        }
+        .padding(12)
+        .background(isHovering ? Theme.hover : Theme.raised, in: .rect(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
+        .contentShape(.rect)
+        .onTapGesture(perform: edit)
+        .overlay(alignment: .bottomTrailing) {
+            RowButtons(when: isHovering) {
+                if !watch.source.isInstant, !watch.paused { IconButton(symbol: "arrow.clockwise", name: "Check now") { model.engine.checkNow(watch.id) } }
+                IconButton(symbol: watch.paused ? "play" : "pause", name: watch.paused ? "Resume" : "Pause") { var changed = watch; changed.paused.toggle(); model.store.updateWatch(changed) }
+                LabelButton(labels: watch.labels, known: model.store.allLabels) { var changed = watch; changed.labels = $0; model.store.updateWatch(changed) }
+                Menu { menu } label: { Image(systemName: "ellipsis").frame(width: 26, height: 26).contentShape(.rect) }
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).foregroundStyle(Theme.ink2).fixedSize().accessibilityLabel("More for \(watch.name)")
+            }
+            .padding(6)
+        }
+        .onHover { isHovering = $0 }
+        .contextMenu { menu }
+        .onChange(of: watch.checkedAt, initial: true) { samples = watch.state.number == nil ? [] : model.store.samples(of: watch.id) }
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(named: "Edit", edit)
+    }
+
+    private func edit() { model.edit(watch) }
+
+    @ViewBuilder private var menu: some View {
+        Button("Edit", action: edit)
+        if let link = watch.source.link, let url = URL(string: link) {
+            Button(url.isFileURL ? "Show in Finder" : "Open") { if url.isFileURL { NSWorkspace.shared.activateFileViewerSelecting([url]) } else { NSWorkspace.shared.open(url) } }
+        }
+        if let muted = watch.mutedUntil, muted > model.now { Button("Unmute") { var changed = watch; changed.mutedUntil = nil; model.store.updateWatch(changed) } } else {
+            Button("Mute for 1 hour") { mute(3600) }
+            Button("Mute for a day") { mute(86400) }
+        }
+        Divider()
+        Button("Stop watching", role: .destructive) { model.delete(watch) }
+    }
+
+    private func mute(_ seconds: Double) { var changed = watch; changed.mutedUntil = .now.addingTimeInterval(seconds); model.store.updateWatch(changed); model.say("Still watching, but quietly") }
+}
+
+/// The last measurements as a line, with the latest marked.
+struct Sparkline: View {
+    let values: [Double]
+    let tint: Color
+    var body: some View {
+        Canvas { context, size in
+            guard let low = values.min(), let high = values.max(), values.count > 1 else { return }
+            let span = high - low
+            func point(_ i: Int) -> CGPoint {
+                CGPoint(x: 1 + (size.width - 5) * CGFloat(i) / CGFloat(values.count - 1), y: 2 + (size.height - 4) * (span > 0 ? 1 - CGFloat((values[i] - low) / span) : 0.5))
+            }
+            var line = Path()
+            line.move(to: point(0))
+            for i in 1..<values.count { line.addLine(to: point(i)) }
+            context.stroke(line, with: .color(tint), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+            let end = point(values.count - 1)
+            context.fill(Path(ellipseIn: CGRect(x: end.x - 2, y: end.y - 2, width: 4, height: 4)), with: .color(tint))
+        }
+        .accessibilityLabel("Recent values, from \(WatchJudge.plain(values.min() ?? 0)) to \(WatchJudge.plain(values.max() ?? 0))")
+    }
+}
+
+struct AlertList: View {
+    let model: AppModel
+    /// Which alerts were new when the page opened, so they stay marked while being read.
+    @State private var fresh: Set<Int> = []
+
+    var body: some View {
+        let alerts = model.store.alerts
+        if alerts.isEmpty { EmptyNote(title: "All quiet", text: "When a watch notices something, it shows up here with the details.") } else {
+            ScrollView {
+                LazyVStack(spacing: 8) {
+                    ForEach(alerts) { alert in AlertRow(alert: alert, isNew: fresh.contains(alert.id), model: model) }
+                }
+                .padding(.horizontal, Theme.gutter).padding(.bottom, 56)
+            }
+            .onChange(of: model.isOpen ? alerts.first?.id : nil, initial: true) {
+                // This page can also exist while the panel is closed. Nobody has seen anything then.
+                guard model.isOpen else { return }
+                fresh.formUnion(model.store.alerts.filter { !$0.seen }.map(\.id))
+                model.store.markAlertsSeen()
+            }
+        }
+    }
+}
+
+/// What an alert leaves to do. Each of them can be put on the board, once.
+private struct TodoList: View {
+    let alert: Alert
+    let model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            ForEach(Array(alert.todos.enumerated()), id: \.offset) { index, todo in
+                HStack(alignment: .top, spacing: 4) {
+                    if todo.task == nil {
+                        IconButton(symbol: "plus.circle", name: "Add “\(todo.text)” to your tasks", tint: todo.whose == .mine ? model.accent.color : Theme.ink2, size: 22) { model.addTasks(from: alert, [index]) }
+                    } else {
+                        Image(systemName: "checkmark.circle.fill").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.good).frame(width: 22, height: 22).accessibilityLabel("On your board")
+                    }
+                    Text("\(Text(todo.who.map { $0 + "  " } ?? "").foregroundStyle(Theme.ink3))\(Text(todo.text).foregroundStyle(todo.task == nil && todo.whose != .others ? Theme.ink : Theme.ink2))")
+                        .font(.system(size: 13)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).padding(.top, 3)
+                }
+            }
+        }
+        .padding(.leading, -5)
+    }
+}
+
+extension Alert {
+    /// The to-dos of this kind that are not on the board yet, by their place in the list.
+    func waiting(_ whose: Todo.Whose) -> [Int] { todos.indices.filter { todos[$0].whose == whose && todos[$0].task == nil } }
+}
+
+struct AlertRow: View {
+    let alert: Alert
+    let isNew: Bool
+    let model: AppModel
+    private var tint: Color { switch alert.level { case .info: model.accent.color; case .good: Theme.good; case .warning: Theme.late } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Circle().fill(tint).frame(width: 7, height: 7).opacity(isNew ? 1 : 0.35)
+                Text(alert.title).font(Theme.strong).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Text(WatchRow.ago(alert.createdAt, now: model.now)).font(Theme.small).foregroundStyle(Theme.ink3).lineLimit(1)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                if !alert.body.isEmpty { Text(alert.body).font(Theme.body).foregroundStyle(Theme.ink).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
+                if !alert.details.isEmpty {
+                    Grid(alignment: .topLeading, horizontalSpacing: 10, verticalSpacing: 3) {
+                        ForEach(Array(alert.details.enumerated()), id: \.offset) { _, detail in
+                            GridRow {
+                                Text(detail.label).foregroundStyle(Theme.ink3)
+                                Text(detail.value).foregroundStyle(Theme.ink2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    .font(Theme.small)
+                }
+                if !alert.todos.isEmpty { TodoList(alert: alert, model: model) }
+                let mine = alert.waiting(.mine), place = alert.link.flatMap(AppModel.destination)
+                if mine.count > 1 || place != nil {
+                    HStack(spacing: 8) {
+                        if mine.count > 1 { Button("Add my \(mine.count) to-dos") { model.addTasks(from: alert, mine) } }
+                        if let place { Button(AppModel.invitation(place)) { model.open(alert) } }
+                    }
+                    .buttonStyle(QuietButtonStyle())
+                }
+            }
+            .padding(.leading, 14)
+        }
+        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.raised, in: .rect(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(isNew ? tint.opacity(0.6) : Theme.line))
+        .accessibilityElement(children: .contain)
+    }
+}

@@ -1,0 +1,290 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+import simd
+import UniformTypeIdentifiers
+
+/// Turns a picture with a coloured backdrop, or a whole sheet of frames, into something that can float.
+///
+/// Image generators make stills, not animations. What they can do is draw all the frames next to each other on plain
+/// green. This cuts such a sheet apart, takes the green away and writes an ordinary animated PNG.
+enum SpriteSheet {
+    struct Grid: Equatable { var columns: Int, rows: Int }
+
+    /// Pixels as four bytes each, premultiplied RGBA.
+    struct Pixels {
+        let width: Int, height: Int
+        var bytes: [UInt8]
+
+        init?(_ image: CGImage) {
+            (width, height) = (image.width, image.height)
+            bytes = [UInt8](repeating: 0, count: width * height * 4)
+            let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+                guard let context = Self.context(buffer.baseAddress, width, height) else { return false }
+                context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+                return true
+            }
+            if !drawn { return nil }
+        }
+
+        init(width: Int, height: Int) { (self.width, self.height) = (width, height); bytes = [UInt8](repeating: 0, count: width * height * 4) }
+
+        private static func context(_ data: UnsafeMutableRawPointer?, _ width: Int, _ height: Int) -> CGContext? {
+            CGContext(data: data, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        }
+
+        func image() -> CGImage? {
+            var copy = bytes
+            return copy.withUnsafeMutableBytes { Self.context($0.baseAddress, width, height)?.makeImage() }
+        }
+
+        /// The area that has anything in it. Specks that are almost transparent do not count.
+        func content(in area: (x: Range<Int>, y: Range<Int>), threshold: UInt8 = 40) -> (x: Range<Int>, y: Range<Int>, count: Int)? {
+            var left = Int.max, right = -1, top = Int.max, bottom = -1, count = 0
+            for y in area.y { for x in area.x where bytes[(y * width + x) * 4 + 3] > threshold { left = min(left, x); right = max(right, x); top = min(top, y); bottom = max(bottom, y); count += 1 } }
+            return right < 0 ? nil : (left..<right + 1, top..<bottom + 1, count)
+        }
+    }
+
+    /// Imports a still picture if its backdrop is a strong plain colour. Returns the new file, or nil when the picture is
+    /// something else and should be used as it is.
+    static func convert(_ url: URL, into folder: URL, pose: Pose) throws -> URL? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(source) == 1,
+              let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = info[kCGImagePropertyPixelWidth] as? Int, let height = info[kCGImagePropertyPixelHeight] as? Int, width * height <= 40_000_000,
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil), var pixels = Pixels(image), removeBackdrop(&pixels) else { return nil }
+        removeLines(&pixels)
+        let frames: [CGImage]
+        if let grid = grid(of: pixels) { frames = cut(pixels, grid, stands: pose != .held) } else if let single = trimmed(pixels) { frames = [single] } else { return nil }
+        guard !frames.isEmpty else { return nil }
+        // Resting needs three poses only. The rest is made from them when the icon is loaded.
+        let rest = pose == .idle ? restingPoses(frames) : nil
+        let target = folder.appending(path: "\(pose.rawValue)-\(UUID().uuidString.prefix(8))" + (rest == nil ? ".png" : Resting.mark))
+        try write(rest ?? sequence(frames, for: pose), to: target)
+        return target
+    }
+
+    // MARK: The backdrop
+
+    /// Takes away a plain, strongly coloured backdrop, including where it shows through between arm and body. Returns false,
+    /// changing nothing, when there is none.
+    static func removeBackdrop(_ pixels: inout Pixels) -> Bool {
+        let (w, h) = (pixels.width, pixels.height)
+        guard w > 8, h > 8 else { return false }
+        func color(_ x: Int, _ y: Int) -> SIMD3<Float> { let i = (y * w + x) * 4; return SIMD3(Float(pixels.bytes[i]), Float(pixels.bytes[i + 1]), Float(pixels.bytes[i + 2])) }
+        // The frame around the picture tells what the backdrop is. If a line was drawn around everything, a little further in does.
+        func backdrop(at inset: Int) -> SIMD3<Float>? {
+            var edge: [SIMD3<Float>] = []
+            for x in stride(from: inset, to: w - inset, by: max(1, w / 200)) { edge.append(color(x, inset)); edge.append(color(x, h - 1 - inset)) }
+            for y in stride(from: inset, to: h - inset, by: max(1, h / 200)) { edge.append(color(inset, y)); edge.append(color(w - 1 - inset, y)) }
+            let usual = SIMD3(median(edge.map(\.x)), median(edge.map(\.y)), median(edge.map(\.z)))
+            return edge.count(where: { distance($0, usual) < 40 }) > edge.count * 9 / 10 ? usual : nil
+        }
+        func isStrong(_ c: SIMD3<Float>) -> Bool { c.max() - c.min() > 90 }
+        guard let backdrop = [backdrop(at: 1), backdrop(at: max(2, min(w, h) / 80))].compactMap({ $0 }).first(where: isStrong) else { return false }
+        // Only green, blue or magenta. White or grey could be part of the figure as well.
+        let strong = backdrop.y - max(backdrop.x, backdrop.z) > 90 ? 1 : backdrop.z - max(backdrop.x, backdrop.y) > 90 ? 2 : min(backdrop.x, backdrop.z) - backdrop.y > 90 ? 3 : 0
+        guard strong > 0 else { return false }
+
+        /// How much of the backdrop's own colour is in a pixel.
+        func excess(_ c: SIMD3<Float>) -> Float { switch strong { case 1: c.y - max(c.x, c.z); case 2: c.z - max(c.x, c.y); default: min(c.x, c.z) - c.y } }
+        let full = excess(backdrop)
+        // A dark green that is nowhere near the backdrop is not a mixture with it. It belongs there, as in a flag or a tree. A
+        // shadow on the backdrop is different: it has no red or blue in it at all.
+        func isOwnGreen(_ c: SIMD3<Float>) -> Bool { strong == 1 && c.y < 190 && c.x + c.z > c.y * 0.3 }
+        let edge = pixels.bytes.withUnsafeBufferPointer { bytes in
+            within(max(3, w / 500), width: w, height: h) { p in excess(SIMD3(Float(bytes[p * 4]), Float(bytes[p * 4 + 1]), Float(bytes[p * 4 + 2]))) / full >= 0.86 }
+        }
+        pixels.bytes.withUnsafeMutableBufferPointer { bytes in
+            for i in stride(from: 0, to: bytes.count, by: 4) {
+                var c = SIMD3(Float(bytes[i]), Float(bytes[i + 1]), Float(bytes[i + 2]))
+                let share = excess(c) / full
+                if share <= 0.06 || (!edge[i / 4] && isOwnGreen(c)) { continue }
+                let alpha = share >= 0.86 ? 0 : 1 - (share - 0.06) / 0.80
+                if alpha <= 0.02 { bytes[i] = 0; bytes[i + 1] = 0; bytes[i + 2] = 0; bytes[i + 3] = 0; continue }
+                // An edge pixel is part figure, part backdrop. Take the backdrop's part out, then any tint it left behind.
+                c = simd_clamp((c - backdrop * (1 - alpha)) / alpha, SIMD3(repeating: 0), SIMD3(repeating: 255))
+                switch strong { case 1: c.y = min(c.y, max(c.x, c.z)); case 2: c.z = min(c.z, max(c.x, c.y)); default: let m = min(c.x, c.z) - c.y; if m > 0 { c.x -= m; c.z -= m } }
+                bytes[i] = UInt8(c.x * alpha); bytes[i + 1] = UInt8(c.y * alpha); bytes[i + 2] = UInt8(c.z * alpha); bytes[i + 3] = UInt8(alpha * 255)
+            }
+        }
+        if strong == 1 { calmEdges(&pixels) }
+        return true
+    }
+
+    /// Everything that is no further than `reach` from something: first along the rows, then along the columns.
+    private static func within(_ reach: Int, width w: Int, height h: Int, of isIt: (Int) -> Bool) -> [Bool] {
+        var isNear = [Bool](repeating: false, count: w * h), row = isNear
+        for y in 0..<h {
+            var last = -reach - 1
+            for x in 0..<w { if isIt(y * w + x) { last = x }; if x - last <= reach { row[y * w + x] = true } }
+            last = w + reach + 1
+            for x in stride(from: w - 1, through: 0, by: -1) { if isIt(y * w + x) { last = x }; if last - x <= reach { row[y * w + x] = true } }
+        }
+        for x in 0..<w {
+            var last = -reach - 1
+            for y in 0..<h { if row[y * w + x] { last = y }; if y - last <= reach { isNear[y * w + x] = true } }
+            last = h + reach + 1
+            for y in stride(from: h - 1, through: 0, by: -1) { if row[y * w + x] { last = y }; if last - y <= reach { isNear[y * w + x] = true } }
+        }
+        return isNear
+    }
+
+    /// Generated pictures are saved with coarse colour, so the green also bleeds a few pixels into the figure. On skin that
+    /// looks sickly. Near the edges, pale warm colours lose what they have too much of. A strong yellow is meant to be yellow.
+    private static func calmEdges(_ pixels: inout Pixels, reach: Int = 4) {
+        let (w, h) = (pixels.width, pixels.height)
+        let isNear = pixels.bytes.withUnsafeBufferPointer { bytes in within(reach, width: w, height: h) { bytes[$0 * 4 + 3] < 128 } }
+        pixels.bytes.withUnsafeMutableBufferPointer { bytes in
+            for p in 0..<w * h where isNear[p] {
+                let i = p * 4, r = Float(bytes[i]), g = Float(bytes[i + 1]), b = Float(bytes[i + 2])
+                guard bytes[i + 3] > 0, r >= b, r > 0 else { continue }
+                let excess = g - (r + b) / 2 * 1.05
+                guard excess > 0 else { continue }
+                let pale = min(max((b / r - 0.30) / 0.25, 0), 1)
+                bytes[i + 1] = UInt8(g - excess * pale)
+            }
+        }
+    }
+
+    /// Some generators draw thin lines between the cells although they were asked not to. Nothing else reaches from one edge
+    /// to the other and is only a few pixels thin.
+    static func removeLines(_ pixels: inout Pixels) {
+        let (w, h) = (pixels.width, pixels.height)
+        /// Runs of rows or columns that are solid almost all the way.
+        func lines(_ count: Int, _ length: Int, _ alpha: (Int, Int) -> UInt8) -> [Range<Int>] {
+            let solid = (0..<count).map { i in (0..<length).count { alpha(i, $0) > 40 } > length * 95 / 100 }
+            var runs: [Range<Int>] = [], start: Int?
+            for i in 0...count {
+                if i < count, solid[i] { start = start ?? i } else if let from = start { runs.append(from..<i); start = nil }
+            }
+            return runs.filter { $0.count <= max(6, count / 150) }
+        }
+        let columns = lines(w, h) { x, y in pixels.bytes[(y * w + x) * 4 + 3] }, rows = lines(h, w) { y, x in pixels.bytes[(y * w + x) * 4 + 3] }
+        /// The line itself goes completely, and so does the faint edge it leaves on both sides.
+        func wipe(_ line: Range<Int>, _ count: Int, _ length: Int, _ index: (Int, Int) -> Int) {
+            for i in max(0, line.lowerBound - 2)..<min(count, line.upperBound + 2) {
+                for j in 0..<length {
+                    let at = index(i, j) * 4
+                    if line.contains(i) || pixels.bytes[at + 3] < 200 { for c in 0..<4 { pixels.bytes[at + c] = 0 } }
+                }
+            }
+        }
+        for line in columns { wipe(line, w, h) { $1 * w + $0 } }
+        for line in rows { wipe(line, h, w) { $0 * w + $1 } }
+    }
+
+    private static func median(_ values: [Float]) -> Float { values.sorted()[values.count / 2] }
+    private static func distance(_ a: SIMD3<Float>, _ b: SIMD3<Float>) -> Float { let d = abs(a - b); return max(d.x, d.y, d.z) }
+
+    // MARK: The grid
+
+    static func cells(_ w: Int, _ h: Int, _ grid: Grid) -> [(x: Range<Int>, y: Range<Int>)] {
+        (0..<grid.rows).flatMap { row in (0..<grid.columns).map { column in (column * w / grid.columns..<(column + 1) * w / grid.columns, row * h / grid.rows..<(row + 1) * h / grid.rows) } }
+    }
+
+    /// Finds how the sheet is divided: the finest even grid whose lines run through empty space and whose cells all hold a
+    /// figure. Cells at the end may be empty. nil for a single picture.
+    static func grid(of pixels: Pixels) -> Grid? {
+        let (w, h) = (pixels.width, pixels.height)
+        // The tip of a sword may touch the line. A figure in the way covers far more of it.
+        func isClear(column x: Int) -> Bool { (0..<h).count { pixels.bytes[($0 * w + x) * 4 + 3] > 40 } <= h * 3 / 200 }
+        func isClear(row y: Int) -> Bool { (0..<w).count { pixels.bytes[(y * w + $0) * 4 + 3] > 40 } <= w * 3 / 200 }
+        var best: Grid?
+        for rows in 1...6 where (1..<max(rows, 1)).allSatisfy({ isClear(row: $0 * h / rows) }) {
+            for columns in 1...8 where rows * columns > 1 && rows * columns > (best.map { $0.rows * $0.columns } ?? 1) {
+                guard (1..<max(columns, 1)).allSatisfy({ isClear(column: $0 * w / columns) }) else { continue }
+                let filled = cells(w, h, Grid(columns: columns, rows: rows)).map { isFigure($0, pixels) }
+                let count = filled.lastIndex(of: true).map { $0 + 1 } ?? 0
+                // No holes, and at most a row's worth of empty cells at the end.
+                if count > 1, filled.prefix(count).allSatisfy({ $0 }), rows * columns - count < columns { best = Grid(columns: columns, rows: rows) }
+            }
+        }
+        return best
+    }
+
+    /// Something of substance, not just a small mark in an otherwise empty cell.
+    static func isFigure(_ cell: (x: Range<Int>, y: Range<Int>), _ pixels: Pixels) -> Bool {
+        guard let content = pixels.content(in: cell) else { return false }
+        return content.count > cell.x.count * cell.y.count / 25 && content.y.count > cell.y.count / 3
+    }
+
+    /// Cuts out the frames, all the same size, with small wobbles between them evened out. A figure that hangs in the air has no
+    /// place where it stands.
+    static func cut(_ pixels: Pixels, _ grid: Grid, stands isStanding: Bool = true) -> [CGImage] {
+        let cells = cells(pixels.width, pixels.height, grid).filter { isFigure($0, pixels) }
+        let size = (w: pixels.width / grid.columns, h: pixels.height / grid.rows)
+
+        /// Where the figure stands: the middle of its lowest part, measured from the corner of its cell.
+        func feet(_ cell: (x: Range<Int>, y: Range<Int>)) -> (x: Double, y: Double) {
+            guard let content = pixels.content(in: cell) else { return (0, 0) }
+            let low = content.y.upperBound - max(2, content.y.count / 10)..<content.y.upperBound
+            var sum = 0.0, count = 0.0
+            for y in low { for x in content.x where pixels.bytes[(y * pixels.width + x) * 4 + 3] > 40 { sum += Double(x); count += 1 } }
+            return ((count > 0 ? sum / count : 0) - Double(cell.x.lowerBound), Double(content.y.upperBound - cell.y.lowerBound))
+        }
+        let stands = cells.map(feet)
+        guard !stands.isEmpty else { return [] }
+        let usual = (x: stands.map(\.x).sorted()[stands.count / 2], y: stands.map(\.y).sorted()[stands.count / 2])
+        /// A step of a few pixels is a drawing error. A bigger one, such as a jump, was meant.
+        func wobble(_ value: Double, _ usual: Double, _ full: Int) -> Int { let off = value - usual; return isStanding && abs(off) < Double(full) * 0.035 ? Int(off.rounded()) : 0 }
+
+        var frames: [Pixels] = zip(cells, stands).map { cell, stand in
+            var frame = Pixels(width: size.w, height: size.h)
+            let (dx, dy) = (wobble(stand.x, usual.x, size.w), wobble(stand.y, usual.y, size.h))
+            for y in 0..<size.h {
+                for x in 0..<size.w {
+                    // Never reads beyond its own cell, so nothing of a neighbour slips in.
+                    let from = (x: cell.x.lowerBound + x + dx, y: cell.y.lowerBound + y + dy)
+                    guard cell.x.contains(from.x), cell.y.contains(from.y) else { continue }
+                    let a = (from.y * pixels.width + from.x) * 4, b = (y * size.w + x) * 4
+                    for c in 0..<4 { frame.bytes[b + c] = pixels.bytes[a + c] }
+                }
+            }
+            return frame
+        }
+        // One common crop for all frames, or the figure would jump about.
+        let areas = frames.compactMap { $0.content(in: (0..<size.w, 0..<size.h), threshold: 12) }
+        guard let left = areas.map(\.x.lowerBound).min(), let right = areas.map(\.x.upperBound).max(), let top = areas.map(\.y.lowerBound).min(), let bottom = areas.map(\.y.upperBound).max() else { return [] }
+        let crop = CGRect(x: left, y: top, width: right - left, height: bottom - top)
+        defer { frames = [] }
+        return frames.compactMap { $0.image()?.cropping(to: crop) }
+    }
+
+    private static func trimmed(_ pixels: Pixels) -> CGImage? {
+        guard let content = pixels.content(in: (0..<pixels.width, 0..<pixels.height), threshold: 12) else { return nil }
+        return pixels.image()?.cropping(to: CGRect(x: content.x.lowerBound, y: content.y.lowerBound, width: content.x.count, height: content.y.count))
+    }
+
+    // MARK: Timing
+
+    /// Puts the frames in playing order with their durations. Evenly timed, everything would look like a machine: a breath is
+    /// slow, a blink is quick, and a strike needs a moment before and after it.
+    static func sequence(_ frames: [CGImage], for pose: Pose) -> [(image: CGImage, seconds: Double)] {
+        guard frames.count > 1 else { return frames.map { ($0, 1) } }
+        if pose.beats.count == frames.count { return Array(zip(frames, pose.beats)) }
+        if pose == .listening { return frames.map { ($0, 0.20) } }
+        // Lingers on the last frame, which is usually the one that shows something.
+        return frames.enumerated().map { ($0.element, $0.offset == frames.count - 1 ? 0.45 : 0.14) }
+    }
+
+    /// Standing with the eyes open, half closed and closed, where the script of an idle sheet puts them. In a file of their own
+    /// they are a figure that blinks every few seconds. nil for a sheet that follows some other script.
+    static func restingPoses(_ frames: [CGImage]) -> [(image: CGImage, seconds: Double)]? {
+        switch frames.count {
+        case 1: [(frames[0], 1)]
+        case 7, 8: [(frames[0], 4), (frames[5], 0.08), (frames[6], 0.10)]
+        case 15, 16: [(frames[0], 4), (frames[10], 0.08), (frames[8], 0.10)]
+        default: nil
+        }
+    }
+
+    static func write(_ frames: [(image: CGImage, seconds: Double)], to url: URL) throws {
+        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, frames.count, nil) else { throw IconProblem.unreadable }
+        CGImageDestinationSetProperties(destination, [kCGImagePropertyPNGDictionary: [kCGImagePropertyAPNGLoopCount: 0]] as CFDictionary)
+        for frame in frames {
+            CGImageDestinationAddImage(destination, frame.image, [kCGImagePropertyPNGDictionary: [kCGImagePropertyAPNGDelayTime: frame.seconds, kCGImagePropertyAPNGUnclampedDelayTime: frame.seconds]] as CFDictionary)
+        }
+        guard CGImageDestinationFinalize(destination) else { throw IconProblem.unreadable }
+    }
+}

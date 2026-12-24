@@ -1,0 +1,140 @@
+import AppKit
+@testable import VersoCore
+@testable import VersoUI
+
+@MainActor
+enum Shots {
+    static func run(folder: String, theme: String, only: String?, palette: String?) async throws {
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        let controller = try await makeController()
+        controller.start()
+        let model = controller.model
+        controller.prefs.appearance = theme == "dark" ? .dark : .light
+        if let id = palette.flatMap(Palette.ID.init) { controller.prefs.theme = id }
+        controller.prefs.opacity = 1    // glass only exists on a real screen
+        // Every page in a window of this size, such as "440x380"
+        if let size = ProcessInfo.processInfo.environment["VERSO_SIZE"]?.split(separator: "x").compactMap({ Double($0) }), size.count == 2 {
+            for tab in AppModel.Tab.allCases { controller.prefs.panelSizes[tab.rawValue] = CGSize(width: size[0], height: size[1]) }
+        }
+        try? await Task.sleep(for: .milliseconds(150))
+        func wanted(_ screen: String) -> Bool { only.map { $0.split(separator: ",").contains { screen.contains($0) } } ?? true }
+        func shoot(_ screen: String, _ window: NSWindow?) async {
+            guard wanted(screen) else { return }
+            try? await Task.sleep(for: .milliseconds(400))
+            guard let window, window.isVisible else { print("no visible window for \(screen): \(window.map { "\($0.frame) number \($0.windowNumber)" } ?? "nil")"); return }
+            if window.frame.height < 20 || window.frame.width < 20 { print("\(screen) has an odd size: \(window.frame)") }
+            Shell2.shoot(window, "\(folder)/\(screen)-\(theme).png")
+        }
+        func panel(_ screen: String, _ tab: AppModel.Tab, _ change: () -> Void = {}) async {
+            guard wanted(screen) else { return }
+            model.openIssue = nil; model.openReminder = nil; model.editingWatch = nil; model.showsSettings = false; model.isSearching = false
+            controller.showPanel(tab)
+            change()
+            await shoot(screen, controller.panel)
+        }
+        await panel("ideas", .ideas)
+        await panel("tasks", .tasks)
+        await panel("detail", .tasks) { model.openIssue = controller.store.issues.first { $0.kind == .bug && $0.completedAt == nil }?.id }
+        await panel("reminders", .reminders) { model.reminderDraft = "book a table friday at 8pm #family" }
+        await panel("editor", .reminders) { model.reminderDraft = ""; model.openReminder = controller.store.reminders.first { $0.title.hasPrefix("Pay") }?.id }
+        await panel("watch", .watch) { model.watchPage = .list }
+        await panel("json", .watch) { var draft = WatchDraft(kind: .json); draft.target = "https://api.example.com/v1/build"; draft.ruleKind = .above; draft.amount = "90"; model.editingWatch = draft }
+        await panel("moved", .watch) {
+            var draft = WatchDraft(Watch(id: 1, name: "Build", source: .page(url: "https://ci.example.com/build"), rule: .contains("passed"), headerVersion: 1), headers: ["Authorization": "Bearer 1"])
+            draft.target = "https://ci.example.org/build"; draft.addressChanged(); model.editingWatch = draft
+        }
+        await panel("gitlab", .watch) { var draft = WatchDraft(kind: .gitlab); draft.target = "https://gitlab.example.com"; draft.token = "glpat-0123456789abcdef"; model.editingWatch = draft }
+        if wanted("pipelines") {
+            // One on the list, as it looks after a while.
+            var state = WatchState()
+            (state.value, state.seenItems, state.gitlab) = ("1 running", [], GitLabMemory(account: "sam"))
+            controller.engine.stop()
+            if let id = controller.store.addWatch(name: "GitLab", source: .gitlab(server: "https://gitlab.example.com"), rule: .everything, every: 120, state: state) { controller.store.record(id, state: state, draft: nil, next: .now.addingTimeInterval(60)) }
+        }
+        await panel("pipelines", .watch) { model.watchPage = .list }
+        if ProcessInfo.processInfo.environment["VERSO_FIELDS"] != nil {
+            func fields(in view: NSView) -> [NSTextField] { ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(fields) }
+            for field in controller.panel?.contentView.map(fields) ?? [] where field.isEditable {
+                let prompt = field.placeholderAttributedString
+                let color = prompt.flatMap { $0.length > 0 ? $0.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor : nil }
+                print("field “\(field.stringValue)” prompt “\(prompt?.string ?? field.placeholderString ?? "")” colour \(color.map { "\($0)" } ?? "none")")
+            }
+        }
+        await panel("alerts", .watch) { model.watchPage = .alerts }
+        if wanted("meeting") {
+            controller.store.clearAlerts()
+            let wispr = try PretendWispr(for: controller)
+            try wispr.meet("a", "Quiz release planning", ago: 40, PretendWispr.planning)
+            controller.closePanel()
+            controller.prefs.usesBubble = true
+            _ = model.watchMeetings()
+            controller.engine.start()
+            for _ in 0..<60 where controller.store.alerts.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
+            try? await Task.sleep(for: .seconds(3))
+            await shoot("meeting-said", controller.bubble)
+            if let alert = controller.store.alerts.first { model.addTasks(from: alert, [3]) }
+            await panel("meeting-list", .watch) { model.watchPage = .alerts }
+            await panel("meeting-form", .watch) { model.editingWatch = WatchDraft(kind: .wispr) }
+        }
+        await panel("done", .done)
+        await panel("search", .ideas) { model.isSearching = true; model.searchText = "quiz" }
+        await panel("settings", .ideas) { model.showsSettings = true }
+        if wanted("animations") {
+            // Sheets or cut files named after their occasion, such as "bug.png", if a folder is given.
+            if let folder = ProcessInfo.processInfo.environment["VERSO_SHEETS"] {
+                for file in try FileManager.default.contentsOfDirectory(atPath: folder) {
+                    if let pose = Pose(rawValue: String(file.prefix { $0.isLetter })) { controller.usePose(pose, URL(filePath: folder).appending(path: file)) }
+                }
+                try? await Task.sleep(for: .seconds(3))
+            }
+            controller.showPanel(.ideas)
+            model.showsSettings = true
+            try? await Task.sleep(for: .milliseconds(500))
+            func lists(in view: NSView) -> [NSScrollView] { (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(lists) }
+            if let list = controller.panel?.contentView.map(lists)?.first { list.contentView.scroll(to: CGPoint(x: 0, y: 250)); list.reflectScrolledClipView(list.contentView) }
+            await shoot("animations", controller.panel)
+        }
+        if wanted("choices") {
+            controller.showPanel(.ideas)
+            model.showsSettings = true
+            controller.prefs.opacity = 0.317
+            controller.prefs.usesBubble = true
+            func lists(in view: NSView) -> [NSScrollView] { (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(lists) }
+            for y in stride(from: 0.0, to: 1300, by: 260) {
+                if let list = controller.panel?.contentView.map(lists)?.first { list.contentView.scroll(to: CGPoint(x: 0, y: y)); list.reflectScrolledClipView(list.contentView) }
+                try? await Task.sleep(for: .milliseconds(120))
+            }
+            controller.prefs.opacity = 1
+            await shoot("choices", controller.panel)
+        }
+        controller.closePanel()
+        controller.iconWindow.endPerformance()
+        await shoot("icon", controller.iconWindow)
+        if wanted("capture") {
+            controller.showCapture()
+            model.captureDraft = "Fix the export alert !high #work by friday"
+            await shoot("capture", controller.capture)
+            controller.capture?.orderOut(nil)
+        }
+        if wanted("wrapup") {
+            controller.wrapUp()
+            await shoot("wrapup", controller.bubble)
+            controller.notes.forEach(controller.dismiss)
+        }
+        if wanted("pipeline") {
+            controller.prefs.usesBubble = true
+            controller.say(SpeechNote(title: "quiz: pipeline passed", text: "Preload the next question while the student is still answering", details: [Detail("Branch", "feature/preload"), Detail("Took", "6 min")], tint: Theme.good,
+                                      choices: [.init(title: "Open", isMain: true) {}, .init(title: "Details") {}]))
+            try? await Task.sleep(for: .seconds(3))
+            await shoot("pipeline", controller.bubble)
+            controller.notes.forEach(controller.dismiss)
+        }
+        if wanted("bubble"), let alert = controller.store.alerts.first {
+            controller.prefs.usesBubble = true
+            controller.announce([alert])
+            await shoot("bubble", controller.bubble)
+        }
+        controller.stop()
+        try? FileManager.default.removeItem(at: controller.store.home.root)
+    }
+}

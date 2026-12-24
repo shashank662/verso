@@ -1,0 +1,647 @@
+import AppKit
+@testable import VersoCore
+@testable import VersoUI
+
+/// Real windows on the move: thrown, caught, sent around and interrupted.
+extension Drive {
+    private static var now: Double { ProcessInfo.processInfo.systemUptime }
+
+    /// Takes hold of the icon in its middle and moves it, one step a frame.
+    private static func pull(_ window: IconWindow, by distance: CGVector, steps: Int, letGo: Bool = true, waiting: Int = 0) async {
+        let start = CGPoint(x: window.pictureFrame.midX, y: window.pictureFrame.midY)
+        window.icon.press(at: start, time: now)
+        for i in 1...steps {
+            await pause(8)
+            window.icon.drag(to: CGPoint(x: start.x + distance.dx * Double(i) / Double(steps), y: start.y + distance.dy * Double(i) / Double(steps)), at: now)
+        }
+        if waiting > 0 { await pause(waiting) }
+        if letGo { window.icon.release(clicks: 1, at: now) }
+    }
+
+    static func flight() async throws {
+        let controller = try await makeController(demo: false)
+        controller.start()
+        let window = controller.iconWindow, icon = window.icon, prefs = controller.prefs, screen = NSScreen.screens[0].frame
+        // One display, whatever is plugged in.
+        icon.displays = { [screen] }
+        func place(_ x: Double, _ y: Double) { icon.halt(); window.setFrameOrigin(CGPoint(x: screen.minX + x, y: screen.minY + y)) }
+        func rest() async { await eventually("it comes to rest") { !icon.isHeld && Motion.running == 0 } }
+
+        // Thrown
+        place(screen.width - 300, 300)
+        await pull(window, by: CGVector(dx: -160, dy: 60), steps: 10)
+        let atRelease = window.pictureFrame.origin
+        expect(icon.isHeld, "after a throw it is on its way")
+        guard let goal = icon.destination else { expect(false, "it knows where it will land"); return finish(controller) }
+        expect(goal.x < atRelease.x - 80 && goal.y > atRelease.y + 20, "in the direction of the hand", "\(atRelease) → \(goal)")
+        var last = atRelease.x, steps: [Double] = []
+        var widest = 0.0
+        for _ in 0..<12 { widest = max(widest, abs(icon.swing.value)); await pause(30); steps.append(last - window.pictureFrame.minX); last = window.pictureFrame.minX }
+        // A display that sleeps shows no pictures in between, and everything goes straight to its place.
+        if CGDisplayIsAsleep(CGMainDisplayID()) == 0 {
+            expect(steps[0] > 3 && steps.allSatisfy { $0 >= -0.6 }, "it glides on without a break", "\(steps)")
+            expect(steps[0] > steps[10], "and gets slower", "\(steps)")
+            expect(widest > 0.06 && widest < 0.6, "it leans into the movement", "\(widest)")
+        } else { print("  – [flight] the display is asleep, so nothing can be said about the way there") }
+        await rest()
+        expect(icon.swing.value == 0 || abs(icon.swing.value) < 0.003, "and hangs straight again", "\(icon.swing.value)")
+        expect(hypot(window.pictureFrame.minX - goal.x, window.pictureFrame.minY - goal.y) < 9, "it lands where it was going", "\(goal) \(window.pictureFrame.origin)")
+        let landed = Placement.origin(for: prefs.place, size: window.pictureFrame.size, screens: [(Placement.id(of: NSScreen.screens[0]), screen, screen)])
+        expect(hypot(window.pictureFrame.minX - landed.x, window.pictureFrame.minY - landed.y) < 1, "and that place is remembered", "\(landed) \(window.pictureFrame.origin)")
+
+        // Put down
+        place(700, 400)
+        await pull(window, by: CGVector(dx: 90, dy: 0), steps: 14, waiting: 160)
+        let putDown = window.pictureFrame.origin
+        expect(!icon.isHeld, "held still and let go, it stays")
+        await pause(250)
+        expect(window.pictureFrame.origin == putDown, "exactly there")
+
+        // Thrown at an edge, much too hard
+        for (name, way) in [("right", CGVector(dx: 700, dy: 0)), ("left", CGVector(dx: -700, dy: 0)), ("top", CGVector(dx: 0, dy: 420)), ("bottom", CGVector(dx: 0, dy: -420)), ("corner", CGVector(dx: 600, dy: -400))] {
+            place(way.dx > 0 ? screen.width - 900 : 860, way.dy > 0 ? screen.height - 520 : 480)
+            await pull(window, by: way, steps: 8)
+            var farthest = 0.0
+            while icon.isHeld, farthest < 1000 {
+                let picture = window.pictureFrame
+                farthest = max(farthest, screen.minX - picture.minX, picture.maxX - screen.maxX, screen.minY - picture.minY, picture.maxY - screen.maxY)
+                await pause(4)
+            }
+            await rest()
+            expect(farthest <= 76 * 0.5 + 1, "it gives way at the \(name) edge, but never disappears", "\(farthest)")
+            expect(screen.insetBy(dx: -0.5, dy: -0.5).contains(window.pictureFrame), "and ends up inside", "\(window.pictureFrame)")
+        }
+
+        // Pulled past an edge by hand
+        place(screen.width - 400, 300)
+        await pull(window, by: CGVector(dx: 372, dy: 0), steps: 30, letGo: false)
+        let over = window.pictureFrame.maxX - screen.maxX
+        expect(icon.isStretched && over > 10 && over < 45, "past the edge it follows only reluctantly", "\(over)")
+        await pause(120)
+        icon.release(clicks: 1, at: now)
+        await rest()
+        expect(abs(window.pictureFrame.maxX - screen.maxX) < 1 && !icon.isStretched, "and comes back when it is let go", "\(window.pictureFrame.maxX)")
+
+        // Caught
+        place(300, 500)
+        await pull(window, by: CGVector(dx: 260, dy: 0), steps: 12)
+        await pause(90)
+        let caughtAt = window.frame.origin
+        icon.press(at: CGPoint(x: window.pictureFrame.midX, y: window.pictureFrame.midY), time: now)
+        await pause(200)
+        expect(hypot(window.frame.minX - caughtAt.x, window.frame.minY - caughtAt.y) < 25, "a hand on it stops it in mid-flight", "\(caughtAt) \(window.frame.origin)")
+        let held = window.frame.origin
+        await pause(120)
+        expect(window.frame.origin == held, "completely")
+        icon.release(clicks: 1, at: now)
+        expect(controller.panel?.isVisible != true, "catching it is not a click")
+        // Where a spring turns round it is slow, but not there yet.
+        place(screen.width - 500, 500)
+        await pull(window, by: CGVector(dx: 380, dy: 0), steps: 10)
+        var isTurning = false
+        for _ in 0..<600 where !isTurning { isTurning = window.pictureFrame.maxX > screen.maxX + 8 && abs(icon.speed) < 60; if !isTurning { try? await Task.sleep(for: .milliseconds(2)) } }
+        if isTurning {
+            icon.press(at: CGPoint(x: window.pictureFrame.midX, y: window.pictureFrame.midY), time: now); icon.release(clicks: 1, at: now)
+            expect(controller.panel?.isVisible != true, "and neither is catching it where it turns round")
+        }
+        await rest()
+        let kept = Placement.origin(for: prefs.place, size: window.pictureFrame.size, screens: [(Placement.id(of: NSScreen.screens[0]), screen, screen)])
+        expect(hypot(kept.x - window.pictureFrame.minX, kept.y - window.pictureFrame.minY) < 1, "and it stays where it was caught")
+        icon.press(at: CGPoint(x: 500, y: 500)); icon.release(clicks: 1)
+        expect(controller.panel?.isVisible == true, "the next click opens the panel")
+        controller.closePanel()
+
+        // Caught and thrown again without letting go in between
+        place(300, 500)
+        await pull(window, by: CGVector(dx: 260, dy: 0), steps: 12)
+        await pause(60)
+        await pull(window, by: CGVector(dx: -150, dy: 80), steps: 10)
+        expect((icon.destination?.x ?? 0) < window.pictureFrame.minX, "it can be thrown back out of the air")
+        await rest()
+
+        // The panel opens where the icon is going to be.
+        place(screen.width - 260, 300)
+        await pull(window, by: CGVector(dx: -200, dy: 0), steps: 12)
+        let anchor = window.anchor
+        expect(anchor.minX < window.pictureFrame.minX - 40, "(still on its way)")
+        controller.showPanel(.ideas)
+        await rest()
+        await eventually("(the panel is there)") { controller.panel?.isTravelling == false }
+        if let panel = controller.panel {
+            let wanted = Placement.frame(size: panel.frame.size, beside: window.pictureFrame, in: NSScreen.screens[0].visibleFrame)
+            expect(hypot(panel.frame.minX - wanted.minX, panel.frame.minY - wanted.minY) < 10 && hypot(anchor.minX - window.pictureFrame.minX, anchor.minY - window.pictureFrame.minY) < 9, "a panel opened in mid-flight waits at the landing place", "\(panel.frame) \(wanted)")
+        }
+        controller.closePanel()
+
+        // Sent home, and interrupted by everything that can interrupt it
+        place(400, 700)
+        prefs.place = nil
+        controller.placeIcon(slides: true)
+        expect(icon.isHeld, "“Back to the corner” slides")
+        await rest()
+        let corner = Placement.origin(for: nil, size: window.pictureFrame.size, screens: [("", screen, NSScreen.screens[0].visibleFrame)])
+        expect(hypot(window.pictureFrame.minX - corner.x, window.pictureFrame.minY - corner.y) < 1.5, "all the way", "\(corner) \(window.pictureFrame.origin)")
+        await pull(window, by: CGVector(dx: -300, dy: 200), steps: 10)
+        window.orderOut(nil)
+        expect(!icon.isHeld && Motion.running == 0, "hiding it ends the flight")
+        window.orderFrontRegardless()
+        await pull(window, by: CGVector(dx: -200, dy: 200), steps: 10)
+        prefs.iconSize = 110
+        await eventually("changing the size in mid-flight") { window.pictureFrame.width == 110 }
+        await rest()
+        prefs.iconSize = 76
+        await eventually("(and back)") { window.pictureFrame.width == 76 }
+        await rest()
+
+        // Onto another display and back. There is none to the left here, so it is made up.
+        let other = CGRect(x: screen.minX - 1200, y: screen.minY, width: 1200, height: screen.height)
+        icon.displays = { [screen, other] }
+        place(60, 500)
+        await pull(window, by: CGVector(dx: -300, dy: 0), steps: 20, letGo: false)
+        expect(!icon.isStretched && window.pictureFrame.maxX < screen.minX, "where one display leads to another there is no edge", "\(window.pictureFrame)")
+        icon.release(clicks: 1, at: now)
+        await rest()
+        icon.displays = { [screen] }
+
+        // Reduce Motion
+        Motion.reducedForTests = true
+        place(600, 500)
+        await pull(window, by: CGVector(dx: 260, dy: 0), steps: 10)
+        expect(!icon.isHeld && Motion.running == 0, "with Reduce Motion it stays where it was let go")
+        expect(abs(window.pictureFrame.minX - (screen.minX + 600 + IconWindow.margin + 260)) < 6, "exactly", "\(window.pictureFrame.minX)")
+        Motion.reducedForTests = nil
+
+        // The end of a drag got lost, and it is pressed again and again
+        place(screen.width - 300, 300)
+        await pull(window, by: CGVector(dx: 420, dy: -400), steps: 12, letGo: false)
+        for _ in 0..<3 { icon.press(at: CGPoint(x: window.pictureFrame.midX, y: window.pictureFrame.midY), time: now) }
+        icon.release(clicks: 2, at: now)
+        await rest()
+        expect(screen.insetBy(dx: -1, dy: -1).contains(window.pictureFrame), "it does not stay half off the screen", "\(window.pictureFrame)")
+        controller.closePanel()
+
+        // Anything, in any order
+        var dice = SystemRandomNumberGenerator()
+        for round in 0..<480 {
+            // Three times over, each with an end of its own.
+            if round % 160 == 159 {
+                icon.release(clicks: 2, at: now)
+                controller.closePanel()
+                await rest()
+                expect(screen.insetBy(dx: -1, dy: -1).contains(window.pictureFrame), "whatever happens to it, it ends up on the screen", "\(window.pictureFrame)")
+            }
+            let point = CGPoint(x: Double.random(in: -200...screen.width + 200, using: &dice), y: Double.random(in: -200...screen.height + 200, using: &dice))
+            switch Int.random(in: 0..<9, using: &dice) {
+            case 0, 1: icon.press(at: point, time: now)
+            case 2, 3, 4: icon.drag(to: point, at: now)
+            case 5: icon.release(clicks: Int.random(in: 1...2), at: now)
+            case 6: controller.togglePanel()
+            case 7: controller.placeIcon(slides: true)
+            default: await pause(Int.random(in: 1...30, using: &dice))
+            }
+        }
+        icon.release(clicks: 2, at: now)
+        controller.closePanel()
+        await rest()
+        expect(screen.insetBy(dx: -1, dy: -1).contains(window.pictureFrame), "whatever happens to it, it ends up on the screen", "\(window.pictureFrame)")
+        finish(controller)
+        expect(Motion.running == 0, "and nothing is left running")
+    }
+
+    static func sliding() async throws {
+        let controller = try await makeController()
+        controller.start()
+        let model = controller.model
+        func rest() async { await eventually("windows come to rest") { Motion.running == 0 } }
+        func solidity(_ window: NSWindow?) -> CGFloat { window.flatMap { Shell2.solidity[$0.windowNumber] } ?? -1 }
+        /// How large the window would be that the page is laid out for.
+        func page(_ panel: FloatingPanel) -> CGSize { (panel.surface?.content.frame.size).map { CGSize(width: $0.width, height: $0.height + PanelHeader.height) } ?? .zero }
+
+        controller.showPanel(.ideas)
+        guard let panel = controller.panel else { expect(false, "the panel opens"); return finish(controller) }
+        expect(panel.isVisible && panel.isTravelling, "the panel slides in")
+        expect(panel.frame != panel.home && panel.frame.size == panel.home.size, "from a little closer to the icon")
+        await rest()
+        expect(panel.frame == panel.home && solidity(panel) == 1 && panel.surface?.settled == nil, "and ends up solid and in its place", "\(panel.frame) \(panel.home) \(solidity(panel))")
+        expect(NSScreen.screens[0].visibleFrame.contains(panel.frame), "on the screen")
+
+        // From tab to tab
+        for tab in [AppModel.Tab.tasks, .watch, .done, .tasks, .ideas] {
+            let before = panel.frame.size
+            model.show(tab)
+            let wanted = panel.home.size
+            expect(wanted == (controller.prefs.panelSizes[tab.rawValue] ?? tab.size) || wanted.height < tab.size.height, "each tab has its size", "\(tab) \(wanted)")
+            if wanted != before {
+                expect(panel.isTravelling && page(panel) == wanted, "what is in it is laid out for the final size once", "\(page(panel)) \(wanted)")
+                var widths: [CGFloat] = [], edges: [CGFloat] = [], keepsPace = true
+                while panel.isTravelling, widths.count < 400 {
+                    widths.append(panel.frame.width)
+                    edges.append(panel.frame.minX + (panel.surface?.content.frame.minX ?? 0))
+                    keepsPace = keepsPace && panel.surface?.header?.frame == CGRect(x: 0, y: 0, width: panel.frame.width, height: PanelHeader.height)
+                    await pause(4)
+                }
+                expect(keepsPace, "the tabs keep pace with the edges")
+                expect(edges.allSatisfy { abs($0 - panel.home.minX) < 0.51 }, "and the page keeps still on the screen", "\(edges) \(panel.home)")
+                let isGrowing = wanted.width > before.width
+                expect(zip(widths, widths.dropFirst()).allSatisfy { isGrowing ? $0 <= $1 + 0.51 : $0 >= $1 - 0.51 }, "it grows and shrinks without shaking", "\(widths)")
+                expect(widths.allSatisfy { ($0 * 2).rounded() == $0 * 2 }, "on whole pixels")
+                expect(page(panel) == wanted, "and stays laid out")
+            }
+            await rest()
+            expect(panel.frame == panel.home && page(panel) == panel.home.size && panel.surface?.content.frame.minX == 0, "\(tab.title) fits", "\(panel.frame) \(panel.home)")
+        }
+
+        // Changing one's mind halfway
+        model.show(.tasks); await pause(70)
+        let halfway = panel.frame.width
+        model.show(.ideas)
+        await pause(12)
+        expect(abs(panel.frame.width - halfway) < 160, "it turns round from where it is", "\(halfway) \(panel.frame.width)")
+        await rest()
+        expect(panel.frame == panel.home && panel.frame.width == controller.panel?.home.width, "and gets there")
+
+        // Somebody drags its edge
+        let own = CGRect(x: panel.frame.minX, y: panel.frame.minY, width: panel.frame.width + 40, height: panel.frame.height)
+        panel.setFrame(own, display: true)
+        expect(page(panel) == own.size && panel.surface?.header?.frame.width == own.width, "what is in it follows a resize by hand")
+
+        // As small as it gets, where the board is a little wider than the rest
+        controller.prefs.panelSizes = Dictionary(uniqueKeysWithValues: AppModel.Tab.allCases.map { ($0.rawValue, CGSize(width: $0 == .tasks ? 500 : 440, height: 380)) })
+        controller.closePanel(); controller.showPanel(.tasks); await rest()
+        for tab in [AppModel.Tab.reminders, .tasks, .watch, .tasks, .done, .ideas] {
+            model.show(tab)
+            var edges: [CGFloat] = [], ends: [CGFloat] = []
+            while panel.isTravelling, edges.count < 400 {
+                edges.append(panel.frame.minX + (panel.surface?.content.frame.minX ?? 0))
+                ends.append(PanelHeader.fit(model, width: panel.surface?.header?.frame.width ?? 0).end - PanelHeader.room(in: panel.frame.width) - 8)
+                await pause(4)
+            }
+            await rest()
+            expect(panel.frame.width == (tab == .tasks ? 500 : 440) && edges.allSatisfy { abs($0 - panel.home.minX) < 0.51 }, "small, \(tab.title) keeps still while the window moves", "\(edges) \(panel.home)")
+            expect(ends.allSatisfy { $0 < 0.5 }, "and its tabs always fit", "\(ends.max() ?? 0)")
+            let hands = Hands(window: panel), names = AppModel.Tab.allCases.compactMap { hands.find($0.title)?.frame }
+            expect(names.count == 5 && names.allSatisfy { $0.height <= PanelHeader.height + 0.5 && abs($0.midY - names[0].midY) < 0.5 } && zip(names, names.dropFirst()).allSatisfy { $0.maxX <= $1.minX + 0.5 }, "next to each other on one line", "\(names)")
+        }
+        controller.prefs.panelSizes = [:]
+
+        // In a hurry
+        var isOpen = true
+        for _ in 0..<40 { controller.togglePanel(); isOpen.toggle(); await pause(Int.random(in: 0...50)) }
+        await rest()
+        expect(controller.panel?.isVisible == isOpen, "opened and closed forty times, it is what it should be", "\(isOpen)")
+        if !isOpen { controller.showPanel(); await rest() }
+        expect(controller.panel.map { $0.frame == $0.home } == true && solidity(controller.panel) == 1, "and complete")
+        controller.closePanel()
+        expect(controller.panel?.isVisible == false && Motion.running == 0, "closing is immediate")
+
+        // Pointing at the icon gets it ready
+        controller.releasePanel()
+        controller.preparePanel()
+        expect(controller.panel != nil && controller.panel?.isVisible == false, "the panel is ready before the click")
+        controller.showPanel(.tasks)
+        await rest()
+        expect(controller.panel.map { $0.isVisible && $0.frame == $0.home && $0.frame.width > 800 } == true, "and right even if something else is asked for")
+        controller.closePanel()
+
+        // Getting ready is not looking
+        controller.releasePanel()
+        model.show(.watch); model.watchPage = .alerts
+        _ = try await Self.alert(controller, "Something happened")
+        let unseen = controller.store.alerts.count { !$0.seen }
+        controller.preparePanel()
+        await pause(400)
+        expect(unseen > 0 && controller.store.alerts.count(where: { !$0.seen }) == unseen, "an alert nobody has looked at stays new")
+        controller.showPanel()
+        await eventually("until the panel is open") { !controller.store.alerts.contains { !$0.seen } }
+        controller.closePanel()
+        _ = try await Self.alert(controller, "Something else happened")
+        await pause(400)
+        expect(controller.store.alerts.contains { !$0.seen }, "and one that comes right after closing it is new as well")
+
+        // Quick capture
+        controller.showCapture()
+        await rest()
+        guard let capture = controller.capture else { expect(false, "capture opens"); return finish(controller) }
+        let bottom = capture.frame.minY, height = capture.frame.height
+        model.captureKind = .task; model.captureDraft = "Fix it !high #work by friday"
+        await eventually("capture grows with what is typed") { capture.home.height > height + 5 }
+        await rest()
+        expect(capture.frame == capture.home && abs(capture.frame.minY - bottom) < 1, "upwards", "\(capture.frame) \(bottom)")
+        model.captureDraft = ""
+        controller.toggleCapture()
+
+        // Nobody can see it: a display that is asleep, or a view that is nowhere
+        let nowhere = Motion()
+        var steps = 0, isDone = false, spring = Sprung(0)
+        spring.aim(at: 100, now: 0)
+        nowhere.run(on: NSView()) { _, time in steps += 1; spring.advance(to: time); return !spring.isAtRest() } finished: { isDone = true }
+        await eventually("without a screen, things go straight to their place", seconds: 2) { isDone }
+        expect(steps < 5 && abs(spring.value - 100) < 0.01 && !nowhere.isRunning, "at once", "\(steps) \(spring.value)")
+
+        // Reduce Motion
+        Motion.reducedForTests = true
+        controller.showPanel(.ideas)
+        expect(controller.panel.map { $0.frame == $0.home && !$0.isTravelling } == true && solidity(controller.panel) == 1, "with Reduce Motion the panel is simply there")
+        model.show(.tasks)
+        expect(controller.panel.map { $0.frame == $0.home && !$0.isTravelling } == true, "and changes its size in one step")
+        Motion.reducedForTests = nil
+        finish(controller)
+        expect(Motion.running == 0, "nothing is left running")
+    }
+
+    /// Something a watch noticed, saved and ready to be announced.
+    static func alert(_ controller: Controller, _ title: String, body: String = "It was 5 and is 12 now", level: Alert.Level = .info) async throws -> Alert {
+        let store = controller.store
+        let id = store.watches.first?.id ?? store.addWatch(name: "Number", source: .hook(key: "number"), rule: .everything) ?? 0
+        guard let alert = store.record(id, state: WatchState(), draft: AlertDraft(title: title, body: body, details: [Detail("Before", "five"), Detail("Limit", "eleven")], level: level)) else { throw CheckProblem("No alert") }
+        return alert
+    }
+
+    static func talking() async throws {
+        let home = Home(root: FileManager.default.temporaryDirectory.appending(path: "verso-check-\(UUID().uuidString)", directoryHint: .isDirectory))
+        expect(Preferences(store: try Store(home: home)).usesBubble, "Verso says things itself unless told otherwise")
+        let controller = try await makeController(demo: false, at: home)
+        let notifier = controller.notifier as! FakeNotifier, window = controller.iconWindow, model = controller.model, store = controller.store
+        controller.prefs.wrapsUp = false
+        controller.start()
+        await pause(200)
+        func rest() async { await eventually("(all is still)") { Motion.running == 0 } }
+
+        controller.announce([try await alert(controller, "The number changed", level: .warning)])
+        guard let bubble = controller.bubble else { expect(false, "an alert opens a speech bubble"); return finish(controller) }
+        expect(bubble.isVisible && notifier.posted.isEmpty && notifier.asked == 0, "an alert is said, and macOS is left out of it")
+        expect(bubble.frame.insetBy(dx: Balloon.room, dy: Balloon.room).minY > window.figure.maxY, "over its head", "\(bubble.frame) \(window.figure)")
+        expect(window.icon.isTalking, "it moves as if it were talking")
+        let hands = Hands(window: bubble)
+        expect(await hands.sees("The number changed"), "the bubble says what happened")
+        expect(await hands.sees("It was 5 and is 12 now"), "and the rest of it")
+        expect(hands.things().contains { $0.value.contains("Limit") && $0.value.contains("eleven") }, "with the details")
+        expect(window.talkingUntil.timeIntervalSinceNow < 2.5, "it does not go on forever")
+        await pause(2600)
+        expect(bubble.isVisible && controller.notes.count == 1, "the bubble stays until it is answered")
+
+        // Dragged along
+        let start = CGPoint(x: window.pictureFrame.midX, y: window.pictureFrame.midY)
+        window.icon.press(at: start, time: now)
+        for i in 1...12 { window.icon.drag(to: CGPoint(x: start.x - Double(i) * 20, y: start.y + Double(i) * 12), at: now); await pause(8) }
+        expect(!bubble.isVisible, "it holds its tongue while it is being moved")
+        await pause(120); window.icon.release(clicks: 1, at: now)
+        await eventually("then the bubble is back") { bubble.isVisible }
+        expect(window.talkingUntil < .now, "without saying it all again")
+        let box = bubble.frame.insetBy(dx: Balloon.room, dy: Balloon.room)
+        expect(box.minX <= window.figure.midX && box.maxX >= window.figure.midX && box.minY > window.figure.maxY, "over its head again")
+
+        // Sent home with something to say
+        controller.placeIcon()
+        window.setFrameOrigin(CGPoint(x: window.frame.minX - 500, y: window.frame.minY + 200))
+        controller.placeIcon(slides: true)
+        expect(!bubble.isVisible, "it does not talk while it flies")
+        await eventually("but as soon as it has landed") { bubble.isVisible && !window.icon.isHeld }
+
+        // Two more
+        controller.announce([try await alert(controller, "Second"), try await alert(controller, "Third")])
+        expect(controller.notes.count == 3 && model.notesWaiting == 2 && controller.notes[0].title == "The number changed", "others wait their turn", "\(controller.notes.map(\.title))")
+        expect(await hands.sees("+2"), "and the bubble says how many")
+        await hands.click("Dismiss")
+        await eventually("the next one is said") { controller.notes.count == 2 && window.icon.isTalking && window.talkingUntil > .now }
+        expect(await hands.sees("Second"), "in the same bubble")
+        await hands.click("Details")
+        await eventually("Details opens the watchlist") { controller.panel?.isVisible == true && model.tab == .watch }
+        expect(!bubble.isVisible && controller.notes.map(\.title) == ["Third"], "what was waiting does not cover it", "\(controller.notes.map(\.title))")
+
+        // With the panel open
+        model.show(.ideas)
+        await rest()
+        controller.announce([try await alert(controller, "While you are busy")])
+        expect(bubble.isVisible, "something new is said even while the panel is open")
+        expect(await hands.sees("While you are busy"), "and it is the new one that shows")
+        if let panel = controller.panel {
+            let box = bubble.frame.insetBy(dx: Balloon.room, dy: Balloon.room)
+            expect(!box.intersects(panel.home) || panel.home.minY < 200, "next to the panel, if there is any room", "\(box) \(panel.home)")
+        }
+        model.show(.watch); model.watchPage = .alerts
+        await rest()
+        let before = controller.notes.count
+        controller.announce([try await alert(controller, "On this very page")])
+        expect(controller.notes.count == before + 1, "also when its own page is open, where it may be far up out of sight")
+        controller.closePanel()
+        expect(bubble.isVisible, "the rest comes back once the panel closes")
+        controller.notes.forEach(controller.dismiss)
+        expect(!bubble.isVisible, "and then all is said")
+
+        // In the middle of something else
+        controller.showCapture()
+        controller.announce([try await alert(controller, "During capture")])
+        expect(!bubble.isVisible, "nothing covers quick capture")
+        controller.toggleCapture()
+        expect(bubble.isVisible, "it is said right after")
+        controller.notes.forEach(controller.dismiss)
+        window.orderOut(nil)
+        controller.announce([try await alert(controller, "While hidden")])
+        expect(!bubble.isVisible, "while it is hidden it says nothing")
+        controller.unhide()
+        expect(bubble.isVisible, "and afterwards it does")
+        controller.notes.forEach(controller.dismiss)
+
+        // A passing remark
+        await pause(2500)
+        controller.say(SpeechNote(title: "Saved", lasts: 0.4))
+        expect(bubble.isVisible, "(it says so)")
+        await eventually("a passing remark goes away by itself", seconds: 3) { !bubble.isVisible && controller.notes.isEmpty }
+        await pause(800)
+        expect(bubble.balloon.content == nil, "and leaves nothing behind")
+
+        // Reduce Motion, or no movement at all
+        Motion.reducedForTests = true
+        controller.say(SpeechNote(title: "Quietly", lasts: 5))
+        expect(bubble.isVisible && window.talkingUntil < .now, "with Reduce Motion there are only words")
+        controller.notes.forEach(controller.dismiss)
+        Motion.reducedForTests = nil
+        controller.prefs.motion = .never
+        await eventually("(it is told not to move)") { !window.icon.mayHop }
+        controller.say(SpeechNote(title: "Still", lasts: 5))
+        expect(bubble.isVisible && window.talkingUntil < .now, "and the same when the icon is told never to move")
+        controller.notes.forEach(controller.dismiss)
+        controller.prefs.motion = .always
+
+        // Missed while it was not running
+        let due = Date.now.addingTimeInterval(-600)
+        store.addReminder(title: "Missed", due: Due(due, hasTime: true, calendar: store.calendar))
+        controller.stop()
+        controller.prefs.announcedUntil = due.addingTimeInterval(-600)
+        controller.iconWindow.orderOut(nil); bubble.orderOut(nil)
+        let later = try await makeController(demo: false, at: home)
+        later.start()
+        later.lookAtClock()
+        expect(later.notes.map(\.title) == ["Missed"] && later.bubble?.isVisible == true, "what came due while it was not running is said at the start", "\(later.notes.map(\.title))")
+        later.notes.forEach(later.dismiss)
+        later.stop()
+        later.iconWindow.orderOut(nil); later.bubble?.orderOut(nil)
+        let last = try await makeController(demo: false, at: home)
+        last.start()
+        last.lookAtClock()
+        expect(last.notes.isEmpty, "once", "\(last.notes.map(\.title))")
+        // Without macOS notifications in the way, nothing ever has to be allowed.
+        expect(notifier.asked == 0 && notifier.planned.isEmpty && notifier.posted.isEmpty && notifier.summaries.isEmpty, "macOS was never asked for anything")
+        finish(last)
+        expect(Motion.running == 0, "nothing is left running")
+    }
+}
+
+/// What is said must arrive, whatever happens in between.
+extension Drive {
+    static func lasting() async throws {
+        let home = Home(root: FileManager.default.temporaryDirectory.appending(path: "verso-check-\(UUID().uuidString)", directoryHint: .isDirectory))
+        func open() async throws -> Controller {
+            let controller = try await makeController(demo: false, at: home)
+            controller.prefs.wrapsUp = false
+            controller.start()
+            await pause(120)
+            return controller
+        }
+        /// As if it had crashed: nothing is told that the end is near.
+        func crash(_ controller: Controller) { controller.engine.stop(); controller.bubble?.orderOut(nil); controller.iconWindow.orderOut(nil) }
+
+        // Unanswered when the app ended
+        var controller = try await open()
+        let calendar = controller.store.calendar
+        controller.announce([try await alert(controller, "First"), try await alert(controller, "Second")])
+        let due = Date.now.addingTimeInterval(-60)
+        controller.store.addReminder(title: "Call back", due: Due(due, hasTime: true, calendar: calendar))
+        controller.lookAtClock(now: due.addingTimeInterval(-120)); controller.lookAtClock()
+        expect(controller.notes.map(\.title) == ["First", "Second", "Call back"], "(three things are waiting)", "\(controller.notes.map(\.title))")
+        controller.dismiss(controller.notes[0])
+        crash(controller)
+        controller = try await open()
+        expect(controller.notes.map(\.title) == ["Second", "Call back"], "what was not answered is back after a crash", "\(controller.notes.map(\.title))")
+        controller.lookAtClock()
+        expect(controller.notes.count == 2, "and is not said twice", "\(controller.notes.map(\.title))")
+        controller.stop(); crash(controller)
+        controller = try await open()
+        expect(controller.notes.map(\.title) == ["Second", "Call back"], "the same after quitting")
+        if let reminder = controller.store.reminders.first { controller.store.completeReminder(reminder.id) }
+        controller.store.markAlertsSeen()
+        crash(controller)
+        controller = try await open()
+        expect(controller.notes.isEmpty, "what was dealt with stays away", "\(controller.notes.map(\.title))")
+        for i in 1...5 { controller.announce([try await alert(controller, "Number \(i)")]) }
+        crash(controller)
+        controller = try await open()
+        expect(controller.notes.count == 1 && controller.notes[0].title == "5 things happened", "a long list is summed up", "\(controller.notes.map(\.title))")
+        crash(controller)
+        controller = try await open()
+        expect(controller.notes.count == 1, "which lasts as well")
+        controller.notes.forEach(controller.dismiss)
+        controller.store.markAlertsSeen()
+
+        // Due in the moment before its timer, while something else changes
+        let store = controller.store
+        let soon = Date.now.addingTimeInterval(1.2)
+        store.addReminder(title: "Right now", due: nil)
+        if let id = store.reminders.first(where: { $0.title == "Right now" })?.id { store.snooze(id, until: soon) }
+        while Date.now < soon.addingTimeInterval(0.03) { try? await Task.sleep(for: .milliseconds(4)) }
+        store.addReminder(title: "Something else", due: Due(Date.now.addingTimeInterval(86400), hasTime: true, calendar: calendar))
+        await eventually("a reminder is not skipped when another one is saved in that very moment", seconds: 3) { controller.notes.contains { $0.title == "Right now" } }
+
+        // A button that could not do what it says
+        if let note = controller.notes.first(where: { $0.title == "Right now" }), let bubble = controller.bubble {
+            let hands = Hands(window: bubble)
+            try store.db.execute("CREATE TRIGGER broken BEFORE UPDATE ON reminders BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+            try store.db.execute("CREATE TRIGGER broken2 BEFORE DELETE ON reminders BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+            await hands.click("Done", role: "AXButton")
+            await pause(200)
+            expect(controller.notes.contains(note) && store.reminders.contains { $0.title == "Right now" }, "a reminder that could not be ticked off keeps its bubble", "\(controller.notes.map(\.title))")
+            try store.db.execute("DROP TRIGGER broken"); try store.db.execute("DROP TRIGGER broken2")
+            store.problem = nil
+            controller.notes.filter { $0 != note }.forEach(controller.dismiss)
+            await pause(150)
+            await hands.click("Done", role: "AXButton")
+            await eventually("and goes once it could") { !controller.notes.contains(note) && !store.reminders.contains { $0.title == "Right now" } }
+        } else { expect(false, "it is in the bubble") }
+        controller.notes.forEach(controller.dismiss)
+
+        // Good news
+        var idle = 0.0
+        controller.idleTime = { idle }
+        controller.patience = .milliseconds(200)
+        let good = try await alert(controller, "Pipeline passed", body: "Fix the timer", level: .good)
+        controller.announce([good, try await alert(controller, "Another one", body: "", level: .good)])
+        expect(controller.notes.count == 2 && controller.notes.allSatisfy { $0.lasts == 8 }, "good news leaves by itself, one after the other", "\(controller.notes.map(\.title))")
+        controller.say(SpeechNote(title: "Saved", lasts: 0.2))
+        expect(controller.notes.map(\.title) == ["Saved", "Pipeline passed", "Another one"], "and is not pushed out by a passing remark")
+        await eventually("(which passes)") { controller.notes.count == 2 }
+        // The same with less patience.
+        controller.notes.forEach(controller.dismiss)
+        store.markAlertsSeen()
+        let quick = try await alert(controller, "Quick one", level: .good)
+        idle = 400
+        controller.say(SpeechNote(title: quick.title, lasts: 0.3, alerts: [quick.id]))
+        await pause(1500)
+        expect(controller.notes.count == 1 && controller.bubble?.isVisible == true && store.alerts.contains { $0.id == quick.id && !$0.seen }, "with nobody at the Mac it stays")
+        idle = 0
+        await eventually("until somebody has been back for a moment", seconds: 4) { controller.notes.isEmpty }
+        expect(store.alerts.contains { $0.id == quick.id && $0.seen }, "and then it has been heard")
+
+        // Several at once, all of them good
+        controller.announce([try await alert(controller, "One", level: .good), try await alert(controller, "Two", level: .good), try await alert(controller, "Three", level: .good), try await alert(controller, "Four", level: .good)])
+        expect(controller.notes.count == 1 && controller.notes[0].lasts == 8, "four good ones are summed up and leave by themselves too")
+        controller.notes.forEach(controller.dismiss); store.markAlertsSeen()
+
+        // The form never lets a token go to another server.
+        var draft = WatchDraft(kind: .gitlab)
+        draft.use(token: "glpat-one", for: "https://gitlab.com")
+        func address(_ text: String) { draft.target = text; draft.addressChanged() }
+        address("https://gitlab.com/group")
+        expect(draft.token == "glpat-one", "another page on the same server is fine")
+        draft.target = "https://gitlab.com.example.org"
+        expect(draft.headers.isEmpty, "a longer name is somebody else, even before the form has noticed")
+        draft.addressChanged()
+        expect(draft.token.isEmpty && draft.missing == "Enter a token for this server" && draft.whereItWent?.contains("belongs to gitlab.com,") == true, "and it says where the token went", draft.whereItWent ?? "nothing")
+        address("https://gitlab.com")
+        expect(draft.token == "glpat-one" && draft.whereItWent == nil, "with the old address it is back")
+        address("https://git.example.net"); draft.token = "glpat-typed"; address("https://git.example.org")
+        expect(draft.token == "glpat-typed" && draft.missing == nil, "what is typed in by hand is up to the user")
+        address("https://gitlab.com")
+        expect(draft.token == "glpat-one", "but every server gets its own")
+        draft.target = "http://gitlab.com"
+        expect(draft.headers.isEmpty && draft.missing == "The address has to start with https", "and it never travels in the open")
+        draft = WatchDraft(Watch(id: 5, name: "x", source: .gitlab(server: "https://gitlab.com"), rule: .everything, headerVersion: 1), headers: ["PRIVATE-TOKEN": "glpat-saved"])
+        address("https://gitlab.org")
+        expect(draft.token.isEmpty, "nor does a saved one follow a new address")
+        // The same for every other kind, whose headers are shown as they are
+        let saved = ["Authorization": "Bearer saved", "X-Team": "7"]
+        draft = WatchDraft(Watch(id: 6, name: "x", source: .json(url: "https://api.example.com/v1", path: "v"), rule: .changes, headerVersion: 1), headers: saved)
+        address("https://api.example.com/v2")
+        expect(draft.headers == saved && draft.whereItWent == nil, "headers stay for another page of the same server")
+        address("https://api.example.co")
+        expect(draft.headerText.isEmpty && draft.headers.isEmpty && draft.whereItWent != nil, "and never go to another server")
+        draft.headerText = "Authorization: Bearer typed"
+        expect(draft.headers == ["Authorization": "Bearer typed"] && draft.whereItWent == nil, "which gets what is typed for it")
+        address("https://api.example.com/v1")
+        expect(draft.headers == saved, "a slip of the finger costs nothing")
+        draft = WatchDraft(Watch(id: 6, name: "x", source: .json(url: "https://api.example.com/v1", path: "v"), rule: .changes, headerVersion: 1), headers: [:])
+        expect(draft.whereItWent?.contains("missing from your Keychain") == true, "headers that got lost are asked for again")
+        draft = WatchDraft(kind: .page)
+        (draft.target, draft.headerText) = ("https://a.example", "X: 1"); address("https://b.example")
+        expect(draft.headers == ["X": "1"], "while a new watch is filled in, nothing belongs to anybody yet")
+
+        // GitLab, with a sign-in from elsewhere. Nobody answers at that address.
+        let server = "http://127.0.0.1:9"
+        await controller.connectGitLab([.init(server: server, token: "glpat-one")])
+        func watch() -> Watch? { store.watches.first { if case .gitlab = $0.source { true } else { false } } }
+        expect(watch().map { $0.source == .gitlab(server: server) && !$0.paused && $0.every == 120 } == true, "GitLab is on the watchlist")
+        expect(controller.engine.secrets.headers(for: watch()?.id ?? 0, at: server) == ["PRIVATE-TOKEN": "glpat-one"], "with its token in the Keychain")
+        let written = try String(decoding: Data(contentsOf: home.database), as: UTF8.self) + ((try? String(decoding: Data(contentsOf: URL(filePath: home.database.path + "-wal")), as: UTF8.self)) ?? "")
+        expect(!written.contains("glpat-one"), "and nowhere else")
+        expect(controller.notes.contains { $0.title == "GitLab is connected" }, "it says so")
+        await controller.connectGitLab([.init(server: server, token: "glpat-two")])
+        expect(store.watches.count { if case .gitlab = $0.source { true } else { false } } == 1 && controller.engine.secrets.headers(for: watch()?.id ?? 0, at: server) == ["PRIVATE-TOKEN": "glpat-two"], "connecting again only brings the new token")
+        expect(watch()?.headerVersion == 2, "and it counts as a new one", "\(watch()?.headerVersion ?? -1)")
+        await eventually("an unreachable server is noted on the list") { watch()?.state.problem != nil }
+        expect(!store.alerts.contains { $0.title.contains("GitLab") }, "and nothing is made of it")
+        await controller.connectGitLab([])
+        expect(controller.notes.contains { $0.title.contains("can’t find your GitLab sign-in") }, "without a sign-in it says what to do")
+        finish(controller)
+        expect(Motion.running == 0, "nothing is left running")
+    }
+}

@@ -1,0 +1,331 @@
+import Foundation
+import Observation
+
+/// Everything the app remembers. Reads and writes happen on the main actor: the database is small and local, so a read
+/// takes microseconds and a write about a millisecond, and there is exactly one writer.
+@MainActor @Observable
+public final class Store {
+    @ObservationIgnored public let home: Home
+    @ObservationIgnored let db: Database
+    @ObservationIgnored public var calendar = Calendar.autoupdatingCurrent
+    /// Set when the database had to be restored from a backup, so the user can be told.
+    @ObservationIgnored public let recoveryNote: String?
+
+    public internal(set) var ideas: [Idea] = []
+    public internal(set) var projects: [Project] = []
+    public internal(set) var columns: [BoardColumn] = []
+    /// Open tasks, plus the ones finished in the last week. Older ones are in the history.
+    public internal(set) var issues: [Issue] = []
+    /// Open reminders. Finished ones are in the history.
+    public internal(set) var reminders: [Reminder] = []
+    public internal(set) var watches: [Watch] = []
+    public internal(set) var alerts: [Alert] = []
+    /// Changes whenever the history does, so a view showing it knows to look again.
+    public internal(set) var historyVersion = 0
+    /// Checks whose outcome could not be saved. They still wait their turn, although the rows know nothing of it, or a full
+    /// disk would turn into one request after another. Kept apart, because a failed write reads all rows again.
+    @ObservationIgnored var postponed: [Int: (checked: Date, next: Date)] = [:]
+    /// A failed write, shown to the user instead of being swallowed.
+    public var problem: String?
+
+    /// Called after anything that can change what should ring, and when.
+    @ObservationIgnored public var remindersChanged: () -> Void = {}
+    /// Called after a watch is added, edited, paused or removed.
+    @ObservationIgnored public var watchesChanged: () -> Void = {}
+
+    public init(home: Home = .standard) throws {
+        self.home = home
+        try home.prepare()
+        let opened = try Self.open(home)
+        db = opened.db
+        recoveryNote = opened.note
+        if try db.first("SELECT 1 FROM projects LIMIT 1", map: { $0.int(0) }) == nil { try insertProject(name: "Personal", key: "ME") }
+        try reloadAll()
+    }
+
+    /// Opens the database. A damaged file is set aside, never deleted, and the newest good backup takes its place.
+    private static func open(_ home: Home) throws -> (db: Database, note: String?) {
+        let isMissing = !FileManager.default.fileExists(atPath: home.database.path)
+        let isFirstStart = home.backupFiles().isEmpty && size(home.database.path + "-wal") == 0
+        // SQLite takes an empty or missing file for a new database, and deletes the log that is next to it. Unless this
+        // is the first start, that would finish off what an accident such as a full disk began.
+        if size(home.database.path) > 0 || isFirstStart {
+            do { return (try openHealthy(home), nil) } catch let error as DatabaseError where error.isCorruption {}
+        }
+        let what = isMissing ? "missing" : "damaged", kept = isMissing ? "" : " The damaged file is kept next to it."
+        try setAside(home)
+        var trouble: (any Error)?
+        for backup in home.backupFiles() {
+            do {
+                try FileManager.default.copyItem(at: backup, to: home.database)
+                let db = try openHealthy(home), day = backup.deletingPathExtension().lastPathComponent.replacing("verso-", with: "")
+                return (db, "The database was \(what), so the backup from \(day) was restored." + kept)
+            } catch {
+                for file in files(home.database) { try? FileManager.default.removeItem(at: file) }
+                if (error as? DatabaseError)?.isCorruption != true { trouble = error }
+            }
+        }
+        // There are backups, but something like a full disk is in the way. Starting afresh would look as if everything
+        // was gone, and a week later the good backups really would be.
+        if let trouble { throw trouble }
+        return (try openHealthy(home, isNew: true), "The database was \(what) and there was no backup to go back to, so this is a fresh start." + kept)
+    }
+
+    private static func openHealthy(_ home: Home, isNew: Bool = false) throws -> Database {
+        let db = try Database(path: home.database.path)
+        try db.checkHealth()
+        let version = try db.first("PRAGMA user_version") { $0.int(0) } ?? 0
+        // Blank, although there are backups: what was in it has been lost.
+        if version == 0, !isNew, !home.backupFiles().isEmpty { throw DatabaseError(code: 11, message: "the database is blank") }
+        if version > 0, version < Schema.migrations.count { try home.backUp(force: true) }
+        try Schema.migrate(db)
+        return db
+    }
+
+    /// A database and the two files SQLite keeps next to it.
+    private static func files(_ database: URL) -> [URL] { ["", "-wal", "-shm"].map { URL(filePath: database.path + $0) } }
+    private static func size(_ path: String) -> Int { (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) ?? 0 }
+
+    private static func setAside(_ home: Home) throws {
+        func isThere(_ file: URL) -> Bool { FileManager.default.fileExists(atPath: file.path) }
+        var stamp = Int(Date.now.timeIntervalSince1970)
+        func target() -> [URL] { files(home.root.appending(path: "damaged-\(stamp).sqlite")) }
+        // Twice within a second is possible, and neither may replace the other.
+        while target().contains(where: isThere) { stamp += 1 }
+        for (from, to) in zip(files(home.database), target()) where isThere(from) { try FileManager.default.moveItem(at: from, to: to) }
+    }
+
+    public func reloadAll() throws {
+        try loadProjects()
+        try loadIdeas()
+        try loadIssues()
+        try loadReminders()
+        try loadWatches()
+        try loadAlerts()
+        historyVersion += 1
+    }
+
+    /// Runs a write, all or nothing. A failure is kept for the interface to show, and what is on screen goes back
+    /// to what is really saved.
+    @discardableResult
+    func write<T>(_ body: () throws -> T) -> T? {
+        do { return try db.transaction(body) } catch {
+            problem = "That couldn’t be saved. \((error as? CheckProblem)?.message ?? "\(error)")"
+            try? reloadAll()
+            return nil
+        }
+    }
+
+    // MARK: Settings
+
+    public func setting(_ key: String) -> String? {
+        (try? db.first("SELECT value FROM settings WHERE key = ?", key) { $0.text(0) }) ?? nil
+    }
+
+    public func set(_ key: String, _ value: String?) {
+        write {
+            if let value { try db.run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", key, value) }
+            else { try db.run("DELETE FROM settings WHERE key = ?", key) }
+        }
+    }
+
+    // MARK: Labels
+
+    /// "Quiz Platform" → "quiz-platform". Lower case, no spaces, no repeats.
+    nonisolated public static func cleanLabels(_ labels: [String]) -> [String] {
+        var seen = Set<String>()
+        return labels.map { $0.lowercased().replacing(/[\s#,]+/, with: "-").trimmingCharacters(in: CharacterSet(charactersIn: "-")) }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
+    nonisolated static func packed(_ labels: [String]) -> String { cleanLabels(labels).joined(separator: " ") }
+    nonisolated static func unpacked(_ text: String) -> [String] { text.split(separator: " ").map(String.init) }
+
+    /// Every label in use, most used first.
+    public var allLabels: [String] {
+        var counts: [String: Int] = [:]
+        for list in [ideas.map(\.labels), issues.map(\.labels), reminders.map(\.labels), watches.map(\.labels)] {
+            for label in list.joined() { counts[label, default: 0] += 1 }
+        }
+        return counts.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map(\.key)
+    }
+
+    // MARK: Ideas
+
+    func loadIdeas() throws {
+        ideas = try db.query("""
+            SELECT id, kind, body, audio_file, duration, peaks, transcript, pinned, labels, created_at FROM ideas
+            WHERE deleted_at IS NULL AND done_at IS NULL ORDER BY pinned DESC, created_at DESC, id DESC
+            """) {
+            Idea(id: $0.int(0), kind: Idea.Kind(rawValue: $0.text(1)) ?? .text, body: $0.text(2), audioFile: $0.optionalText(3), duration: $0.double(4),
+                 peaks: Array($0.data(5)), transcript: Idea.Transcript(rawValue: $0.text(6)) ?? .none, pinned: $0.bool(7),
+                 labels: Self.unpacked($0.text(8)), createdAt: $0.date(9))
+        }
+    }
+
+    func insertIdea(_ body: String, labels: [String], now: Date) throws -> Int {
+        let id = try db.insert("INSERT INTO ideas (kind, body, labels, created_at) VALUES ('text', ?, ?, ?)", body, Self.packed(labels), now)
+        try loadIdeas()
+        return id
+    }
+
+    @discardableResult
+    public func addIdea(_ text: String, labels: [String] = [], now: Date = .now) -> Int? {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { return nil }
+        return write { try insertIdea(body, labels: labels, now: now) }
+    }
+
+    @discardableResult
+    public func addVoice(file: String, duration: Double, peaks: [UInt8], labels: [String] = [], now: Date = .now) -> Int? {
+        write {
+            let id = try db.insert("INSERT INTO ideas (kind, audio_file, duration, peaks, transcript, labels, created_at) VALUES ('voice', ?, ?, ?, 'pending', ?, ?)",
+                                   file, duration, Data(peaks), Self.packed(labels), now)
+            try loadIdeas()
+            return id
+        }
+    }
+
+    /// Returns false when it could not be saved.
+    @discardableResult
+    public func editIdea(_ id: Int, body: String) -> Bool {
+        write {
+            try db.run("UPDATE ideas SET body = ? WHERE id = ?", body.trimmingCharacters(in: .whitespacesAndNewlines), id)
+            try loadIdeas()
+            return true
+        } ?? false
+    }
+
+    public func setIdeaLabels(_ id: Int, _ labels: [String]) {
+        write { try db.run("UPDATE ideas SET labels = ? WHERE id = ?", Self.packed(labels), id); try loadIdeas() }
+    }
+
+    /// `text` is what was heard. Words typed in the meantime are worth more, even when the idea is already finished or deleted.
+    public func setTranscript(_ id: Int, _ state: Idea.Transcript, text: String? = nil) {
+        write {
+            if let text {
+                try db.run("UPDATE ideas SET transcript = ?, body = CASE WHEN body = '' THEN ? ELSE body END WHERE id = ?", state.rawValue, text, id)
+                try nameHistory(ofVoice: id, text)
+            } else { try db.run("UPDATE ideas SET transcript = ? WHERE id = ?", state.rawValue, id) }
+            try loadIdeas()
+        }
+    }
+
+    public func setPinned(_ id: Int, _ pinned: Bool) {
+        write { try db.run("UPDATE ideas SET pinned = ? WHERE id = ?", pinned, id); try loadIdeas() }
+    }
+
+    /// Recordings that some row still refers to, including deleted ones that can be brought back.
+    public func knownRecordings() -> Set<String> {
+        Set((try? db.query("SELECT audio_file FROM ideas WHERE audio_file IS NOT NULL") { $0.text(0) }) ?? [])
+    }
+
+    // MARK: Deleting, with undo
+
+    public enum Item: Hashable, Sendable {
+        case idea(Int), issue(Int), reminder(Int)
+        var table: String { switch self { case .idea: "ideas"; case .issue: "issues"; case .reminder: "reminders" } }
+        var kind: HistoryEntry.Kind { switch self { case .idea: .idea; case .issue: .issue; case .reminder: .reminder } }
+        var id: Int { switch self { case .idea(let id), .issue(let id), .reminder(let id): id } }
+    }
+
+    /// Hides an item. It can be brought back for 30 days. Returns false when that could not be saved.
+    @discardableResult
+    public func delete(_ item: Item, now: Date = .now) -> Bool { setDeleted(item, now) }
+    @discardableResult
+    public func restore(_ item: Item) -> Bool { setDeleted(item, nil) }
+
+    private func setDeleted(_ item: Item, _ when: Date?) -> Bool {
+        let done: Bool? = write {
+            if case .issue(let id) = item {
+                // A reminder attached to a task leaves and returns with it. One that was deleted on its own stays deleted.
+                if let when { try db.run("UPDATE reminders SET deleted_at = ? WHERE issue_id = ? AND deleted_at IS NULL", when, id) }
+                else { try db.run("UPDATE reminders SET deleted_at = NULL WHERE issue_id = ? AND deleted_at = (SELECT deleted_at FROM issues WHERE id = ?)", id, id) }
+                try loadReminders()
+            }
+            // The first deletion counts, so that the reminders above still match it.
+            try db.run("UPDATE \(item.table) SET deleted_at = ? WHERE id = ? AND (deleted_at IS NULL OR ? IS NULL)", when, item.id, when)
+            switch item {
+            case .idea: try loadIdeas()
+            case .issue: try loadIssues()
+            case .reminder: try loadReminders()
+            }
+            return true
+        }
+        remindersChanged()
+        return done ?? false
+    }
+
+    /// Clears out what was deleted over 30 days ago, along with old alerts and measurements. Never touches finished items.
+    public func tidy(now: Date = .now) {
+        let cutoff = now.addingTimeInterval(-30 * 86400)
+        let files = (try? db.query("SELECT audio_file FROM ideas WHERE deleted_at < ? AND audio_file IS NOT NULL", cutoff) { $0.text(0) }) ?? []
+        let done: Void? = write {
+            // A reminder that was brought back on its own, or deleted later on, outlives the task it came with.
+            try db.run("UPDATE reminders SET issue_id = NULL WHERE (deleted_at IS NULL OR deleted_at >= ?) AND issue_id IN (SELECT id FROM issues WHERE deleted_at < ?)", cutoff, cutoff)
+            for table in ["ideas", "reminders", "issues"] { try db.run("DELETE FROM \(table) WHERE deleted_at < ?", cutoff) }
+            try db.run("DELETE FROM alerts WHERE id NOT IN (SELECT id FROM alerts ORDER BY created_at DESC, id DESC LIMIT 500)")
+            try db.run("DELETE FROM samples WHERE at < ?", now.addingTimeInterval(-90 * 86400))
+            try db.run("DELETE FROM received WHERE at < ?", cutoff)
+            try loadIssues()
+            try loadReminders()
+            try loadAlerts()
+        }
+        // Only once the rows are really gone, so a failed write never orphans a recording.
+        guard done != nil else { return }
+        let needed = knownRecordings()
+        for file in files where !needed.contains(file) { try? FileManager.default.removeItem(at: home.voice.appending(path: file)) }
+    }
+
+    // MARK: Search
+
+    public struct Hits: Hashable, Sendable {
+        public var ideas: Set<Int> = [], issues: Set<Int> = [], reminders: Set<Int> = []
+    }
+
+    nonisolated private static func words(_ text: String) -> [String] { text.split { !$0.isLetter && !$0.isNumber }.map(String.init) }
+
+    /// Quoted, so punctuation such as "-" or "*" is looked for instead of being read as a search operator.
+    nonisolated private static func matchQuery(words: [String]) -> String? { words.isEmpty ? nil : words.map { "\"\($0)\"*" }.joined(separator: " ") }
+    nonisolated static func matchQuery(_ text: String) -> String? { matchQuery(words: words(text)) }
+
+    /// Finds items containing every word, matching the start of words: "quiz pre" finds "preload the quiz".
+    /// nil means there was nothing to search for.
+    public func search(_ text: String) -> Hits? {
+        let words = Self.words(text)
+        guard !words.isEmpty else { return nil }
+        var hits = indexed(words)
+        // Task keys such as "ME-12" are built from two columns, so the index does not know them. The number is what
+        // counts: all keys in a project start with the same letters, so those alone would list every task.
+        for i in words.indices.filter({ words[$0].allSatisfy(\.isNumber) }).prefix(3) {
+            var rest = words
+            rest.remove(at: i)
+            let withRest = rest.isEmpty ? nil : indexed(rest).issues
+            // In "me-12 login" the "me" belongs to the key, in "meeting 12" it is a word like any other.
+            let letters = i > 0 ? rest.remove(at: i - 1).uppercased() : nil
+            let withoutLetters = rest.isEmpty ? nil : indexed(rest).issues
+            for issue in issues {
+                let key = issue.key.split(separator: "-")
+                guard key.count == 2, key[1].hasPrefix(words[i]) else { continue }
+                // nil means there is nothing else to match.
+                let others = letters.map { $0 == key[0] } == true ? withoutLetters : withRest
+                if others?.contains(issue.id) ?? true { hits.issues.insert(issue.id) }
+            }
+        }
+        return hits
+    }
+
+    /// What the full-text index finds for these words, each matching the start of a word.
+    private func indexed(_ words: [String]) -> Hits {
+        var hits = Hits()
+        guard let query = Self.matchQuery(words: words) else { return hits }
+        for row in (try? db.query("SELECT rowid FROM search WHERE search MATCH ? AND rowid % 4 < 3", query, map: { $0.int(0) })) ?? [] {
+            switch row % 4 {
+            case 0: hits.ideas.insert(row / 4)
+            case 1: hits.issues.insert(row / 4)
+            default: hits.reminders.insert(row / 4)
+            }
+        }
+        return hits
+    }
+}

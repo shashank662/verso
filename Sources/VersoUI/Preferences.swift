@@ -1,0 +1,182 @@
+import AppKit
+import VersoCore
+import Observation
+
+/// Where the icon sits: a distance from the nearest corner of a particular display, so it stays put when the
+/// resolution changes and returns when an external display is plugged back in.
+struct IconPlace: Codable, Equatable {
+    var display: String
+    var fromRight: Bool, fromTop: Bool
+    var x: CGFloat, y: CGFloat
+}
+
+/// Somebody the icon can be: a picture, and an animation for every occasion there is one for.
+struct Persona: Codable, Equatable, Identifiable {
+    var name: String
+    /// The usual picture. nil is the built-in spider.
+    var file: String?
+    /// Files for the occasions that have an animation of their own.
+    var poses: [String: String] = [:]
+    var background = IconBackground.keep.rawValue
+    /// Gives a picture a hand-drawn finish.
+    var isCartoon = false
+    var id: String { name }
+    var files: [String] { [file].compactMap { $0 } + poses.values }
+
+    static let spider = "Spider"
+}
+
+/// Choices that survive a restart. Each is saved the moment it changes, except for those a slider or a hand is still moving.
+@MainActor @Observable
+public final class Preferences {
+    enum Motion: String, CaseIterable { case always, hover, never }
+
+    @ObservationIgnored private let store: Store
+
+    /// Everybody the icon can be, and who it is now. There is always at least one. Everything about a character is in one place,
+    /// so changing over is a single step that either happens or doesn't.
+    private(set) var personas: [Persona] { didSet { save("icon.personas", personas) } }
+    private(set) var personaName: String { didSet { store.set("icon.persona", personaName) } }
+    var persona: Persona {
+        get { personas.first { $0.name == personaName } ?? personas[0] }
+        set { change(persona.name) { $0 = newValue } }
+    }
+    // The one who is here now
+    var iconFile: String? { get { persona.file } set { persona.file = newValue } }
+    var poses: [String: String] { get { persona.poses } set { persona.poses = newValue } }
+    var iconBackground: IconBackground { get { IconBackground(rawValue: persona.background) ?? .keep } set { persona.background = newValue.rawValue } }
+    var isCartoon: Bool { get { persona.isCartoon } set { persona.isCartoon = newValue } }
+
+    func persona(named name: String) -> Persona? { personas.first { $0.name.compare(name, options: .caseInsensitive) == .orderedSame } }
+    /// Does nothing when that one has gone meanwhile.
+    func change(_ name: String, _ change: (inout Persona) -> Void) {
+        guard let i = personas.firstIndex(where: { $0.name == name }) else { return }
+        var new = personas[i]
+        change(&new)
+        guard new != personas[i] else { return }
+        let isCurrent = persona.name == name
+        personas[i] = new
+        if isCurrent, new.name != personaName { personaName = new.name }
+    }
+    func add(_ persona: Persona) { if self.persona(named: persona.name) == nil { personas.append(persona) } }
+    func become(_ name: String) { if personas.contains(where: { $0.name == name }) { personaName = name } }
+    /// The last one can't go.
+    func forget(_ name: String) {
+        guard personas.count > 1, personas.contains(where: { $0.name == name }) else { return }
+        if persona.name == name, let next = personas.first(where: { $0.name != name }) { personaName = next.name }
+        personas.removeAll { $0.name == name }
+    }
+    /// How solid the icon is while nobody points at it.
+    var iconOpacity: Double { didSet { saveSoon("icon.opacity", String(iconOpacity)) } }
+    var iconSize: Double { didSet { saveSoon("icon.size", String(iconSize)) } }
+    var motion: Motion { didSet { store.set("icon.motion", motion.rawValue) } }
+    var place: IconPlace? { didSet { if place != oldValue { saveSoon("icon.place", encoded(place)) } } }
+
+    var theme: Palette.ID { didSet { store.set("look.theme", theme.rawValue) } }
+    enum Appearance: String, CaseIterable { case system, light, dark }
+    var appearance: Appearance { didSet { store.set("look.appearance", appearance.rawValue) } }
+    /// The user's own opacity, or nil to match the Liquid Glass setting of macOS.
+    var opacity: Double? { didSet { saveSoon("look.opacity", opacity.map { String($0) }) } }
+    /// Buttons and highlights take their colour from the user's own icon instead of the theme.
+    var accentFromIcon: Bool { didSet { store.set("look.accentFromIcon", accentFromIcon ? "1" : "0") } }
+
+    /// Verso says alerts and reminders itself, in a speech bubble. Otherwise they are macOS notifications.
+    var usesBubble: Bool { didSet { store.set("alerts.bubble", usesBubble ? "1" : "0") } }
+    /// He paints what he has to say into the air. Otherwise it is in a speech bubble.
+    var paintsDialog: Bool { didSet { store.set("alerts.painted", paintsDialog ? "1" : "0") } }
+    /// Every reminder that was due before this has been announced. Kept, so that one that came due while Verso was not running
+    /// is still said afterwards.
+    var announcedUntil: Date? { didSet { store.set("alerts.until", announcedUntil.map { String($0.timeIntervalSince1970) }) } }
+    /// What Verso still has to say or is waiting for an answer to, so that quitting in the middle loses nothing.
+    struct Unanswered: Codable, Equatable { var alert: Int?; var reminder: Int?; var rang: String? }
+    var unanswered: [Unanswered] { didSet { if unanswered != oldValue { save("alerts.unanswered", unanswered) } } }
+    var hasSound: Bool { didSet { store.set("alerts.sound", hasSound ? "1" : "0") } }
+
+    /// Ask on weekdays whether everything is closed out, and at what time (minutes after midnight).
+    var wrapsUp: Bool { didSet { store.set("wrapup.on", wrapsUp ? "1" : "0") } }
+    var wrapUpMinutes: Int { didSet { store.set("wrapup.minutes", String(wrapUpMinutes)) } }
+    /// The last day this was asked or answered, so a restart does not ask again.
+    var wrappedUpDay: String { didSet { store.set("wrapup.day", wrappedUpDay) } }
+
+    /// Celebrates special days, and the last one that he did.
+    var celebrates: Bool { didSet { store.set("days.on", celebrates ? "1" : "0") } }
+    var celebratedDay: String { didSet { store.set("days.last", celebratedDay) } }
+    /// Those that somebody has nothing to do with. Eid is there for whoever celebrates it, and off until then.
+    var skippedDays: Set<String> { didSet { save("days.skipped", skippedDays.sorted()) } }
+
+    var language: String { didSet { store.set("voice.language", language) } }
+    var transcribes: Bool { didSet { store.set("voice.transcribe", transcribes ? "1" : "0") } }
+
+    var shortcuts: [String: Shortcut] { didSet { save("shortcuts", shortcuts) } }
+    var panelSizes: [String: CGSize] { didSet { saveSoon("panel.sizes", encoded(panelSizes)) } }
+    var project: Int { didSet { store.set("tasks.project", String(project)) } }
+    var hasMet: Bool { didSet { store.set("welcomed", hasMet ? "1" : "0") } }
+
+    static let sizes = 44.0...160.0
+    static let opacities = 0.2...1.0
+
+    public init(store: Store) {
+        self.store = store
+        func flag(_ key: String, _ standard: Bool) -> Bool { store.setting(key).map { $0 == "1" } ?? standard }
+        func decoded<T: Decodable>(_ key: String) -> T? { store.setting(key).flatMap { try? JSONDecoder().decode(T.self, from: Data($0.utf8)) } }
+        if let known: [Persona] = decoded("icon.personas"), !known.isEmpty { personas = known } else {
+            // From before there could be more than one.
+            let file = store.setting("icon.file")
+            personas = [Persona(name: file == nil ? Persona.spider : "Verso", file: file, poses: decoded("icon.poses") ?? [:],
+                                background: store.setting("icon.background") ?? IconBackground.keep.rawValue, isCartoon: flag("icon.cartoon", false))]
+        }
+        personaName = store.setting("icon.persona") ?? ""
+        let size = store.setting("icon.size").flatMap(Double.init) ?? 76
+        iconSize = min(max(size.isFinite ? size : 76, Self.sizes.lowerBound), Self.sizes.upperBound)
+        let solid = store.setting("icon.opacity").flatMap(Double.init) ?? 1
+        iconOpacity = min(max(solid.isFinite ? solid : 1, Self.opacities.lowerBound), Self.opacities.upperBound)
+        motion = store.setting("icon.motion").flatMap(Motion.init) ?? .always
+        place = decoded("icon.place")
+        theme = store.setting("look.theme").flatMap(Palette.ID.init) ?? .tokyoNight
+        appearance = store.setting("look.appearance").flatMap(Appearance.init) ?? .system
+        opacity = store.setting("look.opacity").flatMap(Double.init).map { min(max($0, 0.2), 1) }
+        accentFromIcon = flag("look.accentFromIcon", false)
+        usesBubble = flag("alerts.bubble", true)
+        paintsDialog = flag("alerts.painted", true)
+        announcedUntil = store.setting("alerts.until").flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
+        unanswered = decoded("alerts.unanswered") ?? []
+        hasSound = flag("alerts.sound", true)
+        wrapsUp = flag("wrapup.on", true)
+        let minutes = store.setting("wrapup.minutes").flatMap(Int.init) ?? WrapUp.standardMinutes
+        wrapUpMinutes = (0..<24 * 60).contains(minutes) ? minutes : WrapUp.standardMinutes
+        wrappedUpDay = store.setting("wrapup.day") ?? ""
+        celebrates = flag("days.on", true)
+        celebratedDay = store.setting("days.last") ?? ""
+        skippedDays = decoded("days.skipped") ?? [Festival.eid.rawValue]
+        language = store.setting("voice.language") ?? Locale.current.identifier
+        transcribes = flag("voice.transcribe", true)
+        shortcuts = decoded("shortcuts") ?? Shortcut.standard
+        panelSizes = decoded("panel.sizes") ?? [:]
+        project = store.setting("tasks.project").flatMap(Int.init) ?? 0
+        hasMet = flag("welcomed", false)
+    }
+
+    private func encoded(_ value: some Encodable) -> String? { (try? JSONEncoder().encode(value)).map { String(decoding: $0, as: UTF8.self) } }
+    private func save(_ key: String, _ value: some Encodable) { store.set(key, encoded(value)) }
+
+    @ObservationIgnored private var unsaved: [String: String?] = [:]
+    @ObservationIgnored private var saving: Task<Void, Never>?
+
+    /// For what changes many times a second under a slider. Saving waits until the hand rests: every save makes sure that the
+    /// disk really has it, which takes longer than a frame.
+    private func saveSoon(_ key: String, _ value: String?) {
+        unsaved.updateValue(value, forKey: key)
+        saving?.cancel()
+        saving = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            if !Task.isCancelled { self?.flush() }
+        }
+    }
+
+    func flush() {
+        saving?.cancel()
+        let all = unsaved
+        unsaved = [:]
+        for (key, value) in all { store.set(key, value) }
+    }
+}

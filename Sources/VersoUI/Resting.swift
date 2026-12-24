@@ -1,0 +1,117 @@
+import CoreGraphics
+import Foundation
+
+/// How a figure rests without freezing: it breathes, blinks, and shifts its weight now and then.
+///
+/// The breath is drawn into the pictures once, when the icon is loaded. The chest fills, shoulders and head rise with it, and the
+/// feet stay where they are. After that, two dozen small pictures are all there is. The window server shows them, no more than
+/// 20 a second, while this app sleeps.
+enum Resting {
+    /// Ends the names of files that hold the three poses needed for this: eyes open, half closed and closed.
+    static let mark = ".rest.png"
+    static func applies(to file: URL) -> Bool { file.lastPathComponent.hasSuffix(mark) }
+
+    /// Fits evenly into what screens with 60 and 120 pictures a second show.
+    static let rate = 20.0
+    /// Steps between breathed out and an ordinary full breath. Each moves the head by about a third of a pixel.
+    private static let steps = 14
+    /// How far the head rises, as a part of the figure's height, and how much wider the chest gets.
+    private static let lift = 0.030, widening = 0.024
+    /// The deepest breath of the loop, compared to an ordinary one.
+    private static let deepest = 1.2
+
+    static func load(_ file: URL, size: CGFloat, scale: CGFloat, cartoon: Bool) throws -> IconFrames {
+        // Twice as large as needed, so that moving things by parts of a pixel does not blur them.
+        let poses = try IconLoader.load(file, size: size * 2, scale: scale, background: .keep, cartoon: cartoon)
+        return loop(poses, side: size * scale, scale: scale) ?? poses
+    }
+
+    // MARK: The loop
+
+    /// One moment: how much air is in, in steps, and how far the eyes are closed (0 to 2).
+    struct Moment: Hashable { var air: Int, eyes = 0 }
+
+    /// Four breaths, no two alike, with three blinks between them: about fifteen seconds.
+    static let moments: [Moment] = {
+        func breath(_ depth: Double, blinks: Int) -> [Moment] {
+            let full = Double(steps) * depth, inhale = 25, exhale = 33
+            func soft(_ x: Double) -> Double { x * x * (3 - 2 * x) }
+            var all = (1...inhale).map { Moment(air: Int((full * soft(Double($0) / Double(inhale))).rounded())) }
+            all += [Moment(air: Int(full.rounded())), Moment(air: Int(full.rounded()))]
+            // Air goes out quickly at first and then slowly, which is what makes it look relaxed.
+            all += (1...exhale).map { let left = 1 - Double($0) / Double(exhale); return Moment(air: Int((full * pow(left, 1.7)).rounded())) }
+            // Eyes close faster than they open.
+            for _ in 0..<blinks { all += [0, 0, 1, 2, 2, 1, 1].map { Moment(air: 0, eyes: $0) } }
+            return all + Array(repeating: Moment(air: 0), count: 8)
+        }
+        return breath(1, blinks: 1) + breath(0.8, blinks: 0) + breath(1, blinks: 2) + breath(deepest, blinks: 1)
+    }()
+
+    /// `poses` are twice as large as what comes out. nil when there is no figure in them.
+    static func loop(_ poses: IconFrames, side: CGFloat, scale: CGFloat) -> IconFrames? {
+        let sources = poses.images.prefix(3).compactMap(SpriteSheet.Pixels.init)
+        guard let first = sources.first, let area = first.content(in: (0..<first.width, 0..<first.height)) else { return nil }
+        let feet = first.content(in: (area.x, area.y.upperBound - max(1, area.y.count / 10)..<area.y.upperBound)) ?? area
+        let shrink = side / CGFloat(max(first.width, first.height))
+        let width = max(1, Int((CGFloat(first.width) * shrink).rounded())), height = max(1, Int((CGFloat(first.height) * shrink).rounded()))
+        var drawn: [Moment: CGImage] = [:]
+        var images: [CGImage] = [], durations: [Double] = []
+        for moment in moments {
+            // Without pictures for a blink, the eyes stay open.
+            let wanted = Moment(air: moment.air, eyes: min(moment.eyes, sources.count - 1))
+            guard let image = drawn[wanted] ?? draw(sources[wanted.eyes], width, height, bottom: area.y.upperBound, tall: area.y.count, middle: Double(feet.x.lowerBound + feet.x.upperBound) / 2,
+                                                    air: Double(wanted.air) / Double(steps)) else { return nil }
+            drawn[wanted] = image
+            if images.last === image { durations[durations.count - 1] += 1 / rate } else { images.append(image); durations.append(1 / rate) }
+        }
+        return IconFrames(images: images, durations: durations, scale: scale)
+    }
+
+    /// Draws one state of the breath. `air` is 0 when breathed out, 1 for an ordinary breath.
+    private static func draw(_ source: SpriteSheet.Pixels, _ width: Int, _ height: Int, bottom: Int, tall: Int, middle: Double, air: Double) -> CGImage? {
+        func smooth(_ x: Double) -> Double { let t = min(max(x, 0), 1); return t * t * (3 - 2 * t) }
+        /// Nothing moves below the hips. From there to the shoulders the body gets longer, and the head goes along as it is.
+        func rise(_ u: Double) -> Double { lift * air * smooth((u - 0.20) / 0.34) }
+        func chest(_ u: Double) -> Double { let d = (u - 0.40) / 0.11; return widening * air * exp(-d * d) }
+
+        // A little smaller than the space there is, so the deepest breath still fits in.
+        let fit = 1 / (1 + lift * deepest), ratio = Double(source.width) / Double(width)
+        let tall = Double(tall), floor = Double(bottom)
+        var result = SpriteSheet.Pixels(width: width, height: height)
+        let (sw, sh) = (source.width, source.height)
+        source.bytes.withUnsafeBufferPointer { from in
+            result.bytes.withUnsafeMutableBufferPointer { to in
+                for y in 0..<height {
+                    // Four samples for each pixel keep the outlines clean.
+                    var rows: [(y: Double, stretch: Double)] = []
+                    for part in [0.25, 0.75] {
+                        let above = (floor - (Double(y) + part) * ratio) / fit - (floor - Double(sh)) * (1 / fit - 1)
+                        let out = above / tall
+                        // Where in the resting figure does this come from? Closes in quickly, since the breath is small.
+                        var u = out
+                        for _ in 0..<5 { u = out - rise(u) }
+                        rows.append((floor - u * tall, 1 + chest(u)))
+                    }
+                    for x in 0..<width {
+                        var sum = (0.0, 0.0, 0.0, 0.0)
+                        for row in rows {
+                            for part in [0.25, 0.75] {
+                                let sx = middle + ((Double(x) + part) * ratio - middle) / fit / row.stretch - 0.5, sy = row.y - 0.5
+                                let x0 = Int(sx.rounded(.down)), y0 = Int(sy.rounded(.down)), fx = sx - Double(x0), fy = sy - Double(y0)
+                                for (dx, dy, weight) in [(0, 0, (1 - fx) * (1 - fy)), (1, 0, fx * (1 - fy)), (0, 1, (1 - fx) * fy), (1, 1, fx * fy)] {
+                                    let px = x0 + dx, py = y0 + dy
+                                    guard px >= 0, px < sw, py >= 0, py < sh, weight > 0 else { continue }
+                                    let i = (py * sw + px) * 4
+                                    sum.0 += Double(from[i]) * weight; sum.1 += Double(from[i + 1]) * weight; sum.2 += Double(from[i + 2]) * weight; sum.3 += Double(from[i + 3]) * weight
+                                }
+                            }
+                        }
+                        let i = (y * width + x) * 4
+                        to[i] = UInt8(min(255, sum.0 / 4 + 0.5)); to[i + 1] = UInt8(min(255, sum.1 / 4 + 0.5)); to[i + 2] = UInt8(min(255, sum.2 / 4 + 0.5)); to[i + 3] = UInt8(min(255, sum.3 / 4 + 0.5))
+                    }
+                }
+            }
+        }
+        return result.image()
+    }
+}

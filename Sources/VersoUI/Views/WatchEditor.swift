@@ -1,0 +1,283 @@
+import VersoCore
+import SwiftUI
+
+/// Sets up a watch. "Test" does a real check, so what will be watched is never a guess.
+struct WatchEditor: View {
+    @Binding var draft: WatchDraft
+    let model: AppModel
+    @State private var isTesting = false
+    @State private var result: CheckResult?
+    @State private var leaves: [Extract.Leaf] = []
+    @State private var leafFilter = ""
+    @State private var showsHeaders = false
+    /// Servers that GitLab's command line tool is signed in to.
+    @State private var signIns: [String] = []
+    @State private var isAsking = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                IconButton(symbol: "chevron.left", name: "Back") { model.cancelWatch() }
+                Image(systemName: draft.kind.symbol).foregroundStyle(model.accent.color)
+                Text(draft.kind.title).font(Theme.title)
+                Spacer()
+            }
+            .padding(.horizontal, 12).padding(.bottom, 10)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    target
+                    if [.site, .page, .json, .feed].contains(draft.kind) { headers }
+                    if ![.file, .hook].contains(draft.kind) { test }
+                    if draft.kind == .json { value }
+                    if draft.kind.rules.count > 1 { rule }
+                    if ![.file, .hook].contains(draft.kind) { interval }
+                    row("Name") { box { Field(draft.suggestedName.isEmpty ? "Optional" : draft.suggestedName, text: $draft.name).textFieldStyle(.plain) } }
+                    row("Labels") {
+                        HStack(spacing: 6) {
+                            ForEach(draft.labels, id: \.self) { LabelChip(label: $0) }
+                            LabelButton(labels: draft.labels, known: model.store.allLabels) { draft.labels = $0 }
+                        }
+                    }
+                }
+                .padding(.horizontal, Theme.gutter).padding(.bottom, 20)
+            }
+            HStack(spacing: 10) {
+                Text(draft.missing ?? "").font(Theme.small).foregroundStyle(Theme.ink2)
+                Spacer()
+                Button("Cancel") { model.cancelWatch() }.buttonStyle(QuietButtonStyle())
+                Button(draft.id > 0 ? "Save" : "Start watching") { model.save(draft) }.buttonStyle(PrimaryButtonStyle()).disabled(draft.missing != nil)
+            }
+            .padding(.horizontal, Theme.gutter).frame(height: 54)
+            .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
+        }
+        .onChange(of: draft.source) { result = nil }
+        .onChange(of: draft.target) { leaves = []; draft.addressChanged() }
+        .onAppear { showsHeaders = !draft.headerText.isEmpty || draft.whereItWent != nil }
+    }
+
+    // MARK: Fields
+
+    private func row(_ title: String, note: String? = nil, @ViewBuilder _ content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.ink2)
+            content()
+            if let note { Text(note).font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true) }
+        }
+    }
+
+    private func box(@ViewBuilder _ content: () -> some View) -> some View {
+        content().font(Theme.body).padding(.horizontal, 11).padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.raised, in: .rect(cornerRadius: 9)).overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.line))
+    }
+
+    @ViewBuilder private var target: some View {
+        switch draft.kind {
+        case .price:
+            row("Ticker", note: "NSE stocks end in .NS and BSE in .BO, like RELIANCE.NS. Others: AAPL, BTC-USD, USDINR=X. Prices come from Yahoo Finance’s public feed, which has no guarantee and can lag.") {
+                box { Field("RELIANCE.NS", text: $draft.target).textFieldStyle(.plain).onSubmit(runTest) }
+            }
+        case .site: row("Web address", note: "It counts as down after two failed checks in a row.") { address }
+        case .page: row("Web address", note: "Verso reads the page’s text the way it arrives. Text that a page adds later with scripts isn’t seen, so press Test to check.") { address }
+        case .gitlab:
+            row("Your GitLab server") { box { Field("https://gitlab.com", text: $draft.target).textFieldStyle(.plain).onSubmit(runTest) } }
+            row("Access token", note: draft.whereItWent ?? "Make one under Preferences, Access tokens. The right to read (read_api) is enough: Verso only ever looks. It’s kept in your Keychain.") {
+                HStack(spacing: 8) {
+                    box { SecureField("glpat-…", text: $draft.token).textFieldStyle(.plain).accessibilityLabel("Access token") }
+                    if !signIns.isEmpty { Button(isAsking ? "Asking glab…" : "Use glab’s") { useSignIn() }.buttonStyle(QuietButtonStyle()).disabled(isAsking).help("Take over the sign-in of GitLab’s command line tool") }
+                }
+            }
+            .task {
+                signIns = await Task.detached { GitLabTool.servers }.value
+                if draft.target.isEmpty, let host = signIns.first(where: { $0 != "gitlab.com" }) ?? signIns.first { draft.target = "https://\(host)" }
+            }
+        case .wispr:
+            row("Your meetings", note: "They’re read from Wispr Flow on this Mac. Nothing is sent anywhere, and Verso never changes anything there.") {
+                Text("Verso tells you when the notes of a meeting are ready. If they contain to-dos for you, you can put them on your board with one click.")
+                    .font(Theme.body).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
+            }
+        case .feed: row("Feed address", note: "RSS or Atom. GitHub releases work too: add .atom to the releases page address.") { address }
+        case .json: row("Web address", note: "Press Test, then click the value you care about.") { address }
+        case .command:
+            row("Command", note: "Runs in your login shell with a one-minute limit. If it fails, that counts as a failed check.") {
+                box { Field("git -C ~/project rev-list --count origin/main", text: $draft.command, axis: .vertical).textFieldStyle(.plain).font(Theme.code).lineLimit(1...6) }
+            }
+            row("Only this part (optional)", note: "A regular expression. Its first group is used, for example: (\\d+) failed") {
+                box { Field("Everything it prints", text: $draft.pick).textFieldStyle(.plain).font(Theme.code) }
+            }
+        case .file:
+            row("File or folder") {
+                HStack(spacing: 8) {
+                    box { Field("~/Downloads", text: $draft.target).textFieldStyle(.plain) }
+                    Button("Choose…", action: choose).buttonStyle(QuietButtonStyle())
+                }
+            }
+            row("Only new lines containing (optional)", note: "For log files. Leave empty to hear about every change.") {
+                box { Field("ERROR", text: $draft.matching).textFieldStyle(.plain) }
+            }
+        case .hook:
+            row("Name", note: "Any script can now send you an alert, and it arrives even if Verso was closed at the time.") {
+                box { Field("deploys", text: $draft.target).textFieldStyle(.plain) }
+            }
+            let example = "verso notify \"Deploy finished\" \"v2.3 is live\" --hook \(draft.target.isEmpty ? "deploys" : draft.target.contains(" ") ? "\"\(draft.target)\"" : draft.target) --detail env=prod"
+            row("Use it like this", note: CommandTool.isInstalled ? nil : "The verso command isn’t installed yet. You can do that in Settings.") {
+                HStack(alignment: .top) {
+                    Text(example).font(Theme.code).textSelection(.enabled).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                    IconButton(symbol: "doc.on.doc", name: "Copy") { model.copy(example) }
+                }
+                .padding(10).background(Theme.hover, in: .rect(cornerRadius: 9))
+            }
+        }
+    }
+
+    private func useSignIn() {
+        let typed = draft.target.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Exactly the server that was typed. "gitlab.com.example.org" is somebody else entirely.
+        guard let host = typed.isEmpty ? signIns.first : signIns.first(where: { Fetcher.isSameServer("https://\($0)", typed) }) else {
+            result = .unreadable("glab isn’t signed in to that server, only to \(signIns.joined(separator: " and "))")
+            return
+        }
+        isAsking = true
+        Task {
+            defer { isAsking = false }
+            let token = await GitLabTool.token(for: host)
+            // The address may have been changed in the meantime.
+            guard draft.kind == .gitlab, draft.target.trimmingCharacters(in: .whitespacesAndNewlines) == typed else { return }
+            guard let token else { result = .unreadable("glab isn’t signed in to \(host). Run: glab auth login"); return }
+            draft.use(token: token, for: typed.isEmpty ? "https://\(host)" : typed)
+        }
+    }
+
+    private var value: some View {
+        row("Value") { box { Field("data.items[0].price", text: $draft.path).textFieldStyle(.plain).font(Theme.code) } }
+    }
+
+    private var address: some View { box { Field("https://", text: $draft.target).textFieldStyle(.plain).onSubmit(runTest) } }
+
+    private var rule: some View {
+        row("Tell me when it") {
+            HStack(spacing: 8) {
+                Menu { ForEach(draft.kind.rules, id: \.self) { rule in Button(rule.title) { draft.ruleKind = rule } } } label: { Text(draft.ruleKind.title) }
+                    .menuStyle(.button).buttonStyle(QuietButtonStyle()).fixedSize()
+                if draft.ruleKind.needsNumber {
+                    box { HStack(spacing: 4) { Field(draft.ruleKind == .moves ? "5" : "1,240", text: $draft.amount).textFieldStyle(.plain); if draft.ruleKind == .moves { Text("%").foregroundStyle(Theme.ink2) } } }.frame(width: 130)
+                }
+                if draft.ruleKind.needsWords { box { Field("Sold out", text: $draft.words).textFieldStyle(.plain) } }
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private var interval: some View {
+        row("Check every") { FlowLayout(spacing: 6) { ForEach(WatchDraft.intervals, id: \.seconds) { option in FilterChip(title: option.title, isOn: draft.every == option.seconds) { draft.every = option.seconds } } } }
+    }
+
+    @ViewBuilder private var headers: some View {
+        if showsHeaders {
+            row("Request headers", note: draft.whereItWent ?? "One per line, like “Authorization: Bearer …”. They’re kept in your Keychain, and never follow a redirect to another site.") {
+                box { Field("Name: value", text: $draft.headerText, axis: .vertical).textFieldStyle(.plain).font(Theme.code).lineLimit(2...6) }
+            }
+        } else { Button("Needs a token or header?") { showsHeaders = true }.buttonStyle(.plain).font(.system(size: 12.5)).foregroundStyle(model.accent.color) }
+    }
+
+    // MARK: Testing
+
+    private var canTest: Bool { !isTesting && (draft.source != nil || (draft.kind == .json && Fetcher.webURL(draft.target) != nil)) }
+
+    @ViewBuilder private var test: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Button(isTesting ? "Testing…" : "Test", action: runTest).buttonStyle(QuietButtonStyle()).disabled(!canTest)
+                if isTesting { ProgressView().controlSize(.small) }
+            }
+            if let result { outcome(result) }
+            if draft.kind == .json, !leaves.isEmpty {
+                box { Field("Find a value", text: $leafFilter).textFieldStyle(.plain) }
+                let shown = leaves.filter { leafFilter.isEmpty || $0.path.localizedCaseInsensitiveContains(leafFilter) || $0.value.localizedCaseInsensitiveContains(leafFilter) }
+                VStack(spacing: 0) { ForEach(shown.prefix(40)) { leaf in leafRow(leaf) } }
+                    .background(Theme.raised, in: .rect(cornerRadius: 9)).overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.line))
+                if shown.count > 40 { Text("\(shown.count - 40) more. Type above to narrow them down.").font(Theme.small).foregroundStyle(Theme.ink2) }
+            }
+        }
+    }
+
+    private func leafRow(_ leaf: Extract.Leaf) -> some View {
+        Button { draft.path = leaf.path } label: {
+            HStack(spacing: 8) {
+                Text(leaf.path).font(Theme.code).foregroundStyle(draft.path == leaf.path ? model.accent.color : Theme.ink2).lineLimit(1).truncationMode(.head)
+                Spacer(minLength: 8)
+                Text(leaf.value).font(.system(size: 12.5)).foregroundStyle(Theme.ink).lineLimit(1).frame(maxWidth: 180, alignment: .trailing)
+                Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(model.accent.color).opacity(draft.path == leaf.path ? 1 : 0)
+            }
+            .padding(.horizontal, 10).frame(height: 28).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder private func outcome(_ result: CheckResult) -> some View {
+        switch result {
+        case .found(let seen):
+            VStack(alignment: .leading, spacing: 5) {
+                Text(WatchJudge.clip(seen.value.isEmpty ? "It answered with nothing" : seen.value, to: 400)).font(.system(size: 14, weight: .semibold)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                ForEach(seen.details, id: \.self) { detail in Text("\(detail.label): \(detail.value)").font(Theme.small).foregroundStyle(Theme.ink2) }
+                if let verdict = verdict(seen) { Text(verdict).font(Theme.smallStrong).foregroundStyle(model.accent.color) }
+            }
+            .padding(11).frame(maxWidth: .infinity, alignment: .leading).background(Theme.good.opacity(0.12), in: .rect(cornerRadius: 9))
+        case .same: EmptyView()
+        case .offline: note("This Mac is offline, so it can’t be tested right now.")
+        case .down(let reason, _), .unreadable(let reason): note(reason + ".")
+        }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(Theme.body).fixedSize(horizontal: false, vertical: true).padding(11).frame(maxWidth: .infinity, alignment: .leading).background(Theme.warn.opacity(0.14), in: .rect(cornerRadius: 9))
+    }
+
+    /// Says what the rule makes of the current value, by asking the same code that will decide later.
+    private func verdict(_ seen: Finding) -> String? {
+        guard let source = draft.source, let rule = draft.rule else { return nil }
+        if draft.ruleKind.needsNumber, seen.number == nil { return "This isn’t a number, so pick another value or rule." }
+        let (_, alert) = WatchJudge.judge(Watch(id: 0, name: draft.finalName, source: source, rule: rule), .found(seen), now: .now)
+        return alert == nil ? "Nothing to report yet. You’ll hear when it \(draft.ruleKind.title)\(draft.ruleKind.needsNumber ? " \(draft.amount)\(draft.ruleKind == .moves ? "%" : "")" : draft.ruleKind.needsWords ? " “\(draft.words)”" : "")." : "This is already the case, so you’d hear about it right away."
+    }
+
+    private func runTest() {
+        guard canTest else { return }
+        isTesting = true
+        result = nil
+        let draft = draft, checker = model.engine.checker
+        Task {
+            defer { isTesting = false }
+            if draft.kind == .json {
+                do {
+                    let reply = try await Fetcher.shared.get(draft.target, headers: draft.headers)
+                    let found = Extract.leaves(in: reply.body)
+                    guard self.draft.target == draft.target else { return }    // the address was edited meanwhile
+                    leaves = found
+                    if found.isEmpty { result = (200..<300).contains(reply.status) ? .unreadable("The response isn’t JSON") : .down("It answered HTTP \(reply.status)"); return }
+                } catch FetchFailure.failed(let reason) { result = .down(reason); return } catch { result = .offline; return }
+            }
+            guard let source = draft.source else { return }
+            let checked = await Task.detached(priority: .userInitiated) { await checker.check(source, headers: draft.headers) }.value
+            if self.draft.source == source { result = checked }
+        }
+    }
+
+    private func choose() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.prompt = "Watch"
+        NSApp.activate()
+        model.isChoosing = true
+        panel.begin { response in
+            model.isChoosing = false
+            if response == .OK, let url = panel.url { draft.target = url.path }
+        }
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+    }
+}
+
+extension Fetcher {
+    /// For the test button.
+    static let shared = Fetcher()
+}

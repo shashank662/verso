@@ -1,0 +1,1408 @@
+import AppKit
+import VersoCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Lets the first click on a floating window count, instead of only bringing it forward.
+final class ClickThroughHost<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// Owns the windows and connects them to the store, the watch engine and macOS.
+@MainActor
+public final class Controller {
+    public let store: Store
+    let engine: WatchEngine
+    let prefs: Preferences
+    let voice: VoiceDesk
+    let model: AppModel
+    let notifier: any Notifier
+    let iconWindow: IconWindow
+    private(set) var panel: FloatingPanel?
+    private(set) var bubble: SpeechWindow?
+    private(set) var capture: FloatingPanel?
+    private(set) var pill: FloatingPanel?
+    private(set) var notes: [SpeechNote] = [] { didSet { rememberNotes() } }
+
+    private let hotkeys = Hotkeys()
+    private var motion: MotionPolicy?
+    private let launchGuard: LaunchGuard
+    /// Set after repeated crashes: starts without the custom icon and the watchlist.
+    private var isCareful: Bool
+    /// Tests drive the windows themselves and must not register shortcuts or watch the whole Mac.
+    private let isTest: Bool
+
+    private var outsideClicks: Any?
+    private var clock: Timer?
+    private var ringTimer: Timer?
+    private var noteTimer: Task<Void, Never>?
+    private var panelRelease: Task<Void, Never>?
+    private var preparation: Task<Void, Never>?
+    /// The note in the speech bubble.
+    private var showing: SpeechNote?
+    /// Set once the notes from the last time are back. Until then an empty list means nothing.
+    private var remembersNotes = false
+    private var hiding: Task<Void, Never>?
+    private var iconLoad: Task<Void, Never>?
+    private var actLoad: Task<Void, Never>?
+    private var glassWatch: NSKeyValueObservation?, nightWatch: NSKeyValueObservation?
+    private var resizeWatch: (any NSObjectProtocol)?
+    /// The colour found in the user's icon.
+    private var iconAccent: Accent?
+    private var tokens: [(NotificationCenter, any NSObjectProtocol)] = []
+    private var lastLook = Date.now
+    private var wrapUpSnooze: Date?
+    /// Lets a window take typing. Tests replace this, so that nobody using this Mac loses their keyboard.
+    var giveKeyboard: (NSWindow) -> Void = { $0.makeKey() }
+    /// Whether somebody is at the Mac. Tests answer for themselves.
+    var isHere: () -> Bool = Presence.isHere
+    /// Seconds since a key, a button or the pointer was last touched.
+    var idleTime: () -> Double = { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0) ?? .mouseMoved) }
+    /// How long it takes to notice that somebody is back.
+    var patience = Duration.seconds(10)
+    private var returnWatch: Task<Void, Never>?
+    private var lastTidyDay = ""
+    /// What macOS said about notifications: nil if the user was never asked.
+    private var permission: Bool?
+    private var knowsPermission = false
+    private var isAsking = false, hasAsked = false
+    private var isWatching = false, isStopped = false
+
+    init(home: Home, notifier: any Notifier, secrets: any Secrets, isTest: Bool = false) throws {
+        store = try Store(home: home)
+        self.notifier = notifier
+        self.isTest = isTest
+        launchGuard = LaunchGuard(file: home.root.appending(path: "starts"))
+        isCareful = isTest ? false : launchGuard.isCrashLooping()
+        prefs = Preferences(store: store)
+        // A test must never look into the notes of whoever runs it.
+        engine = WatchEngine(store: store, checker: isTest ? Checker(wispr: home.root.appending(path: "Wispr Flow", directoryHint: .isDirectory)) : Checker(), secrets: secrets)
+        voice = VoiceDesk(store: store, prefs: prefs)
+        model = AppModel(store: store, engine: engine, prefs: prefs, voice: voice)
+        iconWindow = IconWindow(size: prefs.iconSize)
+    }
+
+    /// The app as installed.
+    public convenience init() throws { try self.init(home: .standard, notifier: SystemNotifier(), secrets: KeychainSecrets(home: .standard)) }
+
+    // MARK: Starting
+
+    public func start() {
+        connect()
+        if prefs.usesBubble, let until = prefs.announcedUntil { lastLook = min(until, .now) } else { prefs.announcedUntil = lastLook }
+        applyLook()
+        placeIcon()
+        loadIcon()
+        iconWindow.orderFrontRegardless()
+        observePreferences()
+        // The first alerts have to know whether macOS shows them. Should it not answer, the watchlist starts all the same.
+        Task { await refreshPermission(); startWatching() }
+        Task { try? await Task.sleep(for: .seconds(3)); startWatching() }
+        restoreNotes()
+        // Whatever came due while Verso was not running. Reminders never wait for an answer from macOS.
+        if isTest { planReminders() } else { lookAtClock() }
+        if !isTest {
+            startMotion()
+            registerShortcuts()
+            observeSystem()
+            LoginItem.repair()
+            Task { try? await Task.sleep(for: .seconds(60)); launchGuard.isFine() }
+        }
+        tidyOncePerDay()
+        Task { await voice.pickUp() }
+        greet()
+        // Not in the first moment, when everything else starts as well.
+        if !isTest { Task { try? await Task.sleep(for: .seconds(4)); celebrate() } }
+    }
+
+    private func startWatching() {
+        guard !isCareful, !isWatching, !isStopped else { return }
+        isWatching = true
+        engine.start()
+    }
+
+    /// Everything typed is saved and a running recording is kept.
+    public func stop() {
+        isStopped = true
+        model.flush()
+        prefs.announcedUntil = lastLook
+        prefs.flush()
+        if voice.isRecording { voice.stop() }
+        engine.stop()
+        hotkeys.clear()
+        motion?.stop()
+        returnWatch?.cancel()
+        clearScenery()
+        tokens.forEach { $0.0.removeObserver($0.1) }
+        launchGuard.isFine()
+    }
+
+    private func connect() {
+        let icon = iconWindow.icon
+        icon.onClick = { [weak self] in self?.togglePanel() }
+        icon.onDragStart = { [weak self] in
+            guard let self else { return }
+            closePanel(); capture?.leave(); pill?.leave(); hideBubble(); clearScenery()
+            isCarried = true
+            perform([.held], else: nil)
+        }
+        icon.onMoved = { [weak self] in self?.iconMoved() }
+        icon.onHover = { [weak self] isHovering in self?.motion?.isHovering = isHovering; self?.prepare(isHovering) }
+        icon.onPicture = { [weak self] in self?.useIcon($0) }
+        icon.onFolder = { [weak self] in self?.learnMoves(in: $0) }
+        icon.onText = { [weak self] text in
+            guard let self else { return }
+            if model.addIdea(text) { say(SpeechNote(title: "Saved to Ideas", text: WatchJudge.clip(text, to: 120), lasts: 3)) }
+        }
+        icon.makeMenu = { [weak self] in self?.menu() ?? NSMenu() }
+
+        model.closePanel = { [weak self] in self?.closePanel() }
+        // Each tab keeps its own size. The board needs width, the lists do not.
+        model.tabChanged = { [weak self] in
+            guard let self, let panel, panel.isVisible else { return }
+            panel.travel(to: panelFrame())
+            showNote()
+        }
+        model.askToNotify = { [weak self] in self?.askToNotify() }
+        model.chooseIcon = { [weak self] in self?.chooseIcon() }
+        model.useIcon = { [weak self] in self?.useIcon($0) }
+        model.happy = { [weak self] in self?.perform($0, else: .happy) }
+        model.usePose = { [weak self] in self?.usePose($0, $1) }
+        model.choosePose = { [weak self] in self?.choosePose($0) }
+        model.tryPose = { [weak self] in self?.perform([$0], else: .happy) }
+        model.become = { [weak self] in self?.become($0) }
+        model.choose = { [weak self] in self?.choose($0) }
+        model.chooseSpider = { [weak self] in self?.chooseSpider() }
+        model.forget = { [weak self] in self?.forget($0) }
+        model.tryFestival = { [weak self] festival in
+            guard let self else { return }
+            show(festival, on: festival.next(from: .now, calendar: store.calendar).map { WrapUp.day($0, self.store.calendar) } ?? "")
+        }
+        model.recordShortcut = { [weak self] isRecording in
+            guard let self, !isTest else { return }
+            if isRecording { hotkeys.clear() } else { registerShortcuts() }
+        }
+        voice.onChange = { [weak self] isRecording in
+            icon.setListening(isRecording)
+            if isRecording { self?.perform([.listening], else: nil) } else { self?.iconWindow.endPerformance() }
+            self?.updatePill()
+        }
+        // An alert in the middle of a recording interrupts the listening only for a moment.
+        iconWindow.onPerformed = { [weak self] in
+            guard let self else { return }
+            if voice.isRecording { perform([.listening], else: nil); return }
+            // The paint is up, and he goes on with what he was saying.
+            let rest = speakingUntil.timeIntervalSinceNow
+            if rest > 0.4 { perform([.speaking], else: nil, for: rest) }
+        }
+        voice.onSaved = { [weak self] _ in
+            guard let self else { return }
+            perform([.idea], else: .happy)
+            guard panel?.isVisible != true else { return }
+            say(SpeechNote(title: "Voice note saved", lasts: 2.5))
+        }
+        engine.announce = { [weak self] in self?.announce($0) }
+        engine.added = { [weak self] in self?.scriptsAdded($0) }
+        store.remindersChanged = { [weak self] in self?.planReminders() }
+        notifier.onResponse = { [weak self] in self?.respond(to: $0) }
+        hotkeys.onPress = { [weak self] action in
+            switch action {
+            case .capture: self?.toggleCapture()
+            case .voice: self?.toggleVoice()
+            case .panel: self?.togglePanel()
+            }
+        }
+    }
+
+    private func greet() {
+        if let note = store.recoveryNote { say(SpeechNote(title: "Your data was repaired", text: note, tint: Theme.warn)) }
+        if isCareful {
+            say(SpeechNote(title: "Starting carefully", text: "Verso closed unexpectedly a few times in a row, so this time it left out your custom icon and the watchlist.", tint: Theme.warn, choices: [
+                .init(title: "Turn them back on", isMain: true) { [weak self] in self?.isCareful = false; self?.loadIcon(); self?.startWatching() },
+            ]))
+        }
+        guard !prefs.hasMet else { return }
+        prefs.hasMet = true
+        say(SpeechNote(title: "Hi, I’m Verso", text: "Click me to open, drag me anywhere, right-click for shortcuts. Drop a picture on me to change how I look.", choices: isTest ? [.init(title: "Got it", isMain: true) {}] : [
+            .init(title: "Start at login", isMain: true) { [weak self] in
+                do { try LoginItem.set(true) } catch { self?.say(SpeechNote(title: "That didn’t work", text: error.localizedDescription)) }
+            },
+            .init(title: "Not now") {},
+        ]))
+    }
+
+    /// Calls `apply` whenever one of these values changes, for as long as the app runs. Only what `read` looks at counts:
+    /// whatever `apply` looks at besides does not wake it up.
+    private func observe(_ read: @escaping @MainActor () -> [AnyHashable], _ apply: @escaping @MainActor (Controller) -> Void) {
+        follow(read, Latest(read()), apply)
+    }
+
+    @MainActor private final class Latest {
+        var values: [AnyHashable]
+        init(_ values: [AnyHashable]) { self.values = values }
+    }
+
+    private func follow(_ read: @escaping @MainActor () -> [AnyHashable], _ latest: Latest, _ apply: @escaping @MainActor (Controller) -> Void) {
+        let new = withObservationTracking(read) { [weak self] in Task { @MainActor in self?.follow(read, latest, apply) } }
+        guard new != latest.values else { return }
+        latest.values = new
+        apply(self)
+    }
+
+    private func observePreferences() {
+        let prefs = prefs, model = model, voice = voice, store = store
+        observe({ [prefs.iconSize] }) { $0.resizeIcon(); $0.loadIcon() }
+        observe({ [prefs.iconBackground, prefs.isCartoon] }) { $0.loadIcon() }
+        iconWindow.icon.opacity = prefs.iconOpacity
+        observe({ [prefs.iconOpacity] }) { $0.iconWindow.icon.opacity = prefs.iconOpacity }
+        iconWindow.icon.mayHop = prefs.motion != .never
+        observe({ [prefs.motion] }) { $0.motion?.motion = prefs.motion; $0.iconWindow.icon.mayHop = prefs.motion != .never }
+        observe({ [prefs.theme, prefs.appearance, prefs.accentFromIcon, prefs.opacity] }) { $0.applyLook() }
+        observe({ [prefs.usesBubble, prefs.hasSound] }) { $0.planReminders(rebuild: true) }
+        observe({ [prefs.wrapsUp, prefs.wrapUpMinutes] }) { $0.planReminders() }
+        observe({ [prefs.shortcuts] }) { if !$0.isTest { $0.registerShortcuts() } }
+        observe({ [voice.state] }) { $0.updatePill() }
+        observe({ [model.waiting] }) { $0.iconWindow.icon.setBadge(model.waiting) }
+        iconWindow.icon.setBadge(model.waiting)
+        // The panel shows problems itself.
+        observe({ [store.problem] }) { if $0.panel?.isVisible != true { $0.sayProblem() } }
+    }
+
+    private func sayProblem() {
+        guard let problem = store.problem else { return }
+        say(SpeechNote(title: "That didn’t work", text: problem, tint: Theme.warn, lasts: 8))
+    }
+
+    private func registerShortcuts() { model.refusedShortcuts = hotkeys.register(prefs.shortcuts) }
+
+    private func startMotion() {
+        let policy = MotionPolicy { [weak self] in self?.iconWindow.icon.setMoving($0) }
+        policy.motion = prefs.motion
+        policy.start(window: iconWindow)
+        motion = policy
+    }
+
+    private func observeSystem() {
+        func on(_ center: NotificationCenter, _ names: [Notification.Name], _ action: @escaping @MainActor (Controller) -> Void) {
+            for name in names {
+                tokens.append((center, center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { if let self { action(self) } } }))
+            }
+        }
+        on(.default, [NSApplication.didChangeScreenParametersNotification]) { controller in
+            controller.clearScenery()
+            controller.placeIcon()
+            controller.closePanel()
+            // It may have been in the air, with these put away until it landed.
+            controller.updatePill()
+            controller.showNote()
+        }
+        on(.default, [.NSCalendarDayChanged, .NSSystemClockDidChange, .NSSystemTimeZoneDidChange]) { $0.planReminders(rebuild: true); $0.tidyOncePerDay(); $0.celebrate() }
+        // macOS tells everybody when the screen is locked and when it is not any more.
+        on(DistributedNotificationCenter.default(), [Notification.Name("com.apple.screenIsLocked")]) { $0.leftAt = .now }
+        on(DistributedNotificationCenter.default(), [Notification.Name("com.apple.screenIsUnlocked")]) { controller in
+            // Once the desktop is there to be seen.
+            Task { try? await Task.sleep(for: .seconds(1.5)); controller.celebrate(); controller.welcomeBack() }
+        }
+        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.willSleepNotification]) { $0.sleep() }
+        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.didWakeNotification]) { controller in
+            controller.lookAtClock(); controller.engine.wake(); controller.tidyOncePerDay(); controller.celebrate()
+            if controller.panel?.isVisible == true { controller.startClock() }
+            Task { await controller.refreshPermission() }
+        }
+        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.accessibilityDisplayOptionsDidChangeNotification]) { $0.applyLook() }
+        // Moving the Liquid Glass slider in System Settings changes an open window right away.
+        glassWatch = UserDefaults.standard.observe(\.NSGlassTintAmount) { [weak self] _, _ in Task { @MainActor in self?.applyLook() } }
+        // macOS changing between light and dark, for example at sunset.
+        nightWatch = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in Task { @MainActor in self?.applyLook() } }
+        on(.default, [NSApplication.didBecomeActiveNotification]) { controller in
+            Task { await controller.refreshPermission() }
+            controller.stepBack()
+        }
+        // Launching can make an app active all by itself.
+        stepBack()
+    }
+
+    /// Nothing runs while the lid is closed, not even in the short moments macOS wakes up by itself. Reminders are
+    /// already with macOS, which shows them on waking.
+    func sleep() {
+        model.flush()
+        prefs.flush()
+        if voice.isRecording { voice.stop() }
+        engine.sleep()
+        ringTimer?.invalidate(); ringTimer = nil
+        clock?.invalidate(); clock = nil
+        clearScenery()
+        // Whoever closes the lid has left. The question would be stale by the time it opens again.
+        notes.removeAll { $0.isWrapUp }
+        showNote()
+    }
+
+    /// Verso floats next to the app you are in and never takes its place. macOS sometimes makes it the active app anyway, for
+    /// example right after launch, and then your typing would go nowhere. Unless a window or dialog needs it, focus goes back.
+    private func stepBack() {
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(80))
+            guard let self, NSApp.isActive, NSApp.keyWindow == nil, NSApp.modalWindow == nil, !model.isChoosing else { return }
+            NSApp.deactivate()
+        }
+    }
+
+    private func tidyOncePerDay() {
+        let day = Due(.now, hasTime: false, calendar: store.calendar).text
+        guard day != lastTidyDay else { return }
+        lastTidyDay = day
+        store.tidy()
+        let home = store.home
+        Task.detached(priority: .background) { [weak self] in
+            do { try home.backUp() } catch { await self?.backupFailed(error) }
+        }
+    }
+
+    private func backupFailed(_ error: any Error) { store.problem = "Today’s backup didn’t work. \(error)" }
+
+    // MARK: The icon
+
+    private var screens: [(id: String, frame: CGRect, visible: CGRect)] {
+        // The main screen first, since that is where the icon goes when its own display is gone.
+        let main = NSScreen.screens.first
+        return ([main].compactMap { $0 } + NSScreen.screens.filter { $0 != main }).map { (Placement.id(of: $0), $0.frame, $0.visibleFrame) }
+    }
+
+    /// Where the icon belongs. `slides` is for when somebody is watching.
+    func placeIcon(slides: Bool = false) {
+        let size = CGSize(width: prefs.iconSize, height: prefs.iconSize), origin = Placement.origin(for: prefs.place, size: size, screens: screens)
+        if slides {
+            iconWindow.icon.fly(to: origin)
+            // Put away until it lands. If it is there already, they come along at once.
+            updatePill()
+            showNote()
+            return
+        }
+        iconWindow.icon.halt()
+        iconWindow.setFrameOrigin(CGPoint(x: origin.x - IconWindow.margin, y: origin.y - IconWindow.margin))
+    }
+
+    /// The icon has come to rest, after it was dragged, thrown or sent somewhere.
+    private func iconMoved() {
+        if isCarried {
+            isCarried = false
+            if prefs.poses[Pose.held.rawValue] != nil { iconWindow.endPerformance() }
+        }
+        rememberPlace()
+        // Between two displays there can be a corner that belongs to neither.
+        if iconWindow.icon.isHeld { return }
+        updatePill()
+        showNote()
+    }
+
+    private func rememberPlace() {
+        let picture = iconWindow.pictureFrame
+        guard let screen = screens.max(by: { overlap($0.frame, picture) < overlap($1.frame, picture) }) else { return }
+        let origin = Placement.clamped(picture.origin, picture.size, screen.frame)
+        prefs.place = Placement.place(of: CGRect(origin: origin, size: picture.size), on: (screen.id, screen.frame))
+        if hypot(origin.x - picture.minX, origin.y - picture.minY) > 0.5 { iconWindow.icon.fly(to: origin) }
+    }
+
+    private func overlap(_ a: CGRect, _ b: CGRect) -> CGFloat { let common = a.intersection(b); return common.isNull ? 0 : common.width * common.height }
+
+    private func resizeIcon() {
+        guard iconWindow.icon.size != prefs.iconSize else { return }
+        iconWindow.icon.land()
+        // Grows and shrinks around its middle, so the size slider does not make it wander.
+        let middle = CGPoint(x: iconWindow.frame.midX, y: iconWindow.frame.midY)
+        iconWindow.icon.resize(to: prefs.iconSize)
+        let side = prefs.iconSize + 2 * IconWindow.margin
+        iconWindow.setFrame(CGRect(x: middle.x - side / 2, y: middle.y - side / 2, width: side, height: side), display: true)
+        if prefs.place != nil { rememberPlace() } else { placeIcon() }
+    }
+
+    /// Theme, light or dark, and accent.
+    private func applyLook() {
+        let wasSolid = Look.shared.isSolid
+        Look.shared.use(prefs.theme, opacity: Glass.opacity(chosen: prefs.opacity))
+        for window in [panel, capture, pill] { if wasSolid != Look.shared.isSolid { window?.layGlass() } else { window?.surface?.repaint() } }
+        bubble?.balloon.repaint()
+        let accent = (prefs.accentFromIcon ? iconAccent : nil) ?? Look.shared.accent
+        if model.accent != accent { model.accent = accent }
+        let appearance: NSAppearance? = switch prefs.appearance {
+        case .system: nil
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        }
+        if NSApp.appearance != appearance { NSApp.appearance = appearance }
+        Look.shared.use(isDark: NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+    }
+
+    private func loadIcon() {
+        guard let name = prefs.iconFile, !isCareful else {
+            iconLoad?.cancel()
+            iconWindow.icon.showMascot()
+            iconAccent = nil
+            applyLook()
+            arrive()
+            return
+        }
+        let url = store.home.icon.appending(path: name), size = prefs.iconSize, background = prefs.iconBackground, isCartoon = prefs.isCartoon
+        let scale = iconWindow.screen?.backingScaleFactor ?? 2, isResting = Resting.applies(to: url) && background != .circle
+        iconLoad?.cancel()
+        iconLoad = Task { [weak self] in
+            // Dragging the size slider asks many times a second. Only the last one is worth decoding.
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            let loaded = await Task.detached(priority: .userInitiated) { () -> (IconFrames, Accent?)? in
+                guard let frames = try? isResting ? Resting.load(url, size: size, scale: scale, cartoon: isCartoon)
+                    : IconLoader.load(url, size: size, scale: scale, background: background, cartoon: isCartoon) else { return nil }
+                return (frames, IconLoader.accent(of: frames).map { Accent(light: NSColor(cgColor: $0.light) ?? Theme.accentLight, dark: NSColor(cgColor: $0.dark) ?? Theme.accentDark) })
+            }.value
+            guard let self, !Task.isCancelled else { return }
+            guard let loaded else {
+                iconWindow.icon.showMascot()
+                iconAccent = nil
+                applyLook()
+                say(SpeechNote(title: "Your icon couldn’t be opened", text: "Its file may be damaged, so I’m standing in for it.", lasts: 6))
+                return
+            }
+            iconWindow.icon.show(loaded.0, isResting: isResting)
+            iconAccent = loaded.1
+            applyLook()
+            arrive()
+        }
+    }
+
+    /// Copies the picture, so the original can be moved or deleted. nil goes back to the spider.
+    func useIcon(_ url: URL?) {
+        let who = prefs.persona.name, folder = store.home.icon
+        guard let url else { wear(nil, for: .idle, who); return }
+        let background = prefs.iconBackground
+        Task {
+            switch await Self.importPicture(url, pose: .idle, into: folder, background: background) {
+            case .success(let file):
+                wear(file, for: .idle, who)
+                iconWindow.icon.react(.happy)
+            case .failure(let problem): say(SpeechNote(title: "I can’t wear that", text: problem.message, tint: Theme.warn, lasts: 6))
+            }
+        }
+    }
+
+    // MARK: Characters
+
+    /// Changes over to another one, with everything that belongs to it.
+    func become(_ name: String) {
+        guard name != prefs.persona.name, prefs.persona(named: name) != nil else { return }
+        actLoad?.cancel(); actLoad = nil
+        iconWindow.endPerformance()
+        prefs.become(name)
+        isArriving = true
+        loadIcon()
+    }
+
+    /// Somebody new is here, or somebody who hasn't been for a while.
+    private var isArriving = false
+    private func arrive() {
+        guard isArriving else { return }
+        isArriving = false
+        // Where somebody is carried, spoken to or recorded, that goes on with the new one.
+        if voice.isRecording { perform([.listening], else: nil) } else { perform([.hello], else: .happy) }
+    }
+
+    /// One of those that come with Verso.
+    func choose(_ cast: Cast) {
+        if let known = prefs.persona(named: cast.name) { become(known.name); return }
+        guard !model.isDressing else { return }
+        model.isDressing = true
+        Task {
+            defer { model.isDressing = false }
+            do {
+                let persona = try await cast.arrive(in: store.home.icon)
+                // Somebody of that name may have come in meanwhile.
+                guard prefs.persona(named: persona.name) == nil else { persona.files.forEach(removePicture); become(persona.name); return }
+                prefs.add(persona)
+                become(persona.name)
+            } catch { say(SpeechNote(title: "\(cast.name) can’t come", text: (error as? CheckProblem)?.message ?? error.localizedDescription, tint: Theme.warn, lasts: 8)) }
+        }
+    }
+
+    /// The built-in spider, who needs no files at all.
+    func chooseSpider() {
+        prefs.add(Persona(name: Persona.spider))
+        if prefs.persona(named: Persona.spider)?.file != nil { return }
+        become(Persona.spider)
+    }
+
+    func forget(_ name: String) {
+        guard prefs.personas.count > 1, let gone = prefs.persona(named: name) else { return }
+        let wasHere = prefs.persona.name == gone.name
+        if wasHere { iconWindow.endPerformance() }
+        prefs.forget(gone.name)
+        gone.files.forEach(removePicture)
+        if wasHere { isArriving = true; loadIcon() }
+    }
+
+    private func removePicture(_ name: String) { try? FileManager.default.removeItem(at: store.home.icon.appending(path: name)) }
+
+    /// Gives a character a new picture for an occasion, or none, and throws the old one away.
+    private func wear(_ file: String?, for pose: Pose, _ who: String) {
+        // Gone while the picture was being read.
+        guard let before = prefs.persona(named: who) else { file.map(removePicture); return }
+        prefs.change(before.name) { if pose == .idle { $0.file = file } else { $0.poses[pose.rawValue] = file } }
+        if pose == .idle, before.name == prefs.persona.name { loadIcon() }
+        (pose == .idle ? before.file : before.poses[pose.rawValue]).map(removePicture)
+    }
+
+    // MARK: Animations for occasions
+
+    /// Plays the first of these that the user has made, or else the built-in reaction. `seconds` is for one that repeats for
+    /// as long as something takes.
+    func perform(_ poses: [Pose], else reaction: MascotLayer.Mood?, for seconds: Double? = nil) {
+        guard let pose = poses.first(where: { prefs.poses[$0.rawValue] != nil }), let name = prefs.poses[pose.rawValue], prefs.motion != .never, !isCareful else {
+            if let reaction { iconWindow.icon.react(reaction) }
+            return
+        }
+        let url = store.home.icon.appending(path: name), size = prefs.iconSize, scale = iconWindow.screen?.backingScaleFactor ?? 2, stance = iconWindow.icon.stance
+        actLoad?.cancel()
+        actLoad = Task { [weak self] in
+            // Read when needed instead of kept in memory: these moments are rare.
+            let act = await Task.detached(priority: .userInitiated) { try? Act.load(url, pose: pose, size: size, scale: scale, takingOverFrom: stance) }.value
+            guard let self, !Task.isCancelled else { return }
+            actLoad = nil
+            // The recording may have ended while its animation was being read.
+            if pose == .listening, !voice.isRecording { return }
+            if pose == .held, !isCarried { return }
+            if let act { iconWindow.perform(act, rounds: seconds.map { max(1, Int(($0 / max(act.frames.length, 0.1)).rounded())) } ?? pose.rounds) } else if let reaction { iconWindow.icon.react(reaction) }
+        }
+    }
+
+    /// Sets or, with nil, clears the animation for an occasion. Accepts sprite sheets, animations and single pictures.
+    func usePose(_ pose: Pose, _ url: URL?) {
+        if pose == .idle { useIcon(url); return }
+        let who = prefs.persona.name, folder = store.home.icon
+        guard let url else { wear(nil, for: pose, who); return }
+        Task {
+            switch await Self.importPicture(url, pose: pose, into: folder, background: .keep) {
+            case .success(let name):
+                wear(name, for: pose, who)
+                if who == prefs.persona.name { perform([pose], else: nil, for: pose.rounds == nil ? 2 : nil) }
+            case .failure(let problem): say(SpeechNote(title: "I can’t use that one", text: problem.message, tint: Theme.warn, lasts: 6))
+            }
+        }
+    }
+
+    /// Sheets that belong together, and whose they are.
+    struct SheetSet: Sendable, Equatable { var name: String; var sheets: [Pose: URL] }
+
+    /// They are named after their occasions, the way they come from whoever made them. They can be in the folder itself, in
+    /// "sheets" inside of it, or in one folder for each character.
+    nonisolated static func sheetSets(in folder: URL) -> [SheetSet] {
+        func inside(_ folder: URL) -> [URL] { ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)) ?? []).sorted { $0.path < $1.path } }
+        func isFolder(_ url: URL) -> Bool { (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+        func set(_ folder: URL) -> SheetSet? {
+            // "sheets" is not a name. The folder it is in has one.
+            let owner = folder.lastPathComponent.lowercased() == "sheets" ? folder.deletingLastPathComponent() : folder
+            for place in [folder, folder.appending(path: "sheets", directoryHint: .isDirectory)] {
+                let found = inside(place).filter { !isFolder($0) }.compactMap { url in Pose(rawValue: url.deletingPathExtension().lastPathComponent.lowercased().trimmingCharacters(in: .whitespaces)).map { ($0, url) } }
+                if !found.isEmpty { return SheetSet(name: owner.lastPathComponent, sheets: Dictionary(found, uniquingKeysWith: { first, _ in first })) }
+            }
+            return nil
+        }
+        if let own = set(folder) { return [own] }
+        return inside(folder).filter(isFolder).prefix(40).compactMap(set)
+    }
+
+    /// Takes over a whole folder of sheets. With an "idle" among them it is somebody new, named after the folder. Without one, they
+    /// are new moves for whoever is here.
+    func learnMoves(in folder: URL) {
+        let current = prefs.persona.name, home = store.home.icon
+        guard !model.isDressing else { return }
+        model.isDressing = true
+        Task {
+            defer { model.isDressing = false }
+            let sets = await Task.detached { Self.sheetSets(in: folder) }.value
+            guard !sets.isEmpty else {
+                say(SpeechNote(title: "I can’t find any moves in there", text: "The pictures have to be named after their occasion, such as speaking.png.", tint: Theme.warn, lasts: 8))
+                return
+            }
+            var refused: [String] = [], learned: [Pose] = [], arrived: [String] = [], who = current
+            for set in sets {
+                let isKnown = prefs.persona(named: set.name) != nil
+                func add(_ pose: Pose, _ url: URL) async -> String? {
+                    switch await Self.importPicture(url, pose: pose, into: home, background: .keep) {
+                    case .success(let file): return file
+                    case .failure: refused.append(sets.count > 1 ? "\(set.name)/\(url.lastPathComponent)" : url.lastPathComponent); return nil
+                    }
+                }
+                who = prefs.persona(named: set.name)?.name ?? current
+                if let idle = set.sheets[.idle], let file = await add(.idle, idle) {
+                    if isKnown { wear(file, for: .idle, who) } else {
+                        who = set.name
+                        prefs.add(Persona(name: who, file: file))
+                    }
+                    arrived.append(who)
+                } else if set.sheets[.idle] != nil, !isKnown {
+                    // Without a picture to stand there with, the others would end up with somebody else.
+                    continue
+                }
+                for (pose, url) in set.sheets.sorted(by: { $0.key.rawValue < $1.key.rawValue }) where pose != .idle {
+                    if let file = await add(pose, url) { wear(file, for: pose, who); learned.append(pose) }
+                }
+            }
+            let trouble = refused.isEmpty ? "" : "These didn’t work: \(refused.prefix(6).joined(separator: ", "))\(refused.count > 6 ? " and \(refused.count - 6) more" : "")."
+            if let last = arrived.last {
+                become(last)
+                let moves = learned.isEmpty ? "" : "\(learned.count) \(learned.count == 1 ? "move" : "moves") learned. "
+                say(SpeechNote(title: arrived.count == 1 ? "\(last) is here" : "\(arrived.count) characters are here", text: (moves + trouble).trimmingCharacters(in: .whitespaces), tint: refused.isEmpty ? Theme.good : Theme.warn, lasts: 8))
+            } else {
+                say(SpeechNote(title: learned.isEmpty ? "I can’t use these" : learned.count == 1 ? "\(who) has a new move" : "\(who) has \(learned.count) new moves", text: trouble, tint: learned.isEmpty ? Theme.warn : Theme.good, lasts: 8))
+                if who == prefs.persona.name, let first = learned.first(where: { $0.rounds != nil }) { perform([first], else: nil) }
+            }
+        }
+    }
+
+    private func choosePose(_ pose: Pose) {
+        choosePicture(prompt: "Use for “\(pose.title)”") { [weak self] in self?.usePose(pose, $0) }
+    }
+
+    /// Copies a picture into Verso's folder, cutting it into frames if it is a sprite sheet. Proves that it can be shown
+    /// before anything old is replaced. Returns the name of the new file.
+    nonisolated static func importPicture(_ url: URL, pose: Pose, into folder: URL, background: IconBackground) async -> Result<String, CheckProblem> {
+        await Task.detached(priority: .userInitiated) {
+            do {
+                let target: URL
+                if let converted = try SpriteSheet.convert(url, into: folder, pose: pose) { target = converted } else {
+                    target = folder.appending(path: "\(pose.rawValue)-\(UUID().uuidString.prefix(8)).\(url.pathExtension.lowercased())")
+                    try FileManager.default.copyItem(at: url, to: target)
+                }
+                do { _ = try IconLoader.load(target, size: 76, scale: 2, background: background) } catch {
+                    try? FileManager.default.removeItem(at: target)
+                    throw error
+                }
+                return .success(target.lastPathComponent)
+            } catch { return .failure(CheckProblem((error as? IconProblem)?.message ?? error.localizedDescription)) }
+        }.value
+    }
+
+    private func chooseIcon() { choosePicture(prompt: "Use as icon") { [weak self] in self?.useIcon($0) } }
+
+    private func choosePicture(prompt: String, use: @escaping (URL) -> Void) {
+        let picker = NSOpenPanel()
+        picker.allowedContentTypes = [.image, .pdf]
+        picker.prompt = prompt
+        NSApp.activate()
+        model.isChoosing = true
+        picker.begin { [weak self] response in
+            self?.model.isChoosing = false
+            if response == .OK, let url = picker.url { use(url) }
+        }
+        picker.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+    }
+
+    private func menu() -> NSMenu {
+        let menu = NSMenu()
+        func add(_ title: String, _ shortcut: Shortcut.Action? = nil, _ action: @escaping @MainActor () -> Void) {
+            // The key is shown as a reminder only. The shortcut itself is registered with the system.
+            let keys = shortcut.flatMap { prefs.shortcuts[$0.rawValue]?.label }
+            menu.addItem(MenuAction.item(title, keys: keys, action))
+        }
+        add("Write something down", .capture) { [weak self] in self?.showCapture() }
+        add(voice.isRecording ? "Stop recording" : "Record a voice note", .voice) { [weak self] in self?.toggleVoice() }
+        menu.addItem(.separator())
+        for tab in AppModel.Tab.allCases { add(tab.title) { [weak self] in self?.showPanel(tab) } }
+        menu.addItem(.separator())
+        add("Wrap up the day") { [weak self] in self?.wrapUp() }
+        let who = NSMenuItem(title: "Character", action: nil, keyEquivalent: ""), names = NSMenu()
+        func list(_ name: String, isHere: Bool = false, _ action: @escaping @MainActor () -> Void) { let item = MenuAction.item(name, keys: nil, action); item.state = isHere ? .on : .off; names.addItem(item) }
+        for persona in prefs.personas { list(persona.name, isHere: persona.name == prefs.persona.name) { [weak self] in self?.become(persona.name) } }
+        for cast in Cast.allCases where prefs.persona(named: cast.name) == nil { list(cast.name) { [weak self] in self?.choose(cast) } }
+        if prefs.persona(named: Persona.spider) == nil { list(Persona.spider) { [weak self] in self?.chooseSpider() } }
+        who.submenu = names
+        menu.addItem(who)
+        add("Change icon…") { [weak self] in self?.chooseIcon() }
+        add("Back to the corner") { [weak self] in self?.prefs.place = nil; self?.closePanel(); self?.placeIcon(slides: true) }
+        add("Hide for an hour") { [weak self] in self?.hide(for: .seconds(3600)) }
+        add("Settings…") { [weak self] in self?.showPanel(settings: true) }
+        menu.addItem(.separator())
+        add("Quit Verso") { NSApp.terminate(nil) }
+        return menu
+    }
+
+    private func hide(for time: Duration) {
+        closePanel()
+        closeCapture()
+        clearScenery()
+        iconWindow.orderOut(nil)
+        updatePill()
+        showNote()
+        hiding?.cancel()
+        hiding = Task { [weak self] in try? await Task.sleep(for: time); if !Task.isCancelled { self?.unhide() } }
+    }
+
+    /// Opening the app again also brings the icon back.
+    public func unhide() {
+        hiding?.cancel()
+        iconWindow.orderFrontRegardless()
+        updatePill()
+        showNote()
+    }
+
+    // MARK: The panel
+
+    private func area(for window: NSWindow) -> CGRect { (iconWindow.screen ?? NSScreen.main)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900) }
+
+    func togglePanel() { panel?.isVisible == true ? closePanel() : showPanel() }
+
+    func showPanel(_ tab: AppModel.Tab? = nil, settings: Bool = false) {
+        if let tab { model.show(tab) }
+        if settings { model.isSearching = false; model.showsSettings = true }
+        if tab == nil || tab == .watch, !settings { turnToNews(isFree: tab == nil) }
+        model.now = .now
+        model.isOpen = true
+        applyLook()
+        // Not repeated after the panel closes, when it would be old news. The rest waits until then.
+        notes.removeAll { $0.lasts != nil && ($0.alerts.isEmpty || $0.isSaid) }
+        for i in notes.indices { notes[i].isAside = true }
+        capture?.leave()
+        panelRelease?.cancel()
+        let window = panel ?? makePanel()
+        panel = window
+        model.focusRequest += 1
+        window.appear(at: panelFrame(), outOf: iconWindow.anchor)
+        giveKeyboard(window)
+        showNote()
+        updatePill()
+        Task { await refreshPermission() }
+        startClock()
+        if outsideClicks == nil, !isTest {
+            outsideClicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+                MainActor.assumeIsolated { if let self, !self.model.isPinned, !self.model.isChoosing { self.closePanel() } }
+            }
+        }
+    }
+
+    /// "5 minutes ago" only has to be right while somebody can read it.
+    private func startClock() {
+        clock?.invalidate()
+        clock = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.model.now = .now } }
+        clock?.tolerance = 5
+    }
+
+    private func panelFrame() -> CGRect {
+        let size = prefs.panelSizes[model.tab.rawValue] ?? model.tab.size
+        return Placement.frame(size: size, beside: iconWindow.anchor, in: area(for: iconWindow))
+    }
+
+    /// Somebody who points at the icon is probably about to click it. Building the panel takes longer than one frame, so it is
+    /// done now, and the click only has to show it.
+    private func prepare(_ isHovering: Bool) {
+        preparation?.cancel()
+        guard isHovering, panel == nil, !isTest else { return }
+        preparation = Task { [weak self] in
+            // Not for a pointer that is just passing by.
+            try? await Task.sleep(for: .milliseconds(70))
+            if !Task.isCancelled { self?.preparePanel() }
+        }
+    }
+
+    /// Opens where something is waiting to be read.
+    private func turnToNews(isFree: Bool) {
+        guard store.alerts.contains(where: { !$0.seen }) else { return }
+        if isFree { model.tab = .watch }
+        model.watchPage = .alerts
+    }
+
+    func preparePanel() {
+        guard panel == nil, !isStopped, !iconWindow.icon.isHeld else { return }
+        turnToNews(isFree: true)
+        model.now = .now
+        let window = makePanel()
+        panel = window
+        window.put(at: panelFrame())
+        window.contentView?.layoutSubtreeIfNeeded()
+        releasePanelLater()
+    }
+
+    private func makePanel() -> FloatingPanel {
+        let window = FloatingPanel(size: model.tab.size, resizable: true)
+        window.title = "Verso"
+        window.minSize = CGSize(width: 440, height: 380)
+        window.hasShadow = true
+        let page = ClickThroughHost(rootView: PanelRoot(model: model)), header = ClickThroughHost(rootView: PanelHeader(model: model))
+        (page.sizingOptions, header.sizingOptions) = ([], [])
+        window.fill(with: page, corner: 16, header: header, top: PanelHeader.height)
+        window.onCancel = { [weak self] in self?.escape() }
+        resizeWatch = NotificationCenter.default.addObserver(forName: NSWindow.didEndLiveResizeNotification, object: window, queue: .main) { [weak self, weak window] _ in
+            MainActor.assumeIsolated { if let self, let window { self.prefs.panelSizes[self.model.tab.rawValue] = window.frame.size } }
+        }
+        return window
+    }
+
+    /// Escape steps back one level at a time, and only through what is on screen.
+    private func escape() {
+        if model.showsSettings { model.showsSettings = false }
+        else if model.isSearching { model.isSearching = false }
+        else if model.tab == .tasks, model.openIssue != nil { model.flush(); model.openIssue = nil }
+        else if model.tab == .reminders, model.openReminder != nil { model.flush(); model.openReminder = nil }
+        else if model.tab == .watch, model.editingWatch != nil { model.cancelWatch() }
+        else { closePanel() }
+    }
+
+    func closePanel() {
+        guard let panel, panel.isVisible else { return }
+        model.flush()
+        prefs.flush()
+        model.isOpen = false
+        panel.leave()
+        clock?.invalidate(); clock = nil
+        if let outsideClicks { NSEvent.removeMonitor(outsideClicks) }
+        outsideClicks = nil
+        if NSApp.isActive { NSApp.deactivate() }
+        updatePill()
+        showNote()
+        releasePanelLater()
+    }
+
+    /// Kept briefly in case it is opened again, then let go, which gives back most of the memory the interface uses.
+    private func releasePanelLater() {
+        panelRelease?.cancel()
+        panelRelease = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(45))
+            guard !Task.isCancelled, let self, self.panel?.isVisible != true else { return }
+            releasePanel()
+        }
+    }
+
+    func releasePanel() {
+        if let resizeWatch { NotificationCenter.default.removeObserver(resizeWatch) }
+        resizeWatch = nil
+        panel?.empty()
+        panel?.close()
+        panel = nil
+        malloc_zone_pressure_relief(nil, 0)
+    }
+
+    // MARK: Capture and voice
+
+    func toggleCapture() { capture?.isVisible == true ? closeCapture() : showCapture() }
+
+    private func closeCapture() {
+        guard let capture, capture.isVisible else { return }
+        capture.leave()
+        // Something may have been waiting for its place.
+        showNote()
+    }
+
+    func showCapture() {
+        closePanel()
+        hideBubble()
+        model.now = .now
+        applyLook()
+        // Starts as an idea, unless something half-written is waiting to be finished.
+        if model.captureDraft.isEmpty { model.captureKind = .idea }
+        let window = capture ?? {
+            let window = FloatingPanel(size: CGSize(width: 440, height: 130))
+            window.hasShadow = true
+            window.onCancel = { [weak self] in self?.closeCapture() }
+            window.onTab = { [weak self] step in
+                guard let self else { return }
+                let all = AppModel.CaptureKind.allCases, index = all.firstIndex(of: model.captureKind) ?? 0
+                model.captureKind = all[(index + step + all.count) % all.count]
+            }
+            return window
+        }()
+        capture = window
+        window.fill(with: ClickThroughHost(rootView: CaptureView(model: model, close: { [weak self] in self?.closeCapture() }, resized: { [weak self] in
+            // Grows upwards as lines and the preview are added, so it never slides over the icon.
+            if let self, let capture, capture.isVisible { fit(capture) }
+        })), corner: 16)
+        fit(window)
+        giveKeyboard(window)
+    }
+
+    func toggleVoice() {
+        voice.toggle()
+        updatePill()
+    }
+
+    /// Shows the recorder next to the icon while the panel is closed.
+    private func updatePill() {
+        guard voice.state != .idle, panel?.isVisible != true, iconWindow.isVisible, !iconWindow.icon.isHeld else {
+            guard let pill, pill.isVisible else { return }
+            pill.leave()
+            showNote()
+            return
+        }
+        if pill == nil {
+            let window = FloatingPanel(size: CGSize(width: 340, height: 48))
+            window.takesKeys = false
+            window.hasShadow = true
+            window.fill(with: ClickThroughHost(rootView: RecorderPill(model: model)), corner: 12)
+            pill = window
+        }
+        hideBubble()
+        if let pill { fit(pill) }
+    }
+
+    /// Shows a window next to the icon, as large as what is in it.
+    private func fit(_ window: FloatingPanel) {
+        guard let content = window.surface?.content else { return }
+        content.layoutSubtreeIfNeeded()
+        window.appear(at: Placement.frame(size: content.fittingSize, beside: iconWindow.anchor, in: area(for: iconWindow)), outOf: iconWindow.anchor)
+    }
+
+    // MARK: Speaking
+
+    func say(_ note: SpeechNote) {
+        if note.lasts != nil, note.alerts.isEmpty {
+            // A passing remark is about this moment. It goes first, briefly, and what needs an answer returns after it.
+            notes.removeAll { $0.lasts != nil && $0.alerts.isEmpty }
+            notes.insert(note, at: 0)
+        } else { notes.append(note) }
+        showNote()
+    }
+
+    private func showNote() {
+        let isCovered = panel?.isVisible == true
+        guard let note = notes.first(where: { !isCovered || !$0.isAside }), capture?.isVisible != true, pill?.isVisible != true, iconWindow.isVisible, !iconWindow.icon.isHeld else { hideBubble(); return }
+        model.notesWaiting = notes.count - 1
+        let window = bubble ?? SpeechWindow(), paint = prefs.paintsDialog ? note.seed : nil
+        bubble = window
+        if window.isVisible, let showing, showing == note, showing.title == note.title, showing.text == note.text { fitBubble(); return }
+        noteTimer?.cancel()
+        returnWatch?.cancel()
+        showing = note
+        let isSpoken = !note.isSaid && !Motion.isReduced
+        if let i = notes.firstIndex(of: note) { notes[i].isSaid = true }
+        let host = ClickThroughHost(rootView: SpeechBubble(note: note, model: model, isSpoken: isSpoken, isPainted: paint != nil, close: { [weak self] in self?.dismiss(note) },
+                                                           answered: { [weak self] in self?.farewell = .taken }, dragged: { [weak self] in self?.bubbleDragged(note, isOver: $0) },
+                                                           showAll: { [weak self] in self?.dismiss(note); self?.showPanel(.tasks) },
+                                                           resized: { [weak self] in self?.fitBubble() }))
+        // The next one is painted while the last one is still blowing away.
+        if window.isVisible, window.balloon.paint != nil { window.wipe(farewell ?? .blown, speaker: iconWindow.figure) }
+        farewell = nil
+        window.say(host, tint: note.tint.map { NSColor($0) }, paint: paint, isNew: isSpoken, speaker: iconWindow.figure, in: area(for: iconWindow), avoiding: isCovered ? panel?.home : nil)
+        if isSpoken { speak(for: note.speakingTime) }
+        // Somebody who dresses up for the day needs no scenery.
+        if let festival = note.festival, prefs.poses[festival.pose.rawValue] == nil { decorate(festival) }
+        if let lasts = note.lasts {
+            noteTimer = Task { [weak self] in try? await Task.sleep(for: .seconds(lasts + (isSpoken ? note.speakingTime : 0))); if !Task.isCancelled { self?.pass(note) } }
+        }
+    }
+
+    private static let goodNewsLasts = 8.0
+
+    /// A remark that needs no answer has been up for long enough. Unless nobody was there to read it: then it stays until
+    /// somebody is back, and leaves after the usual time.
+    private func pass(_ note: SpeechNote) {
+        guard isHere(), idleTime() < 45 else { waitForSomebody(); return }
+        note.alerts.forEach(store.markAlertSeen)
+        dismiss(note)
+    }
+
+    /// Looks now and then whether the Mac is in use again, however that happens. Much more rarely while it is locked.
+    private func waitForSomebody() {
+        returnWatch?.cancel()
+        returnWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                let isLocked = !isHere()
+                if !isLocked, idleTime() < 45 { somebodyIsBack(); return }
+                try? await Task.sleep(for: patience * (isLocked ? 6 : 1), tolerance: patience / 2)
+            }
+        }
+    }
+
+    private func somebodyIsBack() {
+        returnWatch = nil
+        guard showing?.lasts != nil else { return }
+        // Its time starts again.
+        showing = nil
+        showNote()
+    }
+
+    private func fitBubble() {
+        guard let bubble, bubble.isVisible else { return }
+        bubble.fit(speaker: iconWindow.figure, in: area(for: iconWindow), avoiding: panel?.isVisible == true ? panel?.home : nil)
+    }
+
+    private func hideBubble() {
+        noteTimer?.cancel()
+        returnWatch?.cancel()
+        // One that only makes way for something else comes back as it is. One that is over is wiped off.
+        let isOver = !notes.contains { $0.id == showing?.id }, how = farewell ?? .blown
+        (showing, farewell) = (nil, nil)
+        guard let bubble, bubble.isVisible else { return }
+        if isOver { bubble.wipe(how, speaker: iconWindow.figure) } else { bubble.leave() }
+        // Its picture is still fading away. After that, what it takes up is given back.
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            if let bubble = self?.bubble, !bubble.isVisible { bubble.balloon.fill(with: nil) }
+        }
+    }
+
+    /// How the dialog on screen is about to go, if not just like that.
+    private var farewell: SpeechWindow.Farewell?
+    private var speakingUntil = Date.distantPast
+    private var isCarried = false
+
+    private func bubbleDragged(_ note: SpeechNote, isOver: Bool) {
+        guard let bubble, bubble.isVisible else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard isOver else { bubble.drag(to: NSEvent.mouseLocation, at: now); return }
+        guard let push = bubble.letGo(at: now) else { return }
+        farewell = .flicked(push)
+        dismiss(note)
+    }
+
+    /// Moves the icon as if it were saying this. An animation made for the occasion goes first and does its own thing.
+    private func speak(for seconds: Double) {
+        let isBusy = iconWindow.isPerforming || actLoad != nil
+        speakingUntil = .now.addingTimeInterval(seconds)
+        if !isBusy, prefs.paintsDialog, prefs.poses[Pose.paint.rawValue] != nil { perform([.paint], else: nil); return }
+        if !isBusy, prefs.poses[Pose.speaking.rawValue] != nil { perform([.speaking], else: nil, for: seconds) } else { iconWindow.speak(for: seconds) }
+    }
+
+    func dismiss(_ note: SpeechNote) {
+        notes.removeAll { $0.id == note.id }
+        showNote()
+    }
+
+    /// True when alerts have to come from the icon itself: because that was chosen, or because macOS doesn't show them.
+    private var speaksUp: Bool { prefs.usesBubble || permission != true }
+
+    private func note(for alert: Alert) -> SpeechNote {
+        var choices: [SpeechNote.Choice] = []
+        let id = UUID(), mine = alert.waiting(.mine), others = alert.waiting(.unclear)
+        if !mine.isEmpty { choices.append(.init(title: mine.count == 1 ? "Add my to-do" : "Add my \(mine.count) to-dos", isMain: true, closes: false) { [weak self] in self?.takeOn(mine, from: alert, id) }) }
+        else if !others.isEmpty { choices.append(.init(title: "Pick to-dos", isMain: true) { [weak self] in self?.showPanel(.watch) }) }
+        if let place = alert.link.flatMap(AppModel.destination) { choices.append(.init(title: place.isFileURL ? "Show in Finder" : "Open", isMain: choices.isEmpty) { [weak self] in self?.model.open(alert) }) }
+        if choices.count < 2 || !mine.isEmpty { choices.append(.init(title: "Details", isMain: choices.isEmpty) { [weak self] in self?.showPanel(.watch) }) }
+        let steps = mine.map { Detail("You", alert.todos[$0].text) } + (mine.isEmpty && !others.isEmpty ? [Detail("To-dos", "\(others.count), but it isn’t clear for whom")] : [])
+        return SpeechNote(id: id, title: alert.title, text: alert.body, details: steps + alert.details.filter { !alert.body.contains($0.value) },
+                          tint: alert.level == .warning ? Theme.late : alert.level == .good ? Theme.good : model.accent.color, choices: choices,
+                          // Good news is glad to be heard and needs no answer. Anything else waits for one.
+                          lasts: alert.level == .good ? Self.goodNewsLasts : nil, alerts: [alert.id])
+    }
+
+    /// The user's to-dos from a meeting go on the board. The bubble only goes once they are there.
+    private func takeOn(_ picks: [Int], from alert: Alert, _ note: UUID) {
+        guard let tasks = model.addTasks(from: alert, picks) else { return }    // what went wrong has been said
+        store.markAlertSeen(alert.id)
+        notes.removeAll { $0.id == note }
+        guard !tasks.isEmpty else { return showNote() }    // they are there already
+        say(SpeechNote(title: tasks.count == 1 ? "It’s on your board" : "They’re on your board", text: model.project?.name ?? "", tint: Theme.good,
+                       choices: [.init(title: "Undo") { [store] in store.takeBack(tasks, from: alert.id) }], lasts: 6))
+    }
+
+    // MARK: What is still to be said
+
+    /// Notes about an alert or a reminder outlive the app: whatever has not been answered comes back after a restart.
+    private func rememberNotes() {
+        guard remembersNotes, !isStopped else { return }
+        prefs.unanswered = notes.flatMap { note in
+            note.alerts.map { Preferences.Unanswered(alert: $0) }
+                + note.reminders.map { Preferences.Unanswered(reminder: $0.id, rang: ($0.snoozedUntil ?? $0.due?.date(calendar: store.calendar)).map { Due($0, hasTime: true, calendar: store.calendar).text }) }
+        }
+    }
+
+    private func restoreNotes() {
+        let left = prefs.unanswered
+        let alerts = left.compactMap { entry in store.alerts.first { $0.id == entry.alert && !$0.seen } }
+        let reminders = left.compactMap { entry in store.reminders.first { $0.id == entry.reminder && !isOver($0.id, entry.rang ?? "") } }
+        // After a long list it is kinder to say how many there are.
+        if alerts.count > 3 { say(summary(of: alerts)) } else { alerts.forEach { say(note(for: $0)) } }
+        if reminders.count > 3 { say(ringing(reminders)) } else { reminders.forEach { say(ringing([$0])) } }
+        // Only now: with the first of them back, the list would otherwise forget the others for a moment.
+        remembersNotes = true
+        rememberNotes()
+    }
+
+    private func summary(of alerts: [Alert]) -> SpeechNote {
+        SpeechNote(title: "\(alerts.count) things happened", text: alerts.prefix(4).map(\.title).joined(separator: "\n"), tint: alerts.contains { $0.level == .warning } ? Theme.late : nil, choices: [.init(title: "Show me", isMain: true) { [weak self] in self?.showPanel(.watch) }],
+                   lasts: alerts.allSatisfy { $0.level == .good } ? Self.goodNewsLasts : nil, alerts: alerts.map(\.id))
+    }
+
+    func announce(_ alerts: [Alert]) {
+        guard !alerts.isEmpty else { return }
+        // The first alert can come from a script, before anything on screen had a reason to ask.
+        if knowsPermission, permission == nil { askToNotify() }
+        // The one that matters most sets the mood when several arrive together.
+        let main = alerts.first { $0.level == .warning } ?? alerts[0]
+        perform(Pose.candidates(for: main, source: main.watchID.flatMap { id in store.watches.first { $0.id == id }?.source }), else: alerts.allSatisfy { $0.level == .good } ? .happy : .alert)
+        if alerts.count > 3 {
+            let note = summary(of: alerts)
+            if speaksUp { say(note); chime("Pop") } else { notifier.post(summary: note.title, body: note.text, sound: prefs.hasSound) { [weak self] in self?.refused(note) } }
+            return
+        }
+        for alert in alerts {
+            let note = note(for: alert)
+            if speaksUp { say(note) } else { notifier.post(alert, sound: prefs.hasSound) { [weak self] in self?.refused(note) } }
+        }
+        if speaksUp { chime("Pop") }
+    }
+
+    /// What a script adds gets the same reaction as if it had been typed. Several at once get one, for the biggest of them.
+    private func scriptsAdded(_ events: [InboxEvent]) {
+        let candidates = events.map { event -> [Pose] in
+            switch event.type {
+            case .task: let task = QuickParse(calendar: store.calendar).issue(event.title); return Pose.candidates(adding: task.kind, task.priority)
+            case .remind: return [.noted]
+            case .connect: return [.guarding]
+            case .idea, .notify: return [.idea]
+            }
+        }
+        for event in events where event.type == .connect { if event.title.lowercased().hasPrefix("wispr") { connectWispr() } else { Task { await connectGitLab() } } }
+        if let biggest = candidates.max(by: { $0.count < $1.count }) { perform(biggest, else: .happy) }
+    }
+
+    /// Takes over the sign-in of GitLab's command line tool and watches the pipelines it leads to. The token goes from there
+    /// straight into the Keychain.
+    func connectGitLab(_ signIns: [GitLabTool.SignIn]? = nil) async {
+        let known = if let signIns { signIns } else { await GitLabTool.signIns() }
+        guard !known.isEmpty else {
+            say(SpeechNote(title: "I can’t find your GitLab sign-in", text: "Sign in with glab auth login, or add GitLab with a token of your own under Watch.", tint: Theme.warn))
+            return
+        }
+        let servers = known.filter { model.watchGitLab($0.server, token: $0.token) }.compactMap { URL(string: $0.server)?.host() }
+        guard !servers.isEmpty else { return }    // whatever went wrong has been said
+        say(SpeechNote(title: "GitLab is connected", text: "I’ll tell you when a pipeline of yours on \(servers.joined(separator: " or ")) passes or fails, and when somebody needs you there.", tint: Theme.good, lasts: 12))
+    }
+
+    /// Watches the notes that Wispr Flow makes of meetings, if it is here.
+    func connectWispr() {
+        guard Wispr.isInstalled(in: engine.checker.wispr) else {
+            say(SpeechNote(title: "I can’t find Wispr Flow", text: "Its notes would have to be on this Mac.", tint: Theme.warn))
+            return
+        }
+        guard model.watchMeetings() else { return }    // whatever went wrong has been said
+        say(SpeechNote(title: "Wispr Flow is connected", text: "I’ll tell you when the notes of a meeting are ready, and put your to-dos on your board if you like.", tint: Theme.good, lasts: 10))
+    }
+
+    /// macOS turned a notification down after all, for example because it was switched off a moment ago.
+    private func refused(_ note: SpeechNote) {
+        say(note)
+        Task { await refreshPermission() }
+    }
+
+    private func chime(_ name: String) { if prefs.hasSound, !isTest { NSSound(named: name)?.play() } }
+
+    // MARK: Reminders
+
+    /// Hands the coming reminders to macOS and sets the one timer that updates what is on screen.
+    func planReminders(rebuild: Bool = false) {
+        model.now = .now
+        let rings = ReminderPlan.rings(for: store.reminders, now: .now, calendar: store.calendar)
+        // Until macOS has said whether it shows notifications, what is already booked stays as it is.
+        if knowsPermission {
+            // A script can add the first reminder, so this is where permission gets asked for.
+            if !rings.isEmpty, permission == nil { askToNotify() }
+            notifier.plan(speaksUp ? [] : rings, sound: prefs.hasSound, replacing: rebuild)
+            notifier.clearReminders { [weak self] in self?.isOver($0, $1) ?? false }
+        }
+        // A bubble about a reminder goes when the reminder is ticked off, moved or deleted somewhere else.
+        let before = notes
+        notes = notes.compactMap { note in
+            guard !note.reminders.isEmpty else { return note }
+            let left = note.reminders.filter { about in store.reminders.contains { $0.id == about.id && $0.due == about.due && $0.snoozedUntil == about.snoozedUntil } }
+            guard left.count < note.reminders.count else { return note }
+            if left.isEmpty { return nil }
+            // Still the same note, only shorter. It is not said all over again.
+            var shorter = ringing(left)
+            (shorter.id, shorter.isAside, shorter.isSaid) = (note.id, note.isAside, note.isSaid)
+            return shorter
+        }
+        if notes.map(\.reminders.count) != before.map(\.reminders.count) { showNote() }
+        var next = min(ReminderPlan.nextChange(for: store.reminders, issues: store.issues, now: .now, calendar: store.calendar), rings.first?.date ?? .distantFuture)
+        // One that came due a moment ago, just before its timer. The new timer must not skip it.
+        if let due = ReminderPlan.rings(for: store.reminders, now: min(lastLook, .now), calendar: store.calendar, limit: 1).first, due.date <= .now { next = .now }
+        if prefs.wrapsUp { next = min(next, WrapUp.next(after: .now, minutes: prefs.wrapUpMinutes, handled: prefs.wrappedUpDay, snoozedUntil: wrapUpSnooze, calendar: store.calendar)) }
+        ringTimer?.invalidate()
+        let timer = Timer(fire: next.addingTimeInterval(0.2), interval: 0, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.lookAtClock() } }
+        timer.tolerance = 0.5
+        RunLoop.main.add(timer, forMode: .common)
+        ringTimer = timer
+    }
+
+    /// Whether a ring is about something that has been dealt with since: ticked off, moved, snoozed or deleted.
+    private func isOver(_ id: Int, _ rang: String) -> Bool {
+        guard let reminder = store.reminders.first(where: { $0.id == id }) else { return true }
+        if let snoozed = reminder.snoozedUntil {
+            if snoozed > .now { return true }
+            // Put off to a time before it was even due. That is the ring that counts.
+            if Due(snoozed, hasTime: true, calendar: store.calendar).text == rang { return false }
+        }
+        return !reminder.isAbout(rang, calendar: store.calendar)
+    }
+
+    /// The bubble for reminders that are due.
+    private func ringing(_ reminders: [Reminder]) -> SpeechNote {
+        guard reminders.count == 1, let reminder = reminders.first else {
+            // As many as fit, and how many more there are.
+            let lines = reminders.prefix(5).map { WatchJudge.clip($0.title, to: 40) } + (reminders.count > 5 ? ["and \(reminders.count - 5) more"] : [])
+            return SpeechNote(title: "\(reminders.count) reminders are due", text: lines.joined(separator: "\n"), tint: model.accent.color,
+                              choices: [.init(title: "Show me", isMain: true) { [weak self] in self?.showPanel(.reminders) }], reminders: reminders)
+        }
+        return SpeechNote(title: reminder.title, text: reminder.notes, tint: model.accent.color, choices: [
+            .init(title: "Done", isMain: true, closes: false) { [weak self] in self?.model.finish(reminder) },
+            .init(title: "10 minutes", closes: false) { [weak self] in self?.model.snooze(reminder, .tenMinutes) },
+            .init(title: "1 hour", closes: false) { [weak self] in self?.model.snooze(reminder, .hour) },
+        ], reminders: reminders)
+    }
+
+    /// Reacts to reminders that came due since the last look.
+    func lookAtClock(now: Date = .now) {
+        // The same plan macOS gets, so a repeating reminder rings again even when the last time was never answered.
+        let rung = ReminderPlan.rings(for: store.reminders, now: min(lastLook, now), calendar: store.calendar, limit: .max).filter { $0.date <= now }
+        let due = store.reminders.filter { reminder in rung.contains { $0.reminderID == reminder.id } }
+        // macOS shows them, except when it can't, or when there were more than it takes on.
+        let shown = speaksUp ? [] : Set(rung.filter(notifier.hasBooked).map(\.reminderID))
+        lastLook = now
+        if !due.isEmpty { prefs.announcedUntil = now }
+        // Yesterday's question does not carry over into a new day.
+        if notes.contains(where: \.isWrapUp), prefs.wrappedUpDay != WrapUp.day(now, store.calendar) { notes.removeAll { $0.isWrapUp }; showNote() }
+        if prefs.wrapsUp, isHere(), WrapUp.isTime(now: now, minutes: prefs.wrapUpMinutes, handled: prefs.wrappedUpDay, snoozedUntil: wrapUpSnooze, calendar: store.calendar) {
+            wrapUpSnooze = nil
+            // Already done for today: nothing to ask.
+            if model.openToday(at: now).isEmpty { prefs.wrappedUpDay = WrapUp.day(now, store.calendar) } else { wrapUp(now: now) }
+        }
+        planReminders()
+        guard !due.isEmpty else { return }
+        perform([.reminder], else: .alert)
+        // A crash right after saying one can make it come up twice.
+        let unsaid = due.filter { reminder in !shown.contains(reminder.id) && !notes.contains { $0.reminders.contains { $0.id == reminder.id && $0.due == reminder.due } } }
+        guard !unsaid.isEmpty else { return }
+        if unsaid.count > 3 { say(ringing(unsaid)) } else { unsaid.forEach { say(ringing([$0])) } }
+        chime("Glass")
+    }
+
+    /// Asks whether everything is closed out, with the open items ready to tick.
+    func wrapUp(now: Date = .now) {
+        prefs.wrappedUpDay = WrapUp.day(now, store.calendar)
+        model.now = now
+        notes.removeAll { $0.isWrapUp }
+        if panel?.isVisible == true { closePanel() }
+        let isClear = model.openToday(at: now).isEmpty
+        var note = SpeechNote(title: isClear ? "Nothing left open" : "Logging out?", text: isClear ? "" : "Check and close out your tasks before leaving.", lasts: isClear ? 4 : nil, isWrapUp: true)
+        if !isClear {
+            note.choices = [
+                .init(title: "I’m done for today", isMain: true) {},
+                .init(title: "In 15 minutes") { [weak self] in
+                    guard let self else { return }
+                    wrapUpSnooze = Date.now.addingTimeInterval(15 * 60)
+                    planReminders()
+                },
+            ]
+        }
+        // In front of anything else that is waiting: this one is about right now.
+        notes.insert(note, at: 0)
+        perform([.leaving], else: .alert)
+        showNote()
+        chime("Pop")
+    }
+
+    func respond(to response: NotificationResponse) {
+        switch response {
+        case .openReminder(let id):
+            model.reminderFilter = Filter()
+            showPanel(.reminders)
+            if store.reminders.contains(where: { $0.id == id }) { model.openReminder = id; model.findReminder = id }
+        case .finishReminder(let id, let rang):
+            if !isOver(id, rang), let reminder = store.reminders.first(where: { $0.id == id }) { model.finish(reminder) }
+        case .snoozeReminder(let id, let rang, let minutes):
+            if !isOver(id, rang) { store.snooze(id, until: .now.addingTimeInterval(Double(minutes) * 60)) }
+        case .openAlert(let id):
+            if let alert = store.alerts.first(where: { $0.id == id }), alert.link != nil { model.open(alert); store.markAlertSeen(id) } else { showPanel(.watch) }
+        case .openAlerts: showPanel(.watch)
+        }
+    }
+
+    // MARK: Coming back
+
+    /// When the screen was locked.
+    var leftAt: Date?
+
+    /// Glad to see somebody again after a while. Only with an animation for it, and when there is nothing more important to say.
+    func welcomeBack(now: Date = .now) {
+        defer { leftAt = nil }
+        guard let leftAt, now.timeIntervalSince(leftAt) > 30 * 60, notes.isEmpty, panel?.isVisible != true, !voice.isRecording else { return }
+        perform([.hello], else: nil)
+    }
+
+    // MARK: Special days
+
+    private(set) var scenery: SceneryWindow?
+
+    /// Greets a special day, once, as soon as somebody is there.
+    func celebrate(now: Date = .now) {
+        let day = WrapUp.day(now, store.calendar)
+        guard prefs.celebrates, prefs.celebratedDay != day, !isStopped, !isCareful, let festival = Festival.on(day, but: prefs.skippedDays), isHere() else { return }
+        prefs.celebratedDay = day
+        show(festival, on: day)
+        chime("Glass")
+    }
+
+    /// What he has to say about it, his own animation for it if there is one, and everything around him.
+    func show(_ festival: Festival, on day: String) {
+        let (title, text) = festival.greeting(on: day, but: prefs.skippedDays.subtracting([festival.rawValue]))
+        perform([festival.pose], else: .happy)
+        say(SpeechNote(title: title, text: text, tint: Color(nsColor: Theme.hex(festival.tint)), lasts: 3, festival: festival))
+    }
+
+    private func decorate(_ festival: Festival) {
+        guard prefs.motion != .never, !Motion.isReduced, iconWindow.isVisible, !iconWindow.icon.isHeld else { return }
+        clearScenery()
+        let window = SceneryWindow(festival, around: iconWindow.figure, in: (iconWindow.screen ?? NSScreen.main)?.frame ?? iconWindow.frame)
+        scenery = window
+        window.begin { [weak self, weak window] in if self?.scenery === window { self?.scenery = nil } }
+    }
+
+    private func clearScenery() {
+        scenery?.vanish()
+        scenery = nil
+    }
+
+    // MARK: Permission
+
+    func refreshPermission() async {
+        let answer = await notifier.isAllowed()
+        guard !knowsPermission || answer != permission else { return }
+        (permission, knowsPermission) = (answer, true)
+        // Nobody is told off for something they were never asked.
+        model.canNotify = answer != false
+        planReminders()
+    }
+
+    /// Asks the first time something needs it, when the reason is obvious. At most once per start, whatever the answer.
+    private func askToNotify() {
+        guard !prefs.usesBubble, !isAsking, !hasAsked else { return }
+        isAsking = true
+        Task {
+            if await notifier.isAllowed() == nil { hasAsked = true; _ = await notifier.ask() }
+            isAsking = false
+            await refreshPermission()
+        }
+    }
+}
+
+extension UserDefaults {
+    /// Only so that it can be observed. Read it through `Glass.systemTint()`.
+    @objc dynamic var NSGlassTintAmount: Any? { object(forKey: Glass.systemKey) }
+}
+
+/// Lets a menu item run a closure.
+@MainActor
+final class MenuAction: NSObject {
+    private let run: () -> Void
+    private init(_ run: @escaping () -> Void) { self.run = run }
+    @objc private func fire() { run() }
+
+    static func item(_ title: String, keys: String?, _ run: @escaping () -> Void) -> NSMenuItem {
+        let action = MenuAction(run)
+        let item = NSMenuItem(title: title, action: #selector(fire), keyEquivalent: "")
+        item.target = action
+        item.representedObject = action    // a menu item does not keep its target alive
+        if let keys {
+            let text = NSMutableAttributedString(string: title + "   ")
+            text.append(NSAttributedString(string: keys, attributes: [.foregroundColor: NSColor.tertiaryLabelColor, .font: NSFont.menuFont(ofSize: 12)]))
+            item.attributedTitle = text
+        }
+        return item
+    }
+}

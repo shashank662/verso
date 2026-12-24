@@ -1,0 +1,177 @@
+import Foundation
+
+public struct FetchReply: Sendable {
+    public var status: Int
+    public var body: Data
+    public var etag: String?
+    public var retryAfter: TimeInterval?
+    /// How the server says the text is encoded, such as "iso-8859-1".
+    var charset: String?
+    /// What time it was on the server.
+    var date: Date?
+
+    /// The body as text. UTF-8, unless the server says otherwise and that fits.
+    var text: String {
+        if let charset, case let encoding = CFStringConvertIANACharSetNameToEncoding(charset as CFString), encoding != kCFStringEncodingInvalidId,
+           let text = String(data: body, encoding: String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(encoding))) { return text }
+        return String(decoding: body, as: UTF8.self)
+    }
+}
+
+public enum FetchFailure: Error, Hashable, Sendable {
+    case offline
+    case failed(String)
+}
+
+/// A bare-bones GET with a size limit. No cookies, no cache on disk, nothing kept between requests.
+public final class Fetcher: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    public static let maxBytes = 5 * 1024 * 1024
+    private static let agent = "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 (KHTML, like Gecko)"
+
+    private struct Pending {
+        var body = Data()
+        var response: HTTPURLResponse?
+        var tooLarge = false
+        /// What to do with a response over the limit: hand over the beginning, or treat it as a failure.
+        var cutsShort: Bool
+        var continuation: CheckedContinuation<FetchReply, any Error>
+    }
+
+    // Guarded by `lock`: delegate calls arrive on the session's queue, `get` runs anywhere.
+    private var pending: [Int: Pending] = [:]
+    private let lock = NSLock()
+    private var session: URLSession!
+
+    public override convenience init() { self.init(silence: 20, total: 45) }
+
+    /// Gives up after `silence` seconds without hearing anything, or when the whole thing takes longer than `total`.
+    init(silence: TimeInterval, total: TimeInterval) {
+        super.init()
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.timeoutIntervalForRequest = silence
+        config.timeoutIntervalForResource = total
+        config.httpMaximumConnectionsPerHost = 2
+        config.waitsForConnectivity = false
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 1
+        queue.qualityOfService = .utility
+        session = URLSession(configuration: config, delegate: self, delegateQueue: queue)
+    }
+
+    public func get(_ address: String, headers: [String: String] = [:], etag: String? = nil) async throws -> FetchReply {
+        try await get(address, headers: headers, etag: etag, cutsShort: false)
+    }
+
+    /// With `cutsShort`, a response that is too large is cut off instead of failing. For when it only matters that there is one.
+    func get(_ address: String, headers: [String: String], etag: String? = nil, cutsShort: Bool) async throws -> FetchReply {
+        guard let url = Self.webURL(address) else { throw FetchFailure.failed("“\(address)” isn’t a web address") }
+        var request = URLRequest(url: url)
+        request.setValue(Self.agent, forHTTPHeaderField: "User-Agent")
+        if let etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        let task = session.dataTask(with: request)
+        task.priority = URLSessionTask.lowPriority
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                lock.withLock { pending[task.taskIdentifier] = Pending(cutsShort: cutsShort, continuation: continuation) }
+                task.resume()
+                // Called off before there was anything to call off.
+                if Task.isCancelled { task.cancel() }
+            }
+        } onCancel: {
+            if lock.withLock({ pending[task.taskIdentifier] != nil }) { task.cancel() }
+        }
+    }
+
+    /// Accepts "example.com" as well as full addresses. Only http and https.
+    public static func webURL(_ address: String) -> URL? {
+        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        let full = trimmed.contains("://") ? trimmed : "https://" + trimmed
+        guard let url = URL(string: full), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = url.host(), !host.isEmpty else { return nil }
+        return url
+    }
+
+    // Header values such as tokens must not follow a redirect to another server.
+    public func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                           newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        guard let original = task.originalRequest, Self.server(original.url) != Self.server(request.url) else { return completionHandler(request) }
+        var stripped = request
+        for name in (original.allHTTPHeaderFields ?? [:]).keys { stripped.setValue(nil, forHTTPHeaderField: name) }
+        stripped.setValue(Self.agent, forHTTPHeaderField: "User-Agent")
+        completionHandler(stripped)
+    }
+
+    static func server(of address: String) -> String? { server(webURL(address)) }
+    public static func isSameServer(_ a: String, _ b: String) -> Bool { server(of: a) != nil && server(of: a) == server(of: b) }
+
+    /// "https://example.com:443". A different port is a different server.
+    private static func server(_ url: URL?) -> String? {
+        guard let url, let scheme = url.scheme?.lowercased(), let host = url.host()?.lowercased() else { return nil }
+        return "\(scheme)://\(host):\(url.port ?? (scheme == "https" ? 443 : 80))"
+    }
+
+    public func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                           completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        let tooLarge = response.expectedContentLength > Int64(Self.maxBytes)
+        lock.withLock {
+            pending[dataTask.taskIdentifier]?.response = response as? HTTPURLResponse
+            pending[dataTask.taskIdentifier]?.tooLarge = tooLarge
+        }
+        completionHandler(tooLarge ? .cancel : .allow)
+    }
+
+    public func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let tooLarge = lock.withLock {
+            guard var entry = pending[dataTask.taskIdentifier] else { return false }
+            pending[dataTask.taskIdentifier] = nil    // avoids copying the buffer on every append
+            entry.body.append(data)
+            entry.tooLarge = entry.body.count > Self.maxBytes
+            pending[dataTask.taskIdentifier] = entry
+            return entry.tooLarge
+        }
+        if tooLarge { dataTask.cancel() }
+    }
+
+    public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        guard let entry = lock.withLock({ pending.removeValue(forKey: task.taskIdentifier) }) else { return }
+        if entry.tooLarge, !entry.cutsShort { return entry.continuation.resume(throwing: FetchFailure.failed("The response is larger than 5 MB")) }
+        if let error, !entry.tooLarge { return entry.continuation.resume(throwing: Self.explain(error)) }
+        guard let response = entry.response else { return entry.continuation.resume(throwing: FetchFailure.failed("No response")) }
+        entry.continuation.resume(returning: FetchReply(
+            status: response.statusCode, body: entry.body, etag: response.value(forHTTPHeaderField: "ETag"),
+            retryAfter: response.value(forHTTPHeaderField: "Retry-After").flatMap { Self.wait($0) }, charset: response.textEncodingName,
+            date: response.value(forHTTPHeaderField: "Date").flatMap(Self.date)))
+    }
+
+    /// Seconds or a date. Never more than a day, or one careless answer would silence a watch for good.
+    static func wait(_ header: String, now: Date = .now) -> TimeInterval? {
+        let text = header.trimmingCharacters(in: .whitespaces)
+        if let seconds = TimeInterval(text) { return seconds.isFinite && seconds >= 0 ? min(seconds, 86400) : nil }
+        return date(text).map { min(max($0.timeIntervalSince(now), 0), 86400) }
+    }
+
+    /// The way dates are written in headers.
+    static func date(_ header: String) -> Date? {
+        let format = DateFormatter()
+        (format.locale, format.timeZone, format.dateFormat) = (Locale(identifier: "en_US_POSIX"), .gmt, "EEE, dd MMM yyyy HH:mm:ss 'GMT'")
+        return format.date(from: header.trimmingCharacters(in: .whitespaces))
+    }
+
+    static func explain(_ error: any Error) -> FetchFailure {
+        let code = (error as? URLError)?.code
+        switch code {
+        case .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .callIsActive: return .offline
+        case .timedOut: return .failed("It took longer than 20 seconds to answer")
+        case .cannotFindHost, .dnsLookupFailed: return .failed("The address couldn’t be found")
+        case .cannotConnectToHost: return .failed("The server refused the connection")
+        case .networkConnectionLost: return .failed("The connection dropped")
+        case .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid, .secureConnectionFailed:
+            return .failed("The secure connection failed")
+        default: return .failed(error.localizedDescription)
+        }
+    }
+}

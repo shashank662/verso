@@ -1,0 +1,675 @@
+import Foundation
+import Synchronization
+
+/// Turns "call mom tomorrow at 6 #family" into a title, a date and a label.
+///
+/// Deterministic and offline. The interface always shows what was understood before saving, so a wrong guess is visible.
+/// When in doubt the words are left alone: a missing date is quickly added, but a title with a hole in it has to be typed again.
+public struct QuickParse {
+    public struct Parsed: Hashable, Sendable {
+        public var title: String
+        public var due: Due?
+        public var repeats = Repeat.never
+        public var labels: [String] = []
+        public var kind = IssueKind.task
+        public var priority = Priority.medium
+    }
+
+    let now: Date
+    let calendar: Calendar
+    /// Whether 3/4 means 3 April (most of the world) or March 4 (US).
+    let dayFirst: Bool
+
+    public init(now: Date = .now, calendar: Calendar = .current, locale: Locale = .current) {
+        self.now = now
+        self.calendar = calendar
+        let order = DateFormatter.dateFormat(fromTemplate: "Md", options: 0, locale: locale) ?? "d/M"
+        dayFirst = (order.firstIndex(of: "d") ?? order.startIndex) < (order.firstIndex(of: "M") ?? order.endIndex)
+    }
+
+    // MARK: Entry points
+
+    /// Only labels are looked for in an idea. The rest stays as typed, indents and empty lines included.
+    public func idea(_ text: String) -> Parsed {
+        var words = text.filter { !Self.isMark($0) }
+        let labels = takeLabels(from: &words)
+        putBack(labels, in: &words)
+        return Parsed(title: tidy(words, or: text), labels: Store.cleanLabels(labels))
+    }
+
+    public func reminder(_ text: String) -> Parsed {
+        var words = Self.singleSpaced(text.filter { !Self.isMark($0) })
+        let labels = takeLabels(from: &words)
+        let wasAsked = cut(#"^[\s\#(Self.marks)]*(?:please\s)?(?:remind\sme|reminder|remember)\b[:,]?"#, from: &words) { _ in true } != nil
+        var found = Found()
+        findDate(in: &words, &found)
+        // "remind me tomorrow to call", or just "tomorrow to call". Otherwise a leading "that" or "about" belongs to the title.
+        cut(wasAsked ? #"^[\s\#(Self.marks)]*(?:to|that|about|of|for)(?=\s|$)"# : #"^[\s\x02]*\x03[\s\#(Self.marks)]*to(?=\s|$)"#, from: &words) { _ in true }
+        putBack(labels, in: &words)
+        let (due, repeats) = settle(found)
+        return Parsed(title: tidy(words, or: text), due: due, repeats: repeats, labels: Store.cleanLabels(labels))
+    }
+
+    public func issue(_ text: String) -> Parsed {
+        var words = Self.singleSpaced(text.filter { !Self.isMark($0) })
+        let labels = takeLabels(from: &words)
+        var result = Parsed(title: "", labels: Store.cleanLabels(labels))
+        if let kind = cut(#"^[\s\#(Self.marks)]*(bug|story|task)\s?:"#, from: &words, { IssueKind(rawValue: $0[1] ?? "") }) { result.kind = kind }
+        if let priority = cut(Self.from + "(!(?:urgent|high|medium|med|low)|!{2,3})" + Self.to, from: &words, { Self.priority($0[1]) }) { result.priority = priority }
+        result.due = findDeadline(in: &words)
+        putBack(labels, in: &words)
+        result.title = tidy(words, or: text)
+        return result
+    }
+
+    private static func priority(_ word: String?) -> Priority {
+        switch word { case "!urgent", "!!!": .urgent; case "!high", "!!": .high; case "!low": .low; default: .medium }
+    }
+
+    // MARK: Taking words out
+
+    /// Stand-ins for what was taken out of the text: a word, a label, a date. Control characters, because nobody types them
+    /// and they never melt into the letter next to them.
+    private static let gone: Character = "\u{1}", label: Character = "\u{2}", when: Character = "\u{3}"
+    private static let marks = #"\x01\x02\x03"#
+    private static func isMark(_ c: Character) -> Bool { c == gone || c == label || c == when }
+
+    /// Cuts out the first match that `read` can make sense of. One it can't, such as 31/2, stays in the text untouched.
+    @discardableResult
+    private func cut<T>(_ pattern: String, from text: inout String, last reach: Int? = nil, leaving mark: Character = QuickParse.gone, _ read: ([String?]) -> T?) -> T? {
+        guard let (range, value) = look(for: pattern, in: text, last: reach, read) else { return nil }
+        remove(range, from: &text, leaving: mark)
+        return value
+    }
+
+    private func remove(_ range: Range<String.Index>, from text: inout String, leaving mark: Character) {
+        // A label in between is still needed.
+        text.replaceSubrange(range, with: String(mark) + text[range].filter { $0 == Self.label })
+    }
+
+    /// `read` gets the whole match and then its groups, in lower case. nil groups are ones that did not take part.
+    /// `reach` limits the search to that many characters at the end.
+    private func look<T>(for pattern: String, in text: String, last reach: Int? = nil, _ read: ([String?]) -> T?) -> (Range<String.Index>, T)? {
+        let start = reach.flatMap { text.index(text.endIndex, offsetBy: -$0, limitedBy: text.startIndex) } ?? text.startIndex
+        // What comes before the part being searched still decides whether a word starts there.
+        for match in Self.regex(pattern)?.matches(in: text, options: [.withTransparentBounds, .withoutAnchoringBounds], range: NSRange(start..., in: text)) ?? [] {
+            let groups = (0..<match.numberOfRanges).map { i in Range(match.range(at: i), in: text).map { text[$0].lowercased() } }
+            if let range = Range(match.range, in: text), let value = read(groups) { return (range, value) }
+        }
+        return nil
+    }
+
+    /// The patterns never contain anything that was typed, so there is a fixed number of them.
+    private static let compiled = Mutex<[String: NSRegularExpression]>([:])
+    private static func regex(_ pattern: String) -> NSRegularExpression? {
+        compiled.withLock { known in
+            if let regex = known[pattern] { return regex }
+            let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive)
+            // A mistake in a pattern would otherwise only show as a date that is never found.
+            assert(regex != nil, "Not a valid pattern: \(pattern)")
+            known[pattern] = regex
+            return regex
+        }
+    }
+
+    private static func replace(_ pattern: String, in text: String, with template: String) -> String {
+        regex(pattern)?.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: template) ?? text
+    }
+
+    // MARK: Labels
+
+    /// Takes "#work" out of the text and leaves a mark, so "#friday" is never read as a date. `putBack` decides what becomes of it.
+    private func takeLabels(from text: inout String) -> [String] {
+        var labels: [String] = [], rest = "", copied = text.startIndex
+        for match in text.matches(of: /(^|\s)#(\p{L}[\p{L}\p{N}_\-]*)/) {
+            let name = String(match.output.2)
+            if Self.isColour(name) { continue }
+            labels.append(name)
+            rest += text[copied..<match.range.lowerBound] + match.output.1 + String(Self.label)
+            copied = match.range.upperBound
+        }
+        if !labels.isEmpty { text = rest + text[copied...] }
+        return labels
+    }
+
+    /// Once dates and priorities are gone, a label at either end goes too. One with words on both sides leaves its own word behind:
+    /// "try #swift here" → "try swift here".
+    private func putBack(_ labels: [String], in text: inout String) {
+        guard !labels.isEmpty else { return }
+        func isWord(_ c: Character) -> Bool { c.isLetter || c.isNumber }
+        let first = text.firstIndex(where: isWord) ?? text.endIndex, last = text.lastIndex(where: isWord) ?? text.startIndex
+        var names = labels.makeIterator(), result = ""
+        for i in text.indices {
+            guard text[i] == Self.label, let name = names.next() else { result.append(text[i]); continue }
+            // "#mom's" and "#node.js" are the start of a longer word.
+            let glued = text[text.index(after: i)...].prefix { !$0.isWhitespace && !Self.isMark($0) && $0 != "," && $0 != ";" }
+            result += (first < i && i < last) || glued.contains(where: isWord) ? name : String(Self.gone)
+        }
+        text = result
+    }
+
+    /// "#ff8800" and "#fff" are colours, not labels. "#e2e" and "#b2b" are words.
+    private static func isColour(_ word: String) -> Bool {
+        guard [3, 6, 8].contains(word.count), word.allSatisfy(\.isHexDigit) else { return false }
+        if word.count == 3, word.dropFirst().first == "2" { return false }
+        return word.contains(where: \.isNumber) || Set(word.lowercased()).count == 1
+    }
+
+    // MARK: Patterns, for text with single spaces
+
+    /// Where a phrase may start and end. Never inside a word, a file name or a web address: "monday.com" is not a day.
+    private static let from = #"(?<![^\s(\[,;\p{So}\x{FE0F}\#(marks)])"#
+    private static let to = #"(?=$|[\s,;\p{So}\#(marks)]|[.:!?)\]"'”’…]+(?:$|[\s\#(marks)]))"#
+    /// The end of the text, give or take punctuation.
+    private static let nothingMore = #"[\s.!?)\#(marks)]*$"#
+    private static let end = "(?=\(nothingMore))"
+    /// Between two parts of a date.
+    private static let gap = #"[\s,\x02]{1,3}"#
+
+    /// "2 may be enough" is not about the 2nd of May.
+    private static let month = #"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may(?!\s(?:be|not|have|need|come|also|still|get|go|take|want)\b)"#
+        + #"|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"#
+    private static let fullWeekday = "(sunday|monday|tuesday|wednesday|thursday|friday|saturday)"
+    private static let weekday = "(sun(?:day)?|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs?(?:day)?)?|fri(?:day)?|sat(?:urday)?)"
+    private static let part = "(morning|afternoon|evening|night)"
+    private static let nearDay = #"((?:the\s)?day\safter\stomorrow|tom+or+ow|tmrw|tmr|tomo|tonight|today)"#
+    /// "5th", but not in "5th floor" or "2nd saturday".
+    private static let nth = #"(\d{1,2})(?:st|nd|rd|th)"#
+    private static let notCounting = #"(?!\s(?:of|time|floor|party|grade|class|std|standard|page|place|round|attempt|try|street|st|avenue|ave|road|cross|main|block|sector|phase"#
+        + #"|sem|semester|day|week|month|quarter|year|half|row|line|draft|edition|version|gen|generation|birthday|anniversary|person|item|step|level|gate|platform|\#(weekday))\b)"#
+
+    /// How a day is introduced.
+    private static let dayLead = #"(?:(?:(?:this|the|on)\scoming|on|by|before|until|till|this|starting)\s|due:?\s?)"#
+    /// "Tickets for sunday" may be a date. "Slides for monday meeting" is about the meeting, so nothing may hang off the day.
+    private static let weakLead = #"(?:(?:for|from)\s(?:this\s)?)"#
+    private static let nothingHangsOff = #"(?=[,;.:!?)\#(marks)]|\s[–—-]\s|\s(?:at|by|to|and|or|with|in|on|from|until|till|so|but|if|when|because)\b"#
+        + #"|\#(gap)\#(anyTime)|\#(nothingMore))"#
+    /// Words that make what follows something else than a date: "last friday", "the tomorrow page", "move it to monday", "Black Friday".
+    /// How a day is introduced is in here too, so those words are never left behind.
+    private static let notAfter = #"(?<!\b(?:to|last|past|previous|next|since|of|every|each|other|between|first|second|third|fourth|a|an|the|my|our|your|his|her|their"#
+        + #"|on|by|before|until|till|this|for|from|starting|due|black|good|cyber|easter|india|usa)\s)(?<!\d(?:st|nd|rd|th)\s)"#
+
+    /// How a time is introduced.
+    private static let timeLead = #"((?:(?:starting|exactly)\s)?(?:at\s(?:about|around)|at|by|before|after|around|from|till|until|@))"#
+    /// Groups: hour, ":" or ".", minutes, "a" or "p", "o'clock".
+    private static let clock = #"(\d{1,2})(?:([:.])(\d{2})(?:\s?(?:hrs?|hours)\b)?)?(?:\s?([ap])\.?m\b\.?|\s?(o['’]?\s?clock)"#
+        + #"|(?!\s(?:stars?|places?|people|points?|percent|rupees|rs|dollars|times|hours|hrs|minutes|mins|different|more|of)\b))(?:\ssharp)?"#
+    private static let noon = #"(?:12(?:[:.]00)?\s)?(noon|midday|midnight)"#
+    /// A time that can't be anything else, and one that can only be a time next to a day.
+    private static let clearTime = #"(?:\d{1,2}(?:[:.]\d{2})?\s?[ap]\.?m\b\.?|\d{1,2}:\d{2}|(?:12\s)?(?:noon|midday|midnight))"#
+    private static let anyTime = #"(?:(?:\#(timeLead)\s?)?\#(clearTime)|\#(timeLead)\s?\#(clock)|(?:(?:in\sthe|this|at)\s)?\#(part))"#
+
+    private static let amounts: [String: Double] = [
+        "a": 1, "an": 1, "half an": 0.5, "a couple of": 2, "couple of": 2, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
+        "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20, "thirty": 30, "forty": 40, "forty five": 45, "sixty": 60, "ninety": 90,
+    ]
+    /// "20 minutes", "an hour and a half", "1h30m". Groups: amount, unit, "half", minutes.
+    private static let duration = #"(\d{1,3}(?:\.\d)?|"# + amounts.keys.sorted { ($1.count, $0) < ($0.count, $1) }.joined(separator: "|")
+        + #")\s?(minutes?|mins?|m|hours?|hrs?|h|days?|weeks?|months?|years?)(?:\sand\sa\s(half))?(?:,?\s?(?:and\s)?(\d{1,2})\s?(?:minutes?|mins?|m))?"#
+
+    // MARK: Dates
+
+    private enum Rhythm { case daily, weekdays, weekly, monthly, yearly }
+
+    private enum Part: String {
+        case morning, afternoon, evening, night, tonight
+        /// When it rings if no clock time is given, and when that part of the day is over. Minutes after midnight.
+        var span: (start: Int, end: Int) {
+            switch self {
+            case .morning: (9 * 60, 12 * 60)
+            case .afternoon: (14 * 60, 17 * 60)
+            case .evening: (18 * 60, 21 * 60)
+            case .night: (21 * 60, 24 * 60)
+            case .tonight: (20 * 60, 24 * 60)
+            }
+        }
+        var isNight: Bool { self == .night || self == .tonight }
+    }
+
+    private enum Length { case minutes(Int), days(Int), months(Int) }
+
+    private struct Found {
+        var day: Due?
+        var minutes: Int?
+        /// "at 6" could be morning or evening.
+        var isVague = false
+        var part: Part?
+        var repeats: Rhythm?
+        /// "The 31st of every month", which some months don't have.
+        var dayOfMonth: Int?
+        var moment: Date?
+        /// "10 minutes before" whatever the rest says.
+        var early: Length?
+    }
+
+    private var today: Due { Due(now, hasTime: false, calendar: calendar) }
+
+    private func findDate(in text: inout String, _ found: inout Found) {
+        if findHeadStart(in: &text, &found) { return }
+        findRhythm(in: &text, &found)
+        findDelay(in: &text, &found)
+        guard found.moment == nil else { return }
+        if found.day == nil { findDay(in: &text, &found) }
+        findTime(in: &text, &found)
+    }
+
+    /// "10 minutes before 5pm" is "by 5pm", only earlier.
+    private func findHeadStart(in text: inout String, _ found: inout Found) -> Bool {
+        let date = "(?:\(Self.nearDay)|\(dayRules.map(\.pattern).joined(separator: "|"))|\(Self.anyTime))"
+        let before = Self.from + #"(?<!\b(?:in|after|within)\s)(?:the\s(day)|\#(Self.duration))\sbefore\s(?:the\s)?(?=\#(date)\#(Self.to))"#
+        // Tried on a copy, in case the rest turns out not to be a date.
+        var rest = text, later = Found()
+        guard let early = cut(before, from: &rest, leaving: Self.when, { $0[1] != nil ? .days(1) : length($0[2], $0[3], $0[4], $0[5]) }) else { return false }
+        rest = rest.replacingOccurrences(of: String(Self.when), with: String(Self.when) + " by ")
+        findDate(in: &rest, &later)
+        // Ten minutes before a day is no time at all.
+        if case .minutes = early, later.minutes == nil, later.part == nil { return false }
+        guard later.day != nil || later.minutes != nil || later.part != nil else { return false }
+        (text, found) = (rest, later)
+        found.early = early
+        return true
+    }
+
+    /// "in 20 minutes", "within 3 days", "2 hours from now".
+    private func findDelay(in text: inout String, _ found: inout Found) {
+        // "Check in 2 hours before the flight" is not two hours from now.
+        let notBefore = #"(?!\sbefore\b(?!\s\#(Self.clearTime)))"#
+        let delay = Self.from + #"(?:(?:in|after|within)\s\#(Self.duration)(?:['’]?\stime|\sfrom\snow)?\#(notBefore)|\#(Self.duration)\s(?:from\snow|later))"# + Self.to
+        switch cut(delay, from: &text, leaving: Self.when, { $0[1] != nil ? length($0[1], $0[2], $0[3], $0[4]) : length($0[5], $0[6], $0[7], $0[8]) }) {
+        // To the nearest minute, so that "in 1 minute" is never over before it is saved.
+        case .minutes(let n): found.moment = now.addingTimeInterval(Double(n) * 60 + 30)
+        case .days(let n): found.day = today.adding(days: n, calendar: calendar)
+        case .months(let n): found.day = today.adding(months: n, calendar: calendar)
+        case nil: break
+        }
+    }
+
+    private func length(_ amount: String?, _ unit: String?, _ half: String?, _ minutes: String?) -> Length? {
+        guard let amount, let unit, let count = Double(amount) ?? Self.amounts[amount] else { return nil }
+        if unit.first == "h" { return .minutes(Int((count * 60).rounded()) + (half == nil ? 0 : 30) + (minutes.flatMap { Int($0) } ?? 0)) }
+        guard let whole = Int(exactly: count), half == nil, minutes == nil else { return nil }
+        switch unit.first {
+        case "d": return .days(whole)
+        case "w": return .days(whole * 7)
+        case "y": return .months(whole * 12)
+        default: return unit.hasPrefix("mo") ? .months(whole) : .minutes(whole)
+        }
+    }
+
+    // MARK: How often
+
+    private func findRhythm(in text: inout String, _ found: inout Found) {
+        let every = "(?:every|each)\\s"
+        func take(_ pattern: String, _ read: ([String?]) -> Found?) -> Bool {
+            guard let seen = cut(Self.from + pattern + Self.to, from: &text, leaving: Self.when, read) else { return false }
+            found = seen
+            return true
+        }
+        func monthly(_ groups: [String?]) -> Found? {
+            guard let day = Int(groups[1] ?? ""), (1...31).contains(day) else { return nil }
+            return Found(day: nextMonthly(day), repeats: .monthly, dayOfMonth: day)
+        }
+        _ = take(#"(?:\#(every)mon(?:day)?\s?(?:to|through|-|–)\s?fri(?:day)?|mon-fri|(?:on\s)?weekdays)"#) { _ in Found(repeats: .weekdays) }
+            || take(#"(?:(?:on|by)\s)?(?:the\s)?\#(Self.nth)(?:\sof)?\s\#(every)month"#, monthly)
+            || take(#"(?:\#(every)month|monthly)\s(?:(?:on|by)\s)?(?:the\s)?\#(Self.nth)"#, monthly)
+            || take(#"(?:(?:on|by)\s)?\#(every)\#(Self.nth)(?:\sof\s(?:the|every|each)\smonth|\#(Self.notCounting))"#, monthly)
+            || take(#"(?:(?:on|from|starting)\s)?\#(every)(day|morning|afternoon|evening|night|weekday|weekend|week|month|year|\#(Self.weekday))s?"#) { rhythm($0[1]) }
+            || take(#"(?:on\s)?\#(Self.fullWeekday)s"#) { rhythm($0[1]) }
+            || take("(daily|weekly|monthly|yearly|annually)") { rhythm($0[1]) }
+            // One word is a common slip, but "everyday shoes" are not bought every day.
+            || take(#"everyday(?=\s(?:at|by|in|from|before|after|around|\d+|\#(Self.part))\b|\s@|\#(Self.end))"#) { _ in Found(repeats: .daily) }
+    }
+
+    private func rhythm(_ word: String?) -> Found? {
+        switch word {
+        case "day", "daily": Found(repeats: .daily)
+        case "weekday": Found(repeats: .weekdays)
+        case "week", "weekly": Found(repeats: .weekly)
+        case "weekend": Found(day: weekend, repeats: .weekly)
+        case "month", "monthly": Found(repeats: .monthly)
+        case "year", "yearly", "annually": Found(repeats: .yearly)
+        case let part? where Part(rawValue: part) != nil: Found(part: Part(rawValue: part), repeats: .daily)
+        default: Found(day: next(weekday: word, orToday: true), repeats: .weekly)
+        }
+    }
+
+    // MARK: Which day
+
+    /// The ways to name a day, clearest first. `alone` is what has to follow when no "on" or "by" introduces it.
+    private var dayRules: [(pattern: String, alone: String, read: ([String?]) -> Due?)] {
+        let isWhere = #"(?<!\b(?:page|chapter|part|step|episode|ep|lesson|phase|round|score|rated|version)\s)"#
+        let isHowMuch = #"(?!\s?(?:kgs?|kilos?|g|gms?|grams?|mg|l|lt|ltrs?|lit(?:re|er)s?|ml|cups?|tsp|tbsp|spoons?|plates?|dozen|inch(?:es)?|cm|mm|km|miles?"#
+            + #"|lbs?|oz|pounds?|hours?|hrs?|days?|price|off|of|marks|stars?|points?|done)\b)"#
+        return [
+            (#"(\d{4})-(\d{1,2})-(\d{1,2})"#, "", { valid($0[1], $0[2], $0[3]) }),
+            (#"(\d{1,2})[-.](\d{1,2})[-.](\d{4})"#, "", { inOrder($0[1], $0[2], year: $0[3]) }),
+            (#"(?:the\s(?=\d+[snrt]))?(\d{1,2})(?:st|nd|rd|th)?[\s-](?:of\s)?\#(Self.month)(?:,?[\s-](20\d\d))?"#, "", { named($0[1], $0[2], $0[3]) }),
+            (#"\#(Self.month)[\s-](\d{1,2})(?:st|nd|rd|th)?(?:,?\s(20\d\d))?\#(isHowMuch)"#, "", { named($0[2], $0[1], $0[3]) }),
+            // Support that is there "24/7" is not a date.
+            (#"\#(isWhere)(?!24/7)(\d{1,2})/(\d{1,2})(?:/(\d{4}|\d{2}))?\#(isHowMuch)"#, "", { inOrder($0[1], $0[2], year: $0[3]) }),
+            (#"(?:the\s)?\#(Self.nth)(?:\sof)?\s(this|next|the)\smonth"#, "", { groups in
+                let month = groups[2] == "next" ? today.adding(months: 1, calendar: calendar) : today
+                return groups[2] == "next" ? valid(String(month.year), String(month.month), groups[1]) : upcoming(day: groups[1], month: nil)
+            }),
+            (#"next\sweek\s(?:on\s)?\#(Self.weekday)"#, "", { next(weekday: $0[1], skippingThisWeek: true) }),
+            (#"\#(Self.weekday)\snext\sweek"#, "", { next(weekday: $0[1], skippingThisWeek: true) }),
+            (#"(?:the\s)?next\s(week|month|weekend|\#(Self.weekday))"#, "", { groups in
+                switch groups[1] {
+                case "week": today.adding(days: 7, calendar: calendar)
+                case "month": today.adding(months: 1, calendar: calendar)
+                case "weekend": next(weekday: "sat", skippingThisWeek: true)
+                default: next(weekday: groups[1], skippingThisWeek: true)
+                }
+            }),
+            (#"(?:(?:over|during)\s)?(?:the\s)?weekend"#, Self.end, { _ in weekend }),
+            // "Sunday Times" is a newspaper.
+            (#"\#(Self.fullWeekday)(?!\stimes\b)"#, "", { next(weekday: $0[1]) }),
+            // "sat" and "sun" are words too, so they need a time next to them or the last word.
+            (#"(sun|mon|tues?|wed|thurs?|thu|fri|sat)"#, "(?=\(Self.gap)\(Self.anyTime)|\(Self.nothingMore))", { next(weekday: $0[1]) }),
+            (#"(?:the\s)?\#(Self.nth)\#(Self.notCounting)"#, Self.end, { upcoming(day: $0[1], month: nil) }),
+        ]
+    }
+
+    private func findDay(in text: inout String, _ found: inout Found) {
+        let rules = dayRules, days = "(?:\(Self.nearDay)|\(rules.map(\.pattern).joined(separator: "|")))"
+        func take<T>(_ pattern: String, _ read: ([String?]) -> T?) -> T? {
+            guard let (range, value) = look(for: Self.from + Self.notAfter + pattern, in: text, read) else { return nil }
+            // "25 dec to 2 jan" starts on the 25th. The words stay, because there is nowhere else to keep the end.
+            let isRange = look(for: #"^\s?(?:to|till|until|through|–|—|-)\s?"# + days + Self.to, in: String(text[range.upperBound...])) { _ in true } != nil
+            if !isRange { remove(range, from: &text, leaving: Self.when) }
+            return value
+        }
+        // "Today" and "tomorrow" nearly always say when, even in "today get slides ready for friday".
+        if let word = take(Self.dayLead + "{0,3}" + Self.nearDay + Self.to, { $0[1] }) ?? take(Self.weakLead + Self.nearDay + Self.to + Self.nothingHangsOff, { $0[1] }) {
+            found.day = today.adding(days: word.contains("after") ? 2 : word.hasPrefix("tod") || word == "tonight" ? 0 : 1, calendar: calendar)
+            if word == "tonight" { found.part = .tonight }
+            return
+        }
+        // One introduced by "on" or "by" beats one that is only mentioned: "discuss sunday plan on friday".
+        for (before, after) in [(Self.dayLead + "{1,3}", ""), (Self.weakLead, Self.nothingHangsOff), ("", nil)] {
+            for rule in rules {
+                guard let day = take(before + rule.pattern + (after ?? rule.alone) + Self.to, rule.read) else { continue }
+                found.day = day
+                return
+            }
+        }
+    }
+
+    // MARK: What time
+
+    private func findTime(in text: inout String, _ found: inout Found) {
+        if let start = startOfRange(in: text) { (found.minutes, found.isVague) = start }
+        else if let word = takeNoon(from: &text) {
+            found.minutes = word == "midnight" ? 0 : 12 * 60
+            // Friday's midnight is the one at the end of friday.
+            if word == "midnight", found.part != .tonight { found.part = .night }
+        } else if let time = takeClock(from: &text) { (found.minutes, found.isVague) = time }
+
+        guard found.part == nil else { return }
+        let introduced = Self.from + #"(?<!\b(?:from|since|of|to)\s)(in\sthe|this|at(?=\snight)|(?:by|before|till|until)(?:\sthe)?)\s"# + Self.part + Self.to
+        if let word = cut(#"\x03[\s,\x02]*(?:(?:in\sthe|this|at|by|before)\s)?"# + Self.part + Self.to, from: &text, leaving: Self.when, { $0[1] }) {
+            found.part = Part(rawValue: word)
+        } else if let (lead, word) = cut(introduced, from: &text, leaving: Self.when, { groups in groups[1].flatMap { lead in groups[2].map { (lead, $0) } } }) {
+            found.part = Part(rawValue: word)
+            if lead == "this", found.day == nil { found.day = today }
+        }
+    }
+
+    /// "3-4pm" or "from 10:00 to 11:30". The start is what matters, and the words stay, because there is nowhere else to keep the end.
+    private func startOfRange(in text: String) -> (Int, Bool)? {
+        let lead = Self.from + #"(?:(?:at|from|between)\s)?"#, dash = #"\s?(?:-|–|—|to|till|until|and)\s?"#, half = #"\s?([ap])\.?m\b\.?"#
+        if let (_, start) = look(for: lead + #"(\d{1,2})(?:[:.](\d{2}))?(?:\#(half))?\#(dash)(\d{1,2})(?:[:.](\d{2}))?\#(half)"# + Self.to, in: text, { g -> Int? in
+            guard let from = minutes(g[1], g[2], g[3] ?? g[6]), let to = minutes(g[4], g[5], g[6]) else { return nil }
+            // In "11-1pm" the start is in the other half of the day.
+            return g[3] == nil && from >= to ? (from + 720) % 1440 : from
+        }) { return (start, false) }
+        return look(for: lead + #"(\d{1,2}):(\d{2})\#(dash)(\d{1,2}):(\d{2})"# + Self.to, in: text, { g -> (Int, Bool)? in
+            guard let from = minutes(g[1], g[2], nil), let to = minutes(g[3], g[4], nil) else { return nil }
+            return (from, from >= 60 && to < 13 * 60 && g[1]?.first != "0")
+        })?.1
+    }
+
+    /// nil when there is no such time. `half` is "a", "p", or nil for a 24-hour clock.
+    private func minutes(_ hour: String?, _ minute: String?, _ half: String?) -> Int? {
+        guard let hour = Int(hour ?? ""), let minute = Int(minute ?? "0"), minute < 60 else { return nil }
+        guard let half else { return hour < 24 ? hour * 60 + minute : nil }
+        return (1...12).contains(hour) ? (hour % 12 + (half == "p" ? 12 : 0)) * 60 + minute : nil
+    }
+
+    private func takeNoon(from text: inout String) -> String? {
+        let lead = "(?:\(Self.timeLead)\\s)"
+        // Bare, it has to be next to the day or at either end: nobody buys "midnight blue" paint at midnight.
+        for pattern in [#"\x03[\s,\x02]*\#(lead)?\#(Self.noon)"# + Self.to, Self.from + #"\#(lead)?\#(Self.noon)[\s,\x02]*(?:on\s)?\x03"#, Self.from + lead + Self.noon + Self.to,
+                        Self.from + "(?=12)" + Self.noon + Self.to, #"^[\s\#(Self.marks)]*"# + Self.noon + Self.to, Self.from + Self.noon + Self.end] {
+            if let word = cut(pattern, from: &text, leaving: Self.when, { $0.last ?? nil }) { return word }
+        }
+        return nil
+    }
+
+    private enum Place { case nextToDay, introduced, beforePart, alone }
+
+    private func takeClock(from text: inout String) -> (Int, Bool)? {
+        let lead = Self.timeLead, clock = Self.clock, isPart = #"(?=\s(?:in\sthe\s\#(Self.part)|at\snight)"# + Self.to + ")"
+        let places: [(Place, String)] = [
+            (.nextToDay, #"\x03[\s,\x02]*(?:\#(lead)\s?)?\#(clock)"# + Self.to),
+            (.nextToDay, Self.from + #"(?<!\bto\s)(?:\#(lead)\s?)?\#(clock)[\s,\x02]*(?:on\s)?\x03"#),
+            // "look at 3 flats"
+            (.introduced, Self.from + #"(?<!\b(?:look|looks|looking|looked|good|bad)\s)\#(lead)\s?\#(clock)"# + Self.to),
+            // "5 in the evening", but not "a table for 4 in the evening"
+            (.beforePart, Self.from + #"(?<!\b(?:for|of|to|with|page|chapter|room|gate)\s)()"# + clock + isPart),
+            (.alone, Self.from + #"(?<!\b(?:to|since|than)\s)()"# + clock + Self.to),
+        ]
+        for (place, pattern) in places {
+            if let time = cut(pattern, from: &text, leaving: Self.when, { readClock($0, place) }) { return time }
+        }
+        return nil
+    }
+
+    /// Groups: how it was introduced, and those of `clock`.
+    private func readClock(_ g: [String?], _ place: Place) -> (Int, Bool)? {
+        guard let time = minutes(g[2], g[4], g[5]) else { return nil }
+        if g[5] != nil { return (time, false) }
+        // Without am or pm, "9" and "5.20" are only times when something says so: "at 9", "tomorrow by 5.20".
+        let lead = g[1] ?? "", isAt = lead == "@" || lead.split(separator: " ").contains("at")
+        let isNextToDay = place == .nextToDay && (!lead.isEmpty || (g[3] == "." && time % 15 == 0))
+        guard g[3] == ":" || g[6] != nil || isAt || isNextToDay || place == .beforePart else { return nil }
+        return (time, (60..<13 * 60).contains(time) && g[2]?.first != "0")
+    }
+
+    // MARK: Deadlines
+
+    /// A task often mentions a day without being due then ("fix the tomorrow page"), so it has to say "by" or end with the date.
+    private func findDeadline(in text: inout String) -> Due? {
+        let (gap, time) = (Self.gap, Self.anyTime), by = #"(?:by|before|until|till)\s"#
+        // "Session expires after 30 minutes" is about the session, so only days and longer count.
+        let inDays = #"in\s\#(Self.duration)(?<=days|day|weeks|week|months|month|years|year)"#
+        let day = "(?:\(([Self.nearDay, inDays] + dayRules.map(\.pattern)).joined(separator: "|")))"
+        let onDay = #"(?:(?:on|by|this|coming)\s){0,2}\#(day)"#
+        let at = #"(?:(?:at|around)\s|@\s?)(?:(?:about|around)\s)?(?:\#(Self.clearTime)|\#(Self.clock))"#
+        // "by friday 5pm", "by 5pm on friday" and "friday by 5pm". Looking for the "by" first saves trying every word.
+        let introduced = Self.from + "(?=[^\\n]{0,60}\\b\(by))" + Self.notAfter
+            + #"(?:\#(by)\#(onDay)(?:\#(gap)\#(time)){0,2}|(?:\#(onDay)\#(gap))?\#(by)\#(time)(?:\#(gap)\#(time))?(?:\#(gap)\#(onDay))?)"# + Self.to
+        let last = Self.from + Self.notAfter
+            + #"(?:(?:(?:on|for|this|coming)\s|due:?\s?){0,2}\#(day)(?:\#(gap)\#(time)){0,2}|(?:\#(at)|\#(Self.clearTime))\#(gap)\#(onDay)(?:\#(gap)\#(time))?|\#(at)(?:\#(gap)\#(time))?)"# + Self.end
+        func understand(_ groups: [String?]) -> Due? { understood(groups[0] ?? "") }
+        return cut(introduced, from: &text, leaving: Self.when, understand) ?? cut(last, from: &text, last: 200, leaving: Self.when, understand)
+    }
+
+    /// The date in a phrase, but only when every word of it made sense.
+    private func understood(_ phrase: String) -> Due? {
+        var words = phrase, found = Found()
+        findDate(in: &words, &found)
+        return words.contains { $0.isLetter || $0.isNumber } ? nil : settle(found).0
+    }
+
+    // MARK: Adding it up
+
+    /// Combines what was found into one date.
+    private func settle(_ found: Found) -> (Due?, Repeat) {
+        if let moment = found.moment { return (Due(moment, hasTime: true, calendar: calendar), .never) }
+        guard found.day != nil || found.minutes != nil || found.part != nil || found.repeats != nil else { return (nil, .never) }
+        var due = found.day ?? today
+        if let minutes = minutes(for: found, on: due) {
+            due = due.adding(days: minutes / 1440, calendar: calendar)
+            due.minutes = minutes % 1440
+        }
+        switch found.early {
+        case .minutes(let n): due = Due(due.date(calendar: calendar) - Double(n) * 60, hasTime: true, calendar: calendar)
+        case .days(let n): due = due.adding(days: -n, calendar: calendar)
+        case .months(let n): due = due.adding(months: -n, calendar: calendar)
+        case nil: break
+        }
+        if found.repeats == .weekdays { while !calendar.isWorkday(due.startOfDay(calendar: calendar)) { due = due.adding(days: 1, calendar: calendar) } }
+        let repeats: Repeat = switch found.repeats {
+        case .daily: .daily
+        case .weekdays: .weekdays
+        case .weekly: .weekly
+        case .monthly: .monthly(day: found.dayOfMonth ?? due.day)
+        case .yearly: .yearly(month: due.month, day: due.day)
+        case nil: .never
+        }
+        // "Every friday at 9", said on a friday at 10, starts next week.
+        if due.isLate(at: now, calendar: calendar), let next = repeats.next(after: due, now: now, calendar: calendar) { due = next }
+        return (due, repeats)
+    }
+
+    /// Minutes after midnight on that day. 1440 and up is the day after, as in "tonight at 1".
+    private func minutes(for found: Found, on day: Due) -> Int? {
+        let isToday = day.daysAway(from: now, calendar: calendar) == 0
+        func isAhead(_ minutes: Int) -> Bool { var due = day; due.minutes = minutes; return !due.isLate(at: now, calendar: calendar) }
+
+        var result: Int
+        if var said = found.minutes {
+            if found.isVague {
+                let early = said % 720, late = early + 720
+                switch found.part {
+                case .morning: said = early
+                case .afternoon, .evening: said = late
+                case .night, .tonight: said = early >= 5 * 60 ? late : early
+                // Whichever comes round first.
+                case nil where isToday && found.repeats == nil: said = isAhead(early) ? early : isAhead(late) || found.day != nil ? late : early
+                // On another day, or every day, "at 6" means the evening and "at 9" the morning. "At 12" is noon.
+                case nil: said = early < 7 * 60 ? late : early
+                }
+            }
+            // The small hours of a night are already the next day, unless we are in them.
+            if found.part?.isNight == true, said < 5 * 60, !(isToday && isAhead(said)) { said += 1440 }
+            result = said
+        } else if let part = found.part {
+            result = part.span.start
+            // "This evening", said at half past seven, is an hour from now rather than an hour and a half ago.
+            if isToday, found.day != nil, found.repeats == nil, !isAhead(result), let clock = Due(now, hasTime: true, calendar: calendar).minutes {
+                return clock < part.span.end ? clock + 60 : result + 1440
+            }
+        } else { return nil }
+        // A time that has already gone by today means tomorrow, unless "today" was said.
+        if found.day == nil, result < 1440, !isAhead(result) { result += 1440 }
+        return result
+    }
+
+    // MARK: Days
+
+    private func next(weekday name: String?, skippingThisWeek: Bool = false, orToday: Bool = false) -> Due? {
+        guard let name, let target = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"].firstIndex(of: String(name.prefix(3))) else { return nil }
+        let current = calendar.component(.weekday, from: now) - 1
+        var days = (target - current + 7) % 7
+        if days == 0, !orToday { days = 7 }
+        if skippingThisWeek {
+            // "Next Friday" is the one in next week, counting weeks from Monday.
+            let sinceMonday = (current + 6) % 7, targetFromMonday = (target + 6) % 7
+            days = 7 - sinceMonday + targetFromMonday
+        }
+        return today.adding(days: days, calendar: calendar)
+    }
+
+    /// Saturday, or today when the weekend is already here.
+    private var weekend: Due? { calendar.isWorkday(now) ? next(weekday: "sat") : today }
+
+    private func valid(_ year: String?, _ month: String?, _ day: String?) -> Due? {
+        guard let y = Int(year ?? ""), let m = Int(month ?? ""), let d = Int(day ?? ""), (2000...2200).contains(y), (1...12).contains(m), d >= 1 else { return nil }
+        let parts = DateComponents(year: y, month: m, day: d)
+        guard let date = calendar.date(from: parts), calendar.component(.day, from: date) == d, calendar.component(.month, from: date) == m else { return nil }
+        return Due(year: y, month: m, day: d)
+    }
+
+    /// 3/4 or 3/4/26, read the way this country writes it.
+    private func inOrder(_ first: String?, _ second: String?, year: String?) -> Due? {
+        let (day, month) = dayFirst ? (first, second) : (second, first)
+        guard let year else { return Int(month ?? "").flatMap { upcoming(day: day, month: $0) } }
+        return valid(year.count == 2 ? "20" + year : year, month, day)
+    }
+
+    private func named(_ day: String?, _ month: String?, _ year: String?) -> Due? {
+        let months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+        guard let index = months.firstIndex(of: String((month ?? "").prefix(3))) else { return nil }
+        return year == nil ? upcoming(day: day, month: index + 1) : valid(year, String(index + 1), day)
+    }
+
+    /// The next time this day comes round. Without a month, this month or the first one after it that has such a day.
+    private func upcoming(day: String?, month: Int?) -> Due? {
+        for ahead in 0..<(month == nil ? 12 : 9 * 12) {
+            let total = today.month - 1 + ahead
+            let (y, m) = (today.year + total / 12, total % 12 + 1)
+            if let month, m != month { continue }
+            if let due = valid(String(y), String(m), day), due.daysAway(from: now, calendar: calendar) >= 0 { return due }
+        }
+        return nil
+    }
+
+    /// The same, but the last day stands in when a month is too short, which is also how a monthly reminder goes on.
+    private func nextMonthly(_ day: Int) -> Due? {
+        let before = today.adding(months: -1, calendar: calendar)
+        var due = Repeat.monthly(day: day).next(after: before, calendar: calendar)
+        if let this = due, this.daysAway(from: now, calendar: calendar) < 0 { due = Repeat.monthly(day: day).next(after: this, calendar: calendar) }
+        return due
+    }
+
+    // MARK: Text
+
+    /// One space between words. Line breaks stay.
+    private static func singleSpaced(_ text: String) -> String { replace(#"[ \t]+"#, in: text, with: " ") }
+
+    private func tidy(_ text: String, or original: String) -> String {
+        let hasGaps = text.contains(where: Self.isMark)
+        let result = (hasGaps ? closeGaps(text) : text).trimmingCharacters(in: .whitespacesAndNewlines)
+        // Nothing, or the "6" that is left of "friday 6", says less than what was typed.
+        let said = result.filter { $0.isLetter || $0.isNumber }
+        if said.isEmpty || (said.count < 3 && said.allSatisfy(\.isNumber)) { return original.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return hasGaps ? capitalised(result) : result
+    }
+
+    /// Joins what is left around everything that was taken out. The rest stays as typed.
+    private func closeGaps(_ text: String) -> String {
+        let mark = "[\(Self.marks)]", loose = #"[ \t,;:–—-]"#, one = String(Self.gone)
+        let steps = [
+            // Brackets with nothing left in them, and gaps next to each other, count as one gap.
+            (#"[(\[](?:[ \t,;]*\#(mark))+[ \t]*[)\]]"#, one),
+            (#"\#(mark)(?:\#(loose)*\#(mark))+"#, one),
+            // A line that held nothing else goes altogether.
+            (#"\r?\n[ \t]*\#(mark)[ \t]*(?=[\r\n]|$)"#, ""),
+            // At the start of a line, with the comma or dash that followed it.
+            (#"(?m)^([ \t]*)\#(mark)[ \t]*(?:[,;]+|[:.–—-]+(?=[ \t]|$))?[ \t]*"#, "$1"),
+            // At the end of a line or in front of punctuation, with the comma or dash that led up to it.
+            (#"(?<!\#(loose))\#(loose)*\#(mark)(?=[ \t]*(?:$|[\r\n.!?,;:)\]])|[ \t]+[–—-][ \t])"#, ""),
+            (#"(?<![ \t])[ \t]*\#(mark)[ \t]*"#, " "),
+        ]
+        return steps.reduce(text) { Self.replace($1.0, in: $0, with: $1.1) }
+    }
+
+    /// Starts with a capital, unless the first word has its own way of being written: "iPhone", "main.swift", "https://…".
+    private func capitalised(_ text: String) -> String {
+        let word = text.prefix { !$0.isWhitespace }
+        let isPlain = word.allSatisfy { $0.isLowercase || "'’-,;:.!?".contains($0) } && !word.dropLast().contains { ".:!?".contains($0) }
+        return isPlain ? text.prefix(1).uppercased() + text.dropFirst() : text
+    }
+}
+
+private extension Due {
+    /// The same day some months on, or the last one when that month is shorter.
+    func adding(months: Int, calendar: Calendar) -> Due {
+        guard let moved = calendar.date(byAdding: .month, value: months, to: startOfDay(calendar: calendar)) else { return self }
+        var result = Due(moved, hasTime: false, calendar: calendar)
+        result.minutes = minutes
+        return result
+    }
+}

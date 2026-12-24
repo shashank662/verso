@@ -1,0 +1,299 @@
+import VersoCore
+import Foundation
+
+/// A watch while it is being filled in.
+struct WatchDraft: Identifiable, Equatable {
+    enum Kind: String, CaseIterable, Identifiable {
+        case price, site, page, json, feed, gitlab, wispr, command, file, hook
+        var id: Self { self }
+        var title: String {
+            switch self {
+            case .price: "Price"
+            case .site: "Site up or down"
+            case .page: "Web page"
+            case .json: "JSON value"
+            case .feed: "News feed"
+            case .gitlab: "GitLab"
+            case .wispr: "Wispr Flow"
+            case .command: "Command"
+            case .file: "File or folder"
+            case .hook: "Your scripts"
+            }
+        }
+        var example: String {
+            switch self {
+            case .price: "A stock, currency or coin crosses a line"
+            case .site: "It stops answering, and when it’s back"
+            case .page: "The text changes, or a word appears"
+            case .json: "A number or word from an API"
+            case .feed: "New posts, releases or videos"
+            case .gitlab: "Your pipelines finish, or somebody needs you"
+            case .wispr: "The notes of a meeting are ready, with your to-dos"
+            case .command: "Whatever a shell command prints"
+            case .file: "Something is added, or a log line appears"
+            case .hook: "Anything that can run verso notify"
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .price: "chart.line.uptrend.xyaxis"
+            case .site: "antenna.radiowaves.left.and.right"
+            case .page: "doc.richtext"
+            case .json: "curlybraces"
+            case .feed: "dot.radiowaves.up.forward"
+            case .gitlab: "arrow.triangle.branch"
+            case .wispr: "waveform.badge.mic"
+            case .command: "terminal"
+            case .file: "folder"
+            case .hook: "bolt"
+            }
+        }
+        /// The rules that make sense, most useful first.
+        var rules: [Rule] {
+            switch self {
+            case .price: [.below, .above, .moves, .changes]
+            case .site: [.outage]
+            case .page: [.changes, .contains, .lacks]
+            case .json, .command: [.changes, .above, .below, .moves, .contains, .lacks, .outage]
+            case .feed, .gitlab, .wispr, .file, .hook: [.everything]
+            }
+        }
+    }
+
+    enum Rule: String, CaseIterable {
+        case changes, above, below, moves, contains, lacks, outage, everything
+        var title: String {
+            switch self {
+            case .changes: "changes"
+            case .above: "goes above"
+            case .below: "goes below"
+            case .moves: "moves by at least"
+            case .contains: "starts to say"
+            case .lacks: "stops saying"
+            case .outage: "fails or recovers"
+            case .everything: "something new happens"
+            }
+        }
+        var needsNumber: Bool { [.above, .below, .moves].contains(self) }
+        var needsWords: Bool { [.contains, .lacks].contains(self) }
+    }
+
+    var id: Int
+    var kind: Kind
+    var name = ""
+    /// The ticker, web address, file path or hook name, depending on the kind.
+    var target = ""
+    var path = ""
+    var command = "", pick = ""
+    var matching = ""
+    var ruleKind: Rule
+    var amount = "", words = ""
+    var every = 300.0
+    var labels: [String] = []
+    var headerText = ""
+    /// GitLab's access token. Kept in the Keychain like every other header.
+    var token = ""
+    /// The server that the token or the headers came with, unless they were typed in just now. They must never go to another one.
+    private var origin: String?
+    /// Them, while the address says something else.
+    private var aside: String?
+    /// The watch had some, but they are not in the Keychain any more.
+    private var isMissingSome = false
+
+    static let intervals: [(title: String, seconds: Double)] = [("minute", 60), ("2 minutes", 120), ("5 minutes", 300), ("15 minutes", 900), ("hour", 3600), ("6 hours", 21600), ("day", 86400)]
+
+    init(kind: Kind) {
+        (id, self.kind, ruleKind) = (-1, kind, kind.rules[0])
+        every = switch kind { case .site: 60; case .gitlab, .wispr: 120; case .page, .feed: 900; default: 300 }
+    }
+
+    init(_ watch: Watch, headers: [String: String]) {
+        id = watch.id
+        (name, every, labels) = (watch.name, watch.every, watch.labels)
+        switch watch.source {
+        case .price(let symbol): kind = .price; target = symbol
+        case .site(let url): kind = .site; target = url
+        case .page(let url): kind = .page; target = url
+        case .json(let url, let path): kind = .json; target = url; self.path = path
+        case .feed(let url): kind = .feed; target = url
+        case .gitlab(let server): kind = .gitlab; target = server; token = headers[Self.tokenHeader] ?? ""
+        case .wispr: kind = .wispr
+        case .command(let line, let pick): kind = .command; command = line; self.pick = pick
+        case .file(let path, let matching): kind = .file; target = path; self.matching = matching
+        case .hook(let key): kind = .hook; target = key
+        }
+        switch watch.rule {
+        case .changes: ruleKind = .changes
+        case .above(let limit): ruleKind = .above; amount = WatchJudge.plain(limit)
+        case .below(let limit): ruleKind = .below; amount = WatchJudge.plain(limit)
+        case .moves(let percent): ruleKind = .moves; amount = WatchJudge.plain(percent)
+        case .contains(let text): ruleKind = .contains; words = text
+        case .lacks(let text): ruleKind = .lacks; words = text
+        case .outage: ruleKind = .outage
+        case .everything: ruleKind = .everything
+        }
+        headerText = headers.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: "\n")
+        (origin, isMissingSome) = (headers.isEmpty ? nil : watch.source.address, watch.hasHeaders && headers.isEmpty)
+    }
+
+    /// "Authorization: Bearer abc", one per line. Only the first colon separates, since values may contain more.
+    var headers: [String: String] {
+        var result: [String: String] = [:]
+        // Even if nobody has said yet that the address changed.
+        if let origin, aside == nil, !Fetcher.isSameServer(origin, target) { return result }
+        if kind == .gitlab { let token = token.trimmingCharacters(in: .whitespacesAndNewlines); return token.isEmpty ? [:] : [Self.tokenHeader: token] }
+        guard [.site, .page, .json, .feed].contains(kind) else { return result }
+        for line in headerText.split(whereSeparator: \.isNewline) {
+            guard let colon = line.firstIndex(of: ":") else { continue }
+            let name = line[..<colon].trimmingCharacters(in: .whitespaces), value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            if !name.isEmpty, !value.isEmpty { result[name] = value }
+        }
+        return result
+    }
+
+    private static let tokenHeader = "PRIVATE-TOKEN"
+
+    /// Takes over a sign-in from somewhere else.
+    mutating func use(token: String, for server: String) { (target, self.token, origin, aside) = (server, token, server, nil) }
+
+    /// What has to stay secret, in whichever field this kind has for it.
+    private var secret: String {
+        get { kind == .gitlab ? token : headerText }
+        set { if kind == .gitlab { token = newValue } else { headerText = newValue } }
+    }
+
+    /// To be called when the address was changed. What came with one server is taken out for any other. It is back as soon as
+    /// the old address is, so a slip of the finger costs nothing.
+    mutating func addressChanged() {
+        guard let origin else { return }
+        let isHome = Fetcher.isSameServer(origin, target)
+        if isHome, let own = aside { (secret, aside) = (own, nil) }
+        if !isHome, aside == nil { (aside, secret) = (secret, "") }
+    }
+
+    /// Why the field is empty although there was something in it.
+    var whereItWent: String? {
+        guard secret.isEmpty else { return nil }
+        if isMissingSome { return "What was here is missing from your Keychain, so please enter it again." }
+        guard let aside, !aside.isEmpty, let host = origin.flatMap(Fetcher.webURL)?.host() else { return nil }
+        return "What was here belongs to \(host), so it isn’t used for this address."
+    }
+
+    private var cleanTarget: String { target.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// The full address, with https:// added when it was left out.
+    private var address: String? { Fetcher.webURL(cleanTarget)?.absoluteString }
+
+    /// Where to look, or nil while something is missing.
+    var source: WatchSource? {
+        switch kind {
+        case .price: cleanTarget.isEmpty ? nil : .price(symbol: cleanTarget.uppercased())
+        case .site: address.map { .site(url: $0) }
+        case .page: address.map { .page(url: $0) }
+        case .json: path.trimmingCharacters(in: .whitespaces).isEmpty ? nil : address.map { .json(url: $0, path: path.trimmingCharacters(in: .whitespaces)) }
+        case .feed: address.map { .feed(url: $0) }
+        case .gitlab: address.map { .gitlab(server: $0) }
+        case .wispr: .wispr
+        case .command: command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : .command(line: command.trimmingCharacters(in: .whitespacesAndNewlines), pick: pick.trimmingCharacters(in: .whitespaces))
+        case .file: cleanTarget.isEmpty ? nil : .file(path: (cleanTarget as NSString).expandingTildeInPath, matching: matching.trimmingCharacters(in: .whitespaces))
+        case .hook: cleanTarget.isEmpty ? nil : .hook(key: cleanTarget)
+        }
+    }
+
+    var rule: WatchRule? {
+        let number = Extract.number(in: amount), text = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch ruleKind {
+        case .changes: return .changes
+        case .above: return number.map { .above($0) }
+        case .below: return number.map { .below($0) }
+        case .moves: return number.flatMap { $0 > 0 ? .moves(percent: $0) : nil }
+        case .contains: return text.isEmpty ? nil : .contains(text)
+        case .lacks: return text.isEmpty ? nil : .lacks(text)
+        case .outage: return .outage
+        case .everything: return .everything
+        }
+    }
+
+    /// What still has to be filled in, in words. nil when it can be saved.
+    var missing: String? {
+        if source == nil {
+            switch kind {
+            case .price: return "Enter a ticker"
+            case .site, .page, .feed, .gitlab: return cleanTarget.isEmpty ? "Enter a web address" : "That isn’t a web address"
+            case .json: return address == nil ? (cleanTarget.isEmpty ? "Enter a web address" : "That isn’t a web address") : "Choose a value: press Test and pick one"
+            case .wispr: return nil
+            case .command: return "Enter a command"
+            case .file: return "Choose a file or folder"
+            case .hook: return "Give it a short name"
+            }
+        }
+        if kind == .gitlab, let address, !GitLab.isSafe(address) { return "The address has to start with https" }
+        if kind == .gitlab, headers.isEmpty { return "Enter a token for this server" }
+        if rule == nil { return ruleKind.needsNumber ? "Enter a number" : "Enter the words to look for" }
+        if kind == .command, !pick.isEmpty, (try? NSRegularExpression(pattern: pick)) == nil { return "The pattern isn’t a valid regular expression" }
+        return nil
+    }
+
+    /// The typed name, or one that says what it is.
+    var finalName: String {
+        let typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return typed.isEmpty ? suggestedName : typed
+    }
+
+    var suggestedName: String {
+        switch kind {
+        case .price: cleanTarget.uppercased()
+        case .site, .page, .feed: address.flatMap { URL(string: $0)?.host() }?.replacing(/^www\./, with: "") ?? "Watch"
+        case .gitlab: "GitLab"
+        case .wispr: "Wispr Flow"
+        case .json: path.split(separator: ".").last.map(String.init) ?? "Value"
+        case .command: WatchJudge.clip(String(command.split(whereSeparator: \.isNewline).first ?? "Command"), to: 40)
+        case .file: (cleanTarget as NSString).lastPathComponent
+        case .hook: cleanTarget
+        }
+    }
+}
+
+extension WatchSource {
+    var symbol: String {
+        let kind: WatchDraft.Kind = switch self {
+        case .price: .price
+        case .site: .site
+        case .page: .page
+        case .json: .json
+        case .feed: .feed
+        case .gitlab: .gitlab
+        case .wispr: .wispr
+        case .command: .command
+        case .file: .file
+        case .hook: .hook
+        }
+        return kind.symbol
+    }
+}
+
+extension Watch {
+    /// "Tells you when it goes below 1,240 · every 5 minutes"
+    var summary: String {
+        let when = switch rule {
+        case .changes: "When it changes"
+        case .above(let limit): "When above \(WatchJudge.plain(limit))"
+        case .below(let limit): "When below \(WatchJudge.plain(limit))"
+        case .moves(let percent): "When it moves by \(WatchJudge.plain(percent))%"
+        case .contains(let text): "When it says “\(WatchJudge.clip(text, to: 30))”"
+        case .lacks(let text): "When it stops saying “\(WatchJudge.clip(text, to: 30))”"
+        case .outage: "When it fails or recovers"
+        case .everything:
+            switch source {
+            case .file(_, let matching) where !matching.isEmpty: "New lines with “\(WatchJudge.clip(matching, to: 30))”"
+            case .file: "Every change"
+            case .hook: "Every event"
+            case .gitlab: "Your pipelines and to-dos"
+            case .wispr: "When meeting notes are ready"
+            default: "Every new entry"
+            }
+        }
+        guard !source.isInstant else { return when + " · instantly" }
+        return when + " · every " + (WatchDraft.intervals.first { $0.seconds == every }?.title ?? "\(Int(every / 60)) minutes")
+    }
+}

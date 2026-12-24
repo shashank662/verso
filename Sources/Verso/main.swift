@@ -1,0 +1,3 @@
+import VersoUI
+
+VersoApp.main()

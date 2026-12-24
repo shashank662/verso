@@ -1,0 +1,202 @@
+import Foundation
+
+/// Performs one check for the kinds of watch that have to go and look.
+public struct Checker: Sendable {
+    private let fetcher: Fetcher
+    private let priceHost: String
+    private let onlineProbe: String
+    /// Where Wispr Flow keeps its notes.
+    public let wispr: URL
+
+    /// The addresses and the folder can point to something made up in tests.
+    public init(fetcher: Fetcher = Fetcher(), priceHost: String = "https://query1.finance.yahoo.com",
+                onlineProbe: String = "http://captive.apple.com/hotspot-detect.html", wispr: URL = Wispr.folder) {
+        (self.fetcher, self.priceHost, self.onlineProbe, self.wispr) = (fetcher, priceHost, onlineProbe, wispr)
+    }
+
+    /// Performs the check. Before blaming the other side for a failure, makes sure this Mac is really online: hotel
+    /// sign-in pages and half-dead Wi-Fi look exactly like an outage.
+    /// `known` is what the watch remembers from last time.
+    public func check(_ source: WatchSource, headers: [String: String] = [:], etag: String? = nil, known: WatchState = WatchState()) async -> CheckResult {
+        let result = await look(source, headers, etag, known)
+        guard case .down = result, let address = source.address, let host = Fetcher.webURL(address)?.host(), !Self.isLocal(host) else { return result }
+        return await isOnline() ? result : .offline
+    }
+
+    /// The same address macOS itself uses to detect Wi-Fi sign-in pages.
+    private func isOnline() async -> Bool {
+        guard let reply = try? await fetcher.get(onlineProbe) else { return false }
+        return reply.status == 200 && String(decoding: reply.body.prefix(2000), as: UTF8.self).contains("Success")
+    }
+
+    /// Something on this Mac or this network, which can be reached or not regardless of the internet.
+    static func isLocal(_ host: String) -> Bool {
+        let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        if host.contains(":") { return host == "::1" || host.hasPrefix("fe80:") || host.hasPrefix("fc") || host.hasPrefix("fd") }
+        // Only real addresses: "10.example.com" is a name like any other.
+        if host.wholeMatch(of: /[\d.]+/) != nil { return host.firstMatch(of: /^(127|10|192\.168|169\.254|172\.(1[6-9]|2\d|3[01]))\./) != nil }
+        return !host.contains(".") || host.hasSuffix(".local")
+    }
+
+    private func look(_ source: WatchSource, _ headers: [String: String], _ etag: String?, _ known: WatchState) async -> CheckResult {
+        do {
+            switch source {
+            case .price(let symbol): return try await price(symbol)
+            case .site(let url): return try await site(url, headers)
+            case .page(let url):
+                let reply = try await fetcher.get(url, headers: headers, etag: etag)
+                return answer(reply) { .found(Finding(value: String(Extract.readableText(html: $0.text).prefix(200_000)), link: url, etag: $0.etag)) }
+            case .json(let url, let path):
+                let reply = try await fetcher.get(url, headers: headers, etag: etag)
+                return answer(reply) { reply in
+                    switch Extract.value(at: path, in: reply.body) {
+                    case .success(let value): .found(Finding(value: value, number: Extract.number(in: value), etag: reply.etag))
+                    case .failure(let problem): .unreadable(problem.message)
+                    }
+                }
+            case .feed(let url):
+                let reply = try await fetcher.get(url, headers: headers, etag: etag)
+                return answer(reply) { reply in
+                    guard let items = FeedParser.parse(reply.body) else { return .unreadable("That address isn’t an RSS or Atom feed") }
+                    return .found(Finding(value: items.first?.title ?? "No entries yet", etag: reply.etag, items: items))
+                }
+            case .gitlab(let server): return try await gitlab(server, headers, known)
+            case .wispr: return Wispr.check(in: wispr, etag: etag, known: known)
+            case .command(let line, let pick): return await command(line, pick)
+            case .file, .hook: return .same
+            }
+        } catch FetchFailure.offline {
+            return .offline
+        } catch FetchFailure.failed(let reason) {
+            return .down(reason)
+        } catch {
+            return .down(error.localizedDescription)
+        }
+    }
+
+    private func answer(_ reply: FetchReply, _ read: (FetchReply) -> CheckResult) -> CheckResult {
+        if reply.status == 304 { return .same }
+        guard (200..<300).contains(reply.status) else { return .down(Self.explain(reply.status), retryAfter: reply.retryAfter) }
+        return read(reply)
+    }
+
+    static func explain(_ status: Int) -> String {
+        switch status {
+        case 401, 403: "It refused access (HTTP \(status))"
+        case 404, 410: "The page wasn’t found (HTTP \(status))"
+        case 429: "Too many requests (HTTP 429)"
+        case 500...: "The server had an error (HTTP \(status))"
+        default: "It answered HTTP \(status)"
+        }
+    }
+
+    private func site(_ url: String, _ headers: [String: String]) async throws -> CheckResult {
+        let start = ContinuousClock.now
+        let reply = try await fetcher.get(url, headers: headers, cutsShort: true)    // a large answer is an answer
+        let took = Int((ContinuousClock.now - start) / .milliseconds(1))
+        guard reply.status < 400 else { return .down(Self.explain(reply.status)) }
+        return .found(Finding(value: "Up, \(took) ms", number: Double(took), details: [Detail("Answered in", "\(took) ms"), Detail("Status", "HTTP \(reply.status)")], link: url))
+    }
+
+    private func gitlab(_ server: String, _ headers: [String: String], _ known: WatchState) async throws -> CheckResult {
+        guard let token = headers.values.first, !token.isEmpty else { return .unreadable("It needs a token") }
+        guard GitLab.isSafe(server) else { return .unreadable("The address has to start with https, or others could read the token on its way") }
+        typealias Reply = (content: GitLab.Answer.Content, isWhole: Bool, date: Date?)
+        func ask(_ question: String) async throws -> Result<Reply, Refusal> {
+            guard let address = GitLab.address(server, question) else { return .failure(Refusal(.unreadable("That isn’t a web address"))) }
+            let reply = try await fetcher.get(address, headers: headers)
+            if reply.status == 401 || reply.status == 403 { return .failure(Refusal(.unreadable("GitLab doesn’t accept its token any more"))) }
+            guard (200..<300).contains(reply.status) else { return .failure(Refusal(.down(Self.explain(reply.status), retryAfter: reply.retryAfter))) }
+            return GitLab.read(reply.body).map { ($0.content, $0.isWhole, reply.date) }.mapError { Refusal(.unreadable($0.message)) }
+        }
+        var user = known.gitlab?.account
+        // Twice at most: the token may belong to somebody else by now, whose pipelines have to be asked for by name.
+        for _ in 0..<2 {
+            if user == nil {
+                switch try await ask(GitLab.whoAmI) {
+                case .failure(let refusal): return refusal.result
+                case .success(let me): user = me.content.currentUser?.username
+                }
+            }
+            guard let name = user else { break }
+            let memory = known.gitlab.flatMap { $0.account == name ? $0 : nil }
+            var size = GitLab.Size.fitting(memory, now: .now), answer = try await ask(GitLab.question(user: name, memory: memory, size: size, now: .now))
+            // More has happened than fits in. That is rare, and then it is asked for in one go.
+            if case .success(let short) = answer, short.content.isCutShort, short.content.currentUser?.username == name {
+                size = .most
+                answer = try await ask(GitLab.question(user: name, memory: memory, size: size, now: .now))
+            }
+            switch answer {
+            case .failure(let refusal): return refusal.result
+            case .success(let now) where now.content.currentUser?.username == name:
+                let finding = GitLab.finding(now.content, server: server, memory: memory, isWhole: now.isWhole, served: now.date ?? .now)
+                return GitLab.gives(away: token, finding) ? .unreadable("Its answer can’t be used") : .found(finding)
+            case .success: user = nil
+            }
+        }
+        return .unreadable("GitLab’s answers don’t fit together")
+    }
+
+    /// A check that ended early, with its outcome.
+    private struct Refusal: Error { let result: CheckResult; init(_ result: CheckResult) { self.result = result } }
+
+    private func command(_ line: String, _ pick: String) async -> CheckResult {
+        let output = await Shell.run(line)
+        if output.timedOut { return .down("The command ran for over a minute and was stopped") }
+        guard output.status == 0 else {
+            let reason = (output.err.isEmpty ? output.out : output.err).split(whereSeparator: \.isNewline).last.map { WatchJudge.clip(String($0), to: 200) }
+            return .down("It exited with \(output.status)" + (reason.map { ": \($0)" } ?? ""))
+        }
+        var value = output.out
+        if !pick.isEmpty {
+            switch Extract.match(pick, in: value) {
+            case .success(let picked): value = picked
+            case .failure(let problem): return .unreadable(problem.message)
+            }
+        }
+        return .found(Finding(value: value, number: Extract.number(in: value)))
+    }
+
+    private struct Chart: Decodable {
+        struct Body: Decodable { var result: [Entry]? }
+        struct Entry: Decodable { var meta: Meta }
+        struct Meta: Decodable {
+            var symbol: String, currency: String?, regularMarketPrice: Double?, chartPreviousClose: Double?, regularMarketTime: Double?
+            var regularMarketDayLow: Double?, regularMarketDayHigh: Double?, longName: String?, shortName: String?, fullExchangeName: String?
+        }
+        var chart: Body
+    }
+
+    private func price(_ symbol: String) async throws -> CheckResult {
+        let ticker = symbol.trimmingCharacters(in: .whitespaces).uppercased()
+        guard !ticker.isEmpty, let safe = ticker.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: ".-="))) else {
+            return .unreadable("Enter a ticker such as RELIANCE.NS")
+        }
+        let reply = try await fetcher.get("\(priceHost)/v8/finance/chart/\(safe)?interval=1d&range=1d")
+        if reply.status == 404 { return .unreadable("There’s no ticker called \(ticker)") }
+        return answer(reply) { reply in
+            guard let meta = (try? JSONDecoder().decode(Chart.self, from: reply.body))?.chart.result?.first?.meta, let price = meta.regularMarketPrice else {
+                return .unreadable("The price source changed its format")
+            }
+            func money(_ value: Double) -> String { Self.money(value, meta.currency) }
+            var details: [Detail] = []
+            if let name = meta.longName ?? meta.shortName { details.append(Detail("Name", name)) }
+            if let close = meta.chartPreviousClose, close != 0 {
+                details.append(Detail("Today", "\(WatchJudge.signedPercent((price - close) / close * 100)) from \(money(close))"))
+            }
+            if let low = meta.regularMarketDayLow, let high = meta.regularMarketDayHigh { details.append(Detail("Day range", "\(money(low)) to \(money(high))")) }
+            if let time = meta.regularMarketTime {
+                details.append(Detail("As of", Date(timeIntervalSince1970: time).formatted(date: .abbreviated, time: .shortened)))
+            }
+            return .found(Finding(value: money(price), number: price, details: details))
+        }
+    }
+
+    static func money(_ value: Double, _ currency: String?) -> String {
+        guard let currency, !currency.isEmpty else { return WatchJudge.plain(value) }
+        // London and Johannesburg quote in hundredths ("GBp", "ZAc"). Written as pounds, that would be a hundred times too much.
+        guard currency == currency.uppercased() else { return "\(WatchJudge.plain(value)) \(currency)" }
+        let digits = abs(value) >= 1 || value == 0 ? 2 : 6
+        return value.formatted(.currency(code: currency).precision(.fractionLength(digits)))
+    }
+}

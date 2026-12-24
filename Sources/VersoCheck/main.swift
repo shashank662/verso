@@ -1,0 +1,173 @@
+import AppKit
+@testable import VersoCore
+@testable import VersoUI
+
+// Developer tool. Opens the real windows with made-up data in a temporary folder.
+//   VersoCheck shots <folder> dark|light [names] [theme]    pictures of every screen, or only the named ones
+//   VersoCheck glass <folder> dark|light [opacity…]  the panel over white, black and busy backdrops
+//   VersoCheck speech <folder> <picture>             the icon says something, over a backdrop of its own, moment by moment
+//   VersoCheck prompts                               every animation prompt, as the Markdown in Support/
+//   VersoCheck sheet <picture> <pose> <folder>       cuts a sprite sheet apart and shows the result on four backgrounds
+//   VersoCheck realkeys [minutes]                    types for two seconds in the real window, once nobody is using the Mac
+//   VersoCheck gitlab                                asks the real GitLab once, with glab's sign-in, and prints how much came back
+//   VersoCheck drive [names]     clicks, drags and types through the main journeys, and checks the results
+
+setvbuf(stdout, nil, _IOLBF, 0)
+let arguments = Array(CommandLine.arguments.dropFirst())
+let app = NSApplication.shared
+// Can never become the active app, so whoever is using this Mac keeps their focus. Only the real-keyboard test may.
+app.setActivationPolicy(arguments.first == "realkeys" ? .accessory : .prohibited)
+app.mainMenu = VersoApp.menu()
+VersoApp.keepFieldsSimple()
+
+/// Tests must never take the keyboard away from whoever is using this Mac. A window that is clicked normally asks for it,
+/// so these windows are not able to have it at all. They are only told that they do.
+func replace(_ type: AnyClass, _ selector: String, _ encoding: String, _ body: Any) {
+    class_replaceMethod(type, NSSelectorFromString(selector), imp_implementationWithBlock(body), encoding)
+}
+let yes: @convention(block) (AnyObject) -> Bool = { _ in true }
+let no: @convention(block) (AnyObject) -> Bool = { _ in false }
+let nothing: @convention(block) (AnyObject) -> Void = { _ in }
+let nothingWithSender: @convention(block) (AnyObject, AnyObject?) -> Void = { _, _ in }
+let acceptsClick: @convention(block) (AnyObject, AnyObject?) -> Bool = { _, _ in true }
+if arguments.first != "realkeys" {
+    replace(FloatingPanel.self, "isKeyWindow", "B@:", yes)
+    replace(FloatingPanel.self, "canBecomeKeyWindow", "B@:", no)
+    replace(FloatingPanel.self, "makeKeyWindow", "v@:", nothing)
+    replace(FloatingPanel.self, "makeKeyAndOrderFront:", "v@:@", nothingWithSender)
+    // Without the keyboard, a window swallows the first click unless its views say otherwise.
+    replace(NSView.self, "acceptsFirstMouse:", "B@:@", acceptsClick)
+}
+
+/// Keeps test windows out of the way: invisible, and clicks go through them to whatever the person here is doing.
+/// The glass test is the only one that has to be seen.
+if !["glass", "speech"].contains(arguments.first) {
+    let selector = #selector(NSWindow.orderFrontRegardless)
+    typealias Order = @convention(c) (NSWindow, Selector) -> Void
+    let original = unsafeBitCast(class_getMethodImplementation(NSWindow.self, selector)!, to: Order.self)
+    let fadeOut = unsafeBitCast(class_getMethodImplementation(NSWindow.self, #selector(setter: NSWindow.alphaValue))!, to: (@convention(c) (NSWindow, Selector, CGFloat) -> Void).self)
+    let originalFadeOf: (NSWindow) -> Void = { fadeOut($0, #selector(setter: NSWindow.alphaValue), 0) }
+    let ghost: @convention(block) (NSWindow) -> Void = { window in
+        MainActor.assumeIsolated { originalFadeOf(window); window.ignoresMouseEvents = true }
+        original(window, selector)
+    }
+    class_addMethod(FloatingPanel.self, selector, imp_implementationWithBlock(ghost), "v@:")
+    // Windows fade in by themselves now. In tests they stay as good as invisible, whatever they are told.
+    let fading = #selector(setter: NSWindow.alphaValue)
+    typealias Fade = @convention(c) (NSWindow, Selector, CGFloat) -> Void
+    let originalFade = unsafeBitCast(class_getMethodImplementation(NSWindow.self, fading)!, to: Fade.self)
+    let unseen: @convention(block) (NSWindow, CGFloat) -> Void = { window, wanted in
+        MainActor.assumeIsolated { Shell2.solidity[window.windowNumber] = wanted }
+        originalFade(window, fading, 0)
+    }
+    class_addMethod(FloatingPanel.self, fading, imp_implementationWithBlock(unseen), "v@:d")
+}
+
+@MainActor
+enum Shell2 {
+    /// How solid each window was last told to be. In tests they never really are.
+    static var solidity: [Int: CGFloat] = [:]
+    static func say(_ text: String) -> URL? {
+        let file = FileManager.default.temporaryDirectory.appending(path: "verso-say-\(getpid())")
+        let speech = Process()
+        speech.executableURL = URL(filePath: "/usr/bin/say")
+        speech.arguments = ["-o", file.path + ".aac", "--file-format=adts", "--data-format=aac", text]
+        guard (try? speech.run()) != nil else { return nil }
+        speech.waitUntilExit()
+        return speech.terminationStatus == 0 ? URL(filePath: file.path + ".aac") : nil
+    }
+
+    /// A picture of one window, drawn by the window itself, so nothing else on the screen is ever captured.
+    static func shoot(_ window: NSWindow, _ file: String) {
+        guard let view = window.contentView, let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        window.displayIfNeeded()
+        view.cacheDisplay(in: view.bounds, to: image)
+        try? image.representation(using: .png, properties: [:])?.write(to: URL(filePath: file))
+    }
+}
+
+@MainActor
+func makeController(demo: Bool = true, at existing: Home? = nil, secrets: any Secrets = MemorySecrets()) async throws -> Controller {
+    let home = existing ?? Home(root: FileManager.default.temporaryDirectory.appending(path: "verso-check-\(UUID().uuidString)", directoryHint: .isDirectory))
+    let controller = try Controller(home: home, notifier: FakeNotifier(), secrets: secrets, isTest: true)
+    controller.prefs.hasMet = true
+    controller.prefs.transcribes = false
+    // Most journeys look at what macOS is given. That Verso says everything itself has one of its own.
+    if existing == nil { controller.prefs.usesBubble = false }
+    RowButtonsForTests.areAlwaysMade = true
+    controller.isHere = { true }
+    controller.idleTime = { 0 }
+    controller.giveKeyboard = { _ in }
+    if demo { try await Demo.fill(controller.store, voice: Shell2.say("What if the quiz page preloaded the next question while the student is still answering the current one?")) }
+    return controller
+}
+
+/// Reads the notes that Wispr Flow really has on this Mac, and says how much it understood. Nothing of what is in them.
+func wispr() async {
+    var watch = Watch(id: 1, name: "Wispr Flow", source: .wispr, rule: .everything, every: 120)
+    for round in 1...3 {
+        let start = ContinuousClock.now, result = await Checker().check(.wispr, etag: watch.state.value == nil ? nil : watch.state.etag, known: watch.state), took = ContinuousClock.now - start
+        let (state, alert) = WatchJudge.judge(watch, result, now: .now)
+        watch.state = state
+        print("look \(round): \(took.formatted(.units(allowed: [.milliseconds], fractionalPart: .show(length: 1)))), \(state.value ?? "nothing"), problem \(state.problem ?? "none"), \(alert == nil ? "nothing to tell" : "tells the latest")")
+        guard case .found(let seen) = result else { continue }
+        for item in seen.news ?? [] {
+            let alert = item.alert
+            func count(_ whose: Todo.Whose) -> Int { alert.todos.count { $0.whose == whose } }
+            print("   \(alert.details.first?.value ?? "?"): title \(alert.title.count - 17) letters, gist \(alert.body.count), to-dos \(alert.todos.count) (mine \(count(.mine)), others \(count(.others)), unclear \(count(.unclear))), \(alert.level.rawValue), link \(alert.link?.contains("/shared/") == true ? "to the meeting" : "to the page"), leftover marks \((alert.todos.map(\.text) + [alert.body]).count { $0.contains("<@") || $0.contains("**") })")
+        }
+    }
+}
+
+/// Only counts and times. Neither the token nor what the pipelines are about.
+func gitLab() async {
+    for signIn in await GitLabTool.signIns() {
+        let checker = Checker(), headers = ["PRIVATE-TOKEN": signIn.token]
+        var watch = Watch(id: 1, name: "GitLab", source: .gitlab(server: signIn.server), rule: .everything, every: 120)
+        print("\(signIn.server), a token of \(signIn.token.count) characters")
+        for round in 1...3 {
+            let start = ContinuousClock.now
+            // The second time, as if the last look had been two days ago.
+            if round == 2 { watch.state.gitlab?.askedAt = Date.now.addingTimeInterval(-2 * 86400) }
+            let result = await checker.check(watch.source, headers: headers, known: watch.state), took = ContinuousClock.now - start
+            let (state, alert) = WatchJudge.judge(watch, result, now: .now)
+            if case .found(let seen) = result {
+                print("  \(round): \(seen.value), \(seen.news?.count ?? 0) listed, \(took.formatted(.units(allowed: [.milliseconds]))), next look in \(Int(WatchJudge.delay(after: result, for: watch, state: state))) s, alert: \(alert.map { "\($0.level) with \($0.details.count) details, link \($0.link != nil)" } ?? "none")")
+                print("     knows \(seen.gitlab?.projects.count ?? 0) projects, server clock \(seen.gitlab?.askedAt.map { String(format: "%+.1f s", $0.timeIntervalSinceNow) } ?? "none")")
+                if round == 2 { print("     kinds: \(Dictionary(grouping: seen.news ?? []) { "\($0.alert.level)" }.mapValues(\.count))") }
+            } else { print("  \(round): \(result)") }
+            watch.state = state
+        }
+        print("  a wrong token: \(await checker.check(watch.source, headers: ["PRIVATE-TOKEN": "glpat-wrong"], known: watch.state))")
+    }
+}
+
+Task { @MainActor in
+    do {
+        switch arguments.first {
+        case "shots" where arguments.count >= 3: try await Shots.run(folder: arguments[1], theme: arguments[2], only: arguments.count > 3 ? arguments[3] : nil, palette: arguments.count > 4 ? arguments[4] : nil)
+        case "glass" where arguments.count >= 3: try await GlassTest.run(folder: arguments[1], theme: arguments[2], opacities: arguments.dropFirst(3).isEmpty ? [nil] : arguments.dropFirst(3).map { Double($0) })
+        case "speech" where arguments.count >= 3: try await GlassTest.speech(folder: arguments[1], icon: arguments[2])
+        case "prompts": SheetTool.prompts()
+        case "sheet" where arguments.count >= 4: try SheetTool.run(arguments[1], pose: arguments[2], folder: arguments[3])
+        case "check" where arguments.count >= 3: exit(try SheetTool.check(Array(arguments[2...]), preview: arguments[1]) ? 0 : 1)
+        case "names": print(Pose.set.map(\.rawValue).joined(separator: " "))
+        case "brief": SheetTool.brief(skipping: Array(arguments.dropFirst()))
+        case "cast" where arguments.count >= 3: try SheetTool.cast(arguments[1], arguments[2], from: arguments.count > 3 ? Int(arguments[3]) ?? 0 : 0, count: arguments.count > 4 ? Int(arguments[4]) ?? 99 : 99)
+        case "appicon" where arguments.count >= 2: try SheetTool.appIcon(folder: arguments[1])
+        case "rest" where arguments.count >= 3: try SheetTool.rest(arguments[1], folder: arguments[2])
+        case "moves" where arguments.count >= 3: try SheetTool.moves(Array(arguments[2...]), to: arguments[1])
+        case "strip" where arguments.count >= 4: try SheetTool.strip(idle: arguments[1], acts: Array(arguments[3...]), to: arguments[2])
+        case "wear" where arguments.count >= 2: try await SheetTool.wear(arguments.dropFirst().first ?? "", as: arguments.count > 2 ? arguments[2] : "idle")
+        case "realkeys": try await RealKeys.run(minutes: arguments.dropFirst().first.flatMap(Double.init) ?? 10)
+        case "film" where arguments.count >= 2: try await PaintFilm.run(to: arguments[1], figure: arguments.count > 2 ? arguments[2] : nil)
+        case "scenes" where arguments.count >= 2: try await PaintFilm.scenes(to: arguments[1], figure: arguments.count > 2 ? arguments[2] : nil, only: arguments.count > 3 ? arguments[3] : nil)
+        case "gitlab": await gitLab()
+        case "wispr": await wispr()
+        case "drive": try await Drive.run(only: arguments.dropFirst().first)
+        default: print("usage: VersoCheck shots <folder> dark|light [names] | drive")
+        }
+        exit(Drive.failures == 0 ? 0 : 1)
+    } catch { print("failed: \(error)"); exit(1) }
+}
+app.run()

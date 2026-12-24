@@ -1,0 +1,108 @@
+import VersoCore
+import SwiftUI
+
+/// Everything below the tabs.
+struct PanelRoot: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let problem = model.store.problem {
+                Banner(text: problem, tint: Theme.late, close: { model.store.problem = nil })
+            }
+            Group {
+                if model.showsSettings { SettingsView(model: model) }
+                else if model.isSearching { SearchView(model: model) }
+                else {
+                    switch model.tab {
+                    case .ideas: IdeasView(model: model)
+                    case .tasks: TasksView(model: model)
+                    case .reminders: RemindersView(model: model)
+                    case .watch: WatchView(model: model)
+                    case .done: DoneView(model: model)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .overlay(alignment: .bottom) { toast.animation(Feel.smooth, value: model.toast) }
+        .foregroundStyle(Theme.ink).font(Theme.body)
+        .environment(\.accent, model.accent)
+        .tint(model.accent.color)
+        .background { shortcuts }
+    }
+
+    @ViewBuilder private var toast: some View {
+        if let toast = model.toast {
+            HStack(spacing: 12) {
+                Text(toast.text).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ground).lineLimit(2)
+                if toast.undo != nil {
+                    Button("Undo") { model.undo() }.buttonStyle(.plain).font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(model.accent.opposite)
+                }
+            }
+            .padding(.horizontal, 16).frame(minHeight: 36)
+            .background(Theme.ink, in: .capsule)
+            .padding(.bottom, 16).padding(.horizontal, 24)
+            .transition(Motion.isReduced ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            .id(toast.id)
+            .accessibilityElement(children: .contain)
+        }
+    }
+
+    /// Keyboard shortcuts that work anywhere in the panel.
+    private var shortcuts: some View {
+        ZStack {
+            ForEach(Array(AppModel.Tab.allCases.enumerated()), id: \.element) { i, tab in
+                Button("") { model.show(tab) }.keyboardShortcut(KeyEquivalent(Character(String(i + 1))), modifiers: .command)
+            }
+            Button("") { model.showsSettings = false; model.isSearching = true }.keyboardShortcut("f", modifiers: .command)
+            Button("") { model.isSearching = false; model.showsSettings.toggle() }.keyboardShortcut(",", modifiers: .command)
+            Button("") { model.showsSettings = false; model.isSearching = false; model.focusRequest += 1 }.keyboardShortcut("n", modifiers: .command)
+            Button("") { model.closePanel() }.keyboardShortcut("w", modifiers: .command)
+        }
+        .opacity(0).accessibilityHidden(true)
+    }
+}
+
+/// Text that saves itself shortly after typing stops, when focus leaves, and when the panel closes.
+struct AutosavingText: View {
+    let key: String
+    let prompt: String
+    let value: String
+    let model: AppModel
+    var font = Theme.body
+    var lines: ClosedRange<Int> = 1...12
+    /// Returns false when it could not be saved.
+    let save: (String) -> Bool
+    @State private var text: String
+    @State private var timer: Task<Void, Never>?
+    @FocusState private var isFocused: Bool
+
+    init(key: String, prompt: String, value: String, model: AppModel, font: Font = Theme.body, lines: ClosedRange<Int> = 1...12, save: @escaping (String) -> Bool) {
+        (self.key, self.prompt, self.value, self.model, self.font, self.lines, self.save) = (key, prompt, value, model, font, lines, save)
+        // Something typed earlier may still be waiting to be saved.
+        _text = State(initialValue: model.unsaved[key]?.text ?? value)
+    }
+
+    var body: some View {
+        Field(prompt, text: $text, axis: .vertical)
+            .textFieldStyle(.plain).font(font).lineLimit(lines).focused($isFocused).keepsText(text, when: isFocused)
+            .onChange(of: text) {
+                timer?.cancel()
+                // Typed and taken back again: what is stored is right, and the letter in between must not be saved later.
+                guard text != value else { model.unsaved[key] = nil; return }
+                let latest = text
+                model.unsaved[key] = .init(text: latest) { save(latest) }
+                timer = Task { try? await Task.sleep(for: .milliseconds(600)); if !Task.isCancelled { commit() } }
+            }
+            .onChange(of: isFocused) { if !isFocused { commit() } }
+            .onChange(of: value) { if !isFocused { text = value } }
+            .onDisappear(perform: commit)
+    }
+
+    private func commit() {
+        timer?.cancel()
+        model.commit(key)
+    }
+}

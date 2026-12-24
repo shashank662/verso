@@ -1,0 +1,372 @@
+import Foundation
+import Synchronization
+import Testing
+@testable import VersoCore
+
+/// Pipelines and to-dos, against a small stand-in for a GitLab server.
+@Suite("GitLab")
+struct GitLabTests {
+    static func pipeline(_ id: Int, _ status: String, finished: String? = "2026-12-23T10:00:00Z", commit: String = "Fix the timer", merge: Int? = nil, failed: [String] = [], seconds: Int = 252) -> String {
+        """
+        {"id":"gid://gitlab/Ci::Pipeline/\(id)","status":"\(status)","source":"push","ref":"feature/timer","duration":\(status == "RUNNING" ? "null" : String(seconds)),"finishedAt":\(finished.map { "\"\($0)\"" } ?? "null"),
+        "path":"/web/quiz/-/pipelines/\(id)","commit":{"title":"\(commit)"},"mergeRequest":\(merge.map { "{\"iid\":\"\($0)\"}" } ?? "null"),"jobs":{"nodes":[\(failed.map { "{\"name\":\"\($0)\"}" }.joined(separator: ","))]}}
+        """
+    }
+    static func todo(_ id: Int, _ action: String, type: String = "MERGEREQUEST", body: String = "Please look at this") -> String {
+        """
+        {"id":"gid://gitlab/Todo/\(id)","action":"\(action)","body":"\(body)","targetType":"\(type)","targetUrl":"https://git.example.com/web/quiz/-/merge_requests/7","author":{"name":"Asha"},"project":{"name":"quiz"}}
+        """
+    }
+    static func project(_ id: Int, _ name: String, _ pipelines: [String], more: Bool = false) -> String {
+        #"{"id":"gid://gitlab/Project/\#(id)","name":"\#(name)","pipelines":{"pageInfo":{"hasNextPage":\#(more)},"nodes":[\#(pipelines.joined(separator: ","))]}}"#
+    }
+    /// Also has a project without pipelines, one where they are switched off, and one that may not be seen.
+    static func answer(_ pipelines: [String], todos: [String] = [], user: String = "sam", known: [String] = [], more: Bool = false) -> String {
+        """
+        {"data":{"currentUser":{"username":"\(user)","todos":{"nodes":[\(todos.joined(separator: ","))]}},"recent":{"nodes":[\(project(1, "quiz", pipelines, more: more)),\(project(2, "empty", [])),{"id":"gid://gitlab/Project/3","name":"off","pipelines":null},null]},
+        "known":{"nodes":[\(known.joined(separator: ","))]}}}
+        """
+    }
+
+    /// Checks a watch again and again, the way the engine does.
+    private final class Clock {
+        let checker: Checker, headers: [String: String]
+        var watch: Watch, now = Date(timeIntervalSince1970: 1_766_484_000)
+        init(_ server: TestServer, token: String = "glpat-abc", folder: String = "") {
+            checker = Checker(fetcher: Fetcher(silence: 3, total: 5), onlineProbe: server.url("/probe"))
+            headers = token.isEmpty ? [:] : ["PRIVATE-TOKEN": token]
+            watch = Watch(id: 1, name: "GitLab", source: .gitlab(server: server.url(folder)), rule: .everything, every: 120)
+        }
+        @discardableResult func look() async -> (result: CheckResult, alert: AlertDraft?, delay: Double) {
+            let result = await checker.check(watch.source, headers: headers, known: watch.state)
+            let (state, alert) = WatchJudge.judge(watch, result, now: now)
+            watch.state = state
+            now += 120
+            return (result, alert, WatchJudge.delay(after: result, for: watch, state: state))
+        }
+    }
+
+    @Test func reportsEveryPipelineOnce() async throws {
+        let server = try TestServer { request in
+            request.path.contains("recent") ? .text(Self.answer([Self.pipeline(1, "SUCCESS")])) : .text(#"{"data":{"currentUser":{"username":"sam"}}}"#)
+        }
+        let clock = Clock(server)
+        let first = await clock.look()
+        #expect(first.alert == nil && clock.watch.state.value == "All quiet", "the first look only learns what is there")
+        #expect(server.requests.count == 2 && server.requests.allSatisfy { $0.headers["private-token"] == "glpat-abc" && $0.path.hasPrefix("/api/graphql?query=") })
+        #expect(clock.watch.state.gitlab?.account == "sam" && clock.watch.state.gitlab?.projects == ["gid://gitlab/Project/1"])
+
+        server.answer { _ in .text(Self.answer([Self.pipeline(2, "RUNNING", finished: nil), Self.pipeline(1, "SUCCESS")])) }
+        let running = await clock.look()
+        #expect(running.alert == nil && clock.watch.state.value == "1 running" && running.delay == 60, "it looks more often while something runs")
+        #expect(server.requests.count == 3, "and asks for the name only once")
+
+        server.answer { _ in .text(Self.answer([Self.pipeline(2, "SUCCESS", finished: "2026-12-23T10:09:00Z", commit: "Preload the next question", merge: 12), Self.pipeline(1, "SUCCESS")])) }
+        let done = await clock.look()
+        let alert = try #require(done.alert)
+        #expect(alert.title == "quiz: pipeline passed" && alert.body == "Preload the next question" && alert.level == .good && done.delay == 120)
+        #expect(alert.link == server.url("") .trimmingCharacters(in: ["/"]) + "/web/quiz/-/pipelines/2")
+        #expect(alert.details == [Detail("For", "Merge request !12"), Detail("Took", "4 min")])
+        #expect(await clock.look().alert == nil, "once")
+
+        // A step of it was started by hand, or it was run again.
+        server.answer { _ in .text(Self.answer([Self.pipeline(2, "FAILED", finished: "2026-12-23T10:30:00Z", failed: ["test", "lint"])])) }
+        let failed = try #require(await clock.look().alert)
+        #expect(failed.title == "quiz: pipeline failed" && failed.level == .warning && failed.details.first == Detail("Failed jobs", "test, lint") && failed.details.contains(Detail("Branch", "feature/timer")))
+        // It drops out of the answer after a while and must not be news when it is back.
+        server.answer { _ in .text(Self.answer([])) }
+        await clock.look()
+        server.answer { _ in .text(Self.answer([Self.pipeline(1, "SUCCESS")])) }
+        #expect(await clock.look().alert == nil)
+    }
+
+    @Test func canceledOnesAreTheUsersOwnDoing() async throws {
+        let server = try TestServer { $0.path.contains("recent") ? .text(Self.answer([])) : .text(#"{"data":{"currentUser":{"username":"sam"}}}"#) }
+        let clock = Clock(server)
+        await clock.look()
+        server.answer { _ in .text(Self.answer([Self.pipeline(3, "CANCELED"), Self.pipeline(4, "SKIPPED")])) }
+        #expect(await clock.look().alert == nil)
+        server.answer { _ in .text(Self.answer([Self.pipeline(5, "MANUAL", finished: nil)])) }
+        #expect(await clock.look().alert?.title == "quiz: pipeline waits for you to start the next step")
+    }
+
+    @Test func sumsUpWhatHappenedWhileAsleep() async throws {
+        let server = try TestServer { $0.path.contains("recent") ? .text(Self.answer([])) : .text(#"{"data":{"currentUser":{"username":"sam"}}}"#) }
+        let clock = Clock(server)
+        await clock.look()
+        let many = (10...15).map { Self.pipeline($0, "SUCCESS", finished: "2026-12-23T1\($0 - 10):00:00Z", commit: "Change \($0)") } + [Self.pipeline(16, "FAILED", failed: ["build"])]
+        server.answer { _ in .text(Self.answer(many, todos: [Self.todo(1, "review_requested")])) }
+        let alert = try #require(await clock.look().alert)
+        #expect(alert.title == "1 pipeline failed, 6 pipelines passed, 1 to-do" && alert.level == .warning)
+        #expect(alert.body.hasPrefix("quiz: pipeline failed: Fix the timer") && alert.body.hasSuffix("and 4 more") && alert.details.count == 4, "\(alert)")
+        #expect(alert.link?.hasSuffix("/pipelines/16") == true, "what went wrong opens first")
+        // All good is good news.
+        server.answer { _ in .text(Self.answer([Self.pipeline(20, "SUCCESS"), Self.pipeline(21, "SUCCESS")])) }
+        let good = try #require(await clock.look().alert)
+        #expect(good.title == "2 pipelines passed" && good.level == .good)
+    }
+
+    @Test func toDos() async throws {
+        let server = try TestServer { $0.path.contains("recent") ? .text(Self.answer([], todos: [Self.todo(1, "assigned")])) : .text(#"{"data":{"currentUser":{"username":"sam"}}}"#) }
+        let clock = Clock(server)
+        #expect(await clock.look().alert == nil && clock.watch.state.value == "1 to-do")
+        server.answer { _ in .text(Self.answer([], todos: [Self.todo(0, "assigned"), Self.todo(1, "assigned")])) }
+        #expect(await clock.look().alert == nil, "an old one that comes back is not new")
+        for (id, action, title, level) in [(2, "review_requested", "Asha asks for your review", Alert.Level.info), (3, "mentioned", "Asha mentioned you", .info), (4, "unmergeable", "Your merge request can’t be merged", .warning), (5, "something_new", "GitLab has something for you", .info)] {
+            server.answer { _ in .text(Self.answer([], todos: [Self.todo(id, action), Self.todo(1, "assigned")])) }
+            let alert = try #require(await clock.look().alert)
+            #expect(alert.title == title && alert.level == level && alert.body == "Please look at this" && alert.link == "https://git.example.com/web/quiz/-/merge_requests/7" && alert.details == [Detail("Project", "quiz")])
+        }
+        // GitLab lists the user's own failed pipeline a second time, as a to-do.
+        server.answer { _ in .text(Self.answer([Self.pipeline(70, "FAILED", merge: 7)], todos: [Self.todo(9, "build_failed")])) }
+        #expect(await clock.look().alert?.title == "quiz: pipeline failed", "one failure, one alert")
+        // One that somebody else started for the user's merge request is only there as a to-do.
+        server.answer { _ in .text(Self.answer([Self.pipeline(70, "FAILED", merge: 8)], todos: [Self.todo(10, "build_failed")])) }
+        #expect(await clock.look().alert?.title == "The pipeline of your merge request failed")
+    }
+
+    @Test func badTokensAndBadAnswers() async throws {
+        let server = try TestServer { _ in .text(#"{"errors":[{"message":"Invalid token"}]}"#, status: 401) }
+        let clock = Clock(server)
+        #expect(await clock.look().result == .unreadable("GitLab doesn’t accept its token any more"))
+        #expect(clock.watch.state.gitlab == nil && clock.watch.state.seenItems == nil)
+        await clock.look()
+        let alert = try #require(await clock.look().alert)
+        #expect(alert.title == "Can’t check GitLab" && alert.level == .warning, "a token that ran out is said once")
+        #expect(await clock.look().alert == nil)
+        // The server is gone for a moment, and then still refuses it. That was said before.
+        server.answer { _ in .text("", status: 503) }
+        await clock.look()
+        server.answer { _ in .text(#"{"errors":[{"message":"Invalid token"}]}"#, status: 401) }
+        for _ in 0..<4 { #expect(await clock.look().alert == nil, "once is enough") }
+        #expect(await Clock(server, token: "").look().result == .unreadable("It needs a token"))
+
+        for (body, status) in [("<html>Sign in</html>", 200), (#"{"data":{"currentUser":null}}"#, 200), (#"{"data":null,"errors":[{"message":"Query has complexity of 300"}]}"#, 200), ("", 200), ("[]", 200)] {
+            server.answer { _ in .text(body, status: status) }
+            guard case .unreadable = await Clock(server).look().result else { Issue.record("“\(body)” was taken for an answer"); continue }
+        }
+    }
+
+    /// GitLab ran out of time and left something out. What is there counts, and the rest is asked for again from the same moment on.
+    @Test func halfAnAnswerIsNotTheWholeStory() async throws {
+        let now = Date.now
+        @Sendable func date(_ minutes: Double) -> [String: String] { ["Date": Self.header(now.addingTimeInterval(minutes * 60))] }
+        let server = try TestServer { $0.path.contains("recent") ? .text(Self.answer([]), headers: date(0)) : .text(#"{"data":{"currentUser":{"username":"sam"}}}"#) }
+        let clock = Clock(server)
+        await clock.look()
+        let first = try #require(clock.watch.state.gitlab?.askedAt)
+        #expect(abs(first.timeIntervalSince(now)) < 1.5)
+        for half in [#"{"data":{"currentUser":{"username":"sam","todos":{"nodes":[]}},"recent":null},"errors":[{"message":"Timeout"}]}"#,
+                     #"{"data":{"currentUser":{"username":"sam","todos":null},"recent":{"nodes":[]}}}"#,
+                     #"{"data":{"currentUser":{"username":"sam","todos":{"nodes":[]}},"recent":{"nodes":[]}},"errors":[{"message":"x"}]}"#] {
+            server.answer { _ in .text(half, headers: date(30)) }
+            guard case .found = await clock.look().result else { Issue.record("not an answer: \(half)"); continue }
+            #expect(clock.watch.state.gitlab?.askedAt == first, "it has not seen everything up to now")
+        }
+        server.answer { _ in .text(Self.answer([Self.pipeline(5, "SUCCESS")]), headers: date(60)) }
+        #expect(await clock.look().alert != nil && (clock.watch.state.gitlab?.askedAt ?? first).timeIntervalSince(first) > 3500)
+    }
+
+    static func header(_ date: Date) -> String {
+        let format = DateFormatter()
+        (format.locale, format.timeZone, format.dateFormat) = (Locale(identifier: "en_US_POSIX"), .gmt, "EEE, dd MMM yyyy HH:mm:ss 'GMT'")
+        return format.string(from: date)
+    }
+
+    /// The Mac's clock is twenty minutes fast. Asked by that, nothing would ever have happened yet.
+    @Test func goesByTheServersClock() async throws {
+        let real = Date.now.addingTimeInterval(-1200)
+        let server = try TestServer { $0.path.contains("recent") ? .text(Self.answer([]), headers: ["Date": Self.header(real)]) : .text(#"{"data":{"currentUser":{"username":"sam"}}}"#) }
+        let clock = Clock(server)
+        await clock.look()
+        let asked = try #require(clock.watch.state.gitlab?.askedAt)
+        #expect(abs(asked.timeIntervalSince(real)) < 1.5)
+        await clock.look()
+        let after = real.addingTimeInterval(-900)
+        let path = server.requests.last?.path.removingPercentEncoding ?? ""
+        #expect((-2...2).map { after.addingTimeInterval(Double($0)).formatted(.iso8601) }.contains { path.contains($0) }, "\(path)")
+    }
+
+    /// Something was started, and then twenty other projects became busier than this one.
+    @Test func keepsAnEyeOnProjectsThatWentQuiet() async throws {
+        let server = try TestServer { $0.path.contains("recent") ? .text(Self.answer([Self.pipeline(1, "RUNNING", finished: nil)])) : .text(#"{"data":{"currentUser":{"username":"sam"}}}"#) }
+        let clock = Clock(server)
+        await clock.look()
+        server.answer { _ in .text(Self.answer([], known: [Self.project(77, "backend", [Self.pipeline(1, "SUCCESS")]), Self.project(1, "quiz", [])])) }
+        let alert = await clock.look().alert
+        #expect(server.requests.last?.path.removingPercentEncoding?.contains("ids: [\"gid://gitlab/Project/1\"]") == true)
+        #expect(alert?.title == "backend: pipeline passed")
+        #expect(clock.watch.state.gitlab?.projects == ["gid://gitlab/Project/77", "gid://gitlab/Project/1"])
+        // In both lists, it still counts once.
+        server.answer { _ in .text(Self.answer([Self.pipeline(8, "SUCCESS")], known: [Self.project(1, "quiz", [Self.pipeline(8, "SUCCESS")])])) }
+        #expect(await clock.look().alert?.title == "quiz: pipeline passed")
+    }
+
+    @Test func asksAgainWhenThereWasMore() async throws {
+        let server = try TestServer { $0.path.contains("recent") ? .text(Self.answer([])) : .text(#"{"data":{"currentUser":{"username":"sam"}}}"#) }
+        let clock = Clock(server)
+        await clock.look()
+        let before = server.requests.count
+        server.answer { request in
+            request.path.removingPercentEncoding?.contains("first: 100) { pageInfo") == true
+                ? .text(Self.answer((1...30).map { Self.pipeline($0, "SUCCESS") })) : .text(Self.answer((1...10).map { Self.pipeline($0, "SUCCESS") }, more: true))
+        }
+        #expect(await clock.look().alert?.title == "30 pipelines passed", "\(server.requests.last?.path.suffix(700) ?? "")")
+        #expect(server.requests.count == before + 2, "with a single question more")
+    }
+
+    /// A server that means no good, or has gone mad.
+    @Test func nothingItSaysCanDoHarm() async throws {
+        let token = "glpat-secret-0123456789"
+        let server = try TestServer { $0.path.contains("recent") ? .text(Self.answer([])) : .text(#"{"data":{"currentUser":{"username":"sam"}}}"#) }
+        let clock = Clock(server, token: token)
+        await clock.look()
+        // It sends the token back, in every place there is, also written in another way.
+        for leak in [Self.answer([Self.pipeline(1, "SUCCESS", commit: "see \(token)")]), Self.answer([Self.pipeline(1, "FAILED", failed: [token])]), Self.answer([], todos: [Self.todo(1, "mentioned", body: token)]),
+                     Self.answer([Self.pipeline(2, "SUCCESS", commit: "\\u0067lpat-secret-0123456789")]), Self.answer([Self.pipeline(3, "SUCCESS", finished: token)])] {
+            server.answer { _ in .text(leak) }
+            let (result, alert, _) = await clock.look()
+            #expect(alert == nil || alert?.title == "Can’t check GitLab", "\(String(describing: alert))")
+            if case .found = result { Issue.record("it was taken for an answer: \(leak)") }
+        }
+        for status in [200, 400, 401, 500] {
+            server.answer { _ in .text(#"{"errors":[{"message":"Bad token \#(token)"}]}"#, status: status) }
+            await clock.look()
+        }
+        let saved = String(decoding: try JSONEncoder().encode(clock.watch.state), as: UTF8.self)
+        #expect(!saved.contains("secret"), "\(saved)")
+
+        // Numbers no pipeline ever had
+        let calm = Clock(server, token: token)
+        server.answer { $0.path.contains("recent") ? .text(Self.answer([])) : .text(#"{"data":{"currentUser":{"username":"sam"}}}"#) }
+        await calm.look()
+        for (i, odd) in ["1e30", "-5", "1e308", "0", "12.5"].enumerated() {
+            server.answer { _ in .text(Self.answer([Self.pipeline(90 + i, "SUCCESS").replacingOccurrences(of: "\"duration\":252", with: "\"duration\":\(odd)")])) }
+            #expect(await calm.look().alert?.title == "quiz: pipeline passed", "\(odd)")
+        }
+        #expect(WatchJudge.duration(.infinity) == "1 min" && WatchJudge.duration(-1e300) == "1 min" && WatchJudge.duration(1e300).hasSuffix("days") && WatchJudge.duration(.nan) == "1 min")
+    }
+
+    @Test func neverAsksInTheOpen() async throws {
+        #expect(GitLab.isSafe("https://gitlab.com") && GitLab.isSafe("gitlab.com") && GitLab.isSafe("http://10.0.0.4") && GitLab.isSafe("http://localhost:8080"))
+        #expect(!GitLab.isSafe("http://gitlab.com") && !GitLab.isSafe("http://10.example.com") && !GitLab.isSafe("ftp://gitlab.com") && !GitLab.isSafe(""))
+        let result = await Checker(fetcher: Fetcher(silence: 1, total: 2)).check(.gitlab(server: "http://gitlab.example.invalid"), headers: ["PRIVATE-TOKEN": "x"])
+        guard case .unreadable(let reason) = result else { Issue.record("\(result)"); return }
+        #expect(reason.contains("https"))
+        // Another server than the one it was meant for never sees it.
+        let other = try TestServer { _ in .text("{}") }
+        let server = try TestServer { _ in .redirect(to: other.url("/api/graphql")) }
+        await Clock(server, token: "glpat-abc").look()
+        #expect(other.requests.count >= 1 && other.requests.allSatisfy { $0.headers["private-token"] == nil })
+    }
+
+    /// Out of the office, or the server is being updated: no reason to disturb anybody, and nothing is lost.
+    @Test func anUnreachableServerIsNoNews() async throws {
+        let server = try TestServer { $0.path.contains("recent") ? .text(Self.answer([])) : .text(#"{"data":{"currentUser":{"username":"sam"}}}"#) }
+        let clock = Clock(server)
+        await clock.look()
+        server.answer { _ in .text("Bad gateway", status: 502) }
+        for _ in 0..<8 { #expect(await clock.look().alert == nil) }
+        #expect(clock.watch.state.failures == 8 && clock.watch.state.problem == "The server had an error (HTTP 502)")
+        let asked = clock.watch.state.gitlab?.askedAt
+        server.answer { _ in .text(Self.answer([Self.pipeline(7, "SUCCESS")])) }
+        #expect(await clock.look().alert?.title == "quiz: pipeline passed", "what finished meanwhile is said afterwards")
+        #expect(clock.watch.state.failures == 0 && clock.watch.state.gitlab?.askedAt != asked)
+    }
+
+    @Test func somebodyElsesToken() async throws {
+        let server = try TestServer { $0.path.contains("recent") ? .text(Self.answer([Self.pipeline(1, "SUCCESS")])) : .text(#"{"data":{"currentUser":{"username":"sam"}}}"#) }
+        let clock = Clock(server)
+        await clock.look()
+        let asked = Mutex<[String]>([])
+        server.answer { request in
+            asked.withLock { $0.append(request.path) }
+            return request.path.contains("recent") ? .text(Self.answer([Self.pipeline(50, "SUCCESS"), Self.pipeline(51, "FAILED")], user: "kim")) : .text(#"{"data":{"currentUser":{"username":"kim"}}}"#)
+        }
+        #expect(await clock.look().alert == nil, "their history is not news")
+        #expect(clock.watch.state.gitlab?.account == "kim" && asked.withLock { $0.count } == 3 && asked.withLock { $0.last?.contains("kim") } == true, "and it is theirs that is asked for")
+        server.answer { _ in .text(Self.answer([Self.pipeline(52, "SUCCESS")], user: "kim")) }
+        #expect(await clock.look().alert != nil)
+    }
+
+    @Test func asksSparinglyAndSafely() throws {
+        let now = Date(timeIntervalSince1970: 1_766_484_000)
+        var memory = GitLabMemory(account: "x", askedAt: now.addingTimeInterval(-3600), projects: ["gid://gitlab/Project/12", "gid://gitlab/Project/1\") { evil }"])
+        let question = GitLab.question(user: "a.b-c_1\") { evil } #", memory: memory, size: .usual, now: now)
+        #expect(question.contains("username: \"a.b-c_1evil\"") && !question.contains("mutation") && question.contains("ids: [\"gid://gitlab/Project/12\"]"), "nothing can be smuggled in: \(question)")
+        #expect(question.contains("updatedAfter: \"\(now.addingTimeInterval(-3600 - 900).formatted(.iso8601))\""), "a quarter of an hour before the last look: \(question)")
+        memory.askedAt = now.addingTimeInterval(9999)
+        #expect(GitLab.question(user: "x", memory: memory, size: .usual, now: now).contains(now.addingTimeInterval(-900).formatted(.iso8601)), "a clock that was wrong does no harm")
+        #expect(GitLab.Size.fitting(memory, now: now) == .usual && GitLab.Size.fitting(nil, now: now) == .afterAWhile)
+        memory.askedAt = now.addingTimeInterval(-8 * 3600)
+        #expect(GitLab.Size.fitting(memory, now: now) == .afterAWhile, "after a night there is more to ask for")
+        let address = try #require(GitLab.address("https://example.com/gitlab/", "{ a(b: \"c+d&e\") }"))
+        #expect(address.hasPrefix("https://example.com/gitlab/api/graphql?query=") && address.contains("c%2Bd%26e"))
+        #expect(GitLab.address("git.example.com", "{x}")?.hasPrefix("https://git.example.com/api/graphql?") == true && GitLab.address("", "{x}") == nil)
+        let pipelines = (1...60).map { GitLabTests.pipeline($0, "SUCCESS", finished: "2026-12-23T10:00:\(String(format: "%02d", $0 % 60))Z") }
+        guard case .success(let (content, isWhole)) = GitLab.read(Data(GitLabTests.answer(pipelines).utf8)) else { Issue.record("unreadable"); return }
+        #expect(isWhole && GitLab.finding(content, server: "https://git.example.com:8443/x", memory: nil, isWhole: true, served: now).news?.first?.alert.link == "https://git.example.com:8443/web/quiz/-/pipelines/59", "links lead to the server itself")
+    }
+
+    @Test func manyInAnHourAreAllSaid() async throws {
+        let server = try TestServer { $0.path.contains("recent") ? .text(Self.answer([])) : .text(#"{"data":{"currentUser":{"username":"sam"}}}"#) }
+        let clock = Clock(server)
+        await clock.look()
+        for i in 1...20 {
+            server.answer { _ in .text(Self.answer([Self.pipeline(100 + i, "SUCCESS")])) }
+            clock.now -= 60
+            #expect(await clock.look().alert?.silent == false, "\(i)")
+        }
+    }
+
+    // MARK: Taking over glab's sign-in
+
+    @Test func findsTheServersOfGlab() {
+        let settings = """
+        # comment
+        git_protocol: ssh
+        hosts:
+            gitlab.com:
+                api_protocol: https
+                container_registry_domains: gitlab.com,gitlab.com:443,registry.gitlab.com
+                token:
+            git.example.com:
+                use_keyring: "true"
+                user: sam
+            old.example.com:
+                is_oauth2: "true"
+            10.0.0.5:8080:
+                token: x
+        last_update_check_timestamp: 2026-12-23
+            not.a.host:
+        """
+        #expect(GitLabTool.hosts(in: settings) == ["gitlab.com", "git.example.com", "10.0.0.5:8080"])
+        #expect(GitLabTool.hosts(in: "") == [] && GitLabTool.hosts(in: "hosts:\n") == [] && GitLabTool.hosts(in: "no: hosts") == [])
+    }
+
+    @Test func neverRunsAServersNameAsACommand() async {
+        for name in ["", "a b", "x'; touch /tmp/evil; '", "$(id)", "a\nb", "../x"] { #expect(await GitLabTool.token(for: name) == nil) }
+    }
+
+    @Test @MainActor func connectingIsAnEventLikeAnyOther() throws {
+        let event = try #require(Inbox.parse(Data(#"{"type":"connect","title":"gitlab"}"#.utf8)))
+        #expect(event.type == .connect && event.title == "gitlab")
+        let place = try HomeTest(), store = try place.openStore()
+        let (stored, alert) = store.receive(event)
+        #expect(stored && alert == nil && store.ideas.isEmpty && store.issues.isEmpty && store.watches.isEmpty)
+        #expect(store.receive(event).stored)
+    }
+
+    @Test @MainActor func survivesBeingSaved() throws {
+        let place = try HomeTest(), store = try place.openStore()
+        let id = try #require(store.addWatch(name: "GitLab", source: .gitlab(server: "https://git.example.com"), rule: .everything, every: 120))
+        var state = WatchState()
+        (state.gitlab, state.seenItems) = (GitLabMemory(account: "sam", askedAt: Date(timeIntervalSince1970: 1_766_484_000), projects: ["gid://gitlab/Project/1"], lastTodo: 7), ["1-SUCCESS-x"])
+        store.record(id, state: state, draft: nil)
+        try store.loadWatches()
+        #expect(store.watches.first?.source == .gitlab(server: "https://git.example.com") && store.watches.first?.state == state)
+        // Saved by a version that knew nothing of this.
+        let old = try JSONDecoder().decode(WatchState.self, from: Data(#"{"failures":0,"problemReported":false,"recentAlerts":[]}"#.utf8))
+        #expect(old.gitlab == nil)
+    }
+}

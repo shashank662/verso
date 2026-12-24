@@ -1,0 +1,499 @@
+import AppKit
+import VersoCore
+import Observation
+import SwiftUI
+
+/// SwiftUI has an Alert of its own. In this module the word always means something a watch noticed.
+typealias Alert = VersoCore.Alert
+
+/// A short message at the bottom of the panel, usually with a way back.
+struct Toast: Equatable, Identifiable {
+    let id = UUID()
+    var text: String
+    var undo: (@MainActor () -> Void)?
+    static func == (a: Toast, b: Toast) -> Bool { a.id == b.id }
+}
+
+/// What the windows show, and everything a click can do.
+@MainActor @Observable
+public final class AppModel {
+    enum Tab: String, CaseIterable, Identifiable {
+        case ideas, tasks, reminders, watch, done
+        var id: Self { self }
+        var title: String { rawValue.capitalized }
+        /// The board needs room for its columns.
+        var size: CGSize { self == .tasks ? CGSize(width: 920, height: 640) : CGSize(width: 470, height: 640) }
+    }
+    enum WatchPage { case list, alerts }
+
+    @ObservationIgnored let store: Store
+    @ObservationIgnored let engine: WatchEngine
+    @ObservationIgnored let prefs: Preferences
+    let voice: VoiceDesk
+    let player = Player()
+
+    var tab = Tab.ideas { didSet { if tab != oldValue { tabChanged() } } }
+    /// The panel can be seen. Its views also exist shortly before it opens and for a while after it was closed.
+    var isOpen = false
+    /// How many more things there are to say after the one in the speech bubble.
+    var notesWaiting = 0
+    var watchPage = WatchPage.list
+    var ideaFilter = Filter<IdeaGroup>()
+    var issueFilter = Filter<IssueGroup>()
+    var reminderFilter = Filter<ReminderGroup>()
+    var watchFilter = Filter<WatchGroup>()
+    var isSearching = false
+    var searchText = ""
+    var showsSettings = false
+    /// Opening a task takes the keyboard away from the board first. Left to itself, macOS would pass it on to the task's
+    /// title, and reading a task would turn into editing it.
+    var openIssue: Int? { didSet { if openIssue != nil, oldValue != openIssue { Keyboard.rest() } } }
+    var openReminder: Int?
+    /// A reminder to scroll to, when it was opened from a notification or a search.
+    var findReminder: Int?
+    /// The watch being edited. A negative id is a new one.
+    var editingWatch: WatchDraft?
+    /// The same before anything was changed.
+    @ObservationIgnored private var watchBefore: WatchDraft?
+    var isPinned = false
+    /// A file dialog is open. Clicks in it belong to another process and must not count as clicking away.
+    var isChoosing = false
+    var focusRequest = 0
+
+    /// Half-written text, kept while the panel is closed or another tab is open.
+    var ideaDraft = ""
+    var issueDraft = ""
+    var reminderDraft = ""
+    var captureDraft = ""
+    /// Notes and checklist steps not added yet, by task.
+    var noteDrafts: [Int: String] = [:]
+    var stepDrafts: [Int: String] = [:]
+    enum CaptureKind: String, CaseIterable { case idea, task, reminder; var title: String { rawValue.capitalized } }
+    var captureKind = CaptureKind.idea
+
+    private(set) var toast: Toast?
+    /// Used for every "in 5 minutes" and "late by 2 days" on screen. Moves only while something is showing.
+    var now = Date.now
+    var accent = Accent()
+    var canNotify = true
+    var refusedShortcuts: Set<Shortcut.Action> = []
+
+    // Things only the app itself can do.
+    @ObservationIgnored var tabChanged: () -> Void = {}
+    @ObservationIgnored var closePanel: () -> Void = {}
+    @ObservationIgnored var askToNotify: () -> Void = {}
+    @ObservationIgnored var chooseIcon: () -> Void = {}
+    @ObservationIgnored var useIcon: (URL?) -> Void = { _ in }
+    @ObservationIgnored var recordShortcut: (Bool) -> Void = { _ in }
+    /// Shows on the icon that something went well. Plays the first of these that has an animation.
+    @ObservationIgnored var happy: ([Pose]) -> Void = { _ in }
+    @ObservationIgnored var usePose: (Pose, URL?) -> Void = { _, _ in }
+    @ObservationIgnored var choosePose: (Pose) -> Void = { _ in }
+    @ObservationIgnored var tryPose: (Pose) -> Void = { _ in }
+    @ObservationIgnored var tryFestival: (Festival) -> Void = { _ in }
+    @ObservationIgnored var become: (String) -> Void = { _ in }
+    @ObservationIgnored var choose: (Cast) -> Void = { _ in }
+    @ObservationIgnored var chooseSpider: () -> Void = {}
+    @ObservationIgnored var forget: (String) -> Void = { _ in }
+    /// A character is on its way. Reading all its pictures takes a moment.
+    var isDressing = false
+    @ObservationIgnored private var toastTimer: Task<Void, Never>?
+    /// An edit that is still being typed, or that could not be saved yet.
+    struct Unsaved {
+        let text: String
+        /// Returns false when it has to be tried again.
+        let save: @MainActor () -> Bool
+    }
+    /// Saved early when the window closes or the app quits, and kept until saving works.
+    @ObservationIgnored var unsaved: [String: Unsaved] = [:]
+
+    init(store: Store, engine: WatchEngine, prefs: Preferences, voice: VoiceDesk) {
+        (self.store, self.engine, self.prefs, self.voice) = (store, engine, prefs, voice)
+    }
+
+    var calendar: Calendar { store.calendar }
+
+    func flush() { for key in Array(unsaved.keys) { commit(key) } }
+
+    /// Returns false when it could not be saved. The words stay here then, for the next time.
+    @discardableResult
+    func commit(_ key: String) -> Bool {
+        guard let edit = unsaved.removeValue(forKey: key), !edit.save() else { return true }
+        if unsaved[key] == nil { unsaved[key] = edit }
+        return false
+    }
+
+    func say(_ text: String, undo: (@MainActor () -> Void)? = nil) {
+        toast = Toast(text: text, undo: undo)
+        toastTimer?.cancel()
+        toastTimer = Task {
+            try? await Task.sleep(for: .seconds(undo == nil ? 3 : 7))
+            if !Task.isCancelled { toast = nil }
+        }
+    }
+
+    func undo() {
+        toast?.undo?()
+        toast = nil
+    }
+
+    func show(_ tab: Tab) {
+        flush()
+        self.tab = tab
+        showsSettings = false
+        isSearching = false
+        focusRequest += 1
+    }
+
+    /// How many things are waiting: late reminders and alerts not looked at yet.
+    var waiting: Int {
+        store.reminders.count { $0.isLate(at: now, calendar: calendar) } + store.alerts.count { !$0.seen }
+    }
+
+    func count(of tab: Tab) -> Int {
+        switch tab {
+        case .ideas: store.ideas.count
+        case .tasks: store.issues.count { $0.completedAt == nil }
+        case .reminders: store.reminders.count
+        case .watch: store.alerts.count { !$0.seen }
+        case .done: 0
+        }
+    }
+
+    // MARK: Adding
+
+    /// A new item takes on the labels the list is filtered by. If it still would not show, the filter gives way, so
+    /// nothing ever seems to vanish on saving.
+    private func reveal<G: Grouping>(_ filter: inout Filter<G>, _ item: G.Item?, labels: [String]) {
+        if let item, !filter.allows(item, labels: labels, now: now, calendar: calendar) { filter = Filter() }
+    }
+
+    /// These return false when nothing was saved, so that the words stay where they were typed.
+    @discardableResult
+    func addIdea(_ text: String) -> Bool {
+        let parsed = QuickParse(calendar: calendar).idea(text)
+        guard let id = store.addIdea(parsed.title, labels: parsed.labels + ideaFilter.labels.sorted()) else { return false }
+        let idea = store.ideas.first { $0.id == id }
+        reveal(&ideaFilter, idea, labels: idea?.labels ?? [])
+        happy([.idea])
+        return true
+    }
+
+    @discardableResult
+    func addReminder(_ parsed: QuickParse.Parsed) -> Bool {
+        now = .now
+        guard let id = store.addReminder(title: parsed.title, due: parsed.due, repeats: parsed.repeats, labels: parsed.labels + reminderFilter.labels.sorted()) else { return false }
+        let reminder = store.reminders.first { $0.id == id }
+        reveal(&reminderFilter, reminder, labels: reminder?.labels ?? [])
+        if parsed.due != nil { askToNotify() }
+        happy([.noted])
+        return true
+    }
+
+    /// The project on screen. Falls back to the first one if it was deleted.
+    var project: Project? { store.projects.first { $0.id == prefs.project } ?? store.projects.first }
+
+    @discardableResult
+    func addIssue(_ parsed: QuickParse.Parsed, details: String = "", column: Int? = nil) -> Issue? {
+        guard let project, let id = store.addIssue(title: parsed.title, project: project.id, column: column, kind: parsed.kind, priority: parsed.priority,
+                                                   labels: parsed.labels + issueFilter.labels.sorted(), due: parsed.due, details: details) else { return nil }
+        let issue = store.issue(id)
+        reveal(&issueFilter, issue, labels: issue?.labels ?? [])
+        happy(Pose.candidates(adding: parsed.kind, parsed.priority))
+        return issue
+    }
+
+    /// Puts to-dos from an alert on the board that is on screen. Returns the new tasks, or nil when that could not be saved.
+    @discardableResult
+    func addTasks(from alert: Alert, _ picks: [Int]) -> [Int]? {
+        guard let project, let tasks = store.addTasks(from: alert.id, picks, project: project.id, labels: ["meeting"]) else { return nil }
+        guard !tasks.isEmpty else { return [] }
+        happy([.task])
+        say(tasks.count == 1 ? "Added to \(project.name)" : "\(tasks.count) tasks added to \(project.name)") { [store] in store.takeBack(tasks, from: alert.id) }
+        return tasks
+    }
+
+    // MARK: Ticking off
+
+    // Each of these first saves what was typed a moment ago, since that is part of what gets finished or deleted. A write that
+    // fails shows its own message, and must not be celebrated on top.
+
+    func finish(_ idea: Idea) {
+        flush()
+        if player.playing == idea.id { player.stop() }
+        guard store.finishIdea(idea.id) else { return }
+        happy([.done])
+        say("Moved to Done") { [store] in store.unfinishIdea(idea.id) }
+    }
+
+    func finish(_ issue: Issue) {
+        finishing(issue.id) { store.finishIssue(issue.id) }
+    }
+
+    /// Dragging a card, or picking another column for it.
+    func move(_ id: Int, to column: Int, before: Int?) {
+        if store.issue(id)?.completedAt == nil { finishing(id) { store.moveIssue(id, to: column, before: before) } } else { store.moveIssue(id, to: column, before: before) }
+    }
+
+    private func finishing(_ id: Int, _ move: () -> Void) {
+        flush()
+        guard let current = store.issue(id), current.completedAt == nil else { return }
+        let hadPlans = !openToday(at: .now).isEmpty
+        move()
+        guard store.issue(id)?.completedAt != nil else { return }
+        happy(Pose.candidates(finishing: current.kind, current.priority, clearsDay: hadPlans && openToday(at: .now).isEmpty))
+        say("\(current.key) moved to Done") { [store] in store.unfinishIssue(current) }
+    }
+
+    /// The reminder as it is now, unless it has moved on since. A daily one that was ticked off is already about tomorrow, and
+    /// an old button must not take tomorrow away as well.
+    private func same(_ reminder: Reminder) -> Reminder? {
+        store.reminders.first { $0.id == reminder.id && $0.due == reminder.due }
+    }
+
+    func finish(_ reminder: Reminder) {
+        flush()
+        guard let current = same(reminder) else { return }
+        let hadPlans = !openToday(at: .now).isEmpty
+        guard store.completeReminder(reminder.id) else { return }
+        happy([hadPlans && openToday(at: .now).isEmpty ? .cleared : nil, .done].compactMap { $0 })
+        let next = store.reminders.first { $0.id == reminder.id }?.due
+        say(next.map { "Done. Next: \($0.label(now: .now, calendar: calendar))" } ?? "Moved to Done") { [store] in store.uncompleteReminder(current) }
+    }
+
+    func delete(_ item: Store.Item, name: String) {
+        flush()
+        if case .idea(let id) = item, player.playing == id { player.stop() }
+        guard store.delete(item) else { return }
+        say("\(name) deleted") { [store] in store.restore(item) }
+    }
+
+    /// Turns an idea into a task or a reminder. The idea is ticked off, since it lives on as something else.
+    func turn(_ idea: Idea, into tab: Tab) {
+        guard !idea.body.isEmpty else { say("There are no words in this one yet"); return }
+        let firstLine = String(idea.body.split(separator: "\n").first ?? "")
+        let rest = idea.body.dropFirst(firstLine.count).trimmingCharacters(in: .whitespacesAndNewlines)
+        // A long spoken idea becomes a short title, with everything kept underneath.
+        let isLong = firstLine.count > 90
+        let head = isLong ? WatchJudge.clip(firstLine, to: 80) : firstLine
+        let notes = isLong ? idea.body : rest
+        if tab == .tasks {
+            var parsed = QuickParse(calendar: calendar).issue(head)
+            parsed.labels += idea.labels
+            guard let issue = addIssue(parsed, details: notes) else { return }
+            store.finishIdea(idea.id, becoming: issue.key)
+            say("Became \(issue.key)") { [store] in store.delete(.issue(issue.id)); store.unfinishIdea(idea.id) }
+        } else {
+            // The date may be anywhere in what was said, but the title stays short.
+            var parsed = QuickParse(calendar: calendar).reminder(firstLine)
+            if isLong { parsed.title = head }
+            guard let id = store.addReminder(title: parsed.title, due: parsed.due, repeats: parsed.repeats, notes: notes, labels: parsed.labels + idea.labels) else { return }
+            store.finishIdea(idea.id, becoming: "a reminder")
+            happy([.noted])
+            if parsed.due != nil { askToNotify() }
+            say(parsed.due.map { "Reminder set: \($0.label(now: .now, calendar: calendar))" } ?? "Became a reminder without a date") { [store] in
+                store.delete(.reminder(id)); store.unfinishIdea(idea.id)
+            }
+        }
+    }
+
+    func snooze(_ reminder: Reminder, _ choice: Snooze) {
+        flush()
+        guard let current = same(reminder) else { return }
+        let until = choice.date(from: .now, calendar: calendar)
+        store.snooze(reminder.id, until: until)
+        now = .now
+        func isSnoozed() -> Bool { store.reminders.first { $0.id == reminder.id }?.snoozedUntil.map { abs($0.timeIntervalSince(until)) < 1 } ?? false }
+        guard isSnoozed() else { return }
+        say("Snoozed until \(Due(until, hasTime: true, calendar: calendar).label(now: .now, calendar: calendar))") { [store] in
+            // Only the snooze goes back. What was edited since then stays.
+            if isSnoozed() { store.snooze(reminder.id, until: current.snoozedUntil) }
+        }
+    }
+
+    // MARK: Opening things
+
+    func open(_ alert: Alert) {
+        guard let place = alert.link.flatMap(Self.destination) else { return }
+        // Shown in Finder instead of opened: a watched file could be a script.
+        if place.isFileURL { NSWorkspace.shared.activateFileViewerSelecting([place]) } else { NSWorkspace.shared.open(place) }
+    }
+
+    /// Where a link leads: to a file, to a page in Wispr Flow or to a web page. Nothing else, however it got here.
+    static func destination(_ link: String) -> URL? {
+        guard let url = URL(string: link) else { return nil }
+        return url.isFileURL || (url.scheme == "wispr-flow" && url.host() == "open") ? url : Fetcher.webURL(link)
+    }
+
+    static func invitation(_ place: URL) -> String { place.isFileURL ? "Show in Finder" : place.scheme == "wispr-flow" ? "Open in Wispr Flow" : "Open \(place.host() ?? "link")" }
+
+    func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        say("Copied")
+    }
+
+    // MARK: Watches
+
+    func edit(_ draft: WatchDraft) { (editingWatch, watchBefore) = (draft, draft) }
+
+    /// Leaves the editor. What was filled in can be brought back for a few seconds.
+    func cancelWatch() {
+        guard let draft = editingWatch else { return }
+        editingWatch = nil
+        if draft != watchBefore { say("Changes discarded") { [weak self] in self?.editingWatch = draft } }
+    }
+
+    /// Returns false when something could not be saved. What that was is in `store.problem`.
+    @discardableResult
+    func save(_ draft: WatchDraft) -> Bool {
+        guard let source = draft.source, let rule = draft.rule else { return false }
+        let name = draft.finalName, new = draft.headers
+        let id: Int
+        if draft.id > 0, let old = store.watches.first(where: { $0.id == draft.id }) {
+            let before = headers(of: old)
+            var watch = old
+            (watch.name, watch.source, watch.rule, watch.every, watch.labels) = (name, source, rule, draft.every, draft.labels)
+            // The token first: with the new address but the old token, the next check would fail. A new name alone needs no Keychain.
+            let isKept = before == new && (new.isEmpty ? !old.hasHeaders : Fetcher.isSameServer(old.source.address ?? "", source.address ?? ""))
+            if !isKept {
+                watch.headerVersion = new.isEmpty ? 0 : old.headerVersion + 1
+                guard saveHeaders(new, of: watch, else: "so this watch wasn’t changed") else { return false }
+            }
+            guard store.updateWatch(watch) else {
+                if !isKept, let before { restoreHeaders(before, of: old, else: "and its token has to be entered again") }
+                return false
+            }
+            id = watch.id
+        } else {
+            // Paused until its headers are stored, so the first check never goes out without them.
+            guard let added = store.addWatch(name: name, source: source, rule: rule, every: draft.every, labels: draft.labels + watchFilter.labels.sorted(),
+                                             paused: !new.isEmpty, headerVersion: new.isEmpty ? 0 : 1) else { return false }
+            id = added
+            if let watch = store.watches.first(where: { $0.id == id }) {
+                guard restoreHeaders(new, of: watch, else: "so the watch wasn’t added") else { store.deleteWatch(id); return false }
+                if !new.isEmpty { resume(id) }
+            }
+            let watch = store.watches.first { $0.id == id }
+            reveal(&watchFilter, watch, labels: watch?.labels ?? [])
+            happy([.guarding])
+        }
+        editingWatch = nil
+        watchPage = .list
+        askToNotify()
+        engine.checkNow(id)
+        return true
+    }
+
+    /// Everything that can be watched on this Mac.
+    var watchKinds: [WatchDraft.Kind] { WatchDraft.Kind.allCases.filter { $0 != .wispr || Wispr.isInstalled(in: engine.checker.wispr) } }
+
+    /// Watches the user's meeting notes. Returns false when that could not be saved.
+    func watchMeetings() -> Bool {
+        if let watch = store.watches.first(where: { $0.source == .wispr }) { resume(watch.id); return true }
+        let isEditing = editingWatch
+        defer { editingWatch = isEditing }
+        return save(WatchDraft(kind: .wispr))
+    }
+
+    /// Watches the user's pipelines on a server. One that is watched already only gets the new token.
+    func watchGitLab(_ server: String, token: String) -> Bool {
+        var draft = WatchDraft(kind: .gitlab)
+        if let watch = store.watches.first(where: { if case .gitlab(let known) = $0.source { Fetcher.isSameServer(known, server) } else { false } }) {
+            guard let headers = headers(of: watch) else { store.problem = "The Keychain can’t be read right now. Try again in a moment."; return false }
+            draft = WatchDraft(watch, headers: headers)
+        }
+        draft.use(token: token, for: server)
+        let isEditing = editingWatch
+        defer { editingWatch = isEditing }
+        guard save(draft), let watch = store.watches.first(where: { if case .gitlab(let known) = $0.source { Fetcher.isSameServer(known, server) } else { false } }) else { return false }
+        if watch.paused { resume(watch.id) }
+        return true
+    }
+
+    private func resume(_ id: Int) {
+        guard var watch = store.watches.first(where: { $0.id == id }) else { return }
+        watch.paused = false
+        store.updateWatch(watch)
+    }
+
+    /// The request headers of a watch. nil when the Keychain can't be read right now.
+    func headers(of watch: Watch) -> [String: String]? {
+        guard watch.hasHeaders, let address = watch.source.address else { return [:] }
+        return engine.secrets.headers(for: watch.id, at: address)
+    }
+
+    @discardableResult
+    private func saveHeaders(_ headers: [String: String], of watch: Watch, else outcome: String) -> Bool {
+        guard watch.source.usesHeaders, let address = watch.source.address else { return true }
+        if engine.secrets.set(headers, for: watch.id, at: address) { return true }
+        store.problem = "The headers couldn’t be \(headers.isEmpty ? "removed from" : "saved in") the Keychain, \(outcome)."
+        return false
+    }
+
+    /// For a watch that is new or back again. Without headers it still clears the place, where some may be left from a watch
+    /// that had this number before an old backup was restored. That may fail: they would never go to another server anyway.
+    @discardableResult
+    private func restoreHeaders(_ headers: [String: String], of watch: Watch, else outcome: String) -> Bool {
+        guard headers.isEmpty else { return saveHeaders(headers, of: watch, else: outcome) }
+        if watch.source.usesHeaders, let address = watch.source.address { engine.secrets.set([:], for: watch.id, at: address) }
+        return true
+    }
+
+    /// Opens the editor for a watch that exists.
+    func edit(_ watch: Watch) {
+        guard let headers = headers(of: watch) else { store.problem = "This watch has a token that can’t be read from the Keychain right now. Try again in a moment."; return }
+        edit(WatchDraft(watch, headers: headers))
+    }
+
+    func delete(_ watch: Watch) {
+        let headers = headers(of: watch) ?? [:]
+        // The token first: a watch without its token says so, but a token without its watch would stay in the Keychain for good.
+        if watch.hasHeaders, !saveHeaders([:], of: watch, else: "so this watch stays") { return }
+        store.deleteWatch(watch.id)
+        // Still there, because that could not be saved. Then it gets its token back.
+        guard !store.watches.contains(where: { $0.id == watch.id }) else {
+            if !headers.isEmpty { saveHeaders(headers, of: watch, else: "and its token has to be entered again") }
+            return
+        }
+        if editingWatch?.id == watch.id { editingWatch = nil }
+        say("Stopped watching \(watch.name)") { [self] in
+            // Comes back with what it knew, so it does not alert about old news.
+            guard let id = store.addWatch(name: watch.name, source: watch.source, rule: watch.rule, every: watch.every, labels: watch.labels, paused: true, headerVersion: watch.headerVersion, state: watch.state),
+                  let back = store.watches.first(where: { $0.id == id }) else { return }
+            guard restoreHeaders(headers, of: back, else: "so this watch is paused") else { return }
+            if !watch.paused { resume(id) }
+        }
+    }
+}
+
+/// The usual ways to put something off.
+enum Snooze: CaseIterable {
+    case tenMinutes, hour, evening, tomorrow
+    var title: String {
+        switch self {
+        case .tenMinutes: "10 minutes"
+        case .hour: "1 hour"
+        case .evening: "This evening"
+        case .tomorrow: "Tomorrow morning"
+        }
+    }
+
+    func date(from now: Date, calendar: Calendar) -> Date {
+        func next(_ hour: Int) -> Date { calendar.nextDate(after: now, matching: DateComponents(hour: hour, minute: 0, second: 0), matchingPolicy: .nextTime) ?? now.addingTimeInterval(3600) }
+        switch self {
+        case .tenMinutes: return now.addingTimeInterval(600)
+        case .hour: return now.addingTimeInterval(3600)
+        case .evening: return next(18)
+        case .tomorrow:
+            let tomorrow = calendar.startOfDay(for: calendar.date(byAdding: .day, value: 1, to: now) ?? now)
+            return calendar.date(bySettingHour: 9, minute: 0, second: 0, of: tomorrow, matchingPolicy: .nextTime) ?? now.addingTimeInterval(86400)
+        }
+    }
+
+    /// "This evening" only makes sense before the evening, and what has not rung yet is only put off by something later.
+    static func choices(for reminder: Reminder, now: Date, calendar: Calendar) -> [Snooze] {
+        guard let rings = reminder.ringsAt(calendar: calendar) else { return [] }
+        return allCases.filter { ($0 != .evening || calendar.component(.hour, from: now) < 18) && (rings <= now || $0.date(from: now, calendar: calendar) > rings) }
+    }
+}

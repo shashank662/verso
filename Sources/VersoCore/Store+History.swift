@@ -1,0 +1,123 @@
+import Foundation
+
+/// The permanent list of everything ticked off.
+extension Store {
+    private static let wordless = "Voice note without words"
+
+    func addHistory(for issue: Issue, from column: Int?, _ now: Date) throws {
+        try removeHistory(.issue, issue.id)
+        try insertHistory(.issue, issue.id, issue.title, tag: issue.key, issue.labels, origin: column.map(String.init) ?? "", issue.createdAt, now)
+    }
+
+    func addHistory(for reminder: Reminder, _ now: Date) throws {
+        try insertHistory(.reminder, reminder.id, reminder.title, tag: reminder.repeats == .never ? "" : reminder.repeats.label, reminder.labels,
+                          origin: reminder.repeats == .never ? "" : "repeating", reminder.createdAt, now)
+    }
+
+    private func insertHistory(_ kind: HistoryEntry.Kind, _ item: Int, _ title: String, tag: String, _ labels: [String], origin: String, _ created: Date, _ now: Date) throws {
+        try db.run("INSERT INTO history (kind, item_id, title, tag, labels, origin, created_at, done_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                   kind.rawValue, item, title, tag, Self.packed(labels), origin, created, now)
+        historyVersion += 1
+    }
+
+    func removeHistory(_ kind: HistoryEntry.Kind, _ item: Int) throws {
+        if try db.run("DELETE FROM history WHERE kind = ? AND item_id = ?", kind.rawValue, item) > 0 { historyVersion += 1 }
+    }
+
+    /// Ticks an idea off. `becoming` notes what it was turned into, such as "ME-13". Returns false when that could not be saved.
+    @discardableResult
+    public func finishIdea(_ id: Int, becoming: String? = nil, now: Date = .now) -> Bool {
+        guard let idea = ideas.first(where: { $0.id == id }) else { return false }
+        return write {
+            try db.run("UPDATE ideas SET done_at = ? WHERE id = ?", now, id)
+            let title = idea.body.isEmpty ? Self.wordless : idea.body
+            try insertHistory(.idea, id, title, tag: becoming.map { "Became \($0)" } ?? (idea.kind == .voice ? "Voice note" : ""), idea.labels, origin: "", idea.createdAt, now)
+            try loadIdeas()
+            return true
+        } ?? false
+    }
+
+    /// A recording can be ticked off before it has been turned into text. Its entry gets the words once they are there.
+    func nameHistory(ofVoice id: Int, _ text: String) throws {
+        guard !text.isEmpty else { return }
+        if try db.run("UPDATE history SET title = ? WHERE kind = 'idea' AND item_id = ? AND title = ?", text, id, Self.wordless) > 0 { historyVersion += 1 }
+    }
+
+    public func unfinishIdea(_ id: Int) {
+        write {
+            try db.run("UPDATE ideas SET done_at = NULL WHERE id = ?", id)
+            try removeHistory(.idea, id)
+            try loadIdeas()
+        }
+    }
+
+    // MARK: Reading
+
+    /// Newest first. Pass the last entry shown to get the page after it.
+    public func history(kind: HistoryEntry.Kind? = nil, labels: Set<String> = [], search: String = "", after last: HistoryEntry? = nil, limit: Int = 100) -> [HistoryEntry] {
+        var sql = "SELECT id, kind, item_id, title, tag, labels, created_at, done_at FROM history WHERE (? IS NULL OR kind = ?)"
+        var arguments: [any SQLBindable] = [kind?.rawValue, kind?.rawValue]
+        for label in labels.sorted() {
+            sql += " AND instr(' ' || labels || ' ', ?) > 0"
+            arguments.append(" \(label) ")
+        }
+        if let query = Self.matchQuery(search) {
+            sql += " AND id IN (SELECT rowid / 4 FROM search WHERE search MATCH ? AND rowid % 4 = 3)"
+            arguments.append(query)
+        }
+        if let last {
+            sql += " AND (done_at, id) < (?, ?)"
+            arguments += [last.doneAt, last.id]
+        }
+        arguments.append(limit)
+        return (try? db.query(sql + " ORDER BY done_at DESC, id DESC LIMIT ?", with: arguments) {
+            HistoryEntry(id: $0.int(0), kind: HistoryEntry.Kind(rawValue: $0.text(1)) ?? .issue, itemID: $0.int(2), title: $0.text(3), tag: $0.text(4),
+                         labels: Self.unpacked($0.text(5)), createdAt: $0.date(6), doneAt: $0.date(7))
+        }) ?? []
+    }
+
+    public func historyCounts() -> [HistoryEntry.Kind: Int] {
+        let rows = (try? db.query("SELECT kind, COUNT(*) FROM history GROUP BY kind") { ($0.text(0), $0.int(1)) }) ?? []
+        return Dictionary(uniqueKeysWithValues: rows.compactMap { row in HistoryEntry.Kind(rawValue: row.0).map { ($0, row.1) } })
+    }
+
+    /// Labels that appear in the history, most used first.
+    public func historyLabels() -> [(label: String, count: Int)] {
+        var counts: [String: Int] = [:]
+        for packed in (try? db.query("SELECT labels FROM history WHERE labels <> ''") { $0.text(0) }) ?? [] {
+            for label in Self.unpacked(packed) { counts[label, default: 0] += 1 }
+        }
+        return counts.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map { ($0.key, $0.value) }
+    }
+
+    /// Reopens what an entry came from. Returns false when that no longer exists, or it is a repeating reminder that is
+    /// already back on its own.
+    @discardableResult
+    public func putBack(_ entry: HistoryEntry, now: Date = .now) -> Bool {
+        let done: Bool? = write {
+            switch entry.kind {
+            case .idea:
+                guard try db.run("UPDATE ideas SET done_at = NULL WHERE id = ? AND deleted_at IS NULL", entry.itemID) == 1 else { return false }
+            case .reminder:
+                guard try db.run("UPDATE reminders SET completed_at = NULL WHERE id = ? AND completed_at IS NOT NULL AND deleted_at IS NULL", entry.itemID) == 1 else { return false }
+            case .issue:
+                guard let issue = issue(entry.itemID), issue.completedAt != nil else { return false }
+                let origin = try db.first("SELECT origin FROM history WHERE id = ?", entry.id) { Int($0.text(0)) } ?? nil
+                let open = columns(of: issue.projectID).filter { !$0.isDone }
+                guard let target = open.first(where: { $0.id == origin }) ?? open.first else { return false }
+                try move(issue.id, to: target.id, before: issues.first { $0.columnID == target.id }?.id, now)
+            }
+            try db.run("DELETE FROM history WHERE id = ?", entry.id)
+            historyVersion += 1
+            try loadIdeas(); try loadReminders(); try loadIssues(now: now)
+            return true
+        }
+        remindersChanged()
+        return done ?? false
+    }
+
+    /// The only way an entry ever leaves the history.
+    public func removeFromHistory(_ id: Int) {
+        write { try db.run("DELETE FROM history WHERE id = ?", id); historyVersion += 1 }
+    }
+}

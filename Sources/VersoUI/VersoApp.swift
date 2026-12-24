@@ -1,0 +1,81 @@
+import AppKit
+import VersoCore
+
+/// The application itself: no Dock icon and no windows of its own beyond the floating ones.
+@MainActor
+public final class VersoApp: NSObject, NSApplicationDelegate {
+    private var controller: Controller?
+    private var signals: [any DispatchSourceSignal] = []
+
+    public static func main() {
+        let app = NSApplication.shared
+        keepFieldsSimple()
+        // A second copy would fight over the same data. The first one is brought forward instead. With its own data folder
+        // it can do no harm, which is how a new build is tried out next to the installed one.
+        if ProcessInfo.processInfo.environment["VERSO_HOME"] == nil, let id = Bundle.main.bundleIdentifier,
+           let other = NSRunningApplication.runningApplications(withBundleIdentifier: id).first(where: { $0.processIdentifier != getpid() && !$0.isTerminated }) {
+            other.activate()
+            exit(0)
+        }
+        let delegate = VersoApp()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        app.mainMenu = menu()
+        withExtendedLifetime(delegate) { app.run() }
+    }
+
+    /// macOS looks for login codes to fill in whenever a text field gets the keyboard, and makes a window for them each time.
+    /// Nothing here is a login. Only counts for this app, and does no harm should macOS stop asking for it.
+    static func keepFieldsSimple() { UserDefaults.standard.register(defaults: ["NSAutoFillHeuristicControllerEnabled": false]) }
+
+    public func applicationWillFinishLaunching(_ notification: Notification) {
+        do { controller = try Controller() } catch {
+            let alert = NSAlert()
+            alert.alertStyle = .critical
+            alert.messageText = "Verso can’t open its data"
+            alert.informativeText = "\(error)\n\nThe folder is \(Home.standard.root.path). Check that the disk isn’t full and that you can write there."
+            alert.addButton(withTitle: "Show Folder")
+            alert.addButton(withTitle: "Quit")
+            NSApp.activate()
+            if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(Home.standard.root) }
+            // Counts as a normal exit, so it is not started again and again.
+            exit(0)
+        }
+    }
+
+    public func applicationDidFinishLaunching(_ notification: Notification) {
+        // Being told to stop from outside, by an update or when logging out, ends the app properly, with everything saved.
+        for number in [SIGTERM, SIGINT] {
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+            source.setEventHandler { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+            source.resume()
+            signals.append(source)
+        }
+        controller?.start()
+    }
+
+    public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        controller?.unhide()
+        controller?.showPanel()
+        return false
+    }
+
+    public func applicationWillTerminate(_ notification: Notification) { controller?.stop() }
+    public func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
+
+    /// Never seen, but it is what makes ⌘C, ⌘V and ⌘Z work in text fields.
+    static func menu() -> NSMenu {
+        let main = NSMenu()
+        func submenu(_ title: String, _ items: [(String, Selector, String)]) {
+            let item = NSMenuItem(), menu = NSMenu(title: title)
+            for (title, action, key) in items { menu.addItem(withTitle: title, action: action, keyEquivalent: key) }
+            item.submenu = menu
+            main.addItem(item)
+        }
+        submenu("Verso", [("Quit Verso", #selector(NSApplication.terminate(_:)), "q")])
+        submenu("Edit", [("Undo", Selector(("undo:")), "z"), ("Redo", Selector(("redo:")), "Z"), ("Cut", #selector(NSText.cut(_:)), "x"), ("Copy", #selector(NSText.copy(_:)), "c"),
+                         ("Paste", #selector(NSText.paste(_:)), "v"), ("Select All", #selector(NSText.selectAll(_:)), "a")])
+        return main
+    }
+}

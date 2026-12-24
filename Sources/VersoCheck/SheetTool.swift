@@ -1,0 +1,256 @@
+import AppKit
+@testable import VersoCore
+@testable import VersoUI
+
+/// Runs the sprite sheet importer from the command line and lays the result out for inspection.
+@MainActor
+enum SheetTool {
+    static func prompts() {
+        print("""
+        # Animation prompts
+
+        For an image generator such as Gemini. Attach a picture of your character, so it can see who it is. Then drop each finished sheet on its slot in Verso: Settings, Animations. Verso cuts it into frames and removes the green.
+
+        Every slot is optional. Without one, the icon makes a small hop.
+
+        Verso plays the first of these that you have:
+
+        - A new task: "Big task added" (high or urgent), then "Bug added" or "Story added", then "Task added".
+        - A finished task: "Day cleared" (it was the last thing due), then "Big task done", then "Bug fixed", then "Ticked off".
+        - An alert: the animation for its kind of watch, then "Good news" or "Trouble", then "Any alert".
+
+        ## Everything with one prompt
+
+        Paste this once. It makes sheet 1. After that, type 2, 3, 4 and so on.
+
+        ```
+        \(Pose.promptForAll)
+        ```
+
+        If one frame is off, say so: "3 again, frame 5 has a third arm".
+
+        # One at a time
+
+        In more detail, frame by frame. The copy button on each slot gives you the same text.
+        """)
+        for (heading, poses) in [("Everyday", [Pose.idle] + Pose.everyday), ("Big moments", Pose.moves), ("Any alert", Pose.alerts), ("By kind of watch", Pose.watches), ("Special days", Pose.festive)] {
+            print("\n## \(heading)")
+            for pose in poses { print("\n### \(pose.title)\n\n```\n\(pose.prompt)\n```") }
+        }
+    }
+
+    /// The whole task for an agent that can make pictures, without the sheets that are there already.
+    static func brief(skipping names: [String]) { print(Pose.brief(for: Pose.set.filter { !names.contains($0.rawValue) })) }
+
+    /// Says in plain words whether sheets will work, and otherwise what to do about it. For whoever makes them, human or not.
+    /// Files are named after their occasion. Writes each one that works as an animated picture into `preview`.
+    static func check(_ files: [String], preview: String) throws -> Bool {
+        let out = URL(filePath: preview, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        var good: Set<Pose> = [], isFine = true
+        for file in files.sorted() {
+            let url = URL(filePath: file), name = url.deletingPathExtension().lastPathComponent
+            guard let pose = Pose(rawValue: name) else { isFine = false; print("RENAME \(url.lastPathComponent): the name has to be one of the names in BRIEF.md"); continue }
+            let problems = try problems(url, pose, out)
+            if problems.isEmpty { good.insert(pose); print("OK     \(url.lastPathComponent)") } else { isFine = false; print("REDO   \(url.lastPathComponent)"); problems.forEach { print("         - \($0)") } }
+        }
+        // Somebody may only have been asked for some of them.
+        let wanted = ProcessInfo.processInfo.environment["VERSO_WANTED"].map { $0.split(separator: " ").compactMap { Pose(rawValue: String($0)) } } ?? Pose.set
+        let missing = wanted.filter { !good.contains($0) }.map(\.rawValue)
+        print(missing.isEmpty ? "\nAll \(good.count) sheets work." : "\n\(good.count) \(good.count == 1 ? "sheet works" : "sheets work"). Not there yet: \(missing.joined(separator: ", "))")
+        return isFine
+    }
+
+    private static func problems(_ url: URL, _ pose: Pose, _ out: URL) throws -> [String] {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil), var pixels = SpriteSheet.Pixels(image) else { return ["This is not a picture that can be opened. Save it as PNG."] }
+        let (w, h) = (pixels.width, pixels.height), ratio = Double(w) / Double(h)
+        var problems: [String] = []
+        if w < 1200 { problems.append("It is only \(w) pixels wide. Make it at least 1600 wide.") }
+        if !(1.5...2.6).contains(ratio) { problems.append("It is \(w) x \(h). It has to be a wide picture, 16:9, 2:1 or 21:9.") }
+        guard SpriteSheet.removeBackdrop(&pixels) else { return problems + ["The background is not one flat strong colour. Fill it with pure green #00FF00 right up to the edges, without shadow, gradient or pattern."] }
+        SpriteSheet.removeLines(&pixels)
+        let grid = SpriteSheet.Grid(columns: 4, rows: 2), cells = SpriteSheet.cells(w, h, grid)
+        let figures = cells.map { SpriteSheet.isFigure($0, pixels) }
+        for (i, isThere) in figures.enumerated() where isThere != (i < 7) { problems.append(i < 7 ? "Frame \(i + 1) is missing. 4 columns by 2 rows of equal cells, frames 1 to 4 on top, 5 to 7 below." : "The 8th cell, bottom right, has to stay empty: background only.") }
+        // Whatever reaches the edge of its cell belongs to somebody else, or is cut off.
+        func covered(_ xs: Range<Int>, _ ys: Range<Int>) -> Double { var n = 0; for y in ys { for x in xs where pixels.bytes[(y * w + x) * 4 + 3] > 40 { n += 1 } }; return Double(n) / Double(max(xs.count * ys.count, 1)) }
+        for (i, cell) in cells.prefix(7).enumerated() where figures[i] {
+            let (x, y) = cell, edge = max(2, w / 700)
+            let sides = [("left", covered(x.lowerBound..<x.lowerBound + edge, y)), ("right", covered(x.upperBound - edge..<x.upperBound, y)), ("top", covered(x, y.lowerBound..<y.lowerBound + edge)), ("bottom", covered(x, y.upperBound - edge..<y.upperBound))].filter { $0.1 > 0.015 }.map(\.0)
+            if !sides.isEmpty { problems.append("Frame \(i + 1) reaches the \(sides.joined(separator: " and ")) edge of its cell. Leave space all around it.") }
+        }
+        let heights = cells.prefix(7).enumerated().compactMap { i, cell in figures[i] ? pixels.content(in: cell).map { (i + 1, Double($0.y.count)) } : nil }
+        if let usual = heights.map(\.1).sorted().dropFirst(heights.count / 2).first, ![Pose.finisher, .cleared, .command, .strike, .done].contains(pose) {
+            let odd = heights.filter { $0.1 < usual * 0.72 || $0.1 > usual * 1.45 }.map { "\($0.0)" }
+            if !odd.isEmpty { problems.append("Frame \(odd.joined(separator: ", ")): the figure has a different size than in the others. Keep it the same in every frame.") }
+        }
+        guard problems.isEmpty else { return problems }
+        let frames = SpriteSheet.cut(pixels, grid, stands: pose != .held)
+        guard frames.count == 7, SpriteSheet.grid(of: pixels) == grid else { return ["The cells can’t be told apart. Leave clear background between all figures, in 4 equal columns and 2 equal rows."] }
+        // The same picture again and again is no animation.
+        let small = frames.compactMap { frame -> [UInt8]? in
+            guard let context = CGContext(data: nil, width: 48, height: 64, bitsPerComponent: 8, bytesPerRow: 48 * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            context.interpolationQuality = .medium
+            context.draw(frame, in: CGRect(x: 0, y: 0, width: 48, height: 64))
+            return context.data.map { Array(UnsafeRawBufferPointer(start: $0, count: 48 * 64 * 4)) }
+        }
+        let same = zip(small, small.dropFirst()).enumerated().filter { zip($0.element.0, $0.element.1).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) } < 48 * 64 * 4 * 6 / 10 }.map(\.offset)
+        if same.count >= 3 { return ["Frames \(same.map { "\($0 + 1) and \($0 + 2)" }.joined(separator: ", ")) are almost the same picture. Follow the seven steps, with clearly different poses."] }
+        try SpriteSheet.write(SpriteSheet.sequence(frames, for: pose), to: out.appending(path: "\(pose.rawValue).png"))
+        return []
+    }
+
+    /// Every occasion of a character that comes with Verso, one below the other. Usage: cast <out.png> <name> [first occasion] [how many]
+    static func cast(_ out: String, _ name: String, from: Int, count: Int) throws {
+        guard let cast = Cast.named(name), let sheet = cast.sheet else { throw CheckProblem("Nobody of that name") }
+        let poses = Array(Pose.allCases.dropFirst(from).prefix(count)), things = Cast.things(for: poses), side = (w: 150, h: 170)
+        guard let page = CGContext(data: nil, width: side.w * 7 + 170, height: side.h * poses.count, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        page.setFillColor(Theme.hex(0x2B3658).cgColor); page.fill(CGRect(x: 0, y: 0, width: page.width, height: page.height))
+        page.interpolationQuality = .high
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: page, flipped: false)
+        for (row, pose) in poses.enumerated() {
+            guard let frames = Cast.frames(for: pose, from: sheet, things) else { print("\(pose) failed"); continue }
+            let y = page.height - (row + 1) * side.h
+            (pose.title as NSString).draw(at: CGPoint(x: 8, y: Double(y) + 74), withAttributes: [.font: NSFont.systemFont(ofSize: 15, weight: .medium), .foregroundColor: NSColor.white])
+            for (column, frame) in frames.enumerated() {
+                let scale = min(Double(side.w - 8) / Double(frame.width), Double(side.h - 8) / Double(frame.height)), (w, h) = (Double(frame.width) * scale, Double(frame.height) * scale)
+                page.draw(frame, in: CGRect(x: 170 + Double(column * side.w) + (Double(side.w) - w) / 2, y: Double(y) + 4, width: w, height: h))
+            }
+        }
+        if let image = page.makeImage() { try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(filePath: out)) }
+        let missing = Set(Pose.allCases.flatMap(Cast.steps).compactMap(\.thing)).subtracting(Cast.things(for: Pose.allCases).keys)
+        print("\(poses.count) occasions\(missing.isEmpty ? "" : ", symbols that don’t exist: \(missing.sorted())")")
+    }
+
+    /// The pictures `iconutil` turns into Support/AppIcon.icns.
+    static func appIcon(folder: String) throws {
+        let out = URL(filePath: folder, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        for size in [16, 32, 128, 256, 512] {
+            for (scale, suffix) in [(1, ""), (2, "@2x")] {
+                guard let image = AppIconArt.image(pixels: size * scale) else { throw CheckProblem("The icon could not be drawn") }
+                try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: out.appending(path: "icon_\(size)x\(size)\(suffix).png"))
+            }
+        }
+    }
+
+    /// Puts a picture or a sheet into the installed Verso, the same way as dropping it on a slot in Settings.
+    static func wear(_ file: String, as name: String) async throws {
+        guard let pose = Pose(rawValue: name) else { throw CheckProblem("Not an occasion: \(name). One of \(Pose.allCases.map(\.rawValue).joined(separator: ", "))") }
+        guard NSRunningApplication.runningApplications(withBundleIdentifier: "local.verso").isEmpty else { throw CheckProblem("Quit Verso first, or drop the picture on its slot in Settings") }
+        let store = try Store(home: .standard), prefs = Preferences(store: store)
+        switch await Controller.importPicture(URL(filePath: file), pose: pose, into: store.home.icon, background: .keep) {
+        case .failure(let problem): throw problem
+        case .success(let new):
+            let old = pose == .idle ? prefs.iconFile : prefs.poses[pose.rawValue]
+            if pose == .idle { prefs.iconFile = new } else { prefs.poses[pose.rawValue] = new }
+            if let old { try? FileManager.default.removeItem(at: store.home.icon.appending(path: old)) }
+            print("\(pose.title): \(new)")
+        }
+    }
+
+    /// The resting loop: a strip from breathed out to breathed in, and the whole loop as an animated picture, three times as large.
+    static func rest(_ file: String, folder: String) throws {
+        let start = ContinuousClock.now
+        let frames = try Resting.load(URL(filePath: file), size: 76, scale: 2, cartoon: false)
+        let distinct = Set(frames.images.map(ObjectIdentifier.init)).count, first = frames.images[0]
+        print("\(frames.images.count) steps from \(distinct) pictures of \(first.width)×\(first.height), \(String(format: "%.1f", frames.length)) s, \(frames.frameRate) a second, \(distinct * first.bytesPerRow * first.height / 1024) KB, made in \(ContinuousClock.now - start)")
+        let w = first.width * 3, h = first.height * 3, space = CGColorSpace(name: CGColorSpace.sRGB)!
+        func canvas(_ width: Int) -> CGContext {
+            let context = CGContext(data: nil, width: width, height: h + 24, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            context.setFillColor(Theme.hex(0x1A1B26).cgColor); context.fill(CGRect(x: 0, y: 0, width: width, height: h + 24)); context.interpolationQuality = .high
+            return context
+        }
+        let picks = [0, 4, 7, 10, 15, 36, 37].filter(frames.images.indices.contains), strip = canvas(w * picks.count)
+        for (i, pick) in picks.enumerated() { strip.draw(frames.images[pick], in: CGRect(x: i * w, y: 12, width: w, height: h)) }
+        // A line at the height of the head when breathed out makes the rise visible.
+        if let stance = Stance(of: frames) { strip.setFillColor(CGColor(srgbRed: 0.48, green: 0.64, blue: 0.97, alpha: 0.8)); strip.fill(CGRect(x: 0, y: 12 + (stance.bottom + stance.height) * 6, width: CGFloat(w * picks.count), height: 1)) }
+        try NSBitmapImageRep(cgImage: strip.makeImage()!).representation(using: .png, properties: [:])?.write(to: URL(filePath: folder).appending(path: "resting-strip.png"))
+        let animated = frames.images.enumerated().map { i, image -> (image: CGImage, seconds: Double) in
+            let context = canvas(w + 60); context.draw(image, in: CGRect(x: 30, y: 12, width: w, height: h)); return (context.makeImage()!, frames.durations[i])
+        }
+        try SpriteSheet.write(animated, to: URL(filePath: folder).appending(path: "resting.png"))
+    }
+
+    /// Every move next to the idle figure, at the size and place it has on screen. The box is the icon's own square, the line
+    /// is the floor. Takes files that were already cut.
+    static func strip(idle: String, acts: [String], to target: String) throws {
+        let size: CGFloat = 76, scale: CGFloat = 2, cell = CGSize(width: 190, height: 120)
+        let view = IconView(size: size)
+        let frames = try IconLoader.load(URL(filePath: idle), size: size, scale: scale, background: .keep)
+        view.show(frames)
+        let columns = 9, context = CGContext(data: nil, width: Int(cell.width * scale) * columns, height: Int(cell.height * scale) * acts.count, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.scaleBy(x: scale, y: scale)
+        context.setFillColor(Theme.hex(0x1A1B26).cgColor); context.fill(CGRect(x: 0, y: 0, width: cell.width * CGFloat(columns), height: cell.height * CGFloat(acts.count)))
+        for (row, file) in acts.enumerated() {
+            let act = try Act.load(URL(filePath: file), size: size, scale: scale, takingOverFrom: view.stance)
+            print("\(URL(filePath: file).lastPathComponent): \(act.frames.images.count) frames, \(Int(act.frame.width))×\(Int(act.frame.height)) points, \(String(format: "%.2f", act.frames.length)) s, \(act.frames.images.reduce(0) { $0 + $1.bytesPerRow * $1.height } / 1024) KB")
+            for column in 0..<columns {
+                let corner = CGPoint(x: CGFloat(column) * cell.width + (cell.width - size) / 2, y: CGFloat(acts.count - 1 - row) * cell.height + 14)
+                context.setStrokeColor(CGColor(gray: 1, alpha: 0.13)); context.setLineWidth(1)
+                context.stroke(CGRect(origin: corner, size: CGSize(width: size, height: size)))
+                context.move(to: CGPoint(x: corner.x - 50, y: corner.y + view.stance.bottom)); context.addLine(to: CGPoint(x: corner.x + size + 50, y: corner.y + view.stance.bottom)); context.strokePath()
+                if column == 0 {
+                    let w = frames.pointSize.width, h = frames.pointSize.height
+                    context.draw(frames.images[0], in: CGRect(x: corner.x + (size - w) / 2, y: corner.y + (size - h) / 2, width: w, height: h))
+                } else if act.frames.images.indices.contains(column - 1) {
+                    context.draw(act.frames.images[column - 1], in: act.frame.offsetBy(dx: corner.x, dy: corner.y))
+                }
+            }
+        }
+        if let image = context.makeImage() { try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(filePath: target)) }
+    }
+
+    /// Every move as a strip of moments, one row each: what is drawn together with how the body moves. Files are named after
+    /// their occasion, the way Verso keeps them.
+    static func moves(_ files: [String], to target: String) throws {
+        let size: CGFloat = 76, scale: CGFloat = 2, columns = 18, cell = CGSize(width: 104, height: 116)
+        let context = CGContext(data: nil, width: Int(cell.width * scale) * columns, height: Int(cell.height * scale) * files.count, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.scaleBy(x: scale, y: scale)
+        context.interpolationQuality = .high
+        context.setFillColor(Theme.hex(0x1A1B26).cgColor); context.fill(CGRect(x: 0, y: 0, width: cell.width * CGFloat(columns), height: cell.height * CGFloat(files.count)))
+        for (row, file) in files.enumerated() {
+            guard let pose = Pose(rawValue: String(URL(filePath: file).lastPathComponent.prefix { $0.isLetter })) else { continue }
+            let act = try Act.load(URL(filePath: file), pose: pose, size: size, scale: scale, takingOverFrom: Stance(height: 70, bottom: 2, middle: 38))
+            let floor = CGFloat(files.count - 1 - row) * cell.height + 12, length = act.frames.length
+            context.setStrokeColor(CGColor(gray: 1, alpha: 0.18)); context.setLineWidth(1)
+            context.move(to: CGPoint(x: 0, y: floor + 2)); context.addLine(to: CGPoint(x: cell.width * CGFloat(columns), y: floor + 2)); context.strokePath()
+            for column in 0..<columns {
+                let time = length * (Double(column) + 0.5) / Double(columns)
+                var end = 0.0, index = 0
+                for (i, duration) in act.frames.durations.enumerated() { end += duration; index = i; if time < end { break } }
+                let move = act.body?.transform(at: time, durations: act.frames.durations, height: act.stance.height, foot: act.foot) ?? CATransform3DIdentity
+                context.saveGState()
+                context.translateBy(x: CGFloat(column) * cell.width + (cell.width - size) / 2 + act.frame.midX, y: floor + act.frame.midY)
+                context.concatenate(CATransform3DGetAffineTransform(move))
+                context.draw(act.frames.images[index], in: CGRect(x: -act.frame.width / 2, y: -act.frame.height / 2, width: act.frame.width, height: act.frame.height))
+                context.restoreGState()
+            }
+        }
+        if let image = context.makeImage() { try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(filePath: target)) }
+    }
+
+    static func run(_ file: String, pose: String, folder: String) throws {
+        let out = URL(filePath: folder, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let start = ContinuousClock.now
+        guard let result = try SpriteSheet.convert(URL(filePath: file), into: out, pose: Pose(rawValue: pose) ?? .idle) else { print("not a picture on a plain backdrop"); return }
+        let took = ContinuousClock.now - start
+        guard let source = CGImageSourceCreateWithURL(result as CFURL, nil) else { return }
+        let count = CGImageSourceGetCount(source)
+        let frames = (0..<count).compactMap { CGImageSourceCreateImageAtIndex(source, $0, nil) }
+        print("\(result.path)\n\(count) frames of \(frames[0].width)×\(frames[0].height), took \(took)")
+        // Every frame on dark, light and strong colours, where leftover green would show at once.
+        let w = 180, h = w * frames[0].height / frames[0].width, colors: [NSColor] = [.black, .white, .systemRed, Theme.hex(0x1A1B26)]
+        let columns = min(count, 16)
+        guard let context = CGContext(data: nil, width: w * columns, height: h * colors.count, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        context.interpolationQuality = .high
+        for (row, color) in colors.enumerated() {
+            context.setFillColor(color.cgColor); context.fill(CGRect(x: 0, y: row * h, width: w * columns, height: h))
+            for i in 0..<columns { context.draw(frames[i], in: CGRect(x: i * w, y: row * h, width: w, height: h)) }
+        }
+        if let image = context.makeImage() { try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: out.appending(path: "check-\(pose).png")) }
+    }
+}
