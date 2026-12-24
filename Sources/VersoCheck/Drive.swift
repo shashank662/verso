@@ -49,7 +49,7 @@ enum Drive {
         watchKeyboard()
         let all: [(String, () async throws -> Void)] = [
             ("icon", icon), ("placement", placement), ("ideas", ideas), ("tasks", tasks), ("reminders", reminders), ("watch", watch), ("scripts", scripts), ("meetings", meetings),
-            ("capture", capture), ("search", search), ("settings", settings), ("done", done), ("keeping", keeping), ("careful", careful), ("leaving", leaving), ("looks", looks), ("heavy", heavy), ("sheets", sheets), ("mending", mending), ("slips", slips), ("unheard", unheard), ("acts", acts), ("endurance", endurance), ("flight", flight), ("sliding", sliding), ("talking", talking), ("lasting", lasting), ("days", days), ("parties", parties), ("characters", characters), ("fluid", fluid), ("again", again),
+            ("capture", capture), ("search", search), ("settings", settings), ("done", done), ("keeping", keeping), ("careful", careful), ("leaving", leaving), ("looks", looks), ("heavy", heavy), ("sheets", sheets), ("mending", mending), ("slips", slips), ("unheard", unheard), ("acts", acts), ("endurance", endurance), ("flight", flight), ("sliding", sliding), ("talking", talking), ("lasting", lasting), ("days", days), ("parties", parties), ("characters", characters), ("welcome", welcome), ("fluid", fluid), ("again", again),
         ]
         for (name, journey) in all where only.map({ $0.split(separator: ",").contains(Substring(name)) }) ?? true {
             part = name
@@ -72,7 +72,7 @@ enum Drive {
     static func finish(_ controller: Controller) {
         controller.stop()
         controller.closePanel(); controller.releasePanel()
-        for window in [controller.iconWindow, controller.bubble, controller.capture, controller.pill].compactMap({ $0 }) { window.orderOut(nil) }
+        for window in [controller.iconWindow, controller.bubble, controller.capture, controller.pill, controller.welcome].compactMap({ $0 }) { window.orderOut(nil) }
         try? FileManager.default.removeItem(at: controller.store.home.root)
     }
 

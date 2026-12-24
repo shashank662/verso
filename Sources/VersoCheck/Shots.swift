@@ -116,6 +116,7 @@ enum Shots {
             await shoot("capture", controller.capture)
             controller.capture?.orderOut(nil)
         }
+        if wanted("welcome") { try await Drive.welcomePictures(controller, folder: folder, theme: theme) }
         if wanted("wrapup") {
             controller.wrapUp()
             await shoot("wrapup", controller.bubble)
