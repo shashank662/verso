@@ -6,7 +6,7 @@ import AppKit
 enum Shots {
     static func run(folder: String, theme: String, only: String?, palette: String?) async throws {
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        let controller = try await makeController()
+        let line = PretendLine(), controller = try await makeController(line: line)
         controller.start()
         let model = controller.model
         controller.prefs.appearance = theme == "dark" ? .dark : .light
@@ -79,6 +79,7 @@ enum Shots {
         await panel("done", .done)
         await panel("search", .ideas) { model.isSearching = true; model.searchText = "quiz" }
         await panel("settings", .ideas) { model.showsSettings = true }
+        if wanted("phone") { await phone(controller, line, shoot) }
         if wanted("animations") {
             // Sheets or cut files named after their occasion, such as "bug.png", if a folder is given.
             if let folder = ProcessInfo.processInfo.environment["VERSO_SHEETS"] {

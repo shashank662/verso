@@ -7,12 +7,18 @@ struct SettingsView: View {
     @State private var startsAtLogin = LoginItem.isOn
     @State private var hasCommand = CommandTool.isInstalled
     @State private var isDropping = false
+    /// Somebody came for the iPhone, so that goes first this time. Scrolling there would not last: how long this page is only turns
+    /// out while it is being built.
+    @State private var isAboutPhone: Bool
+
+    init(model: AppModel) { (_model, _isAboutPhone) = (Bindable(model), State(initialValue: model.phone.isLookedFor)) }
 
     var body: some View {
         @Bindable var prefs = model.prefs
         ScrollView {
             // Lazy, so that opening it builds what fits on the screen and not all of it.
             LazyVStack(alignment: .leading, spacing: 24) {
+                if isAboutPhone { section("iPhone") { PhoneRows(phone: model.phone) } }
                 section("Character") {
                     CharacterPicker(model: model)
                 }
@@ -119,6 +125,7 @@ struct SettingsView: View {
                     }
                     row("Sound") { Toggle("Sound", isOn: $prefs.hasSound).labelsHidden().toggleStyle(SwitchStyle()) }
                 }
+                if !isAboutPhone { section("iPhone") { PhoneRows(phone: model.phone) } }
                 section("Before you leave") {
                     row("Ask me to close out my tasks", note: "Monday to Friday. Skipped when nothing is open, and never while your Mac is asleep or locked.") {
                         if prefs.wrapsUp {
@@ -159,7 +166,7 @@ struct SettingsView: View {
                         }
                         .buttonStyle(QuietButtonStyle())
                     }
-                    row("Your data", note: "One database and your recordings, backed up daily. Nothing is uploaded.") {
+                    row("Your data", note: "One database and your recordings, backed up daily. \(model.phone.isOn ? "Only what goes to your iPhone leaves this Mac, encrypted." : "Nothing is uploaded.")") {
                         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.store.home.database]) }.buttonStyle(QuietButtonStyle())
                     }
                     HStack { Spacer(); Button("Quit Verso") { NSApp.terminate(nil) }.buttonStyle(QuietButtonStyle(tint: Theme.late)) }
@@ -250,7 +257,7 @@ private struct CharacterFace: View {
 }
 
 /// What it is on the left, and how to change it on the right.
-private struct SettingRow<Control: View>: View {
+struct SettingRow<Control: View>: View {
     let title: String
     var note: String?
     @ViewBuilder var control: Control

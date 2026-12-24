@@ -30,6 +30,7 @@ public final class AppModel {
     @ObservationIgnored let engine: WatchEngine
     @ObservationIgnored let prefs: Preferences
     let voice: VoiceDesk
+    let phone: PhoneDesk
     let player = Player()
 
     var tab = Tab.ideas { didSet { if tab != oldValue { tabChanged() } } }
@@ -82,6 +83,8 @@ public final class AppModel {
     @ObservationIgnored var tabChanged: () -> Void = {}
     @ObservationIgnored var closePanel: () -> Void = {}
     @ObservationIgnored var askToNotify: () -> Void = {}
+    /// Whether anybody is at the Mac. What is on the screen has not been read by itself.
+    @ObservationIgnored var isAttended: () -> Bool = { true }
     @ObservationIgnored var chooseIcon: () -> Void = {}
     @ObservationIgnored var useIcon: (URL?) -> Void = { _ in }
     @ObservationIgnored var recordShortcut: (Bool) -> Void = { _ in }
@@ -107,8 +110,8 @@ public final class AppModel {
     /// Saved early when the window closes or the app quits, and kept until saving works.
     @ObservationIgnored var unsaved: [String: Unsaved] = [:]
 
-    init(store: Store, engine: WatchEngine, prefs: Preferences, voice: VoiceDesk) {
-        (self.store, self.engine, self.prefs, self.voice) = (store, engine, prefs, voice)
+    init(store: Store, engine: WatchEngine, prefs: Preferences, voice: VoiceDesk, phone: PhoneDesk) {
+        (self.store, self.engine, self.prefs, self.voice, self.phone) = (store, engine, prefs, voice, phone)
     }
 
     var calendar: Calendar { store.calendar }

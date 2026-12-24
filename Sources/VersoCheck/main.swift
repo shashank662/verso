@@ -87,9 +87,9 @@ enum Shell2 {
 }
 
 @MainActor
-func makeController(demo: Bool = true, at existing: Home? = nil, secrets: any Secrets = MemorySecrets()) async throws -> Controller {
+func makeController(demo: Bool = true, at existing: Home? = nil, secrets: any Secrets = MemorySecrets(), line: any PhoneLine = PretendLine()) async throws -> Controller {
     let home = existing ?? Home(root: FileManager.default.temporaryDirectory.appending(path: "verso-check-\(UUID().uuidString)", directoryHint: .isDirectory))
-    let controller = try Controller(home: home, notifier: FakeNotifier(), secrets: secrets, isTest: true)
+    let controller = try Controller(home: home, notifier: FakeNotifier(), secrets: secrets, line: line, isTest: true)
     controller.prefs.hasMet = true
     controller.prefs.transcribes = false
     // Most journeys look at what macOS is given. That Verso says everything itself has one of its own.

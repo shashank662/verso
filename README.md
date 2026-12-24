@@ -2,7 +2,7 @@
 
 A little companion that floats on your Mac's screen and keeps your ideas, tasks, reminders and watchlist one click away.
 
-Native Swift, only what ships with macOS, no accounts, no servers. Everything stays on your Mac.
+Native Swift, only what ships with macOS, no accounts, no servers. Everything stays on your Mac, unless you want to hear from it [on your iPhone](#on-your-iphone).
 
 ## Install
 
@@ -44,6 +44,17 @@ Ticking something off moves it to **Done**, which is never cleaned up. Deleting 
 ### Verso tells you
 
 Alerts and reminders are said by the character itself, in a speech bubble over its head. It moves as if it were talking, and never makes more noise than a short sound, which you can switch off. A bubble stays until you answer it, also through a restart. Good news leaves by itself after a while, but only if somebody was at the Mac to read it. If you would rather have macOS notifications, choose them in Settings.
+
+### On your iPhone
+
+macOS can't pass on what an app on the Mac has to say, so this goes through the app [Pushover](https://pushover.net), which is free for 30 days and costs about $5 once after that. Settings, iPhone leads you there in four steps.
+
+- Alerts and reminders are sent when you are away: the Mac is locked, its display is off, or nobody has touched it for two minutes. What you have answered, read or closed by then stays on the Mac. If you choose "Always", everything is sent at once.
+- Each of them goes to the iPhone once. More than three that are waiting become one message.
+- Title, text and link are encrypted on your Mac, with a key that only your Mac and your iPhone have. Pushover sees whom a message is for, when it happened and roughly how long it is, but not what it says. What can't be encrypted isn't sent.
+- Nothing can be sent while the Mac sleeps. What is waiting goes right before that, and what comes due in the meantime follows once it is awake.
+
+Your codes for Pushover and the key are kept in the login Keychain, like the tokens of the watchlist.
 
 ### Before you leave
 
