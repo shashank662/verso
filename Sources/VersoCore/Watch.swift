@@ -368,8 +368,8 @@ public enum WatchJudge {
             var listed = Set<String>()
             let entries = items.filter { listed.insert($0.id).inserted }
             // Everything the feed lists has to be remembered, however long it is, or its tail would be news again on every check.
-            // Entries that have dropped out of a short feed are kept for a while, in case they return.
-            state.seenItems = entries.map(\.id) + before.filter { !listed.contains($0) }.prefix(max(0, 300 - entries.count))
+            // A short answer shouldn't make us forget the rest of a long feed.
+            state.seenItems = entries.map(\.id) + before.filter { !listed.contains($0) }.prefix(max(0, max(300, before.count) - entries.count))
             // The first look at a feed only learns what is already there.
             guard old.seenItems != nil else { return nil }
             let fresh = entries.filter { !known.contains($0.id) }.map { FeedItem(id: $0.id, title: clip($0.title, to: 200), link: $0.link) }
