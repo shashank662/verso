@@ -77,11 +77,13 @@ On weekdays at 7 pm it asks whether you are logging out and lists what is still 
 
 Connect your calendars in Settings, and Verso tells you about birthdays and anniversaries: on the day, the day before, and a week before if you like. They come from the calendars your Mac has, so any number of Google, iCloud or other accounts will do. Add them in System Settings under Internet Accounts. Leave Contacts on there as well if you want the birthdays from Google Contacts.
 
-Every account is personal or work. While you work, Monday to Friday from 9:30 am to 6:45 pm unless you change that, nothing personal is said. It waits until you are done. On days off it waits until ten. What is in a work calendar is only said during work. An account can also tell you about everything that is in it: a short note ten minutes before something starts.
+Every account is personal or work. While you work, Monday to Friday from 9:30 am to 6:45 pm unless you change that, nothing personal is said, neither on your Mac nor on your iPhone. A personal dialog that is still open goes when work starts, and comes back when you are done if it isn't over by then. On days off personal things wait until ten. What is in a work calendar is only said during work.
 
-Right-click the icon to switch to Work or Personal by hand, for the rest of the day.
+A birthday that is in both is said at work the way your work calendar has it, and after work the way your own has it. Once you have closed it, it isn't said again.
 
-Verso only reads your calendars. It says each thing once, and nothing at all about a new account until you have chosen whose it is.
+An account can also tell you about everything that is in it: a short note ten minutes before something starts. Right-click the icon to switch to Work or Personal by hand, for the rest of the day.
+
+Verso only reads your calendars. It says nothing at all about a new account until you have chosen whose it is. One that you removed and added again is new as well, unless it has the same name, calendars and e-mail address as before.
 
 ### Watchlist
 
@@ -125,7 +127,7 @@ Ask one of them under **Ask**, or from any app with `⌃⌥⌘A`. No other windo
 
 macOS can't pass on what an app on the Mac has to say, so this goes through the app [Pushover](https://pushover.net), which is free for 30 days and costs about $5 once after that. Settings, iPhone leads you there in four steps.
 
-- Alerts, reminders, birthdays and the answers of assistants are sent when you are away: the Mac is locked, its display is off, or nobody has touched it for two minutes. What you have answered, read or closed by then stays on the Mac. If you choose "Always", everything is sent at once.
+- Alerts, reminders, birthdays and the answers of assistants are sent when you are away: the Mac is locked, its display is off, or nobody has touched it for two minutes. What you have answered, read or closed by then stays on the Mac. If you choose "Always", everything is sent at once. Either way, nothing from a personal calendar is sent while you work.
 - Each of them goes to the iPhone once. More than three that are waiting become one message.
 - Title, text and link are encrypted on your Mac, with a key that only your Mac and your iPhone have. Pushover sees whom a message is for, when it happened and roughly how long it is, but not what it says. What can't be encrypted isn't sent.
 - Nothing can be sent while the Mac sleeps. What is waiting goes right before that, and what comes due in the meantime follows once it is awake.

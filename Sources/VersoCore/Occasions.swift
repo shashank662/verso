@@ -15,6 +15,17 @@ public struct CalendarAccount: Identifiable, Hashable, Sendable {
     /// Two accounts are often both called “Google”. Then only the names of their calendars tell them apart.
     public var calendars: [String]
     public init(id: String, title: String, calendars: [String]) { (self.id, self.title, self.calendars) = (id, title, calendars) }
+
+    /// The address that says whose account this is: in its title, or else as the name of a calendar, the way Google does it. nil when
+    /// it could be anybody's, like a “Google” with a “Calendar” in it, or one of two people who show each other theirs.
+    var owner: String? {
+        func addresses(_ text: String) -> Set<String> {
+            Set(text.lowercased().matches(of: /[\p{L}\p{N}._%+\-]+@(?:[\p{L}\p{N}\-]+\.)+\p{L}{2,}/).map { String($0.output) }.filter { !$0.hasSuffix("calendar.google.com") })
+        }
+        let own = addresses(title), named = Set(calendars.map { $0.lowercased().trimmingCharacters(in: .whitespaces) }.filter { addresses($0) == [$0] })
+        let clear = own.isEmpty ? named : own
+        return clear.count == 1 ? clear.first : nil
+    }
 }
 
 /// An event as it stands in a calendar.
@@ -40,7 +51,7 @@ public struct CalendarEvent: Hashable, Sendable {
 /// What the user has chosen about calendars. Whatever can't be read is as usual, so one odd value never costs the others.
 public struct CalendarChoices: Codable, Hashable, Sendable {
     public struct Account: Codable, Hashable, Sendable {
-        /// What it is called, and what is in it. That names it once it is gone, and tells whether another one is the same.
+        /// What it was called the last time, and what was in it. That names it once it is gone, and helps to know it again.
         public var title: String
         public var calendars: [String]
         /// nil is off.
@@ -48,7 +59,13 @@ public struct CalendarChoices: Codable, Hashable, Sendable {
         /// Not only birthdays and anniversaries.
         public var saysEverything = false
         public init(_ account: CalendarAccount, _ profile: Profile?, saysEverything: Bool = false) { (title, calendars, self.profile, self.saysEverything) = (account.title, account.calendars, profile, saysEverything) }
-        func isSame(as account: CalendarAccount) -> Bool { title == account.title && calendars == account.calendars }
+
+        /// The address in it, if that is clear.
+        public var owner: String? { CalendarAccount(id: "", title: title, calendars: calendars).owner }
+        /// The same names alone mean little, since most accounts are called “Google” and have a “Calendar”. It takes an address as well.
+        func isSame(as account: CalendarAccount) -> Bool { title == account.title && calendars == account.calendars && owner != nil }
+        /// Whether this may have become that one. The user knows, so it is only good for a hint and for tidying up afterwards.
+        public func mayBe(_ account: CalendarAccount) -> Bool { title == account.title && (owner == nil || account.owner == nil || owner == account.owner) }
     }
     /// By their ids. Nothing is ever said about an account that isn't in here: it is new, and the user hasn't had a look yet.
     public var accounts: [String: Account] = [:]
@@ -65,8 +82,8 @@ public struct CalendarChoices: Codable, Hashable, Sendable {
 
     public init() {}
 
-    /// macOS gives an account another id when somebody signs in to it again, and sometimes by itself. With the same name and the
-    /// same calendars it is still the same one, and nobody has to say again whose it is. Any other is new.
+    /// macOS gives an account another id when somebody signs in to it again, and sometimes by itself. Where it is certain that it is
+    /// still the same one, nobody has to say again whose it is. Any other is new, and nothing is said about it.
     public mutating func recognise(_ found: [CalendarAccount]) {
         for account in found {
             if let known = accounts[account.id] { accounts[account.id] = Account(account, known.profile, saysEverything: known.saysEverything); continue }
@@ -121,6 +138,8 @@ public struct Occasion: Hashable, Sendable {
     /// nil when it takes all day.
     public var start: Date?
     public var id: String, account: String
+    /// It is on 29 February, and this year has none.
+    var isStandIn = false
 
     /// Said even if the user only wants to hear about birthdays and anniversaries.
     public var isSpecial: Bool { kind != .event }
@@ -164,9 +183,7 @@ public struct Occasion: Hashable, Sendable {
         return near + events.filter { !isNear($0) && ($0.isYearly || $0.isFromBirthdays) }.compactMap { event in
             var occasion = Occasion(event, calendar: calendar, saysAge: false)
             guard occasion.isSpecial, (occasion.day.month, occasion.day.day) == (2, 29) else { return nil }
-            // Some calendars have a day of their own for it in such years.
-            if near.contains(where: { $0.id == occasion.id || ($0.kind, $0.who) == (occasion.kind, occasion.who) }) { return nil }
-            (occasion.day, occasion.start) = (standIn, nil)
+            (occasion.day, occasion.start, occasion.isStandIn) = (standIn, nil, true)
             return occasion
         }
     }
@@ -417,16 +434,18 @@ public struct Mention: Hashable, Sendable {
     public var ahead: Int
     /// Set for something that starts at a time.
     public var start: Date?
-    /// Whichever of them is on may say it. The same birthday can be in a calendar for work and in one of the user's own.
-    public var profiles: Set<Profile>
-    /// What it is remembered by. Several, because an event can get a new id or another title, and be in more than one calendar.
+    /// Who says it. When the same birthday is in a calendar for work and in one of the user's own, there are two of these, each in the
+    /// words of its own calendars. What somebody has written down about a friend is not for the screen at work.
+    public var profile: Profile
+    /// What it is remembered by. Several, because an event can get a new id or another title, and be in more than one calendar. Both
+    /// profiles have the same, so whoever has closed it at work isn't told again in the evening.
     public var keys: Set<String>
     /// Before and after this there is nothing to say about it.
     public var from: Date, until: Date
 
     init(_ occasion: Occasion, ahead: Int, start: Date?, profile: Profile, from: Date, until: Date) {
         (kind, words, isPhrase, who, day) = (occasion.kind, occasion.words, occasion.isPhrase, occasion.who, occasion.day)
-        (self.ahead, self.start, profiles, self.from, self.until) = (ahead, start, [profile], from, until)
+        (self.ahead, self.start, self.profile, self.from, self.until) = (ahead, start, profile, from, until)
         // An event that is moved is something new to say.
         let time = start.map { String(Int($0.timeIntervalSince1970)) } ?? "\(occasion.day.text) \(ahead)"
         let names = [occasion.id.isEmpty ? nil : "id " + occasion.id, (occasion.isPhrase ? occasion.kind.rawValue : "as written") + " " + occasion.who]
@@ -435,12 +454,27 @@ public struct Mention: Hashable, Sendable {
 
     public func isSame(as other: Mention) -> Bool { !keys.isDisjoint(with: other.keys) }
 
-    /// The same in another calendar: under the same name, or under a longer one. “Priya” and “Priya Sharma” on one day are one.
-    fileprivate func isAlso(_ other: Mention) -> Bool {
-        guard ahead == other.ahead, start == other.start else { return false }
-        if isSame(as: other) { return true }
+    /// “Priya Sharma” says more than “Priya”, on the same day. “Your wife” is not a longer word for you, though.
+    fileprivate func isFuller(than other: Mention) -> Bool {
         let mine = who.split(separator: " "), others = other.who.split(separator: " ")
-        return isPhrase && other.isPhrase && kind == other.kind && day == other.day && !others.isEmpty && who != "your" && mine.starts(with: others)
+        return isPhrase && other.isPhrase && (kind, day, ahead) == (other.kind, other.day, other.ahead) && !others.isEmpty && other.who != "your" && mine.count > others.count && mine.starts(with: others)
+    }
+
+    /// How much it says, to compare it with others about the same.
+    fileprivate var fullness: (Int, Int, String) { (who.count, words.count, words) }
+
+    // MARK: In dialogs
+
+    /// What each dialog says from now on, and what has to be said on top of that. Together that is exactly what is due, and each of it
+    /// once. So a dialog goes when it is over, deleted, or not for the profile that is on now, and with its time it comes again.
+    public static func share(_ due: [Mention], among shown: [[Mention]]) -> (kept: [[Mention]], new: [Mention]) {
+        var left = due
+        let kept = shown.map { said in
+            let still = Array(left.filter { mention in said.contains { $0.isSame(as: mention) } }.prefix(most))
+            left.removeAll(where: still.contains)
+            return still
+        }
+        return (kept, left)
     }
 
     // MARK: In words
@@ -500,33 +534,47 @@ public struct Agenda: Sendable {
         (self.tomorrow, self.chosen) = (tomorrow, chosen)
 
         let days = [0, 1, 7].filter { $0 <= choices.ahead }
-        var mentions: [Mention] = []
-        // The fullest wording first. Others of the same are added to it.
-        for occasion in occasions.sorted(by: { ($0.who.count, $0.words.count, $0.words, $0.id) > ($1.who.count, $1.words.count, $1.words, $1.id) }) {
-            guard let account = choices.accounts[occasion.account], let profile = account.profile, occasion.isSpecial || account.saysEverything else { continue }
-            let mention: Mention
+        let all = occasions.compactMap { occasion -> Mention? in
+            guard let account = choices.accounts[occasion.account], let profile = account.profile, occasion.isSpecial || account.saysEverything else { return nil }
             if let start = occasion.start, !occasion.isSpecial {
-                mention = Mention(occasion, ahead: 0, start: start, profile: profile, from: start - Double(choices.lead) * 60, until: start + Self.late)
-                guard mention.from < tomorrow, mention.until > midnight else { continue }
-            } else {
-                let away = occasion.day.daysAway(from: now, calendar: calendar)
-                guard occasion.isSpecial ? days.contains(away) : away == 0 else { continue }
-                mention = Mention(occasion, ahead: away, start: nil, profile: profile, from: midnight, until: tomorrow)
+                let mention = Mention(occasion, ahead: 0, start: start, profile: profile, from: start - Double(choices.lead) * 60, until: start + Self.late)
+                return mention.from < tomorrow && mention.until > midnight ? mention : nil
             }
-            if let i = mentions.firstIndex(where: { $0.isAlso(mention) }) {
-                mentions[i].profiles.formUnion(mention.profiles)
-                mentions[i].keys.formUnion(mention.keys)
-            } else { mentions.append(mention) }
+            let away = occasion.day.daysAway(from: now, calendar: calendar)
+            guard occasion.isSpecial ? days.contains(away) : away == 0 else { return nil }
+            // Some calendars have a day of their own for those born on 29 February. It only counts for the profile it belongs to.
+            if occasion.isStandIn, occasions.contains(where: { other in
+                !other.isStandIn && choices.accounts[other.account]?.profile == profile && [occasion.day, occasion.day.adding(days: 1, calendar: calendar)].contains(other.day)
+                    && (other.id == occasion.id || (other.kind, other.who) == (occasion.kind, occasion.who))
+            }) { return nil }
+            return Mention(occasion, ahead: away, start: nil, profile: profile, from: midnight, until: tomorrow)
         }
-        self.mentions = mentions.sorted { ($0.ahead, $0.start ?? .distantPast, $0.words) < ($1.ahead, $1.start ?? .distantPast, $1.words) }
+
+        // The same thing, from all the calendars it is in. The fullest first, so that a shorter one finds it.
+        var things: [[Mention]] = []
+        for mention in all.sorted(by: { $0.fullness > $1.fullness }) {
+            let same = things.indices.filter { things[$0].contains { $0.isSame(as: mention) } }, fuller = things.indices.filter { things[$0].contains { $0.isFuller(than: mention) } }
+            // “Priya” is “Priya Sharma”, unless there is another Priya on that day. Then nobody can say who is meant.
+            if let first = same.first ?? (fuller.count == 1 ? fuller[0] : nil) {
+                things[first].append(mention)
+                for other in same.dropFirst().reversed() { let more = things.remove(at: other); things[first] += more }
+            } else if !fuller.contains(where: { things[$0].contains { $0.profile == mention.profile } }) { things.append([mention]) }
+        }
+        mentions = things.flatMap { thing in
+            let keys = thing.reduce(into: Set()) { $0.formUnion($1.keys) }
+            return [Profile.personal, .work].compactMap { profile in
+                var own = thing.filter { $0.profile == profile }.max { $0.fullness < $1.fullness }
+                own?.keys = keys
+                return own
+            }
+        }.sorted { ($0.ahead, $0.start ?? .distantPast, $0.words) < ($1.ahead, $1.start ?? .distantPast, $1.words) }
     }
 
     public func isWork(at now: Date) -> Bool { chosen.map { $0 == .work } ?? work.contains { $0.contains(now) } }
 
     private func isOpen(_ mention: Mention, at now: Date) -> Bool {
-        if let chosen { return mention.profiles.contains(chosen) }
-        if isWork(at: now) { return mention.profiles.contains(.work) }
-        return mention.profiles.contains(.personal) && (mention.start != nil || now >= opening)
+        guard mention.profile == (isWork(at: now) ? .work : .personal) else { return false }
+        return chosen != nil || mention.profile == .work || mention.start != nil || now >= opening
     }
 
     /// What may be said now.

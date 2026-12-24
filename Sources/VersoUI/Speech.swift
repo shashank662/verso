@@ -30,7 +30,8 @@ struct SpeechNote: Identifiable, Equatable {
     var reminders: [Reminder] = []
     /// The alerts this is about.
     var alerts: [Int] = []
-    /// What it says from the calendars. Once that is over, or deleted there, the note goes too.
+    /// What it says from the calendars. It is only there for as long as that may be said: not when it is over or deleted, and
+    /// nothing personal while work is on.
     var mentions: [Mention] = []
     /// The answer of an assistant this is about.
     var answer: Int?

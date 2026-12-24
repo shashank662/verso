@@ -197,6 +197,11 @@ enum Shots {
             await calendars("none")
             await calendars("new", .full, [google, office, PretendCalendars.contacts])
             controller.prefs.calendarChoices.accounts = ["g1": .init(google, .personal), "g2": .init(office, .work, saysEverything: true), "b": .init(PretendCalendars.contacts, .personal), "old": .init(CalendarAccount(id: "old", title: "iCloud", calendars: []), .personal)]
+            // One that may be back, and one that certainly isn't
+            let exchange = CalendarAccount(id: "e1", title: "Exchange", calendars: ["Calendar"]), set = controller.prefs.calendarChoices.accounts
+            controller.prefs.calendarChoices.accounts = ["e1": .init(exchange, .work), "g1": .init(google, .personal)]
+            await calendars("back", .full, [CalendarAccount(id: "e2", title: exchange.title, calendars: exchange.calendars)])
+            controller.prefs.calendarChoices.accounts = set
             await calendars("set", .full, [google, office, PretendCalendars.contacts])
             await calendars("more", .full, [google, office, PretendCalendars.contacts], further: 330)
             await calendars("rest", .full, [google, office, PretendCalendars.contacts], further: 600)
