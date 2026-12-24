@@ -39,6 +39,20 @@ struct OutfitTests {
         #expect(loop.images.contains { Pixels($0)[95, 76].brightness > 150 })
     }
 
+    /// The same made-up figure is as tall as always when it celebrates, and the hat goes on top.
+    @Test func nobodyShrinksUnderAHat() throws {
+        try inFolder { folder in
+            let idle = folder.appending(path: "idle.rest.png"), party = folder.appending(path: "party.png"), stance = Stance(height: 70, bottom: 2, middle: 38)
+            try SpriteSheet.write(zip([figure(), figure(1), figure(2)], [4, 0.1, 0.1]).map { ($0, $1) }, to: idle)
+            try SpriteSheet.write((0..<7).map { (figure(hat: true, lamp: $0 == 3), 0.4) }, to: party)
+            func tall(_ pose: Pose, like idle: URL?) throws -> Double { try Act.load(party, pose: pose, size: 76, scale: 2, takingOverFrom: stance, like: idle).stance.height }
+            let festive = try tall(.christmas, like: idle), unknown = try tall(.christmas, like: nil), usual = try tall(.done, like: idle)
+            // 160 of the 176 rows are the figure itself.
+            #expect(abs(festive - 70 * 176 / 160) < 1.6)
+            #expect(abs(unknown - 70) < 1 && abs(usual - 70) < 1)
+        }
+    }
+
     @Test func evenALongFlagFits() throws {
         let flag = draw(360, 200) { pen in
             pen.box(rgb(0x446688), 40, 0, 80, 200)

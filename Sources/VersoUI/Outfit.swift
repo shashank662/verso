@@ -28,11 +28,7 @@ struct Outfit: Sendable {
             if let face, let own = Face(Array(festive.prefix(3))), own.concentrated {
                 let measured = (shape.foot.y - own.eyes.midY) * face.height / (face.foot.y - face.eyes.midY)
                 if measured > height * 0.5, measured < height * 1.2 { height = measured }
-            } else if let face {
-                let found = face.find(in: first, shape)
-                let measured = (shape.foot.y - found.center.y) * face.height / (face.foot.y - face.eyes.midY)
-                if found.open > 0.50, found.open > found.closed + 0.035, measured > height * 0.65, measured < height * 1.15 { height = measured }
-            }
+            } else if let body = face?.measure(first, shape) { height = body.height }
             return Outfit(index: 0, foot: shape.foot, height: height, bounds: bounds, resting: true)
         }
         var last: Outfit?, quiet: Outfit?
@@ -43,11 +39,7 @@ struct Outfit: Sendable {
             guard shape.calm else { continue }
             if quiet == nil { quiet = cut }
             guard let face else { return cut }
-            let found = face.find(in: pixels, shape)
-            guard found.open > 0.50, found.open > found.closed + 0.035 else { continue }
-            // From eyes to soles is much less sensitive to small drawing errors than the width of an eye.
-            let height = (shape.foot.y - found.center.y) * face.height / (face.foot.y - face.eyes.midY)
-            guard height > shape.height * 0.65, height < shape.height * 1.15 else { continue }
+            guard let (height, found) = face.measure(pixels, shape) else { continue }
             var fitted = Outfit(index: i, foot: shape.foot, height: height, bounds: shape.bounds)
             if found.open > 0.65, found.open > found.closed + 0.18, abs(found.scale * face.height / height - 1) < 0.16 {
                 fitted.eyes = face.eyes
@@ -56,6 +48,12 @@ struct Outfit: Sendable {
             return fitted
         }
         return quiet ?? last
+    }
+
+    /// How much of all that is drawn is the body, from top to bottom. With a hat on it is less than one. nil when the face can't be found.
+    static func body(in picture: CGImage, like idle: [CGImage]) -> Double? {
+        guard let face = Face(idle), let pixels = Pixels(picture), let shape = Shape(pixels), let area = pixels.content(in: (0..<pixels.width, 0..<pixels.height)) else { return nil }
+        return face.measure(pixels, shape).map { $0.height / Double(area.y.count) }
     }
 
     struct Dressed: Sendable {
@@ -187,6 +185,14 @@ struct Outfit: Sendable {
 
         private static func light(_ pixels: Pixels, _ i: Int) -> Double {
             Double(Int(pixels.bytes[i]) + 2 * Int(pixels.bytes[i + 1]) + Int(pixels.bytes[i + 2])) / 4
+        }
+
+        /// How tall somebody with this face is in another picture. From eyes to soles is much less sensitive to small drawing errors
+        /// than the width of an eye.
+        fileprivate func measure(_ picture: Pixels, _ shape: Shape) -> (height: Double, found: Match)? {
+            let found = find(in: picture, shape), tall = (shape.foot.y - found.center.y) * height / (foot.y - eyes.midY)
+            guard found.open > 0.50, found.open > found.closed + 0.035, tall > shape.height * 0.65, tall < shape.height * 1.15 else { return nil }
+            return (tall, found)
         }
 
         /// Normalised correlation of brightness. First find the face on a coarse grid, then refine the best match.

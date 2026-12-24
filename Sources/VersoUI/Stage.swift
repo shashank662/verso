@@ -36,20 +36,23 @@ struct Act: Sendable {
 
     /// Makes the figure as tall as the one it takes over from and puts it on the same spot. Fitted into the icon's square
     /// like any other picture, it would shrink whenever there is a sword or a jump in one of the frames.
-    static func load(_ url: URL, pose: Pose? = nil, size: CGFloat, scale: CGFloat, takingOverFrom usual: Stance) throws -> Act {
+    static func load(_ url: URL, pose: Pose? = nil, size: CGFloat, scale: CGFloat, takingOverFrom usual: Stance, like idle: URL? = nil) throws -> Act {
         var frames = try IconLoader.load(url, size: size, scale: scale, background: .keep)
         // One that somebody brought along can be any length.
         let limit = pose?.rounds.map { Pose.longest / Double($0) } ?? .infinity
         frames = frames.hurried(within: limit)
         guard var own = Stance(of: frames), own.height > 0 else { throw IconProblem.unreadable }
-        let factor = min(max(usual.height / own.height, 0.4), 4)
+        // On a special day there can be a hat. It goes on top, and nobody shrinks to make room for it.
+        var body = 1.0
+        if let idle, let pose, Pose.festive.contains(pose), Resting.applies(to: idle), let first = try? Outfit.pictures(url).first, let face = try? Outfit.pictures(idle) { body = Outfit.body(in: first, like: face) ?? 1 }
+        let factor = min(max(usual.height / (own.height * body), 0.4), 4)
         if abs(factor - 1) > 0.02 {
             frames = try IconLoader.load(url, size: size * factor, scale: scale, background: .keep).hurried(within: limit)
             own = Stance(of: frames) ?? own
         }
         // The moves are written for the seven pictures of a sheet. An animation from somewhere else has its own.
-        let body = frames.durations.count == 7 ? pose.flatMap(Choreography.of) : nil
-        return Act(frames: frames, frame: CGRect(origin: CGPoint(x: usual.middle - own.middle, y: usual.bottom - own.bottom), size: frames.pointSize), stance: own, body: body, isOneWay: pose?.isOneWay == true)
+        let dance = frames.durations.count == 7 ? pose.flatMap(Choreography.of) : nil
+        return Act(frames: frames, frame: CGRect(origin: CGPoint(x: usual.middle - own.middle, y: usual.bottom - own.bottom), size: frames.pointSize), stance: own, body: dance, isOneWay: pose?.isOneWay == true)
     }
 }
 

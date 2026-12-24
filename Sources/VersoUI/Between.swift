@@ -132,7 +132,7 @@ extension SmoothJob {
         if let move, let occasion = pose.flatMap(Pose.init) {
             let source = home.icon.appending(path: move)
             guard let limit = IconLoader.drawingSize(source) else { throw IconProblem.unreadable }
-            let act = try Act.load(source, pose: occasion, size: size, scale: 2, takingOverFrom: stance)
+            let act = try Act.load(source, pose: occasion, size: size, scale: 2, takingOverFrom: stance, like: url)
             let originals = act.frames.images
             let beats = originals.count == 1 ? [2.5 / Double(occasion.rounds ?? 1)] : act.frames.durations
             guard beats.count <= 16, beats.allSatisfy({ $0 > 0 && $0 <= 3600 }) else { throw IconProblem.unreadable }

@@ -835,13 +835,13 @@ public final class Controller {
             return
         }
         let url = store.home.icon.appending(path: name), size = prefs.iconSize, scale = iconWindow.screen?.backingScaleFactor ?? 2
-        let job = moveJob(pose)
+        let job = moveJob(pose), idle = prefs.iconFile.map { store.home.icon.appending(path: $0) }
         let stance = pose.isOneWay ? iconWindow.icon.screenStance : iconWindow.icon.stance
         actLoad?.cancel()
         actLoad = Task { [weak self] in
             // Read when needed instead of kept in memory: these moments are rare.
             let act = await Task.detached(priority: .userInitiated) {
-                job?.read() ?? (try? Act.load(url, pose: pose, size: size, scale: scale, takingOverFrom: stance))
+                job?.read() ?? (try? Act.load(url, pose: pose, size: size, scale: scale, takingOverFrom: stance, like: idle))
             }.value
             guard let self, !Task.isCancelled else { return }
             actLoad = nil
