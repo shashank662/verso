@@ -176,6 +176,21 @@ extension Drive {
         }
         worker2.request(failure)
         await eventually("a helper that dies on its own also leaves a note") { worker2.process == nil && manager.fileExists(atPath: failure.note.path) }
+        expect(!manager.fileExists(atPath: failure.crash.path), "being stopped is not a crash")
+        failure.size += 1
+        worker2.configure = { child in
+            attempts += 1
+            child.executableURL = URL(filePath: "/bin/sh")
+            // Ends it like a crash, but leaves no report on this Mac.
+            child.arguments = ["-c", "kill -USR1 $$"]
+        }
+        worker2.request(failure)
+        await eventually("a crash is noted for all of them") { worker2.process == nil && manager.fileExists(atPath: failure.crash.path) }
+        let crashed = attempts
+        for _ in 0..<3 { failure.size += 1; worker2.request(failure) }
+        await pause(300)
+        expect(attempts == crashed && worker2.process == nil, "so the others are not even started")
+        try manager.removeItem(at: failure.crash)
         failure.size += 1
         worker.configure = { child in child.executableURL = URL(filePath: "/bin/sleep"); child.arguments = ["20"] }
         worker.request(failure)

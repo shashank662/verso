@@ -58,15 +58,24 @@ final class Between {
         return try phases.indices.map { n in
             var dark = pixels(black[n])
             let light = pixels(white[n]).bytes
-            // What shows through on white is exactly what is missing on black. The latter is already premultiplied.
+            // What shows through on white is exactly what is missing on black.
             dark.bytes.withUnsafeMutableBufferPointer { d in
                 for i in stride(from: 0, to: d.count, by: 4) {
                     let difference = Int(light[i]) + Int(light[i+1]) + Int(light[i+2]) - Int(d[i]) - Int(d[i+1]) - Int(d[i+2])
-                    let alpha = 255 - difference / 3
-                    // The two estimates can disagree inside the body, particularly at a moving dark line.
-                    let solid: UInt8 = alpha > 249 || (left.bytes[i+3] == 255 && right.bytes[i+3] == 255) ? 255 : alpha < 6 ? 0 : UInt8(alpha)
-                    for c in i...i+2 { d[c] = min(d[c], solid) }
-                    d[i+3] = solid
+                    var alpha = min(max(255 - Double(difference) / 3, 0), 255), fade = 1.0
+                    if alpha > 249 || (alpha > 140 && left.bytes[i+3] == 255 && right.bytes[i+3] == 255) {
+                        // The two can disagree inside the body, particularly at a moving dark line. Between two legs they don't.
+                        alpha = 255
+                    } else if left.bytes[i+3] == 0 && right.bytes[i+3] == 0 {
+                        // Where neither drawing has anything, some haze can be left. It would end in a straight line at the edge of the picture.
+                        fade = max(0, alpha - 24) / 231 * 255 / max(alpha, 1)
+                    }
+                    for c in i...i+2 {
+                        // Any doubt makes the colour too dark on black and too light on white. The truth is in the middle.
+                        let colour = (Double(d[c]) + Double(light[c]) - (255 - alpha)) / 2
+                        d[c] = UInt8((min(max(colour, 0), alpha) * fade).rounded())
+                    }
+                    d[i+3] = UInt8((alpha * fade).rounded())
                 }
             }
             guard let image = dark.image() else { throw IconProblem.unreadable }
@@ -80,6 +89,8 @@ extension SmoothJob {
     static func runIfAsked() {
         guard CommandLine.arguments.dropFirst().first == argument else { return }
         guard CommandLine.arguments.count == 3, let data = Data(base64Encoded: CommandLine.arguments[2]), let job = try? JSONDecoder().decode(Self.self, from: data) else { exit(1) }
+        // Verso stops a helper that takes too long. This one is for the day Verso itself is no longer there to do it.
+        alarm(90)
         Task.detached(priority: .utility) {
             do { try await job.make(); exit(0) } catch { exit(1) }
         }

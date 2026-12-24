@@ -91,6 +91,8 @@ struct SmoothJob: Codable, Hashable, Sendable {
     }
     var file: URL { home.ready.appending(path: name + ".plist") }
     var note: URL { home.ready.appending(path: name + ".failed") }
+    /// One for all of them. What crashes once would crash for every move, and each time leave a report behind.
+    var crash: URL { home.ready.appending(path: "crash.failed") }
 
     struct Archive: Codable {
         var version = SmoothJob.version
@@ -159,10 +161,14 @@ extension SmoothJob {
 
     var exists: Bool { FileManager.default.fileExists(atPath: file.path) }
 
-    func prepare() -> Bool {
+    func prepare(now: Date = .now) -> Bool {
         guard !exists else { return false }
-        if let info = try? note.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]) {
-            guard info.isRegularFile == true, (info.fileSize ?? 0) < 4096, (try? Data(contentsOf: note)) != Self.build else { return false }
+        for mark in [note, crash] {
+            guard let info = try? mark.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]) else { continue }
+            guard info.isRegularFile == true, (info.fileSize ?? 0) < 4096 else { return false }
+            // It may only have been a busy Mac or an empty battery, so another try after a few days. Never after a crash.
+            let isOld = mark == note && now.timeIntervalSince(info.contentModificationDate ?? now) > 3 * 86400
+            guard isOld || (try? Data(contentsOf: mark)) != Self.build else { return false }
         }
         if let move, IconLoader.drawingSize(home.icon.appending(path: move)) == nil { return false }
         // Leave the note first. Even if the helper dies before it can say anything, it won't be launched again.
@@ -267,7 +273,11 @@ final class Smoothing {
         }
         defer { limit.cancel(); process = nil }
         return await withCheckedContinuation { done in
-            child.terminationHandler = { done.resume(returning: $0.terminationStatus == 0) }
+            child.terminationHandler = { child in
+                // Not one that was told to stop.
+                if child.terminationReason == .uncaughtSignal, ![SIGKILL, SIGTERM, SIGINT, SIGHUP, SIGALRM].contains(child.terminationStatus) { try? SmoothJob.write(SmoothJob.build, to: job.crash) }
+                done.resume(returning: child.terminationReason == .exit && child.terminationStatus == 0)
+            }
             do { try child.run() } catch { done.resume(returning: false) }
         }
     }

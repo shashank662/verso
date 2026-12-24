@@ -53,6 +53,9 @@ struct SmoothTests {
                 let center = moment / mass, expected = 40.0 + Double(n * 3)
                 #expect(abs(center - expected) < 2.5)
                 #expect(error == 0)
+                // Nothing is left over far away from it, not even a trace, and every colour fits its alpha.
+                #expect((0..<size).allSatisfy { y in (0..<size).allSatisfy { x in (x < 84 && y < 82) || p.bytes[(y * size + x) * 4 + 3] == 0 } })
+                #expect(stride(from: 0, to: p.bytes.count, by: 4).allSatisfy { i in p.bytes[i...i+2].allSatisfy { $0 <= p.bytes[i+3] } })
                 let i = (44 * size + 40) * 4
                 let drift = zip(p.bytes[i...i+2], [220, 68, 34]).map { abs(Int($0) - $1) }.max()!
                 #expect(drift <= 3)
@@ -133,8 +136,16 @@ struct SmoothTests {
             try SpriteSheet.write([(image, 1)], to: file)
             #expect(job.prepare())
             #expect(!job.prepare())
+            #expect(job.prepare(now: .now.addingTimeInterval(4 * 86400)))
             try Data("older build".utf8).write(to: job.note)
             #expect(job.prepare())
+            // After a crash nothing is tried any more, whatever it is about, until there is another macOS or Verso.
+            var other = job
+            other.size += 1
+            try SmoothJob.write(SmoothJob.build, to: job.crash)
+            #expect(!other.prepare() && !other.prepare(now: .now.addingTimeInterval(40 * 86400)))
+            try Data("older build".utf8).write(to: job.crash)
+            #expect(other.prepare())
         }
     }
 
