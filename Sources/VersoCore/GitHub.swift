@@ -61,10 +61,20 @@ public enum GitHub {
     fileprivate struct Run: Decodable {
         struct Commit: Decodable { let message: String? }
         struct Pull: Decodable { let number: Int }
-        let id: Int, headBranch: String, headSha: String, status: String
+        let id: Int, workflowId: Int?, headBranch: String, headSha: String, status: String
         let event: String?, name: String?, conclusion: String?, displayTitle: String?, htmlUrl: String?
         let createdAt: String?, runStartedAt: String?, updatedAt: String?, runAttempt: Int?
         let headCommit: Commit?, pullRequests: [Entry<Pull>]?, actor: User?
+
+        /// Dispatching the same workflow again creates a new run, even for the same commit.
+        static func latest(_ runs: [Run]) -> [Run] {
+            func key(_ run: Run) -> String {
+                let workflow = run.workflowId.map { "id:\($0)" } ?? run.name.map { "name:\($0)" } ?? "run:\(run.id)"
+                return run.headBranch + "\n" + workflow
+            }
+            let newest = Dictionary(runs.map { (key($0), $0.id) }, uniquingKeysWith: max)
+            return runs.filter { newest[key($0)] == $0.id }
+        }
 
         var counts: Bool {
             !["schedule", "issue_comment", "issues", "dynamic", "pull_request_target", "discussion", "watch", "label", "fork", "page_build", "status"].contains(event)
@@ -97,7 +107,9 @@ public enum GitHub {
 
     /// All the workflows of one commit on one branch. A retry keeps its run id.
     fileprivate struct Build: Sendable {
-        let pin: Pin, runs: [Run]
+        let pin: Pin
+        var runs: [Run], previousID: String? = nil
+        func known(_ seen: Set<String>) -> Bool { seen.contains(id) || previousID.map(seen.contains) == true }
         var first: Run { runs[0] }
         var number: Int? { runs.compactMap(\.number).first }
         var started: String? { runs.compactMap(\.runStartedAt).min() ?? first.createdAt }
@@ -243,7 +255,14 @@ extension GitHub.Source {
         return all.compactMap { run in
             let pin = Pin(server: server, project: project, ref: run.headBranch)
             guard seen.insert(key(run)).inserted, valid(pin), let group = groups[key(run)] else { return nil }
-            return GitHub.Build(pin: pin, runs: group)
+            var build = GitHub.Build(pin: pin, runs: group)
+            let latest = GitHub.Run.latest(group)
+            if latest.count != group.count {
+                // Older versions remembered every run, including the ones since replaced.
+                build.previousID = build.id
+                build.runs = latest
+            }
+            return build
         }
     }
 
@@ -518,7 +537,7 @@ extension GitHub.Source {
             let runs: GitHub.Runs
             do { runs = try await self.runs("/repos/\(path)/actions/runs?event=pull_request&per_page=30", events: []) }
             catch Pin.Problem.away { return selected.compactMap { row($0, path, []) } }
-            let groups = Dictionary(grouping: runs.all, by: \.headSha)
+            let groups = Dictionary(grouping: runs.all, by: \.headSha).mapValues(GitHub.Run.latest)
             return selected.compactMap { row($0, path, groups[$0.head.sha ?? ""] ?? []) }
         }
         return Pin.Row.newest(rows.flatMap { $0 }, limit: 40)
@@ -562,7 +581,7 @@ extension GitHub.Source {
 
         let finished = all.filter { ["SUCCESS", "FAILED", "MANUAL"].contains($0.status) }.sorted { ($0.ended ?? "") > ($1.ended ?? "") }
         let seen = Set(known ?? [])
-        let fresh = finished.indices.filter { old != nil && !seen.contains(finished[$0].id) }
+        let fresh = finished.indices.filter { old != nil && !finished[$0].known(seen) }
         @Sendable func item(_ build: GitHub.Build, _ pipeline: Pin.Pipeline) -> News {
             let start = GitHub.date(build.started), end = GitHub.date(build.ended)
             let duration = start.flatMap { start in end.map { $0.timeIntervalSince(start) } }
@@ -583,7 +602,7 @@ extension GitHub.Source {
             // Reporting the bare result now would hide a deployment when the retry succeeds.
             if case .failure = jobs[i] { whole = false; continue }
             var result = (try? jobs[i]?.get()) ?? item(build, build.pipeline)
-            result.isLate = old == nil || seen.contains(build.id)
+            result.isLate = old == nil || build.known(seen)
             news.append(result)
         }
 

@@ -29,10 +29,10 @@ struct GitHubTests {
     }
 
     private func run(_ id: Int, _ result: String = "success", ref: String = "main", sha: String = "abc", event: String = "push",
-                     second: Int = 0, attempt: Int = 1, extra: String = "") -> String {
+                     second: Int = 0, attempt: Int = 1, name: String? = nil, extra: String = "") -> String {
         let status = ["queued", "in_progress", "waiting"].contains(result) ? result : "completed"
         return """
-        {"id":\(id),"head_branch":"\(ref)","head_sha":"\(sha)","name":"Release","status":"\(status)","conclusion":"\(result)","event":"\(event)","run_attempt":\(attempt),
+        {"id":\(id),"head_branch":"\(ref)","head_sha":"\(sha)","name":"\(name ?? "Release \(id)")","status":"\(status)","conclusion":"\(result)","event":"\(event)","run_attempt":\(attempt),
         "created_at":"2026-01-02T10:00:\(String(format: "%02d", second))Z","run_started_at":"2026-01-02T10:00:00Z","updated_at":"2026-01-02T10:04:00Z",
         "display_title":"A fallback"\(extra)}
         """
@@ -211,6 +211,25 @@ struct GitHubTests {
     private let authored = "/search/issues?q=is:pr+is:open+archived:false+author:sam&sort=updated&order=desc&per_page=20"
     private let reviews = "/search/issues?q=is:pr+is:open+archived:false+review-requested:sam&sort=updated&per_page=20"
     private var now: Date { get throws { try Date("2026-01-02T12:00:00Z", strategy: .iso8601) } }
+
+    @Test func redeployingTheSameCommit() async throws {
+        let pin = Pin(server: server, project: repo, ref: "main"), when = try now
+        for workflow in [#","workflow_id":7"#, ""] {
+            let old = run(1, "failure", event: "workflow_dispatch", second: 9, name: "Release", extra: workflow)
+            let new = run(2, event: "workflow_dispatch", name: "Release", extra: workflow)
+            let page = runs([old, new, run(3, name: "Release", extra: #","workflow_id":8"#)])
+            let calls = Calls()
+            let api = source([branch: page, jobs(1): job("deploy_prod", "failure"), jobs(2): job("deploy_prod"), jobs(3): job("lint")], calls: calls)
+            let state = try #require(try await api.look([pin])[pin]?.get())
+            #expect(state.word == "Deployed" && !calls.all.contains(jobs(1)) && calls.all.contains(jobs(3)))
+            let memory = GitHubMemory(account: "sam", askedAt: when)
+            let watch = source(["/user": user, repos: book, mine: page, reviews: #"{"items":[]}"#, jobs(1): job("deploy_prod", "failure"), jobs(2): job("deploy_prod"), jobs(3): job("lint")])
+            let next = try await watch.look(memory, now: when, known: ["team/book:abc:1.1,3.1:FAILED"], comments: false)
+            #expect(next.finding.news?.first?.id == "team/book:abc:2.1,3.1:SUCCESS" && next.finding.news?.first?.isLate == false)
+            let same = try await watch.look(memory, now: when, known: ["team/book:abc:1.1,2.1,3.1:FAILED"], comments: false)
+            #expect(same.finding.news?.first?.isLate == true)
+        }
+    }
 
     @Test func ownRuns() async throws {
         let when = try now
