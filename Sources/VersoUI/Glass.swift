@@ -32,6 +32,34 @@ enum Glass {
     }
 }
 
+/// Apple's glass under a window's content. It casts a shadow of its own, and the straight edges of the window cut that off, which
+/// left a grey square behind the round corners. So nothing outside the rounded shape is drawn at all.
+final class Pane: NSView {
+    let glass = NSGlassEffectView()
+    var corner: CGFloat { didSet { shape() } }
+
+    init(_ surface: Surface) {
+        corner = surface.layer?.cornerRadius ?? 0
+        super.init(frame: surface.frame)
+        wantsLayer = true
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+        glass.style = .regular
+        glass.contentView = surface
+        glass.frame = bounds
+        glass.autoresizingMask = [.width, .height]
+        addSubview(glass)
+        shape()
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("Created in code only") }
+
+    private func shape() {
+        glass.cornerRadius = corner
+        layer?.cornerRadius = corner
+    }
+}
+
 /// What a window's content stands on: the theme's ground, as see-through as the user wants it, with a rounded outline.
 ///
 /// A layer of its own instead of a part of the SwiftUI view. The opacity slider then changes a single colour, and a window that
@@ -68,7 +96,7 @@ final class Surface: NSView {
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("Created in code only") }
 
     /// Laid out once for the final size. While travelling the page holds on to one edge. When opening and closing
-    /// it scales along with the header.
+    /// it is drawn smaller, along with the header.
     struct Destination: Equatable { var size: CGSize; var keepsRight = false, scales = false }
     var settled: Destination? { didSet { if settled != oldValue { place() } } }
 
@@ -78,10 +106,11 @@ final class Surface: NSView {
     private func place() {
         let size = settled?.size ?? bounds.size
         func put(_ view: NSView, _ frame: CGRect) { if view.frame != frame { view.frame = frame } }
-        // AppKit scales the whole layer, and converts clicks by exactly the same amount.
-        put(pages, bounds)
         let paper = settled?.scales == true ? size : bounds.size
-        if pages.bounds.size != paper { pages.bounds.size = paper }
+        put(pages, CGRect(origin: .zero, size: paper))
+        // Only the drawing. In a view with a scale of its own, lists round where they are at every step, and end up scrolled a little.
+        let drawn = paper.width > 0 && paper.height > 0 ? CATransform3DMakeScale(bounds.width / paper.width, bounds.height / paper.height, 1) : CATransform3DIdentity
+        if let layer = pages.layer, !CATransform3DEqualToTransform(layer.sublayerTransform, drawn) { layer.sublayerTransform = drawn }
         if let header { put(header, CGRect(x: 0, y: 0, width: paper.width, height: top)) }
         put(content, CGRect(x: settled?.keepsRight == true ? bounds.width - size.width : 0, y: top, width: size.width, height: max(0, size.height - top)))
     }
@@ -91,7 +120,7 @@ final class Surface: NSView {
         let radius = min(corner, min(bounds.width, bounds.height) / 3)
         if layer?.cornerRadius != radius {
             layer?.cornerRadius = radius
-            (window?.contentView as? NSGlassEffectView)?.cornerRadius = radius
+            (window?.contentView as? Pane)?.corner = radius
         }
         if glow != amount { glow = amount; outline() }
     }

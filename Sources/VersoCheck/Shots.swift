@@ -7,6 +7,7 @@ enum Shots {
     static func run(folder: String, theme: String, only: String?, palette: String?) async throws {
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         let line = PretendLine(), pushover = PretendPhone(), controller = try await makeController(pushover: pushover, line: line)
+        controller.prefs.dressesUp = false    // the same pictures all year
         controller.start()
         let model = controller.model
         controller.prefs.appearance = theme == "dark" ? .dark : .light
@@ -21,6 +22,7 @@ enum Shots {
         func shoot(_ screen: String, _ window: NSWindow?) async {
             guard wanted(screen) else { return }
             try? await Task.sleep(for: .milliseconds(400))
+            for _ in 1...60 where (window as? FloatingPanel)?.isTravelling == true { try? await Task.sleep(for: .milliseconds(30)) }
             guard let window, window.isVisible else { print("no visible window for \(screen): \(window.map { "\($0.frame) number \($0.windowNumber)" } ?? "nil")"); return }
             if window.frame.height < 20 || window.frame.width < 20 { print("\(screen) has an odd size: \(window.frame)") }
             Shell2.shoot(window, "\(folder)/\(screen)-\(theme).png")
@@ -35,7 +37,7 @@ enum Shots {
         await panel("ideas", .ideas)
         await panel("tasks", .tasks)
         await panel("detail", .tasks) { model.openIssue = controller.store.issues.first { $0.kind == .bug && $0.completedAt == nil }?.id }
-        await panel("reminders", .reminders) { model.reminderDraft = "book a table friday at 8pm #family" }
+        await panel("reminders", .reminders) { model.reminderDraft = "book a table tomorrow at 8pm #family" }
         await panel("editor", .reminders) { model.reminderDraft = ""; model.openReminder = controller.store.reminders.first { $0.title.hasPrefix("Pay") }?.id }
         await panel("watch", .watch) { model.watchPage = .list }
         await panel("json", .watch) { var draft = WatchDraft(kind: .json); draft.target = "https://api.example.com/v1/build"; draft.ruleKind = .above; draft.amount = "90"; model.editingWatch = draft }

@@ -342,22 +342,38 @@ extension Drive {
         func page(_ panel: FloatingPanel) -> CGSize { (panel.surface?.content.frame.size).map { CGSize(width: $0.width, height: $0.height + PanelHeader.height) } ?? .zero }
 
         let icon = controller.iconWindow
+        /// Nothing may be drawn outside the round corners, not even the shadow of the glass.
+        func isCut(_ window: FloatingPanel, _ corner: CGFloat) -> Bool {
+            guard let pane = window.contentView as? Pane else { return window.contentView === window.surface }
+            return pane.glass.cornerRadius == corner && pane.layer?.cornerRadius == corner && pane.layer?.masksToBounds == true && pane.glass.frame == pane.bounds
+        }
         func first(_ window: FloatingPanel) {
             let box = window.frame, figure = icon.figure, home = window.home
             expect(window.isOpen && window.isTravelling && solidity(window) == 1 && box.size == CGSize(width: 28, height: 28), "a solid square from the first frame", "\(box) \(solidity(window))")
             let x = min(max(figure.midX, home.minX + 14), home.maxX - 14), y = min(max(figure.midY, home.minY + 14), home.maxY - 14)
             expect(home.contains(box) && hypot(box.midX - x, box.midY - y) < 1, "at the figure", "\(box) \(figure) \(home)")
-            let radius = window.surface?.layer?.cornerRadius ?? 0, glass = window.contentView as? NSGlassEffectView
-            expect(abs(radius - 28.0 / 3) < 0.01 && (glass?.cornerRadius ?? radius) == radius, "even the little square has round corners", "\(radius)")
+            let radius = window.surface?.layer?.cornerRadius ?? 0
+            expect(abs(radius - 28.0 / 3) < 0.01 && isCut(window, radius), "even the little square has round corners", "\(radius)")
             expect(window.surface?.pages.alphaValue == 0 && (window.surface?.layer?.borderColor?.alpha ?? 0) > 0.95, "just the accent line and the glass")
+        }
+
+        /// How far every list is scrolled.
+        func lists(_ window: FloatingPanel) -> [CGFloat] {
+            func all(_ view: NSView) -> [NSScrollView] { (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(all) }
+            return window.contentView.map(all)?.map(\.contentView.bounds.minY) ?? []
+        }
+        /// How large the page is drawn.
+        func drawn(_ surface: Surface) -> CGSize {
+            guard let scale = surface.pages.layer?.sublayerTransform else { return .zero }
+            return CGSize(width: surface.pages.frame.width * scale.m11, height: surface.pages.frame.height * scale.m22)
         }
 
         func whole(_ window: FloatingPanel, corner: CGFloat = 16) {
             guard let surface = window.surface else { return expect(false, "it has a surface") }
-            let glass = window.contentView as? NSGlassEffectView, pages = surface.pages
+            let pages = surface.pages
             expect(window.isOpen && window.frame == window.home && !window.isTravelling && solidity(window) == 1 && surface.settled == nil, "solid and at rest", "\(window.frame) \(window.home)")
-            expect(pages.frame == pages.bounds && pages.bounds == surface.bounds && pages.alphaValue == 1 && pages.layer.map { CATransform3DIsIdentity($0.transform) } == true, "the scale is gone", "\(pages.frame) \(pages.bounds)")
-            expect(surface.layer?.cornerRadius == corner && (glass?.cornerRadius ?? corner) == corner && surface.layer?.borderColor == Theme.hex(Look.shared.side.ink, 0.13).cgColor, "ordinary corners and hairline", "\(String(describing: surface.layer?.borderColor))")
+            expect(pages.frame == pages.bounds && pages.bounds == surface.bounds && pages.alphaValue == 1 && pages.layer.map { CATransform3DIsIdentity($0.transform) && CATransform3DIsIdentity($0.sublayerTransform) } == true, "the scale is gone", "\(pages.frame) \(pages.bounds)")
+            expect(surface.layer?.cornerRadius == corner && isCut(window, corner) && surface.layer?.borderColor == Theme.hex(Look.shared.side.ink, 0.13).cgColor, "ordinary corners and hairline", "\(String(describing: surface.layer?.borderColor))")
         }
 
         func shut(_ window: FloatingPanel) {
@@ -378,17 +394,18 @@ extension Drive {
         func opening(_ window: FloatingPanel, in screen: NSScreen, vertical: Bool) {
             first(window)
             let goal = window.home, surface = window.surface
-            let header = surface?.header?.frame, content = surface?.content.frame
-            var frames = [window.frame], full = 0, steady = true, fits = true, scaled = true
+            let header = surface?.header?.frame, content = surface?.content.frame, scrolled = lists(window)
+            var frames = [window.frame], full = 0, steady = true, fits = true, scaled = true, still = true
             for i in 1...72 where window.isTravelling {
                 window.motion.advance(to: Double(i) / 120)
                 let box = window.frame
                 frames.append(box)
                 steady = steady && header == surface?.header?.frame && content == surface?.content.frame && page(window) == goal.size
+                still = still && lists(window) == scrolled
                 fits = fits && goal.insetBy(dx: -8, dy: -8).contains(box) && screen.visibleFrame.contains(box) && solidity(window) == 1
-                if let pages = surface?.pages {
-                    let view = pages.convert(pages.bounds, to: nil)
-                    scaled = scaled && abs(view.width - box.width) < 1 && abs(view.height - box.height) < 1
+                if let surface {
+                    let pages = surface.pages, size = drawn(surface)
+                    scaled = scaled && abs(size.width - box.width) < 1 && abs(size.height - box.height) < 1
                     if box.height < goal.height / 3 { scaled = scaled && pages.alphaValue == 0 }
                     if box.height > goal.height * 0.75 { scaled = scaled && pages.alphaValue == 1 }
                 }
@@ -402,6 +419,7 @@ extension Drive {
                 expect(zip(changes, changes.dropFirst()).count { $0 != $1 } <= 1, "an edge turns back at most once", "\(points)")
             }
             expect(steady && fits && scaled, "one layout, scaled in place, inside the screen", "\(steady) \(fits) \(scaled) \(goal)")
+            expect(still && !scrolled.isEmpty, "and lists stay where they are", "\(scrolled) \(lists(window))")
             expect(full <= 42 && !window.isTravelling, "98% by 350 ms, at rest by 600 ms", "\(full) \(frames.count)")
             print("    \(screen.backingScaleFactor)× \(Int(goal.width))×\(Int(goal.height)): 98% in \(full * 1000 / 120) ms, at rest in \((frames.count - 1) * 1000 / 120) ms")
             whole(window)
@@ -413,11 +431,6 @@ extension Drive {
         func turn(after time: Double) {
             panel.motion.advance(to: time)
             let box = panel.frame, speeds = panel.edges.map(\.velocity), open = panel.isOpen
-            if open, let header = panel.surface?.header {
-                let target = CGPoint(x: box.width * 0.9, y: box.height * (1 - PanelHeader.height / panel.home.height / 2))
-                let point = header.convert(target, from: nil)
-                expect(abs(point.x - panel.home.width * 0.9) < 1 && abs(point.y - PanelHeader.height / 2) < 1, "clicks arrive where the scaled header can be seen", "\(target) → \(point)")
-            }
             controller.togglePanel()
             expect(Shell2.passesClicks[ObjectIdentifier(panel)] == open && model.isOpen == !open, "clicks and the page follow the change of mind")
             expect(panel.isOpen != open && box == panel.frame && speeds.contains { abs($0) > 100 } && speeds == panel.edges.map(\.velocity), "turns round without a jump or losing speed", "\(box) → \(panel.frame) \(speeds)")
@@ -439,6 +452,33 @@ extension Drive {
                 shut(panel)
             }
         }
+
+        // Whoever knows where things are clicks before the window has got there.
+        let area = NSScreen.screens[0].visibleFrame
+        icon.setFrameOrigin(CGPoint(x: area.minX - IconWindow.margin, y: area.maxY - 76 - IconWindow.margin))
+        controller.showPanel(.ideas)
+        await rest()
+        if let tab = Hands(window: panel).find("Tasks")?.frame {
+            let middle = CGPoint(x: tab.midX, y: tab.midY)
+            func click(_ type: NSEvent.EventType) {
+                let place = panel.convertPoint(fromScreen: middle)
+                NSEvent.mouseEvent(with: type, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+                                   context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0).map(panel.sendEvent)
+            }
+            controller.closePanel()
+            await rest()
+            controller.showPanel(.ideas)
+            var time = 0.0
+            while panel.isTravelling, !panel.frame.insetBy(dx: 4, dy: 4).contains(middle) { time += 1.0 / 120; panel.motion.advance(to: time) }
+            expect(panel.isTravelling && model.tab == .ideas, "(the place of the tab is inside before the window has come to rest)", "\(time) \(panel.frame) \(tab)")
+            click(.leftMouseDown)
+            whole(panel)
+            await pause(60)
+            click(.leftMouseUp)
+            await eventually("the click finds what is there in the end") { model.tab == .tasks }
+        } else { expect(false, "the tab is there") }
+        controller.closePanel()
+        await rest()
         controller.prefs.panelSize = nil
         controller.placeIcon()
         controller.showPanel(.ideas)

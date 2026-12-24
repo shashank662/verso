@@ -46,14 +46,9 @@ class FloatingPanel: NSPanel {
         guard let surface else { return }
         let isSolid = Look.shared.isSolid
         surface.repaint()
-        if contentView != nil, (contentView is NSGlassEffectView) != isSolid { return }
-        (contentView as? NSGlassEffectView)?.contentView = nil
-        guard !isSolid else { contentView = surface; return }
-        let glass = NSGlassEffectView()
-        glass.style = .regular
-        glass.cornerRadius = surface.layer?.cornerRadius ?? 0
-        glass.contentView = surface
-        contentView = glass
+        if contentView != nil, (contentView is Pane) != isSolid { return }
+        (contentView as? Pane)?.glass.contentView = nil
+        contentView = isSolid ? surface : Pane(surface)
     }
 
     // MARK: Moving
@@ -239,6 +234,16 @@ class FloatingPanel: NSPanel {
     var onTab: ((Int) -> Void)?
     override func sendEvent(_ event: NSEvent) {
         guard way != .closing else { return }
+        // Whoever clicks while it still opens aims at where things will be. So they are there at once.
+        if way == .opening, motion.isRunning, [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) {
+            let point = convertPoint(toScreen: event.locationInWindow)
+            motion.finish()
+            if let click = NSEvent.mouseEvent(with: event.type, location: convertPoint(fromScreen: point), modifierFlags: event.modifierFlags, timestamp: event.timestamp,
+                                              windowNumber: windowNumber, context: nil, eventNumber: event.eventNumber, clickCount: event.clickCount, pressure: event.pressure) {
+                super.sendEvent(click)
+                return
+            }
+        }
         // Fields know Escape themselves. As long as none of them has the keyboard, nobody else may listen to it.
         if event.type == .keyDown, event.keyCode == 53, event.modifierFlags.isDisjoint(with: [.command, .control, .option]), !(firstResponder is NSTextView) { onCancel(); return }
         if let onTab, event.type == .keyDown, event.keyCode == 48, event.modifierFlags.isDisjoint(with: [.command, .control, .option]) {
