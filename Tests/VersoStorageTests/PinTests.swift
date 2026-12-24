@@ -161,15 +161,16 @@ struct PinTests {
 
     @Test func choosing() async throws {
         let server = try TestServer { _ in
-            .text(#"{"data":{"recent":{"nodes":[{"fullPath":"web/quiz"},{"fullPath":"web/books"}]},"known":{"nodes":[{"fullPath":"web/books","pipelines":{"nodes":[{"ref":"main"},{"ref":"refs/merge-requests/8/head"}]}}]}}}"#)
+            .text(#"{"data":{"recent":{"nodes":[{"id":"gid://gitlab/Project/3","fullPath":"web/quiz"},{"id":"gid://gitlab/Project/7","fullPath":"web/books"}]},"known":{"nodes":[{"id":"gid://gitlab/Project/9","fullPath":"web/shop","pipelines":{"nodes":[{"ref":"dev"},{"ref":"live"},{"ref":"live"}]}},{"id":"gid://gitlab/Project/7","fullPath":"web/books","pipelines":{"nodes":[{"ref":"main"},{"ref":"refs/merge-requests/8/head"}]}}]}}}"#)
         }
         let root = server.url("/code"), client = source(root)
         var watch = client.watch
-        watch.state.gitlab = GitLabMemory(account: "sam", projects: ["gid://gitlab/Project/7"])
+        watch.state.gitlab = GitLabMemory(account: "sam", projects: ["gid://gitlab/Project/7", "gid://gitlab/Project/9"])
         let picker = Pin.Source(watch, secrets: client.secrets, get: client.get)
         let list = try await picker.choices("")
-        #expect(list.map(\.project) == ["web/books", "web/books", "web/quiz"] && list.map(\.ref) == ["main", nil, nil])
-        #expect(server.requests[0].path.removingPercentEncoding?.contains("known: projects(ids: [\"gid://gitlab/Project/7\"]") == true)
+        // First the likely branch of every project, beginning where something was started last. GitLab itself answers in any order.
+        #expect(list.map { "\($0.name) \($0.ref ?? "any")" } == ["books main", "shop live", "quiz any", "books any", "shop dev", "shop any"], "\(list)")
+        #expect(server.requests[0].path.removingPercentEncoding?.contains("known: projects(ids: [\"gid://gitlab/Project/7\", \"gid://gitlab/Project/9\"]") == true)
         _ = try await picker.choices("qu\"iz")
         let query = try #require(server.requests.last?.path.removingPercentEncoding)
         #expect(query.contains(#"search: "qu\"iz""#) && !query.contains("known:"))

@@ -22,7 +22,13 @@ final class PinDesk {
     @ObservationIgnored private weak var menu: NSMenu?
     private(set) var asleep = false
     private(set) var asking = false
+    /// The server somebody is choosing from.
     var picking: String?
+    /// What there is to choose from before anybody has typed, by server.
+    private(set) var offers = [String: [Pin]]()
+    private(set) var trouble: Pin.Problem?
+    @ObservationIgnored private var offeredAt = [String: Date]()
+    @ObservationIgnored private var offering: Task<Void, Never>?
     private struct Reading {
         var watch: Int, version: Int, state: Pin.State? = nil, read: Date? = nil, problem: Pin.Problem? = nil
     }
@@ -52,7 +58,7 @@ final class PinDesk {
     }
 
     private func cancel() { work?.cancel(); work = nil; asking = false }
-    func sleep() { asleep = true; cancel() }
+    func sleep() { asleep = true; cancel(); offering?.cancel(); offering = nil }
     func wake() { if !stopped { asleep = false } }
     func stop() { stopped = true; sleep() }
 
@@ -72,19 +78,43 @@ final class PinDesk {
                 for await (started, answers) in group {
                     // A cancelled request can still answer, even after a new one has finished.
                     guard !Task.isCancelled else { return }
-                    for (pin, answer) in answers {
-                        guard let current = watch(pin.server), current.id == started.id, current.headerVersion == started.headerVersion else { continue }
-                        var result = reading(pin) ?? Reading(watch: current.id, version: current.headerVersion)
-                        switch answer {
-                        case .success(let state): (result.state, result.read, result.problem) = (state, .now, nil)
-                        case .failure(let error): result.problem = error
-                        }
-                        readings[pin] = result
-                    }
+                    keep(answers, from: started)
                     updateMenu()
                 }
             }
             if !Task.isCancelled { last = clock(); asking = false; work = nil }
+        }
+    }
+
+    private func keep(_ answers: Pin.Answers, from started: Watch) {
+        for (pin, answer) in answers {
+            guard let current = watch(pin.server), current.id == started.id, current.headerVersion == started.headerVersion else { continue }
+            var result = reading(pin) ?? Reading(watch: current.id, version: current.headerVersion)
+            switch answer {
+            case .success(let state): (result.state, result.read, result.problem) = (state, .now, nil)
+            case .failure(let error): result.problem = error
+            }
+            readings[pin] = result
+        }
+    }
+
+    // MARK: Choosing
+
+    /// GitLab takes seconds to list projects. So this is asked for as soon as somebody may want to choose, and kept for a while. After
+    /// that it finds out how the likely ones are doing, to be seen before anything is pinned.
+    func prepare(_ server: String) {
+        guard !asleep, offering == nil, watch(server) != nil, clock().timeIntervalSince(offeredAt[server] ?? .distantPast) > 300 else { return }
+        offering = Task {
+            do throws(Pin.Problem) {
+                let pins = try await choices("", server: server)
+                guard !Task.isCancelled else { return }
+                (offers[server], offeredAt[server], trouble) = (pins, clock(), nil)
+                if let watch = watch(server) {
+                    let answers = await Pin.Source(watch, secrets: secrets, get: get).look(Array(pins.prefix(8)))
+                    if !Task.isCancelled { keep(answers.filter { if case .success = $0.value { true } else { false } }, from: watch) }
+                }
+            } catch { if !Task.isCancelled { trouble = error } }
+            if !Task.isCancelled { offering = nil }
         }
     }
 
@@ -102,7 +132,8 @@ final class PinDesk {
             list.remove(at: index)
             prefs.savePins(list)
             guard prefs.pins == list else { return }
-            readings[pin] = nil
+            // Still among the suggestions, so how it is doing can still be seen.
+            if offers[pin.server]?.contains(pin) != true { readings[pin] = nil }
             if asking { cancel(); look() }
             model.say("Pipeline unpinned") { [weak self] in self?.insert(pin, at: index) }
         } else if list.count == Pin.limit { model.say("You can pin up to eight pipelines.") }

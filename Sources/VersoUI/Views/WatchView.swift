@@ -25,7 +25,7 @@ struct WatchView: View {
                     if model.watchPage == .alerts, !alerts.isEmpty { Button("Clear", action: model.clearAlerts).buttonStyle(QuietButtonStyle()) }
                     Menu {
                         ForEach(model.watchKinds) { kind in Button { model.edit(WatchDraft(kind: kind)) } label: { Image(systemName: kind.symbol); Text(kind.title) } }
-                        if model.store.watches.contains(where: { $0.pinServer != nil }) {
+                        if model.pinServer != nil {
                             Divider()
                             Button("Pin a pipeline…", systemImage: "pin") { model.pickPipeline() }
                         }
@@ -48,7 +48,9 @@ struct WatchView: View {
             if shown.isEmpty { EmptyNote(title: "No matches", text: "Nothing fits these filters together.") }
             ScrollView {
                 LazyVStack(spacing: 8) {
-                    if !model.watchFilter.isActive, let desk = model.pins, !desk.visible.isEmpty { PinsView(model: model, desk: desk) }
+                    if !model.watchFilter.isActive {
+                        if let desk = model.pins, !desk.visible.isEmpty { PinsView(model: model, desk: desk) } else if model.pinServer != nil, model.prefs.offersPins { PinOffer(model: model) }
+                    }
                     ForEach(shown) { WatchRow(watch: $0, model: model) }
                 }.padding(.horizontal, Theme.gutter).padding(.bottom, 56)
             }
@@ -140,6 +142,7 @@ struct WatchRow: View {
         .overlay(alignment: .bottomTrailing) {
             RowButtons(when: isHovering) {
                 if !watch.source.isInstant, !watch.paused, model.engine.waits(watch) == nil { IconButton(symbol: "arrow.clockwise", name: "Check now") { model.engine.checkNow(watch.id) } }
+                if let server = watch.pinServer { IconButton(symbol: "pin", name: "Pin a pipeline of \(watch.name)…") { model.pickPipeline(server) } }
                 IconButton(symbol: watch.paused ? "play" : "pause", name: watch.paused ? "Resume" : "Pause") { var changed = watch; changed.paused.toggle(); model.store.updateWatch(changed) }
                 LabelButton(labels: watch.labels, known: model.store.allLabels) { var changed = watch; changed.labels = $0; model.store.updateWatch(changed) }
                 Menu { menu } label: { Image(systemName: "ellipsis").frame(width: 26, height: 26).contentShape(.rect) }

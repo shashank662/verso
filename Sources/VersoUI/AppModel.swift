@@ -424,9 +424,19 @@ public final class AppModel {
 
     // MARK: Watches
 
+    /// Where pipelines can be pinned. nil without GitLab.
+    var pinServer: String? { store.watches.lazy.compactMap(\.pinServer).first }
+
+    func preparePins() {
+        if pins == nil { pins = PinDesk(store, prefs, engine) }
+        if let server = pinServer { pins?.prepare(server) }
+    }
+
     func pickPipeline(_ server: String? = nil) {
         if pins == nil { pins = PinDesk(store, prefs, engine) }
-        pins?.picking = server ?? pins?.servers.first
+        // Where the pins are, so that they are what can be seen afterwards.
+        (watchPage, watchFilter) = (.list, Filter())
+        pins?.picking = server ?? pinServer
     }
 
     func edit(_ draft: WatchDraft) { (editingWatch, watchBefore) = (draft, draft) }

@@ -135,6 +135,8 @@ public final class Preferences {
     /// What was said from the calendars and answered, and on which day. Only fingerprints, no names.
     var heard: [String: String] { didSet { if heard != oldValue { save("calendar.heard", heard) } } }
 
+    /// Until something is pinned, a line in Watch says that it can be done.
+    var offersPins: Bool { didSet { store.set("pins.offered", offersPins ? "1" : "0") } }
     private(set) var pins: [Pin]
     func savePins(_ new: [Pin]) {
         guard let text = encoded(new) else { return }
@@ -205,6 +207,7 @@ public final class Preferences {
         dayProfile = decoded("calendar.profile")
         heard = decoded("calendar.heard") ?? [:]
         pins = store.setting("pins").map(Pin.saved) ?? []
+        offersPins = flag("pins.offered", true)
         language = store.setting("voice.language") ?? Locale.current.identifier
         transcribes = flag("voice.transcribe", true)
         asks = flag("ask.on", true)

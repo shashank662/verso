@@ -1028,6 +1028,7 @@ public final class Controller {
         add("Write something down", .capture) { [weak self] in self?.showCapture() }
         add(voice.isRecording ? "Stop recording" : "Record a voice note", .voice) { [weak self] in self?.toggleVoice() }
         if model.ask.isAvailable { add("Ask an assistant", .ask) { [weak self] in self?.showCapture(.ask) } }
+        if model.pinServer != nil { add("Pin a pipeline…") { [weak self] in self?.showPanel(.watch); self?.model.pickPipeline() } }
         menu.addItem(.separator())
         for tab in model.tabs { add(tab.title) { [weak self] in self?.showPanel(tab) } }
         menu.addItem(.separator())

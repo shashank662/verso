@@ -69,9 +69,25 @@ extension Drive {
         hands.window.setContentSize(Preferences.smallestPanel)
         func menu() -> NSMenu { controller.iconWindow.icon.makeMenu() }
         func done() async { await eventually("the look ends", seconds: 2) { !desk.asking } }
+        // Nobody has to know about it: it says so where the pins will be, and it has asked already when somebody clicks.
+        let offer = "Pin a pipeline and see here if it’s deployed"
+        expect(await hands.sees(offer), "the page says that it can be done")
+        await eventually("and has found out what there is") { desk.offers[git.server]?.isEmpty == false && desk.state(git.pin(2)) != nil }
+        let asked = git.calls
         desk.look()
-        expect(menu().items.first?.title.hasPrefix("Write something down") == true && git.calls == 0, "without pins there is nothing to ask", "\(menu().items.first?.title ?? "none"), \(git.calls)")
-        model.pickPipeline()
+        await pause()
+        expect(menu().items.first?.title.hasPrefix("Write something down") == true && git.calls == asked, "without pins there is nothing else to ask", "\(menu().items.first?.title ?? "none"), \(git.calls)")
+        model.watchPage = .alerts
+        guard let entry = menu().items.firstIndex(where: { $0.title == "Pin a pipeline…" }) else { return expect(false, "the figure’s menu offers it as well") }
+        let figure = menu()
+        figure.performActionForItem(at: entry)
+        expect(desk.picking == git.server && model.isOpen && model.tab == .watch && model.watchPage == .list, "the figure’s menu leads there from any page")
+        await hands.click("Done pinning")
+        await hands.click(offer)
+        let row = await hands.waitFor("Pin books/quiz, staging-temp")
+        expect(row?.value == "Deployed" && git.calls == asked, "the list is there at once, and says how each is doing", "\(row?.value ?? "none"), \(git.calls - asked) more")
+        await hands.enter()
+        expect(model.prefs.pins.isEmpty, "Return in the empty field pins nothing")
         expect(await hands.click("Pin books/quiz, staging-temp"), "pin from the list")
         await done()
         expect(desk.state(pin)?.word == "Deployed" && store.watches.first?.paused == true, "a paused watch still lends its sign-in")
@@ -114,6 +130,7 @@ extension Drive {
         expect(desk.picking == nil, "Done returns to the list")
         await done()
         // Leave one branch so each look is a single question.
+        expect(hands.find(offer) == nil, "with pins there is no need for the offer")
         for other in desk.visible.dropFirst() { desk.toggle(other, model: model) }
         await done()
         model.show(.ideas)
@@ -170,7 +187,7 @@ extension Drive {
         desk.toggle(pin, model: model)
         git.waiting?.resume(); git.waiting = nil
         await pause()
-        expect(desk.state(pin) == nil && desk.visible.isEmpty, "unpinning drops answers still on their way")
+        expect(!desk.asking && desk.visible.isEmpty, "unpinning drops answers still on their way")
         model.undo(); await done()
         for i in 1...8 {
             desk.toggle(Pin(server: git.server, project: "books/" + String(repeating: "long-name", count: 12) + "\(i)", ref: pin.ref), model: model)

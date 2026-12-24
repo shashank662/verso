@@ -251,7 +251,7 @@ extension Pin {
 
     private struct Project: Decodable {
         struct Build: Decodable { var refName: String? }
-        var name: String?, fullPath: String?, pipelines: GitLab.Answer.List<Pipeline>?, pipeline: Pipeline?, job: Build?
+        var id: String?, name: String?, fullPath: String?, pipelines: GitLab.Answer.List<Pipeline>?, pipeline: Pipeline?, job: Build?
     }
 
     public typealias Answers = [Pin: Result<State, Problem>]
@@ -356,7 +356,7 @@ extension Pin {
 
         @concurrent public func choices(_ text: String) async throws(Problem) -> [Pin] {
             let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            let fields = "fullPath name pipelines(first: 30) { nodes { ref } }"
+            let fields = "id fullPath name pipelines(first: 30) { nodes { ref } }"
             if text.contains("://") {
                 let link = try Pin.link(text, server: server), pin = link.pin
                 if let ref = pin.ref {
@@ -370,18 +370,22 @@ extension Pin {
                 guard branch.ref != nil, branch.isValid else { throw .branch }
                 return [branch]
             }
-            let ids = (watch.state.gitlab?.projects ?? []).filter { $0.wholeMatch(of: /gid:\/\/gitlab\/Project\/\d+/) != nil }.map(quote)
-            let known = !text.isEmpty || ids.isEmpty ? "" : "known: projects(ids: [\(ids.joined(separator: ", "))], first: 30) { nodes { \(fields) } }"
+            let ids = (watch.state.gitlab?.projects ?? []).filter { $0.wholeMatch(of: /gid:\/\/gitlab\/Project\/\d+/) != nil }
+            let known = !text.isEmpty || ids.isEmpty ? "" : "known: projects(ids: [\(ids.map(quote).joined(separator: ", "))], first: 30) { nodes { \(fields) } }"
             let search = text.isEmpty ? "" : ", search: \(quote(text))" + (text.contains("/") ? ", searchNamespaces: true" : "")
             let result = try await ask("\(known) recent: projects(membership: true, sort: \"latest_activity_desc\", first: 20\(search)) { nodes { \(fields) } }")
             let lists = ["known", "recent"].compactMap { result[$0] }.compactMap { try? JSONDecoder().decode(GitLab.Answer.List<Project>.self, from: $0) }
             guard lists.contains(where: { $0.nodes != nil }) else { throw .away }
-            var seen = Set<String>(), choices = [Pin]()
-            for project in lists.flatMap(\.all) {
+            // GitLab answers in an order of its own. Where somebody has started something last comes first.
+            func place(_ project: Project) -> Int { ids.firstIndex(of: project.id ?? "") ?? ids.count }
+            var seen = Set<String>(), choices = [[Pin]]()
+            for project in lists.flatMap(\.all).enumerated().sorted(by: { (place($0.element), $0.offset) < (place($1.element), $1.offset) }).map(\.element) {
                 guard let path = project.fullPath, seen.insert(path).inserted else { continue }
-                choices += Pin(server: server, project: path).choices(project.pipelines?.all.compactMap(\.ref) ?? [], most: text.isEmpty ? 5 : .max)
+                choices.append(Pin(server: server, project: path).choices(project.pipelines?.all.compactMap(\.ref) ?? [], most: text.isEmpty ? 5 : .max))
             }
-            return choices
+            // The likely one of each project on top, so that nobody has to look for it. Everything else follows after that.
+            let likely = text.isEmpty ? choices.prefix(8).compactMap(\.first) : []
+            return likely + choices.flatMap { $0 }.filter { !likely.contains($0) }
         }
     }
 }
