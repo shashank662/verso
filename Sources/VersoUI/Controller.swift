@@ -47,6 +47,9 @@ public final class Controller {
     private var remembersNotes = false
     private var hiding: Task<Void, Never>?
     private var iconLoad: Task<Void, Never>?
+    private var outfitDate = Date.now
+    private var outfitPose: Pose?
+    private var fitting: Outfit.Fitting?
     private var actLoad: Task<Void, Never>?
     private var glassWatch: NSKeyValueObservation?, nightWatch: NSKeyValueObservation?
     private var resizeWatch: (any NSObjectProtocol)?
@@ -96,7 +99,8 @@ public final class Controller {
 
     // MARK: Starting
 
-    public func start() {
+    public func start(now: Date = .now) {
+        outfitDate = now
         connect()
         if prefs.usesBubble, let until = prefs.announcedUntil { lastLook = min(until, .now) } else { prefs.announcedUntil = lastLook }
         applyLook()
@@ -144,6 +148,7 @@ public final class Controller {
         model.calendars.stop()
         phone.stop()
         hotkeys.clear()
+        iconLoad?.cancel()
         motion?.stop()
         returnWatch?.cancel()
         vigil?.cancel()
@@ -338,6 +343,7 @@ public final class Controller {
     private func observePreferences() {
         let prefs = prefs, model = model, voice = voice, store = store
         observe({ [prefs.iconSize] }) { $0.resizeIcon(); $0.loadIcon() }
+        observe({ [prefs.celebrates, prefs.dressesUp, prefs.skippedDays, prefs.poses] }) { $0.refreshOutfit() }
         observe({ [prefs.iconBackground, prefs.isCartoon] }) { $0.loadIcon() }
         iconWindow.icon.opacity = prefs.iconOpacity
         observe({ [prefs.iconOpacity] }) { $0.iconWindow.icon.opacity = prefs.iconOpacity }
@@ -509,6 +515,7 @@ public final class Controller {
         let side = prefs.iconSize + 2 * IconWindow.margin
         iconWindow.setFrame(CGRect(x: middle.x - side / 2, y: middle.y - side / 2, width: side, height: side), display: true)
         if prefs.place != nil { rememberPlace() } else { placeIcon() }
+        fitBubble()
         // Its slider is in there, so it stays, and moves up and down with his head.
         if welcome?.isVisible == true { showWelcome(true) }
     }
@@ -530,10 +537,24 @@ public final class Controller {
         Look.shared.use(isDark: NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
     }
 
+    private var season: Pose? {
+        guard prefs.celebrates, prefs.dressesUp, !isCareful else { return nil }
+        return Festival.outfit(on: outfitDate, calendar: store.calendar, but: prefs.skippedDays)?.pose
+    }
+
+    private func refreshOutfit() {
+        let pose = season, file = pose.flatMap { prefs.poses[$0.rawValue] }
+        if prefs.iconFile == nil ? pose != outfitPose : file != fitting?.festive.lastPathComponent { loadIcon() }
+    }
+
     private func loadIcon() {
+        guard !isStopped else { return }
+        outfitPose = season
         guard let name = prefs.iconFile, !isCareful else {
             iconLoad?.cancel()
-            iconWindow.icon.showMascot()
+            fitting = nil
+            iconWindow.icon.showMascot(wearing: outfitPose)
+            fitBubble()
             iconAccent = nil
             applyLook()
             arrive()
@@ -541,6 +562,11 @@ public final class Controller {
         }
         let url = store.home.icon.appending(path: name), size = prefs.iconSize, background = prefs.iconBackground, isCartoon = prefs.isCartoon
         let scale = iconWindow.screen?.backingScaleFactor ?? 2, isResting = Resting.applies(to: url) && background != .circle
+        if let pose = outfitPose, let file = prefs.poses[pose.rawValue] {
+            let festive = store.home.icon.appending(path: file)
+            if fitting?.idle != url || fitting?.festive != festive { fitting = Outfit.Fitting(idle: url, festive: festive) }
+        } else { fitting = nil }
+        let fitting = fitting
         iconLoad?.cancel()
         iconLoad = Task { [weak self] in
             // Dragging the size slider asks many times a second. Only the last one is worth decoding.
@@ -551,6 +577,12 @@ public final class Controller {
                     : IconLoader.load(url, size: size, scale: scale, background: background, cartoon: isCartoon) else { return nil }
                 return (frames, IconLoader.accent(of: frames).map { Accent(light: NSColor(cgColor: $0.light) ?? Theme.accentLight, dark: NSColor(cgColor: $0.dark) ?? Theme.accentDark) })
             }.value
+            guard !Task.isCancelled else { return }
+            var dressed: Outfit.Dressed?
+            if let fitting, let loaded {
+                let stance = IconView.stance(of: loaded.0, at: size)
+                dressed = try? await fitting.dress(stance, size: size, scale: scale, margin: IconWindow.margin)
+            }
             guard let self, !Task.isCancelled else { return }
             guard let loaded else {
                 iconWindow.icon.showMascot()
@@ -559,7 +591,8 @@ public final class Controller {
                 say(SpeechNote(title: "Your icon couldn’t be opened", text: "Its file may be damaged, so I’m standing in for it.", lasts: 6))
                 return
             }
-            iconWindow.icon.show(loaded.0, isResting: isResting)
+            iconWindow.icon.show(loaded.0, isResting: isResting, outfit: dressed)
+            fitBubble()
             iconAccent = loaded.1
             applyLook()
             arrive()
@@ -1558,6 +1591,8 @@ public final class Controller {
 
     /// Greets a special day, once, as soon as somebody is there.
     func celebrate(now: Date = .now) {
+        outfitDate = now
+        refreshOutfit()
         let day = WrapUp.day(now, store.calendar)
         guard prefs.celebrates, prefs.celebratedDay != day, !isStopped, !isCareful, welcome == nil, let festival = Festival.on(day, but: prefs.skippedDays), isHere() else { return }
         prefs.celebratedDay = day

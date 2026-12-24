@@ -172,6 +172,45 @@ enum SheetTool {
         try SpriteSheet.write(animated, to: URL(filePath: folder).appending(path: "resting.png"))
     }
 
+    /// The resting figure at 90 points on a Retina screen, enlarged three times. The lines mark the eyes and soles.
+    static func outfit(_ file: String, _ costumes: [String], to target: String) throws {
+        let size: CGFloat = 90, scale: CGFloat = 2, margin = IconWindow.margin, side = size + 2 * margin
+        let url = URL(filePath: file), idle = try Outfit.pictures(url), usual = try Resting.load(url, size: size, scale: scale, cartoon: false)
+        let view = IconView(size: size)
+        view.show(usual, isResting: true)
+        let stance = view.stance, width = side * CGFloat(costumes.count + 1)
+        guard let page = CGContext(data: nil, width: Int(width * 6), height: Int(side * 12), bitsPerComponent: 8, bytesPerRow: 0,
+                                   space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw IconProblem.unreadable }
+        page.scaleBy(x: 6, y: 6)
+        page.interpolationQuality = .high
+        page.setFillColor(Theme.hex(0x232638).cgColor); page.fill(CGRect(x: 0, y: 0, width: width, height: side * 2))
+        let shut = (Double(Resting.moments.prefix { $0.eyes != 2 }.count) + 0.5) / Resting.rate
+        func draw(_ loop: IconFrames, _ column: Int) {
+            var time = 0.0
+            let blink = loop.durations.firstIndex { time += $0; return time > shut } ?? 0
+            let w = loop.pointSize.width, h = loop.pointSize.height
+            for (row, image) in [loop.images[blink], loop.images[0]].enumerated() {
+                page.draw(image, in: CGRect(x: CGFloat(column) * side + (side - w) / 2, y: CGFloat(row) * side + (side - h) / 2, width: w, height: h))
+            }
+        }
+        draw(usual, 0)
+        for (i, name) in costumes.enumerated() {
+            let festive = try Outfit.pictures(URL(filePath: name)), start = ContinuousClock.now
+            guard let cut = Outfit.choose(idle: idle, festive: festive) else { throw IconProblem.unreadable }
+            let took = ContinuousClock.now - start
+            guard let dressed = cut.draw(idle: idle, festive: festive, stance: stance, size: size, scale: scale, margin: margin) else { throw IconProblem.unreadable }
+            print("Column \(i + 2): picture \(cut.index + 1), \(cut.blinks ? "blinks" : "eyes unchanged"), analysis \(took), with loop \(ContinuousClock.now - start)")
+            draw(dressed.frames, i + 1)
+        }
+        let eyes = Outfit.Face(idle).map { ($0.foot.y - $0.eyes.midY) * stance.height / $0.height } ?? stance.height * 0.7
+        page.setFillColor(CGColor(srgbRed: 0.45, green: 0.85, blue: 1, alpha: 0.44))
+        for row in [0, side] { for line in [0, eyes] {
+            page.fill(CGRect(x: 0, y: row + margin + stance.bottom + line, width: width, height: 0.25))
+        } }
+        guard let image = page.makeImage(), let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { throw IconProblem.unreadable }
+        try data.write(to: URL(filePath: target))
+    }
+
     /// Every move next to the idle figure, at the size and place it has on screen. The box is the icon's own square, the line
     /// is the floor. Takes files that were already cut.
     static func strip(idle: String, acts: [String], to target: String) throws {

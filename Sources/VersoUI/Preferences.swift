@@ -100,6 +100,7 @@ public final class Preferences {
 
     /// Celebrates special days, and the last one that he did.
     var celebrates: Bool { didSet { store.set("days.on", celebrates ? "1" : "0") } }
+    var dressesUp: Bool { didSet { store.set("days.dress", dressesUp ? "1" : "0") } }
     var celebratedDay: String { didSet { store.set("days.last", celebratedDay) } }
     /// Those that somebody has nothing to do with. Eid is there for whoever celebrates it, and off until then.
     var skippedDays: Set<String> { didSet { save("days.skipped", skippedDays.sorted()) } }
@@ -167,6 +168,7 @@ public final class Preferences {
         wrapUpMinutes = (0..<24 * 60).contains(minutes) ? minutes : WrapUp.standardMinutes
         wrappedUpDay = store.setting("wrapup.day") ?? ""
         celebrates = flag("days.on", true)
+        dressesUp = flag("days.dress", true)
         celebratedDay = store.setting("days.last") ?? ""
         skippedDays = decoded("days.skipped") ?? []
         calendarChoices = decoded("calendar.choices") ?? CalendarChoices()

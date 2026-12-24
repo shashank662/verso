@@ -47,20 +47,36 @@ enum Resting {
         return breath(1, blinks: 1) + breath(0.8, blinks: 0) + breath(1, blinks: 2) + breath(deepest, blinks: 1)
     }()
 
-    /// `poses` are twice as large as what comes out. nil when there is no figure in them.
-    static func loop(_ poses: IconFrames, side: CGFloat, scale: CGFloat) -> IconFrames? {
+    /// The same point at the feet in the drawing and on screen, in pixels from the top left. A hat needs room
+    /// above the head, but the breath should still lift it just as far.
+    struct Fit {
+        let foot: CGPoint, at: CGPoint, height: Double, ratio: Double
+    }
+    static let headroom = lift * deepest
+
+    static func loop(_ poses: IconFrames, side: CGFloat, scale: CGFloat, fit: Fit? = nil) -> IconFrames? {
         let sources = poses.images.prefix(3).compactMap(SpriteSheet.Pixels.init)
-        guard let first = sources.first, let area = first.content(in: (0..<first.width, 0..<first.height)) else { return nil }
-        let feet = first.content(in: (area.x, area.y.upperBound - max(1, area.y.count / 10)..<area.y.upperBound)) ?? area
-        let shrink = side / CGFloat(max(first.width, first.height))
-        let width = max(1, Int((CGFloat(first.width) * shrink).rounded())), height = max(1, Int((CGFloat(first.height) * shrink).rounded()))
+        guard let first = sources.first else { return nil }
+        let width: Int, height: Int, place: Fit
+        if let fit {
+            width = max(1, Int(side.rounded())); height = width
+            place = fit
+        } else {
+            guard let area = first.content(in: (0..<first.width, 0..<first.height)) else { return nil }
+            let feet = first.content(in: (area.x, area.y.upperBound - max(1, area.y.count / 10)..<area.y.upperBound)) ?? area
+            let shrink = side / CGFloat(max(first.width, first.height))
+            width = max(1, Int((CGFloat(first.width) * shrink).rounded())); height = max(1, Int((CGFloat(first.height) * shrink).rounded()))
+            let ratio = Double(first.width) / Double(width), foot = CGPoint(x: Double(feet.x.lowerBound + feet.x.upperBound) / 2, y: Double(area.y.upperBound))
+            let bottom = Double(first.height) - (Double(first.height) - foot.y) / (1 + headroom)
+            place = Fit(foot: foot, at: CGPoint(x: foot.x / ratio, y: bottom / ratio), height: Double(area.y.count), ratio: ratio * (1 + headroom))
+        }
         var drawn: [Moment: CGImage] = [:]
         var images: [CGImage] = [], durations: [Double] = []
         for moment in moments {
+            if Task.isCancelled { return nil }
             // Without pictures for a blink, the eyes stay open.
             let wanted = Moment(air: moment.air, eyes: min(moment.eyes, sources.count - 1))
-            guard let image = drawn[wanted] ?? draw(sources[wanted.eyes], width, height, bottom: area.y.upperBound, tall: area.y.count, middle: Double(feet.x.lowerBound + feet.x.upperBound) / 2,
-                                                    air: Double(wanted.air) / Double(steps)) else { return nil }
+            guard let image = drawn[wanted] ?? draw(sources[wanted.eyes], width, height, place, air: Double(wanted.air) / Double(steps)) else { return nil }
             drawn[wanted] = image
             if images.last === image { durations[durations.count - 1] += 1 / rate } else { images.append(image); durations.append(1 / rate) }
         }
@@ -68,15 +84,13 @@ enum Resting {
     }
 
     /// Draws one state of the breath. `air` is 0 when breathed out, 1 for an ordinary breath.
-    private static func draw(_ source: SpriteSheet.Pixels, _ width: Int, _ height: Int, bottom: Int, tall: Int, middle: Double, air: Double) -> CGImage? {
+    private static func draw(_ source: SpriteSheet.Pixels, _ width: Int, _ height: Int, _ place: Fit, air: Double) -> CGImage? {
         func smooth(_ x: Double) -> Double { let t = min(max(x, 0), 1); return t * t * (3 - 2 * t) }
         /// Nothing moves below the hips. From there to the shoulders the body gets longer, and the head goes along as it is.
         func rise(_ u: Double) -> Double { lift * air * smooth((u - 0.20) / 0.34) }
         func chest(_ u: Double) -> Double { let d = (u - 0.40) / 0.11; return widening * air * exp(-d * d) }
 
-        // A little smaller than the space there is, so the deepest breath still fits in.
-        let fit = 1 / (1 + lift * deepest), ratio = Double(source.width) / Double(width)
-        let tall = Double(tall), floor = Double(bottom)
+        let tall = place.height, floor = place.foot.y, middle = place.foot.x
         var result = SpriteSheet.Pixels(width: width, height: height)
         let (sw, sh) = (source.width, source.height)
         source.bytes.withUnsafeBufferPointer { from in
@@ -85,7 +99,7 @@ enum Resting {
                     // Four samples for each pixel keep the outlines clean.
                     var rows: [(y: Double, stretch: Double)] = []
                     for part in [0.25, 0.75] {
-                        let above = (floor - (Double(y) + part) * ratio) / fit - (floor - Double(sh)) * (1 / fit - 1)
+                        let above = (place.at.y - Double(y) - part) * place.ratio
                         let out = above / tall
                         // Where in the resting figure does this come from? Closes in quickly, since the breath is small.
                         var u = out
@@ -96,7 +110,7 @@ enum Resting {
                         var sum = (0.0, 0.0, 0.0, 0.0)
                         for row in rows {
                             for part in [0.25, 0.75] {
-                                let sx = middle + ((Double(x) + part) * ratio - middle) / fit / row.stretch - 0.5, sy = row.y - 0.5
+                                let sx = middle + (Double(x) + part - place.at.x) * place.ratio / row.stretch - 0.5, sy = row.y - 0.5
                                 let x0 = Int(sx.rounded(.down)), y0 = Int(sy.rounded(.down)), fx = sx - Double(x0), fy = sy - Double(y0)
                                 for (dx, dy, weight) in [(0, 0, (1 - fx) * (1 - fy)), (1, 0, fx * (1 - fy)), (0, 1, (1 - fx) * fy), (1, 1, fx * fy)] {
                                     let px = x0 + dx, py = y0 + dy

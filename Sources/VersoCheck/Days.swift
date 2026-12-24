@@ -3,8 +3,104 @@ import AppKit
 @testable import VersoUI
 
 extension Drive {
+    /// A hat on a small, made-up character. Go through the actual icon, stage and speech bubble.
+    private static func outfits() async throws {
+        let folder = Home(root: FileManager.default.temporaryDirectory.appending(path: "verso-outfits-\(UUID().uuidString)", directoryHint: .isDirectory))
+        try Store(home: folder).set("icon.size", "48")
+        let controller = try await makeController(demo: false, at: folder), prefs = controller.prefs, window = controller.iconWindow, icon = window.icon
+        defer { finish(controller) }
+        let home = controller.store.home.icon, calendar = controller.store.calendar
+        func day(_ n: Int) -> Date { Due(text: "2026-12-\(n)")!.date(calendar: calendar) }
+        func draw(_ eyes: Int, hat: Int = 0) -> CGImage {
+            let pen = CGContext(data: nil, width: 160, height: 240, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            pen.setFillColor(Theme.hex(0x5588FF).cgColor)
+            pen.fill(CGRect(x: 45, y: 0, width: 70, height: 110))
+            pen.fill(CGRect(x: 20, y: 90, width: 120, height: 110))
+            pen.setFillColor(CGColor(gray: 0, alpha: 1))
+            for x in [45, 99] { pen.fill(CGRect(x: x, y: 133 + eyes * 3, width: 16, height: 16 - eyes * 6)) }
+            pen.setFillColor(Theme.hex(0xFF4422).cgColor)
+            pen.fill(CGRect(x: 18, y: 200, width: 124, height: hat))
+            return pen.makeImage()!
+        }
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try SpriteSheet.write((0...2).map { (draw($0), 0.2) }, to: home.appending(path: "blue.rest.png"))
+        try SpriteSheet.write([(draw(0, hat: 24), 1)], to: home.appending(path: "hat.png"))
+        try SpriteSheet.write([(draw(0, hat: 10), 1)], to: home.appending(path: "cap.png"))
+        try SpriteSheet.write([(draw(0), 0.2), (draw(2), 0.25)], to: home.appending(path: "wave.png"))
+        prefs.add(Persona(name: "Blue", file: "blue.rest.png", poses: ["christmas": "hat.png", "done": "wave.png"]))
+        prefs.become("Blue")
+        prefs.accentFromIcon = true
+        prefs.usesBubble = true
+        prefs.wrapsUp = false
+        controller.start(now: day(22))
+        icon.setMoving(true)
+        await eventually("already dressed at the start") { icon.outfitExtent != nil }
+        let usual = icon.stance, accent = controller.model.accent, tall = window.figure.height
+        expect(tall > usual.height + 3 && icon.art.frame.width == window.frame.width, "the hat can use the margin", "\(window.figure), \(usual)")
+        expect(abs((icon.art.animation(forKey: "frames")?.duration ?? 0) - Double(Resting.moments.count) / Resting.rate) < 0.01, "the ordinary breathing loop")
+        icon.setMoving(false)
+        expect(icon.art.animation(forKey: "frames") == nil && icon.art.contents != nil, "the dressed figure can hold still")
+        controller.say(SpeechNote(title: "Ready", text: "Here we go."))
+        expect(controller.bubble.map { $0.frame.minY + Balloon.room >= window.figure.maxY } == true, "the bubble leaves the hat clear")
+        controller.notes.forEach(controller.dismiss)
+        let picture = icon.art
+        controller.perform([.done], else: nil)
+        await eventually("another animation takes over") { window.isPerforming }
+        if let stage = window.stage {
+            expect(abs(stage.frame.minY - window.pictureFrame.minY - usual.bottom) < 2 && abs(stage.frame.height / 1.25 - usual.height) < 2, "it stands where the ordinary figure stands")
+        }
+        await eventually("back in the outfit") { !window.isPerforming }
+        expect(icon.art === picture && !icon.isAway && icon.stance == usual, "no change of size or position")
+        controller.celebrate(now: day(21))
+        await eventually("no costume before the season") { icon.outfitExtent == nil }
+        expect(icon.stance == usual && accent == controller.model.accent, "the same stance and accent in both")
+        controller.celebrate(now: day(23))
+        await eventually("dressed at midnight") { icon.outfitExtent != nil }
+        prefs.panelSizes[AppModel.Tab.ideas.rawValue] = CGSize(width: 440, height: 380)
+        controller.showPanel(.ideas, settings: true)
+        if let panel = controller.panel {
+            let hands = Hands(window: panel)
+            if let button = await hands.waitFor("Dress up", role: "AXCheckBox") {
+                hands.scroll(to: button.frame)
+                await pause(200)
+                if let folder = ProcessInfo.processInfo.environment["VERSO_SNAPS"] { Shell2.shoot(panel, "\(folder)/outfits.png") }
+                expect(button.value == "1" && hands.find("From three days before.") != nil, "on to start with and says when")
+                await hands.click("Dress up", role: "AXCheckBox")
+            } else { expect(false, "a Dress up switch") }
+            controller.closePanel()
+        }
+        await eventually("dress up can be switched off") { icon.outfitExtent == nil }
+        expect(!Preferences(store: controller.store).dressesUp, "the switch is remembered")
+        prefs.dressesUp = true
+        await eventually("back on") { icon.outfitExtent != nil }
+        prefs.skippedDays = ["christmas"]
+        await eventually("nothing for a skipped day") { icon.outfitExtent == nil }
+        prefs.skippedDays = []
+        await eventually("the day is back") { icon.outfitExtent != nil }
+        prefs.poses["christmas"] = "cap.png"
+        await eventually("the replacement is worn") { icon.outfitExtent != nil && window.figure.height < tall - 1 }
+        let before = icon.art
+        prefs.iconSize = 62
+        await eventually("the new size has its own pictures") { icon.art !== before && icon.size == 62 && icon.art.frame.width == 86 && icon.outfitExtent != nil && icon.stance.height > usual.height * 1.2 }
+        controller.chooseSpider()
+        expect(icon.art is MascotLayer && icon.outfitExtent == nil, "another character has its own clothes")
+        controller.become("Blue")
+        await eventually("the new character dresses too") { icon.outfitExtent != nil }
+        prefs.poses["christmas"] = nil
+        await eventually("without a picture the usual one stays") { icon.outfitExtent == nil }
+        prefs.poses["christmas"] = "cap.png"
+        await eventually("another picture arrives") { icon.outfitExtent != nil }
+        prefs.celebrates = false
+        await eventually("no special days means no costume") { icon.outfitExtent == nil }
+        prefs.celebrates = true
+        await eventually("special days are back") { icon.outfitExtent != nil }
+        controller.celebrate(now: day(26))
+        await eventually("the next day the outfit is gone") { icon.outfitExtent == nil }
+    }
+
     /// Christmas, Diwali and the others.
     static func days() async throws {
+        try await outfits()
         let length = Scenery.length
         Scenery.length = 1.2
         defer { Scenery.length = length }
