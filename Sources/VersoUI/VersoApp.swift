@@ -10,7 +10,7 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
     public static func main() {
         SmoothJob.runIfAsked()
         let app = NSApplication.shared
-        keepFieldsSimple()
+        keepItSimple()
         // A second copy would fight over the same data. The first one is brought forward instead. With its own data folder
         // it can do no harm, which is how a new build is tried out next to the installed one.
         if ProcessInfo.processInfo.environment["VERSO_HOME"] == nil, let id = Bundle.main.bundleIdentifier,
@@ -25,9 +25,12 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
         withExtendedLifetime(delegate) { app.run() }
     }
 
-    /// macOS looks for login codes to fill in whenever a text field gets the keyboard, and makes a window for them each time.
-    /// Nothing here is a login. Only counts for this app, and does no harm should macOS stop asking for it.
-    static func keepFieldsSimple() { UserDefaults.standard.register(defaults: ["NSAutoFillHeuristicControllerEnabled": false]) }
+    /// Two habits of macOS that are in the way here. This only counts for this app, and does no harm should macOS stop asking for it.
+    ///
+    /// Whenever a text field gets the keyboard, it looks for login codes to fill in, and makes a window for them each time. Nothing
+    /// here is a login. And while a mouse is connected, scroll bars are always there: they take their width from a window that is
+    /// small already, so texts wrap and end below its edge. Whoever has chosen that in System Settings still gets them.
+    static func keepItSimple() { UserDefaults.standard.register(defaults: ["NSAutoFillHeuristicControllerEnabled": false, "AppleShowScrollBars": "WhenScrolling"]) }
 
     public func applicationWillFinishLaunching(_ notification: Notification) {
         do { controller = try Controller() } catch {

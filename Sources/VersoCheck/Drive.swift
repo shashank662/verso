@@ -603,6 +603,8 @@ enum Drive {
         let model = controller.model, prefs = controller.prefs
         await hands.key(",", code: 43, .command)
         await eventually("⌘, opens settings") { model.showsSettings }
+        let chosen = UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain)?["AppleShowScrollBars"] as? String
+        expect(chosen == "Always" || NSScroller.preferredScrollerStyle == .overlay, "connecting a mouse doesn’t make the window any narrower")
         await pause(250)
         await hands.click("Never")
         await eventually("movement can be turned off") { prefs.motion == .never }

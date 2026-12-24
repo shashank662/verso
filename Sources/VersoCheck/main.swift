@@ -22,7 +22,7 @@ let app = NSApplication.shared
 // Can never become the active app, so whoever is using this Mac keeps their focus. Only the real-keyboard test may.
 app.setActivationPolicy(arguments.first == "realkeys" ? .accessory : .prohibited)
 app.mainMenu = VersoApp.menu()
-VersoApp.keepFieldsSimple()
+VersoApp.keepItSimple()
 
 /// Tests must never take the keyboard away from whoever is using this Mac. A window that is clicked normally asks for it,
 /// so these windows are not able to have it at all. They are only told that they do.
