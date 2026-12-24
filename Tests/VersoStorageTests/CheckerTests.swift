@@ -17,8 +17,8 @@ struct CheckerTests {
     private func checker(_ server: TestServer, probe: String = "/probe") -> Checker {
         Checker(fetcher: Fetcher(silence: 3, total: 5), priceHost: server.url("").trimmingCharacters(in: ["/"]), onlineProbe: server.url(probe))
     }
-    /// Not a local address as far as the checker knows, yet it never leaves this Mac.
-    private func far(_ server: TestServer, _ path: String) -> String { server.url(path, host: "0.0.0.0") }
+    /// With the dot it isn't local as far as the checker knows, yet it never leaves this Mac.
+    private func far(_ server: TestServer, _ path: String) -> String { server.url(path, host: "localhost.") }
 
     /// Only the digits of an amount. What stands between them, and on which side the currency goes, depends on the region of the Mac.
     private func digits(_ amount: some StringProtocol) -> String { amount.compactMap(\.wholeNumberValue).map(String.init).joined() }

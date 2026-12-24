@@ -233,7 +233,7 @@ final class WatchEngineTests: HomeTest {
         for i in 0..<16 {
             pages["/\(i)"] = slow
             // Several names for one server, because connections per name are limited as well.
-            _ = try watch(rig, "\(i)", .json(url: rig.server.url("/\(i)", host: ["127.0.0.1", "localhost", "0.0.0.0", "127.1"][i % 4]), path: "v"))
+            _ = try watch(rig, "\(i)", .json(url: rig.server.url("/\(i)", host: ["127.0.0.1", "localhost", "localhost.", "127.1"][i % 4]), path: "v"))
         }
         rig.engine.start()
         await eventually("all have been checked: \(rig.sofar)") { rig.store.watches.allSatisfy { $0.state.value == "1" } }
@@ -351,7 +351,7 @@ final class WatchEngineTests: HomeTest {
             rig.store.record(ids[i], state: state, draft: nil)
         }
         pages["/soon"] = .text("up")
-        let soon = try watch(rig, "Soon", .site(url: rig.server.url("/soon", host: "0.0.0.0")), .outage, every: 1)
+        let soon = try watch(rig, "Soon", .site(url: rig.server.url("/soon", host: "localhost.")), .outage, every: 1)
         rig.store.record(soon, state: WatchState(), draft: nil, next: .now + 1.5)    // its timer goes off in the middle of the night
         rig.engine.start()
         await eventually("four are under way: \(rig.sofar)") { rig.server.requests.count == 4 }
