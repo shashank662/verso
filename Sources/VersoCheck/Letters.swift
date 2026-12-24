@@ -137,6 +137,7 @@ extension Drive {
         expect(model.tab == .ideas && model.watchPage == .list, "a click on him doesn’t lead there")
         controller.showPanel(.watch)
         guard let page = controller.panel.map(Hands.init) else { return expect(false, "(the panel)") }
+        await pause(600)    // it changes its size
         let midnight = Due(.now, hasTime: false, calendar: store.calendar).adding(days: 1, calendar: store.calendar).startOfDay(calendar: store.calendar)
         sees = await page.sees("Rests until tomorrow, \(Due.clock(midnight, calendar: store.calendar))"); expect(sees, "the watch says how long it rests")
         expect(store.watches[0].state.value == "4 important mails" && page.find("4 important mails") == nil && page.find("Check now", role: "AXButton") == nil, "and nothing else", store.watches[0].state.value ?? "")
