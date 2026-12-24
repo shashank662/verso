@@ -301,7 +301,7 @@ extension Drive {
         controller.closePanel()
 
         // Anything, in any order. With a second display next to this one, it may well end up over there.
-        func isOnAScreen() -> Bool { NSScreen.screens.contains { $0.visibleFrame.insetBy(dx: -1, dy: -1).contains(window.pictureFrame) } }
+        func isOnAScreen() -> Bool { NSScreen.screens.contains { $0.frame.insetBy(dx: -1, dy: -1).contains(window.pictureFrame) } }
         var dice = SystemRandomNumberGenerator()
         for round in 0..<480 {
             // Three times over, each with an end of its own.
