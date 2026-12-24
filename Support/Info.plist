@@ -21,6 +21,7 @@
 	<key>NSSupportsSuddenTermination</key><false/>
 	<key>NSMicrophoneUsageDescription</key><string>Verso records voice notes when you press the microphone. Recordings stay on this Mac.</string>
 	<key>NSSpeechRecognitionUsageDescription</key><string>Verso turns your voice notes into text on this Mac.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key><string>Verso tells you about birthdays and anniversaries, and about other events if you want that. It only reads your calendars, and nothing leaves this Mac.</string>
 	<key>NSDesktopFolderUsageDescription</key><string>Verso only looks at files and folders you asked it to watch.</string>
 	<key>NSDocumentsFolderUsageDescription</key><string>Verso only looks at files and folders you asked it to watch.</string>
 	<key>NSDownloadsFolderUsageDescription</key><string>Verso only looks at files and folders you asked it to watch.</string>

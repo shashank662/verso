@@ -80,6 +80,7 @@ public final class Controller {
         voice = VoiceDesk(store: store, prefs: prefs)
         model = AppModel(store: store, engine: engine, prefs: prefs, voice: voice)
         iconWindow = IconWindow(size: prefs.iconSize)
+        if !isTest { model.calendars.source = SystemCalendars() }
     }
 
     /// The app as installed.
@@ -119,6 +120,7 @@ public final class Controller {
         guard !isCareful, !isWatching, !isStopped else { return }
         isWatching = true
         engine.start()
+        model.calendars.start()
     }
 
     /// Everything typed is saved and a running recording is kept.
@@ -129,6 +131,7 @@ public final class Controller {
         prefs.flush()
         if voice.isRecording { voice.stop() }
         engine.stop()
+        model.calendars.stop()
         hotkeys.clear()
         motion?.stop()
         returnWatch?.cancel()
@@ -204,6 +207,10 @@ public final class Controller {
         engine.announce = { [weak self] in self?.announce($0) }
         engine.added = { [weak self] in self?.scriptsAdded($0) }
         store.remindersChanged = { [weak self] in self?.planReminders() }
+        model.calendars.changed = { [weak self] in self?.lookAtClock() }
+        model.calendars.lost = { [weak self] in
+            self?.say(SpeechNote(title: "I can’t see your calendars any more", text: "So I can’t tell you about birthdays. The settings say what to do, under Calendars.", tint: Theme.warn, choices: [.init(title: "Settings", isMain: true) { [weak self] in self?.showPanel(settings: true) }]))
+        }
         notifier.onResponse = { [weak self] in self?.respond(to: $0) }
         hotkeys.onPress = { [weak self] action in
             switch action {
@@ -217,7 +224,7 @@ public final class Controller {
     private func greet() {
         if let note = store.recoveryNote { say(SpeechNote(title: "Your data was repaired", text: note, tint: Theme.warn)) }
         if isCareful {
-            say(SpeechNote(title: "Starting carefully", text: "Verso closed unexpectedly a few times in a row, so this time it left out your custom icon and the watchlist.", tint: Theme.warn, choices: [
+            say(SpeechNote(title: "Starting carefully", text: "Verso closed unexpectedly a few times in a row, so this time it left out your custom icon, the watchlist and your calendars.", tint: Theme.warn, choices: [
                 .init(title: "Turn them back on", isMain: true) { [weak self] in self?.isCareful = false; self?.loadIcon(); self?.startWatching() },
             ]))
         }
@@ -260,6 +267,7 @@ public final class Controller {
         observe({ [prefs.theme, prefs.appearance, prefs.accentFromIcon, prefs.opacity] }) { $0.applyLook() }
         observe({ [prefs.usesBubble, prefs.hasSound] }) { $0.planReminders(rebuild: true) }
         observe({ [prefs.wrapsUp, prefs.wrapUpMinutes] }) { $0.planReminders() }
+        observe({ [prefs.calendarChoices, prefs.dayProfile] }) { $0.lookAtClock() }
         observe({ [prefs.shortcuts] }) { if !$0.isTest { $0.registerShortcuts() } }
         observe({ [voice.state] }) { $0.updatePill() }
         observe({ [model.waiting] }) { $0.iconWindow.icon.setBadge(model.waiting) }
@@ -329,6 +337,7 @@ public final class Controller {
         prefs.flush()
         if voice.isRecording { voice.stop() }
         engine.sleep()
+        model.calendars.sleep()
         ringTimer?.invalidate(); ringTimer = nil
         clock?.invalidate(); clock = nil
         clearScenery()
@@ -715,6 +724,7 @@ public final class Controller {
         if prefs.persona(named: Persona.spider) == nil { list(Persona.spider) { [weak self] in self?.chooseSpider() } }
         who.submenu = names
         menu.addItem(who)
+        if let profile = model.calendars.menuItem() { menu.addItem(profile) }
         add("Change icon…") { [weak self] in self?.chooseIcon() }
         add("Back to the corner") { [weak self] in self?.prefs.place = nil; self?.closePanel(); self?.placeIcon(slides: true) }
         add("Hide for an hour") { [weak self] in self?.hide(for: .seconds(3600)) }
@@ -964,7 +974,7 @@ public final class Controller {
         model.notesWaiting = notes.count - 1
         let window = bubble ?? SpeechWindow(), paint = prefs.paintsDialog ? note.seed : nil
         bubble = window
-        if window.isVisible, let showing, showing == note, showing.title == note.title, showing.text == note.text { fitBubble(); return }
+        if window.isVisible, let showing, showing == note, showing.title == note.title, showing.text == note.text, showing.details == note.details { fitBubble(); return }
         noteTimer?.cancel()
         returnWatch?.cancel()
         showing = note
@@ -1060,6 +1070,7 @@ public final class Controller {
     }
 
     func dismiss(_ note: SpeechNote) {
+        model.calendars.settle(notes.first { $0.id == note.id }?.mentions ?? [])
         notes.removeAll { $0.id == note.id }
         showNote()
     }
@@ -1213,6 +1224,7 @@ public final class Controller {
         // One that came due a moment ago, just before its timer. The new timer must not skip it.
         if let due = ReminderPlan.rings(for: store.reminders, now: min(lastLook, .now), calendar: store.calendar, limit: 1).first, due.date <= .now { next = .now }
         if prefs.wrapsUp { next = min(next, WrapUp.next(after: .now, minutes: prefs.wrapUpMinutes, handled: prefs.wrappedUpDay, snoozedUntil: wrapUpSnooze, calendar: store.calendar)) }
+        next = min(next, model.calendars.next(showing: notes.flatMap(\.mentions)))
         ringTimer?.invalidate()
         let timer = Timer(fire: next.addingTimeInterval(0.2), interval: 0, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.lookAtClock() } }
         timer.tolerance = 0.5
@@ -1262,6 +1274,7 @@ public final class Controller {
             // Already done for today: nothing to ask.
             if model.openToday(at: now).isEmpty { prefs.wrappedUpDay = WrapUp.day(now, store.calendar) } else { wrapUp(now: now) }
         }
+        lookAtCalendars()
         planReminders()
         guard !due.isEmpty else { return }
         perform([.reminder], else: .alert)
@@ -1295,6 +1308,30 @@ public final class Controller {
         perform([.leaving], else: .alert)
         showNote()
         chime("Pop")
+    }
+
+    /// Says what the calendars have for this moment. What is over by now, or not in there any more, is taken back.
+    private func lookAtCalendars() {
+        let desk = model.calendars, due = desk.due(), before = notes
+        notes = notes.compactMap { note in
+            guard !note.mentions.isEmpty else { return note }
+            let left = desk.current(note.mentions)
+            guard left != note.mentions else { return note }
+            guard !left.isEmpty else { return nil }
+            // Still the same note, only in other words. It is not said all over again.
+            var other = desk.note(about: left)
+            (other.id, other.isAside, other.isSaid, other.tint) = (note.id, note.isAside, note.isSaid, note.tint)
+            return other
+        }
+        if notes.map(\.mentions) != before.map(\.mentions) { showNote() }
+        let new = due.filter { mention in !notes.contains { $0.mentions.contains { $0.isSame(as: mention) } } }
+        guard !new.isEmpty else { return }
+        perform([.reminder], else: new.allSatisfy(\.kind.isHappy) ? .happy : .alert)
+        let said = Mention.bundles(new).map { var note = desk.note(about: $0); note.tint = model.accent.color; return note }
+        // What is about to start goes in front of anything else that is waiting. A birthday can wait its turn.
+        notes = said.filter { $0.mentions[0].start != nil } + notes + said.filter { $0.mentions[0].start == nil }
+        showNote()
+        chime("Glass")
     }
 
     func respond(to response: NotificationResponse) {

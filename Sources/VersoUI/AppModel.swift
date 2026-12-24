@@ -30,6 +30,7 @@ public final class AppModel {
     @ObservationIgnored let engine: WatchEngine
     @ObservationIgnored let prefs: Preferences
     let voice: VoiceDesk
+    let calendars: CalendarDesk
     let player = Player()
 
     var tab = Tab.ideas { didSet { if tab != oldValue { tabChanged() } } }
@@ -109,6 +110,7 @@ public final class AppModel {
 
     init(store: Store, engine: WatchEngine, prefs: Preferences, voice: VoiceDesk) {
         (self.store, self.engine, self.prefs, self.voice) = (store, engine, prefs, voice)
+        calendars = CalendarDesk(store: store, prefs: prefs)
     }
 
     var calendar: Calendar { store.calendar }

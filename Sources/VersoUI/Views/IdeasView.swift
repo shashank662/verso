@@ -295,11 +295,13 @@ struct LevelBars: View {
 }
 
 enum SystemSettings {
-    case microphone, notifications
+    case microphone, notifications, calendars, accounts
     static func open(_ page: SystemSettings) {
         let address = switch page {
         case .microphone: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
         case .notifications: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "local.verso")"
+        case .calendars: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"
+        case .accounts: "x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension"
         }
         if let url = URL(string: address) { NSWorkspace.shared.open(url) }
     }

@@ -119,6 +119,7 @@ struct SettingsView: View {
                     }
                     row("Sound") { Toggle("Sound", isOn: $prefs.hasSound).labelsHidden().toggleStyle(SwitchStyle()) }
                 }
+                section("Calendars") { CalendarRows(model: model) }
                 section("Before you leave") {
                     row("Ask me to close out my tasks", note: "Monday to Friday. Skipped when nothing is open, and never while your Mac is asleep or locked.") {
                         if prefs.wrapsUp {
@@ -250,7 +251,7 @@ private struct CharacterFace: View {
 }
 
 /// What it is on the left, and how to change it on the right.
-private struct SettingRow<Control: View>: View {
+struct SettingRow<Control: View>: View {
     let title: String
     var note: String?
     @ViewBuilder var control: Control
