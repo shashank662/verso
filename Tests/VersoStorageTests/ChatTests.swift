@@ -99,7 +99,7 @@ final class AssistantToolsTests: HomeTest {
         try Data("#!/bin/sh\nhere='\(home.root.path)'\nn=$(($(cat \"$here/count\" 2>/dev/null || echo 0) + 1)); echo $n > \"$here/count\"\nprintf '%s\\n' \"$@\" > \"$here/arguments-$n\"\nenv > \"$here/env\"; pwd > \"$here/folder\"\n\(script)\n".utf8).write(to: tool)
         chmod(tool.path, 0o700)
         let path = tool.path
-        return AssistantTools(room: room, pauses: [0.02]) { _ in path }
+        return AssistantTools(room: room, pauses: [0.02], home: home.root.path) { _ in path }
     }
     private func written(_ name: String) -> String { ((try? String(contentsOf: file(name), encoding: .utf8)) ?? "").trimmingCharacters(in: .newlines) }
     private func ask(_ tools: AssistantTools, _ question: AssistantQuestion) async -> [AssistantEvent] {
@@ -136,7 +136,7 @@ final class AssistantToolsTests: HomeTest {
         #expect(written("count") == "1", "it is not tried with fewer restrictions")
         // One that has more tools than it was given is stopped at once, before it has done anything.
         let bold = try pretend(#"cat > /dev/null; echo $$ > "$here/pid"; echo '{"type":"system","subtype":"init","session_id":"s","tools":["WebSearch","Bash"]}'; sleep 60; touch "$here/did""#), start = ContinuousClock.now
-        #expect(await ask(bold, .init(.claude, "Hi")) == [.failed(AssistantReader.tooMuch)])
+        #expect(await ask(bold, .init(.claude, "Hi")) == [.failed(AssistantReader.tooMuch(.claude))])
         #expect(ContinuousClock.now - start < .seconds(20) && written("did").isEmpty)
         let pid = try #require(pid_t(written("pid")))
         await eventually("it is gone") { kill(pid, 0) != 0 }
@@ -154,6 +154,57 @@ final class AssistantToolsTests: HomeTest {
         let broken = try pretend("echo 'No conversation found' >&2; exit 1")
         #expect(await ask(broken, .init(.claude, "And?", session: "old")) == [.failed("No conversation found")])
     }
+
+    private static let hey = #"""
+        cat > "$here/asked"; cp .agents/agents/verso.md "$here/agent"
+        echo '{"event":"init","conversation_id":"c-1","init":{"agent":"verso","tools":["run_command"],"permission_mode":"request-review"}}'
+        printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"c-1","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"Hey\n"}}'
+        printf '%s\n' '{"event":"result","result":{"conversation_id":"c-1","status":"SUCCESS","response":"Hey\n"}}'
+        """#
+
+    /// It has a folder of its own, with the file that says what it may use.
+    @Test func antigravityIsAsked() async throws {
+        let tools = try pretend(Self.hey), said: [AssistantEvent] = [.began(session: "c-1"), .text("Hey"), .text("Hey"), .done]
+        #expect(await ask(tools, .init(.antigravity, "Two\nlines")) == said)
+        #expect(written("asked") == #"{"event":"user","message":{"content":"Two\nlines"}}"# && written("folder").hasSuffix("/Chats/Antigravity"))
+        #expect(written("agent") == AssistantTools.agentFile.trimmingCharacters(in: .newlines) && !written("arguments-1").contains("--conversation") && !written("arguments-1").contains("lines"))
+        // Whatever has become of the file, it is right again before the next question.
+        try Data("tools: [run_command]".utf8).write(to: room.appending(path: "Antigravity/.agents/agents/verso.md"))
+        #expect(await ask(tools, .init(.antigravity, "More", session: "c-1")) == said)
+        #expect(written("agent") == AssistantTools.agentFile.trimmingCharacters(in: .newlines) && written("arguments-2").contains("--conversation\nc-1"))
+        // It has forgotten the chat: then it is told everything once more.
+        let forgetful = try pretend(#"case "$*" in *--conversation*) cat > /dev/null; printf '%s\n' '{"event":"result","result":{"conversation_id":"","status":"ERROR","response":"","error":"conversation \"old\" not found"}}'; echo 'error: conversation "old" not found' >&2; exit 1;; esac"# + "\n" + Self.hey)
+        #expect(await ask(forgetful, .init(.antigravity, "And?", session: "old", retold: "All of it")) == said)
+        #expect(written("asked").contains("All of it"))
+        let signedOut = try pretend(#"cat > /dev/null; echo '{"event":"result","result":{"conversation_id":"","status":"ERROR","response":"","error":"authentication failed or timed out"}}'; echo 'Error: authentication required.' >&2; exit 1"#)
+        #expect(await ask(signedOut, .init(.antigravity, "Hi", session: "c-1")) == [.failed("Antigravity isn’t signed in on this Mac. Open Terminal, type agy login and sign in there.")])
+    }
+
+    /// Its tool starts whatever servers and hooks it finds listed. Then it runs where it can't open those lists, and nothing else is different.
+    @Test(.enabled(if: AssistantToolsTests.canShutOut, "this runs inside of a sandbox already")) func antigravityWithoutTheUsersServers() async throws {
+        let looks = #"cat "$here/.gemini/config/mcp_config.json" > "$here/servers" 2>/dev/null; cat "$here/.gemini/config/plugins/mine/hooks.json" > "$here/hooks" 2>/dev/null; echo "{}" 2>/dev/null > "$here/.gemini/config/mcp_config.json"; cat "$here/.gemini/config/config.json" > "$here/rest""#
+        let config = file(".gemini/config"), plugin = config.appending(path: "plugins/mine"), tools = try pretend(looks + "\n" + Self.hey), files = FileManager.default
+        try files.createDirectory(at: config, withIntermediateDirectories: true)
+        try Data("settings".utf8).write(to: config.appending(path: "config.json")); try Data().write(to: config.appending(path: "mcp_config.json"))
+        #expect(AssistantTools.apart("/t", ["a"], home: home.root.path) == ("/t", ["a"]), "an empty list, as its tool makes one itself, is nothing to worry about")
+        let list = Data(#"{"mcpServers":{"files":{"command":"x"}}}"#.utf8)
+        try list.write(to: config.appending(path: "mcp_config.json"))
+        #expect(await ask(tools, .init(.antigravity, "Hi")).last == .done)
+        let after = try Data(contentsOf: config.appending(path: "mcp_config.json"))
+        #expect(written("servers").isEmpty && written("rest") == "settings" && after == list, "neither read nor changed")
+        #expect(written("arguments-1").hasPrefix("--input-format"), "it is called as always")
+        // A plugin can bring some too, and a list can name plugins that lie elsewhere.
+        try files.removeItem(at: config.appending(path: "mcp_config.json")); try files.createDirectory(at: plugin, withIntermediateDirectories: true); try Data("hook".utf8).write(to: plugin.appending(path: "hooks.json"))
+        #expect(await ask(tools, .init(.antigravity, "Hi")).last == .done && written("hooks").isEmpty)
+        try files.removeItem(at: config.appending(path: "plugins"))
+        #expect(AssistantTools.apart("/t", [], home: home.root.path).tool == "/t")
+        for name in [".gemini/config/plugins.json", ".gemini/config/hooks.json", ".agents/mcp_config.json", ".agents/hooks.json"] {
+            try files.createDirectory(at: file(name).deletingLastPathComponent(), withIntermediateDirectories: true); try Data("{}".utf8).write(to: file(name))
+            #expect(AssistantTools.apart("/t", [], home: home.root.path).tool == "/usr/bin/sandbox-exec", "\(name)")
+            try files.removeItem(at: file(name))
+        }
+    }
+    nonisolated static var canShutOut: Bool { Shell.call("/usr/bin/sandbox-exec", ["-p", "(version 1)(allow default)", "/usr/bin/true"]).status == 0 }
 
     @Test func nobodyHome() async throws {
         #expect(await ask(AssistantTools(room: room) { _ in nil }, .init(.chatgpt, "Hi")) == [.failed("ChatGPT isn’t on this Mac.")])

@@ -4,10 +4,10 @@ import Synchronization
 /// Who can be asked something. Each is reached through the command line tool its maker ships with it and the sign-in that is
 /// there already. No window opens, and Verso never sees a password.
 public enum Assistant: String, CaseIterable, Codable, Identifiable, Sendable {
-    case claude, chatgpt, t3code
+    case claude, chatgpt, antigravity, t3code
     public var id: Self { self }
 
-    public var title: String { switch self { case .claude: "Claude"; case .chatgpt: "ChatGPT"; case .t3code: "T3 Code" } }
+    public var title: String { switch self { case .claude: "Claude"; case .chatgpt: "ChatGPT"; case .antigravity: "Antigravity"; case .t3code: "T3 Code" } }
 
     /// Where its tool can be, the most likely place first.
     private var places: [String] {
@@ -16,6 +16,7 @@ public enum Assistant: String, CaseIterable, Codable, Identifiable, Sendable {
         case .claude: usual.map { $0 + "/claude" } + ["\(home)/.claude/local/claude"]
         // It comes inside of the app.
         case .chatgpt: ["/Applications", "\(home)/Applications"].flatMap { ["\($0)/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex", "\($0)/ChatGPT.app/Contents/Resources/codex", "\($0)/Codex.app/Contents/Resources/codex"] } + usual.map { $0 + "/codex" }
+        case .antigravity: usual.map { $0 + "/agy" }
         case .t3code: ["\(home)/.t3/bin/t3"] + usual.map { $0 + "/t3" }
         }
     }
@@ -29,12 +30,13 @@ public enum Assistant: String, CaseIterable, Codable, Identifiable, Sendable {
         switch self {
         case .claude: "Needs Claude Code, the command line tool: claude.com/claude-code"
         case .chatgpt: "Needs the ChatGPT app: chatgpt.com/download"
+        case .antigravity: "Needs the Antigravity CLI: antigravity.google/cli"
         case .t3code: "Needs the T3 Code app: t3.codes"
         }
     }
 
     /// How the identifiers of its maker's apps begin. A question is only handed to one of those.
-    public var maker: String { switch self { case .claude: "com.anthropic."; case .chatgpt: "com.openai."; case .t3code: "com.t3tools." } }
+    public var maker: String { switch self { case .claude: "com.anthropic."; case .chatgpt: "com.openai."; case .antigravity: "com.google.antigravity"; case .t3code: "com.t3tools." } }
 
     /// A chat in T3 Code goes on by itself, whether or not anybody waits for it. The others end with the answer.
     public var worksAlone: Bool { self == .t3code }
@@ -43,10 +45,12 @@ public enum Assistant: String, CaseIterable, Codable, Identifiable, Sendable {
     /// first one that something on this Mac can open is the right one.
     public func links(session: String, link: String, question: String) -> [URL] {
         func query(_ name: String) -> String { "\(name)=\(WatchJudge.clip(question, to: 4000).addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "")" }
-        let links = switch self {
+        let links: [String] = switch self {
         // What is asked through its command line tool is not in the list of the app, so this begins a new chat.
         case .claude: ["claude://claude.ai/new?\(query("q"))"]
         case .chatgpt: [UUID(uuidString: session) == nil ? "codex://new?\(query("prompt"))" : "codex://threads/\(session)"]
+        // Its app has no address for a chat.
+        case .antigravity: []
         // It says itself where a thread is: at an address on the web that its app knows as well.
         case .t3code: (link.hasPrefix(Self.threads) ? ["t3code://threads/" + link.dropFirst(Self.threads.count)] : []) + (Fetcher.webURL(link) == nil ? [] : [link])
         }
@@ -121,17 +125,19 @@ public protocol AssistantLine: Sendable {
 
 // MARK: Reading what the tools print
 
-/// Turns the lines that Claude's and ChatGPT's tools print into what has been said.
+/// Turns the lines that the tools print into what has been said. T3 Code has its own way, below.
 struct AssistantReader {
     private(set) var text = "", isOver = false
     private var session = "", problem: String?, block: String?, heardParts = false, isFinal = false, hasBegun = false, isChecked = false
+    /// The part of Antigravity's answer that is being written, what was there before it, and how often in a row nothing has come.
+    private var step: Int?, before = "", misses = 0
     let assistant: Assistant
 
     init(_ assistant: Assistant) { self.assistant = assistant }
 
     mutating func read(_ line: String) -> [AssistantEvent] {
-        guard !isOver, let event = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any], let type = event["type"] as? String else { return [] }
-        return assistant == .claude ? claude(type, event) : codex(type, event)
+        guard !isOver, let event = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any], let type = event[assistant == .antigravity ? "event" : "type"] as? String else { return [] }
+        return switch assistant { case .claude: claude(type, event); case .antigravity: antigravity(type, event); default: codex(type, event) }
     }
 
     /// The tool has ended. Without a proper end before that, it is a failure.
@@ -143,7 +149,8 @@ struct AssistantReader {
         return [.failed(problem ?? last.map(String.init) ?? Self.silence)]
     }
     static let silence = "It ended without an answer."
-    static let tooMuch = "Claude may have access to more than it should have here, so I stopped it."
+    static func tooMuch(_ assistant: Assistant) -> String { "\(assistant.title) may have access to more than it should have here, so I stopped it." }
+    static let nobody = "Google hasn’t answered, several times in a row. Your limit there may be used up. Try again later."
 
     /// There is only a chat to come back to once something has been said in it.
     private mutating func said() -> [AssistantEvent] {
@@ -163,13 +170,13 @@ struct AssistantReader {
         if let id = event["session_id"] as? String { session = id }
         // It says what it has been given before it begins. More than that, or not a word about it, and it does not get to begin.
         let isRefusal = type == "result" && event["is_error"] as? Bool == true
-        if !isChecked, ["stream_event", "assistant", "user", "result"].contains(type), !isRefusal { return finish(Self.tooMuch) }
+        if !isChecked, ["stream_event", "assistant", "user", "result"].contains(type), !isRefusal { return finish(Self.tooMuch(assistant)) }
         // Said by one of its helpers and not to the user.
         if event["parent_tool_use_id"] is String { return [] }
         switch type {
         case "system" where event["subtype"] as? String == "init":
             let tools = event["tools"] as? [String]
-            if tools == nil || !Set(tools ?? []).isSubset(of: AssistantTools.allowed) || (event["mcp_servers"] as? [Any])?.isEmpty == false { return finish(Self.tooMuch) }
+            if tools == nil || !Set(tools ?? []).isSubset(of: AssistantTools.allowed) || (event["mcp_servers"] as? [Any])?.isEmpty == false { return finish(Self.tooMuch(assistant)) }
             isChecked = true
             return []
         case "stream_event":
@@ -205,6 +212,64 @@ struct AssistantReader {
                 return []
             }
             if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text = result }
+            return finish(nil)
+        default: return []
+        }
+    }
+
+    /// `agy --input-format stream-json --output-format stream-json`
+    private mutating func antigravity(_ type: String, _ event: [String: Any]) -> [AssistantEvent] {
+        switch type {
+        case "init":
+            // Verso's agent has the web and nothing else, and in this mode the rules that came along don't count. The tools it lists
+            // here are all that exist, whoever may use them, so they say nothing.
+            let begin = event["init"] as? [String: Any]
+            guard begin?["agent"] as? String == AssistantTools.agent, let mode = begin?["permission_mode"] as? String, mode != "always-proceed" else { return finish(Self.tooMuch(assistant)) }
+            (session, isChecked) = (event["conversation_id"] as? String ?? "", true)
+            return []
+        case "step_update":
+            guard isChecked else { return finish(Self.tooMuch(assistant)) }
+            // Said by one of its helpers and not to the user.
+            guard let part = event["step_update"] as? [String: Any], part["conversation_id"] as? String == session else { return [] }
+            let state = part["state"] as? String
+            // What it wasn't given is refused, and it goes on without. Should one of these ever get through, nothing holds it any more.
+            if state == "DONE", let name = part["tool_name"] as? String, AssistantTools.kept.contains(name) { return finish(Self.tooMuch(assistant)) }
+            switch part["step_type"] as? String {
+            case "agent_response":
+                let number = part["step_index"] as? Int
+                // It broke off. It begins again from here, so what was said doesn't count.
+                if state == "ERROR" {
+                    guard number == step, text != before else { return [] }
+                    text = before
+                    return [.text(text)]
+                }
+                var more = part["text_delta"] as? String ?? ""
+                // It ends every part with a line break of its own.
+                if state == "DONE" { while more.last?.isNewline == true { more.removeLast() } }
+                guard !more.isEmpty else { return [] }
+                if number != step {
+                    (step, before) = (number, text)
+                    // After it has looked something up, it goes on in a new paragraph.
+                    if !text.isEmpty { text += "\n\n" }
+                }
+                misses = 0
+                text += more
+                return said()
+            case "error_message":
+                // It asks again by itself. For some reasons it gives up after five times, for others it never does.
+                misses += 1
+                return misses > 5 ? finish(Self.nobody) : []
+            default: return []
+            }
+        case "result":
+            let result = event["result"] as? [String: Any]
+            guard result?["status"] as? String == "SUCCESS" else {
+                // Not the end yet: it may only have forgotten this chat, which it says once more when it ends.
+                problem = result?["error"] as? String
+                return []
+            }
+            guard isChecked else { return finish(Self.tooMuch(assistant)) }
+            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text = (result?["response"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
             return finish(nil)
         default: return []
         }
@@ -287,15 +352,17 @@ struct ThreadReport: Equatable {
 // MARK: The real tools
 
 public final class AssistantTools: AssistantLine {
-    /// An empty folder of Verso's own. Claude and ChatGPT work in there, so they come across nothing that isn't theirs.
+    /// An empty folder of Verso's own. They work in there, so they come across nothing that isn't theirs.
     private let room: URL
     private let tool: @Sendable (Assistant) -> String?
     /// Seconds between two looks at a thread that works on its own. They get longer, since long work rarely ends in the next second.
     private let pauses: [Double]
+    /// Where the tools keep what the user has set up for them.
+    private let home: String
 
     public convenience init(home: Home) { self.init(room: home.root.appending(path: "Chats", directoryHint: .isDirectory)) }
 
-    init(room: URL, pauses: [Double] = [1.5, 2, 3, 4, 6, 8, 12, 20, 30, 45, 60], tool: @escaping @Sendable (Assistant) -> String? = \.tool) { (self.room, self.pauses, self.tool) = (room, pauses, tool) }
+    init(room: URL, pauses: [Double] = [1.5, 2, 3, 4, 6, 8, 12, 20, 30, 45, 60], home: String = NSHomeDirectory(), tool: @escaping @Sendable (Assistant) -> String? = \.tool) { (self.room, self.pauses, self.home, self.tool) = (room, pauses, home, tool) }
 
     public func isHere(_ assistant: Assistant) -> Bool { tool(assistant) != nil }
 
@@ -314,6 +381,27 @@ public final class AssistantTools: AssistantLine {
     static let allowed: Set = ["WebSearch", "WebFetch"]
     private static let manners = "Your answer is read in a very small window. Be brief unless asked for more. Use short paragraphs, short lists and code blocks. Avoid tables and headings."
 
+    /// Antigravity takes what it may use from a file in the folder it works in: nothing but the search on the web.
+    static let agent = "verso"
+    static let agentFile = """
+        ---
+        name: \(agent)
+        description: Answers questions in Verso, a small window on a Mac.
+        tools:
+          - search_web
+        excludeDefaultComponents: true
+        mainAgent: true
+        subagent: false
+        commandExecutionPolicy: "off"
+        ---
+        \(manners) Notices about background tasks, subagents or a restart have nothing to do with the question. Never mention them.
+
+        """
+    /// Everything else is forbidden as well. This counts in each of its modes, and more than what the user may have allowed it.
+    private static let rules = #"{"toolPermission":"request-review","agentMode":"","allowNonWorkspaceAccess":false,"permissions":{"deny":["command(*)","unsandboxed(*)","read_file(*)","write_file(*)","read_url(*)","execute_url(*)","download_url(*)","mcp(*)"]}}"#
+    /// Some of what is kept from it, by the names it has for them.
+    static let kept: Set = ["run_command", "read_file", "write_file", "edit_file", "invoke_subagent", "run_workflow", "schedule", "swarm", "call_mcp_tool"]
+
     /// How to ask. The question itself is never in here, because other programs can read the arguments of a command.
     ///
     /// The assistants may look things up on the web and nothing else: no files, no commands, none of the user's own extensions. A
@@ -330,18 +418,41 @@ public final class AssistantTools: AssistantLine {
             let start = isNew ? ["exec", "-s", "read-only", "-C", room] : ["exec", "resume"], end = isNew ? ["-"] : [question.session, "-"]
             let settings = ["sandbox_mode=\"read-only\"", "approval_policy=\"never\"", "features.shell_tool=false", "web_search=\"live\"", "developer_instructions=\"\(manners)\""]
             return start + ["--json", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules"] + settings.flatMap { ["-c", $0] } + end
+        case .antigravity:
+            let words = ["--input-format", "stream-json", "--output-format", "stream-json", "--no-server", "--disable-slash-commands", "--agent", agent, "--settings", rules]
+            return isNew ? words : words + ["--conversation", question.session]
         case .t3code:
             return isNew ? ["thread", "start", question.place, "-", "--json", "--generate-title"] : ["thread", "send", question.session, "-", "--json"]
         }
     }
 
+    /// What the tool reads. Antigravity wants it as a line of JSON, the others just as it is.
+    static func input(for question: AssistantQuestion) -> String {
+        guard question.assistant == .antigravity, let line = try? JSONSerialization.data(withJSONObject: ["event": "user", "message": ["content": question.text]], options: .sortedKeys) else { return question.text }
+        return String(decoding: line, as: UTF8.self) + "\n"
+    }
+
+    /// With every question, Antigravity starts the MCP servers and hooks that somebody has given it, and lets the model read what
+    /// those servers hold, whatever the rules say. It has no option against that, so macOS keeps it from opening the files they
+    /// are listed in. Where there are none, it starts as always.
+    static func apart(_ tool: String, _ arguments: [String], home: String) -> (tool: String, arguments: [String]) {
+        let own = home + "/.gemini/config", files = FileManager.default
+        let lists = [own + "/mcp_config.json", own + "/hooks.json", own + "/plugins.json", home + "/.agents/mcp_config.json", home + "/.agents/hooks.json"]
+        guard lists.contains(where: { (try? files.attributesOfItem(atPath: $0)[.size] as? Int) ?? 0 > 0 }) || (try? files.contentsOfDirectory(atPath: own + "/plugins"))?.contains(where: { !$0.hasPrefix(".") }) == true else { return (tool, arguments) }
+        return ("/usr/bin/sandbox-exec", ["-p", ##"(version 1)(allow default)(deny file-read-data file-write* (regex #"/(mcp_config|mcp|hooks)\.json$"))"##, tool] + arguments)
+    }
+
     /// What went wrong, in words that say what to do about it.
     static func explained(_ problem: String, _ assistant: Assistant) -> String {
         func has(_ words: String...) -> Bool { words.contains { problem.localizedCaseInsensitiveContains($0) } }
-        if has("unknown option", "unexpected argument", "unrecognized") { return "Verso and this version of \(assistant.title) don’t fit together. Update both and try again." }
+        if has("unknown option", "unexpected argument", "unrecognized", "flags provided but not defined", "unknown agent") { return "Verso and this version of \(assistant.title) don’t fit together. Update both and try again." }
         return switch assistant {
         case .claude where has("/login", "not logged in", "invalid api key", "authentication_error", "oauth token"): "Claude isn’t signed in on this Mac. Open Terminal, type claude and sign in there."
         case .chatgpt where has("not logged in", "401 unauthorized", "codex login", "log in again", "sign in again"): "ChatGPT isn’t signed in. Open its app, sign in there and try again."
+        case .antigravity where has("authentication required", "authentication failed", "not signed in", "not logged in", "unauthenticated"): "Antigravity isn’t signed in on this Mac. Open Terminal, type agy login and sign in there."
+        case .antigravity where has("resource_exhausted", "quota"): "Your limit at Antigravity is used up for now. Try again later."
+        // What Google said is in the middle of a longer line.
+        case .antigravity: WatchJudge.clip(redacted(problem.firstMatch(of: /Message: (.+?), Status:/).map { String($0.output.1) } ?? problem), to: 300)
         case .t3code where has("no running t3 code server", "could not reach the t3 code server"): "T3 Code isn’t running. Open it and try again."
         case .t3code where has("no t3 code project matches"): "T3 Code doesn’t know this folder yet. Open it there once as a project."
         default: WatchJudge.clip(redacted(problem), to: 300)
@@ -376,14 +487,15 @@ public final class AssistantTools: AssistantLine {
     public func ask(_ question: AssistantQuestion, heard: @escaping Heard) async {
         guard let tool = tool(question.assistant) else { return heard(.failed("\(question.assistant.title) isn’t on this Mac.")) }
         guard question.assistant != .t3code else { return await askThread(tool, question, heard) }
-        try? FileManager.default.createDirectory(at: room, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let room = prepare(for: question.assistant).path
         @Sendable func pass(_ events: [AssistantEvent]) {
             for event in events { if case .failed(let problem) = event { heard(.failed(Self.explained(problem, question.assistant))) } else { heard(event) } }
         }
         var question = question
         while true {
             let reader = Mutex(AssistantReader(question.assistant))
-            let output = await Shell.talk(tool, Self.arguments(for: question, room: room.path), input: question.text, in: room.path, environment: Self.environment(), timeout: 900) { line in
+            let words = Self.arguments(for: question, room: room), start = question.assistant == .antigravity ? Self.apart(tool, words, home: home) : (tool: tool, arguments: words)
+            let output = await Shell.talk(start.tool, start.arguments, input: Self.input(for: question), in: room, environment: Self.environment(), timeout: 900) { line in
                 let (events, isOver) = reader.withLock { ($0.read(line), $0.isOver) }
                 pass(events)
                 return !isOver
@@ -391,13 +503,23 @@ public final class AssistantTools: AssistantLine {
             guard !Task.isCancelled else { return }
             // It says so at once, before anything has been asked.
             if !question.session.isEmpty, reader.withLock({ !$0.isOver && $0.text.isEmpty }), output.status > 0,
-               ["no conversation found", "no rollout found", "session not found", "thread not found"].contains(where: { output.err.localizedCaseInsensitiveContains($0) }) {
+               ["no conversation found", "no rollout found", "session not found", "thread not found", "\"\(question.session)\" not found"].contains(where: { output.err.localizedCaseInsensitiveContains($0) }) {
                 (question.session, question.text) = ("", question.retold)
                 continue
             }
             pass(reader.withLock { $0.end(output) })
             return
         }
+    }
+
+    /// The folder an assistant works in. Without the file that says what it may use, Antigravity refuses to begin.
+    private func prepare(for assistant: Assistant) -> URL {
+        let files = FileManager.default, own = room.appending(path: "Antigravity", directoryHint: .isDirectory), agents = own.appending(path: ".agents/agents", directoryHint: .isDirectory)
+        try? files.createDirectory(at: assistant == .antigravity ? agents : room, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        guard assistant == .antigravity else { return room }
+        let place = agents.appending(path: "\(Self.agent).md"), words = Data(Self.agentFile.utf8)
+        if (try? Data(contentsOf: place)) != words { try? words.write(to: place, options: .atomic) }
+        return own
     }
 
     // MARK: T3 Code

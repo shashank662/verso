@@ -47,14 +47,14 @@ struct AssistantReaderTests {
         func begin(_ more: String) -> String { #"{"type":"system","subtype":"init","session_id":"s-1"\#(more)}"# }
         for fine in [#","tools":["WebFetch","WebSearch"],"mcp_servers":[]"#, #","tools":[]"#] { #expect(read(.claude, [begin(fine), result("Hi")]).last == .done, "\(fine)") }
         for wrong in ["", #","tools":["WebSearch","Bash"]"#, #","tools":["Read"],"mcp_servers":[]"#, #","tools":["WebSearch"],"mcp_servers":[{"name":"files","status":"connected"}]"#] {
-            #expect(read(.claude, [begin(wrong), message, start("text"), part("Hi"), result("Hi")]) == [.failed(AssistantReader.tooMuch)], "\(wrong)")
+            #expect(read(.claude, [begin(wrong), message, start("text"), part("Hi"), result("Hi")]) == [.failed(AssistantReader.tooMuch(.claude))], "\(wrong)")
         }
     }
 
     /// Not a word about what it has been given is no better.
     @Test func claudeThatDoesntSayWhatItHas() {
         for first in [message, start("text"), part("Hi"), result("Hi"), #"{"type":"assistant","session_id":"s-1","message":{"content":[{"type":"text","text":"Hi"}]}}"#, #"{"type":"user","message":{}}"#, #"{"type":"assistant","parent_tool_use_id":"t"}"#] {
-            #expect(read(.claude, [first, begin, part("Hi"), result("Hi")]) == [.failed(AssistantReader.tooMuch)], "\(first)")
+            #expect(read(.claude, [first, begin, part("Hi"), result("Hi")]) == [.failed(AssistantReader.tooMuch(.claude))], "\(first)")
         }
         #expect(read(.claude, [#"{"type":"system","subtype":"status"}"#, #"{"type":"rate_limit_event"}"#, begin, result("Hi")]).last == .done, "it may clear its throat first")
         #expect(read(.claude, [result("Not logged in", isError: true)]) == [.failed("Not logged in")], "but may say at once why it can’t")
@@ -78,6 +78,76 @@ struct AssistantReaderTests {
 
     // MARK: Asking
 
+    // What Antigravity's tool has really printed, with fewer details.
+    private func agy(_ index: Int, _ type: String, _ state: String, text: String? = nil, tool: String? = nil, in chat: String = "c-1") -> String {
+        #"{"event":"step_update","step_update":{"conversation_id":"\#(chat)","step_index":\#(index),"state":"\#(state)","step_type":"\#(type)""# + (text.map { #","text_delta":"\#($0)""# } ?? "") + (tool.map { #","tool_name":"\#($0)","tool_info":{"name":"\#($0)"}"# } ?? "") + "}}"
+    }
+    private func agyStart(agent: String? = "verso", mode: String? = "request-review") -> String {
+        #"{"event":"init","conversation_id":"c-1","init":{"cwd":"/x""# + (agent.map { #","agent":"\#($0)""# } ?? "") + #","tools":["run_command","search_web","write_to_file"]"# + (mode.map { #","permission_mode":"\#($0)""# } ?? "") + "}}"
+    }
+    private func agyEnd(_ response: String, _ status: String = "SUCCESS", error: String? = nil) -> String {
+        #"{"event":"result","result":{"conversation_id":"c-1","status":"\#(status)","response":"\#(response)""# + (error.map { #","error":"\#($0)""# } ?? "") + #","num_turns":1}}"#
+    }
+    private var agyAsked: String { agy(0, "user_input", "DONE") }
+
+    @Test func antigravity() {
+        // It looks something up, and goes on in a new paragraph. The line break at the end of each part is its own.
+        let events = read(.antigravity, [agyStart(), agyAsked, agy(1, "agent_response", "ACTIVE", text: "I look it up."), agy(1, "agent_response", "DONE", text: #"\n"#), agy(2, "tool", "ACTIVE", tool: "search_web"), agy(2, "tool", "DONE", tool: "search_web"),
+                                          agy(3, "agent_response", "ACTIVE", text: "It is "), agy(3, "agent_response", "ACTIVE", text: "sunny 🌞 in पुणे."), agy(3, "agent_response", "DONE", text: #"\n"#), agy(4, "checkpoint", "DONE"), agyEnd("I look it up.")])
+        #expect(events == [.began(session: "c-1"), .text("I look it up."), .text("I look it up.\n\nIt is "), .text("I look it up.\n\nIt is sunny 🌞 in पुणे."), .text("I look it up.\n\nIt is sunny 🌞 in पुणे."), .done])
+        // All at once, only at the end, or not at all
+        #expect(read(.antigravity, [agyStart(), agyAsked, agy(3, "agent_response", "DONE", text: #"Yes.\n\n"#), agyEnd("Yes.")]) == [.began(session: "c-1"), .text("Yes."), .text("Yes."), .done])
+        #expect(read(.antigravity, [agyStart(), agyAsked, agyEnd(#"Only here\n"#)]) == [.began(session: "c-1"), .text("Only here"), .done])
+        #expect(read(.antigravity, [agyStart(), agyAsked, agy(1, "agent_response", "DONE"), agyEnd("")]) == [.failed("It had nothing to say.")])
+        // Somebody else's words, and things it says that nobody here knows
+        #expect(read(.antigravity, [agyStart(), agy(1, "agent_response", "ACTIVE", text: "to myself", in: "c-2"), agy(1, "system_message", "DONE"), #"{"event":"new"}"#, #"{"type":"init"}"#, "agy: hello", agy(2, "agent_response", "ACTIVE", text: "Hi"), agyEnd("Hi")]).dropLast(2) == [.began(session: "c-1"), .text("Hi")])
+    }
+
+    /// The connection breaks in the middle of the answer, and it asks once more.
+    @Test func antigravityBeginsAgain() {
+        let half = [agyStart(), agyAsked, agy(1, "agent_response", "ACTIVE", text: "The answer is "), agy(1, "agent_response", "ACTIVE", text: "forty-"), agy(1, "agent_response", "ERROR"), agy(2, "error_message", "DONE")]
+        let events = read(.antigravity, half + [agy(3, "agent_response", "ACTIVE", text: "The answer is 42."), agy(3, "agent_response", "DONE", text: #"\n"#), agyEnd("The answer is 42.")])
+        #expect(events == [.began(session: "c-1"), .text("The answer is "), .text("The answer is forty-"), .text(""), .text("The answer is 42."), .text("The answer is 42."), .done], "what broke off is taken back")
+        let later = read(.antigravity, [agyStart(), agy(1, "agent_response", "DONE", text: "One."), agy(2, "agent_response", "ACTIVE", text: "Tw"), agy(2, "agent_response", "ERROR"), agy(4, "agent_response", "ACTIVE", text: "Two."), agyEnd("")])
+        #expect(later.suffix(4) == [.text("One."), .text("One.\n\nTwo."), .text("One.\n\nTwo."), .done], "but nothing from before that")
+        #expect(read(.antigravity, [agyStart(), agy(1, "agent_response", "ERROR"), agy(2, "error_message", "DONE"), agy(3, "agent_response", "ACTIVE", text: "Hi"), agyEnd("Hi")]) == [.began(session: "c-1"), .text("Hi"), .text("Hi"), .done], "nothing said is nothing to take back")
+    }
+
+    /// When nothing ever comes back, its tool asks several times a second and does not stop.
+    @Test func antigravityIsNotLeftAskingForever() {
+        let miss = agy(1, "error_message", "DONE"), hello = [agyStart(), agyAsked]
+        #expect(read(.antigravity, hello + Array(repeating: miss, count: 232)) == [.failed(AssistantReader.nobody)])
+        var reader = AssistantReader(.antigravity)
+        for line in hello + Array(repeating: miss, count: 5) { #expect(reader.read(line).isEmpty && !reader.isOver, "it gives up by itself first where it can say why") }
+        #expect(reader.read(miss) == [.failed(AssistantReader.nobody)] && reader.isOver)
+        let slow = Array(repeating: miss, count: 5) + [agy(2, "agent_response", "ACTIVE", text: "a")] + Array(repeating: miss, count: 5) + [agyEnd("a")]
+        #expect(read(.antigravity, hello + slow).last == .done, "only when it is that often in a row")
+    }
+
+    /// Its first line names everything there is, whoever may use it. What counts is who it is, and that Verso's rules are in force.
+    @Test func antigravityHasToBeHeldBack() {
+        let answer = [agyAsked, agy(1, "agent_response", "ACTIVE", text: "Hi"), agyEnd("Hi")], tooMuch = [AssistantEvent.failed(AssistantReader.tooMuch(.antigravity))]
+        for fine in [agyStart(), agyStart(mode: "strict"), agyStart(mode: "auto")] { #expect(read(.antigravity, [fine] + answer).last == .done) }
+        for wrong in [agyStart(agent: nil), agyStart(agent: "somebody"), agyStart(mode: nil), agyStart(mode: "always-proceed"), #"{"event":"init","conversation_id":"c-1"}"#] { #expect(read(.antigravity, [wrong] + answer) == tooMuch, "\(wrong)") }
+        for first in answer { #expect(read(.antigravity, [first, agyStart()] + answer) == tooMuch, "not a word about it is no better") }
+        // It is refused what it wasn't given, and goes on without it.
+        for name in ["run_command", "read_file", "call_mcp_tool"] {
+            let refused = [agy(1, "tool", "ACTIVE", tool: name), agy(1, "tool", "ERROR", tool: name), agy(2, "agent_response", "ACTIVE", text: "I can’t."), agyEnd("I can’t.")]
+            #expect(read(.antigravity, [agyStart()] + refused).last == .done, "\(name)")
+            #expect(read(.antigravity, [agyStart(), agy(1, "tool", "ACTIVE", tool: name), agy(1, "tool", "DONE", tool: name)] + answer) == tooMuch, "unless it does get through")
+        }
+        #expect(read(.antigravity, [agyStart(), agy(1, "subagent", "DONE", tool: "invoke_subagent")] + answer) == tooMuch)
+        #expect(read(.antigravity, [agyStart(), agy(1, "tool", "DONE", tool: "manage_task"), agy(2, "agent_response", "ACTIVE", text: "Hi"), agyEnd("Hi")]).last == .done, "it always has that one, for what it has running")
+    }
+
+    @Test func antigravityFails() {
+        let quota = "agent executor error: generating and executing: Error 429, Message: You exceeded your current quota., Status: RESOURCE_EXHAUSTED, Details: []"
+        #expect(read(.antigravity, [agyStart(), agyAsked, agy(1, "error_message", "DONE"), agyEnd("", "ERROR", error: quota)], end: .init(status: 3, out: "", err: "error: x\nAGY_ERROR: {}", timedOut: false)) == [.failed(quota)], "its last line is for programs")
+        #expect(read(.antigravity, [agyEnd("", "ERROR", error: "authentication failed or timed out")], end: .init(status: 1, out: "", err: "Error: authentication required.", timedOut: false)) == [.failed("authentication failed or timed out")])
+        #expect(read(.antigravity, [agyStart(), agy(1, "agent_response", "ACTIVE", text: "Half"), agyEnd("", "CANCELED")]) == [.began(session: "c-1"), .text("Half"), .failed(AssistantReader.silence)])
+        #expect(read(.antigravity, [], end: .init(status: 2, out: "", err: "flags provided but not defined: -agent", timedOut: false)) == [.failed("flags provided but not defined: -agent")])
+    }
+
     @Test func theQuestionIsNeverAnArgument() {
         for assistant in Assistant.allCases {
             for session in ["", "0199-abc"] {
@@ -99,7 +169,32 @@ struct AssistantReaderTests {
             #expect(!chatgpt.contains { $0.contains("workspace-write") || $0.contains("full-access") || $0.contains("dangerous") })
             if session.isEmpty { #expect(chatgpt.firstIndex(of: "-s").map { chatgpt[$0 + 1] } == "read-only" && chatgpt.firstIndex(of: "-C").map { chatgpt[$0 + 1] } == "/room") }
             #expect(chatgpt.last == "-")
+            let antigravity = AssistantTools.arguments(for: .init(.antigravity, "?", session: session), room: "/room")
+            #expect(Set(["--no-server", "--disable-slash-commands"]).isSubset(of: antigravity) && antigravity.firstIndex(of: "--agent").map { antigravity[$0 + 1] } == "verso")
+            #expect(!antigravity.contains { $0.contains("dangerous") || $0.contains("always-proceed") || $0.contains("--mode") || $0.contains("allow\"") })
         }
+    }
+
+    /// Two locks: a file that gives it the web and nothing else, and rules that forbid the rest.
+    @Test func whatAntigravityMayUse() throws {
+        let words = AssistantTools.arguments(for: .init(.antigravity, "?"), room: "/room"), place = try #require(words.firstIndex(of: "--settings"))
+        let settings = try #require(JSONSerialization.jsonObject(with: Data(words[place + 1].utf8)) as? [String: Any]), rules = try #require(settings["permissions"] as? [String: [String]])
+        #expect(Set(try #require(rules["deny"])) == ["command(*)", "unsandboxed(*)", "read_file(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "download_url(*)", "mcp(*)"] && rules.count == 1)
+        #expect(settings["toolPermission"] as? String == "request-review" && settings["agentMode"] as? String == "" && settings["allowNonWorkspaceAccess"] as? Bool == false)
+        let file = AssistantTools.agentFile.components(separatedBy: "\n"), body = try #require(file.dropFirst().firstIndex(of: "---"))
+        #expect(file[0] == "---" && file[1] == "name: verso" && file.filter { $0.contains("- ") } == ["  - search_web"], "no other tool")
+        for line in ["excludeDefaultComponents: true", "mainAgent: true", "subagent: false", "commandExecutionPolicy: \"off\""] { #expect(file[..<body].contains(line), "\(line)") }
+        #expect(file[(body + 1)...].joined().contains("very small window"))
+    }
+
+    /// One line, whatever is asked.
+    @Test func antigravityIsAskedInJSON() throws {
+        let text = "/clear \"what\"\n@~/secret.txt \u{2028} नमस्ते 🌞\t\\"
+        let line = AssistantTools.input(for: .init(.antigravity, text))
+        #expect(line.utf8.count { $0 == 10 || $0 == 13 } == 1 && line.hasSuffix("}\n"))
+        let asked = try #require(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+        #expect(asked["event"] as? String == "user" && (asked["message"] as? [String: String])?["content"] == text)
+        for other in [Assistant.claude, .chatgpt, .t3code] { #expect(AssistantTools.input(for: .init(other, text)) == text) }
     }
 
     @Test func whatWasInheritedStaysHere() {
@@ -113,10 +208,21 @@ struct AssistantReaderTests {
     @Test(arguments: [
         ("Not logged in · Please run /login", Assistant.claude, "signed in"), ("error: unknown option '--safe-mode'", .claude, "Update both"), ("You’ve hit your limit · resets 3pm", .claude, "resets 3pm"),
         ("unexpected status 401 Unauthorized", .chatgpt, "Open its app"), ("error: unexpected argument '--json' found", .chatgpt, "Update both"),
+        ("Error: authentication required. Run 'agy' to log in, then retry.", .antigravity, "agy login"), ("authentication failed or timed out", .antigravity, "agy login"),
+        ("flags provided but not defined: -no-server", .antigravity, "Update both"), ("unknown agent \"verso\" (no custom agents are available)", .antigravity, "Update both"),
+        ("x: Error 429, Message: You exceeded your current quota., Status: RESOURCE_EXHAUSTED, Details: []", .antigravity, "used up"),
         ("No running T3 Code server uses /x. Start T3 Code, then retry.", .t3code, "isn’t running"), ("No T3 Code project matches '/x'. Pass a project id or a path inside a project.", .t3code, "as a project"),
     ] as [(String, Assistant, String)])
     func problemsSayWhatToDo(_ problem: String, _ assistant: Assistant, _ part: String) {
         #expect(AssistantTools.explained(problem, assistant).contains(part), "\(AssistantTools.explained(problem, assistant))")
+    }
+
+    /// Google's own words, without what is around them.
+    @Test func whatGoogleSaid() {
+        func around(_ words: String) -> String { "agent executor error: generating and executing: Error 403, Message: \(words), Status: PERMISSION_DENIED, Details: []" }
+        #expect(AssistantTools.explained(around("This isn’t available in your region."), .antigravity) == "This isn’t available in your region.")
+        #expect(!AssistantTools.explained(around("Key AIza\("")SyA1234567890abcdefghijklmnopqrstuv is not valid"), .antigravity).contains("AIza"), "never a key")
+        #expect(AssistantTools.explained("something else", .antigravity) == "something else")
     }
 
     @Test func nothingThatLooksLikeAKeyIsShown() {
@@ -162,6 +268,8 @@ struct AssistantReaderTests {
             #expect(AssistantTools.redacted(fine) == fine)
         }
     }
+
+    @Test func antigravityHasNoAddressForAChat() { #expect(Assistant.antigravity.links(session: "c-1", link: "", question: "Hi").isEmpty) }
 
     @Test func links() {
         func links(_ assistant: Assistant, _ session: String = "", link: String = "", _ question: String = "x") -> [String] { assistant.links(session: session, link: link, question: question).map(\.absoluteString) }
