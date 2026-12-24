@@ -2,7 +2,7 @@
 
 A little companion that floats on your Mac's screen. It keeps your ideas, tasks and reminders one click away, keeps an eye on things for you, and tells you when something happens.
 
-![A reminder being typed in Verso's window, and next to it the figure, saying that a pipeline has passed](docs/verso.png)
+![A reminder being typed in Verso's window, and next to it the figure, saying that something has been deployed](docs/verso.png)
 
 - **Write the way you think.** `call mom tomorrow at 6 #family` becomes a reminder, from any app.
 - **Stop checking.** Verso tells you when important mail arrives, a pipeline fails, a site goes down, a price crosses your line or the notes of a meeting are ready.
@@ -97,9 +97,9 @@ Prices, sites going down, web page changes, a value in a JSON response, RSS and 
 
 Tokens for private addresses are kept in the login Keychain, through macOS's own `security` command, so an update never makes macOS ask for your password. The price: other programs you run could ask that command for them too.
 
-**GitLab.** Hear when a pipeline of yours passes or fails, with the branch, the time it took and the jobs that failed, and when somebody asks for your review, mentions you or assigns you something. It looks every two minutes, and every minute while something is running. If you use GitLab's command line tool, `verso connect gitlab` takes over its sign-in. Otherwise add GitLab under Watch with a token of your own: `read_api` is enough, since Verso only ever reads.
+**GitLab.** Hear when a pipeline of yours has deployed something, passes, fails or waits for you, with the branch, the time it took and the jobs that failed, and when somebody asks for your review, mentions you or assigns you something. It looks every two minutes, and every minute while something is running. If you use GitLab's command line tool, `verso connect gitlab` takes over its sign-in. Otherwise add GitLab under Watch with a token of your own: `read_api` is enough, since Verso only ever reads.
 
-**Pinned pipelines.** Under Watch, choose “Watch something” and “Pin a pipeline…” to follow the newest pipeline on a branch, whoever started it. Try `release-*` for a new branch with every release. Verso goes by the names of jobs and stages to tell whether a deploy step actually ran and passed. Look under Watching or right-click the figure. Pins stay quiet.
+**Pinned pipelines.** Under Watch, choose “Watch something” and “Pin a pipeline…” to follow the newest pipeline on a branch, whoever started it. Try `release-*` for a new branch with every release. A green pipeline can have a deploy step in it that failed or that nobody has started yet, so Verso looks at the jobs. It knows them by their names and those of their stages, such as `staging_deploy` or `production`. Look under Watching, or right-click the figure. Pins stay quiet.
 
 **Gmail.** Add it under Watch with your address and an app password, and Verso tells you when something important arrives: who wrote, and what it is about. A click opens it, in the right account. It looks every two minutes for unread mail in the main inbox that Gmail itself has marked as important, or for all of it if you like, and for mail from anybody you name. Promotions, social mail, updates and forums stay out of it. Private accounts can wait until after work, as addresses at gmail.com do unless you say otherwise, and then everything comes in one piece.
 

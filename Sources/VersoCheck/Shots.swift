@@ -267,7 +267,7 @@ enum Shots {
         }
         if wanted("pipeline") {
             controller.prefs.usesBubble = true
-            controller.say(SpeechNote(title: "quiz: pipeline passed", text: "Preload the next question while the student is still answering", details: [Detail("Branch", "feature/preload"), Detail("Took", "6 min")], mood: .good,
+            controller.say(SpeechNote(title: "quiz: deployed to staging", text: "Preload the next question while the student is still answering", details: [Detail("Branch", "staging"), Detail("Took", "6 min")], mood: .good,
                                       choices: [.init(title: "Open", isMain: true) {}, .init(title: "Details") {}]))
             try? await Task.sleep(for: .seconds(3))
             await shoot("pipeline", controller.bubble)
