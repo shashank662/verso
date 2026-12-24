@@ -93,8 +93,10 @@ final class PhoneDesk {
     @ObservationIgnored private let flight = DispatchGroup()
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var failures = 0
-    @ObservationIgnored private var retryAt = Date.distantPast
-    @ObservationIgnored private var wokeAt = Date.distantPast
+    // Measured by how long the Mac has been awake, so setting its clock doesn't shift them.
+    @ObservationIgnored private var retryAt = 0.0
+    @ObservationIgnored private var wokeAt = -Double.infinity
+    private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
     @ObservationIgnored private var isStopped = false
 
     /// When it looks again. nil while there is no reason to.
@@ -139,10 +141,9 @@ final class PhoneDesk {
 
     /// Seconds until something may go, if nothing changes before that. Less than 0 when it may.
     private func wait(isGone: Bool) -> TimeInterval {
-        let retry = retryAt.timeIntervalSinceNow
-        if isGone { return retry }
+        if isGone { return retryAt - now }
         // Whoever opens the lid may be about to sit down, and Wi-Fi needs a moment as well.
-        return max(retry, wokeAt.timeIntervalSinceNow + wakePause, !isAlways && isHere() ? patience - idleTime() : 0)
+        return max(retryAt - now, wokeAt + wakePause - now, !isAlways && isHere() ? patience - idleTime() : 0)
     }
 
     /// Sends what may go, or finds out when that could be. `isGone` is for when somebody has certainly just left.
@@ -175,7 +176,7 @@ final class PhoneDesk {
 
     /// The Mac is awake again, perhaps somewhere else, so earlier failures mean nothing any more.
     func wake() {
-        (wokeAt, retryAt, failures) = (.now, .distantPast, 0)
+        (wokeAt, retryAt, failures) = (now, 0, 0)
         look()
     }
 
@@ -256,12 +257,12 @@ final class PhoneDesk {
         look()
     }
 
-    private func itWorks() { (failures, retryAt, problem, hasComplained) = (0, .distantPast, nil, false) }
+    private func itWorks() { (failures, retryAt, problem, hasComplained) = (0, 0, nil, false) }
 
     /// Pushover asks not to be pressed. Whoever keeps sending what it doesn't want is shut out.
     private func fail(_ why: String) {
         problem = why
-        retryAt = .now + pauses[min(failures, pauses.count - 1)]
+        retryAt = now + pauses[min(failures, pauses.count - 1)]
         failures += 1
     }
 
