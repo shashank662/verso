@@ -65,7 +65,6 @@ enum Shots {
                     await panel("pins-author", .watch) { model.prefs.gitLabPages[git.server] = .init(author: .person(anna)) }
                 }
                 await panel("pins-requests", .watch) { model.prefs.gitLabPages[git.server] = .init(requests: true) }
-                if let window = controller.panel { await Drive.author("Everyone", Hands(window: window), picture: "\(folder)/pins-menu-\(theme).png") }
                 if let kim = people.first(where: { $0.username == "kim" }) {
                     await panel("pins-empty", .watch) { model.prefs.gitLabPages[git.server] = .init(requests: true, author: .person(kim)) }
                 }

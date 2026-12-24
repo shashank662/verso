@@ -114,7 +114,7 @@ extension Drive {
         prefs.appearance = .dark
         await hands.click("Open Keep labels in view")
         expect(visited?.absoluteString == hub.server + "/maps/atlas/pull/12" && !store.openedRequests.isEmpty, "opening it leads to the pull request and counts as a visit")
-        await hands.click("Done pinning")
+        await hands.click("Back")
         expect(await hands.sees("Pin a workflow and see here if it’s deployed"), "the offer speaks of workflows")
         model.start(.github)
         expect(desk.picking == hub.server && model.editingWatch == nil, "another visit needs no token")
@@ -137,7 +137,7 @@ extension Drive {
         expect(await hands.sees("Open atlas, labels"), "a pasted link finds its branch")
         await hands.enter()
         await eventually("the branch is pinned") { desk.visible == [hub.pin] && desk.state(hub.pin)?.word == "Deployed" }
-        await hands.click("Done pinning")
+        await hands.click("Back")
         await hands.click("Open atlas, labels")
         expect(visited?.absoluteString == hub.server + "/maps/atlas/actions/runs/41", "a pin opens the right run")
 
@@ -153,11 +153,11 @@ extension Drive {
         let menu = controller.iconWindow.icon.makeMenu()
         expect(menu.items.contains { $0.title == "GitLab pipelines…" } && menu.items.contains { $0.title == "GitHub workflows…" }, "both pages are in the figure’s menu")
         await picture("title")
-        await choose("GitLab", in: "Server: GitHub", hands, picture: folder.map { $0 + "/github-servers.png" })
+        await choose("GitLab", in: "Server: GitHub", hands)
         expect(desk.picking == lab.server && hands.find("Pipelines") != nil, "the title leads to GitLab")
         await hands.click("Pin books/quiz, staging-temp")
         await eventually("both kinds are pinned") { desk.visible == [hub.pin, lab.pin(0)] && !desk.asking }
-        await hands.click("Done pinning")
+        await hands.click("Back")
         expect(await hands.sees("Open atlas, labels") && hands.find("Open quiz, staging-temp") != nil, "they stand together under Watch")
         await picture("pins")
         await hands.click("All pins…")

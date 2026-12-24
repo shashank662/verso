@@ -115,6 +115,17 @@ struct IconButton: View {
     }
 }
 
+/// The way back to the page before. Always in front of the title, so nobody has to look for it.
+struct BackButton: View {
+    var name = "Back", key = KeyboardShortcut("[", modifiers: .command)
+    let action: () -> Void
+
+    var body: some View {
+        // The arrow stands where everything else on the page begins, not the circle around it.
+        IconButton(symbol: "chevron.left", name: name, action: action).keyboardShortcut(key).padding(.leading, -9)
+    }
+}
+
 struct PrimaryButtonStyle: ButtonStyle {
     @Environment(\.accent) private var accent
     @Environment(\.isEnabled) private var isEnabled
@@ -627,7 +638,7 @@ enum Feel {
 enum Keyboard {
     /// Clears the selection in the field that holds exactly this text, if all of it is selected.
     static func unselect(_ text: String) {
-        for window in NSApp.windows where window.isVisible {
+        for window in NSApp.windows where ((window as? FloatingPanel)?.isOpen ?? window.isVisible) {
             guard let field = window.firstResponder as? NSTextView, field.string == text else { continue }
             let length = (text as NSString).length
             if length > 0, field.selectedRange() == NSRange(location: 0, length: length) { field.setSelectedRange(NSRange(location: length, length: 0)) }
@@ -635,5 +646,5 @@ enum Keyboard {
     }
 
     /// Takes the keyboard away from every field, so that nothing is typed into by accident.
-    static func rest() { for window in NSApp.windows where window.isVisible && window.firstResponder is NSTextView { window.makeFirstResponder(nil) } }
+    static func rest() { for window in NSApp.windows where ((window as? FloatingPanel)?.isOpen ?? window.isVisible) && window.firstResponder is NSTextView { window.makeFirstResponder(nil) } }
 }

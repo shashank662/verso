@@ -33,14 +33,14 @@ struct IssueDetail: View {
         let store = model.store
         VStack(spacing: 0) {
             HStack(spacing: 8) {
+                BackButton(key: .cancelAction) { model.flush(); model.openIssue = nil }
                 TickButton(name: issue.completedAt == nil ? "Mark as done" : "Finished", isDone: issue.completedAt != nil) { if issue.completedAt == nil { model.finish(issue); reload() } }
                 Text(issue.key).font(Theme.code).foregroundStyle(Theme.ink2).textSelection(.enabled)
                 columnMenu
                 Spacer()
                 IconButton(symbol: "trash", name: "Delete \(issue.key)") { model.delete(.issue(issue.id), name: issue.key); model.openIssue = nil }
-                IconButton(symbol: "xmark", name: "Close") { model.flush(); model.openIssue = nil }.keyboardShortcut(.cancelAction)
             }
-            .padding(.horizontal, 12).frame(height: 48)
+            .padding(.leading, 16).padding(.trailing, 12).frame(height: 48)
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     AutosavingText(key: "issue-title-\(issue.id)", prompt: "Title", value: issue.title, model: model, font: Theme.title) { title in change { $0.title = title } }

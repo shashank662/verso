@@ -41,6 +41,7 @@ if arguments.first != "realkeys" {
     replace(FloatingPanel.self, "makeKeyAndOrderFront:", "v@:@", nothingWithSender)
     // Without the keyboard, a window swallows the first click unless its views say otherwise.
     replace(NSView.self, "acceptsFirstMouse:", "B@:@", acceptsClick)
+    MenuHand.keepShut()
 }
 
 /// Keeps test windows out of the way: invisible, and clicks go through them to whatever the person here is doing.
@@ -51,17 +52,25 @@ if !["glass", "speech"].contains(arguments.first) {
     let original = unsafeBitCast(class_getMethodImplementation(NSWindow.self, selector)!, to: Order.self)
     let fadeOut = unsafeBitCast(class_getMethodImplementation(NSWindow.self, #selector(setter: NSWindow.alphaValue))!, to: (@convention(c) (NSWindow, Selector, CGFloat) -> Void).self)
     let originalFadeOf: (NSWindow) -> Void = { fadeOut($0, #selector(setter: NSWindow.alphaValue), 0) }
+    let clicks = #selector(setter: NSWindow.ignoresMouseEvents)
+    typealias Ignore = @convention(c) (NSWindow, Selector, Bool) -> Void
+    let ignore = unsafeBitCast(class_getMethodImplementation(NSWindow.self, clicks)!, to: Ignore.self)
+    let through: @convention(block) (NSWindow, Bool) -> Void = { window, wanted in
+        MainActor.assumeIsolated { Shell2.passesClicks[ObjectIdentifier(window)] = wanted }
+        ignore(window, clicks, true)
+    }
+    class_addMethod(FloatingPanel.self, clicks, imp_implementationWithBlock(through), "v@:B")
     let ghost: @convention(block) (NSWindow) -> Void = { window in
-        MainActor.assumeIsolated { originalFadeOf(window); window.ignoresMouseEvents = true }
+        MainActor.assumeIsolated { originalFadeOf(window); ignore(window, clicks, true) }
         original(window, selector)
     }
     class_addMethod(FloatingPanel.self, selector, imp_implementationWithBlock(ghost), "v@:")
-    // Windows fade in by themselves now. In tests they stay as good as invisible, whatever they are told.
+    // Even the last two frames of a closing window must stay invisible.
     let fading = #selector(setter: NSWindow.alphaValue)
     typealias Fade = @convention(c) (NSWindow, Selector, CGFloat) -> Void
     let originalFade = unsafeBitCast(class_getMethodImplementation(NSWindow.self, fading)!, to: Fade.self)
     let unseen: @convention(block) (NSWindow, CGFloat) -> Void = { window, wanted in
-        MainActor.assumeIsolated { Shell2.solidity[window.windowNumber] = wanted }
+        MainActor.assumeIsolated { Shell2.solidity[ObjectIdentifier(window)] = wanted }
         originalFade(window, fading, 0)
     }
     class_addMethod(FloatingPanel.self, fading, imp_implementationWithBlock(unseen), "v@:d")
@@ -69,8 +78,9 @@ if !["glass", "speech"].contains(arguments.first) {
 
 @MainActor
 enum Shell2 {
-    /// How solid each window was last told to be. In tests they never really are.
-    static var solidity: [Int: CGFloat] = [:]
+    /// What the app asked for, even before the window has a number.
+    static var passesClicks: [ObjectIdentifier: Bool] = [:]
+    static var solidity: [ObjectIdentifier: CGFloat] = [:]
     static func say(_ text: String) -> URL? {
         let file = FileManager.default.temporaryDirectory.appending(path: "verso-say-\(getpid())")
         let speech = Process()

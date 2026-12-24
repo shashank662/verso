@@ -248,7 +248,8 @@ struct PinPicker: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            HStack(spacing: 6) {
+            HStack(spacing: 2) {
+                BackButton { desk.picking = nil }
                 title
                 Spacer()
                 Menu {
@@ -256,8 +257,7 @@ struct PinPicker: View {
                     Button("Connection…", action: editConnection)
                     Button("Connect another \(forge.name)…") { leave { model.edit(WatchDraft(kind: forge.kind)) } }
                 } label: { Image(systemName: "ellipsis").frame(width: 26, height: 26).contentShape(.rect) }
-                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).foregroundStyle(Theme.ink2).fixedSize().accessibilityLabel("More for \(forge.name)")
-                Button("Done") { desk.picking = nil }.buttonStyle(QuietButtonStyle()).accessibilityLabel("Done pinning")
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).foregroundStyle(Theme.ink2).fixedSize().accessibilityLabel("More for \(forge.name)").padding(.trailing, -6)
             }
             Field(forge == .github ? "Repository, or a link from GitHub" : "Project, or a link from GitLab", text: $text).textFieldStyle(.plain).focused($typing)
                 .padding(.horizontal, 11).padding(.vertical, 8)

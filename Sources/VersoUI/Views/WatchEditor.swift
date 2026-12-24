@@ -20,12 +20,12 @@ struct WatchEditor: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                IconButton(symbol: "chevron.left", name: "Back") { model.cancelWatch() }
-                Image(systemName: draft.kind.symbol).foregroundStyle(model.accent.color)
+                BackButton { model.cancelWatch() }
+                Image(systemName: draft.kind.symbol).foregroundStyle(model.accent.color).padding(.leading, -6)
                 Text(draft.kind.title).font(Theme.title)
                 Spacer()
             }
-            .padding(.horizontal, 12).padding(.bottom, 10)
+            .padding(.horizontal, Theme.gutter).padding(.bottom, 10)
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     target

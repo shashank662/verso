@@ -243,3 +243,31 @@ struct Hands {
         return false
     }
 }
+
+/// Menus in tests never open. An open one can be seen, and for as long as it is there it has the keyboard of whoever is working on
+/// this Mac: whatever they type is lost, and the glass of their windows flickers. SwiftUI hands a finished menu to AppKit, and this is
+/// as far as it gets.
+@MainActor
+enum MenuHand {
+    /// What to pick from the next one, and what was in it.
+    static var wanted: String?, titles = [String]()
+
+    static func keepShut() {
+        let selector = NSSelectorFromString("popUpMenu:atLocation:width:view:selectedItemIndexProvider:font:positioningRect:flags:options:")
+        if let kind = NSClassFromString("NSCocoaMenuImpl"), let method = class_getInstanceMethod(kind, selector) {
+            let pick: @convention(block) (AnyObject, NSMenu) -> Void = { _, menu in MainActor.assumeIsolated { self.pick(menu) } }
+            method_setImplementation(method, imp_implementationWithBlock(pick))
+        }
+        // Another way to open one, or a macOS that does it differently.
+        NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
+            nonisolated(unsafe) let menu = note.object as? NSMenu
+            MainActor.assumeIsolated { menu?.cancelTrackingWithoutAnimation(); Drive.expect(false, "no menu opens for real during a test") }
+        }
+    }
+
+    private static func pick(_ menu: NSMenu) {
+        menu.update()
+        titles = menu.items.map(\.title)
+        if let wanted, let index = titles.firstIndex(of: wanted) { menu.performActionForItem(at: index) }
+    }
+}

@@ -19,7 +19,7 @@ extension Drive {
 
     /// The page that somebody can see, counted from 1.
     private static func page(_ controller: Controller) -> Int? {
-        guard let window = controller.welcome, window.isVisible else { return nil }
+        guard let window = controller.welcome, window.isOpen else { return nil }
         let all = Hands(window: window).things()
         return pages.firstIndex { title in all.contains { $0.label == title || $0.value == title } }.map { $0 + 1 }
     }
@@ -36,9 +36,9 @@ extension Drive {
 
     /// Next to him, whole, and never over him or what he says.
     private static func isInPlace(_ controller: Controller) -> Bool {
-        guard let window = controller.welcome, window.isVisible, !window.isTravelling else { return false }
+        guard let window = controller.welcome, window.isOpen, !window.isTravelling else { return false }
         return window.frame.size == WelcomeView.size && !window.frame.intersects(controller.iconWindow.pictureFrame) && NSScreen.screens[0].visibleFrame.contains(window.frame)
-            && controller.bubble?.isVisible != true && controller.panel?.isVisible != true && controller.capture?.isVisible != true
+            && controller.bubble?.isVisible != true && controller.panel?.isOpen != true && controller.capture?.isOpen != true
     }
 
     static func welcome() async throws {
@@ -63,7 +63,7 @@ extension Drive {
         await turned(to: pages.count - 1, controller, "⌘[ goes back")
         await enter(controller); await turned(to: pages.count, controller, "(and on again)")
         await enter(controller)
-        expect(controller.welcome == nil && window?.isVisible != true && controller.notes.isEmpty, "and on the last page it is done, without another word", "\(controller.notes.map(\.title))")
+        expect(controller.welcome == nil && window?.isOpen != true && controller.notes.isEmpty, "and on the last page it is done, without another word", "\(controller.notes.map(\.title))")
         expect(controller.model.startsAtLogin, "whoever says nothing else gets him back at login")
         expect(notifier.asked == 0, "nobody was asked for a permission")
         await eventually("its window is gone for good", seconds: 3) { window == nil }
@@ -115,7 +115,7 @@ extension Drive {
         controller.prefs.shortcuts["capture"] = nil
         expect(await hands.sees("With a shortcut from Settings"), "or none")
         await click("Start", controller)
-        expect(controller.welcome == nil && !window.isVisible && controller.notes.isEmpty, "Start is the end of it")
+        expect(controller.welcome == nil && !window.isOpen && controller.notes.isEmpty, "Start is the end of it")
         finish(controller)
     }
 
@@ -123,13 +123,13 @@ extension Drive {
 
     private static func welcomeChoices() async throws {
         let controller = try await begin(), prefs = controller.prefs, model = controller.model, icon = controller.iconWindow
-        await turned(to: 1, controller, "(it is there)")
+        await eventually("the characters are in place") { isInPlace(controller) && page(controller) == 1 }
         guard let window = controller.welcome else { return finish(controller) }
         let hands = Hands(window: window), place = window.home
         await click("Character Bolt", controller)
         await eventually("choosing somebody changes him right away", seconds: 20) { prefs.persona.name == "Bolt" && !model.isDressing && icon.icon.stance.height > 20 }
         await eventually("and he says hello", seconds: 4) { icon.isPerforming }
-        expect(window.isVisible && window.home == place && page(controller) == 1 && model.remark == nil, "while the page stays as it is", "\(place) \(window.home)")
+        expect(window.isOpen && window.home == place && page(controller) == 1 && model.remark == nil, "while the page stays as it is", "\(place) \(window.home)")
         icon.endPerformance()
 
         await click("Next", controller); await turned(to: 2, controller, "(on)")
@@ -199,7 +199,7 @@ extension Drive {
             for size in Array(stride(from: 80.0, through: 160, by: 8)) + Array(stride(from: 150.0, through: 44, by: -10)) {
                 prefs.iconSize = size
                 await pause(12)
-                isAlwaysThere = isAlwaysThere && window.isVisible
+                isAlwaysThere = isAlwaysThere && window.isOpen
                 if isOver { sideways = max(sideways, abs(window.home.minX - before)) }
                 expect(screen.contains(window.home), "it stays on the screen", "\(size) at \(x), \(y): \(window.home)")
             }
@@ -223,7 +223,7 @@ extension Drive {
             await click("macOS", controller)
             let window = controller.welcome
             await leave(controller)
-            expect(controller.welcome == nil && window?.isVisible == false, "\(name) closes it")
+            expect(controller.welcome == nil && window?.isOpen == false, "\(name) closes it")
             expect(controller.notes.map(\.title) == ["The rest is in Settings"] && controller.notes[0].lasts != nil && controller.bubble?.isVisible == true, "he says where the rest is, and that is not for long", "\(controller.notes.map(\.title))")
             expect(!controller.prefs.usesBubble && !controller.model.startsAtLogin, "what was chosen counts, and what was only looked at doesn’t")
             controller.notes.forEach(controller.dismiss)
@@ -260,6 +260,7 @@ extension Drive {
         controller.giveKeyboard = { typing.append($0) }
 
         // Carried somewhere else, as the last page invites everybody to do
+        await eventually("the questions have reached their place") { isBack() }
         let start = CGPoint(x: window.pictureFrame.midX, y: window.pictureFrame.midY), before = setup.frame
         icon.press(at: start, time: now)
         for i in 1...12 { icon.drag(to: CGPoint(x: start.x - Double(i) * 45, y: start.y + Double(i) * 30), at: now); await pause(8) }
@@ -271,14 +272,14 @@ extension Drive {
         /// Right-click, and the line with this name.
         func choose(_ title: String) { let menu = icon.makeMenu(); menu.items.firstIndex { $0.title == title }.map(menu.performActionForItem) }
         choose("Back to the corner")
-        expect(!setup.isVisible, "it doesn’t fly along either")
+        expect(!setup.isOpen, "it doesn’t fly along either")
         await eventually("but follows him to his corner") { isBack() && setup.home == before }
 
         // The panel, by a click on him
         icon.press(at: start); icon.release(clicks: 1)
-        expect(controller.panel?.isVisible == true && !setup.isVisible, "a click opens the panel in its place")
+        expect(controller.panel?.isOpen == true && !setup.isOpen, "a click opens the panel in its place")
         controller.announce([try await alert(controller, "While reading")])
-        expect(controller.notes.isEmpty == false && !setup.isVisible, "there everything is as always")
+        expect(controller.notes.isEmpty == false && !setup.isOpen, "there everything is as always")
         store.markAlertsSeen(); controller.notes.forEach(controller.dismiss)
         icon.press(at: start); icon.release(clicks: 1)
         await eventually("closed, the questions are back") { isBack() }
@@ -286,7 +287,7 @@ extension Drive {
 
         // Quick capture, which the last page tells everybody about
         controller.toggleCapture()
-        expect(controller.capture?.isVisible == true && !setup.isVisible, "quick capture gets the place")
+        expect(controller.capture?.isOpen == true && !setup.isOpen, "quick capture gets the place")
         await pause(300)
         if let capture = controller.capture { let hands = Hands(window: capture); await hands.type("Try this out"); await hands.enter() }
         await eventually("it works") { store.ideas.first?.body == "Try this out" }
@@ -296,11 +297,11 @@ extension Drive {
 
         // The recorder, without the microphone
         controller.voice.state = .recording(since: .now)
-        await eventually("so does the recorder") { controller.pill?.isVisible == true && !setup.isVisible }
+        await eventually("so does the recorder") { controller.pill?.isOpen == true && !setup.isOpen }
         controller.setUp()
-        expect(controller.pill?.isVisible == true && !setup.isVisible, "also when the questions are asked for only then")
+        expect(controller.pill?.isOpen == true && !setup.isOpen, "also when the questions are asked for only then")
         controller.voice.state = .idle
-        await eventually("which begin once it is done, in its place") { isInPlace(controller) && page(controller) == 1 && controller.pill?.isVisible != true }
+        await eventually("which begin once it is done, in its place") { isInPlace(controller) && page(controller) == 1 && controller.pill?.isOpen != true }
         await enter(controller); await turned(to: 2, controller, "(on)")
         expect(typing.isEmpty, "nor does a recording end with taking the keyboard")
 
@@ -331,7 +332,7 @@ extension Drive {
         store.addReminder(title: "Take the bread out", due: Due(due, hasTime: true, calendar: store.calendar))
         controller.lookAtClock(now: due.addingTimeInterval(-120)); controller.lookAtClock()
         await pause(200)
-        expect(!setup.isVisible && controller.bubble?.isVisible == true, "a reminder doesn’t wait")
+        expect(!setup.isOpen && controller.bubble?.isVisible == true, "a reminder doesn’t wait")
         if let bubble = controller.bubble {
             let words = Hands(window: bubble)
             expect(await words.sees("Take the bread out"), "it is the reminder that is said, and not what has waited longer")
@@ -339,7 +340,7 @@ extension Drive {
         }
         await eventually("answered, the questions are back") { isBack() && store.reminders.isEmpty }
         controller.wrapUp()
-        expect(!setup.isVisible && controller.bubble?.isVisible == true && controller.notes.first?.isWrapUp == true, "nor does the question before leaving")
+        expect(!setup.isOpen && controller.bubble?.isVisible == true && controller.notes.first?.isWrapUp == true, "nor does the question before leaving")
         controller.notes.first.map(controller.dismiss)
         await eventually("(and back)") { isBack() }
 
@@ -361,7 +362,7 @@ extension Drive {
         for number in 4...pages.count { await enter(controller); await turned(to: number, controller, "(on)") }
         await click("Start", controller)
         await eventually("what has waited is said afterwards") { controller.bubble?.isVisible == true && controller.notes.map(\.title) == ["The number changed", "It passed"] }
-        expect(!setup.isVisible, "in its place")
+        expect(!setup.isOpen, "in its place")
         controller.notes.forEach(controller.dismiss)
 
         // With Reduce Motion everything is simply there
@@ -448,7 +449,7 @@ extension Drive {
         expect(await hands.sees("Claude, ChatGPT, Antigravity and T3 Code can be asked from here once they are on this Mac."), "without an assistant there is nothing to switch on")
         expect(isInPlace(controller), "(all of it is in its place)")
         await click("Set up the iPhone", controller)
-        await eventually("the way to the iPhone leads into Settings") { controller.panel?.isVisible == true && controller.model.showsSettings && !window.isVisible }
+        await eventually("the way to the iPhone leads into Settings") { controller.panel?.isOpen == true && controller.model.showsSettings && !window.isOpen }
         if let panel = controller.panel { expect(await Hands(window: panel).sees("Pushover on your iPhone"), "right to the place") }
         controller.closePanel()
         await eventually("and back again") { isInPlace(controller) && page(controller) == 5 }
@@ -478,7 +479,7 @@ extension Drive {
         controller.showPanel(settings: true)
         await pause(300)
         expect(await hands.click("Set up again", role: "AXButton"), "it can be asked for in Settings")
-        await eventually("which makes way for it") { controller.panel?.isVisible == false && isInPlace(controller) && page(controller) == 1 }
+        await eventually("which makes way for it") { controller.panel?.isOpen == false && isInPlace(controller) && page(controller) == 1 }
         expect(!model.showsSettings && controller.notes.count == 1 && controller.notes[0].isSaid == false, "with what is waiting still waiting, and not said to nobody in between")
         await enter(controller); await turned(to: 2, controller, "(on)")
         if let window = controller.welcome { expect(isOn("Start at login", Hands(window: window)) == false, "it shows what is set, and suggests nothing any more") }
