@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import VersoCore
 
@@ -163,6 +164,7 @@ struct PushoverTests {
         #expect(await Pushover(address: server.url("/1/messages.json")).send(message, with: access) == .delivered)
         let request = try #require(server.requests.first)
         #expect(request.method == "POST" && request.path == "/1/messages.json" && request.headers["content-type"] == "application/x-www-form-urlencoded" && request.headers["cookie"] == nil)
+        #expect(request.headers["accept-language"] == "en" && request.headers["user-agent"]?.contains("Verso") == false, "nor does it say more about this Mac than it has to")
         #expect(form(request.body).count == 7)
         let raw = String(decoding: request.body, as: UTF8.self), head = "\(request.path)\n\(request.headers)"
         let everything = [raw, raw.removingPercentEncoding!, head] + form(request.body).values.compactMap { Data(base64Encoded: $0) }.map { String(decoding: $0, as: UTF8.self) }
@@ -247,6 +249,14 @@ struct PushoverTests {
         #expect(await send(address) == .failed("The server refused the connection.", mayHaveArrived: false))
         #expect(Pushover.outcome(URLError(.notConnectedToInternet), hasLeft: false) == .failed("This Mac is offline.", mayHaveArrived: false))
         if case .failed(let why, _) = Pushover.outcome(URLError(.unknown), hasLeft: true) { #expect(!why.hasSuffix("..") && why.hasSuffix(".")) } else { Issue.record("an unknown error is one that passes") }
+    }
+
+    /// Right before the Mac sleeps, the main thread does nothing but hold that up until this is through.
+    @Test @MainActor func needsNothingFromTheMainThread() throws {
+        let server = try TestServer { _ in Reply(body: Data(#"{"status":1}"#.utf8), pause: 0.1) }, line = Pushover(address: server.url()), group = DispatchGroup(), outcome = Mutex<PhoneOutcome?>(nil)
+        group.enter()
+        Task.detached { let result = await line.send(Self.secretWords, with: access); outcome.withLock { $0 = result }; group.leave() }
+        #expect(group.wait(timeout: .now() + 5) == .success && outcome.withLock { $0 } == .delivered)
     }
 
     @Test func staysWhereItIs() async throws {

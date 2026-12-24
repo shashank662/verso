@@ -176,6 +176,8 @@ public final class Pushover: PhoneLine {
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue(Fetcher.agent, forHTTPHeaderField: "User-Agent")
+        // Otherwise macOS adds the languages and the region of this Mac.
+        request.setValue("en", forHTTPHeaderField: "Accept-Language")
         let plain = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
         request.httpBody = Data(fields.map { "\($0.0)=\($0.1.addingPercentEncoding(withAllowedCharacters: plain) ?? "")" }.joined(separator: "&").utf8)
         return request

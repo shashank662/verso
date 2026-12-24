@@ -244,6 +244,8 @@ extension Drive {
         expect(line.got.last == PhoneMessage(title: "The export failed", text: "Twice in a row\nRows: 4,711", link: "https://ci.example.com/exports/7", date: alert.createdAt), "in the same words as in the bubble", "\(line.got.last.map { "\($0)" } ?? "")")
         phone.look(isGone: true); await leave()
         expect(sent == 1 && phone.nextLook == nil && controller.notes.count == 1, "once, while it stays unanswered here")
+        controller.announce([alert]); await leave()
+        expect(sent == 1 && phone.nextLook == nil, "even if it comes up again")
         controller.notes.forEach(controller.dismiss)
 
         // With the real clock, only faster
@@ -370,10 +372,11 @@ extension Drive {
         who.isHere = true
         for day in 3..<8 { controller.lookAtClock(now: rings[day].addingTimeInterval(1)); await settled() }
         await leave()
-        expect(line.got.count == before + 9 && line.got.last?.date == rings[7], "five days that piled up are one message about the last of them", "\(line.got.count - before)")
+        func dose(_ ring: Int) -> PhoneMessage { PhoneMessage(title: "Pills", text: "With water", date: rings[ring]) }
+        expect(line.got.count == before + 9 && line.got.last == dose(7), "five days that piled up are one message about the last of them", "\(line.got.count - before) \(line.got.last?.title ?? "")")
         controller.lookAtClock(now: rings[7].addingTimeInterval(2)); controller.lookAtClock(now: rings[12].addingTimeInterval(1)); await settled()
         await leave()
-        expect(line.got.count == before + 10, "the same after days with the lid closed")
+        expect(line.got.count == before + 10 && line.got.last == dose(12), "the same after days with the lid closed", "\(line.got.count - before) \(line.got.last?.title ?? "")")
         store.delete(.reminder(pills)); controller.notes.forEach(controller.dismiss)
 
         // The list of alerts is open, but nobody is there to read it
@@ -579,6 +582,11 @@ extension Drive {
         expect(line.got.map(\.title) == ["Still waiting", "Ring"] && line.got[0].text == "In all its words\nRows: 4,711" && line.got[1].text == "Twice", "then the rest goes, in full, and nothing twice", "\(line.got)")
         try await again(quits: true); await leave()
         expect(line.got.isEmpty && controller.notes.count == 3, "after quitting the same, although all of it is still unanswered here", "\(line.got.map(\.title)) \(controller.notes.map(\.title))")
+        // It ended before it was noted down that this had been announced, so it rings once more.
+        controller.notes.filter { !$0.reminders.isEmpty }.forEach(controller.dismiss)
+        controller.store.set("alerts.until", String(Date.now.addingTimeInterval(-600).timeIntervalSince1970))
+        try await again(); await leave()
+        expect(line.got.isEmpty && controller.notes.contains { $0.title == "Ring" }, "a ring that comes up again after a crash is only heard here", "\(line.got.map(\.title)) \(controller.notes.map(\.title))")
         controller.notes.forEach(controller.dismiss)
 
         // Dealt with elsewhere, right before the end
