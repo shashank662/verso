@@ -162,6 +162,12 @@ class FloatingPanel: NSPanel {
 }
 
 enum Placement {
+    /// A small move across the middle shouldn't keep turning the figure back and forth.
+    static func onRight(_ icon: CGRect, in display: CGRect, was before: Bool?) -> Bool {
+        if let before, abs(icon.midX - display.midX) <= display.width * 0.04 { return before }
+        return icon.midX >= display.midX
+    }
+
     /// Puts a window next to the icon: above it when there is room, otherwise below, and always fully on screen.
     static func frame(size: CGSize, beside icon: CGRect, in screen: CGRect, gap: CGFloat = 6, margin: CGFloat = 10) -> CGRect {
         let area = screen.insetBy(dx: margin, dy: margin)

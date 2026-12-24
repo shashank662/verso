@@ -39,6 +39,12 @@ struct SettingsView: View {
                             FilterChip(title: "Remove", isOn: prefs.iconBackground == .remove) { prefs.iconBackground = .remove }
                             FilterChip(title: "Circle", isOn: prefs.iconBackground == .circle) { prefs.iconBackground = .circle }
                         }
+                        row(prefs.persona.fromSheet ? "Looks into the screen" : "Direction", note: "Drawn facing the other way? Turn it around.") {
+                            if prefs.persona.fromSheet {
+                                Toggle("Looks into the screen", isOn: $prefs.looksInward).labelsHidden().toggleStyle(SwitchStyle())
+                            }
+                            Button("Turn around") { prefs.persona.isReversed = !(prefs.persona.isReversed ?? false) }.buttonStyle(QuietButtonStyle())
+                        }
                         row("Finish") {
                             FilterChip(title: "As it is", isOn: !prefs.isCartoon) { prefs.isCartoon = false }
                             FilterChip(title: "Cartoon", isOn: prefs.isCartoon) { prefs.isCartoon = true }

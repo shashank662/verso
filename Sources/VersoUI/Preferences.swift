@@ -20,6 +20,15 @@ struct Persona: Codable, Equatable, Identifiable {
     var background = IconBackground.keep.rawValue
     /// Gives a picture a hand-drawn finish.
     var isCartoon = false
+    var isReversed: Bool?
+    var fromSheet: Bool { file.map { Resting.applies(to: URL(filePath: $0)) } ?? false }
+
+    func turned(onRight: Bool, inward: Bool) -> Bool {
+        guard file != nil else { return false }
+        let reversed = isReversed ?? false
+        return inward && fromSheet ? onRight != reversed : reversed
+    }
+
     var id: String { name }
     var files: [String] { [file].compactMap { $0 } + poses.values }
 
@@ -79,6 +88,7 @@ public final class Preferences {
     }
     /// How solid the icon is while nobody points at it.
     var iconOpacity: Double { didSet { saveSoon("icon.opacity", String(iconOpacity)) } }
+    var looksInward: Bool { didSet { store.set("icon.inward", looksInward ? "1" : "0") } }
     var iconSize: Double { didSet { saveSoon("icon.size", String(iconSize)) } }
     var motion: Motion { didSet { store.set("icon.motion", motion.rawValue) } }
     var place: IconPlace? { didSet { if place != oldValue { saveSoon("icon.place", encoded(place)) } } }
@@ -159,6 +169,7 @@ public final class Preferences {
                                 background: store.setting("icon.background") ?? IconBackground.keep.rawValue, isCartoon: flag("icon.cartoon", false))]
         }
         personaName = store.setting("icon.persona") ?? ""
+        looksInward = flag("icon.inward", true)
         let size = store.setting("icon.size").flatMap(Double.init) ?? 76
         iconSize = min(max(size.isFinite ? size : 76, Self.sizes.lowerBound), Self.sizes.upperBound)
         let solid = store.setting("icon.opacity").flatMap(Double.init) ?? 1

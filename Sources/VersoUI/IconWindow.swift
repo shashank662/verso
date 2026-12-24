@@ -29,12 +29,20 @@ final class IconWindow: FloatingPanel {
     var anchor: CGRect { CGRect(origin: icon.destination ?? pictureFrame.origin, size: pictureFrame.size) }
     /// The figure itself inside of that, which is where a speech bubble points.
     var figure: CGRect {
-        let stance = icon.stance, place = anchor, middle = place.minX + stance.middle
+        let place = anchor, stance = icon.screenStance, middle = place.minX + stance.middle
         let usual = CGRect(x: middle - place.width * 0.36, y: place.minY + stance.bottom, width: place.width * 0.72, height: max(stance.height, 10))
-        guard let all = icon.outfitExtent.map({ usual.union($0.offsetBy(dx: place.minX, dy: place.minY)) }) else { return usual }
+        guard var outfit = icon.outfitExtent else { return usual }
+        if icon.isTurned { outfit.origin.x = place.width - outfit.maxX }
+        let all = usual.union(outfit.offsetBy(dx: place.minX, dy: place.minY))
         // As far to one side as to the other. A flag in one hand must not make him speak past his own head.
         let reach = max(middle - all.minX, all.maxX - middle)
         return CGRect(x: middle - reach, y: all.minY, width: 2 * reach, height: all.height)
+    }
+
+    func face(_ turned: Bool, animated: Bool) {
+        let animate = animated && isVisible && !Motion.isReduced
+        icon.turn.face(turned, animated: animate)
+        if let playing { stage?.face(like: icon, playing, animated: animate) }
     }
 
     var isPerforming: Bool { stage != nil }
@@ -46,7 +54,7 @@ final class IconWindow: FloatingPanel {
         let stage = stage ?? Stage()
         stage.opacity = icon.currentOpacity
         icon.onFade = { [weak self] in self?.stage?.opacity = $0 }
-        let length = stage.play(act, at: pictureFrame.origin, rounds: rounds)
+        let length = stage.play(act, at: pictureFrame, like: icon, rounds: rounds)
         playing = act
         if self.stage == nil {
             self.stage = stage
@@ -110,8 +118,11 @@ final class IconView: NSView {
     private var picture: IconFrames?
     private var isResting = false
     private var isMoving = false
-    // From the outside in: tilt while dragging, gentle bobbing, then the picture itself.
+    // From the outside in: tilt while dragging, facing the screen, gentle bobbing, then the picture itself.
     private let tilt = CALayer(), bob = CALayer()
+    let turn = CALayer()
+    var isTurned: Bool { turn.transform.m11 < 0 }
+    var screenStance: Stance { Stance(height: stance.height, bottom: stance.bottom, middle: isTurned ? size - stance.middle : stance.middle) }
     private(set) var art = CALayer()
     /// The usual picture waits hidden while an animation for an occasion plays in its place.
     var isAway = false {
@@ -171,7 +182,8 @@ final class IconView: NSView {
         setAccessibilityLabel("Verso")
         setAccessibilityHelp("Opens your ideas, tasks, reminders and watchlist. Can be dragged anywhere.")
         for layer in [touch, tilt, ring, target, badge] { self.layer?.addSublayer(layer) }
-        tilt.addSublayer(bob)
+        tilt.addSublayer(turn)
+        turn.addSublayer(bob)
         layOut()
         showMascot()
     }
@@ -192,7 +204,9 @@ final class IconView: NSView {
         tilt.anchorPoint = CGPoint(x: 0.5, y: 1)
         tilt.bounds = CGRect(origin: .zero, size: area.size)
         tilt.position = CGPoint(x: area.midX, y: area.maxY)
-        bob.frame = tilt.bounds
+        turn.bounds = tilt.bounds
+        turn.position = CGPoint(x: size / 2, y: size / 2)
+        bob.frame = turn.bounds
         art.frame = artFrame
         let circle = CGPath(ellipseIn: area.insetBy(dx: -4, dy: -4), transform: nil)
         for (layer, color, width) in [(ring, NSColor.systemRed, 3.0), (target, NSColor.controlAccentColor, 3.0)] {

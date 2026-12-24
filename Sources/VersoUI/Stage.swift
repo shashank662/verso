@@ -28,6 +28,7 @@ struct Act: Sendable {
     /// How the figure stands in it, and how it moves on top of what is drawn.
     let stance: Stance
     let body: Choreography?
+    let isOneWay: Bool
 
     /// Where the feet are, measured from the middle of the picture.
     var foot: CGPoint { CGPoint(x: stance.middle - frame.width / 2, y: stance.bottom - frame.height / 2) }
@@ -47,14 +48,33 @@ struct Act: Sendable {
         }
         // The moves are written for the seven pictures of a sheet. An animation from somewhere else has its own.
         let body = frames.durations.count == 7 ? pose.flatMap(Choreography.of) : nil
-        return Act(frames: frames, frame: CGRect(origin: CGPoint(x: usual.middle - own.middle, y: usual.bottom - own.bottom), size: frames.pointSize), stance: own, body: body)
+        return Act(frames: frames, frame: CGRect(origin: CGPoint(x: usual.middle - own.middle, y: usual.bottom - own.bottom), size: frames.pointSize), stance: own, body: body, isOneWay: pose?.isOneWay == true)
+    }
+}
+
+extension CALayer {
+    /// Turn like a paper figure. A chart only slides across to follow the feet.
+    func face(_ turned: Bool, animated: Bool, shift: CGFloat? = nil) {
+        let next = shift.map { CATransform3DMakeTranslation($0, 0, 0) } ?? CATransform3DMakeScale(turned ? -1 : 1, 1, 1)
+        if !animated { removeAnimation(forKey: "turn") }
+        guard !CATransform3DEqualToTransform(transform, next) else { return }
+        let now = presentation()?.transform ?? transform
+        CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
+        transform = next
+        guard animated else { return }
+        let change = CABasicAnimation(keyPath: shift == nil ? "transform.scale.x" : "transform.translation.x")
+        change.fromValue = shift == nil ? now.m11 : now.m41
+        change.toValue = shift ?? next.m11
+        change.duration = 0.3
+        change.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        add(change, forKey: "turn")
     }
 }
 
 /// Where animations for occasions play: a window of its own right above the icon. A wide slash or a high jump gets the room it
 /// needs, while the icon takes up no more of the screen than before. Clicks go straight through it to the icon.
 final class Stage: FloatingPanel {
-    private let picture = CALayer()
+    private let turn = CALayer(), picture = CALayer()
 
     init() {
         super.init(size: CGSize(width: 10, height: 10))
@@ -64,7 +84,8 @@ final class Stage: FloatingPanel {
         let view = NSView()
         view.layer = CALayer()
         view.wantsLayer = true
-        view.layer?.addSublayer(picture)
+        view.layer?.addSublayer(turn)
+        turn.addSublayer(picture)
         contentView = view
     }
 
@@ -73,15 +94,27 @@ final class Stage: FloatingPanel {
     /// As solid as the icon it stands in for.
     var opacity: Float { get { picture.opacity } set { picture.opacity = newValue } }
 
+    func face(like icon: IconView, _ act: Act, animated: Bool) {
+        let shift = act.isOneWay ? icon.screenStance.middle - (act.frame.minX + act.stance.middle) : nil
+        turn.face(icon.isTurned, animated: animated, shift: shift)
+    }
+
     /// Starts playing. Everything is handed to the window server at once, so this process sleeps while it runs.
     /// Returns how long it takes, or nil if it goes on until it is cleared.
-    func play(_ act: Act, at place: CGPoint, rounds: Int?) -> Double? {
+    func play(_ act: Act, at place: CGRect, like icon: IconView, rounds: Int?) -> Double? {
         CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
         // A leap goes far beyond the picture it is drawn in.
         let room = act.body?.room(height: act.stance.height) ?? NSEdgeInsets(top: act.stance.height * 0.25, left: 0, bottom: 0, right: 0)
-        setFrame(CGRect(x: place.x + act.frame.minX - room.left, y: place.y + act.frame.minY - room.bottom, width: act.frame.width + room.left + room.right, height: act.frame.height + room.top + room.bottom), display: false)
+        // Leave room on both sides of the icon's middle so the window stays put when the figure turns.
+        let half = place.width / 2
+        let reach = act.isOneWay ? abs(icon.stance.middle - half) + max(act.stance.middle + room.left, act.frame.width - act.stance.middle + room.right)
+            : max(half - act.frame.minX + room.left, act.frame.maxX - half + room.right)
+        setFrame(CGRect(x: place.midX - reach, y: place.minY + act.frame.minY - room.bottom, width: 2 * reach, height: act.frame.height + room.top + room.bottom).integral, display: false)
+        turn.bounds = CGRect(origin: .zero, size: place.size)
+        turn.position = CGPoint(x: place.midX - frame.minX, y: place.midY - frame.minY)
+        face(like: icon, act, animated: false)
         for key in ["act", "body"] { picture.removeAnimation(forKey: key) }
-        picture.frame = CGRect(origin: CGPoint(x: room.left, y: room.bottom), size: act.frame.size)
+        picture.frame = act.frame
         picture.contentsScale = act.frames.scale
         // With Reduce Motion on, one telling picture from the middle is shown for a moment instead.
         let isStill = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion

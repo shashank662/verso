@@ -2,6 +2,8 @@
 
 The figure that floats on your screen can be anybody. Verso comes with seven: a spider and six people and robots drawn by [Kenney](https://kenney.nl) (public domain, see `Support/Characters/License.txt`). Choose one with a right-click, under Character.
 
+Verso mirrors characters from sheets on the right half of the screen so they look towards the middle. Leave text out of the pictures or it will read backwards. If your character was drawn facing left, click **Turn around** under **Icon** in Settings.
+
 ## Make your own
 
 An image generator such as Gemini can draw all the animations. You need nothing but the prompt below.
@@ -28,6 +30,7 @@ EVERY SHEET
 - 7 frames, left to right, top to bottom. The 8th cell, bottom right, stays empty.
 - 7 clearly different poses: 1 begins, 3 to 5 are the big moment, 7 is calm. LOOP sheets end where they begin.
 - Same face, outfit, colours and size in every frame, whole body, 60% of the cell height, feet on the same spot. Nothing crosses into the next cell.
+- Turned slightly to the RIGHT of the picture. Whatever the character holds, uses or fights is on that side.
 - Style as in the reference. No pixel art, 3D or blur. Light, smoke and sparks are solid shapes with crisp edges.
 - Background flat pure green #00FF00, no shadow. That green nowhere else.
 - FIGHT sheets use this character's own signature weapon or power. No blood.
@@ -108,6 +111,7 @@ RULES FOR EVERY SHEET
 - Wide image, 2048 x 1024: 4 columns by 2 rows of equal cells. No lines, numbers or text.
 - 7 frames, left to right, top to bottom. The 8th cell, bottom right, stays empty: only background.
 - Frames 1, 2 and 3 are THE SAME DRAWING three times: standing relaxed, facing the viewer, a friendly look, already wearing and holding everything festive. Only the eyelids differ: 1 open, 2 half closed, 3 closed. Nothing else changes, not even a strand of hair.
+- Whatever the character holds is on the RIGHT of the picture.
 - Frames 4 to 7 are the gesture. It is small and calm, with arms and head only. 4 begins it. 5 and 6 are its two opposite ends and will alternate a few times. 7 is almost back in the pose of frame 1.
 - Legs and feet are the same in all 7 frames. No steps, no jumps, no turning around.
 - Same face, hair, clothes, colours, outlines and size in every frame. The character keeps its own clothes, the festive things are added to them.

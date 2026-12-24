@@ -18,6 +18,126 @@ extension Drive {
         if letGo { window.icon.release(clicks: 1, at: now) }
     }
 
+    static func facing() async throws {
+        let controller = try await makeController(demo: false), prefs = controller.prefs, window = controller.iconWindow
+        let home = controller.store.home, icon = window.icon, screen = NSScreen.screens[0].frame
+        defer { Motion.reducedForTests = nil; finish(controller) }
+        Motion.reducedForTests = false
+        icon.displays = { [screen] }
+        // The feet are well to one side and the arm reaches out to the other.
+        func shape(_ step: Int) -> CGImage {
+            let pen = CGContext(data: nil, width: 160, height: 160, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            pen.setFillColor(Theme.hex(0x5588FF).cgColor)
+            pen.fill(CGRect(x: 24, y: 8, width: 48, height: 136))
+            pen.fill(CGRect(x: 60, y: 65 + step * 4, width: 94, height: 12))
+            return pen.makeImage()!
+        }
+        try FileManager.default.createDirectory(at: home.icon, withIntermediateDirectories: true)
+        try SpriteSheet.write([(shape(0), 1)], to: home.icon.appending(path: "blue.rest.png"))
+        try SpriteSheet.write((0..<7).map { (shape($0), 0.3) }, to: home.icon.appending(path: "reach.png"))
+        try Pictures.gif(at: home.icon.appending(path: "dot.gif"))
+        prefs.add(Persona(name: "Blue", file: "blue.rest.png", poses: ["held": "reach.png", "strike": "reach.png", "price": "reach.png"]))
+        prefs.add(Persona(name: "Dot", file: "dot.gif"))
+        prefs.become("Blue")
+        prefs.usesBubble = true
+        prefs.wrapsUp = false
+        controller.start()
+        await eventually("on the right it looks left") { icon.isTurned }
+        expect(icon.turn.animation(forKey: "turn") == nil && icon.stance.middle < icon.size * 0.4, "the first picture is already facing in")
+
+        func drop(at part: Double, turned: Bool) async {
+            let before = icon.isTurned
+            await pull(window, by: CGVector(dx: screen.minX + part * screen.width - window.pictureFrame.midX, dy: 0), steps: 5, letGo: false, waiting: 110)
+            await eventually("the held animation plays") { window.isPerforming }
+            expect(icon.isTurned == before && icon.isHeld, "the hand keeps it facing the same way")
+            icon.release(clicks: 1)
+            await eventually("the held animation ends and the figure faces the right way") { !icon.isHeld && !window.isPerforming && icon.isTurned == turned }
+            if before != turned { expect(icon.turn.animation(forKey: "turn")?.duration == 0.3, "it turns when let go") }
+        }
+        await drop(at: 0.25, turned: false)
+        await drop(at: 0.52, turned: false)
+        await drop(at: 0.75, turned: true)
+        await drop(at: 0.48, turned: true)
+        await drop(at: 0.7, turned: true)
+        let start = CGPoint(x: window.pictureFrame.midX, y: window.pictureFrame.midY)
+        icon.press(at: start, time: 1)
+        icon.drag(to: CGPoint(x: start.x - 120, y: start.y), at: 1.03)
+        icon.release(clicks: 1, at: 1.031)
+        expect(icon.isHeld && icon.isTurned && (icon.destination?.x ?? screen.maxX) < screen.midX, "thrown across the middle, still looking the same way")
+        await eventually("it turns after landing") { !icon.isHeld && !icon.isTurned && !window.isPerforming }
+
+        func checkFeet(_ pose: Pose) {
+            guard let stage = window.stage, let root = stage.contentView?.layer, let turn = root.sublayers?.first, let art = turn.sublayers?.first, let image = art.contents,
+                  let feet = Stance(of: IconFrames(images: [image as! CGImage], durations: [0], scale: art.contentsScale)) else { return expect(false, "the act has a picture") }
+            let spot = art.convert(CGPoint(x: feet.middle, y: feet.bottom), to: root)
+            let dx = stage.frame.minX + spot.x - window.figure.midX, dy = stage.frame.minY + spot.y - window.pictureFrame.minY - icon.stance.bottom
+            expect(abs(dx) <= 1 && abs(dy) <= 1, "the feet stay put for \(pose)", "\(dx), \(dy)")
+            expect(turn.transform.m11 == (icon.isTurned && pose != .price ? -1 : 1), "only the chart always goes the same way")
+        }
+        for right in [false, true] {
+            if right { await drop(at: 0.75, turned: true) }
+            for pose in [Pose.strike, .price] {
+                controller.perform([pose], else: nil)
+                await eventually("an act starts") { window.isPerforming }
+                checkFeet(pose)
+                let stage = window.stage, frame = stage?.frame
+                prefs.persona.isReversed = true
+                await eventually("a turn in the middle of the act") { icon.isTurned != right }
+                expect(window.stage === stage && stage?.frame == frame, "the stage does not move")
+                checkFeet(pose)
+                prefs.persona.isReversed = false
+                await eventually("turns back") { icon.isTurned == right }
+                window.endPerformance()
+            }
+        }
+
+        controller.say(SpeechNote(title: "Ready", text: "Here we go."))
+        let old = window.figure.midX
+        prefs.looksInward = false
+        await eventually("looks straight ahead with the switch off") { !icon.isTurned }
+        if let bubble = controller.bubble {
+            let tip = bubble.frame.minX + bubble.balloon.tip.x
+            expect(bubble.isVisible && screen.contains(bubble.frame.insetBy(dx: Balloon.room, dy: Balloon.room)) && abs(tip - window.figure.midX) <= 1 && abs(tip - old) > 5, "the dialog still points at the figure", "\(tip), \(window.figure)")
+        } else { expect(false, "a dialog is open") }
+        controller.notes.forEach(controller.dismiss)
+        Motion.reducedForTests = true
+        prefs.looksInward = true
+        await eventually("Reduce Motion still faces in") { icon.isTurned }
+        expect(icon.turn.animation(forKey: "turn") == nil, "without a turn animation")
+        Motion.reducedForTests = false
+
+        let before = icon.art
+        prefs.iconSize = 113
+        await eventually("the bigger picture faces in too") { icon.art !== before && icon.size == 113 && icon.isTurned }
+        controller.become("Dot")
+        await eventually("a GIF stays as drawn") { !icon.isTurned }
+        expect(icon.turn.animation(forKey: "turn") == nil, "no turn on changing pictures")
+        controller.become("Blue")
+        await eventually("the character looks in again") { icon.isTurned }
+        prefs.panelSizes[AppModel.Tab.ideas.rawValue] = CGSize(width: 440, height: 380)
+        controller.showPanel(.ideas, settings: true)
+        guard let panel = controller.panel else { return expect(false, "Settings opened") }
+        let hands = Hands(window: panel)
+        guard let button = await hands.waitFor("Turn around", role: "AXButton") else { return expect(false, "a button to turn around") }
+        hands.scroll(to: button.frame)
+        await pause(300)
+        if let button = hands.find("Turn around", role: "AXButton"), let toggle = hands.find("Looks into the screen", role: "AXCheckBox") {
+            expect(panel.frame.width == 440 && panel.frame.contains(button.frame.union(toggle.frame)) && !button.frame.intersects(toggle.frame) && hands.find("Drawn facing the other way?") != nil, "both controls fit in the smallest panel", "\(panel.frame), \(toggle.frame), \(button.frame)")
+        } else { expect(false, "both controls are present") }
+        await hands.click("Turn around", role: "AXButton")
+        await eventually("the button reverses this character") { prefs.persona.isReversed == true && !icon.isTurned }
+        await hands.click("Looks into the screen", role: "AXCheckBox")
+        await eventually("the switch leaves the manual turn in place") { !prefs.looksInward && icon.isTurned }
+        controller.closePanel()
+        controller.stop()
+        window.orderOut(nil)
+        let again = try await makeController(demo: false, at: home)
+        again.start()
+        await eventually("after a restart the direction and both choices are remembered") { again.iconWindow.icon.isTurned && !again.prefs.looksInward && again.prefs.persona.isReversed == true && again.prefs.persona(named: "Dot")?.isReversed == nil }
+        again.stop()
+        again.iconWindow.orderOut(nil)
+    }
+
     static func flight() async throws {
         let controller = try await makeController(demo: false)
         controller.start()

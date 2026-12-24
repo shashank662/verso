@@ -11,6 +11,8 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
     case christmas, newyear, sankranti, flag, holi, eid, rakhi, ganesh, dussehra, diwali
 
     var id: Self { self }
+    /// A rising line must still rise.
+    var isOneWay: Bool { self == .price }
 
     static let everyday: [Pose] = [.speaking, .paint, .listening, .idea, .task, .story, .noted, .reminder, .done, .leaving, .send, .hello, .held, .doze]
     /// The moments that deserve more than a nod.
@@ -301,6 +303,7 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
     /// The rules that make a sheet easy to cut up: they are the same for a single sheet and for a whole set.
     private static let look = """
         - Same face, hair, outfit, colours and outlines in every frame. Whole body visible and always the same size, about 60% of the cell height, so there is room for props and jumps. The feet stay on the same spot unless the action jumps.
+        - Turned slightly to the RIGHT of the picture. Whatever the character holds, uses or fights is on that side.
         - Nothing crosses into the next cell.
         - Modern 2D cartoon, clean outlines, flat colours with one soft shadow tone, as in the picture. No pixel art, no 3D, no blur.
         - Slashes, sparks, smoke and light are solid shapes with crisp edges, never see-through.
@@ -350,6 +353,7 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
         RULES FOR EVERY SHEET
         \(layout)
         - Frames 1, 2 and 3 are THE SAME DRAWING three times: standing relaxed, facing the viewer, a friendly look, already wearing and holding everything festive. Only the eyelids differ: 1 open, 2 half closed, 3 closed. Nothing else changes, not even a strand of hair.
+        - Whatever the character holds is on the RIGHT of the picture.
         - Frames 4 to 7 are the gesture. It is small and calm, with arms and head only. 4 begins it. 5 and 6 are its two opposite ends and will alternate a few times. 7 is almost back in the pose of frame 1.
         - Legs and feet are the same in all 7 frames. No steps, no jumps, no turning around.
         - Same face, hair, clothes, colours, outlines and size in every frame. The character keeps its own clothes, the festive things are added to them.

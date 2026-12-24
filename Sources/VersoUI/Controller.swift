@@ -356,6 +356,11 @@ public final class Controller {
 
     private func observePreferences() {
         let prefs = prefs, model = model, voice = voice, store = store
+        observe({ [prefs.looksInward, prefs.persona.isReversed ?? false] }) { controller in
+            guard controller.shownFile == prefs.iconFile else { return }
+            controller.faceIcon()
+            controller.fitBubble()
+        }
         observe({ [prefs.iconSize] }) { $0.resizeIcon(); $0.loadIcon() }
         observe({ [prefs.celebrates, prefs.dressesUp, prefs.skippedDays, prefs.poses] }) { $0.refreshOutfit() }
         observe({ [prefs.iconBackground, prefs.isCartoon] }) { $0.loadIcon() }
@@ -484,11 +489,26 @@ public final class Controller {
         return ([main].compactMap { $0 } + NSScreen.screens.filter { $0 != main }).map { (Placement.id(of: $0), $0.frame, $0.visibleFrame) }
     }
 
+    private var shownFile: String?
+    private var onRight: Bool?
+    private var iconScreen: (id: String, frame: CGRect, visible: CGRect)? {
+        let picture = iconWindow.pictureFrame
+        return screens.max(by: { overlap($0.frame, picture) < overlap($1.frame, picture) })
+    }
+
+    private func faceIcon(animated: Bool = true) {
+        guard !iconWindow.icon.isHeld, let screen = iconScreen else { return }
+        let right = Placement.onRight(iconWindow.pictureFrame, in: screen.frame, was: onRight)
+        onRight = right
+        iconWindow.face(shownFile != nil && prefs.persona.turned(onRight: right, inward: prefs.looksInward), animated: animated)
+    }
+
     /// Where the icon belongs. `slides` is for when somebody is watching.
     func placeIcon(slides: Bool = false) {
         let size = CGSize(width: prefs.iconSize, height: prefs.iconSize), origin = Placement.origin(for: prefs.place, size: size, screens: screens)
         if slides {
             iconWindow.icon.fly(to: origin)
+            faceIcon()
             // Put away until it lands. If it is there already, they come along at once.
             updatePill()
             showNote()
@@ -496,6 +516,7 @@ public final class Controller {
         }
         iconWindow.icon.halt()
         iconWindow.setFrameOrigin(CGPoint(x: origin.x - IconWindow.margin, y: origin.y - IconWindow.margin))
+        faceIcon()
     }
 
     /// The icon has come to rest, after it was dragged, thrown or sent somewhere.
@@ -507,6 +528,7 @@ public final class Controller {
         rememberPlace()
         // Between two displays there can be a corner that belongs to neither.
         if iconWindow.icon.isHeld { return }
+        faceIcon()
         updatePill()
         showNote()
         resumeTyping()
@@ -514,7 +536,7 @@ public final class Controller {
 
     private func rememberPlace() {
         let picture = iconWindow.pictureFrame
-        guard let screen = screens.max(by: { overlap($0.frame, picture) < overlap($1.frame, picture) }) else { return }
+        guard let screen = iconScreen else { return }
         let origin = Placement.clamped(picture.origin, picture.size, screen.frame)
         prefs.place = Placement.place(of: CGRect(origin: origin, size: picture.size), on: (screen.id, screen.frame))
         if hypot(origin.x - picture.minX, origin.y - picture.minY) > 0.5 { iconWindow.icon.fly(to: origin) }
@@ -530,7 +552,7 @@ public final class Controller {
         iconWindow.icon.resize(to: prefs.iconSize)
         let side = prefs.iconSize + 2 * IconWindow.margin
         iconWindow.setFrame(CGRect(x: middle.x - side / 2, y: middle.y - side / 2, width: side, height: side), display: true)
-        if prefs.place != nil { rememberPlace() } else { placeIcon() }
+        if prefs.place != nil { rememberPlace(); faceIcon() } else { placeIcon() }
         fitBubble()
         // Its slider is in there, so it stays, and moves up and down with his head.
         if welcome?.isVisible == true { showWelcome(true) }
@@ -596,6 +618,8 @@ public final class Controller {
             iconLoad?.cancel()
             fitting = nil
             iconWindow.icon.showMascot(wearing: outfitPose)
+            shownFile = nil
+            faceIcon(animated: false)
             fitBubble()
             iconAccent = nil
             applyLook()
@@ -628,12 +652,16 @@ public final class Controller {
             guard let self, !Task.isCancelled else { return }
             guard let loaded else {
                 iconWindow.icon.showMascot()
+                shownFile = nil
+                faceIcon(animated: false)
                 iconAccent = nil
                 applyLook()
                 say(SpeechNote(title: "Your icon couldn’t be opened", text: "Its file may be damaged, so I’m standing in for it.", lasts: 6))
                 return
             }
             iconWindow.icon.show(loaded.0, isResting: isResting, outfit: dressed)
+            shownFile = name
+            faceIcon(animated: false)
             fitBubble()
             iconAccent = loaded.1
             applyLook()
@@ -733,7 +761,8 @@ public final class Controller {
             if let reaction { iconWindow.icon.react(reaction) }
             return
         }
-        let url = store.home.icon.appending(path: name), size = prefs.iconSize, scale = iconWindow.screen?.backingScaleFactor ?? 2, stance = iconWindow.icon.stance
+        let url = store.home.icon.appending(path: name), size = prefs.iconSize, scale = iconWindow.screen?.backingScaleFactor ?? 2
+        let stance = pose.isOneWay ? iconWindow.icon.screenStance : iconWindow.icon.stance
         actLoad?.cancel()
         actLoad = Task { [weak self] in
             // Read when needed instead of kept in memory: these moments are rare.

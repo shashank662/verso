@@ -1,0 +1,78 @@
+import AppKit
+import Testing
+@testable import VersoUI
+
+@Suite @MainActor struct FacingTests {
+    @Test func eitherSideOfEachDisplay() {
+        for screen in [CGRect(x: -1800, y: 400, width: 1800, height: 1000), CGRect(x: 0, y: 0, width: 1000, height: 800), CGRect(x: 1000, y: -300, width: 2600, height: 1400)] {
+            func right(_ part: Double, _ was: Bool?) -> Bool {
+                Placement.onRight(CGRect(x: screen.midX + part * screen.width - 32, y: screen.midY, width: 64, height: 64), in: screen, was: was)
+            }
+            #expect(right(0, nil) && !right(-0.001, nil))
+            #expect(right(-0.04, true) && !right(0.04, false))
+            #expect(!right(-0.041, true) && right(0.041, false))
+        }
+    }
+
+    @Test func oldCharactersStillOpen() throws {
+        let saved = #"{"name":"Blue","file":"blue.rest.png","poses":{"done":"jump.png"},"background":"keep","isCartoon":true}"#
+        let blue = try JSONDecoder().decode(Persona.self, from: Data(saved.utf8))
+        #expect(blue == Persona(name: "Blue", file: "blue.rest.png", poses: ["done": "jump.png"], isCartoon: true))
+        #expect(blue.isReversed == nil && blue.turned(onRight: true, inward: true))
+    }
+
+    @Test func onlySheetsTurnByThemselves() {
+        for right in [false, true] { for inward in [false, true] { for reversed in [false, true] {
+            for file in ["blue.rest.png", "photo.jpg", "logo.png", "wave.gif", nil] {
+                let who = Persona(name: "Blue", file: file, isReversed: reversed)
+                let automatic = file == "blue.rest.png" && inward && right
+                #expect(who.turned(onRight: right, inward: inward) == (file != nil && (reversed ? !automatic : automatic)))
+            }
+        } } }
+    }
+
+    private var picture: IconFrames {
+        let shape = draw(80, 80) { pen in
+            pen.box(rgb(0x3060FF), 12, 24, 20, 50)
+            pen.box(rgb(0xFFCC00), 24, 34, 40, 10)
+        }
+        return IconFrames(images: [shape], durations: [0], scale: 1)
+    }
+
+    @Test func theWholeOutfitTurnsAroundTheMiddle() {
+        _ = NSApplication.shared
+        let window = IconWindow(size: 80), frames = picture
+        defer { window.close() }
+        for dressed in [false, true] {
+            let outfit = Outfit.Dressed(frames: frames, extent: CGRect(x: 5, y: 3, width: 84, height: 85))
+            window.icon.show(frames, outfit: dressed ? outfit : nil)
+            window.face(false, animated: false)
+            let before = window.figure, square = window.pictureFrame
+            window.face(true, animated: true)
+            let after = window.figure
+            #expect(before.midX == square.minX + 22 && after.midX == square.maxX - 22)
+            #expect(after.size == before.size && after.minY == before.minY)
+            #expect(!dressed || (after.width == 134 && after.height == 85))
+            #expect(window.icon.turn.animation(forKey: "turn") == nil)
+        }
+    }
+
+    @Test func thePictureTurnsButTheBadgeStaysPut() throws {
+        let icon = IconView(size: 80)
+        icon.show(picture)
+        let root = try #require(icon.layer)
+        func rendered() -> Pixels { Pixels(draw(104, 104) { root.render(in: $0) }) }
+        let usual = rendered()
+        icon.turn.face(true, animated: false)
+        let turned = rendered()
+        #expect(turned.bytes != usual.bytes)
+        #expect((0..<104).allSatisfy { y in (0..<104).allSatisfy { x in turned[x, y] == usual[103 - x, y] } })
+        icon.setBadge(23)
+        let withBadge = rendered()
+        icon.turn.face(false, animated: false)
+        let back = rendered()
+        let changed = (0..<104).flatMap { y in (0..<104).compactMap { x in withBadge[x, y] == turned[x, y] ? nil : x } }
+        #expect(changed.count > 200 && changed.allSatisfy { $0 > 70 })
+        #expect((0..<104).allSatisfy { y in (0..<104).allSatisfy { x in withBadge[x, y] == turned[x, y] ? back[x, y] == usual[x, y] : back[x, y] == withBadge[x, y] } })
+    }
+}

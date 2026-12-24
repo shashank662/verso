@@ -71,7 +71,7 @@ enum Cast: String, CaseIterable, Identifiable, Sendable {
         case .send: "hold+doc.fill hold+paperplane.fill attack1+paperplane.fill drag+paperplane.fill switch0 hang cheer0"
         case .hello: "side behindBack wide hang switch0 hang talk"
         case .held: "hit fall hit jump hit fall jump"
-        case .doze: "duck duck^zzz duck duck^zzz duck duck^zzz duck"
+        case .doze: "duck duck^moon.fill duck duck^moon.fill duck duck^moon.fill duck"
         case .strike: "side drag attack0 attack1+burst.fill attack2+burst.fill side talk"
         case .finisher: "duck jump cheer1 attackKick duck_burst.fill duck_sparkles cheer0"
         case .bug: "idle_ladybug.fill behindBack_ladybug.fill side_ladybug.fill attack0_ladybug.fill side_ladybug.fill drag_ladybug.fill talk_ladybug.fill"
@@ -87,9 +87,9 @@ enum Cast: String, CaseIterable, Identifiable, Sendable {
         case .json: "interact+curlybraces interact+curlybraces switch0+curlybraces interact+curlybraces behindBack+curlybraces switch0+curlybraces talk+curlybraces"
         case .feed: "behindBack hang+newspaper.fill hold+newspaper.fill hold+newspaper.fill think+newspaper.fill behindBack+newspaper.fill talk+newspaper.fill"
         case .mail: "behindBack^envelope.fill jump^envelope.fill hold+envelope.fill interact+envelope.open.fill think+envelope.open.fill hold+envelope.open.fill talk+envelope.open.fill"
-        case .gitlab: "hold+arrow.triangle.branch interact+arrow.triangle.branch switch0+arrow.triangle.branch hang+arrow.triangle.branch cheer1^checkmark.seal.fill cheer0^checkmark.seal.fill talk"
+        case .gitlab: "hold+arrow.triangle.branch interact+arrow.triangle.branch switch0+arrow.triangle.branch hang+arrow.triangle.branch cheer1^hand.thumbsup.fill cheer0^hand.thumbsup.fill talk"
         case .meeting: "hold+book.closed.fill hold+book.fill drag+pencil drag+pencil hold+book.fill hold+doc.text.fill talk+doc.text.fill"
-        case .command: "hold+laptopcomputer hold+laptopcomputer drag+laptopcomputer hold+laptopcomputer behindBack+laptopcomputer cheer0^checkmark.circle.fill talk+laptopcomputer"
+        case .command: "hold+laptopcomputer hold+laptopcomputer drag+laptopcomputer hold+laptopcomputer behindBack+laptopcomputer cheer0^sparkles talk+laptopcomputer"
         case .file: "hold+folder.fill hold+folder.fill hit+folder.fill jump^doc.fill hang+doc.fill interact+doc.fill talk+doc.fill"
         case .hook: "behindBack hang+shippingbox.fill hold+shippingbox.fill hold+shippingbox.fill behindBack+shippingbox.fill cheer0^gift.fill talk+shippingbox.fill"
         case .christmas: "hold+gift.fill drag+gift.fill behindBack+gift.fill jump^star.fill cheer1^star.fill duck hold+gift.fill"
@@ -121,13 +121,13 @@ enum Cast: String, CaseIterable, Identifiable, Sendable {
         switch thing {
         case "lightbulb.fill", "burst.fill", "star.fill", "bolt.fill", "hand.thumbsup.fill": 0xFFD54A
         case "bell.fill", "cable.connector", "pencil", "exclamationmark": 0xFFC53A
-        case "sparkles", "moon.stars.fill", "wineglass.fill": 0xFFE08A
+        case "sparkles", "moon.fill", "moon.stars.fill", "wineglass.fill": 0xFFE08A
         case "alarm.fill", "exclamationmark.triangle.fill", "mappin.and.ellipse": 0xFF6B5D
         case "ladybug.fill", "book.closed.fill", "gift.fill": 0xE8364F
         case "flame.fill", "flag.fill", "arrow.up.right": 0xFF9A1F
         case "arrow.triangle.branch": 0xFC6D26
         case "shield.fill", "folder.fill", "paintbrush.fill", "waveform": 0x6FA8FF
-        case "chart.line.uptrend.xyaxis", "checkmark.seal.fill", "checkmark.circle.fill", "curlybraces": 0x6BE39A
+        case "chart.line.uptrend.xyaxis", "curlybraces": 0x6BE39A
         case "briefcase.fill", "shippingbox.fill": 0xC98B57
         case "map.fill", "list.clipboard.fill": 0xF4D7A1
         case "diamond.fill", "camera.macro": 0xFFC53A

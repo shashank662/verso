@@ -17,6 +17,13 @@ struct CastTests {
         #expect(Cast.things(for: Pose.allCases).count == Set(Pose.allCases.flatMap(Cast.steps).compactMap(\.thing)).count)
     }
 
+    @Test func symbolsCanBeMirrored() {
+        let oneWay: Set<String> = ["checkmark.seal.fill", "checkmark.circle.fill", "zzz", "chart.line.uptrend.xyaxis"]
+        for pose in Pose.allCases where pose != .price {
+            #expect(oneWay.isDisjoint(with: Cast.steps(for: pose).compactMap(\.thing)), "\(pose)")
+        }
+    }
+
     /// Two pictures in a row that are the same would become one when they are saved, and the moves would not fit any more.
     @Test(arguments: Cast.allCases) func everybodyCanDoEverything(_ cast: Cast) throws {
         let sheet = try #require(cast.sheet), things = Cast.things(for: Pose.allCases)

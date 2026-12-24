@@ -78,6 +78,7 @@ struct OutfitTests {
         - Wide image, 2048 x 1024: 4 columns by 2 rows of equal cells. No lines, numbers or text.
         - 7 frames, left to right, top to bottom. The 8th cell, bottom right, stays empty: only background.
         - Frames 1, 2 and 3 are THE SAME DRAWING three times: standing relaxed, facing the viewer, a friendly look, already wearing and holding everything festive. Only the eyelids differ: 1 open, 2 half closed, 3 closed. Nothing else changes, not even a strand of hair.
+        - Whatever the character holds is on the RIGHT of the picture.
         - Frames 4 to 7 are the gesture. It is small and calm, with arms and head only. 4 begins it. 5 and 6 are its two opposite ends and will alternate a few times. 7 is almost back in the pose of frame 1.
         - Legs and feet are the same in all 7 frames. No steps, no jumps, no turning around.
         - Same face, hair, clothes, colours, outlines and size in every frame. The character keeps its own clothes, the festive things are added to them.
