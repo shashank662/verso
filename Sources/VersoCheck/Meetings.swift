@@ -135,7 +135,7 @@ extension Drive {
         await pause()
         expect(controller.notes.first.map { $0.choices.map(\.title) == ["Pick to-dos", "Open"] && $0.details.first?.value == "1, but it isn’t clear for whom" } == true, "asks to have a look", "\(controller.notes.first?.details ?? [])")
         await hands.click("Pick to-dos")
-        await eventually("which opens the list") { controller.panel?.isVisible == true && model.tab == .watch && model.watchPage == .alerts }
+        await eventually("which opens the list") { controller.panel?.isOpen == true && model.tab == .watch && model.watchPage == .alerts }
 
         // In the form
         model.edit(WatchDraft(kind: .wispr))

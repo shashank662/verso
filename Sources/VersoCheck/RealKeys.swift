@@ -53,7 +53,7 @@ enum RealKeys {
         await press("3", 20, .command); await pause(60)
         Drive.expect(model.tab == .reminders, "⌘3 switches tabs")
         await press("\u{1B}", 53); await pause(80)
-        Drive.expect(controller.panel?.isVisible == false, "Escape closes the panel")
+        Drive.expect(controller.panel?.isOpen == false, "Escape closes the panel")
         Drive.expect(NSWorkspace.shared.frontmostApplication?.bundleIdentifier == front, "everything is as it was")
         controller.stop()
         try? FileManager.default.removeItem(at: controller.store.home.root)

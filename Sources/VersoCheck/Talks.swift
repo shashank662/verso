@@ -71,6 +71,7 @@ extension Drive {
         desk.picking = nil
         controller.showPanel(.watch)
         model.edit(store.watches[0])
+        await eventually("the editor reaches its size") { controller.panel?.isTravelling == false }
         let label = "Comments and approvals"
         expect(await hands.waitFor(label, role: "AXCheckBox")?.value == "1", "the switch is on at first")
         expect(hands.window.frame.size == Preferences.smallestPanel, "the switch fits the smallest panel")

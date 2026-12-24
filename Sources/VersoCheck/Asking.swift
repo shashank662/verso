@@ -145,7 +145,7 @@ extension Drive {
 
         // Back to the list
         await hands.escape()
-        await eventually("Escape leads back to the list, not out of the panel") { desk.open == nil && panel.isVisible }
+        await eventually("Escape leads back to the list, not out of the panel") { desk.open == nil && panel.isOpen }
         let listed = await hands.sees("What is **a monad**?"); expect(listed, "where the chat is")
         desk.show(store.chats[0].id)
         await pause(100)
@@ -191,7 +191,7 @@ extension Drive {
         _ = await quick.ready(with: "")
         await quick.type("Name a river")
         await quick.enter()
-        await eventually("asked from anywhere") { line.calls.count == 5 && line.calls[4].question == .init(.chatgpt, "Name a river") && !capture.isVisible }
+        await eventually("asked from anywhere") { line.calls.count == 5 && line.calls[4].question == .init(.chatgpt, "Name a river") && !capture.isOpen }
         guard line.calls.count == 5 else { return finish(controller) }
         line.calls[4].say("The **Ganga**.\n\nIt is long.", session: UUID().uuidString)
         await pause(200)
@@ -201,7 +201,7 @@ extension Drive {
         expect(store.chats[0].isUnread && model.waiting == 1 && model.count(of: .ask) == 1, "and it counts as new")
         controller.notes.first?.choices.first?.action()
         await pause(300)
-        expect(controller.panel?.isVisible == true && model.tab == .ask && desk.open == store.chats[0].id && model.waiting == 0, "Show opens it, and then it isn’t new any more")
+        expect(controller.panel?.isOpen == true && model.tab == .ask && desk.open == store.chats[0].id && model.waiting == 0, "Show opens it, and then it isn’t new any more")
         controller.closePanel()
 
         // Trouble

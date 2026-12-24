@@ -64,8 +64,8 @@ enum Drive {
         let controller = try await makeController(demo: demo)
         controller.start()
         controller.showPanel(tab)
-        await pause(400)
         guard let panel = controller.panel else { throw CheckProblem("The panel didn’t open") }
+        await eventually("the panel reaches its size") { panel.isOpen && !panel.isTravelling }
         return (controller, Hands(window: panel))
     }
 
@@ -88,11 +88,11 @@ enum Drive {
         expect(window.level.rawValue > NSWindow.Level.floating.rawValue && window.collectionBehavior.contains(.fullScreenAuxiliary) && window.collectionBehavior.contains(.canJoinAllSpaces), "it stays above other windows and follows to every space")
 
         icon.press(at: CGPoint(x: 500, y: 500)); icon.release(clicks: 1)
-        expect(controller.panel?.isVisible == true, "a click opens the panel")
+        expect(controller.panel?.isOpen == true, "a click opens the panel")
         icon.press(at: CGPoint(x: 500, y: 500)); icon.release(clicks: 1)
-        expect(controller.panel?.isVisible == false, "another click closes it")
+        expect(controller.panel?.isOpen == false, "another click closes it")
         icon.press(at: CGPoint(x: 500, y: 500)); icon.release(clicks: 1); icon.press(at: CGPoint(x: 500, y: 500)); icon.release(clicks: 2)
-        expect(controller.panel?.isVisible == true, "a double-click opens it and leaves it open")
+        expect(controller.panel?.isOpen == true, "a double-click opens it and leaves it open")
 
         // Escape, while no field has the keyboard
         if let panel = controller.panel {
@@ -101,7 +101,7 @@ enum Drive {
             await pause(200)
             panel.makeFirstResponder(nil)
             await hands.escapeKey()
-            await eventually("Escape closes the panel, whatever is on it", seconds: 3) { !panel.isVisible }
+            await eventually("Escape closes the panel, whatever is on it", seconds: 3) { !panel.isOpen }
             controller.showPanel(.ideas)
         }
 
@@ -111,10 +111,10 @@ enum Drive {
         controller.showPanel()
         icon.press(at: CGPoint(x: 900, y: 300))
         for i in 1...10 { icon.drag(to: CGPoint(x: 900 - Double(i) * 40, y: 300 + Double(i) * 25), at: Double(i) * 0.016) }
-        expect(controller.panel?.isVisible == false, "dragging closes the panel")
+        expect(controller.panel?.isVisible == false, "dragging puts the panel away at once")
         icon.release(clicks: 1)
         expect(hypot(window.frame.origin.x - (before.x - 400), window.frame.origin.y - (before.y + 250)) < 4.5, "it moves with the pointer", "\(before) → \(window.frame.origin)")
-        expect(controller.panel?.isVisible == false, "letting go after a drag is not a click")
+        expect(controller.panel?.isOpen == false, "letting go after a drag is not a click")
 
         let place = controller.prefs.place
         expect(place != nil, "the place is remembered")
@@ -215,7 +215,7 @@ enum Drive {
         await hands.escape()
         await pause(200)
         expect(store.ideas.contains { $0.body == "Paint the fence" }, "Escape leaves the text as it was", store.ideas.map(\.body).joined(separator: " / "))
-        expect(controller.panel?.isVisible == true, "and does not close the panel")
+        expect(controller.panel?.isOpen == true, "and does not close the panel")
 
         // Filters
         await hands.click("#home, 1")
@@ -276,7 +276,7 @@ enum Drive {
         await eventually("it lands in that column") { store.issues.contains { $0.title == "Second" && $0.columnID == columns[1].id } }
         await hands.escape()
         await pause(150)
-        expect(controller.panel?.isVisible == true, "Escape in the new-task field only cancels it")
+        expect(controller.panel?.isOpen == true, "Escape in the new-task field only cancels it")
 
         // The detail pane
         await hands.click("Fix login", role: "AXStaticText")
@@ -292,7 +292,7 @@ enum Drive {
         } else { expect(false, "the title can be edited") }
         await hands.escape()    // straight away, before the autosave timer
         await eventually("closing saves what was just typed") { store.issues.contains { $0.title == "Fix sign-in" } }
-        await eventually("Escape closes the task, not the panel") { model.openIssue == nil && controller.panel?.isVisible == true }
+        await eventually("Escape closes the task, not the panel") { model.openIssue == nil && controller.panel?.isOpen == true }
 
         // Steps, notes, column
         guard let issue = store.issues.first(where: { $0.title == "Fix sign-in" }) else { return finish(controller) }
@@ -400,7 +400,7 @@ enum Drive {
             controller.respond(to: .snoozeReminder(id, rang: rang(), minutes: 10))
             expect(store.reminders.first { $0.id == id }?.snoozedUntil != nil, "snooze works from a notification")
             controller.respond(to: .openReminder(id))
-            expect(controller.panel?.isVisible == true && model.tab == .reminders && model.openReminder == id, "clicking one opens it")
+            expect(controller.panel?.isOpen == true && model.tab == .reminders && model.openReminder == id, "clicking one opens it")
             store.snooze(id, until: nil)
             controller.respond(to: .finishReminder(id, rang: rang()))
             expect(!store.reminders.contains { $0.id == id }, "Done works from a notification")
@@ -539,13 +539,13 @@ enum Drive {
         controller.toggleCapture()
         await pause(400)
         guard let window = controller.capture else { return expect(false, "capture opens") }
-        expect(window.isVisible && window.frame.width > 300 && window.frame.height > 60, "capture opens at a usable size", "\(window.frame)")
+        expect(window.isOpen && window.frame.width > 300 && window.frame.height > 60, "capture opens at a usable size", "\(window.frame)")
         expect(!window.frame.intersects(controller.iconWindow.pictureFrame), "next to the icon, not over it")
         let hands = Hands(window: window)
         await hands.type("A thought")
         await hands.enter()
         await eventually("type, Return, saved") { store.ideas.first?.body == "A thought" }
-        await eventually("and it closes itself") { controller.capture?.isVisible == false }
+        await eventually("and it closes itself") { controller.capture?.isOpen == false }
 
         controller.toggleCapture()
         await pause(350)
@@ -562,7 +562,7 @@ enum Drive {
         await hands.tab(); await hands.tab()
         await hands.type("water plants tomorrow")
         await hands.escape()
-        await eventually("Escape closes it") { controller.capture?.isVisible == false }
+        await eventually("Escape closes it") { controller.capture?.isOpen == false }
         expect(model.captureDraft == "water plants tomorrow", "and keeps the words", model.captureDraft)
         controller.toggleCapture()
         await pause(350)
@@ -589,9 +589,9 @@ enum Drive {
         await hands.key("f", code: 3, .command)
         await pause(200)
         await hands.escape()
-        await eventually("Escape leaves search first") { !model.isSearching && controller.panel?.isVisible == true }
+        await eventually("Escape leaves search first") { !model.isSearching && controller.panel?.isOpen == true }
         await hands.escape()
-        await eventually("then closes the panel") { controller.panel?.isVisible == false }
+        await eventually("then closes the panel") { controller.panel?.isOpen == false }
         model.searchText = "\"* OR NEAR( -- '; DROP TABLE ideas"
         expect(controller.store.search(model.searchText) != nil && !controller.store.ideas.isEmpty, "odd characters are harmless")
         finish(controller)
@@ -690,7 +690,7 @@ enum Drive {
         expect(controller.panel == nil, "a closed panel is released")
         controller.showPanel(.ideas)
         await pause(300)
-        expect(controller.panel?.isVisible == true, "and can be opened again")
+        expect(controller.panel?.isOpen == true, "and can be opened again")
 
         // A recording that a crash cut short
         if let speech = Shell2.say("This was cut off by a crash") {

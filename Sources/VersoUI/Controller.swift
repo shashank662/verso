@@ -25,6 +25,7 @@ public final class Controller {
     private(set) var pill: FloatingPanel?
     /// The questions of the first start. There for as long as somebody isn't through with them, also while something else is in its place.
     private(set) var welcome: FloatingPanel?
+    private weak var leavingSetup: FloatingPanel?
     private(set) var notes: [SpeechNote] = [] { didSet { rememberNotes(); settlePhone(oldValue) } }
 
     private let hotkeys = Hotkeys()
@@ -162,6 +163,8 @@ public final class Controller {
         hotkeys.clear()
         iconLoad?.cancel()
         motion?.stop()
+        closePanel()
+        putWindowsAway()
         returnWatch?.cancel()
         vigil?.cancel()
         clearScenery()
@@ -174,7 +177,7 @@ public final class Controller {
         icon.onClick = { [weak self] in self?.togglePanel() }
         icon.onDragStart = { [weak self] in
             guard let self else { return }
-            closePanel(); capture?.leave(); pill?.leave(); makeWay(briefly: true); clearScenery()
+            closePanel(); makeWay(briefly: true); putWindowsAway(); clearScenery()
             isCarried = true
             perform([.held], else: nil)
         }
@@ -190,14 +193,14 @@ public final class Controller {
 
         model.closePanel = { [weak self] in self?.closePanel() }
         // The window stays exactly as it is, whichever tab is open.
-        model.tabChanged = { [weak self] in if self?.panel?.isVisible == true { self?.showNote() } }
+        model.tabChanged = { [weak self] in if self?.panel?.isOpen == true { self?.showNote() } }
         model.askToNotify = { [weak self] in self?.askToNotify() }
         model.chooseIcon = { [weak self] in self?.chooseIcon() }
         model.chooseFolder = { [weak self] in self?.chooseFolder() }
         model.ask.answered = { [weak self] in self?.tell($1, in: $0) }
         model.useIcon = { [weak self] in self?.useIcon($0) }
         // Quietly while somebody is setting up, where it can be seen anyway.
-        model.happy = { [weak self] in if self?.welcome?.isVisible != true { self?.perform($0, else: .happy) } }
+        model.happy = { [weak self] in if self?.welcome?.isOpen != true { self?.perform($0, else: .happy) } }
         model.removeResting = { [weak self] pose in
             guard let self else { return }
             wear(nil, for: pose, prefs.persona.name, resting: true)
@@ -239,7 +242,7 @@ public final class Controller {
         voice.onSaved = { [weak self] _ in
             guard let self else { return }
             perform([.idea], else: .happy)
-            guard panel?.isVisible != true else { return }
+            guard panel?.isOpen != true else { return }
             say(SpeechNote(title: "Voice note saved", lasts: 2.5, sign: Pose.listening.symbol))
         }
         connectPhone()
@@ -295,30 +298,32 @@ public final class Controller {
         closePanel()
         showNote()
         // Unless a recording is in its place. Then it follows as soon as that has ended.
-        if window.isVisible { giveKeyboard(window); perform([.hello], else: .happy) }
+        if window.isOpen { giveKeyboard(window); perform([.hello], else: .happy) }
     }
 
     private func endSetup(_ farewell: SpeechNote?) {
         guard let window = welcome else { return }
         showWelcome(false)
+        leavingSetup?.orderOut(nil)
+        leavingSetup = window
         (welcome, model.remark) = (nil, nil)
         if let farewell { say(farewell) } else { showNote() }
-        // Its picture is still fading away. After that, what it takes up is given back.
+        // It is still on its way back. After that, what it takes up is given back.
         Task { try? await Task.sleep(for: .milliseconds(600)); window.empty(); window.close() }
     }
 
     /// Whether the place over his head belongs to the setup. The panel has its own, where things are said as always.
-    private var isSettingUp: Bool { welcome != nil && panel?.isVisible != true }
+    private var isSettingUp: Bool { welcome != nil && panel?.isOpen != true }
 
     /// Next to him, or put away until the place is free again.
     private func showWelcome(_ isFree: Bool) {
         guard let welcome else { return }
         guard isFree else {
-            if welcome.isVisible { welcome.leave(); stepBack() }
+            if welcome.isOpen { welcome.leave(); stepBack() }
             return
         }
         model.notesWaiting = open.count
-        welcome.appear(at: Placement.speech(size: WelcomeView.size, speaker: iconWindow.anchor, in: area(for: iconWindow)).box, outOf: iconWindow.anchor)
+        welcome.appear(at: Placement.speech(size: WelcomeView.size, speaker: iconWindow.anchor, in: area(for: iconWindow)).box, outOf: iconWindow.figure, accent: model.accent)
     }
 
     /// Something else takes the place over his head, or a hand has hold of him. `showNote` brings back what was there.
@@ -332,7 +337,7 @@ public final class Controller {
     /// would end up in another app.
     private var resumesTyping = false
     private func resumeTyping() {
-        if resumesTyping, let welcome, welcome.isVisible { giveKeyboard(welcome) }
+        if resumesTyping, let welcome, welcome.isOpen { giveKeyboard(welcome) }
         resumesTyping = false
     }
 
@@ -382,7 +387,7 @@ public final class Controller {
         observe({ [model.waiting] }) { $0.iconWindow.icon.setBadge(model.waiting) }
         iconWindow.icon.setBadge(model.waiting)
         // The panel shows problems itself.
-        observe({ [store.problem] }) { if $0.panel?.isVisible != true { $0.sayProblem() } }
+        observe({ [store.problem] }) { if $0.panel?.isOpen != true { $0.sayProblem() } }
     }
 
     private func sayProblem() {
@@ -409,6 +414,7 @@ public final class Controller {
             controller.clearScenery()
             controller.placeIcon()
             controller.closePanel()
+            controller.putWindowsAway()
             // It may have been in the air, with these put away until it landed.
             controller.updatePill()
             controller.showNote()
@@ -426,7 +432,7 @@ public final class Controller {
             controller.model.pins?.wake()
             controller.phone.wake()    // before anything that came due in the meantime
             controller.lookAtClock(); controller.engine.wake(); controller.tidyOncePerDay(); controller.celebrate()
-            if controller.panel?.isVisible == true { controller.startClock() }
+            if controller.panel?.isOpen == true { controller.startClock() }
             Task { await controller.refreshPermission() }
         }
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.accessibilityDisplayOptionsDidChangeNotification]) { $0.applyLook(); $0.planMoves() }
@@ -559,7 +565,7 @@ public final class Controller {
         if prefs.place != nil { rememberPlace(); faceIcon() } else { placeIcon() }
         fitBubble()
         // Its slider is in there, so it stays, and moves up and down with his head.
-        if welcome?.isVisible == true { showWelcome(true) }
+        if welcome?.isOpen == true { showWelcome(true) }
     }
 
     /// Theme, light or dark, and accent.
@@ -1050,11 +1056,16 @@ public final class Controller {
         return menu
     }
 
+    private func putWindowsAway() {
+        for window in [panel, capture, pill, welcome, leavingSetup] { window?.orderOut(nil) }
+    }
+
     private func hide(for time: Duration) {
         closePanel()
         closeCapture()
         clearScenery()
         iconWindow.orderOut(nil)
+        putWindowsAway()
         updatePill()
         showNote()
         hiding?.cancel()
@@ -1073,7 +1084,7 @@ public final class Controller {
 
     private func area(for window: NSWindow) -> CGRect { (iconWindow.screen ?? NSScreen.main)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900) }
 
-    func togglePanel() { panel?.isVisible == true ? closePanel() : showPanel() }
+    func togglePanel() { panel?.isOpen == true ? closePanel() : showPanel() }
 
     func showPanel(_ tab: AppModel.Tab? = nil, settings: Bool = false) {
         if let tab { model.show(tab) }
@@ -1090,7 +1101,7 @@ public final class Controller {
         let window = panel ?? makePanel()
         panel = window
         model.focusRequest += 1
-        window.appear(at: panelFrame(), outOf: iconWindow.anchor)
+        window.appear(at: panelFrame(), outOf: iconWindow.figure, accent: model.accent)
         giveKeyboard(window)
         showNote()
         updatePill()
@@ -1171,7 +1182,7 @@ public final class Controller {
     }
 
     func closePanel() {
-        guard let panel, panel.isVisible else { return }
+        guard let panel, panel.isOpen else { return }
         model.flush()
         prefs.flush()
         model.isOpen = false
@@ -1180,6 +1191,7 @@ public final class Controller {
         if let outsideClicks { NSEvent.removeMonitor(outsideClicks) }
         outsideClicks = nil
         if NSApp.isActive { NSApp.deactivate() }
+        guard !isStopped else { return }
         updatePill()
         showNote()
         releasePanelLater()
@@ -1190,7 +1202,7 @@ public final class Controller {
         panelRelease?.cancel()
         panelRelease = Task { [weak self] in
             try? await Task.sleep(for: .seconds(45))
-            guard !Task.isCancelled, let self, self.panel?.isVisible != true else { return }
+            guard !Task.isCancelled, let self, self.panel?.isOpen != true else { return }
             releasePanel()
         }
     }
@@ -1206,10 +1218,10 @@ public final class Controller {
 
     // MARK: Capture and voice
 
-    func toggleCapture(_ kind: AppModel.CaptureKind = .idea) { capture?.isVisible == true ? closeCapture() : showCapture(kind) }
+    func toggleCapture(_ kind: AppModel.CaptureKind = .idea) { capture?.isOpen == true ? closeCapture() : showCapture(kind) }
 
     private func closeCapture() {
-        guard let capture, capture.isVisible else { return }
+        guard let capture, capture.isOpen else { return }
         // Not when they have gone on somewhere else and left it open.
         resumesTyping = resumesTyping && capture.isKeyWindow
         capture.leave()
@@ -1239,7 +1251,7 @@ public final class Controller {
         capture = window
         window.fill(with: ClickThroughHost(rootView: CaptureView(model: model, close: { [weak self] in self?.closeCapture() }, resized: { [weak self] in
             // Grows upwards as lines and the preview are added, so it never slides over the icon.
-            if let self, let capture, capture.isVisible { fit(capture) }
+            if let self, let capture, capture.isOpen { fit(capture) }
         })), corner: 16)
         fit(window)
         giveKeyboard(window)
@@ -1252,8 +1264,8 @@ public final class Controller {
 
     /// Shows the recorder next to the icon while the panel is closed.
     private func updatePill() {
-        guard voice.state != .idle, panel?.isVisible != true, iconWindow.isVisible, !iconWindow.icon.isHeld else {
-            guard let pill, pill.isVisible else { return }
+        guard voice.state != .idle, panel?.isOpen != true, iconWindow.isVisible, !iconWindow.icon.isHeld else {
+            guard let pill, pill.isOpen else { return }
             pill.leave()
             showNote()
             return
@@ -1272,7 +1284,9 @@ public final class Controller {
     private func fit(_ window: FloatingPanel) {
         guard let content = window.surface?.content else { return }
         content.layoutSubtreeIfNeeded()
-        window.appear(at: Placement.frame(size: content.fittingSize, beside: iconWindow.anchor, in: area(for: iconWindow)), outOf: iconWindow.anchor)
+        // AppKit rounds the window to whole points. Lay out for that same size.
+        let size = CGRect(origin: .zero, size: content.fittingSize).integral.size
+        window.appear(at: Placement.frame(size: size, beside: iconWindow.anchor, in: area(for: iconWindow)), outOf: iconWindow.figure, accent: model.accent)
     }
 
     // MARK: Speaking
@@ -1290,7 +1304,7 @@ public final class Controller {
 
     private func showNote() {
         if notes.contains(where: isGone) { notes.removeAll(where: isGone) }
-        let isCovered = panel?.isVisible == true, isFree = capture?.isVisible != true && pill?.isVisible != true && iconWindow.isVisible && !iconWindow.icon.isHeld
+        let isCovered = panel?.isOpen == true, isFree = capture?.isOpen != true && pill?.isOpen != true && iconWindow.isVisible && !iconWindow.icon.isHeld
         // While somebody is setting up, only what is about right now goes first. The rest is said afterwards.
         let open = open, next = open.first { isSettingUp ? $0.isUrgent : !isCovered || !$0.isAside }
         showWelcome(isSettingUp && isFree && next == nil)
@@ -1362,7 +1376,7 @@ public final class Controller {
 
     private func fitBubble() {
         guard let bubble, bubble.isVisible else { return }
-        bubble.fit(speaker: iconWindow.figure, in: area(for: iconWindow), avoiding: panel?.isVisible == true ? panel?.home : nil)
+        bubble.fit(speaker: iconWindow.figure, in: area(for: iconWindow), avoiding: panel?.isOpen == true ? panel?.home : nil)
     }
 
     private func hideBubble() {
@@ -1676,7 +1690,7 @@ public final class Controller {
         prefs.wrappedUpDay = WrapUp.day(now, store.calendar)
         model.now = now
         notes.removeAll { $0.isWrapUp }
-        if panel?.isVisible == true { closePanel() }
+        if panel?.isOpen == true { closePanel() }
         let isClear = model.openToday(at: now).isEmpty
         var note = SpeechNote(title: isClear ? "Nothing left open" : "Logging out?", text: isClear ? "" : "Check and close out your tasks before leaving.", lasts: isClear ? 4 : nil, isWrapUp: true)
         if !isClear {
@@ -1754,7 +1768,7 @@ public final class Controller {
                 guard let self else { return }
                 let idle = idleTime(), isAlone = idle >= Self.nodsOffAfter && isHere()
                 if isDozing, !isAlone { wakeUp() }
-                else if !isDozing, isAlone, actLoad == nil, !iconWindow.isPerforming, !voice.isRecording, open.isEmpty, panel?.isVisible != true, motion?.isMoving ?? true { perform([.doze], else: nil) }
+                else if !isDozing, isAlone, actLoad == nil, !iconWindow.isPerforming, !voice.isRecording, open.isEmpty, panel?.isOpen != true, motion?.isMoving ?? true { perform([.doze], else: nil) }
                 // Somebody who comes back should not have to wait for him.
                 let wait = isDozing || actLoad != nil ? 2 : idle < Self.nodsOffAfter ? max(Self.nodsOffAfter - idle, 5) : 60
                 try? await Task.sleep(for: .seconds(wait), tolerance: .seconds(wait / 10))
@@ -1776,7 +1790,7 @@ public final class Controller {
     /// Glad to see somebody again after a while. Only with an animation for it, and when there is nothing more important to say.
     func welcomeBack(now: Date = .now) {
         defer { leftAt = nil }
-        guard let leftAt, now.timeIntervalSince(leftAt) > 30 * 60, open.isEmpty, panel?.isVisible != true, !voice.isRecording else { return }
+        guard let leftAt, now.timeIntervalSince(leftAt) > 30 * 60, open.isEmpty, panel?.isOpen != true, !voice.isRecording else { return }
         perform([.hello], else: nil)
     }
 

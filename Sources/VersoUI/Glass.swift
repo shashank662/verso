@@ -40,10 +40,15 @@ final class Surface: NSView {
     let content: NSView
     /// Stays at the top and is always as wide as the window.
     let header: NSView?
-    private let top: CGFloat
+    private let top: CGFloat, corner: CGFloat
+    private final class Pages: NSView { override var isFlipped: Bool { true } }
+    let pages: NSView = Pages()
+    var accent = Look.shared.accent
+    private var glow = 0.0
 
     init(_ content: NSView, corner: CGFloat, header: NSView? = nil, top: CGFloat = 0) {
         (self.content, self.header, self.top) = (content, header, header == nil ? 0 : top)
+        self.corner = corner
         super.init(frame: content.frame)
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
@@ -52,16 +57,19 @@ final class Surface: NSView {
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
         layer?.borderWidth = 1
-        if let header { addSubview(header) }
-        addSubview(content)
+        pages.wantsLayer = true
+        pages.autoresizesSubviews = false
+        addSubview(pages)
+        if let header { pages.addSubview(header) }
+        pages.addSubview(content)
         place()
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("Created in code only") }
 
-    /// Where the window will have got to in the end, while it is on its way there. The content is laid out for that once. Then it
-    /// keeps still on the screen, next to the edge that does not move, and the window opens up over it or closes in on it.
-    struct Destination: Equatable { var size: CGSize; var keepsRight = false }
+    /// Laid out once for the final size. While travelling the page holds on to one edge. When opening and closing
+    /// it scales along with the header.
+    struct Destination: Equatable { var size: CGSize; var keepsRight = false, scales = false }
     var settled: Destination? { didSet { if settled != oldValue { place() } } }
 
     // From the top down, so the content keeps still while the window grows upwards.
@@ -70,8 +78,29 @@ final class Surface: NSView {
     private func place() {
         let size = settled?.size ?? bounds.size
         func put(_ view: NSView, _ frame: CGRect) { if view.frame != frame { view.frame = frame } }
-        if let header { put(header, CGRect(x: 0, y: 0, width: bounds.width, height: top)) }
+        // AppKit scales the whole layer, and converts clicks by exactly the same amount.
+        put(pages, bounds)
+        let paper = settled?.scales == true ? size : bounds.size
+        if pages.bounds.size != paper { pages.bounds.size = paper }
+        if let header { put(header, CGRect(x: 0, y: 0, width: paper.width, height: top)) }
         put(content, CGRect(x: settled?.keepsRight == true ? bounds.width - size.width : 0, y: top, width: size.width, height: max(0, size.height - top)))
+    }
+
+    func shine(_ amount: CGFloat, showing opacity: CGFloat) {
+        if pages.alphaValue != opacity { pages.alphaValue = opacity }
+        let radius = min(corner, min(bounds.width, bounds.height) / 3)
+        if layer?.cornerRadius != radius {
+            layer?.cornerRadius = radius
+            (window?.contentView as? NSGlassEffectView)?.cornerRadius = radius
+        }
+        if glow != amount { glow = amount; outline() }
+    }
+
+    private func outline() {
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let side = dark ? Look.shared.tones.dark : Look.shared.tones.light
+        let line = Theme.hex(side.ink, 0.13)
+        layer?.borderColor = (glow > 0 ? line.blended(withFraction: glow, of: dark ? accent.dark : accent.light) : line)?.cgColor
     }
 
     override var wantsUpdateLayer: Bool { true }
@@ -80,7 +109,7 @@ final class Surface: NSView {
         let look = Look.shared, isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua, side = isDark ? look.tones.dark : look.tones.light
         CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
         layer?.backgroundColor = Theme.hex(side.ground, look.opacity).cgColor
-        layer?.borderColor = Theme.hex(side.ink, 0.13).cgColor
+        outline()
     }
     /// After the theme or the opacity has changed.
     func repaint() { needsDisplay = true }

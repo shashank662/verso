@@ -131,7 +131,7 @@ extension Drive {
         func settings() async -> Hands {
             controller.closePanel(); controller.releasePanel()
             controller.showPanel(settings: true)
-            await pause(300)
+            await eventually("Settings reaches its size") { controller.panel?.isTravelling == false }
             return Hands(window: controller.panel ?? NSWindow())
         }
         /// How much is in the field that has the keyboard. nil when none has.
@@ -862,7 +862,7 @@ extension Drive {
         controller.notes.filter { $0.title != "That didn’t reach your iPhone" }.forEach(controller.dismiss); await pause(300)
         if let bubble = controller.bubble, bubble.isVisible {
             await Hands(window: bubble).click("Settings", role: "AXButton")
-            await eventually("its button leads there") { controller.panel?.isVisible == true && controller.model.showsSettings }
+            await eventually("its button leads there") { controller.panel?.isOpen == true && controller.model.showsSettings }
             await pause(400)
             let hands = controller.panel.map(Hands.init)
             expect(hands?.find("Pushover says: no.").map { controller.panel?.frame.contains($0.frame) == true } == true, "right to the reason")
