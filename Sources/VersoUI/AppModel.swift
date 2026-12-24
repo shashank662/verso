@@ -245,6 +245,11 @@ public final class AppModel {
     /// The project on screen. Falls back to the first one if it was deleted.
     var project: Project? { store.projects.first { $0.id == prefs.project } ?? store.projects.first }
 
+    func openProject(_ id: Int) {
+        if project?.id != id { issueFilter = Filter() }
+        prefs.project = id
+    }
+
     @discardableResult
     func addIssue(_ parsed: QuickParse.Parsed, details: String = "", column: Int? = nil) -> Issue? {
         // The one the board is narrowed to gets what is added there. Written down anywhere else, nobody would see whom it goes to.

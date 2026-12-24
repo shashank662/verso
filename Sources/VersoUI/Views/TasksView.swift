@@ -47,7 +47,7 @@ struct TasksView: View {
     private func projectMenu(_ project: Project) -> some View {
         Menu {
             ForEach(model.store.projects) { other in
-                Button { model.flush(); model.prefs.project = other.id; model.openIssue = nil; model.issueFilter = Filter() } label: {
+                Button { model.flush(); model.openProject(other.id); model.openIssue = nil } label: {
                     if other.id == project.id { Image(systemName: "checkmark") }
                     Text("\(other.name) (\(model.store.openCount(inProject: other.id)))")
                 }
@@ -259,8 +259,7 @@ struct NewProject: View {
 
     private func create() {
         guard let id = model.store.addProject(name: name, key: finalKey) else { isTaken = !name.isEmpty; return }
-        model.prefs.project = id
-        model.issueFilter = Filter()
+        model.openProject(id)
         close()
     }
 }

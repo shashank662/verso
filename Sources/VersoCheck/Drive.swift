@@ -327,9 +327,21 @@ enum Drive {
 
         // Projects
         if let other = store.addProject(name: "Side project", key: "SP") {
-            model.prefs.project = other
+            model.openProject(other)
             model.addIssue(QuickParse().issue("First here"))
             expect(store.issues.contains { $0.key == "SP-1" }, "each project numbers its own tasks")
+            model.issueFilter.labels = ["hidden"]
+            model.openProject(other)
+            expect(model.issueFilter.labels == ["hidden"], "the same board keeps its filter")
+            model.show(.done)
+            if let entry = store.history(kind: .issue).first {
+                HistoryRow(entry: entry, model: model).open()
+                expect(model.openIssue == issue.id && model.project?.id == issue.projectID, "Done opens the finished task on its board")
+                let added = model.addIssue(model.parser.issue("New here"))
+                expect(model.issueFilter.labels.isEmpty && added?.labels == [], "changing boards from Done leaves the old labels behind")
+            } else { expect(false, "the finished task is in Done") }
+            model.openIssue = nil
+            model.openProject(other)
             store.deleteProject(other)
             expect(model.project?.key == "ME", "the board falls back when a project is deleted")
             await pause(200)
