@@ -126,6 +126,8 @@ public struct WatchState: Hashable, Codable, Sendable {
     public var fileOffset: Int?
     public var fileModified: Date?
     public var gitlab: GitLabMemory?
+    /// When an inbox was looked into the last time.
+    public var lookedAt: Date?
     public var recentAlerts: [Date] = []
 
     public init() {}
@@ -324,7 +326,7 @@ public enum WatchJudge {
             return recovered(watch, &state, now, details: seen.details, link: seen.link)
 
         case .everything:
-            if let news = seen.news { return announce(news, watch, seen, old, &state) }
+            if let news = seen.news { return announce(news, watch, seen, old, &state, now) }
             guard let items = seen.items else { return nil }
             let before = old.seenItems ?? [], known = Set(before)
             var listed = Set<String>()
@@ -343,15 +345,16 @@ public enum WatchJudge {
     }
 
     /// Reports what was not there before.
-    private static func announce(_ news: [News], _ watch: Watch, _ seen: Finding, _ old: WatchState, _ state: inout WatchState) -> AlertDraft? {
+    private static func announce(_ news: [News], _ watch: Watch, _ seen: Finding, _ old: WatchState, _ state: inout WatchState, _ now: Date) -> AlertDraft? {
         let before = old.seenItems ?? [], known = Set(before)
         var listed = Set<String>()
         let all = news.filter { listed.insert($0.id).inserted }
         state.seenItems = all.map(\.id) + before.filter { !listed.contains($0) }.prefix(max(0, 400 - all.count))
         state.gitlab = seen.gitlab
+        if case .mail = watch.source { state.lookedAt = now }
         // The first look only learns what is already there.
         guard old.seenItems != nil else { return nil }
-        let fresh = all.filter { !known.contains($0.id) }
+        let fresh = all.filter { !known.contains($0.id) && !$0.isLate }
         if case .mail = watch.source { return Mail.alert(for: fresh, inbox: seen.link) }
         guard let account = seen.gitlab?.account else { return fresh.first?.alert }
         // The same goes for somebody else's token.

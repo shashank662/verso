@@ -83,15 +83,21 @@ extension Mail {
         return thread.flatMap(UInt64.init).map { "\(inbox)#all/\(String($0, radix: 16))" } ?? inbox
     }
 
-    /// `isFirst` is for the very first look, which shows that it works.
-    static func finding(_ look: MailLook, _ address: String, _ picks: MailPicks, isFirst: Bool) -> Finding {
+    /// `known` is what the watch remembers. The very first look shows that it works.
+    static func finding(_ look: MailLook, _ address: String, _ picks: MailPicks, known: WatchState, now: Date = .now) -> Finding {
         let count = look.ids.count, kind = picks.isAll ? "unread" : "important"
         var finding = Finding(value: count == 0 ? "Nothing new" : count == 1 ? "1 \(kind) mail" : "\(count) \(kind) mails",
-                              details: isFirst ? look.mails.prefix(1).map { Detail("Latest", $0.words) } : [], link: link(in: address))
+                              details: known.seenItems == nil ? look.mails.prefix(1).map { Detail("Latest", $0.words) } : [], link: link(in: address))
         let new = Dictionary(look.mails.map { ($0.id, $0) }) { first, _ in first }
+        // One that is older than the last look was there before: somebody has marked it as unread again, or has read some of so many
+        // that older ones come into sight. A day more or less leaves room for clocks that are wrong.
+        let last = known.lookedAt.map { min($0, now).addingTimeInterval(-86400) } ?? .distantPast, isDeep = look.mails.contains { $0.date < last }
         finding.news = look.ids.map { id in
-            // Without words when they are known already, or are too many to be read.
-            News(id: id, alert: new[id].map { AlertDraft(title: $0.who, body: $0.what, details: [Detail("In", address)], link: link(to: $0.thread, in: address)) } ?? AlertDraft(title: "", body: ""))
+            // Without words when they are known already, or are too many to be read. Those are the oldest.
+            guard let mail = new[id] else { var news = News(id: id, alert: AlertDraft(title: "", body: "")); news.isLate = isDeep; return news }
+            var news = News(id: id, alert: AlertDraft(title: mail.who, body: mail.what, details: [Detail("In", address)], link: link(to: mail.thread, in: address)))
+            news.isLate = mail.date < last
+            return news
         }
         return finding
     }

@@ -143,7 +143,7 @@ public struct Checker: Sendable {
         guard let password = headers.values.first, !password.isEmpty else { return .unreadable("It needs an app password") }
         do {
             let look = try await mailbox.look(address, password: password, picks: picks, known: known.seenItems.map(Set.init))
-            return .found(Mail.finding(look, address, picks, isFirst: known.seenItems == nil))
+            return .found(Mail.finding(look, address, picks, known: known))
         } catch {
             return switch error { case .offline: .offline; case .refused(let why): .unreadable(why); case .failed(let why): .down(why) }
         }

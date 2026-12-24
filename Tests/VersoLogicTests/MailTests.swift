@@ -3,7 +3,7 @@ import Testing
 @testable import VersoCore
 
 private let home = "anna@example.com", inbox = "https://mail.google.com/mail/?authuser=anna%40example%2Ecom"
-private func mail(_ id: Int, _ sender: String, _ subject: String, thread: Int? = nil) -> Mail { Mail(id: "\(id)", thread: "\(thread ?? id)", sender: sender, subject: subject, date: .now) }
+private func mail(_ id: Int, _ sender: String, _ subject: String, thread: Int? = nil, daysAgo: Double = 0) -> Mail { Mail(id: "\(id)", thread: "\(thread ?? id)", sender: sender, subject: subject, date: .now.addingTimeInterval(-daysAgo * 86400)) }
 
 @Suite("New mail")
 struct MailTests {
@@ -12,7 +12,7 @@ struct MailTests {
     /// One look after the other, the way the engine does it: what is known has no words any more.
     private func look(_ state: WatchState, _ all: [Mail], unread: Set<Int> = []) -> (WatchState, AlertDraft?) {
         let known = state.seenItems.map(Set.init), new = known.map { known in all.filter { !known.contains($0.id) && !unread.contains(Int($0.id) ?? 0) } } ?? Array(all.prefix(1))
-        return WatchJudge.judge(watch(state), .found(Mail.finding(MailLook(ids: all.map(\.id), mails: new), home, picks, isFirst: known == nil)), now: .now)
+        return WatchJudge.judge(watch(state), .found(Mail.finding(MailLook(ids: all.map(\.id), mails: new), home, picks, known: state)), now: .now)
     }
 
     @Test func onlyWhatComesAfterTheFirstLookIsTold() throws {
@@ -49,6 +49,23 @@ struct MailTests {
         #expect(look(state, [mail(1, "A", "B")], unread: [1]).1 == nil, "nothing is said about one that nobody knows anything about")
     }
 
+    /// Somebody with hundreds of unread mails reads a few, and older ones come into sight. Or marks one from last week as unread.
+    @Test func whatWasThereBeforeIsNotNew() throws {
+        var (state, alert) = look(WatchState(), (1...200).reversed().map { mail($0 + 1000, "Old", "Mail", daysAgo: 3) })
+        #expect(alert == nil && state.lookedAt.map { abs($0.timeIntervalSinceNow) < 5 } == true)
+        let older = (1...60).reversed().map { mail($0, "Older", "Mail", daysAgo: 5) }
+        (state, alert) = look(state, [mail(2000, "Ben", "Lunch?")] + older, unread: Set(1...11))
+        #expect(alert?.title == "Ben" && alert?.body == "Lunch?", "only the one that has just come: \(alert?.title ?? "none")")
+        #expect(state.seenItems?.contains("1") == true, "the others are known from then on")
+        #expect(look(state, older).1 == nil)
+        // After a few days without a look, all that came in between is new.
+        state.lookedAt = .now.addingTimeInterval(-3 * 86400)
+        #expect(look(state, [mail(3001, "A", "1", daysAgo: 0.5), mail(3000, "B", "2", daysAgo: 2.9)] + older).1?.title == "2 new mails")
+        // The clock of this Mac was a week ahead.
+        state.lookedAt = .now.addingTimeInterval(7 * 86400)
+        #expect(look(state, [mail(4000, "C", "3")]).1?.title == "C")
+    }
+
     @Test func oddOnes() {
         let state = look(WatchState(), []).0
         #expect(look(state, [mail(1, "", "")]).1.map { $0.title == "Somebody" && $0.body == "(no subject)" } == true)
@@ -56,8 +73,8 @@ struct MailTests {
         #expect(Mail.link(to: "18446744073709551615", in: home) == inbox + "#all/ffffffffffffffff" && Mail.link(to: "-1", in: home) == inbox)
         #expect(Mail.link(in: "a+b&c=d#e@x.com") == "https://mail.google.com/mail/?authuser=a%2Bb%26c%3Dd%23e%40x%2Ecom")
         #expect(Fetcher.webURL(inbox + "#all/ff")?.absoluteString == inbox + "#all/ff", "it is a link that Verso opens")
-        for count in [0, 1, 2] { #expect(Mail.finding(MailLook(ids: (0..<count).map(String.init), mails: []), home, MailPicks(isAll: true), isFirst: false).value == ["Nothing new", "1 unread mail", "2 unread mails"][count]) }
-        #expect(Mail.finding(MailLook(ids: ["1"], mails: [mail(1, "A", "B")]), home, picks, isFirst: true).details == [Detail("Latest", "A: B")], "so that one can see that it works")
+        for count in [0, 1, 2] { #expect(Mail.finding(MailLook(ids: (0..<count).map(String.init), mails: []), home, MailPicks(isAll: true), known: WatchState()).value == ["Nothing new", "1 unread mail", "2 unread mails"][count]) }
+        #expect(Mail.finding(MailLook(ids: ["1"], mails: [mail(1, "A", "B")]), home, picks, known: WatchState()).details == [Detail("Latest", "A: B")], "so that one can see that it works")
     }
 
     @Test func whatIsTyped() {

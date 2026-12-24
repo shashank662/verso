@@ -5,6 +5,8 @@ public struct News: Hashable, Sendable {
     /// Recognises it when it is listed again. A pipeline that was run again counts as something new.
     public var id: String
     public var alert: AlertDraft
+    /// It only comes into sight now but is old. From now on it is known, without a word.
+    public var isLate = false
     public init(id: String, alert: AlertDraft) { (self.id, self.alert) = (id, alert) }
 }
 
