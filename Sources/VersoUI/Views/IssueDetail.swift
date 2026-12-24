@@ -26,7 +26,7 @@ struct IssueDetail: View {
 
     private func reload() {
         steps = model.store.steps(of: issue.id)
-        activity = model.store.activity(of: issue.id)
+        activity = model.store.activity(of: issue.id).filter { model.hasPeople || $0.kind != .person }
     }
 
     var body: some View {
@@ -48,6 +48,7 @@ struct IssueDetail: View {
                         kindMenu
                         priorityMenu
                         DueButton(due: issue.due, model: model, prompt: "Due date") { due in change { $0.due = due } }
+                        if model.hasPeople { PersonButton(issue: issue, model: model) }
                         if issue.due != nil { remindButton }
                         Button { isEditingLabels = true } label: { HStack(spacing: 5) { Image(systemName: "number"); Text(issue.labels.isEmpty ? "Labels" : issue.labels.joined(separator: ", ")) } }
                             .buttonStyle(QuietButtonStyle(tint: issue.labels.isEmpty ? Theme.ink2 : Theme.ink))

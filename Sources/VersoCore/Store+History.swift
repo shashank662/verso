@@ -6,7 +6,7 @@ extension Store {
 
     func addHistory(for issue: Issue, from column: Int?, _ now: Date) throws {
         try removeHistory(.issue, issue.id)
-        try insertHistory(.issue, issue.id, issue.title, tag: issue.key, issue.labels, origin: column.map(String.init) ?? "", issue.createdAt, now)
+        try insertHistory(.issue, issue.id, issue.title, tag: issue.key, issue.labels, origin: column.map(String.init) ?? "", person: issue.person, issue.createdAt, now)
     }
 
     func addHistory(for reminder: Reminder, _ now: Date) throws {
@@ -14,9 +14,9 @@ extension Store {
                           origin: reminder.repeats == .never ? "" : "repeating", reminder.createdAt, now)
     }
 
-    private func insertHistory(_ kind: HistoryEntry.Kind, _ item: Int, _ title: String, tag: String, _ labels: [String], origin: String, _ created: Date, _ now: Date) throws {
-        try db.run("INSERT INTO history (kind, item_id, title, tag, labels, origin, created_at, done_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                   kind.rawValue, item, title, tag, Self.packed(labels), origin, created, now)
+    private func insertHistory(_ kind: HistoryEntry.Kind, _ item: Int, _ title: String, tag: String, _ labels: [String], origin: String, person: String = "", _ created: Date, _ now: Date) throws {
+        try db.run("INSERT INTO history (kind, item_id, title, tag, labels, origin, person, created_at, done_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                   kind.rawValue, item, title, tag, Self.packed(labels), origin, person, created, now)
         historyVersion += 1
     }
 
@@ -55,15 +55,25 @@ extension Store {
 
     /// Newest first. Pass the last entry shown to get the page after it.
     public func history(kind: HistoryEntry.Kind? = nil, labels: Set<String> = [], search: String = "", after last: HistoryEntry? = nil, limit: Int = 100) -> [HistoryEntry] {
-        var sql = "SELECT id, kind, item_id, title, tag, labels, created_at, done_at FROM history WHERE (? IS NULL OR kind = ?)"
+        var sql = "SELECT id, kind, item_id, title, tag, labels, created_at, done_at, person FROM history WHERE (? IS NULL OR kind = ?)"
         var arguments: [any SQLBindable] = [kind?.rawValue, kind?.rawValue]
         for label in labels.sorted() {
             sql += " AND instr(' ' || labels || ' ', ?) > 0"
             arguments.append(" \(label) ")
         }
-        if let query = Self.matchQuery(search) {
-            sql += " AND id IN (SELECT rowid / 4 FROM search WHERE search MATCH ? AND rowid % 4 = 3)"
+        let words = Self.words(search)
+        if let query = Self.matchQuery(words: words) {
+            let isFound = "id IN (SELECT rowid / 4 FROM search WHERE search MATCH ? AND rowid % 4 = 3)"
+            sql += " AND (" + isFound
             arguments.append(query)
+            // Or somebody had it, and the rest of the words are in there.
+            for (person, rest) in people(in: words) {
+                sql += " OR (person = ?"
+                arguments.append(person)
+                if let query = Self.matchQuery(words: rest) { sql += " AND " + isFound; arguments.append(query) }
+                sql += ")"
+            }
+            sql += ")"
         }
         if let last {
             sql += " AND (done_at, id) < (?, ?)"
@@ -72,7 +82,7 @@ extension Store {
         arguments.append(limit)
         return (try? db.query(sql + " ORDER BY done_at DESC, id DESC LIMIT ?", with: arguments) {
             HistoryEntry(id: $0.int(0), kind: HistoryEntry.Kind(rawValue: $0.text(1)) ?? .issue, itemID: $0.int(2), title: $0.text(3), tag: $0.text(4),
-                         labels: Self.unpacked($0.text(5)), createdAt: $0.date(6), doneAt: $0.date(7))
+                         labels: Self.unpacked($0.text(5)), createdAt: $0.date(6), doneAt: $0.date(7), person: $0.text(8))
         }) ?? []
     }
 
@@ -118,6 +128,6 @@ extension Store {
 
     /// The only way an entry ever leaves the history.
     public func removeFromHistory(_ id: Int) {
-        write { try db.run("DELETE FROM history WHERE id = ?", id); historyVersion += 1 }
+        write { try db.run("DELETE FROM history WHERE id = ?", id); historyVersion += 1; try loadPeople() }
     }
 }

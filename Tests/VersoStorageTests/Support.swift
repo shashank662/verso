@@ -44,6 +44,7 @@ func expectScreenMatchesDisk(_ store: Store, sourceLocation: SourceLocation = #_
     #expect(store.projects == fresh.projects, sourceLocation: sourceLocation)
     #expect(store.columns == fresh.columns, sourceLocation: sourceLocation)
     #expect(store.issues == fresh.issues, sourceLocation: sourceLocation)
+    #expect(store.people == fresh.people, sourceLocation: sourceLocation)
     #expect(store.reminders == fresh.reminders, sourceLocation: sourceLocation)
     #expect(store.watches == fresh.watches, sourceLocation: sourceLocation)
     #expect(store.alerts == fresh.alerts, sourceLocation: sourceLocation)

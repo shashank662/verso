@@ -65,7 +65,9 @@ Ticking something off moves it to **Done**, which is never cleaned up. Deleting 
 
 Voice notes are turned into text on your Mac, which takes Apple silicon. The recording is kept either way.
 
-<!-- PLACE FOR: people for tasks. "### People", and a few lines: what it does and how to start. -->
+### If you lead a team
+
+Switch on **Tasks have a person** in Settings, and a task can say who is on it: `fix the export @anna by friday`. Somebody new with two names needs quotes once, `@"Anna Berg"`, and after that `@anna` is enough. Cards show the initials, the board can be narrowed to one person, and the search finds what somebody has and had. It is a name on a card and nothing more: nobody is told, and nothing leaves your Mac. Switched off again, all of that is out of sight, and still there should you want it back.
 
 ### Verso tells you
 

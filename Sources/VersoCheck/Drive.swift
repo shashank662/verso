@@ -48,7 +48,7 @@ enum Drive {
     static func run(only: String?) async throws {
         watchKeyboard()
         let all: [(String, () async throws -> Void)] = [
-            ("icon", icon), ("placement", placement), ("ideas", ideas), ("tasks", tasks), ("reminders", reminders), ("watch", watch), ("scripts", scripts), ("meetings", meetings),
+            ("icon", icon), ("placement", placement), ("ideas", ideas), ("tasks", tasks), ("people", people), ("reminders", reminders), ("watch", watch), ("scripts", scripts), ("meetings", meetings),
             ("capture", capture), ("search", search), ("settings", settings), ("done", done), ("keeping", keeping), ("careful", careful), ("leaving", leaving), ("looks", looks), ("heavy", heavy), ("sheets", sheets), ("mending", mending), ("slips", slips), ("unheard", unheard), ("acts", acts), ("endurance", endurance), ("flight", flight), ("sliding", sliding), ("talking", talking), ("flicking", flicking), ("lasting", lasting), ("days", days), ("parties", parties), ("characters", characters), ("welcome", welcome), ("asking", asking), ("threads", threads), ("arranging", arranging), ("fluid", fluid), ("again", again),
         ]
         for (name, journey) in all where only.map({ $0.split(separator: ",").contains(Substring(name)) }) ?? true {
@@ -100,7 +100,7 @@ enum Drive {
             controller.model.show(.done)
             await pause(200)
             panel.makeFirstResponder(nil)
-            await hands.key("\u{1B}", code: 53)
+            await hands.escapeKey()
             await eventually("Escape closes the panel, whatever is on it", seconds: 3) { !panel.isVisible }
             controller.showPanel(.ideas)
         }

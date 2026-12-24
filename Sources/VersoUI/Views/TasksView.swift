@@ -11,21 +11,23 @@ struct TasksView: View {
         if let project = model.project {
             let all = store.issues.filter { $0.projectID == project.id }
             let open = all.filter { $0.completedAt == nil }
-            let shown = all.filter { model.issueFilter.allows($0, labels: $0.labels, now: model.now, calendar: model.calendar) }
+            let shown = all.filter { model.issueFilter.allows($0, labels: $0.labels, person: $0.person, now: model.now, calendar: model.calendar) }
             ZStack(alignment: .trailing) {
                 VStack(spacing: 0) {
                     HStack(alignment: .top, spacing: 10) {
                         projectMenu(project)
                         VStack(alignment: .leading, spacing: 6) {
-                            Composer(prompt: "Add a task. Try “Fix login !high #auth by friday”", text: $model.issueDraft, focusRequest: model.focusRequest) {
-                                if model.addIssue(QuickParse(calendar: model.calendar).issue(model.issueDraft)) != nil { model.issueDraft = "" }
+                            Composer(prompt: "Add a task. Try “Fix login \(model.hasPeople ? "@anna !high" : "!high #auth") by friday”", text: $model.issueDraft, focusRequest: model.focusRequest) {
+                                if model.addIssue(model.parser.issue(model.issueDraft)) != nil { model.issueDraft = "" }
                             } trailing: { EmptyView() }
-                            if !model.issueDraft.isEmpty { ParsedPreview(parsed: QuickParse(calendar: model.calendar).issue(model.issueDraft), isTask: true, model: model) }
+                            if !model.issueDraft.isEmpty { ParsedPreview(parsed: model.parser.issue(model.issueDraft), isTask: true, model: model) }
                         }
                     }
                     .padding(.horizontal, Theme.gutter).padding(.bottom, 12)
+                    // In a small window the board gives way, and not what is being typed.
+                    .layoutPriority(1)
                     FilterBar(filter: $model.issueFilter, groups: Filter<IssueGroup>.groups(in: open, now: model.now, calendar: model.calendar),
-                              labels: Filter<IssueGroup>.labels(in: open.map(\.labels)), total: open.count)
+                              labels: Filter<IssueGroup>.labels(in: open.map(\.labels)), people: model.hasPeople ? model.issueFilter.people(in: open.map(\.person)) : [], total: open.count)
                     board(project, shown)
                 }
                 // Takes the keyboard away from the board while a task is open, so typing can't land behind it.
@@ -141,7 +143,7 @@ struct BoardColumnView: View {
     /// Returns false when it could not be saved. The words are kept then.
     @discardableResult
     private func add() -> Bool {
-        if !text.trimmingCharacters(in: .whitespaces).isEmpty, model.addIssue(QuickParse(calendar: model.calendar).issue(text), column: column.id) == nil { return false }
+        if !text.trimmingCharacters(in: .whitespaces).isEmpty, model.addIssue(model.parser.issue(text), column: column.id) == nil { return false }
         text = ""
         return true
     }
@@ -186,6 +188,8 @@ struct IssueCard: View {
                     .font(Theme.small)
                 }
             }
+            // Under the tick there is always room, so a card is neither taller nor narrower for it.
+            .overlay(alignment: .bottomLeading) { if model.hasPeople, !issue.person.isEmpty { PersonChip(name: issue.person).padding(.leading, 4).offset(y: 2) } }
             .padding(.leading, 6).padding(.trailing, 10).padding(.vertical, 8)
         }
         .background(isHovering ? Theme.hover : Theme.raised, in: .rect(cornerRadius: Theme.corner))

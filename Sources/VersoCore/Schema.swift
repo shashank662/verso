@@ -215,6 +215,14 @@ enum Schema {
         -- At first, Eid was only celebrated by whoever added it. Now everybody starts with all days, and whoever was here before
         -- keeps it as it was.
         INSERT OR IGNORE INTO settings (key, value) SELECT 'days.skipped', '["eid"]' WHERE EXISTS (SELECT 1 FROM settings WHERE key = 'welcomed');
+        """,
+        """
+        -- Who is on a task: a plain name, or nothing. The history keeps its own copy, as it does of the wording.
+        ALTER TABLE issues ADD COLUMN person TEXT NOT NULL DEFAULT '';
+        ALTER TABLE history ADD COLUMN person TEXT NOT NULL DEFAULT '';
+        -- To list everybody without reading all tasks. Empty for as long as nobody uses it.
+        CREATE INDEX issues_by_person ON issues (person, deleted_at) WHERE person <> '';
+        CREATE INDEX history_by_person ON history (person) WHERE person <> '';
         """
     ]
 

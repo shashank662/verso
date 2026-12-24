@@ -13,16 +13,21 @@ public struct QuickParse {
         public var labels: [String] = []
         public var kind = IssueKind.task
         public var priority = Priority.medium
+        /// Who is on it. Empty when nobody was named.
+        public var person = ""
     }
 
     let now: Date
     let calendar: Calendar
     /// Whether 3/4 means 3 April (most of the world) or March 4 (US).
     let dayFirst: Bool
+    /// Everybody known so far, so that "@anna" becomes Anna Berg. nil while tasks have no person, and then an "@" is only an "@".
+    let people: [String]?
 
-    public init(now: Date = .now, calendar: Calendar = .current, locale: Locale = .current) {
+    public init(now: Date = .now, calendar: Calendar = .current, locale: Locale = .current, people: [String]? = nil) {
         self.now = now
         self.calendar = calendar
+        self.people = people
         let order = DateFormatter.dateFormat(fromTemplate: "Md", options: 0, locale: locale) ?? "d/M"
         dayFirst = (order.firstIndex(of: "d") ?? order.startIndex) < (order.firstIndex(of: "M") ?? order.endIndex)
     }
@@ -33,7 +38,7 @@ public struct QuickParse {
     public func idea(_ text: String) -> Parsed {
         var words = text.filter { !Self.isMark($0) }
         let labels = takeLabels(from: &words)
-        putBack(labels, in: &words)
+        putBack(labels.map(Taken.label), in: &words)
         return Parsed(title: tidy(words, or: text), labels: Store.cleanLabels(labels))
     }
 
@@ -45,7 +50,7 @@ public struct QuickParse {
         findDate(in: &words, &found)
         // "remind me tomorrow to call", or just "tomorrow to call". Otherwise a leading "that" or "about" belongs to the title.
         cut(wasAsked ? #"^[\s\#(Self.marks)]*(?:to|that|about|of|for)(?=\s|$)"# : #"^[\s\x02]*\x03[\s\#(Self.marks)]*to(?=\s|$)"#, from: &words) { _ in true }
-        putBack(labels, in: &words)
+        putBack(labels.map(Taken.label), in: &words)
         let (due, repeats) = settle(found)
         return Parsed(title: tidy(words, or: text), due: due, repeats: repeats, labels: Store.cleanLabels(labels))
     }
@@ -53,11 +58,12 @@ public struct QuickParse {
     public func issue(_ text: String) -> Parsed {
         var words = Self.singleSpaced(text.filter { !Self.isMark($0) })
         let labels = takeLabels(from: &words)
-        var result = Parsed(title: "", labels: Store.cleanLabels(labels))
+        var result = Parsed(title: "", labels: Store.cleanLabels(labels)), taken = labels.map(Taken.label)
+        result.person = takePerson(from: &words, &taken)
         if let kind = cut(#"^[\s\#(Self.marks)]*(bug|story|task)\s?:"#, from: &words, { IssueKind(rawValue: $0[1] ?? "") }) { result.kind = kind }
         if let priority = cut(Self.from + "(!(?:urgent|high|medium|med|low)|!{2,3})" + Self.to, from: &words, { Self.priority($0[1]) }) { result.priority = priority }
         result.due = findDeadline(in: &words)
-        putBack(labels, in: &words)
+        putBack(taken, in: &words)
         result.title = tidy(words, or: text)
         return result
     }
@@ -68,11 +74,18 @@ public struct QuickParse {
 
     // MARK: Taking words out
 
-    /// Stand-ins for what was taken out of the text: a word, a label, a date. Control characters, because nobody types them
-    /// and they never melt into the letter next to them.
+    /// Stand-ins for what was taken out of the text: a word, a label (or a person), a date. Control characters, because nobody types
+    /// them and they never melt into the letter next to them.
     private static let gone: Character = "\u{1}", label: Character = "\u{2}", when: Character = "\u{3}"
     private static let marks = #"\x01\x02\x03"#
     private static func isMark(_ c: Character) -> Bool { c == gone || c == label || c == when }
+
+    /// What a label's mark stands for, in the order they are in.
+    private enum Taken {
+        case label(String), person(String)
+        /// Somebody besides the one who is on it. Goes back as it was typed.
+        case other(String)
+    }
 
     /// Cuts out the first match that `read` can make sense of. One it can't, such as 31/2, stays in the text untouched.
     @discardableResult
@@ -134,16 +147,22 @@ public struct QuickParse {
 
     /// Once dates and priorities are gone, a label at either end goes too. One with words on both sides leaves its own word behind:
     /// "try #swift here" → "try swift here".
-    private func putBack(_ labels: [String], in text: inout String) {
-        guard !labels.isEmpty else { return }
+    private func putBack(_ taken: [Taken], in text: inout String) {
+        guard !taken.isEmpty else { return }
         func isWord(_ c: Character) -> Bool { c.isLetter || c.isNumber }
         let first = text.firstIndex(where: isWord) ?? text.endIndex, last = text.lastIndex(where: isWord) ?? text.startIndex
-        var names = labels.makeIterator(), result = ""
+        var left = taken.makeIterator(), result = ""
         for i in text.indices {
-            guard text[i] == Self.label, let name = names.next() else { result.append(text[i]); continue }
+            guard text[i] == Self.label, let next = left.next() else { result.append(text[i]); continue }
+            let after = text[text.index(after: i)...]
             // "#mom's" and "#node.js" are the start of a longer word.
-            let glued = text[text.index(after: i)...].prefix { !$0.isWhitespace && !Self.isMark($0) && $0 != "," && $0 != ";" }
-            result += (first < i && i < last) || glued.contains(where: isWord) ? name : String(Self.gone)
+            let stays = (first < i && i < last) || after.prefix { !$0.isWhitespace && !Self.isMark($0) && $0 != "," && $0 != ";" }.contains(where: isWord)
+            func hangs(_ pattern: String, _ text: String) -> Bool { look(for: pattern, in: text) { _ in true } != nil }
+            switch next {
+            case .label(let name): result += stays ? name : String(Self.gone)
+            case .person(let name): result += stays || hangs(Self.hangsBefore, String(text[..<i].suffix(40))) || hangs(Self.hangsAfter, String(after.prefix(40))) ? name : String(Self.gone)
+            case .other(let typed): result += typed
+            }
         }
         text = result
     }
@@ -154,6 +173,54 @@ public struct QuickParse {
         if word.count == 3, word.dropFirst().first == "2" { return false }
         return word.contains(where: \.isNumber) || Set(word.lowercased()).count == 1
     }
+
+    // MARK: Who is on it
+
+    /// Takes "@anna" and @"Anna Berg" out of the text and leaves the same marks as labels do, so dates are found around them in the
+    /// same way. Returns who it is.
+    ///
+    /// The first one counts, but somebody known counts more than a word that only looks like a name: "Remove @MainActor @anna".
+    private func takePerson(from text: inout String, _ taken: inout [Taken]) -> String {
+        guard let people, text.contains("@") else { return "" }
+        var found: [(range: Range<String.Index>, word: String, known: String?)] = []
+        // Nobody names twenty people in one task, and a long paste should not be looked through for all of them.
+        for match in Self.regex(Self.mention)?.matches(in: text, range: NSRange(text.startIndex..., in: text)).prefix(20) ?? [] {
+            guard var range = Range(match.range, in: text), range.lowerBound >= found.last?.range.upperBound ?? text.startIndex else { continue }
+            let quoted = Range(match.range(at: 1), in: text)
+            guard var word = (quoted ?? Range(match.range(at: 2), in: text)).map({ String(text[$0]) }), word.contains(where: \.isLetter), word.count <= People.longest else { continue }
+            // The whole name of somebody known needs no quotes.
+            if quoted == nil, let end = endOfName(startingWith: range, in: text, of: people) { range = range.lowerBound..<end; word = String(text[range].dropFirst()) }
+            let known = People.meant(by: word, among: people)
+            // "@noon" is a time, unless somebody is called that.
+            if known == nil, quoted == nil, Self.timesAndPlaces.contains(word.lowercased()) { continue }
+            // "- @anna: fix it", from a list. At the very beginning, the colon would go by itself.
+            if text[range.upperBound...].first == ":", !text[..<range.lowerBound].contains(where: { $0.isLetter || $0.isNumber }) { range = range.lowerBound..<text.index(after: range.upperBound) }
+            found.append((range, People.clean(word), known))
+        }
+        guard !found.isEmpty else { return "" }
+        let chosen = found.firstIndex { $0.known != nil } ?? 0
+        for (i, one) in found.enumerated() {
+            taken.insert(i == chosen ? .person(one.word) : .other(String(text[one.range])), at: text[..<one.range.lowerBound].count { $0 == Self.label } + i)
+        }
+        for one in found.reversed() { text.replaceSubrange(one.range, with: String(Self.label)) }
+        return found[chosen].known ?? found[chosen].word
+    }
+
+    /// Where the name ends that begins with this one word: "@anna berg", when there is an Anna Berg.
+    private func endOfName(startingWith word: Range<String.Index>, in text: String, of people: [String]) -> String.Index? {
+        people.compactMap { text.range(of: $0, options: [.anchored, .caseInsensitive, .diacriticInsensitive], range: text.index(after: word.lowerBound)..<text.endIndex)?.upperBound }
+            .filter { end in end > word.upperBound && look(for: "^" + Self.nameEnd, in: String(text[end...].prefix(20))) { _ in true } != nil }.max()
+    }
+
+    /// Never inside a word, an address or a path: "a@b.com", "@5pm" and "@types/node" are nobody. Groups: with quotes, without.
+    private static let mention = from + #"@(?:["“”„]([^"“”„\n\#(marks)]+)["“”]|(\p{L}[\p{L}\p{M}\p{N}_]*(?:(?:-|['’](?!s\b))\p{L}[\p{L}\p{M}\p{N}_]*)*))"# + nameEnd
+    private static let nameEnd = #"(?:(?=['’]s\b)|\#(to))"#
+    /// An "@" is also short for "at".
+    private static let timesAndPlaces: Set = ["today", "tonight", "tomorrow", "morning", "afternoon", "evening", "night", "noon", "midday", "midnight",
+                                              "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "home", "work", "office"]
+    /// What would be left hanging without the name next to it: "1:1 with @anna", "@anna to review it", "@james' login".
+    private static let hangsBefore = #"(?<![^\s(])(?:with|w/|to|for|from|by|about|of|and|or|via|is|as|like|than|cc:?|assign|ask|tell|call|ping|remind|email|mail|message|meet|thank|help|invite|onboard)[\s\#(marks)]*$"#
+    private static let hangsAfter = #"^(?:['’]|[\s\#(marks)]+(?:to|and|or|is|was|has|had|needs|wants|will|should|must|says|said|asked|found|reported)\s)"#
 
     // MARK: Patterns, for text with single spaces
 

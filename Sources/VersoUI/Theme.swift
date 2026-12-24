@@ -297,8 +297,10 @@ struct FilterChip: View {
 
 struct LabelChip: View {
     let label: String
+    /// "@" for a person.
+    var sign = "#"
     var body: some View {
-        Text("#" + label)
+        Text(sign + label)
             .font(Theme.smallStrong)
             .foregroundStyle(Theme.color(of: label))
             .lineLimit(1)
@@ -312,12 +314,14 @@ struct FilterBar<Group: Grouping>: View {
     @Binding var filter: Filter<Group>
     let groups: [(group: Group, count: Int)]
     let labels: [(label: String, count: Int)]
+    /// Only for tasks, and only while they have somebody.
+    var people: [(person: String, count: Int)] = []
     let total: Int
-    /// Labels beyond this many go into a menu, so the bar never eats the list.
-    private let shown = 7
+    /// Labels and people beyond this many go into a menu, so the bar never eats the list.
+    private let shown = 7, shownPeople = 4
 
     var body: some View {
-        if groups.isEmpty && labels.isEmpty && !filter.isActive { EmptyView() } else {
+        if groups.isEmpty && labels.isEmpty && people.isEmpty && !filter.isActive { EmptyView() } else {
             FlowLayout(spacing: 6) {
                 FilterChip(title: "All", count: total, isOn: !filter.isActive) { filter = Filter() }
                 ForEach(groups, id: \.group) { entry in
@@ -330,10 +334,16 @@ struct FilterBar<Group: Grouping>: View {
                 ForEach(visible, id: \.label) { entry in
                     FilterChip(title: "#" + entry.label, count: entry.count, tint: Theme.color(of: entry.label), isOn: filter.labels.contains(entry.label)) { toggle(entry.label) }
                 }
-                let hidden = labels.filter { entry in !visible.contains { $0.label == entry.label } }
-                if !hidden.isEmpty {
-                    Menu("\(hidden.count) more") {
+                let team = people.enumerated().filter { $0.offset < shownPeople || filter.person == $0.element.person }.map(\.element)
+                ForEach(team, id: \.person) { entry in
+                    FilterChip(title: "@" + People.short(entry.person, among: people.map(\.person)), count: entry.count, tint: Theme.color(of: entry.person), isOn: filter.person == entry.person) { choose(entry.person) }
+                        .help(entry.person).accessibilityLabel("\(entry.person), \(entry.count)")
+                }
+                let hidden = labels.filter { entry in !visible.contains { $0.label == entry.label } }, others = people.filter { entry in !team.contains { $0.person == entry.person } }
+                if !hidden.isEmpty || !others.isEmpty {
+                    Menu("\(hidden.count + others.count) more") {
                         ForEach(hidden, id: \.label) { entry in Button("#\(entry.label) (\(entry.count))") { toggle(entry.label) } }
+                        ForEach(others, id: \.person) { entry in Button("@\(entry.person) (\(entry.count))") { choose(entry.person) } }
                     }
                     .menuStyle(.button).buttonStyle(.plain).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink2).fixedSize().frame(height: 25)
                 }
@@ -346,6 +356,8 @@ struct FilterBar<Group: Grouping>: View {
     private func toggle(_ label: String) {
         if filter.labels.remove(label) == nil { filter.labels.insert(label) }
     }
+
+    private func choose(_ person: String) { filter.person = filter.person == person ? nil : person }
 }
 
 /// Lays children out in rows, like words in a paragraph.

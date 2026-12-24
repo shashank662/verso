@@ -124,7 +124,7 @@ struct Hands {
     // MARK: Mouse
 
     /// Scrolls the list that something is in until it can be seen.
-    private func scroll(to frame: CGRect) {
+    func scroll(to frame: CGRect) {
         for list in lists {
             guard let page = list.documentView, page.frame.height > list.contentSize.height else { continue }
             page.scrollToVisible(page.convert(window.convertFromScreen(frame), from: nil).insetBy(dx: 0, dy: -60))
@@ -219,6 +219,12 @@ struct Hands {
     /// A key without a field to type into. Straight to the window: macOS only knows the one that really has the keyboard.
     func press(_ characters: String, code: UInt16) async {
         if let event = press(characters, code: code, []) { window.sendEvent(event) }
+        try? await Task.sleep(for: .milliseconds(80))
+    }
+
+    /// The key itself, as it comes in while no field has the keyboard.
+    func escapeKey() async {
+        if let event = press("\u{1B}", code: 53, []) { window.sendEvent(event) }
         try? await Task.sleep(for: .milliseconds(80))
     }
 

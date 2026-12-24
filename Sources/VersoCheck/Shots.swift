@@ -124,6 +124,23 @@ enum Shots {
         await panel("done", .done)
         await panel("search", .ideas) { model.isSearching = true; model.searchText = "quiz" }
         await panel("settings", .ideas) { model.showsSettings = true }
+        if wanted("people") {
+            // The board of somebody who leads a team, once with tasks that have a person and once without.
+            Demo.staff(controller.store)
+            await panel("people-off-board", .tasks)
+            await panel("people-off-detail", .tasks) { model.openIssue = controller.store.issues.first { $0.kind == .bug && $0.completedAt == nil }?.id }
+            model.hasPeople = true
+            await panel("people-board", .tasks)
+            await panel("people-typing", .tasks) { model.issueDraft = "Fix the export alert @priya !high #work by friday" }
+            await panel("people-narrowed", .tasks) { model.issueDraft = ""; model.issueFilter.person = "Anna Berg" }
+            await panel("people-detail", .tasks) { model.issueFilter = Filter(); model.openIssue = controller.store.issues.first { $0.kind == .bug && $0.completedAt == nil }?.id }
+            await panel("people-done", .done)
+            await panel("people-search", .ideas) { model.isSearching = true; model.searchText = "anna" }
+            controller.showPanel(.ideas); model.isSearching = false; model.showsSettings = true
+            if let hands = controller.panel.map(Hands.init), let row = await hands.waitFor("Tasks have a person") { hands.scroll(to: row.frame) }
+            await shoot("people-settings", controller.panel)
+            model.hasPeople = false
+        }
         if wanted("animations") {
             // Sheets or cut files named after their occasion, such as "bug.png", if a folder is given.
             if let folder = ProcessInfo.processInfo.environment["VERSO_SHEETS"] {
