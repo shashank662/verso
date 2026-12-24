@@ -346,6 +346,19 @@ enum Drive {
             expect(model.project?.key == "ME", "the board falls back when a project is deleted")
             await pause(200)
         }
+        model.issueFilter = Filter()
+        model.addIdea("Turn this into a task")
+        if let idea = store.ideas.first {
+            model.turn(idea, into: .tasks)
+            model.openIssue = store.issues.first { $0.title == idea.body }?.id
+            await pause(350)
+            expect(model.openIssue != nil, "the new task is open")
+            model.undo()
+            await pause(350)
+            await hands.click("Second", role: "AXStaticText")
+            await eventually("Undo leaves the board ready to open another card") { store.issue(model.openIssue ?? -1)?.title == "Second" }
+            model.openIssue = nil
+        }
         let size = controller.panel?.frame.size
         model.show(.ideas)
         await pause(100)
