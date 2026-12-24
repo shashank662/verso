@@ -82,7 +82,7 @@ public final class AppModel {
     /// Notes and checklist steps not added yet, by task.
     var noteDrafts: [Int: String] = [:]
     var stepDrafts: [Int: String] = [:]
-    enum CaptureKind: String, CaseIterable { case idea, task, reminder, ask; var title: String { rawValue.capitalized } }
+    enum CaptureKind: String, CaseIterable, Codable { case idea, task, reminder, ask; var title: String { rawValue.capitalized } }
     var captureKind = CaptureKind.idea
     var captureKinds: [CaptureKind] { ask.isAvailable ? CaptureKind.allCases : CaptureKind.allCases.filter { $0 != .ask } }
 
@@ -157,12 +157,35 @@ public final class AppModel {
         (self.store, self.engine, self.prefs, self.voice, self.ask, self.phone) = (store, engine, prefs, voice, ask, phone)
         calendars = CalendarDesk(store: store, prefs: prefs)
         if !prefs.pins.isEmpty { pins = PinDesk(store, prefs, engine) }
+        if let text = store.setting("drafts"), let saved = try? JSONDecoder().decode(Drafts.self, from: Data(text.utf8)) {
+            (ideaDraft, issueDraft, reminderDraft) = (saved.idea, saved.issue, saved.reminder)
+            (captureDraft, captureKind) = (saved.capture, saved.kind)
+            (noteDrafts, stepDrafts, ask.drafts) = (saved.notes, saved.steps, saved.questions)
+        }
         // What somebody put first is what they want to see first.
         tab = tabs.first ?? .ideas
         ask.isWatched = { [weak self] in self.map { $0.isOpen && $0.tab == .ask && !$0.showsSettings && !$0.isSearching } ?? false }
     }
 
     var calendar: Calendar { store.calendar }
+
+    /// A watch draft can contain a token. Only the writing fields belong on disk.
+    private struct Drafts: Codable {
+        let idea, issue, reminder, capture: String
+        let kind: CaptureKind
+        let notes, steps, questions: [Int: String]
+    }
+
+    func saveDrafts() {
+        let notes = noteDrafts.filter { !$0.value.isEmpty }, steps = stepDrafts.filter { !$0.value.isEmpty }, questions = ask.drafts.filter { !$0.value.isEmpty }
+        if ideaDraft.isEmpty, issueDraft.isEmpty, reminderDraft.isEmpty, captureDraft.isEmpty, notes.isEmpty, steps.isEmpty, questions.isEmpty {
+            if store.setting("drafts") != nil { store.set("drafts", nil) }
+            return
+        }
+        let drafts = Drafts(idea: ideaDraft, issue: issueDraft, reminder: reminderDraft, capture: captureDraft, kind: captureKind, notes: notes, steps: steps, questions: questions)
+        do { store.set("drafts", String(decoding: try JSONEncoder().encode(drafts), as: UTF8.self)) }
+        catch { store.problem = "I couldn’t save the unfinished text. Try closing the panel again." }
+    }
 
     func flush() { for key in Array(unsaved.keys) { commit(key) } }
 

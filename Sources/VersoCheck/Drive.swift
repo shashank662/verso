@@ -788,6 +788,15 @@ enum Drive {
     static func keeping() async throws {
         let (controller, hands) = try await open(.tasks)
         let store = controller.store, home = store.home
+        let model = controller.model
+        model.ideaDraft = "A thought"
+        controller.closePanel()
+        expect(store.setting("drafts")?.contains("A thought") == true, "closing the panel keeps drafts on disk")
+        controller.showCapture(.reminder)
+        model.captureDraft = "Tomorrow"
+        controller.toggleCapture()
+        expect(store.setting("drafts")?.contains("Tomorrow") == true, "closing capture keeps its words too")
+        controller.showPanel(.tasks)
         guard let id = store.addIssue(title: "Original", project: store.projects[0].id) else { return expect(false, "a task is added") }
         controller.model.openIssue = id
         await pause(400)
@@ -796,8 +805,28 @@ enum Drive {
             await hands.key("a", code: 0, .command)
             await hands.type("Typed just before quitting")
         }
+        model.issueDraft = "Task"
+        model.reminderDraft = "Ring"
+        model.noteDrafts[id] = "Note"
+        model.stepDrafts[id] = "Step"
+        model.ask.drafts = [0: "New?", 1: "Again?"]
+        model.edit(WatchDraft(kind: .site))
+        model.editingWatch?.headerText = "Never write this"
         controller.stop()
-        let reopened = try Store(home: home)
+        let back = try await makeController(demo: false, at: home), drafts = back.model
+        let reopened = back.store
+        expect(drafts.ideaDraft == "A thought" && drafts.issueDraft == "Task" && drafts.reminderDraft == "Ring", "all three composers survive quitting")
+        expect(drafts.captureDraft == "Tomorrow" && drafts.captureKind == .reminder, "capture remembers the kind as well")
+        expect(drafts.noteDrafts[id] == "Note" && drafts.stepDrafts[id] == "Step" && drafts.ask.drafts == model.ask.drafts, "each task and chat keeps its own words")
+        expect(drafts.editingWatch == nil && reopened.setting("drafts")?.contains("Never write this") == false, "watch credentials stay out of drafts")
+        drafts.ideaDraft = ""; drafts.issueDraft = ""; drafts.reminderDraft = ""; drafts.captureDraft = ""
+        drafts.noteDrafts = [id: ""]; drafts.stepDrafts = [:]; drafts.ask.drafts = [:]
+        back.stop()
+        expect(reopened.setting("drafts") == nil, "the last empty field leaves nothing on disk")
+        reopened.set("drafts", "{")
+        let damaged = try await makeController(demo: false, at: home)
+        expect(damaged.model.ideaDraft.isEmpty && damaged.model.ask.drafts.isEmpty, "a damaged draft is ignored")
+        damaged.stop()
         expect(reopened.issue(id)?.title == "Typed just before quitting", "quitting saves what was being typed", reopened.issue(id)?.title ?? "nil")
         expect(!home.backupFiles().isEmpty || (try? home.backUp()) == true, "there is a backup")
 

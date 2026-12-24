@@ -154,6 +154,7 @@ public final class Controller {
         stopTrying()
         actLoad?.cancel()
         model.flush()
+        model.saveDrafts()
         prefs.announcedUntil = lastLook
         prefs.flush()
         if voice.isRecording { voice.stop() }
@@ -1111,6 +1112,7 @@ public final class Controller {
     }
 
     private func putWindowsAway() {
+        if !isStopped, capture?.isOpen == true { model.saveDrafts() }
         for window in [panel, capture, pill, welcome, leavingSetup] { window?.orderOut(nil) }
     }
 
@@ -1150,7 +1152,7 @@ public final class Controller {
         // Not repeated after the panel closes, when it would be old news. The rest waits until then.
         notes.removeAll { $0.lasts != nil && ($0.alerts.isEmpty || $0.isSaid) && !isHeldBack($0) }
         for i in notes.indices { notes[i].isAside = true }
-        capture?.leave()
+        if let capture, capture.isOpen { model.saveDrafts(); capture.leave() }
         panelRelease?.cancel()
         let window = panel ?? makePanel()
         panel = window
@@ -1238,6 +1240,7 @@ public final class Controller {
     func closePanel() {
         guard let panel, panel.isOpen else { return }
         model.flush()
+        if !isStopped { model.saveDrafts() }
         prefs.flush()
         model.isOpen = false
         panel.leave()
@@ -1278,6 +1281,7 @@ public final class Controller {
         guard let capture, capture.isOpen else { return }
         // Not when they have gone on somewhere else and left it open.
         resumesTyping = resumesTyping && capture.isKeyWindow
+        model.saveDrafts()
         capture.leave()
         updatePill()
         // Something may have been waiting for its place.
