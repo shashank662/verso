@@ -241,9 +241,11 @@ struct WatchEditor: View {
     @ViewBuilder private func outcome(_ result: CheckResult) -> some View {
         switch result {
         case .found(let seen):
+            // What belongs to the other part of the day isn't shown here either.
+            let isPrivate = draft.kind == .mail && model.opens(draft.time, after: max(model.now, .now)) != nil
             VStack(alignment: .leading, spacing: 5) {
-                Text(WatchJudge.clip(seen.value.isEmpty ? "It answered with nothing" : seen.value, to: 400)).font(.system(size: 14, weight: .semibold)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                ForEach(seen.details, id: \.self) { detail in Text("\(detail.label): \(detail.value)").font(Theme.small).foregroundStyle(Theme.ink2) }
+                Text(isPrivate ? "It works" : WatchJudge.clip(seen.value.isEmpty ? "It answered with nothing" : seen.value, to: 400)).font(.system(size: 14, weight: .semibold)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                if !isPrivate { ForEach(seen.details, id: \.self) { detail in Text("\(detail.label): \(detail.value)").font(Theme.small).foregroundStyle(Theme.ink2) } }
                 if let verdict = verdict(seen) { Text(verdict).font(Theme.smallStrong).foregroundStyle(model.accent.color) }
             }
             .padding(11).frame(maxWidth: .infinity, alignment: .leading).background(Theme.good.opacity(0.12), in: .rect(cornerRadius: 9))

@@ -77,6 +77,14 @@ extension Drive {
         await hands.type("Ben Miller, , ben miller; Cleo")
         await show("After work")
         await hands.click("After work", role: "AXButton")
+        turn(.work)
+        await pause(200)
+        await show("Test")
+        await hands.click("Test", role: "AXButton")
+        sees = await hands.sees("It works"); expect(sees, "during work, Test only says that much")
+        expect(hands.find("Latest: Shop: Your receipt") == nil && hands.find("1 important mail") == nil, "and not what is in a private inbox")
+        turn(.personal)
+        await pause(200)
         expect(await hands.sees("Work is Sun to Sat, 12:00 AM to 11:59 PM. You can change that in Settings, under Calendars.") || model.workHours != nil, "(it says when that is)")
         await hands.click("Start watching", role: "AXButton")
         await eventually("it is on the list") { store.watches.first?.source == .mail(address: "anna@gmail.com", picks: MailPicks(people: ["Ben Miller", "Cleo"], profile: .personal)) }
@@ -140,7 +148,14 @@ extension Drive {
         await pause(600)    // it changes its size
         let midnight = Due(.now, hasTime: false, calendar: store.calendar).adding(days: 1, calendar: store.calendar).startOfDay(calendar: store.calendar)
         sees = await page.sees("Rests until tomorrow, \(Due.clock(midnight, calendar: store.calendar))"); expect(sees, "the watch says how long it rests")
-        expect(store.watches[0].state.value == "4 important mails" && page.find("4 important mails") == nil && page.find("Check now", role: "AXButton") == nil, "and nothing else", store.watches[0].state.value ?? "")
+        expect(store.watches[0].state.value == "4 important mails" && page.find("4 important mails") == nil && controller.engine.waits(store.watches[0]) != nil, "and nothing else", store.watches[0].state.value ?? "")
+        let fine = store.watches[0].state
+        var broken = fine
+        (broken.failures, broken.problem) = (3, "Gmail doesn’t accept this app password")
+        store.record(id, state: broken, draft: nil, next: .now + 3600)
+        sees = await page.sees("Gmail doesn’t accept this app password"); expect(sees, "unless it needs somebody")
+        expect(page.find("4 important mails") == nil && controller.engine.waits(store.watches[0]) == nil, "then it can be tried again, and still says nothing about the mail")
+        store.record(id, state: fine, draft: nil, next: .now + 3600)
         model.watchPage = .alerts
         sees = await page.sees("All quiet"); expect(sees, "the list is empty")
         expect(page.find("2 new mails") == nil && page.find("Clear", role: "AXButton") == nil && model.waiting == 0, "for all one can tell")

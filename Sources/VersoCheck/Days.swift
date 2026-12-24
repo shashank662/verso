@@ -94,6 +94,15 @@ extension Drive {
         await eventually("no special days means no costume") { icon.outfitExtent == nil }
         prefs.celebrates = true
         await eventually("special days are back") { icon.outfitExtent != nil }
+        #if !DEBUG    // It takes a minute unless the build is an optimised one.
+        // Dressing and undressing for years
+        func change() async { for isOn in [false, true] { prefs.dressesUp = isOn; await eventually("(changed)") { (icon.outfitExtent != nil) == isOn } } }
+        for _ in 0..<6 { await change() }
+        let start = footprint
+        for _ in 0..<30 { await change() }
+        let grown = footprint - start
+        expect(grown < 12, "however often he changes, nothing is left behind", String(format: "%.1f MB more", grown))
+        #endif
         controller.celebrate(now: day(26))
         await eventually("the next day the outfit is gone") { icon.outfitExtent == nil }
     }

@@ -230,9 +230,10 @@ private func mail(_ uid: Int, from sender: String = "Anna Schmidt", _ subject: S
     Mail(id: id(uid), thread: "\(1_700_000_000_000_000_000 + uid)", sender: sender, subject: subject, date: Date(timeIntervalSince1970: 1_798_084_800))
 }
 
-private func expected(_ uids: [Int], mails: [Mail]) -> MailLook {
+/// `next` is where new ones begin at the next look. The first one that couldn't be read holds that back.
+private func expected(_ uids: [Int], mails: [Mail], next: UInt32 = 9000) -> MailLook {
     var look = MailLook(ids: uids.map(id), mails: mails)
-    look.order = MailOrder(validity: 1, next: 9000)
+    look.order = MailOrder(validity: 1, next: next)
     look.uids = Dictionary(uniqueKeysWithValues: uids.map { (id($0), UInt32($0)) })
     return look
 }
@@ -387,13 +388,13 @@ struct GmailTests {
                 return reply
             }
         }
-        #expect(await look(try office([7, 9], [7, 9])) == .success(expected([9, 7], mails: [mail(9, from: "Ben", "Third"), mail(7, "First")])))
+        #expect(await look(try office([7, 9], [7, 9])) == .success(expected([9, 7], mails: [mail(9, from: "Ben", "Third"), mail(7, "First")], next: 8)))
         // If it comes back, or can be had again, it has to be news.
-        #expect(await look(try office([7, 8, 9], [8])) == .success(expected([8], mails: [mail(8, "Second")])))
-        #expect(await look(try office([7, 8, 9], [8]), known: [id(7)]) == .success(expected([8, 7], mails: [mail(8, "Second")])))
-        #expect(await look(try office([], [])) == .success(expected([], mails: [])))
+        #expect(await look(try office([7, 8, 9], [8])) == .success(expected([8], mails: [mail(8, "Second")], next: 7)))
+        #expect(await look(try office([7, 8, 9], [8]), known: [id(7)]) == .success(expected([8, 7], mails: [mail(8, "Second")], next: 9)))
+        #expect(await look(try office([], [])) == .success(expected([], mails: [], next: 7)))
         // This is what Google says when one of them is damaged. The others are fine.
-        #expect(await look(try office([7, 8, 9], [7, 8], "NO Some messages could not be FETCHed (Failure)")) == .success(expected([8, 7], mails: [mail(8, "Second"), mail(7, "First")])))
+        #expect(await look(try office([7, 8, 9], [7, 8], "NO Some messages could not be FETCHed (Failure)")) == .success(expected([8, 7], mails: [mail(8, "Second"), mail(7, "First")], next: 9)))
     }
 
     /// Answers can come in between at any time, and none of these has anything to do with what was asked.
@@ -432,7 +433,7 @@ struct GmailTests {
             }
             return Inbox.small.reply(heard)
         }
-        #expect(await look(office) == .success(expected([9, 8, 7], mails: [mail(9, from: "Somebody", ""), mail(8, from: "Ben", ")]} \""), mail(7, from: "Somebody", "\"Quoted\" and \\ so on")])))
+        #expect(await look(office) == .success(expected([9, 8, 7], mails: [mail(9, from: "Somebody", ""), mail(8, from: "Ben", ")]} \""), mail(7, from: "Somebody", "\"Quoted\" and \\ so on")], next: 10)))
     }
 
     @Test func whatMakesNoSenseIsLeftOut() async throws {
@@ -443,7 +444,7 @@ struct GmailTests {
         #expect(found.mails.map(\.id) == [id(8)] && found.ids == [id(8)], "a number belongs to one mail only")
         // One that says NIL has nothing to show.
         let empty = try PostOffice { $0.last?.contains("BODY.PEEK") == true ? .say("* 1 FETCH (UID 8 BODY[HEADER.FIELDS (FROM SUBJECT)] NIL)\r\n") : Inbox.small.reply($0) }
-        #expect(await look(empty, known: [id(7), id(9)]) == .success(expected([9, 7], mails: [])))
+        #expect(await look(empty, known: [id(7), id(9)]) == .success(expected([9, 7], mails: [], next: 8)))
     }
 
     // MARK: Trouble

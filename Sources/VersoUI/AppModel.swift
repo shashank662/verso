@@ -501,11 +501,9 @@ public final class AppModel {
 
     // MARK: Whose time it is
 
-    /// When it is the turn of a watch that belongs to one part of the day, such as private mail. nil while it is.
-    func opens(_ watch: Watch, after now: Date = .now) -> Date? {
-        guard let profile = profile(of: watch) else { return nil }
-        return prefs.calendarChoices.opens(profile, after: now, chosen: calendars.chosen, calendar: calendar)
-    }
+    /// When it is the turn of what belongs to one part of the day, such as private mail. nil while it is.
+    func opens(_ profile: Profile?, after now: Date = .now) -> Date? { profile.flatMap { prefs.calendarChoices.opens($0, after: now, chosen: calendars.chosen, calendar: calendar) } }
+    func opens(_ watch: Watch, after now: Date = .now) -> Date? { opens(profile(of: watch), after: now) }
     /// The watches from the other part of the day.
     private var waitingWatches: Set<Int> { Set(store.watches.filter { opens($0, after: max(now, .now)) != nil }.map(\.id)) }
     func isHeldBack(_ alert: Alert) -> Bool { alert.watchID.map(waitingWatches.contains) ?? false }
@@ -525,7 +523,7 @@ public final class AppModel {
     /// The next moment at which one part of the day is over and the other begins, if anything here depends on that.
     var nextTurn: Date {
         guard hasTimedWatches else { return .distantFuture }
-        return [Profile.work, .personal].compactMap { prefs.calendarChoices.opens($0, after: .now, chosen: calendars.chosen, calendar: calendar) }.min() ?? .distantFuture
+        return [Profile.work, .personal].compactMap { opens($0) }.min() ?? .distantFuture
     }
 
     /// “Mon to Fri, 9:30 AM to 6:45 PM”. nil without any.

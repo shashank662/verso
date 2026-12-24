@@ -196,9 +196,10 @@ build() {
     quietly codesign --force --sign - --identifier local.verso -r='designated => identifier "local.verso"' $app
     quietly codesign --verify --strict $app
     checkBuild
-    [[ ! -e build/Verso.app ]] || rm -rf build/Verso.app
+    # The old one goes out of the way first. Half removed, it would be taken for something else the next time.
+    [[ ! -e build/Verso.app ]] || mv -- build/Verso.app "$room/old.app"
     mv -- "$app" build/Verso.app
-    rmdir "$room"
+    rm -rf -- "$room"
     room=
     print -r -- "Built build/Verso.app ($(du -sh build/Verso.app | cut -f 1 | tr -d ' '))."
 }

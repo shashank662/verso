@@ -367,6 +367,8 @@ public final class AssistantTools: AssistantLine {
                 let quote = value.first == "\"" || value.first == "'" ? String(value.prefix(1)) : ""
                 return String(found.output.1) + quote + "…" + quote
             }
+            // An option of a command, and what was given to it.
+            .replacing(/(-[\w\-]*(?i:key|token|secret|password|passwd|credentials?|cookie)\h+)("[^"]*"?|'[^']*'?|[^\s,;&]+)/) { String($0.output.1) + "…" }
             .replacing(/((?i:key|token|secret|password|passwd|credentials?|authorization|cookie)["']?\h+["']?)([^\s"',;&]+)/) { found in String(found.output.1) + (isSecret(found.output.2, from: 6) ? "…" : String(found.output.2)) }
             .replacing(/[A-Za-z0-9_\-.+=~%]{20,}/) { isSecret($0.output, from: 20) ? "…" : String($0.output) }
     }
@@ -414,6 +416,13 @@ public final class AssistantTools: AssistantLine {
     }
 
     private func askThread(_ tool: String, _ question: AssistantQuestion, _ heard: @escaping Heard) async {
+        // It may be waiting for an answer to something that was asked over there. Then this is the answer, and goes on with the run
+        // that asked, without a name of its own. Afterwards nobody could tell for certain which one that was.
+        var asker = question.answers?.run
+        if asker == nil, !question.session.isEmpty, let before = ThreadReport(await call(tool, ["thread", "show", question.session, "--json", "--messages", "1"]).all), before.questions ?? 0 > 0 {
+            asker = before.activeRun ?? before.latestRun
+        }
+        guard !Task.isCancelled else { return }
         let answer = await call(tool, Self.arguments(for: question, room: ""), input: question.text)
         // Even if nobody waits for the answer any more, the thread is there now.
         guard let report = ThreadReport(answer.all) else {
@@ -422,8 +431,7 @@ public final class AssistantTools: AssistantLine {
             let isRefused = answer.output.status > 0 && ["no running t3 code server", "no t3 code project matches", "is not a thread id", "is waiting on", "the message is empty", "the title is empty", "has moved or been removed"].contains { answer.output.err.localizedCaseInsensitiveContains($0) }
             return heard(isRefused ? .failed(Self.problem(answer.output)) : .lost(Self.problem(answer.output)))
         }
-        // Only this reply can tell us what was active at the time. A later look may see somebody else's run.
-        var run = !report.run.isEmpty ? report.run : question.answers?.run ?? report.activeRun ?? ""
+        var run = report.run.isEmpty ? asker ?? "" : report.run
         heard(.began(session: report.id, run: run, link: report.link))
         if run.isEmpty {
             var sent = question
@@ -503,15 +511,15 @@ public final class AssistantTools: AssistantLine {
             let answer = await call(tool, ["thread", "show", session, "--json", "--messages", "\(Self.depth)"])
             guard let report = ThreadReport(answer.all), report.id == session, report.hasMessages else { return .unknown(Self.problem(answer.output)) }
             if let mine = report.said.last(where: { $0.isMine && !known.contains($0.run) && plain($0.text) == text }) { return .there(session: report.id, run: mine.run, link: report.link) }
-            // An answer to its own question often leaves no user message. Only the very same question still waiting rules it out.
+            // An answer to its own question often leaves no message. Nothing ever rules out that it has arrived: what is waiting now
+            // can be the same thing, asked once more.
             if let asked = question.answers {
-                let unknown = AssistantFind.unknown("I can’t tell whether T3 Code is still waiting for this. Look for it there.")
+                let unknown = AssistantFind.unknown("It may still be waiting for your answer. Look for it there.")
                 guard report.activeRun == asked.run || report.latestRun == asked.run || report.said.contains(where: { $0.run == asked.run }),
                       let pending = report.questions, pending >= 0 else { return unknown }
                 if pending > 0 {
                     let words = report.words(of: asked.run)
-                    guard !plain(words).isEmpty, !plain(asked.words).isEmpty else { return unknown }
-                    if words == asked.words { return .nowhere }
+                    guard !plain(words).isEmpty, !plain(asked.words).isEmpty, words != asked.words else { return unknown }
                 }
                 return .there(session: session, run: asked.run, link: report.link)
             }

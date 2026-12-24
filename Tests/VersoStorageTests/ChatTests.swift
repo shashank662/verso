@@ -181,14 +181,16 @@ final class AssistantToolsTests: HomeTest {
     }
     private func said(_ text: String, _ run: String = "r1") -> String { #"{"role":"assistant","runId":"\#(run)","text":"\#(text)"}"# }
     /// Answers `start` or `send` with the first text and every `show` with the next one.
-    private func thread(_ started: String, _ shows: [String]) throws -> AssistantTools {
+    private func thread(_ started: String, _ shows: [String], before: String? = nil) throws -> AssistantTools {
         // Nothing left from the thread before
         for name in try FileManager.default.contentsOfDirectory(atPath: home.root.path) where name.hasPrefix("show-") || name == "count" { try FileManager.default.removeItem(at: file(name)) }
         for (i, show) in shows.enumerated() { try Data((show + "\n").utf8).write(to: file("show-\(i + 2)")) }
+        // How it was before anything was said
+        if let before { try Data((before + "\n").utf8).write(to: file("show-1")) }
         try Data((started + "\n").utf8).write(to: file("started"))
         return try pretend("""
             case "$2" in
-            start|send) cat > "$here/asked"; cat "$here/started" ;;
+            start|send) cp "$here/arguments-$n" "$here/sent"; echo 1 > "$here/count"; cat > "$here/asked"; cat "$here/started" ;;
             show) while [ ! -f "$here/show-$n" ]; do n=$((n - 1)); [ $n -lt 2 ] && exit 1; done; cat "$here/show-$n" ;;
             esac
             """)
@@ -208,7 +210,7 @@ final class AssistantToolsTests: HomeTest {
     @Test func aBusyThreadGetsToItLater() async throws {
         let tools = try thread(#"{"threadId":"t1","runId":"r2","delivery":"queued"}"#, [show("running", active: "\"r1\"", said("Old")), show("completed", latest: "\"r2\"", said("Old")), show("running", active: "\"r2\"", latest: "\"r2\"", said("Old")), show("completed", latest: "\"r2\"", said("Old") + "," + said("New", "r2"))])
         #expect(await ask(tools, .init(.t3code, "Then this", session: "t1")) == [.began(session: "t1", run: "r2"), .began(session: "t1", run: "r2", link: link), .text("New"), .done], "without taking the old answer for the new one")
-        #expect(written("arguments-1") == "thread\nsend\nt1\n-\n--json")
+        #expect(written("sent") == "thread\nsend\nt1\n-\n--json")
     }
 
     private let unnamed = "It has arrived in T3 Code, but I can’t tell which answer belongs to it. Look for it there."
@@ -225,9 +227,24 @@ final class AssistantToolsTests: HomeTest {
             let tools = try thread(send, [later])
             #expect(await ask(tools, reply) == [.began(session: "t1", run: run), .began(session: "t1", run: run, link: link), .text(words), .done])
         }
-        reply.answers = nil
-        let tools = try thread(#"{"threadId":"t1","activeRunId":"r1"}"#, [later])
-        #expect(await ask(tools, reply) == [.began(session: "t1", run: "r1"), .began(session: "t1", run: "r1", link: link), .text("Thanks"), .done])
+    }
+
+    /// Somebody opens a thread that has asked them something over there, and answers it here.
+    @Test func aQuestionThatWasAskedOverThere() async throws {
+        let reply = AssistantQuestion(.t3code, "The first", session: "t1"), later = show("completed", latest: "\"r2\"", said("Thanks") + "," + said("Something else", "r2"))
+        let answered = #"{"threadId":"t1","requestId":"q","delivery":"answered"}"#
+        for before in [show("running", active: "\"r1\"", questions: 1), show("waiting", questions: 1)] {
+            let tools = try thread(answered, [later], before: before)
+            #expect(await ask(tools, reply) == [.began(session: "t1", run: "r1"), .began(session: "t1", run: "r1", link: link), .text("Thanks"), .done])
+        }
+        // It wasn't waiting, or nobody knows whether it was. What is at work now can be anything.
+        for before in [show("running", active: "\"r1\""), nil] {
+            let tools = try thread(#"{"threadId":"t1","activeRunId":"r1"}"#, [later], before: before)
+            #expect(await ask(tools, reply) == [.began(session: "t1"), .failed(unnamed)])
+        }
+        // Somebody was quicker over there, so this was said on its own.
+        let tools = try thread(#"{"threadId":"t1","runId":"r2","delivery":"queued"}"#, [later], before: show("running", active: "\"r1\"", questions: 1))
+        #expect(await ask(tools, reply).suffix(2) == [.text("Something else"), .done])
     }
 
     @Test func aNamelessSendGetsOneLookForItsOwnWords() async throws {
@@ -299,10 +316,10 @@ final class AssistantToolsTests: HomeTest {
         let there = AssistantFind.there(session: "t1", run: "r1", link: link), asked = said("Which one?")
         #expect(try await find(0, asked) == there)
         #expect(try await find(0, "") == there, "the latest run is still the one that asked")
-        #expect(try await find(1, asked) == .nowhere)
         #expect(try await find(1, asked + "," + said("Which side?")) == there)
         #expect(try await find(1, asked + #",{"role":"user","runId":"r2","text":"The first"}"#) == .there(session: "t1", run: "r2", link: link))
-        for found in [try await find(1, ""), try await find(1, asked, before: ""), try await find(0, said("Other", "r2"), latest: "\"r2\"")] {
+        // It may be the same question, or the same words once more. A second Yes could allow something nobody has seen.
+        for found in [try await find(1, asked), try await find(1, ""), try await find(1, asked, before: ""), try await find(0, said("Other", "r2"), latest: "\"r2\"")] {
             if case .unknown = found { continue }
             Issue.record("There is too little to tell: \(found)")
         }

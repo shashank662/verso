@@ -155,6 +155,8 @@ struct AssistantReaderTests {
             ("token=Bearer abc", "token=Bearer …"),
             ("Error: invalid key: value pair on line 3", "Error: invalid key: … pair on line 3"),
             ("token ab123c", "token …"),
+            ("codex --password hunter --json failed", "codex --password … --json failed"),
+            (#"claude --api-key "two words" -token=x"#, #"claude --api-key … -token=…"#),
         ] { #expect(AssistantTools.redacted(problem) == shown) }
         for fine in ["token expired", "key not found", "No credits left", "The model gpt-6 is at capacity"] {
             #expect(AssistantTools.redacted(fine) == fine)

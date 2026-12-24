@@ -92,23 +92,28 @@ final class PhoneDesk {
     /// Announced a moment ago with “Always”. It goes even if it counted as read right away, because the page with it was open.
     @ObservationIgnored private var fresh: Set<Preferences.Unanswered> = []
 
-    /// One message on its way.
-    private final class Flight: Sendable {
-        /// What it is about, without what has been dealt with since.
-        @MainActor var things: [Waiting]
-        private let isUp = DispatchGroup()
-        private let outcome = Mutex<PhoneOutcome?>(nil)
+    /// Something that comes back from another thread. The main thread can wait for it, since it has no part in it.
+    private final class Coming<Value: Sendable>: Sendable {
+        private let isOut = DispatchGroup()
+        private let value = Mutex<Value?>(nil)
+        init() { isOut.enter() }
+        func land(_ value: Value) { self.value.withLock { $0 = value }; isOut.leave() }
+        /// nil if it isn't there by then.
+        func value(by end: DispatchTime) -> Value? { isOut.wait(timeout: end) == .success ? value.withLock { $0 } : nil }
+    }
 
-        @MainActor init(_ things: [Waiting]) { self.things = things; isUp.enter() }
-        func land(_ outcome: PhoneOutcome) { self.outcome.withLock { $0 = outcome }; isUp.leave() }
-        /// How it went, or nil if that isn't clear by then. The main thread can wait for it, since it has no part in it.
-        func outcome(by end: DispatchTime) -> PhoneOutcome? { isUp.wait(timeout: end) == .success ? outcome.withLock { $0 } : nil }
+    /// One message on its way.
+    private final class Flight {
+        /// What it is about, without what has been dealt with since.
+        var things: [Waiting]
+        let outcome = Coming<PhoneOutcome>()
+        init(_ things: [Waiting]) { self.things = things }
     }
 
     /// Never more than one, because between two of them everything can change.
     @ObservationIgnored private var flight: Flight?
-    @ObservationIgnored private var reading: Task<PhoneKeys, Never>?
-    @ObservationIgnored private var readingForSleep = false
+    /// The codes, on their way from the Keychain. That can take seconds.
+    @ObservationIgnored private var reading: Coming<PhoneKeys>?
     @ObservationIgnored private var isDisconnecting = false
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var failures = 0
@@ -168,12 +173,12 @@ final class PhoneDesk {
     }
 
     /// Sends what may go, or finds out when that could be. `isGone` is for when somebody has certainly just left.
-    func look(isGone: Bool = false) { look(isGone: isGone, beforeSleep: false) }
+    func look(isGone: Bool = false) { look(isGone: isGone, with: nil) }
 
-    private func look(isGone: Bool = false, beforeSleep: Bool, keys: Task<PhoneKeys, Never>? = nil) {
+    private func look(isGone: Bool, with keys: PhoneKeys?) {
         timer?.invalidate(); timer = nil
         // While something is on its way, the next look comes as soon as it is clear how that went.
-        guard isOn, !isStopped, !isAsleep, !isDisconnecting, flight == nil, reading == nil || beforeSleep else { return }
+        guard isOn, !isStopped, !isAsleep, !isDisconnecting, flight == nil, reading == nil else { return }
         let open = memory.waiting.filter { fresh.contains($0.about) || isOpen($0.about) }
         if open.count < memory.waiting.count { memory.waiting = open }
         let ready = open.compactMap { thing in message(thing).map { (thing, $0) } }, wait = wait(isGone: isGone)
@@ -182,13 +187,10 @@ final class PhoneDesk {
             if !ready.isEmpty { look(in: max(wait, 0.05)) }
             return
         }
-        // The Keychain can take seconds. Leave everything waiting until we can ask again who is here and what may go.
-        let codes = keys ?? read()
-        guard keys != nil || beforeSleep else { return }
-        // Before sleep the main thread will be waiting. The message takes the read with it, even if it outlasts that wait.
-        readingForSleep = beforeSleep
+        // Everything goes on waiting until the codes are there. Then it looks again who is here and what may go.
+        guard let keys else { read(); return }
         // Up to three go one by one. More of them become a single message with a list.
-        send(ready.count > 3 ? ready : [ready[0]], keys: codes)
+        send(ready.count > 3 ? ready : [ready[0]], with: keys)
     }
 
     /// What couldn't be said a moment ago may be possible now.
@@ -211,8 +213,12 @@ final class PhoneDesk {
     func sleep() {
         let end = DispatchTime.now() + lastMinute
         isAsleep = false
-        look(isGone: true, beforeSleep: true)
-        while let flight, let outcome = flight.outcome(by: end) { landed(flight, outcome, isGone: true) }
+        look(isGone: true)
+        while true {
+            if let flight, let outcome = flight.outcome.value(by: end) { landed(flight, outcome, isGone: true) }
+            else if flight == nil, let reading, let keys = reading.value(by: end) { self.reading = nil; look(isGone: true, with: keys) }
+            else { break }
+        }
         timer?.invalidate(); timer = nil
         // What is left waits, even if something lands in one of the short moments in which macOS wakes up by itself.
         isAsleep = true
@@ -229,7 +235,7 @@ final class PhoneDesk {
         isStopped = true
         timer?.invalidate(); timer = nil
         takeBackKey()
-        if let flight, let outcome = flight.outcome(by: .now() + min(lastMinute, 2)) { landed(flight, outcome) }
+        if let flight, let outcome = flight.outcome.value(by: .now() + min(lastMinute, 2)) { landed(flight, outcome) }
     }
 
     // MARK: Sending
@@ -248,19 +254,22 @@ final class PhoneDesk {
         return PhoneMessage(title: "\(messages.count) things are waiting for you", text: lines.joined(separator: "\n"), date: messages.map(\.date).max() ?? .now)
     }
 
-    /// One read at a time, even if Settings needs the codes too. They are never kept for a later look.
-    private func read() -> Task<PhoneKeys, Never> {
-        if let reading { return reading }
-        let reading = Task.detached(priority: .userInitiated) { [secrets] in secrets.phone }
+    /// Gets the codes for one message. They are never kept for a later one.
+    private func read() {
+        let reading = Coming<PhoneKeys>()
         self.reading = reading
-        Task { [weak self] in
-            _ = await reading.value
-            guard let self, self.reading == reading else { return }
-            self.reading = nil
-            if self.readingForSleep { self.readingForSleep = false; return }
-            self.look(beforeSleep: false, keys: reading)
+        Task.detached(priority: .userInitiated) { [secrets, weak self] in
+            let keys = secrets.phone
+            reading.land(keys)
+            await self?.haveRead(reading, keys)
         }
-        return reading
+    }
+
+    private func haveRead(_ reading: Coming<PhoneKeys>, _ keys: PhoneKeys) {
+        // Whoever has waited for them has used them already.
+        guard reading === self.reading else { return }
+        self.reading = nil
+        look(isGone: false, with: keys)
     }
 
     @concurrent nonisolated private static func hand(_ message: PhoneMessage, to line: any PhoneLine, _ keys: PhoneKeys) async -> PhoneOutcome {
@@ -271,26 +280,29 @@ final class PhoneDesk {
         }
     }
 
-    private func send(_ parcel: [(thing: Waiting, message: PhoneMessage)], keys: Task<PhoneKeys, Never>) {
+    private func send(_ parcel: [(thing: Waiting, message: PhoneMessage)], with keys: PhoneKeys) {
         let message = Self.pack(parcel.map(\.message)), things = parcel.map(\.thing), about = Set(things.map(\.about)), flight = Flight(things)
         // Only this counts as told, and that is saved before it leaves. Should Verso end in the middle of it, nothing is told twice,
         // and what waits behind it is not lost.
         memory = Memory(waiting: memory.waiting.filter { !about.contains($0.about) }, told: Array((memory.told + things.map(\.about)).suffix(200)))
         fresh.subtract(about)
         self.flight = flight
+        let coming = flight.outcome
+        // None of it needs the main thread, which may be holding up the Mac's sleep.
         Task.detached(priority: .userInitiated) { [line, weak self] in
-            let outcome = await Self.hand(message, to: line, keys.value)
-            flight.land(outcome)
-            await self?.landed(flight, outcome)
+            let outcome = await Self.hand(message, to: line, keys)
+            coming.land(outcome)
+            await self?.landed(coming, outcome)
         }
     }
 
-    private func landed(_ flight: Flight, _ outcome: PhoneOutcome, isGone: Bool = false) {
+    private func landed(_ coming: Coming<PhoneOutcome>, _ outcome: PhoneOutcome) {
         // Whoever has waited for it has seen to this already.
-        guard flight === self.flight else { return }
+        if let flight, flight.outcome === coming { landed(flight, outcome) }
+    }
+
+    private func landed(_ flight: Flight, _ outcome: PhoneOutcome, isGone: Bool = false) {
         self.flight = nil
-        // While the main thread waited, the read finished without getting a turn to clear itself.
-        if readingForSleep { reading = nil; readingForSleep = false }
         var back: [Waiting] = []
         if case .failed(_, let mayHaveArrived) = outcome {
             back = flight.things.map { var thing = $0; thing.tries += mayHaveArrived ? 1 : 0; return thing }
@@ -309,7 +321,7 @@ final class PhoneDesk {
             if !hasComplained, !isStopped { hasComplained = true; complain(why) }
         case .failed(let why, _): fail(back.isEmpty ? why : why + " Verso tries again by itself.")
         }
-        look(isGone: isGone, beforeSleep: isGone)
+        look(isGone: isGone)
         // Once for all that went in a row.
         if outcome == .delivered, !isSending, !isGone, !isStopped, isSomebodyHere { sent() }
     }
@@ -349,13 +361,14 @@ final class PhoneDesk {
     }
 
     @concurrent nonisolated private func keep(_ access: PhoneAccess?) async -> Bool { secrets.setPhone(access) }
+    @concurrent nonisolated private func kept() async -> PhoneKeys { secrets.phone }
 
     func test() {
         guard isOn, !isBusy else { return }
         (isBusy, testedAt) = (true, nil)
         Task {
             defer { isBusy = false }
-            let keys = await read().value
+            let keys = await kept()
             guard !isStopped else { return }
             switch await Self.hand(Self.test(), to: line, keys) {
             case .delivered:
@@ -371,10 +384,9 @@ final class PhoneDesk {
     func disconnect() {
         guard isOn, !isBusy else { return }
         (isBusy, isDisconnecting) = (true, true)
-        let codes = read()
         Task {
             defer { (isBusy, isDisconnecting) = (false, false); look() }
-            let before = await codes.value
+            let before = await kept()
             guard await keep(nil) else { problem = "Your Keychain didn’t let go of the codes. Try again in a moment."; return }
             // What is waiting stays until somebody connects anew, because this can be taken back.
             (isOn, testedAt, problem) = (false, nil, nil)
@@ -396,7 +408,7 @@ final class PhoneDesk {
     func copyKey() {
         guard isOn else { put(key); hasCopied = true; return }
         Task {
-            guard case .ready(let access) = await read().value else { say("Your Keychain can’t be read right now. Try again in a moment.", nil); return }
+            guard case .ready(let access) = await kept() else { say("Your Keychain can’t be read right now. Try again in a moment.", nil); return }
             put(access.key)
         }
     }

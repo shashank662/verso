@@ -84,14 +84,14 @@ struct WatchRow: View {
         if watch.rule == .outage, watch.state.holds == true { return (Theme.late, "Down: \(watch.state.problem ?? "not answering")") }
         if let problem = watch.state.problem, watch.state.failures > 0 { return (Theme.warn, problem) }
         if let muted = watch.mutedUntil, muted > model.now { return (Theme.ink3, "Muted until \(Due.clock(muted, calendar: model.calendar))") }
-        if let turn { return (Theme.ink3, "Rests until \(Due(turn, hasTime: true, calendar: model.calendar).label(now: model.now, calendar: model.calendar).replacing(/^To(?=day|morrow)/, with: "to"))") }
+        if let turn, watch.checkedAt != nil { return (Theme.ink3, "Rests until \(Due(turn, hasTime: true, calendar: model.calendar).label(now: model.now, calendar: model.calendar).replacing(/^To(?=day|morrow)/, with: "to"))") }
         guard let checked = watch.checkedAt else { return (Theme.ink3, watch.source.isInstant ? "Waiting for something to happen" : "Checking for the first time…") }
         let ago = Self.ago(checked, now: model.now)
         return (Theme.good, watch.source.isInstant ? "Last change \(ago)" : "Checked \(ago)")
     }
 
     /// When it goes on, if it belongs to the other part of the day. Until then it says nothing here either.
-    private var turn: Date? { model.engine.waits(watch) }
+    private var turn: Date? { model.opens(watch) }
 
     static func ago(_ date: Date, now: Date) -> String {
         let seconds = now.timeIntervalSince(date)
@@ -124,7 +124,7 @@ struct WatchRow: View {
         .onTapGesture(perform: edit)
         .overlay(alignment: .bottomTrailing) {
             RowButtons(when: isHovering) {
-                if !watch.source.isInstant, !watch.paused, turn == nil { IconButton(symbol: "arrow.clockwise", name: "Check now") { model.engine.checkNow(watch.id) } }
+                if !watch.source.isInstant, !watch.paused, model.engine.waits(watch) == nil { IconButton(symbol: "arrow.clockwise", name: "Check now") { model.engine.checkNow(watch.id) } }
                 IconButton(symbol: watch.paused ? "play" : "pause", name: watch.paused ? "Resume" : "Pause") { var changed = watch; changed.paused.toggle(); model.store.updateWatch(changed) }
                 LabelButton(labels: watch.labels, known: model.store.allLabels) { var changed = watch; changed.labels = $0; model.store.updateWatch(changed) }
                 Menu { menu } label: { Image(systemName: "ellipsis").frame(width: 26, height: 26).contentShape(.rect) }
