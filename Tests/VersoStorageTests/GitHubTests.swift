@@ -326,14 +326,18 @@ struct GitHubTests {
             #expect(saved.askedAt == (isWhole ? next : when) && saved.projects == [repo], "\(path) \(answer.prefix(40))")
             if path == jobs(1) { #expect(found.news?.isEmpty == true) }
         }
-        let all = (1...11).map { run($0, sha: "a\($0)") }
+    }
+
+    @Test func aWholePageOfBuildsGetsItsJobsAtOnce() async throws {
+        let when = try now, next = when + 120
+        let memory = GitHubMemory(account: "sam", askedAt: when, projects: [repo])
+        let all = (1...30).map { run($0, sha: "a\($0)") }
         var replies = ["/user": user, authored: #"{"items":[]}"#, repos: "[]", mine: runs(all), reviews: #"{"items":[]}"#]
-        for i in 1...10 { replies[jobs(i)] = job("test") }
+        for i in 1...29 { replies[jobs(i)] = job("test") }
+        replies[jobs(30)] = job("deploy_prod", "failure")
         let (found, saved) = try await source(replies).look(memory, now: next)
-        #expect(saved.askedAt == when && found.news?.count == 10)
-        replies[jobs(11)] = job("deploy_prod", "failure")
-        let (last, complete) = try await source(replies).look(saved, now: next, known: found.news?.map(\.id))
-        #expect(last.news?.filter { !$0.isLate }.map(\.alert.title) == ["book: deploy to production failed"] && complete.askedAt == next)
+        #expect(saved.askedAt == next && found.news?.count == 30)
+        #expect(found.news?.last?.alert.title == "book: deploy to production failed")
     }
 
     @Test func trouble() async throws {

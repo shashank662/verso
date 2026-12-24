@@ -600,7 +600,7 @@ extension GitHub.Source {
             }
             return item
         }
-        let jobs = await many(Array(fresh.prefix(10))) { i in try await item(finished[i], steps(finished[i])) }
+        let jobs = await many(Array(fresh.prefix(30))) { i in try await item(finished[i], steps(finished[i])) }
         let served = await desk.served ?? now, isPatient = old?.heldSince.map { served.timeIntervalSince($0) <= GitLab.patience } ?? true
         var news = [News](), isHeld = false
         for (i, build) in finished.enumerated() {
