@@ -176,7 +176,8 @@ struct SearchView: View {
     @ViewBuilder private func group<Item: Identifiable>(_ title: String, _ items: ArraySlice<Item>, @ViewBuilder row: @escaping (Item) -> some View) -> some View {
         if !items.isEmpty {
             Text("\(title)  \(items.count)").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.ink2).padding(.horizontal, Theme.gutter).frame(height: 30)
-            ForEach(items, content: row)
+            // Every list counts from 1. In one stack, two rows with the same number would leave one of them empty.
+            ForEach(items.map { (id: "\(title) \($0.id)", item: $0) }, id: \.id) { row($0.item) }
         }
     }
 

@@ -24,6 +24,8 @@ struct TasksView: View {
                         }
                     }
                     .padding(.horizontal, Theme.gutter).padding(.bottom, 12)
+                    // In a small window the board gives way, and not what is being typed.
+                    .layoutPriority(1)
                     FilterBar(filter: $model.issueFilter, groups: Filter<IssueGroup>.groups(in: open, now: model.now, calendar: model.calendar),
                               labels: Filter<IssueGroup>.labels(in: open.map(\.labels)), total: open.count)
                     board(project, shown)
