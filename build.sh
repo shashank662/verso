@@ -1,40 +1,254 @@
-#!/bin/zsh
-# Builds Verso.app into build/. "./build.sh install" also puts it in ~/Applications and starts it.
+#!/bin/zsh -f
+# Builds Verso on this Mac.
+#
+#   ./build.sh                     makes build/Verso.app
+#   ./build.sh install             puts it into ~/Applications and starts it. The same command updates it
+#   ./build.sh uninstall           removes it again. What you wrote down stays
+#   ./build.sh uninstall --data    removes that as well, after asking
+
+# Started as "sh build.sh", it would be read by the wrong shell.
+[ -n "${ZSH_VERSION:-}" ] || exec /bin/zsh -f "$0" "$@"
 set -euo pipefail
-cd "${0:A:h}"
+readonly self=${0:A}
+cd -- "${self:h}"
+# Apple's own tools, whatever else is installed.
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 
-# Uses Xcode's tools even when xcode-select points somewhere else.
-if [[ -z ${DEVELOPER_DIR:-} && -d /Applications/Xcode.app ]]; then export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer; fi
+room=    # where an update is put together, while there is one
+# Says what is wrong and what helps. Whatever was only half done is cleared away.
+stop() {
+    [[ ! -d $room ]] || rm -rf -- "$room"
+    print -ru2 -- $'\n'"$1"
+    exit 1
+}
+trap 'stop "Stopped."' INT TERM HUP
 
-swift build -c release --product Verso
-swift build -c release --product verso-cli
-bin=$(swift build -c release --show-bin-path)
+# MARK: Where things are
 
-app=build/Verso.app
-rm -rf "$app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources"
-cp "$bin/Verso" "$app/Contents/MacOS/Verso"
-cp "$bin/verso-cli" "$app/Contents/Helpers/verso"
-strip -x "$app/Contents/MacOS/Verso" "$app/Contents/Helpers/verso"
-cp Support/Info.plist "$app/Contents/Info.plist"
-[[ -f Support/AppIcon.icns ]] && cp Support/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
-ditto Support/Characters "$app/Contents/Resources/Characters"
-
-# Signed for this Mac only. macOS ties microphone and notification permission to the signature, and without the fixed
-# requirement below it would treat every rebuild as a new app and ask again.
-codesign --force --sign - --identifier local.verso.command "$app/Contents/Helpers/verso"
-codesign --force --sign - --identifier local.verso -r='designated => identifier "local.verso"' "$app"
-codesign --verify --strict "$app"
-echo "Built $PWD/$app ($(du -sh "$app" | cut -f1 | tr -d ' '))"
-
-if [[ ${1:-} == install ]]; then
-    target=~/Applications/Verso.app
-    # Asks a running copy to quit, so that what is being typed is saved, and waits until it has.
-    if pkill -TERM -x Verso; then for _ in {1..50}; do pgrep -x Verso >/dev/null || break; sleep 0.1; done; fi
-    mkdir -p ~/Applications
-    rm -rf "$target"
-    ditto "$app" "$target"
-    # With "Start at login" on, macOS brings Verso back after a crash, but only if macOS has started it.
-    launchctl kickstart "gui/$UID/local.verso" 2>/dev/null || open "$target"
-    echo "Installed $target"
+# VERSO_HOME_FOR_TESTS names a folder that takes the place of your home folder, so that all of this can be tried out without
+# touching anything real. Whatever reaches beyond files, such as quitting a program or the Keychain, doesn't happen then, unless
+# that folder has a stand-in for it. Tests/build-test.sh does this.
+if (( ${+VERSO_HOME_FOR_TESTS} )); then
+    # Empty or mistyped must never end up meaning the real one.
+    [[ $VERSO_HOME_FOR_TESTS == /* && -d $VERSO_HOME_FOR_TESTS ]] || stop "VERSO_HOME_FOR_TESTS has to be the full path of a folder."
+    trial=${VERSO_HOME_FOR_TESTS:A}
+    [[ ! $trial -ef / && ! $trial -ef $HOME ]] || stop "VERSO_HOME_FOR_TESTS has to be a folder of its own, not the real one."
+    home=$trial
+    links=("$trial/opt/homebrew/bin/verso" "$trial/usr/local/bin/verso" "$trial/.local/bin/verso")
+    PATH=$trial/stand-ins:$PATH
+else
+    trial=
+    [[ ${HOME:-} == /?* && -d $HOME ]] || stop "Your home folder can’t be found."
+    home=$HOME
+    links=(/opt/homebrew/bin/verso /usr/local/bin/verso "$HOME/.local/bin/verso")    # as in CommandTool, System.swift
 fi
+readonly trial home links
+readonly target=${home:?}/Applications/Verso.app
+readonly agent=${home:?}/Library/LaunchAgents/local.verso.plist
+readonly data="${home:?}/Library/Application Support/Verso"
+(( EUID )) || stop "Please run this without sudo. Verso is only for you, and needs no special rights."
+
+# MARK: What is what
+
+# Verso itself, and not another app of that name, a link, or something else.
+isVerso() { [[ -d $1 && ! -L $1 && $(plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plist" 2>/dev/null) == local.verso ]] }
+isAgent() { [[ -f $agent && ! -L $agent && $(plutil -extract Label raw -o - "$agent" 2>/dev/null) == local.verso ]] }
+isCommand() { [[ -L $1 && $(readlink "$1") == */Contents/Helpers/verso ]] }
+isData() { [[ -d $data && ! -L $data && ( -f $data/verso.sqlite || -d $data/Backups || -d $data/Inbox ) ]] }
+
+# For everything that reaches beyond files. In a trial only a stand-in may answer.
+outside() { [[ -z $trial || -x $trial/stand-ins/$1 ]] && command "$@" }
+
+# The numbers of the copies that run right now. Their signature tells, because another program may have the same name.
+running() {
+    local number
+    for number in $(outside pgrep -x -U $UID Verso); do
+        [[ $(codesign -d --verbose=1 +$number 2>&1) != *Identifier=local.verso$'\n'* ]] || print $number
+    done
+}
+
+# Asks Verso to quit, so that what is being typed is saved, and waits until it has.
+quit() {
+    local numbers=($(running))
+    (( $#numbers )) || return 0
+    outside kill -TERM $numbers || true
+    repeat 40; do [[ -n $(running) ]] || return 0; sleep 0.25; done
+    stop "Verso is still running, so nothing was changed. Quit it with a right-click on the figure, then run this again."
+}
+
+# MARK: Building
+
+# Looks for tools that can build Verso, and says how to get them if there are none.
+findTools() {
+    local system=$(sw_vers -productVersion) chosen=${DEVELOPER_DIR:-} place name about swift sdk places=() problems=()
+    (( ${system%%.*} >= 26 )) || stop "Verso needs macOS 26 or later, and this Mac has macOS $system. Look for an update in System Settings, General, Software Update."
+    # Xcode first, even when xcode-select points somewhere else.
+    if [[ -n $chosen ]]; then places=("$chosen")
+    else places=(/Applications/Xcode.app/Contents/Developer "$(xcode-select -p 2>/dev/null || true)" /Library/Developer/CommandLineTools); fi
+    unset SDKROOT
+    for place in ${(u)places}; do
+        place=${place:A}
+        [[ $place != *.app ]] || place+=/Contents/Developer
+        if [[ ! -d $place ]]; then
+            [[ -z $chosen ]] || problems+=("DEVELOPER_DIR is set to $place, and there is no such folder.")
+            continue
+        fi
+        name="Command Line Tools"
+        [[ $place != *.app/Contents/Developer ]] || name=${place:h:h:t:r}
+        export DEVELOPER_DIR=$place
+        if ! about=$(xcrun swift --version 2>&1); then
+            if [[ $about == *[Ll]icense* ]]; then problems+=("$name: Apple wants you to accept its licence first. This shows it and asks:"$'\n\n'"        sudo ${(q-)place}/usr/bin/xcodebuild -license")
+            else problems+=("$name: there is no working Swift compiler in $place."); fi
+            continue
+        fi
+        sdk=$(xcrun --sdk macosx --show-sdk-version 2>/dev/null) || sdk=
+        sdk=${sdk:-0} swift=0
+        [[ ! $about =~ 'Swift version ([0-9]+)\.([0-9]+)' ]] || swift=$(( match[1] * 100 + match[2] ))
+        if (( swift < 602 || ${sdk%%.*} < 26 )); then
+            problems+=("$name: too old, with Swift $(( swift / 100 )).$(( swift % 100 )) and the SDK of macOS $sdk.")
+            continue
+        fi
+        # Since the SDK of macOS 27, @State is a macro in SwiftUI, and the plug-in for those only comes with Xcode. The Command Line
+        # Tools also bring the SDK of macOS 26, which does without. Set this by hand to call swift yourself.
+        if [[ $name == "Command Line Tools" && ! -e $place/usr/lib/swift/host/plugins/libSwiftUIMacros.dylib ]] && (( ${sdk%%.*} > 26 )); then
+            if [[ ! -d $place/SDKs/MacOSX26.sdk ]]; then
+                problems+=("$name: they no longer bring the SDK of macOS 26, and with a later one it takes Xcode.")
+                continue
+            fi
+            export SDKROOT=$place/SDKs/MacOSX26.sdk
+        fi
+        print -r -- "Building with Swift $(( swift / 100 )).$(( swift % 100 )) from ${name/#Command/the Command}. The first time takes a minute or two."
+        return 0
+    done
+    (( $#problems )) || problems=("There is no Swift compiler on this Mac.")
+    stop "Verso can’t be built yet.
+
+${(F)${(@)problems/#/    }}
+
+It takes Swift 6.2 and the SDK of macOS 26, or later. Both come with Apple’s Command Line Tools:
+
+        xcode-select --install
+
+or with Xcode from the App Store. If you have them already, update them in System Settings, General, Software Update."
+}
+
+# What the compiler says only matters when something fails.
+quietly() {
+    if "$@" >> build/log.txt 2>&1; then return 0; fi
+    local errors=$(grep -E '^(/.*: )?(fatal )?error: ' build/log.txt | grep -v 'nonzero exit code' | cut -c 1-300 | awk '!seen[$0]++' | head -n 20)
+    stop "That didn’t work:
+
+${errors:-$(tail -n 20 build/log.txt | cut -c 1-300)}
+
+All of the output is in build/log.txt."
+}
+
+build() {
+    findTools
+    # Asked this way because a terminal that runs under Rosetta takes every Mac for one with an Intel chip.
+    local arch=x86_64 bin
+    if [[ $(sysctl -n hw.optional.arm64 2>/dev/null) == 1 ]]; then arch=arm64; fi
+    mkdir -p build
+    : > build/log.txt
+    quietly xcrun swift build -c release --arch $arch --product Verso
+    quietly xcrun swift build -c release --arch $arch --product verso-cli
+    bin=$(xcrun swift build -c release --arch $arch --show-bin-path)
+
+    rm -rf build/Verso.app
+    mkdir -p build/Verso.app/Contents/{MacOS,Helpers,Resources}
+    cp "$bin/Verso" build/Verso.app/Contents/MacOS/Verso
+    cp "$bin/verso-cli" build/Verso.app/Contents/Helpers/verso
+    quietly xcrun strip -x build/Verso.app/Contents/MacOS/Verso build/Verso.app/Contents/Helpers/verso
+    cp Support/Info.plist build/Verso.app/Contents/Info.plist
+    cp Support/AppIcon.icns build/Verso.app/Contents/Resources/AppIcon.icns
+    ditto Support/Characters build/Verso.app/Contents/Resources/Characters
+    # Notes that Finder, iCloud or a browser left on the files. codesign refuses to work with some of them.
+    xattr -cr build/Verso.app
+
+    # Signed for this Mac only. macOS ties microphone and notification permission to the signature, and without the fixed
+    # requirement below it would treat every rebuild as a new app and ask again.
+    quietly codesign --force --sign - --identifier local.verso.command build/Verso.app/Contents/Helpers/verso
+    quietly codesign --force --sign - --identifier local.verso -r='designated => identifier "local.verso"' build/Verso.app
+    quietly codesign --verify --strict build/Verso.app
+    print -r -- "Built build/Verso.app ($(du -sh build/Verso.app | cut -f 1 | tr -d ' '))."
+}
+
+# MARK: Installing
+
+# Only Verso is ever replaced by Verso.
+checkTarget() {
+    [[ ! -e $target && ! -L $target ]] || isVerso "$target" || stop "There is something else called Verso.app in ~/Applications, not this one. Nothing was changed.
+Rename it or move it away, then run this again."
+}
+
+install() {
+    checkTarget
+    build
+    local news="installed"
+    [[ ! -e $target ]] || news="up to date"
+
+    # First next to the old one, so that a full disk never leaves you without Verso.
+    mkdir -p -- "${target:h}"
+    room=${home:?}/Applications/.verso-update
+    [[ ! -d $room || -L $room ]] || rm -rf -- "$room"    # left behind by one that was cut short
+    mkdir -- "$room"
+    ditto build/Verso.app "$room/new.app" && codesign --verify --strict "$room/new.app" || stop "Verso couldn’t be copied into ~/Applications. Nothing was changed. Is the disk full?"
+    quit
+    checkTarget
+    trap '' INT TERM HUP    # not between these two
+    [[ ! -e $target ]] || mv -- "$target" "$room/old.app" || stop "The old Verso can’t be replaced. Nothing was changed."
+    if ! mv -- "$room/new.app" "$target"; then
+        [[ ! -e $room/old.app ]] || mv -- "$room/old.app" "$target"
+        stop "The new Verso couldn’t be put into place. Nothing was changed."
+    fi
+    rm -rf -- "$room"
+    trap 'stop "Stopped."' INT TERM HUP
+
+    # With "Start at login" on, macOS brings Verso back after a crash, but only if macOS has started it.
+    if outside launchctl kickstart "gui/$UID/local.verso" 2>/dev/null || outside open "$target"; then
+        print -r -- "Verso is $news and on your screen. Click the figure to open it, right-click it for everything else."
+    else print -r -- "Verso is $news, but didn’t start. Open it in ~/Applications."; fi
+}
+
+# MARK: Removing
+
+# Before anything happens, so that a No leaves everything as it was.
+confirm() {
+    local answer=
+    print "This removes Verso and all it knows, for good:"
+    if isData; then print -r -- "  • ~/Library/Application Support/Verso ($(du -sh "$data" 2>/dev/null | cut -f 1 | tr -d ' ')): everything you wrote down, recordings, your own characters, and all backups"; fi
+    print "  • the tokens of your watchlist in the Keychain"
+    print -n "Type “delete” to go on, or anything else to stop: "
+    read -r answer || true
+    [[ $answer == delete ]] || stop "Nothing was removed."
+}
+
+uninstall() {
+    local link removed=()
+    [[ ${1:-} != --data ]] || confirm
+    quit
+    if isVerso "$target"; then rm -rf -- "$target"; removed+=("the app")
+    elif [[ -e $target || -L $target ]]; then print "Verso.app in ~/Applications isn’t this one, so it stays."; fi
+    outside launchctl bootout "gui/$UID/local.verso" 2>/dev/null || true
+    if isAgent; then rm -f -- "$agent"; removed+=("its start at login"); fi
+    for link in $links; do if isCommand "$link"; then rm -f -- "$link"; removed+=("the verso command"); fi; done
+
+    if [[ ${1:-} == --data ]]; then
+        if isData; then rm -rf -- "$data"; removed+=("your data")
+        elif [[ -e $data || -L $data ]]; then print "~/Library/Application Support/Verso isn’t a folder of this Verso, so it stays."; fi
+        # They mean nothing without the data. Service and label are those of Secrets.swift, and one is removed at a time.
+        repeat 1000; do outside security delete-generic-password -s Verso -l "Verso watch" >/dev/null 2>&1 || break; done
+        if outside security find-generic-password -s Verso -l "Verso watch" >/dev/null 2>&1; then print "Some tokens could not be removed. Open Keychain Access and look for “Verso watch”."; fi
+    fi
+    if (( $#removed )); then print -r -- "Removed: ${(j:, :)removed}."; else print "There was nothing to remove."; fi
+    if [[ ${1:-} != --data ]] && isData; then print "What you wrote down is still in ~/Library/Application Support/Verso. To remove that as well: ./build.sh uninstall --data"; fi
+}
+
+case "$*" in
+    "") build ;;
+    install) install ;;
+    uninstall) uninstall ;;
+    "uninstall --data") uninstall --data ;;
+    help | -h | --help) sed -n 's/^#   //p' "$self" ;;
+    *) sed -n 's/^#   //p' "$self" >&2; exit 2 ;;
+esac

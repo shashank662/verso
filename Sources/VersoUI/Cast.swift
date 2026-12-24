@@ -22,9 +22,13 @@ enum Cast: String, CaseIterable, Identifiable, Sendable {
 
     static func named(_ name: String) -> Cast? { allCases.first { $0.name.compare(name, options: .caseInsensitive) == .orderedSame } }
 
-    /// Inside the app, or next to the sources while it is being worked on.
+    /// Inside the app, or next to the sources while it is being worked on. An app that is passed on doesn't tell in which folder it
+    /// was built, because the name of whoever built it is usually part of that.
     private var file: URL? {
-        let places = [Bundle.main.resourceURL?.appending(path: "Characters"), URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../Support/Characters").standardizedFileURL]
+        var places = [Bundle.main.resourceURL?.appending(path: "Characters")]
+        #if DEBUG
+        places.append(URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../Support/Characters").standardizedFileURL)
+        #endif
         return places.compactMap { $0?.appending(path: "\(rawValue).png") }.first { FileManager.default.isReadableFile(atPath: $0.path) }
     }
     var sheet: CGImage? { file.flatMap { CGImageSourceCreateWithURL($0 as CFURL, nil) }.flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) } }

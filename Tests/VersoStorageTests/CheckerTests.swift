@@ -20,14 +20,18 @@ struct CheckerTests {
     /// Not a local address as far as the checker knows, yet it never leaves this Mac.
     private func far(_ server: TestServer, _ path: String) -> String { server.url(path, host: "0.0.0.0") }
 
+    /// Only the digits of an amount. What stands between them, and on which side the currency goes, depends on the region of the Mac.
+    private func digits(_ amount: some StringProtocol) -> String { amount.compactMap(\.wholeNumberValue).map(String.init).joined() }
+
     @Test func prices() async throws {
         let server = try TestServer { $0.path.contains("/v8/finance/chart/RELIANCE.NS") ? .text(Self.chart()) : .text(#"{"chart":{"result":null,"error":{"code":"Not Found"}}}"#, status: 404) }
         guard case .found(let seen) = await checker(server).check(.price(symbol: " reliance.ns ")) else { Issue.record("no price"); return }
         #expect(seen.number == 1235.5)
-        #expect(seen.value.contains("1,235.50") && seen.value.contains("₹"))
+        #expect(digits(seen.value) == "123550" && seen.value.contains("₹"))
         #expect(seen.details.map(\.label) == ["Name", "Today", "Day range", "As of"])
         #expect(seen.details[0].value == "Reliance Industries Limited")
-        #expect(seen.details[1].value.hasPrefix("−2.1% from ₹1,262.40"))
+        let today = seen.details[1].value
+        #expect(today.hasPrefix("−2.1% from ") && digits(today.dropFirst(11)) == "126240" && today.contains("₹"))
         #expect(await checker(server).check(.price(symbol: "nope")) == .unreadable("There’s no ticker called NOPE"))
         #expect(await checker(server).check(.price(symbol: "  ")) == .unreadable("Enter a ticker such as RELIANCE.NS"))
         _ = await checker(server).check(.price(symbol: "^NSEI"))
@@ -49,9 +53,9 @@ struct CheckerTests {
     @Test func moneyInItsOwnUnit() {
         #expect(Checker.money(7250.5, "GBp") == "7,250.5 GBp")
         #expect(Checker.money(12.25, "ZAc") == "12.25 ZAc")
-        #expect(Checker.money(7250.5, "GBP").contains("£7,250.50"))
-        #expect(Checker.money(0.000123, "USD").contains("0.000123"))
-        #expect(Checker.money(0, "USD").contains("0.00"))
+        #expect(digits(Checker.money(7250.5, "GBP")) == "725050" && Checker.money(7250.5, "GBP").contains("£"))
+        #expect(digits(Checker.money(0.000123, "USD")) == "0000123")
+        #expect(digits(Checker.money(0, "USD")) == "000")
         #expect(Checker.money(5, nil) == "5")
         #expect(Checker.money(5, "") == "5")
     }

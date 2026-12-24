@@ -337,7 +337,8 @@ enum Drive {
         controller.prefs.wrapsUp = false    // around seven it would join in
         await hands.type("call mom tomorrow at 6")
         await pause(200)
-        expect((await hands.sees("Tomorrow, 6:00")), "the date shows while typing")
+        let by12 = await hands.sees("Tomorrow, 6:00"), by24 = await hands.sees("Tomorrow, 18:00")    // as the clock of this Mac is set
+        expect(by12 || by24, "the date shows while typing")
         await hands.enter()
         await eventually("a reminder is saved with its time") { store.reminders.first.map { $0.title == "Call mom" && $0.due?.minutes == 18 * 60 } ?? false }
         await eventually("and handed to macOS") { notifier.planned.contains { $0.title == "Call mom" } }
