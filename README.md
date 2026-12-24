@@ -148,7 +148,7 @@ Your codes for Pushover and the key are kept in the login Keychain, like the tok
 
 **Theme.** Tokyo Night to start with, or Catppuccin, Rosé Pine, Flexoki, Kanagawa, Everforest and Verso's own, each light and dark. Windows follow the Liquid Glass slider in System Settings, Appearance, also while they are open. Or set your own opacity. It changes what is behind the words, never the colours of the theme.
 
-**Special days.** From New Year to Christmas, with the big Indian festivals in between, it dresses up and greets you once. Choose yours in Settings.
+**Special days.** From New Year to Christmas, with the big Indian festivals in between, Verso wears the day’s outfit from three days before and greets you on the day. Choose your days or turn off **Dress up** in Settings.
 
 ## Your data
 

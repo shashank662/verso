@@ -47,6 +47,16 @@ public enum Festival: String, CaseIterable, Identifiable, Sendable {
     /// `skipped` are those that somebody doesn't celebrate.
     public static func on(_ day: String, but skipped: Set<String> = []) -> Festival? { allCases.first { $0.falls(on: day) && !skipped.contains($0.rawValue) } }
 
+    /// Count back from Christmas Day, even though there is a greeting on the evening before as well.
+    public static func outfit(on date: Date, calendar: Calendar, but skipped: Set<String> = []) -> Festival? {
+        for ahead in 0...3 {
+            guard let next = calendar.date(byAdding: .day, value: ahead, to: date) else { continue }
+            let day = Due(next, hasTime: false, calendar: calendar).text
+            if let festival = on(day, but: skipped), festival != .christmas || day.hasSuffix("-25") { return festival }
+        }
+        return nil
+    }
+
     public func falls(on day: String) -> Bool {
         let date = String(day.dropFirst(5))
         switch self {

@@ -51,6 +51,17 @@ public final class MascotLayer: CALayer {
         return found
     }
 
+    /// Pin the same little gift or lamp as the other characters carry to the golden thread around his back.
+    func wear(_ pose: Pose) {
+        guard let parts, let name = Cast.steps(for: pose).last?.thing, let image = Cast.things(for: [pose])[name] else { return }
+        let pin = CALayer(), side = 23 * parts.unit
+        pin.contents = image
+        pin.contentsGravity = .resizeAspect
+        pin.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+        pin.position = CGPoint(x: bounds.midX, y: bounds.height - 26 * parts.unit)
+        parts.pose.addSublayer(pin)
+    }
+
     /// Gentle, endless movement. Calling it twice changes nothing.
     public func startMoving() {
         // Asks the layer and keeps no flag of its own, so it can't be wrong about it.

@@ -7,6 +7,19 @@ struct FestivalTests {
     private var calendar: Calendar { var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(identifier: "Asia/Kolkata")!; return calendar }
     private func date(_ day: String) -> Date { Due(text: day)!.date(calendar: calendar).addingTimeInterval(12 * 3600) }
 
+    @Test func dressedForTheNearestDay() {
+        func outfit(_ day: String, skip: Set<String> = []) -> Festival? { Festival.outfit(on: date(day), calendar: calendar, but: skip) }
+        #expect(outfit("2026-12-21") == nil)
+        for day in 22...25 { #expect(outfit("2026-12-\(day)") == .christmas) }
+        #expect(outfit("2026-12-24", skip: ["christmas"]) == nil)
+        #expect(outfit("2026-12-26") == nil && outfit("2026-12-28") == nil)
+        #expect(outfit("2026-12-29") == .newyear && outfit("2027-01-01") == .newyear && outfit("2027-01-02") == nil)
+        #expect(outfit("2027-08-14") == .independence && outfit("2027-08-16") == .rakhi)
+        #expect(outfit("2027-08-14", skip: ["independence"]) == .rakhi)
+        #expect(outfit("2033-12-24") == .eid && outfit("2033-12-24", skip: ["eid"]) == .christmas)
+        #expect(outfit("2032-01-15") == .sankranti && outfit("2032-01-15", skip: ["sankranti"]) == .eid)
+    }
+
     @Test func theFixedOnes() {
         for (day, festival) in [("2027-01-01", Festival.newyear), ("2027-01-26", .republic), ("2027-08-15", .independence), ("2026-12-25", .christmas), ("2026-12-24", .christmas)] { #expect(Festival.on(day) == festival) }
         for day in ["2026-12-23", "2026-12-26", "2026-12-31", "2027-01-02", "2027-08-14", "2027-01-25", ""] { #expect(Festival.on(day) == nil, "\(day)") }

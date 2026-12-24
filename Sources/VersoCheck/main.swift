@@ -8,6 +8,7 @@ import AppKit
 //   VersoCheck speech <folder> <picture>             the icon says something, over a backdrop of its own, moment by moment
 //   VersoCheck prompts                               every animation prompt, as the Markdown in Support/
 //   VersoCheck sheet <picture> <pose> <folder>       cuts a sprite sheet apart and shows the result on four backgrounds
+//   VersoCheck outfit <idle.rest.png> <festive.png>… <out.png>    compares the resting outfits and blinks
 //   VersoCheck realkeys [minutes]                    types for two seconds in the real window, once nobody is using the Mac
 //   VersoCheck gitlab                                asks the real GitLab once, with glab's sign-in, and prints how much came back
 //   VersoCheck ask claude|chatgpt <question> [session]   really asks, with your sign-in, and prints what comes back
@@ -163,6 +164,7 @@ Task { @MainActor in
         case "cast" where arguments.count >= 3: try SheetTool.cast(arguments[1], arguments[2], from: arguments.count > 3 ? Int(arguments[3]) ?? 0 : 0, count: arguments.count > 4 ? Int(arguments[4]) ?? 99 : 99)
         case "appicon" where arguments.count >= 2: try SheetTool.appIcon(folder: arguments[1])
         case "rest" where arguments.count >= 3: try SheetTool.rest(arguments[1], folder: arguments[2])
+        case "outfit" where arguments.count >= 4: try SheetTool.outfit(arguments[1], Array(arguments.dropFirst(2).dropLast()), to: arguments[arguments.count - 1])
         case "moves" where arguments.count >= 3: try SheetTool.moves(Array(arguments[2...]), to: arguments[1])
         case "strip" where arguments.count >= 4: try SheetTool.strip(idle: arguments[1], acts: Array(arguments[3...]), to: arguments[2])
         case "wear" where arguments.count >= 2: try await SheetTool.wear(arguments.dropFirst().first ?? "", as: arguments.count > 2 ? arguments[2] : "idle")

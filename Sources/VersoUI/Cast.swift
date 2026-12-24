@@ -92,16 +92,16 @@ enum Cast: String, CaseIterable, Identifiable, Sendable {
         case .command: "hold+laptopcomputer hold+laptopcomputer drag+laptopcomputer hold+laptopcomputer behindBack+laptopcomputer cheer0^checkmark.circle.fill talk+laptopcomputer"
         case .file: "hold+folder.fill hold+folder.fill hit+folder.fill jump^doc.fill hang+doc.fill interact+doc.fill talk+doc.fill"
         case .hook: "behindBack hang+shippingbox.fill hold+shippingbox.fill hold+shippingbox.fill behindBack+shippingbox.fill cheer0^gift.fill talk+shippingbox.fill"
-        case .christmas: "hold+gift.fill drag+gift.fill behindBack+gift.fill jump^star.fill cheer1^star.fill duck wide+gift.fill"
-        case .newyear: "hold+party.popper.fill duck+party.popper.fill cheer1^sparkles cheer0^sparkles jump hang+wineglass.fill talk+wineglass.fill"
-        case .sankranti: "hold attack1 hang switch0 hang switch0 cheer0"
-        case .flag: "side interact+flag.fill switch0+flag.fill hang+flag.fill hang+flag.fill side+flag.fill talk+flag.fill"
-        case .holi: "hold drag attack1 cheer1 hit cheer0 wide"
-        case .eid: "hold+moon.stars.fill hold+moon.stars.fill cheer0^moon.stars.fill cheer0^moon.stars.fill wide^moon.stars.fill duck talk"
-        case .rakhi: "interact interact hold hang+sparkles cheer0 talk+gift.fill wide"
-        case .ganesh: "hold drag cheer1 cheer0 hold duck talk"
-        case .dussehra: "side drag attack0+arrow.up.right switch0 hang cheer0^sparkles cheer1^sparkles"
-        case .diwali: "hold+flame.fill hold+flame.fill duck+flame.fill duck+flame.fill hang+sparkles switch0+sparkles cheer0^sparkles"
+        case .christmas: "hold+gift.fill drag+gift.fill behindBack+gift.fill jump^star.fill cheer1^star.fill duck hold+gift.fill"
+        case .newyear: "hold+party.popper.fill duck+party.popper.fill cheer1^sparkles cheer0^sparkles jump hang+wineglass.fill hold+wineglass.fill"
+        case .sankranti: "hold attack1 hang switch0 hang switch0 hold+diamond.fill"
+        case .flag: "side interact+flag.fill switch0+flag.fill hang+flag.fill hang+flag.fill side+flag.fill hold+flag.fill"
+        case .holi: "hold drag attack1 cheer1 hit cheer0 hold+paintpalette.fill"
+        case .eid: "hold+moon.stars.fill hold+moon.stars.fill cheer0^moon.stars.fill cheer0^moon.stars.fill wide^moon.stars.fill duck hold+moon.stars.fill"
+        case .rakhi: "interact interact hold hang+sparkles cheer0 talk+gift.fill hold+gift.fill"
+        case .ganesh: "hold drag cheer1 cheer0 hold duck hold+camera.macro"
+        case .dussehra: "side drag attack0+arrow.up.right switch0 hang cheer0^sparkles hold+arrow.up.right"
+        case .diwali: "hold+flame.fill hold+flame.fill duck+flame.fill duck+flame.fill hang+sparkles switch0+sparkles hold+flame.fill"
         }
     }
 
@@ -130,7 +130,8 @@ enum Cast: String, CaseIterable, Identifiable, Sendable {
         case "chart.line.uptrend.xyaxis", "checkmark.seal.fill", "checkmark.circle.fill", "curlybraces": 0x6BE39A
         case "briefcase.fill", "shippingbox.fill": 0xC98B57
         case "map.fill", "list.clipboard.fill": 0xF4D7A1
-        case "party.popper.fill": 0xFF8FC0
+        case "diamond.fill", "camera.macro": 0xFFC53A
+        case "party.popper.fill", "paintpalette.fill": 0xFF8FC0
         default: 0xF4F6FF
         }
     }
@@ -154,6 +155,17 @@ enum Cast: String, CaseIterable, Identifiable, Sendable {
             }
             for turn in 0..<16 { stamp(Theme.hex(0x1B2238).cgColor, cos(CGFloat(turn) * .pi / 8) * rim, sin(CGFloat(turn) * .pi / 8) * rim) }
             stamp(Theme.hex(color(of: thing)).cgColor, 0, 0)
+            // Two spars turn the diamond into a kite.
+            if thing == "diamond.fill" {
+                context.saveGState()
+                context.clip(to: place, mask: shape)
+                context.setStrokeColor(Theme.hex(0xA54232).cgColor)
+                context.setLineWidth(3)
+                context.move(to: CGPoint(x: place.midX, y: place.minY)); context.addLine(to: CGPoint(x: place.midX, y: place.maxY))
+                context.move(to: CGPoint(x: place.minX, y: place.midY)); context.addQuadCurve(to: CGPoint(x: place.maxX, y: place.midY), control: CGPoint(x: place.midX, y: place.midY + 10))
+                context.strokePath()
+                context.restoreGState()
+            }
             drawn[thing] = context.makeImage()
         }
         return drawn

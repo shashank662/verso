@@ -30,7 +30,8 @@ final class IconWindow: FloatingPanel {
     /// The figure itself inside of that, which is where a speech bubble points.
     var figure: CGRect {
         let stance = icon.stance, place = anchor
-        return CGRect(x: place.minX + stance.middle - place.width * 0.36, y: place.minY + stance.bottom, width: place.width * 0.72, height: max(stance.height, 10))
+        let usual = CGRect(x: place.minX + stance.middle - place.width * 0.36, y: place.minY + stance.bottom, width: place.width * 0.72, height: max(stance.height, 10))
+        return icon.outfitExtent.map { usual.union($0.offsetBy(dx: place.minX, dy: place.minY)) } ?? usual
     }
 
     var isPerforming: Bool { stage != nil }
@@ -108,7 +109,7 @@ final class IconView: NSView {
     private var isMoving = false
     // From the outside in: tilt while dragging, gentle bobbing, then the picture itself.
     private let tilt = CALayer(), bob = CALayer()
-    private var art = CALayer()
+    private(set) var art = CALayer()
     /// The usual picture waits hidden while an animation for an occasion plays in its place.
     var isAway = false {
         didSet {
@@ -132,8 +133,9 @@ final class IconView: NSView {
 
     /// How the figure in the usual picture stands, so that another one can take its place.
     private(set) var stance = Stance(height: 0, bottom: 0, middle: 0)
-    /// The same in the picture itself. Finding it means looking at every pixel, so it is done once.
-    private var ownStance: Stance?
+    private(set) var outfitExtent: CGRect?
+    private var pin: Pose?
+    private var artFrame: CGRect { outfitExtent == nil ? bob.bounds : bob.bounds.insetBy(dx: -IconWindow.margin, dy: -IconWindow.margin) }
     private let touch = CALayer(), ring = CAShapeLayer(), badge = CALayer(), badgeText = CATextLayer(), target = CAShapeLayer()
     // What a hand does with it.
     private var pressedAt: CGPoint?
@@ -188,7 +190,7 @@ final class IconView: NSView {
         tilt.bounds = CGRect(origin: .zero, size: area.size)
         tilt.position = CGPoint(x: area.midX, y: area.maxY)
         bob.frame = tilt.bounds
-        art.frame = bob.bounds
+        art.frame = artFrame
         let circle = CGPath(ellipseIn: area.insetBy(dx: -4, dy: -4), transform: nil)
         for (layer, color, width) in [(ring, NSColor.systemRed, 3.0), (target, NSColor.controlAccentColor, 3.0)] {
             layer.path = circle; layer.fillColor = nil; layer.strokeColor = color.cgColor; layer.lineWidth = width
@@ -215,37 +217,43 @@ final class IconView: NSView {
     /// The picture that is there is stretched for the moment. One that is sharp at the new size follows when the slider rests.
     func resize(to size: CGFloat) {
         guard size != self.size else { return }
+        let ratio = size / max(1, self.size)
+        stance = Stance(height: stance.height * ratio, bottom: stance.bottom * ratio, middle: stance.middle * ratio)
+        // The old loop fills the padded square until its replacement arrives.
+        let margin = IconWindow.margin, stretch = (size + 2 * margin) / (self.size + 2 * margin)
+        outfitExtent = outfitExtent?.offsetBy(dx: margin, dy: margin).applying(CGAffineTransform(scaleX: stretch, y: stretch)).offsetBy(dx: -margin, dy: -margin)
         self.size = size
         setFrameSize(CGSize(width: size + 2 * IconWindow.margin, height: size + 2 * IconWindow.margin))
-        stand()
         layOut()
-        if art is MascotLayer { showMascot() } else if isMoving, isResting { art.add(shifting(), forKey: "weight") } else if picture?.isAnimated == false { applyMotion() }
+        if art is MascotLayer { showMascot(wearing: pin) } else if isMoving, isResting { art.add(shifting(), forKey: "weight") } else if picture?.isAnimated == false { applyMotion() }
     }
 
-    func showMascot() {
+    func showMascot(wearing pose: Pose? = nil) {
         picture = nil
+        outfitExtent = nil
+        pin = pose
         stance = Stance(height: size * 0.92, bottom: size * 0.04, middle: size / 2)
-        replaceArt(MascotLayer(size: size))
+        let mascot = MascotLayer(size: size)
+        if let pose { mascot.wear(pose) }
+        replaceArt(mascot)
     }
 
-    /// `isResting` is for a figure that stands and breathes: it shifts its weight as well.
-    func show(_ frames: IconFrames, isResting: Bool = false) {
-        picture = frames
-        ownStance = Stance(of: frames)
-        self.isResting = isResting
-        stand()
+    /// Other animations always take over from the usual figure, even when it is wearing a tall hat.
+    func show(_ frames: IconFrames, isResting: Bool = false, outfit: Outfit.Dressed? = nil) {
+        picture = outfit?.frames ?? frames
+        outfitExtent = outfit?.extent
+        stance = Self.stance(of: frames, at: size)
+        self.isResting = isResting || outfit != nil
         let layer = CALayer()
-        layer.contents = frames.images.first
+        layer.contents = picture?.images.first
         layer.contentsGravity = .resizeAspect
         layer.contentsScale = scale
         replaceArt(layer)
     }
 
-    /// Works out where the figure stands in the icon. Its picture is centred in the square, which its longest side fills.
-    private func stand() {
-        guard let picture else { return }
+    nonisolated static func stance(of picture: IconFrames, at size: CGFloat) -> Stance {
         let fit = size / max(picture.pointSize.width, picture.pointSize.height, 1)
-        stance = ownStance.map { own in
+        return Stance(of: picture).map { own in
             Stance(height: own.height * fit, bottom: own.bottom * fit + (size - picture.pointSize.height * fit) / 2, middle: own.middle * fit + (size - picture.pointSize.width * fit) / 2)
         } ?? Stance(height: size, bottom: 0, middle: size / 2)
     }
@@ -254,7 +262,7 @@ final class IconView: NSView {
         CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
         art.removeFromSuperlayer()
         art = layer
-        art.frame = bob.bounds
+        art.frame = artFrame
         bob.addSublayer(art)
         applyMotion()
     }
