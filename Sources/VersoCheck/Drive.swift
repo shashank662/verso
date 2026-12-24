@@ -682,7 +682,12 @@ enum Drive {
         try Pictures.gif(at: gif)
         prefs.theme = .verso
         prefs.accentFromIcon = true
-        controller.useIcon(gif)
+        let settings = SettingsView(model: model), folder = controller.store.home.root.appending(path: "Moves", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: gif, to: folder.appending(path: "done.gif"))
+        expect(settings.dropIcon([folder]), "Settings accepts a folder")
+        await eventually("a folder dropped in Settings teaches a move") { prefs.poses["done"] != nil }
+        expect(settings.dropIcon([gif]), "Settings still accepts a picture")
         await eventually("a GIF becomes the icon", seconds: 6) { prefs.iconFile != nil }
         await eventually("and colours the interface", seconds: 6) { model.accent != Accent() }
         try FileManager.default.removeItem(at: gif)

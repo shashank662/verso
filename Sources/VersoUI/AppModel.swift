@@ -102,6 +102,7 @@ public final class AppModel {
     @ObservationIgnored var isAttended: () -> Bool = { true }
     @ObservationIgnored var chooseIcon: () -> Void = {}
     @ObservationIgnored var useIcon: (URL?) -> Void = { _ in }
+    @ObservationIgnored var learnMoves: (URL) -> Void = { _ in }
     @ObservationIgnored var chooseFolder: () -> Void = {}
     /// Opens a page or another app. Tests only write down which.
     @ObservationIgnored var browse: (URL) -> Void = { NSWorkspace.shared.open($0) }

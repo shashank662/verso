@@ -199,6 +199,7 @@ public final class Controller {
         model.chooseFolder = { [weak self] in self?.chooseFolder() }
         model.ask.answered = { [weak self] in self?.tell($1, in: $0) }
         model.useIcon = { [weak self] in self?.useIcon($0) }
+        model.learnMoves = icon.onFolder
         // Quietly while somebody is setting up, where it can be seen anyway.
         model.happy = { [weak self] in if self?.welcome?.isOpen != true { self?.perform($0, else: .happy) } }
         model.removeResting = { [weak self] pose in
