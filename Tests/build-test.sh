@@ -162,6 +162,8 @@ SWIFT=6.1.2 SDK=26.0 run
 check "Swift is too old" '(( code == 1 )) && [[ $output == *"Swift 6.1"* && $output == *"Swift 6.2"* ]]'
 SWIFT=6.2 SDK=15.5 run
 check "the SDK is too old" '(( code == 1 )) && [[ $output == *"macOS 15.5"* ]]'
+SWIFT=6.1 DEVELOPER_DIR= run
+check "nothing chosen: each of those on this Mac has a line of its own" '(( code == 1 )) && [[ $output == *$'"'\n'"'"    "*"too old"* && -z $(grep "^[^ ].*too old" "$room/output.txt") ]]'
 SWIFT=6.2 SDK=26.0 run
 check "the oldest that is good enough" '(( code == 0 )) && [[ -d $source/build/Verso.app ]]'
 SWIFT=7.0 SDK=28.1 run
@@ -260,7 +262,7 @@ check "is left alone" '(( code == 0 )) && [[ -f $data/thesis.txt && $output == *
 # MARK: The folder for tests
 
 fresh "a folder that makes no sense"
-for folder in "" "relative" "$room/missing" "/" "$HOME"; do
+for folder in "" "relative" "$room/missing" "/" "//" "$HOME" "$HOME/" "${HOME:l}" "$HOME/Library/.."; do
     VERSO_HOME_FOR_TESTS=$folder run uninstall
     check "“$folder” is refused" '(( code == 1 )) && [[ $output == *VERSO_HOME_FOR_TESTS* && $calls != *kill* ]]'
 done

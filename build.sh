@@ -32,7 +32,7 @@ if (( ${+VERSO_HOME_FOR_TESTS} )); then
     # Empty or mistyped must never end up meaning the real one.
     [[ $VERSO_HOME_FOR_TESTS == /* && -d $VERSO_HOME_FOR_TESTS ]] || stop "VERSO_HOME_FOR_TESTS has to be the full path of a folder."
     trial=${VERSO_HOME_FOR_TESTS:A}
-    [[ $trial != / && $trial != "${HOME:A}" ]] || stop "VERSO_HOME_FOR_TESTS has to be a folder of its own, not the real one."
+    [[ ! $trial -ef / && ! $trial -ef $HOME ]] || stop "VERSO_HOME_FOR_TESTS has to be a folder of its own, not the real one."
     home=$trial
     links=("$trial/opt/homebrew/bin/verso" "$trial/usr/local/bin/verso" "$trial/.local/bin/verso")
     PATH=$trial/stand-ins:$PATH
@@ -81,7 +81,7 @@ quit() {
 # Looks for tools that can build Verso, and says how to get them if there are none.
 findTools() {
     local system=$(sw_vers -productVersion) chosen=${DEVELOPER_DIR:-} place name about swift sdk places=() problems=()
-    (( ${system%%.*} >= 26 )) || stop "Verso needs macOS 26 or later, and this Mac has macOS $system."
+    (( ${system%%.*} >= 26 )) || stop "Verso needs macOS 26 or later, and this Mac has macOS $system. Look for an update in System Settings, General, Software Update."
     # Xcode first, even when xcode-select points somewhere else.
     if [[ -n $chosen ]]; then places=("$chosen")
     else places=(/Applications/Xcode.app/Contents/Developer "$(xcode-select -p 2>/dev/null || true)" /Library/Developer/CommandLineTools); fi
@@ -123,7 +123,7 @@ findTools() {
     (( $#problems )) || problems=("There is no Swift compiler on this Mac.")
     stop "Verso can’t be built yet.
 
-${(F)problems/#/    }
+${(F)${(@)problems/#/    }}
 
 It takes Swift 6.2 and the SDK of macOS 26, or later. Both come with Apple’s Command Line Tools:
 
