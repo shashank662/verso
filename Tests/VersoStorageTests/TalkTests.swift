@@ -268,3 +268,17 @@ struct TalkTests {
         #expect(store.alerts.count == 1 && store.alerts.first?.link?.hasSuffix("#note_12") == true && store.watches[0].state.gitlab?.talks?.values.first?.unread == 1)
     }
 }
+
+extension TalkTests {
+    @Test func savedBeforeGitHub() throws {
+        let text = #"{"newest":23,"told":2,"unread":2,"held":[],"count":0,"approved":["anna"]}"#
+        let talk = try JSONDecoder().decode(Talk.self, from: Data(text.utf8))
+        #expect(talk.newest == 23 && talk.approved == ["anna"] && talk.checkedAt == nil && talk.updatedAt == nil)
+        var finding = Finding(value: "")
+        finding.github = GitHubMemory(account: "sam", projects: ["team/book"], talks: ["request": talk], waiting: ["later"])
+        for word in ["sam", "team/book", "request", "anna", "later"] { #expect(GitLab.gives(away: word, finding)) }
+        let approval = Talk.Approval(user: "ravi", name: "Ravi", date: start, text: "never-save-this")
+        finding.conversations = [.init(request: request, remarks: [], approvals: [approval], created: nil, since: nil, served: start)]
+        #expect(GitLab.gives(away: "never-save-this", finding))
+    }
+}

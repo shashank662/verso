@@ -199,24 +199,25 @@ struct GitHubTests {
 
     private let repos = "/user/repos?sort=pushed&per_page=30"
     private let mine = "/repos/team/book/actions/runs?actor=sam&created=%3E%3D2026-01-01T12:00:00Z&per_page=30&exclude_pull_requests=true"
+    private let authored = "/search/issues?q=is:pr+is:open+archived:false+author:sam&sort=updated&order=desc&per_page=20"
     private let reviews = "/search/issues?q=is:pr+is:open+archived:false+review-requested:sam&sort=updated&per_page=20"
     private var now: Date { get throws { try Date("2026-01-02T12:00:00Z", strategy: .iso8601) } }
 
     @Test func ownRuns() async throws {
         let when = try now
-        let first = source(["/user": user, repos: book, mine: runs([run(1)]), reviews: #"{"items":[\#(issue(1))]}"#])
+        let first = source(["/user": user, authored: #"{"items":[]}"#, repos: book, mine: runs([run(1)]), reviews: #"{"items":[\#(issue(1))]}"#])
         let (learn, memory) = try await first.look(nil, now: when)
         #expect(learn.value == "1 review" && learn.news?.first?.isLate == true && learn.news?.count == 1)
         #expect(memory.account == "sam" && memory.projects == [repo] && memory.askedAt == when && memory.reviews == [11])
         let data = try JSONEncoder().encode(memory)
         #expect(try JSONDecoder().decode(GitHubMemory.self, from: data) == memory)
         #expect(try JSONDecoder().decode(GitHubMemory.self, from: Data(#"{"account":"sam"}"#.utf8)).reviews == nil)
-        let active = source([repos: "[]", mine: runs([run(1), run(2, "queued"), run(3, "in_progress", sha: "def")]), reviews: #"{"items":[]}"#])
+        let active = source(["/user": user, authored: #"{"items":[]}"#, repos: "[]", mine: runs([run(1), run(2, "queued"), run(3, "in_progress", sha: "def")]), reviews: #"{"items":[]}"#])
         let (busy, _) = try await active.look(memory, now: when, known: learn.news?.map(\.id))
         #expect(busy.value == "2 running" && busy.again == 60 && busy.news?.isEmpty == true)
         let pull = #","pull_requests":[{"number":12}]"#
         let newReviews = #"{"items":[\#(issue(2)),\#(issue(1))]}"#
-        let answers = [repos: book, mine: runs([run(1), run(2, "failure", extra: pull)]), reviews: newReviews]
+        let answers = ["/user": user, authored: #"{"items":[]}"#, repos: book, mine: runs([run(1), run(2, "failure", extra: pull)]), reviews: newReviews]
         var done = answers
         done[jobs(1)] = job("deploy_qa")
         done[jobs(2)] = job("lint", "failure")
@@ -238,7 +239,7 @@ struct GitHubTests {
         for (status, task, title) in [("success", "deploy_prod", "deployed to production"), ("failure", "deploy_qa", "deploy to QA failed"),
                                       ("failure", "test", "pipeline failed"), ("success", "lint", "pipeline passed"),
                                       ("waiting", "lint", "pipeline waits for you to start the next step")] {
-            let api = source([repos: book, mine: runs([run(1, status)]), jobs(1): job(task, status), reviews: #"{"items":[]}"#])
+            let api = source(["/user": user, authored: #"{"items":[]}"#, repos: book, mine: runs([run(1, status)]), jobs(1): job(task, status), reviews: #"{"items":[]}"#])
             let (found, _) = try await api.look(memory, now: now)
             let item = try #require(found.news?.first)
             #expect(item.alert.title == "book: " + title)
@@ -252,14 +253,14 @@ struct GitHubTests {
         let memory = GitHubMemory(account: "sam", askedAt: when, projects: [repo], reviews: [])
         for (path, answer) in [(mine, "503"), (mine, runs([run(1)], count: 31)), (mine, runs(["null", run(1)])),
                                (reviews, #"{"incomplete_results":true,"items":[]}"#), (reviews, "503"), (jobs(1), "503")] {
-            var replies = [repos: "[]", mine: runs([run(1)]), reviews: #"{"items":[]}"#, jobs(1): job("test")]
+            var replies = ["/user": user, authored: #"{"items":[]}"#, repos: "[]", mine: runs([run(1)]), reviews: #"{"items":[]}"#, jobs(1): job("test")]
             replies[path] = answer
             let (found, saved) = try await source(replies).look(memory, now: next)
             #expect(saved.askedAt == when && saved.projects == [repo])
             if path == jobs(1) { #expect(found.news?.isEmpty == true) }
         }
         let all = (1...6).map { run($0, sha: "a\($0)") }
-        var replies = [repos: "[]", mine: runs(all), reviews: #"{"items":[]}"#]
+        var replies = ["/user": user, authored: #"{"items":[]}"#, repos: "[]", mine: runs(all), reviews: #"{"items":[]}"#]
         for i in 1...5 { replies[jobs(i)] = job("test") }
         let (found, saved) = try await source(replies).look(memory, now: next)
         #expect(saved.askedAt == next && found.news?.count == 6)
@@ -309,12 +310,96 @@ struct GitHubTests {
         let names = (1...7).map { "team/p\($0)" }
         let reposList = names.map { #"{"full_name":"\#($0)","pushed_at":"2026-01-01T12:00:00Z"}"# }
         let old = #"{"full_name":"team/old","pushed_at":"2025-01-01T12:00:00Z"}"#
-        var answers = [repos: "[" + (reposList + [old]).joined(separator: ",") + "]", reviews: #"{"items":[]}"#]
+        var answers = ["/user": user, authored: #"{"items":[]}"#, repos: "[" + (reposList + [old]).joined(separator: ",") + "]", reviews: #"{"items":[]}"#]
         for name in names + [repo] { answers[mine.replacingOccurrences(of: repo, with: name)] = runs([]) }
         let paths = [repo] + (1...25).map { "old/p\($0)" }
         let memory = GitHubMemory(account: "sam", askedAt: when, projects: paths)
         let (found, next) = try await source(answers, calls: calls).look(memory, now: when)
-        #expect(found.value == "All quiet" && calls.all.count == 10 && next.projects?.count == 20)
+        #expect(found.value == "All quiet" && calls.all.count == 12 && next.projects?.count == 20)
         #expect(Set(calls.all) == Set(answers.keys))
+    }
+}
+
+extension GitHubTests {
+    @Test func signIn() {
+        let settings = """
+        github.com:
+            user: sam
+            oauth_token: keep-this-out-of-it
+            users:
+                sam:
+        # hosts
+        work.example.org:8443: # work
+        bad'host:
+        ../bad:
+        """
+        #expect(GitHubTool.hosts(in: settings) == ["github.com", "work.example.org:8443"])
+        var answer = Shell.Output(status: 0, out: "ghp_aMadeUpToken123\n", err: "ignore", timedOut: false)
+        #expect(GitHubTool.token(in: answer) == "ghp_aMadeUpToken123")
+        answer.status = 1
+        #expect(GitHubTool.token(in: answer) == nil)
+        answer.status = 0
+        answer.out += "warning"
+        #expect(GitHubTool.token(in: answer) == nil)
+    }
+}
+
+extension GitHubTests {
+    @Test func busyBranch() async throws {
+        let pin = Pin(server: server, project: repo, ref: "main"), report = run(9, event: "schedule")
+        let push = run(1, second: 1), dispatch = run(2, "failure", event: "workflow_dispatch", second: 2)
+        let calls = Calls()
+        var replies = [branch: runs([report, push], count: 2500), branch + "&event=push": runs([push]),
+                       branch + "&event=workflow_dispatch": runs([dispatch]), jobs(1): job("lint"), jobs(2): job("test", "failure")]
+        let checked = await source(replies, calls: calls).look([pin])
+        #expect(try checked[pin]?.get().word == "Failed")
+        #expect(calls.all.sorted() == replies.keys.sorted())
+        replies[branch + "&event=push"] = "503"
+        let failed = await source(replies).look([pin])
+        if case .failure(.away) = failed[pin] {} else { Issue.record("Used half a build") }
+        for page in [runs([report, push]), runs([push], count: 2500)] {
+            let quiet = Calls()
+            _ = await source([branch: page, jobs(1): job("lint")], calls: quiet).look([pin])
+            #expect(quiet.all == [branch, jobs(1)])
+        }
+    }
+
+    @Test func busyDirectoryAndPulls() async throws {
+        let noise = runs([run(9, event: "issues")], count: 2500), calls = Calls()
+        let push = run(2, ref: "trunk", extra: #","actor":{"login":"ana"}"#)
+        let topic = run(3, ref: "topic", event: "pull_request", second: 3, extra: #","actor":{"login":"bo"}"#)
+        let answers = [list: book, "/user": user, recent: noise, recent + "&event=push": runs([push]), recent + "&event=pull_request": runs([topic])]
+        let api = source(answers, calls: calls)
+        async let people = api.people()
+        let pins = try await api.choices("")
+        let names = try await people
+        #expect(Set(names.recent.map(\.username)) == ["ana", "bo"])
+        #expect(Set(pins.compactMap(\.ref)) == ["trunk", "topic"] && calls.all.sorted() == answers.keys.sorted())
+        let pulls = "/repos/team/book/pulls?state=open&sort=updated&direction=desc&per_page=8"
+        let checks = "/repos/team/book/actions/runs?event=pull_request&per_page=30", requests = Calls()
+        let rows = try await source([list: book, pulls: "[" + pull(1) + "]", checks: noise], calls: requests).requests(.everyone)
+        #expect(rows.first?.state.word == "Open" && requests.all == [list, pulls, checks])
+    }
+
+    @Test func busyWatch() async throws {
+        let when = try now, first = run(1, second: 1), second = run(2, "failure", event: "workflow_dispatch", second: 2)
+        var replies = ["/user": user, repos: book, mine: runs([first, run(8, event: "dynamic")], count: 2500),
+                       authored: #"{"items":[]}"#, reviews: #"{"items":[]}"#, mine + "&event=push": runs([first]),
+                       mine + "&event=workflow_dispatch": runs([second]), mine + "&event=pull_request": runs([])]
+        let calls = Calls()
+        let (finding, memory) = try await source(replies, calls: calls).look(nil, now: when)
+        #expect(finding.news?.map(\.id) == ["team/book:abc:1.1,2.1:FAILED"] && memory.askedAt == when)
+        #expect(calls.all.count == 8 && calls.all.first == "/user")
+        for bad in ["503", runs([first], count: 31)] {
+            replies[mine + "&event=push"] = bad
+            let (found, next) = try await source(replies).look(memory, now: when + 60, known: finding.news?.map(\.id))
+            #expect(next.askedAt == when)
+            if bad == "503" { #expect(found.news?.isEmpty == true) }
+        }
+        let actor = "/repos/team/book/actions/runs?actor=sam&per_page=10"
+        let page = [list: book, actor: replies[mine]!, actor + "&event=push": runs([first]), actor + "&event=workflow_dispatch": runs([second]),
+                    actor + "&event=pull_request": runs([run(3, ref: "new", sha: "def", event: "pull_request", second: 4)])]
+        let rows = try await source(page).pipelines("sam")
+        #expect(rows.map(\.branch) == ["new", "main"] && rows.last?.id == finding.news?.first?.id)
     }
 }

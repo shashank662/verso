@@ -46,9 +46,10 @@ public final class Fetcher: NSObject, URLSessionDataDelegate, @unchecked Sendabl
     public override convenience init() { self.init(silence: 20, total: 45) }
 
     /// Gives up after `silence` seconds without hearing anything, or when the whole thing takes longer than `total`.
-    init(silence: TimeInterval, total: TimeInterval) {
+    init(silence: TimeInterval, total: TimeInterval, protocols: [AnyClass]? = nil) {
         super.init()
         let config = URLSessionConfiguration.ephemeral
+        if let protocols { config.protocolClasses = protocols }
         config.urlCache = nil
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false

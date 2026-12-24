@@ -137,7 +137,14 @@ public struct WatchState: Hashable, Codable, Sendable {
     public init() {}
 
     /// What has been said on the user's own requests, whoever keeps them.
-    public var talks: [String: Talk]? { gitlab?.talks ?? github?.talks }
+    public internal(set) var talks: [String: Talk]? {
+        get { gitlab?.talks ?? github?.talks }
+        set {
+            gitlab?.talks = newValue
+            github?.talks = newValue
+            if newValue == nil { gitlab?.waiting = nil; github?.waiting = nil }
+        }
+    }
 }
 
 /// What a single check found.
@@ -154,7 +161,7 @@ public struct Finding: Hashable, Sendable {
     public var gitlab: GitLabMemory?
     public var github: GitHubMemory?
     var mailOrder: MailOrder?
-    var conversations = [GitLab.Conversation]()
+    var conversations = [Talk.Conversation]()
     /// Seconds after which to look again, if that is sooner than usual.
     public var again: Double?
 
@@ -204,31 +211,20 @@ public enum WatchJudge {
             // An unchanged answer is still an answer, so it ends an outage too.
             if watch.rule == .outage { draft = recovered(watch, &state, now) }
             clearProblem(&state)
-        case .found(var seen):
-            // Somebody may have opened the request while the answer was on its way.
-            if seen.conversations.isEmpty, seen.gitlab?.talks != nil {
-                for (key, date) in opened { seen.gitlab?.talks?[key]?.opened(date) }
-            }
-            for change in seen.conversations {
-                let key = change.request.key
-                let (talk, news) = Talk.check(change.request, before: seen.gitlab?.talks?[key], remarks: change.remarks, approvals: change.approvals,
-                                              since: change.since ?? change.served, created: change.since == nil ? nil : change.created, opened: opened[key], now: now, calendar: calendar)
-                seen.gitlab?.talks?[key] = talk
-                seen.news?.append(contentsOf: news)
-            }
-            draft = found(seen, watch, &state, previousText, now)
+        case .found(let seen):
+            draft = found(seen, watch, &state, previousText, now, opened, calendar)
         case .down(let reason, _):
             let wasReported = state.problemReported
             draft = failed(reason, isOutage: watch.rule == .outage, watch, &state, now)
             // A server that can only be reached from the office is no news. The list says so, and that is enough. What was
             // reported before, such as a token that ran out, is not said again because of it.
-            if case .gitlab = watch.source { draft = nil; state.problemReported = wasReported }
+            if watch.source.forge != nil { draft = nil; state.problemReported = wasReported }
         case .unreadable(let reason):
             draft = failed(reason, isOutage: false, watch, &state, now)
         }
         if var alert = draft {
             alert.link = alert.link ?? watch.source.link
-            draft = limit(alert, &state, now, perHour: { if case .gitlab = watch.source { ownAlertsPerHour } else { alertsPerHour } }())
+            draft = limit(alert, &state, now, perHour: watch.source.forge == nil ? alertsPerHour : ownAlertsPerHour)
         }
         return (state, draft)
     }
@@ -260,7 +256,7 @@ public enum WatchJudge {
 
     // MARK: A good check
 
-    private static func found(_ seen: Finding, _ watch: Watch, _ state: inout WatchState, _ previousText: String?, _ now: Date) -> AlertDraft? {
+    private static func found(_ seen: Finding, _ watch: Watch, _ state: inout WatchState, _ previousText: String?, _ now: Date, _ opened: [String: Date], _ calendar: Calendar) -> AlertDraft? {
         // "1e999" is infinite. That is no number to compare with, and the state could not be saved with it.
         let measured = seen.number.flatMap { $0.isFinite ? $0 : nil }
         // Settle first whether this is a usable answer at all. If not, it counts as a failed check and changes nothing else.
@@ -347,7 +343,23 @@ public enum WatchJudge {
             return recovered(watch, &state, now, details: seen.details, link: seen.link)
 
         case .everything:
-            if let news = seen.news { return announce(news, watch, seen, old, &state, now) }
+            if var news = seen.news {
+                (state.gitlab, state.github) = (seen.gitlab, seen.github)
+                // Somebody may have opened the request while the answer was on its way.
+                if var talks = state.talks {
+                    for (key, date) in opened { talks[key]?.opened(date) }
+                    for change in seen.conversations {
+                        let key = change.request.key
+                        let (talk, changes) = Talk.check(change.request, before: talks[key], remarks: change.remarks, approvals: change.approvals,
+                                                         since: change.since ?? change.served, created: change.since == nil ? nil : change.created,
+                                                         opened: opened[key], now: now, calendar: calendar)
+                        talks[key] = talk
+                        news.append(contentsOf: changes)
+                    }
+                    state.talks = talks
+                }
+                return announce(news, watch, seen, old, &state, now)
+            }
             guard let items = seen.items else { return nil }
             let before = old.seenItems ?? [], known = Set(before)
             var listed = Set<String>()
@@ -367,21 +379,23 @@ public enum WatchJudge {
 
     /// Reports what was not there before.
     private static func announce(_ news: [News], _ watch: Watch, _ seen: Finding, _ old: WatchState, _ state: inout WatchState, _ now: Date) -> AlertDraft? {
-        let before = old.seenItems ?? [], known = Set(before)
+        let forge = watch.source.forge
+        let changed = forge != nil && (old.gitlab?.account != state.gitlab?.account || old.github?.account.lowercased() != state.github?.account.lowercased())
+        if changed { state.recentAlerts = [] }
+        let before = changed ? [] : old.seenItems ?? [], known = Set(before)
         var listed = Set<String>()
         let all = news.filter { listed.insert($0.id).inserted }
         // Talk already knows which remarks and approvals are new. The same person can approve again.
-        let ids = all.map(\.id).filter { seen.gitlab == nil || (!$0.hasPrefix("approved-") && !$0.hasPrefix("comments-")) }
+        let ids = all.filter { forge == nil || !$0.isTalk }.map(\.id)
         state.seenItems = ids + before.filter { !listed.contains($0) }.prefix(max(0, 400 - ids.count))
-        state.gitlab = seen.gitlab
         if case .mail = watch.source { (state.lookedAt, state.mailOrder) = (now, seen.mailOrder) }
         // The first look only learns what is already there.
         guard old.seenItems != nil else { return nil }
         let fresh = all.filter { !known.contains($0.id) && !$0.isLate }
         if case .mail = watch.source { return Mail.alert(for: fresh, inbox: seen.link) }
-        guard let account = seen.gitlab?.account else { return fresh.first?.alert }
+        guard let forge else { return fresh.first?.alert }
         // The same goes for somebody else's token.
-        return old.gitlab?.account == account ? GitLab.alert(for: fresh) : nil
+        return changed ? nil : GitLab.alert(for: fresh, forge: forge)
     }
 
     /// Ends an outage, if there was one, and says how long it lasted.

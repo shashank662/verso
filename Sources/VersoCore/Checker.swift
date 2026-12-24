@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Performs one check for the kinds of watch that have to go and look.
 public struct Checker: Sendable {
@@ -62,7 +63,7 @@ public struct Checker: Sendable {
                     return .found(Finding(value: items.first?.title ?? "No entries yet", etag: reply.etag, items: items))
                 }
             case .gitlab(let server, let comments): return try await gitlab(server, headers, known, comments != false)
-            case .github: return .unreadable("Verso can’t ask GitHub yet")
+            case .github(let server, let comments): return try await github(server, headers, known, comments != false)
             case .mail(let address, let picks): return await mail(address, picks, headers, known)
             case .wispr: return Wispr.check(in: wispr, etag: etag, known: known)
             case .command(let line, let pick): return await command(line, pick)
@@ -99,6 +100,26 @@ public struct Checker: Sendable {
         let took = Int((ContinuousClock.now - start) / .milliseconds(1))
         guard reply.status < 400 else { return .down(Self.explain(reply.status)) }
         return .found(Finding(value: "Up, \(took) ms", number: Double(took), details: [Detail("Answered in", "\(took) ms"), Detail("Status", "HTTP \(reply.status)")], link: url))
+    }
+
+    private func github(_ server: String, _ headers: [String: String], _ known: WatchState, _ enabled: Bool) async throws -> CheckResult {
+        guard let token = GitHub.token(in: headers) else { return .unreadable("It needs a token") }
+        guard GitLab.isSafe(server) else { return .unreadable("The address has to start with https, or others could read the token on its way") }
+        guard GitHub.isServer(server) else { return .unreadable("That isn’t a web address") }
+        // Pins only need to know that the server is away. A watch can also tell when the Mac is offline.
+        let failure = Mutex<(any Error)?>(nil)
+        let source = GitHub.Source(server: server, token: token) { address, headers in
+            do { return try await fetcher.get(address, headers: headers) }
+            catch { failure.withLock { $0 = error }; throw error }
+        }
+        let result: CheckResult
+        do { result = .found(try await source.look(known.github, now: .now, known: known.seenItems, comments: enabled).finding) }
+        catch {
+            if error == .refused { return .unreadable("GitHub doesn’t accept its token any more") }
+            result = .down("GitHub didn’t answer")
+        }
+        if let reason = failure.withLock({ $0 }) { throw reason }
+        return result
     }
 
     private func gitlab(_ server: String, _ headers: [String: String], _ known: WatchState, _ enabled: Bool) async throws -> CheckResult {

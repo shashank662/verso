@@ -51,10 +51,9 @@ extension Store {
         if recheck { postponed[watch.id] = nil }
         var state = fresh ? WatchState() : old.state
         // Changing the switch leaves pipelines and to-dos alone.
-        if fresh, case .gitlab(let server, _) = old.source, case .gitlab(server, _) = watch.source, old.rule == watch.rule {
+        if fresh, let forge = old.source.forge, forge == watch.source.forge, old.source.address == watch.source.address, old.rule == watch.rule {
             state = old.state
-            state.gitlab?.talks = nil
-            state.gitlab?.waiting = nil
+            state.talks = nil
         }
         let done: Bool? = write {
             try db.run("UPDATE watches SET name = ?, source = ?, rule = ?, every = ?, labels = ?, paused = ?, header_version = ?, muted_until = ?, state = ?, next_check_at = ? WHERE id = ?",
@@ -269,8 +268,8 @@ extension Store {
         if opened.count > 50, let oldest = opened.min(by: { $0.value < $1.value }) { opened[oldest.key] = nil }
         write {
             try db.run("INSERT OR REPLACE INTO settings (key, value) VALUES ('openedRequests', ?)", Self.json(opened))
-            for i in watches.indices where watches[i].state.gitlab?.talks?[key] != nil {
-                watches[i].state.gitlab?.talks?[key]?.opened(now)
+            for i in watches.indices where watches[i].state.talks?[key] != nil {
+                watches[i].state.talks?[key]?.opened(now)
                 try db.run("UPDATE watches SET state = ? WHERE id = ?", Self.json(watches[i].state), watches[i].id)
             }
         }

@@ -7,6 +7,10 @@ public struct News: Hashable, Sendable {
     public var alert: AlertDraft
     /// It only comes into sight now but is old. From now on it is known, without a word.
     public var isLate = false
+
+    // GitHub starts a build id with owner/project, GitLab with a number.
+    var isPipeline: Bool { id.first?.isNumber == true || id.prefix { $0 != ":" }.contains("/") }
+    var isTalk: Bool { !isPipeline && (id.hasPrefix("comments-") || id.hasPrefix("approved-")) }
     public init(id: String, alert: AlertDraft) { (self.id, self.alert) = (id, alert) }
 }
 
@@ -252,15 +256,16 @@ public enum GitLab {
         func has(_ text: String?) -> Bool { text?.contains(secret) == true }
         func has(_ details: [Detail]) -> Bool { details.contains { has($0.label) || has($0.value) } }
         func has(_ note: Remark) -> Bool { has(note.who) || has(note.text) || has(note.link) }
-        if let talks = finding.gitlab?.talks {
-            for (key, talk) in talks where has(key) || has(talk.only) || has(talk.firstLink) || talk.approved.contains(where: has) || talk.held.contains(where: has) { return true }
+        if let talks = finding.gitlab?.talks ?? finding.github?.talks {
+            for (key, talk) in talks where has(key) || has(talk.updatedAt) || has(talk.only) || has(talk.firstLink) || talk.approved.contains(where: has) || talk.held.contains(where: has) { return true }
         }
         for change in finding.conversations {
             let request = change.request
             if has(request.title) || has(request.project) || has(request.number) || has(request.link) || has(request.key) || change.remarks.contains(where: has)
-                || change.approvals?.contains(where: { has($0.user) || has($0.name) }) == true { return true }
+                || change.approvals?.contains(where: { has($0.user) || has($0.name) || has($0.text) }) == true { return true }
         }
-        if finding.gitlab?.waiting?.contains(where: has) == true { return true }
+        if finding.gitlab?.waiting?.contains(where: has) == true || finding.github?.waiting?.contains(where: has) == true { return true }
+        if has(finding.github?.account) || finding.github?.projects?.contains(where: has) == true { return true }
         return has(finding.gitlab?.account) || finding.gitlab?.projects.contains { has($0) } == true
             || finding.news?.contains { has($0.id) || has($0.alert.title) || has($0.alert.body) || has($0.alert.link) || has($0.alert.details) } == true
     }
@@ -268,19 +273,18 @@ public enum GitLab {
     // MARK: Several at once
 
     /// One alert for everything that is new, or nil when nothing is. What went wrong comes first.
-    static func alert(for news: [News]) -> AlertDraft? {
+    static func alert(for news: [News], forge: Forge = .gitlab) -> AlertDraft? {
         guard let only = news.first else { return nil }
         if news.count == 1 { return only.alert }
         let sorted = news.filter { $0.alert.level == .warning } + news.filter { $0.alert.level != .warning }
         func count(_ matching: (News) -> Bool, _ one: String, _ many: String) -> String? { let n = news.count(where: matching); return n == 0 ? nil : n == 1 ? "1 \(one)" : "\(n) \(many)" }
-        func isPipeline(_ item: News) -> Bool { item.id.first?.isNumber == true }
         let title = [
-            count({ isPipeline($0) && $0.alert.level == .warning }, "pipeline failed", "pipelines failed"),
-            count({ $0.id.hasPrefix("comments-") }, "merge request with new comments", "merge requests with new comments"),
-            count({ $0.id.hasPrefix("approved-") }, "approved", "approved"),
-            count({ isPipeline($0) && $0.alert.level == .good }, "pipeline passed", "pipelines passed"),
-            count({ isPipeline($0) && $0.alert.level == .info }, "waits for you", "wait for you"),
-            count({ $0.id.hasPrefix("todo-") }, "to-do", "to-dos"),
+            count({ $0.isPipeline && $0.alert.level == .warning }, "pipeline failed", "pipelines failed"),
+            count({ $0.isTalk && $0.id.hasPrefix("comments-") }, "\(forge.request) with new comments", "\(forge.request)s with new comments"),
+            count({ $0.isTalk && $0.id.hasPrefix("approved-") }, "approved", "approved"),
+            count({ $0.isPipeline && $0.alert.level == .good }, "pipeline passed", "pipelines passed"),
+            count({ $0.isPipeline && $0.alert.level == .info }, "waits for you", "wait for you"),
+            count({ !$0.isPipeline && $0.id.hasPrefix("todo-") }, "to-do", "to-dos"),
         ].compactMap { $0 }.joined(separator: ", ")
         let lines = sorted.map { item in item.alert.body.isEmpty ? item.alert.title : "\(item.alert.title): \(item.alert.body)" }
         return AlertDraft(title: title, body: lines.prefix(4).map { WatchJudge.clip($0, to: 110) }.joined(separator: "\n") + (lines.count > 4 ? "\nand \(lines.count - 4) more" : ""),

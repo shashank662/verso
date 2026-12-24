@@ -60,11 +60,7 @@ extension GitLab {
         return result
     }
 
-    struct Conversation: Hashable, Sendable {
-        var request: Talk.Request, remarks: [Remark], approvals: [Talk.Approval]?, created: Date?, since: Date?, served: Date
-    }
-
-    static func conversations(_ content: Answer.Content, server: String, memory: GitLabMemory?, served: Date, comments: [String: [Remark]]) -> [Conversation] {
+    static func conversations(_ content: Answer.Content, server: String, memory: GitLabMemory?, served: Date, comments: [String: [Remark]]) -> [Talk.Conversation] {
         guard let user = content.currentUser else { return [] }
         return (user.authoredMergeRequests?.all ?? []).prefix(40).compactMap { merge in
             guard let request = merge.request(server) else { return nil }
@@ -78,7 +74,7 @@ extension GitLab {
                 guard !person.username.isEmpty, person.username != user.username else { return nil }
                 return .init(user: person.username, name: person.name)
             }
-            return Conversation(request: request, remarks: remarks, approvals: approvals, created: date(merge.createdAt),
+            return Talk.Conversation(request: request, remarks: remarks, approvals: approvals, created: date(merge.createdAt),
                                 since: memory?.talks == nil ? nil : memory?.askedAt, served: served)
         }
     }

@@ -7,6 +7,7 @@ public struct GitHubMemory: Hashable, Codable, Sendable {
     public var reviews: [Int]?
     /// What is said on the user's own pull requests. nil until the first complete look at them.
     public var talks: [String: Talk]?
+    var waiting: [String]?
 }
 
 private extension Pin.Person {
@@ -22,6 +23,17 @@ public enum GitHub {
         return token.isEmpty ? nil : token
     }
 
+    static func isServer(_ server: String) -> Bool {
+        guard GitLab.isSafe(server), let url = Fetcher.webURL(server), url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else { return false }
+        return url.path().trimmingCharacters(in: ["/"]).isEmpty
+    }
+
+    static func requestLink(_ html: String?, _ request: String) -> String {
+        guard let html, html.utf8.count < 2048, let url = URL(string: html), url.scheme != nil, let key = Store.requestKey(url),
+              URL(string: request).flatMap(Store.requestKey) == key else { return request }
+        return html
+    }
+
     static func status(_ status: String, _ conclusion: String?) -> String {
         let word = status == "completed" ? conclusion ?? status : status
         switch word {
@@ -35,13 +47,13 @@ public enum GitHub {
         }
     }
 
-    fileprivate static func date(_ text: String?) -> Date? { text.flatMap { try? Date($0, strategy: .iso8601) } }
+    static func date(_ text: String?) -> Date? { text.flatMap { try? Date($0, strategy: .iso8601) } }
 
-    fileprivate struct Entry<Value: Decodable & Sendable>: Decodable, Sendable {
+    struct Entry<Value: Decodable & Sendable>: Decodable, Sendable {
         let value: Value?
         init(from decoder: Decoder) { value = try? Value(from: decoder) }
     }
-    fileprivate struct User: Decodable {
+    struct User: Decodable {
         let login: String, type: String?
         var person: Pin.Person? { type == "Bot" || login.lowercased().hasSuffix("[bot]") || login.isEmpty ? nil : .init(login: login) }
     }
@@ -64,14 +76,19 @@ public enum GitHub {
         }
         var number: Int? { pullRequests?.compactMap(\.value?.number).first { $0 > 0 } }
     }
-    fileprivate struct Runs: Decodable {
+    fileprivate struct Page: Decodable {
         let totalCount: Int?, workflowRuns: [Entry<Run>]
-        var cutShort: Bool { (totalCount ?? 0) > workflowRuns.count || workflowRuns.contains { $0.value == nil } }
+        var more: Bool { (totalCount ?? 0) > workflowRuns.count }
+        var cutShort: Bool { more || workflowRuns.contains { $0.value == nil } }
         var all: [Run] {
             workflowRuns.compactMap(\.value).filter {
                 $0.counts && $0.id > 0 && !$0.headBranch.isEmpty && $0.headSha.wholeMatch(of: /[0-9a-fA-F]{1,64}/) != nil
-            }.sorted { ($0.createdAt ?? $0.runStartedAt ?? "") > ($1.createdAt ?? $1.runStartedAt ?? "") }
+            }
         }
+    }
+    fileprivate struct Runs: Sendable {
+        let all: [Run], cutShort: Bool
+        var missing = false
     }
     fileprivate struct Jobs: Decodable {
         struct Job: Decodable { let name: String, status: String, conclusion: String?, startedAt: String?, completedAt: String? }
@@ -135,16 +152,15 @@ public enum GitHub {
             func remember(_ list: [Build]) { for build in list { builds[build.id] = build } }
         }
 
-        private var root: String { server.hasSuffix("/") ? String(server.dropLast()) : server }
+        var root: String { server.hasSuffix("/") ? String(server.dropLast()) : server }
         private var api: String { Fetcher.isSameServer(server, "https://github.com") ? "https://api.github.com" : root + "/api/v3" }
         private func safe(_ text: String) -> Bool { !token.isEmpty && !text.contains(token) && text.removingPercentEncoding?.contains(token) != true }
         private func valid(_ pin: Pin) -> Bool { pin.server == server && pin.isValid && pin.project.split(separator: "/").count == 2 }
-        private func escape(_ text: String) -> String { text.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-._~"))) ?? "" }
+        func escape(_ text: String) -> String { text.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-._~"))) ?? "" }
 
         private func read(_ path: String, missing: Bool) async -> Result<Data, Pin.Problem> {
             let address = api + path
-            guard GitLab.isSafe(server), let url = Fetcher.webURL(server), url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
-                  url.path().trimmingCharacters(in: ["/"]).isEmpty, safe(address), !Task.isCancelled else { return .failure(.away) }
+            guard GitHub.isServer(server), safe(address), !Task.isCancelled else { return .failure(.away) }
             let headers = ["Authorization": "Bearer " + token, "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"]
             await desk.enter()
             let reply = Task.isCancelled ? nil : try? await get(address, headers)
@@ -156,7 +172,7 @@ public enum GitHub {
                 return .failure(limited ? .away : .refused)
             }
             if reply.status == 404 && missing { return .success(Data("null".utf8)) }
-            guard (200..<300).contains(reply.status), reply.body.range(of: Data(token.utf8)) == nil,
+            guard (200..<300).contains(reply.status), reply.status != 206, reply.body.range(of: Data(token.utf8)) == nil,
                   let json = try? JSONSerialization.jsonObject(with: reply.body) else { return .failure(.away) }
             // Check decoded strings too. A JSON escape can hide part of the token.
             func unsafe(_ value: Any) -> Bool {
@@ -167,7 +183,7 @@ public enum GitHub {
             return unsafe(json) ? .failure(.away) : .success(reply.body)
         }
 
-        private func ask<T: Decodable>(_ path: String, shared: Bool = false, missing: Bool = false) async throws(Pin.Problem) -> T {
+        func ask<T: Decodable>(_ path: String, shared: Bool = false, missing: Bool = false) async throws(Pin.Problem) -> T {
             let result = shared ? await desk.read(path) { await read(path, missing: false) } : await read(path, missing: missing)
             let data = try result.get()
             let decoder = JSONDecoder()
@@ -176,7 +192,7 @@ public enum GitHub {
             return answer
         }
 
-        private func many<Key: Hashable & Sendable, Value: Sendable>(_ keys: [Key], _ work: @escaping @Sendable (Key) async throws -> Value) async -> [Key: Result<Value, Pin.Problem>] {
+        func many<Key: Hashable & Sendable, Value: Sendable>(_ keys: [Key], _ work: @escaping @Sendable (Key) async throws -> Value) async -> [Key: Result<Value, Pin.Problem>] {
             await withTaskGroup(of: (Key, Result<Value, Pin.Problem>).self) { group in
                 for key in Set(keys) {
                     group.addTask {
@@ -195,6 +211,30 @@ public enum GitHub {
 // MARK: Branches and their steps
 
 extension GitHub.Source {
+    /// A busy project can fill a whole page with scheduled jobs and reports on issues.
+    private func runs(_ path: String, events: [String] = ["push", "pull_request", "workflow_dispatch"],
+                      shared: Bool = false, missing: Bool = false) async throws(Pin.Problem) -> GitHub.Runs {
+        let first: GitHub.Page? = try await ask(path, shared: shared, missing: missing)
+        guard let first else { return .init(all: [], cutShort: false, missing: true) }
+        var all = first.all, short = first.cutShort
+        if !events.isEmpty, first.more, first.workflowRuns.contains(where: { $0.value?.counts == false }) {
+            let answers = await many(events) { event -> GitHub.Page in
+                try await ask(path + "&event=" + event, shared: shared)
+            }
+            // Only the pages for the events we asked for can tell us how much is missing.
+            short = false
+            for event in events {
+                guard let answer = answers[event] else { throw .away }
+                let page = try answer.get()
+                short = short || page.cutShort
+                all += page.all
+            }
+        }
+        var seen = Set<Int>()
+        let sorted = all.filter { seen.insert($0.id).inserted }.sorted { ($0.createdAt ?? $0.runStartedAt ?? "") > ($1.createdAt ?? $1.runStartedAt ?? "") }
+        return .init(all: sorted, cutShort: short)
+    }
+
     private func builds(_ project: String, _ runs: GitHub.Runs) -> [GitHub.Build] {
         let all = runs.all
         func key(_ run: GitHub.Run) -> String { run.headSha + ":" + run.headBranch }
@@ -250,8 +290,8 @@ extension GitHub.Source {
     @concurrent public func look(_ pins: [Pin]) async -> Pin.Answers {
         await many(pins.filter(valid)) { pin in
             let query = pin.ref.flatMap { $0.contains("*") ? nil : "branch=\(escape($0))&per_page=20" } ?? "per_page=50"
-            let runs: GitHub.Runs? = try await ask("/repos/\(pin.project)/actions/runs?\(query)&exclude_pull_requests=true", missing: true)
-            guard let runs else { return Pin.State(word: "Not found", note: "GitHub doesn’t show it to this token") }
+            let runs = try await runs("/repos/\(pin.project)/actions/runs?\(query)&exclude_pull_requests=true", events: ["push", "workflow_dispatch"], missing: true)
+            guard !runs.missing else { return Pin.State(word: "Not found", note: "GitHub doesn’t show it to this token") }
             guard let build = builds(pin.project, runs).first(where: { pin.matches($0.first.headBranch) }) else {
                 return Pin.State(word: "No pipeline yet", name: Pin.clean(pin.name, 60))
             }
@@ -272,7 +312,7 @@ extension GitHub.Source {
     }
 
     private func recent(_ project: String) async throws(Pin.Problem) -> GitHub.Runs {
-        try await ask("/repos/\(project)/actions/runs?per_page=15&exclude_pull_requests=true", shared: true)
+        try await runs("/repos/\(project)/actions/runs?per_page=15&exclude_pull_requests=true", events: ["push", "pull_request"], shared: true)
     }
 
     /// Preserve the projects' order even when the last one answers first.
@@ -312,7 +352,7 @@ extension GitHub.Source {
     @concurrent public func pipelines(_ username: String) async throws(Pin.Problem) -> [Pin.Row] {
         guard safe(username), !username.isEmpty else { throw .away }
         let all = try await collect(list()) { path in
-            let runs: GitHub.Runs = try await ask("/repos/\(path)/actions/runs?actor=\(escape(username))&per_page=10")
+            let runs = try await runs("/repos/\(path)/actions/runs?actor=\(escape(username))&per_page=10")
             return builds(path, runs)
         }.flatMap { $0 }
         let rows = all.map { build in
@@ -384,10 +424,10 @@ extension GitHub {
 // MARK: Open pull requests
 
 extension GitHub {
-    fileprivate struct Issue: Decodable {
-        let id: Int?, number: Int, title: String?, user: User?, htmlUrl: String?, repositoryUrl: String?
+    struct Issue: Decodable {
+        let id: Int?, number: Int, title: String?, user: User?, htmlUrl: String?, repositoryUrl: String?, updatedAt: String?
     }
-    fileprivate struct Search: Decodable {
+    struct Search: Decodable {
         let totalCount: Int?, incompleteResults: Bool?, items: [Entry<Issue>]
         var cutShort: Bool { incompleteResults == true || (totalCount ?? 0) > items.count || items.contains { $0.value == nil } }
     }
@@ -419,7 +459,7 @@ extension GitHub.Source {
     }
 
     /// Search supplies URLs, not repository names. Only keep a checked owner and name.
-    private func project(_ issue: GitHub.Issue) -> String? {
+    func project(_ issue: GitHub.Issue) -> String? {
         guard issue.number > 0 else { return nil }
         if let address = issue.repositoryUrl, address.hasPrefix(api + "/repos/") {
             let path = String(address.dropFirst(api.count + 7))
@@ -472,7 +512,7 @@ extension GitHub.Source {
             let selected = pulls.compactMap(\.value).filter { author == .everyone || wanted.contains("\(path)#\($0.number)") }
             guard !selected.isEmpty else { return [] }
             let runs: GitHub.Runs
-            do { runs = try await ask("/repos/\(path)/actions/runs?event=pull_request&per_page=30") }
+            do { runs = try await self.runs("/repos/\(path)/actions/runs?event=pull_request&per_page=30", events: []) }
             catch Pin.Problem.away { return selected.compactMap { row($0, path, []) } }
             let groups = Dictionary(grouping: runs.all, by: \.headSha)
             return selected.compactMap { row($0, path, groups[$0.head.sha ?? ""] ?? []) }
@@ -485,15 +525,16 @@ extension GitHub.Source {
 
 extension GitHub.Source {
     /// Pass the watch's seenItems so only a new finish needs a second trip for its jobs.
-    @concurrent public func look(_ memory: GitHubMemory?, now: Date, known: [String]? = nil) async throws(Pin.Problem) -> (finding: Finding, memory: GitHubMemory) {
-        let name = try await account(login ?? memory?.account)
-        let old = memory?.account == name ? memory : nil
+    @concurrent public func look(_ memory: GitHubMemory?, now: Date, known: [String]? = nil, comments: Bool = true) async throws(Pin.Problem) -> (finding: Finding, memory: GitHubMemory) {
+        let name = try await account(nil)
+        let old = memory?.account.lowercased() == name.lowercased() ? memory : nil
         let repos: [GitHub.Entry<GitHub.Repo>] = try await ask("/user/repos?sort=pushed&per_page=30")
         let recent = repos.compactMap(\.value).filter { (GitHub.date($0.pushedAt) ?? .distantPast) >= now.addingTimeInterval(-3 * 86400) }
-        let paths = unique(recent.map(\.fullName) + (old?.projects ?? projects), limit: 8)
+        let rememberedProjects = old?.projects ?? (memory == nil ? projects : [])
+        let paths = unique(recent.map(\.fullName) + rememberedProjects, limit: 8)
         let after = min(old?.askedAt ?? now, now).addingTimeInterval(-86400).formatted(.iso8601)
         let answers = await many(paths) { path -> GitHub.Runs in
-            try await ask("/repos/\(path)/actions/runs?actor=\(escape(name))&created=%3E%3D\(after)&per_page=30&exclude_pull_requests=true")
+            try await runs("/repos/\(path)/actions/runs?actor=\(escape(name))&created=%3E%3D\(after)&per_page=30&exclude_pull_requests=true")
         }
         var all = [GitHub.Build](), whole = !repos.contains { $0.value == nil }
         for path in paths {
@@ -549,15 +590,19 @@ extension GitHub.Source {
             guard old?.reviews?.contains(id) == false else { continue }
             let who = Pin.clean(review.user?.login ?? "Somebody", 50)
             let alert = AlertDraft(title: "\(who) asks for your review", body: Pin.clean(title, 200), details: [Detail("Project", Pin.clean(project, 80))],
-                                   link: link(review.htmlUrl, "\(project)/pull/\(review.number)")?.absoluteString)
+                                   link: GitHub.requestLink(review.htmlUrl, "\(root)/\(project)/pull/\(review.number)"))
             news.append(News(id: "todo-review-\(id)", alert: alert))
         }
         let active = all.sorted { ($0.ended ?? "") > ($1.ended ?? "") }.map(\.pin.project)
         let remembered = unique(active + (old?.projects ?? []), limit: 20)
-        let next = GitHubMemory(account: name, askedAt: whole ? now : old?.askedAt, projects: remembered,
-                                reviews: heardReviews ? ids + (old?.reviews ?? []).filter { !ids.contains($0) }.prefix(100) : old?.reviews)
-        let finding = GitHub.finding(server: server, running: all.count { $0.status == "RUNNING" }, reviews: ids.count, news: news)
-        guard !GitLab.gives(away: token, finding), safe(next.account), safe(server), remembered.allSatisfy(safe) else { throw .away }
+        var next = GitHubMemory(account: name, askedAt: whole ? now : old?.askedAt, projects: remembered,
+                               reviews: heardReviews ? ids + (old?.reviews ?? []).filter { !ids.contains($0) }.prefix(100) : old?.reviews)
+        var finding = GitHub.finding(server: server, running: all.count { $0.status == "RUNNING" }, reviews: ids.count, news: news)
+        if comments {
+            finding.conversations = try await conversations(old, now: now, next: &next)
+        }
+        finding.github = next
+        guard !GitLab.gives(away: token, finding), safe(server), remembered.allSatisfy(safe) else { throw .away }
         return (finding, next)
     }
 }
@@ -579,7 +624,36 @@ extension GitHub {
 public enum GitHubTool {
     public struct SignIn: Sendable, Hashable { public let server: String, token: String }
 
-    public static var servers: [String] { [] }
-    public static func token(for host: String) async -> String? { nil }
-    public static func signIns() async -> [SignIn] { [] }
+    static func hosts(in settings: String) -> [String] {
+        settings.split(whereSeparator: \.isNewline).compactMap { line in
+            line.wholeMatch(of: /([A-Za-z0-9][A-Za-z0-9.\-]*(?::[0-9]+)?):\s*(?:#.*)?/).map { String($0.1) }
+        }
+    }
+
+    public static var servers: [String] {
+        let env = ProcessInfo.processInfo.environment
+        let folders = [env["GH_CONFIG_DIR"], env["XDG_CONFIG_HOME"].flatMap { $0.isEmpty ? nil : $0 + "/gh" },
+                       FileManager.default.homeDirectoryForCurrentUser.appending(path: ".config/gh").path(percentEncoded: false)]
+        for folder in folders.compactMap({ $0 }) where !folder.isEmpty {
+            let file = URL(filePath: folder).appending(path: "hosts.yml")
+            if let settings = try? String(contentsOf: file, encoding: .utf8) { return hosts(in: settings) }
+        }
+        return []
+    }
+
+    static func token(in answer: Shell.Output) -> String? {
+        let token = answer.out.trimmingCharacters(in: .whitespacesAndNewlines)
+        return answer.status == 0 && !answer.timedOut && token.wholeMatch(of: /[A-Za-z0-9_.\-]{16,}/) != nil ? token : nil
+    }
+
+    public static func token(for host: String) async -> String? {
+        guard host.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9.\-]*(?::[0-9]+)?/) != nil else { return nil }
+        return await token(in: Shell.run("gh auth token --hostname '\(host)'", timeout: 20))
+    }
+
+    public static func signIns() async -> [SignIn] {
+        var found = [SignIn]()
+        for host in servers { if let token = await token(for: host) { found.append(SignIn(server: "https://\(host)", token: token)) } }
+        return found
+    }
 }

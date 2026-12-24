@@ -17,9 +17,17 @@ public struct Talk: Hashable, Codable, Sendable {
     struct Request: Hashable, Sendable {
         let key: String, title: String, project: String, number: String, link: String
     }
-    struct Approval: Hashable, Sendable { let user: String, name: String }
+    struct Approval: Hashable, Sendable {
+        let user: String, name: String
+        var date: Date?, text: String?
+    }
+    struct Conversation: Hashable, Sendable {
+        var request: Talk.Request, remarks: [Remark], approvals: [Talk.Approval]?, created: Date?, since: Date?, served: Date
+    }
 
     public static let quietMessage = "I’ll stay quiet about this one until you open it from here, or until tomorrow."
+    /// GitHub marks a request as changed even when a comment was only edited.
+    var updatedAt: String?, checkedAt: Date?
     var newest = 0
     var seenThrough: Date?
     var told = 0, last: Date?
@@ -82,11 +90,17 @@ public struct Talk: Hashable, Codable, Sendable {
 
         if let approvals {
             var users = Set<String>()
-            let names = approvals.filter { users.insert($0.user).inserted && !talk.approved.contains($0.user) }.map { WatchJudge.clip($0.name, to: 40) }
+            let added = approvals.filter { approval in
+                guard users.insert(approval.user).inserted, !talk.approved.contains(approval.user) else { return false }
+                if let date = approval.date { return date > (talk.seenThrough ?? .distantPast) }
+                return before != nil || (created ?? .distantPast) > (since ?? .distantFuture)
+            }
             talk.approved = users
-            if let first = names.first, before != nil || (created ?? .distantPast) > (since ?? .distantFuture) {
+            let names = added.map { WatchJudge.clip($0.name, to: 40) }
+            if let first = names.first {
                 let who = names.count < 3 ? names.joined(separator: " and ") : "\(first) and \(names.count - 1) others"
-                news.append(News(id: "approved-\(request.key)", alert: AlertDraft(title: "\(who) approved \(title)", body: "", details: details, link: request.link, level: .good)))
+                let body = added.compactMap(\.text).prefix(2).joined(separator: "\n")
+                news.append(News(id: "approved-\(request.key)", alert: AlertDraft(title: "\(who) approved \(title)", body: body, details: details, link: request.link, level: .good)))
             }
         }
         return (talk, news)
