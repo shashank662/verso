@@ -38,31 +38,29 @@ private struct PinRow: View {
     var body: some View {
         let row = PinLabel(pin, desk), color = tint(row.state?.mark ?? .none)
         let age = row.state?.since.map { WatchRow.ago($0, now: model.now) } ?? ""
-        HStack(spacing: 5) {
-            Button(action: open) {
-                HStack(spacing: 9) {
-                    Image(systemName: row.symbol).foregroundStyle(color).frame(width: 18)
-                    VStack(spacing: 2) {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text(row.name).font(Theme.strong).layoutPriority(1)
-                            Text(row.ref).foregroundStyle(Theme.ink2)
-                            Spacer(minLength: 0)
-                            Text(row.word).font(Theme.smallStrong).foregroundStyle(color).fixedSize()
-                        }
-                        HStack(spacing: 6) {
-                            Text(row.detail)
-                            Spacer(minLength: 0)
-                            Text([row.place, age].filter { !$0.isEmpty }.joined(separator: ", ")).layoutPriority(1)
-                        }.foregroundStyle(Theme.ink2)
-                    }.font(Theme.small).lineLimit(1)
-                }
-                .frame(height: 39).contentShape(.rect)
+        Button(action: open) {
+            HStack(spacing: 9) {
+                Image(systemName: row.symbol).foregroundStyle(color).frame(width: 18)
+                VStack(spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(row.name).font(Theme.strong).layoutPriority(1)
+                        Text(row.ref).foregroundStyle(Theme.ink2)
+                        Spacer(minLength: 0)
+                        Text(row.word).font(Theme.smallStrong).foregroundStyle(color).fixedSize()
+                    }
+                    HStack(spacing: 6) {
+                        Text(row.detail)
+                        Spacer(minLength: 0)
+                        Text([row.place, age].filter { !$0.isEmpty }.joined(separator: ", ")).layoutPriority(1)
+                    }.foregroundStyle(Theme.ink2)
+                }.font(Theme.small).lineLimit(1)
             }
-            .buttonStyle(.plain).accessibilityLabel(row.spoken)
-            .accessibilityAction(named: "Unpin", unpin)
-            .accessibilityAction(named: "Look again") { desk.look() }
-            if hovering { IconButton(symbol: "pin.slash", name: "Unpin \(row.name)", size: 22, action: unpin) }
+            .frame(height: 39).contentShape(.rect)
         }
+        .buttonStyle(.plain).accessibilityLabel(row.spoken)
+        .accessibilityAction(named: "Unpin", unpin)
+        .accessibilityAction(named: "Look again") { desk.look() }
+        .overlay(alignment: .bottomTrailing) { RowButtons(when: hovering) { IconButton(symbol: "pin.slash", name: "Unpin \(row.name)", size: 20, action: unpin) } }
         .onHover { hovering = $0 }
         .contextMenu {
             Button("Open", action: open).disabled(row.state?.link == nil)
@@ -110,9 +108,10 @@ struct PinPicker: View {
                         let pinned = model.prefs.pins.contains(pin), ref = pin.ref ?? "Any branch"
                         Button { desk.toggle(pin, model: model) } label: {
                             HStack(spacing: 8) {
-                                Text(pin.project).font(Theme.strong).truncationMode(.head)
-                                Text(ref).font(Theme.small).foregroundStyle(Theme.ink2)
+                                Text(pin.name).font(Theme.strong).layoutPriority(2)
+                                Text(ref).font(Theme.small).foregroundStyle(Theme.ink2).layoutPriority(1)
                                 Spacer(minLength: 0)
+                                Text(pin.project.dropLast(pin.name.count + 1)).font(Theme.small).foregroundStyle(Theme.ink3).truncationMode(.head)
                                 Image(systemName: pinned ? "pin.fill" : "pin").foregroundStyle(pinned ? model.accent.color : Theme.ink3).frame(width: 20)
                             }
                             .lineLimit(1).padding(.horizontal, 10).frame(height: 34).contentShape(.rect)

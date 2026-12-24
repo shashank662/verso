@@ -93,6 +93,9 @@ struct PinTests {
         for path in ["quiz", "oops/../x", "a/b\"x", "/a/b", "a//b", "a/b/"] { #expect(!Pin(server: server, project: path).isValid) }
         let branches = pin.choices(["release-23", "refs/merge-requests/7/head", "release-22", "main", "main"])
         #expect(branches.map(\.ref) == ["release-*", "release-23", "release-22", "main", nil])
+        // What is built most often comes first. Numbers of tickets make no family.
+        #expect(pin.choices(["feat/AB-12-x", "v1.2", "staging", "feat/AB-13-y", "staging", "v1.1", "staging", "v1.0"]).map(\.ref) == ["v*", "v1.2", "v1.1", "v1.0", "staging", "feat/AB-12-x", "feat/AB-13-y", nil])
+        #expect(pin.choices(["a", "b", "b", "c", "c", "c"], most: 2).map(\.ref) == ["c", "b", nil])
         let pattern = Pin(server: server, project: project, ref: "v*.*-rc")
         #expect(pattern.matches("v1.2-rc") && !pattern.matches("v12-rc") && !pattern.matches("v1.2-rc2"))
     }
@@ -167,7 +170,7 @@ struct PinTests {
         _ = try await picker.choices("qu\"iz")
         let query = try #require(server.requests.last?.path.removingPercentEncoding)
         #expect(query.contains(#"search: "qu\"iz""#) && !query.contains("known:"))
-        server.answer { _ in .text(#"{"data":{"project":{"job":{"pipeline":{"ref":"feature/a"}}}}}"#) }
+        server.answer { _ in .text(#"{"data":{"project":{"job":{"refName":"feature/a"}}}}"#) }
         let branch = try await picker.choices(root + "/web/books/-/jobs/123")
         #expect(branch.first?.ref == "feature/a")
         #expect(server.requests.last?.path.removingPercentEncoding?.contains("job(id:") == true)

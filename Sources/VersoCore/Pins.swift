@@ -189,7 +189,7 @@ extension Pin {
                 ref = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "ref" }?.value
             case "pipelines", "jobs":
                 guard let value, value.wholeMatch(of: /[0-9]+/) != nil else { throw .link }
-                lookup = route.first == "jobs" ? "job(id: \"gid://gitlab/Ci::Build/\(value)\") { pipeline { ref } }" : "pipeline(id: \"gid://gitlab/Ci::Pipeline/\(value)\") { ref }"
+                lookup = route.first == "jobs" ? "job(id: \"gid://gitlab/Ci::Build/\(value)\") { refName }" : "pipeline(id: \"gid://gitlab/Ci::Pipeline/\(value)\") { ref }"
             default: throw .link
             }
         }
@@ -213,19 +213,20 @@ extension Pin {
         return true
     }
 
-    func choices(_ refs: [String]) -> [Pin] {
-        var seen = Set<String>()
-        let branches = refs.filter { !$0.hasPrefix("refs/merge-requests/") && seen.insert($0).inserted }
-        let groups = Dictionary(grouping: branches.filter { $0.contains(where: \.isNumber) }) { String($0.prefix { !$0.isNumber }) }
-        var choices = [Pin]()
-        for ref in branches {
-            let prefix = String(ref.prefix { !$0.isNumber })
-            if !prefix.isEmpty, let group = groups[prefix], group.first == ref, group.count > 1 {
-                choices.append(Pin(server: server, project: project, ref: prefix + "*"))
-            }
-            choices.append(Pin(server: server, project: project, ref: ref))
+    /// The branches to choose from. What is built most often is usually what gets deployed, so that comes first and work in progress last.
+    func choices(_ refs: [String], most: Int = .max) -> [Pin] {
+        var kinds = [(name: String, refs: [String], count: Int)]()
+        for ref in refs where !ref.hasPrefix("refs/merge-requests/") {
+            // Branches that only differ in their numbers are the same thing over time, such as one for each release.
+            let name = ref.wholeMatch(of: /(\D+)[\d._\-\/]+/).map { $0.1 + "*" } ?? ref
+            if let i = kinds.firstIndex(where: { $0.name == name }) {
+                kinds[i].count += 1
+                if !kinds[i].refs.contains(ref) { kinds[i].refs.append(ref) }
+            } else { kinds.append((name, [ref], 1)) }
         }
-        return (choices + [self]).filter(\.isValid)
+        let sorted = kinds.enumerated().sorted { (-$0.element.count, $0.offset) < (-$1.element.count, $1.offset) }.prefix(most).map(\.element)
+        let names = sorted.flatMap { $0.refs.count > 1 ? [$0.name] + $0.refs.prefix(3) : $0.refs }
+        return (names.map { Pin(server: server, project: project, ref: $0) } + [self]).filter(\.isValid)
     }
 
     func destination(_ path: String?) -> URL? {
@@ -246,7 +247,7 @@ extension Pin {
     }
 
     private struct Project: Decodable {
-        struct Build: Decodable { var pipeline: Pipeline? }
+        struct Build: Decodable { var refName: String? }
         var name: String?, fullPath: String?, pipelines: GitLab.Answer.List<Pipeline>?, pipeline: Pipeline?, job: Build?
     }
 
@@ -354,7 +355,7 @@ extension Pin {
 
         @concurrent public func choices(_ text: String) async throws(Problem) -> [Pin] {
             let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            let fields = "fullPath name pipelines(first: 10) { nodes { ref } }"
+            let fields = "fullPath name pipelines(first: 30) { nodes { ref } }"
             if text.contains("://") {
                 let link = try Pin.link(text, server: server), pin = link.pin
                 if let ref = pin.ref {
@@ -364,20 +365,20 @@ extension Pin {
                 let result = try await ask("project(fullPath: \(quote(pin.project))) { \(link.lookup ?? fields) }")
                 guard let data = result["project"], let project = try? JSONDecoder().decode(Project.self, from: data) else { throw .branch }
                 if link.lookup == nil { return pin.choices(project.pipelines?.all.compactMap(\.ref) ?? []) }
-                let branch = Pin(server: server, project: pin.project, ref: (project.pipeline ?? project.job?.pipeline)?.ref)
+                let branch = Pin(server: server, project: pin.project, ref: project.pipeline?.ref ?? project.job?.refName)
                 guard branch.ref != nil, branch.isValid else { throw .branch }
                 return [branch]
             }
             let ids = (watch.state.gitlab?.projects ?? []).filter { $0.wholeMatch(of: /gid:\/\/gitlab\/Project\/\d+/) != nil }.map(quote)
             let known = !text.isEmpty || ids.isEmpty ? "" : "known: projects(ids: [\(ids.joined(separator: ", "))], first: 30) { nodes { \(fields) } }"
-            let search = text.isEmpty ? "" : ", search: \(quote(text))"
+            let search = text.isEmpty ? "" : ", search: \(quote(text))" + (text.contains("/") ? ", searchNamespaces: true" : "")
             let result = try await ask("\(known) recent: projects(membership: true, sort: \"latest_activity_desc\", first: 20\(search)) { nodes { \(fields) } }")
             let lists = ["known", "recent"].compactMap { result[$0] }.compactMap { try? JSONDecoder().decode(GitLab.Answer.List<Project>.self, from: $0) }
             guard lists.contains(where: { $0.nodes != nil }) else { throw .away }
             var seen = Set<String>(), choices = [Pin]()
             for project in lists.flatMap(\.all) {
                 guard let path = project.fullPath, seen.insert(path).inserted else { continue }
-                choices += Pin(server: server, project: path).choices(project.pipelines?.all.compactMap(\.ref) ?? [])
+                choices += Pin(server: server, project: path).choices(project.pipelines?.all.compactMap(\.ref) ?? [], most: text.isEmpty ? 5 : .max)
             }
             return choices
         }
