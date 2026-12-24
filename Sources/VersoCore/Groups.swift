@@ -111,12 +111,14 @@ public enum WatchGroup: Grouping {
 public struct Filter<Group: Grouping>: Hashable, Sendable {
     public var group: Group?
     public var labels: Set<String> = []
+    /// Only tasks have somebody. A task has one person, so there is nobody else to match at the same time.
+    public var person: String?
     public init(group: Group? = nil, labels: Set<String> = []) { (self.group, self.labels) = (group, labels) }
 
-    public var isActive: Bool { group != nil || !labels.isEmpty }
+    public var isActive: Bool { group != nil || !labels.isEmpty || person != nil }
 
-    public func allows(_ item: Group.Item, labels itemLabels: [String], now: Date, calendar: Calendar) -> Bool {
-        labels.isSubset(of: itemLabels) && (group?.contains(item, now: now, calendar: calendar) ?? true)
+    public func allows(_ item: Group.Item, labels itemLabels: [String], person itemPerson: String = "", now: Date, calendar: Calendar) -> Bool {
+        labels.isSubset(of: itemLabels) && (person == nil || person == itemPerson) && (group?.contains(item, now: now, calendar: calendar) ?? true)
     }
 
     /// Groups that have something in them, with how much. One that covers everything is left out, since it narrows nothing.
@@ -129,6 +131,16 @@ public struct Filter<Group: Grouping>: Hashable, Sendable {
     public static func labels(in lists: [[String]]) -> [(label: String, count: Int)] {
         var counts: [String: Int] = [:]
         for label in lists.joined() { counts[label, default: 0] += 1 }
+        return counts.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map { ($0.key, $0.value) }
+    }
+
+    /// Who has something to do and how much, most first. `names` are those on each item, empty ones included. One who has all of it
+    /// is left out, since that narrows nothing. Whoever is chosen always stays.
+    public func people(in names: [String]) -> [(person: String, count: Int)] {
+        var counts: [String: Int] = [:]
+        for name in names where !name.isEmpty { counts[name, default: 0] += 1 }
+        if counts.count == 1, counts.values.first == names.count { counts = [:] }
+        if let person { counts[person] = names.count { $0 == person } }
         return counts.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map { ($0.key, $0.value) }
     }
 }

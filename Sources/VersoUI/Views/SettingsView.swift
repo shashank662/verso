@@ -119,6 +119,9 @@ struct SettingsView: View {
                     }
                     row("Sound") { Toggle("Sound", isOn: $prefs.hasSound).labelsHidden().toggleStyle(SwitchStyle()) }
                 }
+                section("Tasks") {
+                    row("Tasks have a person", note: "For leads: who is on it.") { Toggle("Tasks have a person", isOn: $model.hasPeople).labelsHidden().toggleStyle(SwitchStyle()) }
+                }
                 section("Before you leave") {
                     row("Ask me to close out my tasks", note: "Monday to Friday. Skipped when nothing is open, and never while your Mac is asleep or locked.") {
                         if prefs.wrapsUp {

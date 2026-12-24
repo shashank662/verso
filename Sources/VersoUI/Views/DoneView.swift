@@ -92,6 +92,7 @@ struct HistoryRow: View {
                     HStack(spacing: 4) { Image(systemName: entry.kind.symbol); Text(entry.doneAt, format: .dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()) }.foregroundStyle(Theme.ink3)
                     if !entry.tag.isEmpty { Text(entry.tag).foregroundStyle(Theme.ink2) }
                     ForEach(entry.labels, id: \.self) { LabelChip(label: $0) }
+                    if model.hasPeople, !entry.person.isEmpty { LabelChip(label: entry.person, sign: "@") }
                 }
                 .font(Theme.small)
             }
@@ -161,7 +162,7 @@ struct SearchView: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             group("Ideas", ideas.prefix(50)) { idea in result(idea.body.isEmpty ? "Voice note" : idea.body, idea.kind == .voice ? "mic" : "lightbulb", idea.createdAt.formatted(date: .abbreviated, time: .shortened)) { model.ideaFilter = Filter(); model.show(.ideas) } }
-                            group("Tasks", issues.prefix(50)) { issue in result(issue.title, issue.kind.symbol, "\(issue.key) · \(store.columns.first { $0.id == issue.columnID }?.name ?? "")") { model.prefs.project = issue.projectID; model.issueFilter = Filter(); model.show(.tasks); model.openIssue = issue.id } }
+                            group("Tasks", issues.prefix(50)) { issue in result(issue.title, issue.kind.symbol, "\(issue.key) · \(store.columns.first { $0.id == issue.columnID }?.name ?? "")\(model.hasPeople && !issue.person.isEmpty ? " · \(issue.person)" : "")") { model.prefs.project = issue.projectID; model.issueFilter = Filter(); model.show(.tasks); model.openIssue = issue.id } }
                             group("Reminders", reminders.prefix(50)) { reminder in result(reminder.title, "bell", reminder.due?.label(now: model.now, calendar: model.calendar) ?? "No date") { model.reminderFilter = Filter(); model.show(.reminders); model.openReminder = reminder.id; model.findReminder = reminder.id } }
                             group("Watch", watches.prefix(50)) { watch in result(watch.name, watch.source.symbol, watch.state.value ?? "") { model.watchFilter = Filter(); model.watchPage = .list; model.show(.watch) } }
                             group("Done", done[...]) { entry in HistoryRow(entry: entry, model: model) }

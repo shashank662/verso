@@ -16,6 +16,7 @@ struct ParsedPreview: View {
             if isTask, parsed.kind != .task { tag(parsed.kind.symbol, parsed.kind.label) }
             if isTask, parsed.priority != .medium { tag(parsed.priority.symbol, parsed.priority.label) }
             ForEach(parsed.labels, id: \.self) { LabelChip(label: $0) }
+            if !parsed.person.isEmpty { LabelChip(label: parsed.person, sign: "@") }
         }
         .font(Theme.small)
         .padding(.horizontal, 4)

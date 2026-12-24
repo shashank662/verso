@@ -64,6 +64,8 @@ public struct Issue: Identifiable, Hashable, Sendable {
     public var completedAt: Date?
     public var stepsDone: Int
     public var stepsTotal: Int
+    /// Who is on it. Empty when nobody is.
+    public var person = ""
 }
 
 /// A line in a task's checklist.
@@ -75,7 +77,8 @@ public struct Step: Identifiable, Hashable, Sendable {
 
 /// A comment, or something that happened to a task.
 public struct Activity: Identifiable, Hashable, Sendable {
-    public enum Kind: String, Sendable { case comment, change }
+    /// Who is on it is apart from the other changes, because it only shows while tasks have a person.
+    public enum Kind: String, Sendable { case comment, change, person }
     public let id: Int
     public var kind: Kind
     public var body: String
@@ -120,6 +123,8 @@ public struct HistoryEntry: Identifiable, Hashable, Sendable {
     public var labels: [String]
     public var createdAt: Date
     public var doneAt: Date
+    /// Who had it. Only tasks have somebody, and not all of them.
+    public var person = ""
 }
 
 /// One line of supporting detail in an alert, such as "Was" and "₹1,262.40".

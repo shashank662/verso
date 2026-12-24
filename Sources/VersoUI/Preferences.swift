@@ -110,6 +110,8 @@ public final class Preferences {
     var shortcuts: [String: Shortcut] { didSet { save("shortcuts", shortcuts) } }
     var panelSizes: [String: CGSize] { didSet { saveSoon("panel.sizes", encoded(panelSizes)) } }
     var project: Int { didSet { store.set("tasks.project", String(project)) } }
+    /// Tasks say who is on them. For those who lead a team, so it is off for everybody else.
+    var hasPeople: Bool { didSet { store.set("tasks.people", hasPeople ? "1" : "0") } }
     var hasMet: Bool { didSet { store.set("welcomed", hasMet ? "1" : "0") } }
 
     static let sizes = 44.0...160.0
@@ -153,6 +155,7 @@ public final class Preferences {
         shortcuts = decoded("shortcuts") ?? Shortcut.standard
         panelSizes = decoded("panel.sizes") ?? [:]
         project = store.setting("tasks.project").flatMap(Int.init) ?? 0
+        hasPeople = store.hasPeople
         hasMet = flag("welcomed", false)
     }
 

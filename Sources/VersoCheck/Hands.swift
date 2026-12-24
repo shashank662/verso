@@ -122,7 +122,7 @@ struct Hands {
     // MARK: Mouse
 
     /// Scrolls the list that something is in until it can be seen.
-    private func scroll(to frame: CGRect) {
+    func scroll(to frame: CGRect) {
         for list in lists {
             guard let page = list.documentView, page.frame.height > list.contentSize.height else { continue }
             page.scrollToVisible(page.convert(window.convertFromScreen(frame), from: nil).insetBy(dx: 0, dy: -60))

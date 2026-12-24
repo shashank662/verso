@@ -1142,7 +1142,7 @@ public final class Controller {
     private func scriptsAdded(_ events: [InboxEvent]) {
         let candidates = events.map { event -> [Pose] in
             switch event.type {
-            case .task: let task = QuickParse(calendar: store.calendar).issue(event.title); return Pose.candidates(adding: task.kind, task.priority)
+            case .task: let task = model.parser.issue(event.title); return Pose.candidates(adding: task.kind, task.priority)
             case .remind: return [.noted]
             case .connect: return [.guarding]
             case .idea, .notify: return [.idea]

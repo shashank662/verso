@@ -30,7 +30,7 @@ struct CaptureView: View {
                 case .idea:
                     let labels = parser.idea(model.captureDraft).labels
                     if !labels.isEmpty { FlowLayout(spacing: 4) { ForEach(labels, id: \.self) { LabelChip(label: $0) } } }
-                case .task: ParsedPreview(parsed: parser.issue(model.captureDraft), isTask: true, model: model)
+                case .task: ParsedPreview(parsed: model.parser.issue(model.captureDraft), isTask: true, model: model)
                 case .reminder: ParsedPreview(parsed: parser.reminder(model.captureDraft), model: model)
                 }
             }
@@ -47,7 +47,7 @@ struct CaptureView: View {
         let parser = QuickParse(calendar: model.calendar)
         let isSaved = switch model.captureKind {
         case .idea: model.addIdea(text)
-        case .task: model.addIssue(parser.issue(text)) != nil
+        case .task: model.addIssue(model.parser.issue(text)) != nil
         case .reminder: model.addReminder(parser.reminder(text))
         }
         // Kept if saving failed, so the words are not lost.

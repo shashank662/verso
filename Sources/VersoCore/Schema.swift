@@ -184,6 +184,14 @@ enum Schema {
         """
         -- What it leaves to do, such as the next steps of a meeting, and which task each of them became.
         ALTER TABLE alerts ADD COLUMN todos TEXT NOT NULL DEFAULT '[]';
+        """,
+        """
+        -- Who is on a task: a plain name, or nothing. The history keeps its own copy, as it does of the wording.
+        ALTER TABLE issues ADD COLUMN person TEXT NOT NULL DEFAULT '';
+        ALTER TABLE history ADD COLUMN person TEXT NOT NULL DEFAULT '';
+        -- To list everybody without reading all tasks. Empty for as long as nobody uses it.
+        CREATE INDEX issues_by_person ON issues (person, deleted_at) WHERE person <> '';
+        CREATE INDEX history_by_person ON history (person) WHERE person <> '';
         """
     ]
 

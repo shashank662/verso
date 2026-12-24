@@ -131,7 +131,10 @@ extension Store {
                 let todo = todos[pick], short = WatchJudge.clip(todo.text, to: 160)
                 let details = [short == todo.text ? nil : todo.text, todo.whose == .mine ? nil : todo.who.map { "For \($0)." },
                                "From “\(title.trimmingPrefix("Notes are ready: "))”, \(date.formatted(.dateTime.day().month(.wide).year()))."].compactMap { $0 }
-                let task = try insertIssue(title: short, project: project, column: column, kind: .task, priority: .medium, labels: labels, due: nil, details: details.joined(separator: "\n\n"), now: now)
+                // A task has one person. With two names on it, or none that is certain, whoever reads it has to decide.
+                let who = hasPeople && todo.whose == .others ? todo.who.flatMap { $0.contains(" and ") ? nil : $0 } ?? "" : ""
+                let task = try insertIssue(title: short, project: project, column: column, kind: .task, priority: .medium, labels: labels, due: nil, details: details.joined(separator: "\n\n"),
+                                           person: People.meant(by: who, among: people) ?? who, now: now)
                 todos[pick].task = task
                 added.insert(task, at: 0)
             }
@@ -183,7 +186,7 @@ extension Store {
             // Scripts make mistakes. A time that is still to come, or from before there was a Verso, means now.
             let when = event.at.flatMap { $0 <= now && $0 > Self.longAgo ? $0 : nil } ?? now
             // It may have waited for days until the app was opened, and "tomorrow" is the day after it was said.
-            let parse = QuickParse(now: when, calendar: calendar)
+            let parse = QuickParse(now: when, calendar: calendar, people: hasPeople ? people : nil)
             switch event.type {
             // Nothing to file. The app does this.
             case .connect: break
@@ -195,7 +198,7 @@ extension Store {
                 let parsed = parse.issue(event.title)
                 guard let project = projects.first, let column = firstOpenColumn(of: project.id) else { throw CheckProblem("There is no project to add it to") }
                 _ = try insertIssue(title: parsed.title, project: project.id, column: column, kind: parsed.kind, priority: parsed.priority, labels: parsed.labels,
-                                    due: parsed.due, details: event.body, now: when)
+                                    due: parsed.due, details: event.body, person: parsed.person, now: when)
                 try loadIssues(now: now)
             case .remind:
                 let parsed = parse.reminder(event.title)

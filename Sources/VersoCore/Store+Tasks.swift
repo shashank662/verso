@@ -123,7 +123,7 @@ extension Store {
     private static let issueFields = """
         SELECT i.id, i.project_id, p.key || '-' || i.number, i.title, i.details, i.kind, i.priority, i.column_id, i.position, i.labels, i.due,
                i.created_at, i.completed_at,
-               (SELECT COUNT(*) FROM steps s WHERE s.issue_id = i.id AND s.done), (SELECT COUNT(*) FROM steps s WHERE s.issue_id = i.id)
+               (SELECT COUNT(*) FROM steps s WHERE s.issue_id = i.id AND s.done), (SELECT COUNT(*) FROM steps s WHERE s.issue_id = i.id), i.person
         FROM issues i JOIN projects p ON p.id = i.project_id WHERE i.deleted_at IS NULL
         """
 
@@ -131,12 +131,13 @@ extension Store {
         Issue(id: row.int(0), projectID: row.int(1), key: row.text(2), title: row.text(3), details: row.text(4), kind: IssueKind(rawValue: row.text(5)) ?? .task,
               priority: Priority(rawValue: row.int(6)) ?? .medium, columnID: row.int(7), position: row.double(8), labels: unpacked(row.text(9)),
               due: row.optionalText(10).flatMap(Due.init(text:)), createdAt: row.date(11), completedAt: row.optionalDate(12),
-              stepsDone: row.int(13), stepsTotal: row.int(14))
+              stepsDone: row.int(13), stepsTotal: row.int(14), person: row.text(15))
     }
 
     func loadIssues(now: Date = .now) throws {
         issues = try db.query(Self.issueFields + " AND (i.completed_at IS NULL OR i.completed_at > ?) ORDER BY i.position, i.id",
                               now.addingTimeInterval(-Self.doneStaysOnBoard), map: Self.issue)
+        try loadPeople()
     }
 
     /// Any task, however long ago it was finished.
@@ -144,7 +145,7 @@ extension Store {
         issues.first { $0.id == id } ?? (try? db.first(Self.issueFields + " AND i.id = ?", id, map: Self.issue)) ?? nil
     }
 
-    func insertIssue(title: String, project: Int, column: BoardColumn, kind: IssueKind, priority: Priority, labels: [String], due: Due?, details: String, now: Date) throws -> Int {
+    func insertIssue(title: String, project: Int, column: BoardColumn, kind: IssueKind, priority: Priority, labels: [String], due: Due?, details: String, person: String = "", now: Date) throws -> Int {
         // Taken inside the transaction, so two tasks can never share a number.
         guard let number = try db.first("UPDATE projects SET next_number = next_number + 1 WHERE id = ? RETURNING next_number - 1", project, map: { $0.int(0) }) else {
             throw CheckProblem("That project no longer exists")
@@ -152,9 +153,9 @@ extension Store {
         // New tasks go to the top of their column.
         let top = try db.first("SELECT COALESCE(MIN(position), 0) - 1 FROM issues WHERE column_id = ?", column.id) { $0.double(0) } ?? 0
         let id = try db.insert("""
-            INSERT INTO issues (project_id, number, title, details, kind, priority, column_id, position, labels, due, created_at, completed_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, project, number, title, details, kind.rawValue, priority.rawValue, column.id, top, Self.packed(labels), due?.text, now, column.isDone ? now : Date?.none)
+            INSERT INTO issues (project_id, number, title, details, kind, priority, column_id, position, labels, due, person, created_at, completed_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, project, number, title, details, kind.rawValue, priority.rawValue, column.id, top, Self.packed(labels), due?.text, People.clean(person), now, column.isDone ? now : Date?.none)
         try log(id, .change, "Created", now)
         try loadIssues(now: now)
         if column.isDone, let issue = issue(id) { try addHistory(for: issue, from: nil, now) }
@@ -163,10 +164,10 @@ extension Store {
 
     @discardableResult
     public func addIssue(title: String, project: Int, column: Int? = nil, kind: IssueKind = .task, priority: Priority = .medium, labels: [String] = [],
-                         due: Due? = nil, details: String = "", now: Date = .now) -> Int? {
+                         due: Due? = nil, details: String = "", person: String = "", now: Date = .now) -> Int? {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, let column = columns(of: project).first(where: { $0.id == column }) ?? firstOpenColumn(of: project) else { return nil }
-        return write { try insertIssue(title: title, project: project, column: column, kind: kind, priority: priority, labels: labels, due: due, details: details, now: now) }
+        return write { try insertIssue(title: title, project: project, column: column, kind: kind, priority: priority, labels: labels, due: due, details: details, person: person, now: now) }
     }
 
     /// Saves edits to a task's fields. Moving between columns is `moveIssue`.
@@ -174,14 +175,23 @@ extension Store {
     public func updateIssue(_ issue: Issue, now: Date = .now) -> Bool {
         guard let old = self.issue(issue.id), old != issue else { return true }
         let title = issue.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let labels = Self.packed(issue.labels)
+        let labels = Self.packed(issue.labels), person = People.clean(issue.person)
         return write {
-            try db.run("UPDATE issues SET title = ?, details = ?, kind = ?, priority = ?, labels = ?, due = ? WHERE id = ?",
-                       title.isEmpty ? old.title : title, issue.details, issue.kind.rawValue, issue.priority.rawValue, labels, issue.due?.text, issue.id)
+            try db.run("UPDATE issues SET title = ?, details = ?, kind = ?, priority = ?, labels = ?, due = ?, person = ? WHERE id = ?",
+                       title.isEmpty ? old.title : title, issue.details, issue.kind.rawValue, issue.priority.rawValue, labels, issue.due?.text, person, issue.id)
             if old.priority != issue.priority { try log(issue.id, .change, "Priority: \(old.priority.label) → \(issue.priority.label)", now) }
             if old.due != issue.due { try log(issue.id, .change, issue.due.map { "Due \($0.text.replacing("T", with: " "))" } ?? "Due date removed", now) }
+            if old.person != person {
+                try log(issue.id, .person, person.isEmpty ? "Person removed" : old.person.isEmpty ? "Person: \(person)" : "Person: \(old.person) → \(person)", now)
+                // The same name written another way is still the same person. Corrected once, it is right everywhere, or there would
+                // be two of them from now on.
+                if People.same(person, among: [old.person]) != nil {
+                    for table in ["issues", "history"] { try db.run("UPDATE \(table) SET person = ? WHERE person = ?", person, old.person) }
+                    historyVersion += 1
+                }
+            }
             if old.completedAt != nil {
-                try db.run("UPDATE history SET title = ?, labels = ? WHERE kind = 'issue' AND item_id = ?", title.isEmpty ? old.title : title, labels, issue.id)
+                try db.run("UPDATE history SET title = ?, labels = ?, person = ? WHERE kind = 'issue' AND item_id = ?", title.isEmpty ? old.title : title, labels, person, issue.id)
                 historyVersion += 1
             }
             try loadIssues(now: now)

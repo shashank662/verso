@@ -164,8 +164,8 @@ public final class AppModel {
 
     /// A new item takes on the labels the list is filtered by. If it still would not show, the filter gives way, so
     /// nothing ever seems to vanish on saving.
-    private func reveal<G: Grouping>(_ filter: inout Filter<G>, _ item: G.Item?, labels: [String]) {
-        if let item, !filter.allows(item, labels: labels, now: now, calendar: calendar) { filter = Filter() }
+    private func reveal<G: Grouping>(_ filter: inout Filter<G>, _ item: G.Item?, labels: [String], person: String = "") {
+        if let item, !filter.allows(item, labels: labels, person: person, now: now, calendar: calendar) { filter = Filter() }
     }
 
     /// These return false when nothing was saved, so that the words stay where they were typed.
@@ -195,10 +195,12 @@ public final class AppModel {
 
     @discardableResult
     func addIssue(_ parsed: QuickParse.Parsed, details: String = "", column: Int? = nil) -> Issue? {
+        // The one the board is narrowed to gets what is added there. Written down anywhere else, nobody would see whom it goes to.
+        let person = parsed.person.isEmpty && isOpen && tab == .tasks ? issueFilter.person ?? "" : parsed.person
         guard let project, let id = store.addIssue(title: parsed.title, project: project.id, column: column, kind: parsed.kind, priority: parsed.priority,
-                                                   labels: parsed.labels + issueFilter.labels.sorted(), due: parsed.due, details: details) else { return nil }
+                                                   labels: parsed.labels + issueFilter.labels.sorted(), due: parsed.due, details: details, person: person) else { return nil }
         let issue = store.issue(id)
-        reveal(&issueFilter, issue, labels: issue?.labels ?? [])
+        reveal(&issueFilter, issue, labels: issue?.labels ?? [], person: issue?.person ?? "")
         happy(Pose.candidates(adding: parsed.kind, parsed.priority))
         return issue
     }
@@ -278,7 +280,7 @@ public final class AppModel {
         let head = isLong ? WatchJudge.clip(firstLine, to: 80) : firstLine
         let notes = isLong ? idea.body : rest
         if tab == .tasks {
-            var parsed = QuickParse(calendar: calendar).issue(head)
+            var parsed = parser.issue(head)
             parsed.labels += idea.labels
             guard let issue = addIssue(parsed, details: notes) else { return }
             store.finishIdea(idea.id, becoming: issue.key)
