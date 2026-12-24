@@ -36,6 +36,8 @@ struct PinTests {
         check([step("upload-release-candidate", manual: true), step("build-release-candidate", manual: true)], "SUCCESS", "Deployed", .good)
         check([step("deploy_prod", "CANCELED"), step("build_prod")], "CANCELED", "Not deployed", .none, "production", "It was cancelled")
         check([step("deploy_staging"), step("production_build", "FAILED", manual: true)], "SUCCESS", "Partly deployed", .bad, "staging", "production_build failed")
+        check([step("deploy_prod"), step("production_build", "FAILED", optional: true)], "SUCCESS", "Deployed", .good, "production")
+        check([step("deploy_prod_eu"), step("deploy_prod_us", "FAILED")], "SUCCESS", "Partly deployed", .bad, "production", "deploy_prod_us failed")
         // It is out there, but something after it has gone wrong.
         check([step("deploy_prod"), step("smoke-test", "FAILED")], "FAILED", "Deployed", .good, "production", "smoke-test failed")
         check([step("deploy_prod"), step("sonar", "FAILED", optional: true)], "SUCCESS", "Deployed", .good, "production")

@@ -254,6 +254,8 @@ struct GitLabTests {
             #expect(alert.title == title && alert.level == level && alert.body == "Fix the timer", "\(alert)")
             #expect(alert.details.contains { $0.label == "Failed job" } == (level == .warning && !title.hasSuffix("build failed") && !title.contains("look_around")), "\(alert.details)")
         }
+        let build = try await hear("SUCCESS", [job("deploy_prod", "SUCCESS"), job("production_build", "FAILED")])
+        #expect(build.title == "quiz: deployed to production" && build.level == .good && build.details.first == Detail("Also failed", "production_build"))
         // What may fail without harm is mentioned, and the news stays good.
         let lint = try await hear("SUCCESS", [job("staging_deploy", "SUCCESS")] + ["lint", "test", "audit", "scan"].map { job($0, "FAILED") })
         #expect(lint.title == "quiz: deployed to staging" && lint.level == .good && lint.details.first == Detail("Also failed", "lint, test, audit"), "\(lint)")
