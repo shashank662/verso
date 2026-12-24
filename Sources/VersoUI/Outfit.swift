@@ -7,15 +7,34 @@ struct Outfit: Sendable {
     let index: Int
     let foot: CGPoint, height: Double, bounds: CGRect
     private var eyes: CGRect?, match: Match?
-    var blinks: Bool { match != nil }
+    private var resting = false
+    var blinks: Bool { resting || match != nil }
 
     /// Read at the same resolution every time. Even at the largest setting there are only 320 pixels to show.
     static func pictures(_ file: URL, cartoon: Bool = false) throws -> [CGImage] {
         try IconLoader.load(file, size: 384, scale: 1, background: .keep, cartoon: cartoon).images
     }
 
-    static func choose(idle: [CGImage], festive: [CGImage]) -> Outfit? {
+    static func choose(idle: [CGImage], festive: [CGImage], resting: Bool = false) -> Outfit? {
         let face = Face(idle)
+        if resting {
+            guard festive.count == 7, let first = Pixels(festive[0]), let shape = Shape(first) else { return nil }
+            var bounds = shape.bounds, height = shape.height
+            // A raised hand can reach well above the hat. Leave room for it throughout the loop.
+            for image in festive.dropFirst() {
+                guard let pixels = Pixels(image), let area = pixels.content(in: (0..<pixels.width, 0..<pixels.height), threshold: 12) else { return nil }
+                bounds = bounds.union(CGRect(x: area.x.lowerBound, y: area.y.lowerBound, width: area.x.count, height: area.y.count))
+            }
+            if let face, let own = Face(Array(festive.prefix(3))), own.concentrated {
+                let measured = (shape.foot.y - own.eyes.midY) * face.height / (face.foot.y - face.eyes.midY)
+                if measured > height * 0.5, measured < height * 1.2 { height = measured }
+            } else if let face {
+                let found = face.find(in: first, shape)
+                let measured = (shape.foot.y - found.center.y) * face.height / (face.foot.y - face.eyes.midY)
+                if found.open > 0.50, found.open > found.closed + 0.035, measured > height * 0.65, measured < height * 1.15 { height = measured }
+            }
+            return Outfit(index: 0, foot: shape.foot, height: height, bounds: bounds, resting: true)
+        }
         var last: Outfit?, quiet: Outfit?
         for i in festive.indices.reversed() {
             guard let pixels = Pixels(festive[i]), let shape = Shape(pixels) else { continue }
@@ -48,7 +67,7 @@ struct Outfit: Sendable {
     func draw(idle: [CGImage], festive: [CGImage], stance: Stance, size: CGFloat, scale: CGFloat, margin: CGFloat) -> Dressed? {
         guard festive.indices.contains(index), stance.height > 0 else { return nil }
         let picture = festive[index]
-        var poses = [picture]
+        var poses = resting ? festive : [picture]
         if let eyes, let match, idle.count >= 3 {
             for lid in idle[1...2] {
                 guard let blink = match.blink(lid, eyes, over: picture) else { poses = [picture]; break }
@@ -140,6 +159,7 @@ struct Outfit: Sendable {
     /// Only the eyes should change in a resting sheet. Ignore small variations in shading and stray marks.
     struct Face {
         let eyes: CGRect, foot: CGPoint, height: Double
+        let concentrated: Bool
         private let open: Pixels, closed: Pixels
 
         init?(_ idle: [CGImage]) {
@@ -158,6 +178,7 @@ struct Outfit: Sendable {
             // A few strands of hair or a belt can shift between drawings. Take the band around the median change.
             let middle = ys[ys.count / 2], band = Int(height * 0.09)
             let changes = zip(xs, ys).filter { abs($0.1 - middle) <= band }
+            concentrated = changes.count * 2 > xs.count
             xs = changes.map(\.0).sorted(); ys = changes.map(\.1)
             let a = xs.count / 40, b = xs.count - 1 - a
             eyes = CGRect(x: xs[a], y: ys[a], width: xs[b] - xs[a] + 1, height: ys[b] - ys[a] + 1)
@@ -242,8 +263,8 @@ extension Outfit {
         func dress(_ stance: Stance, size: CGFloat, scale: CGFloat, margin: CGFloat, cartoon: Bool) throws -> Dressed? {
             guard !Task.isCancelled else { return nil }
             let shots = try Outfit.pictures(festive, cartoon: cartoon)
-            let usual = Resting.applies(to: idle) && cut?.blinks != false ? try Outfit.pictures(idle, cartoon: cartoon) : []
-            if cut == nil { cut = Outfit.choose(idle: usual, festive: shots) }
+            let usual = Resting.applies(to: idle) && (cut == nil || cut?.match != nil) ? try Outfit.pictures(idle, cartoon: cartoon) : []
+            if cut == nil { cut = Outfit.choose(idle: usual, festive: shots, resting: Resting.applies(to: festive)) }
             guard !Task.isCancelled else { return nil }
             return cut?.draw(idle: usual, festive: shots, stance: stance, size: size, scale: scale, margin: margin)
         }

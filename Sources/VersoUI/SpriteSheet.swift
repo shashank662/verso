@@ -51,14 +51,16 @@ enum SpriteSheet {
     static func convert(_ url: URL, into folder: URL, pose: Pose) throws -> URL? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(source) == 1,
               let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = info[kCGImagePropertyPixelWidth] as? Int, let height = info[kCGImagePropertyPixelHeight] as? Int, width * height <= 40_000_000,
+              let width = info[kCGImagePropertyPixelWidth] as? Int, let height = info[kCGImagePropertyPixelHeight] as? Int, width > 0, height > 0, width <= 40_000_000 / height,
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil), var pixels = Pixels(image), removeBackdrop(&pixels) else { return nil }
         removeLines(&pixels)
         let frames: [CGImage]
         if let grid = grid(of: pixels) { frames = cut(pixels, grid, stands: pose != .held) } else if let single = trimmed(pixels) { frames = [single] } else { return nil }
         guard !frames.isEmpty else { return nil }
-        // Resting needs three poses only. The rest is made from them when the icon is loaded.
-        let rest = pose == .idle ? restingPoses(frames) : nil
+        var rest = pose == .idle ? restingPoses(frames) : nil
+        if Pose.festive.contains(pose), let blink = blink(frames), blink.isResting {
+            rest = restingSequence(frames)
+        }
         let target = folder.appending(path: "\(pose.rawValue)-\(UUID().uuidString.prefix(8))" + (rest == nil ? ".png" : Resting.mark))
         try write(rest ?? sequence(frames, for: pose), to: target)
         return target
@@ -218,7 +220,7 @@ enum SpriteSheet {
         /// Where the figure stands: the middle of its lowest part, measured from the corner of its cell.
         func feet(_ cell: (x: Range<Int>, y: Range<Int>)) -> (x: Double, y: Double) {
             guard let content = pixels.content(in: cell) else { return (0, 0) }
-            let low = content.y.upperBound - max(2, content.y.count / 10)..<content.y.upperBound
+            let low = content.y.upperBound - max(1, content.y.count / 10)..<content.y.upperBound
             var sum = 0.0, count = 0.0
             for y in low { for x in content.x where pixels.bytes[(y * pixels.width + x) * 4 + 3] > 40 { sum += Double(x); count += 1 } }
             return ((count > 0 ? sum / count : 0) - Double(cell.x.lowerBound), Double(content.y.upperBound - cell.y.lowerBound))
@@ -256,6 +258,34 @@ enum SpriteSheet {
         return pixels.image()?.cropping(to: CGRect(x: content.x.lowerBound, y: content.y.lowerBound, width: content.x.count, height: content.y.count))
     }
 
+    /// A generator may redraw a few outlines. Compare the ink, not the empty space around it, at a fixed size.
+    static func sample(_ image: CGImage) -> Pixels? {
+        let w = min(400, max(1, Int(200 * Double(image.width) / Double(image.height))))
+        guard let pen = CGContext(data: nil, width: w, height: 200, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        pen.interpolationQuality = .medium
+        pen.draw(image, in: CGRect(x: 0, y: 0, width: w, height: 200))
+        return pen.makeImage().flatMap(Pixels.init)
+    }
+
+    static func difference(_ a: Pixels, _ b: Pixels) -> Double {
+        guard a.width == b.width, a.height == b.height else { return 1 }
+        var ink = 0, changed = 0
+        for i in stride(from: 0, to: a.bytes.count, by: 4) where max(a.bytes[i + 3], b.bytes[i + 3]) > 40 {
+            ink += 1
+            for j in i...i + 3 where abs(Int(a.bytes[j]) - Int(b.bytes[j])) > 48 { changed += 1; break }
+        }
+        return ink == 0 ? 1 : Double(changed) / Double(ink)
+    }
+
+    /// Cutting has already lined up the feet. A mask may hide the blink completely.
+    static func blink(_ frames: [CGImage]) -> (isResting: Bool, closes: Bool)? {
+        guard frames.count == 7, let a = sample(frames[0]), let b = sample(frames[1]), let c = sample(frames[2]) else { return nil }
+        let change = max(difference(a, b), difference(a, c), difference(b, c))
+        guard change <= 0.08 else { return (false, false) }
+        let closes = Outfit.Face(Array(frames.prefix(3)))?.concentrated == true
+        return (closes || change < 0.005, closes)
+    }
+
     // MARK: Timing
 
     /// Puts the frames in playing order with their durations. Evenly timed, everything would look like a machine: a breath is
@@ -266,6 +296,10 @@ enum SpriteSheet {
         if pose == .listening { return frames.map { ($0, 0.20) } }
         // Lingers on the last frame, which is usually the one that shows something.
         return frames.enumerated().map { ($0.element, $0.offset == frames.count - 1 ? 0.45 : 0.14) }
+    }
+
+    static func restingSequence(_ frames: [CGImage]) -> [(image: CGImage, seconds: Double)] {
+        Array(zip(frames, [4, 0.08, 0.10, 0.25, 0.32, 0.32, 0.30]))
     }
 
     /// Standing with the eyes open, half closed and closed, where the script of an idle sheet puts them. In a file of their own

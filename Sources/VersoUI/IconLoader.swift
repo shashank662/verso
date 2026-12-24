@@ -13,6 +13,9 @@ public struct IconFrames: Sendable {
     /// Pixels per point.
     public let scale: CGFloat
 
+    /// A long hold between breaths needn’t raise the rate of the whole loop.
+    var preferredRate: Float?
+
     public var isAnimated: Bool { images.count > 1 }
     /// Seconds for one round.
     public var length: Double { durations.reduce(0, +) }
@@ -45,6 +48,7 @@ public struct IconFrames: Sendable {
 
     /// The slowest rate that shows every image on time. 60 and 120 Hz screens can both keep all of these evenly.
     var frameRate: Float {
+        if let preferredRate { return preferredRate }
         let even = [10.0, 12, 15, 20, 30].first { rate in
             durations.allSatisfy { let ticks = $0 * rate; return ticks > 0.9 && abs(ticks - ticks.rounded()) < 0.02 }
         }
@@ -89,13 +93,13 @@ public enum IconLoader {
     public static func load(_ url: URL, size: CGFloat, scale: CGFloat, background: IconBackground, cartoon: Bool = false) throws -> IconFrames {
         let longest = Double(size * scale), side = longest.isFinite ? Int(min(max(longest.rounded(), 1), maxSide)) : 1
         // Everything but the result is gone when this returns, even on threads that don't clean up after themselves.
-        let (images, durations) = try autoreleasepool { try frames(of: read(url), side: side, background: background, cartoon: cartoon) }
+        let (images, durations) = try autoreleasepool { try frames(of: read(url), side: side, background: background, cartoon: cartoon, keepPoses: Resting.applies(to: url)) }
         return IconFrames(images: images, durations: durations, scale: scale.isFinite && scale > 0 ? scale : 1)
     }
 
-    private static func frames(of file: Data, side: Int, background: IconBackground, cartoon: Bool) throws -> ([CGImage], [Double]) {
+    private static func frames(of file: Data, side: Int, background: IconBackground, cartoon: Bool, keepPoses: Bool) throws -> ([CGImage], [Double]) {
         let reel = try Reel(file, side: side)
-        let survey = try Survey(of: reel, removing: background == .remove)
+        let survey = try Survey(of: reel, removing: background == .remove, keepPoses: keepPoses)
         guard !survey.box.isEmpty else { throw IconProblem.unreadable }
 
         let artist = cartoon ? Cartoon(space: reel.space, side: side) : nil
@@ -109,7 +113,7 @@ public enum IconLoader {
                 let image = try stamp.press(artist?.finish(part, stamp) ?? part)
                 // Small changes can vanish when the picture shrinks.
                 let bytes = image.dataProvider?.data as Data?
-                if !images.isEmpty, let last, last == bytes { durations[durations.count - 1] += shot.duration; return }
+                if !keepPoses, !images.isEmpty, let last, last == bytes { durations[durations.count - 1] += shot.duration; return }
                 last = bytes
                 images.append(image)
                 durations.append(shot.duration)
@@ -315,20 +319,20 @@ private final class Reel {
 
 /// One look at every frame, before any of them is made ready for the screen.
 private struct Survey {
-    /// Without repeats.
+    /// In a resting sheet even identical pictures have places in the script.
     let shots: [IconShot]
     /// What is visible in at least one frame. The same for all of them, so the icon doesn't jitter.
     let box: Box
     /// The subject stands alone, without a background.
     let isCutOut: Bool
 
-    init(of reel: Reel, removing: Bool) throws {
+    init(of reel: Reel, removing: Bool, keepPoses: Bool) throws {
         let now = try reel.bitmap(), before = try reel.bitmap()
         var shots: [IconShot] = [], whole = Box.empty(now)
         for (index, delay) in reel.delays.enumerated() {
             try autoreleasepool {
                 now.draw(try reel.picture(at: index))
-                if index > 0, now.isSame(as: before) { shots[shots.count - 1].duration += delay; return }
+                if !keepPoses, index > 0, now.isSame(as: before) { shots[shots.count - 1].duration += delay; return }
                 before.copy(now)
                 now.stretch(&whole)
                 var shot = IconShot(index: index, duration: delay)

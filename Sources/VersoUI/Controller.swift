@@ -49,6 +49,9 @@ public final class Controller {
     private var iconLoad: Task<Void, Never>?
     private var outfitDate = Date.now
     private var outfitPose: Pose?
+    private var trying: Pose?
+    private var tryOn: Task<Void, Never>?
+    var tryOnTime = Duration.seconds(20)
     private var fitting: Outfit.Fitting?
     private var actLoad: Task<Void, Never>?
     private var glassWatch: NSKeyValueObservation?, nightWatch: NSKeyValueObservation?
@@ -142,6 +145,8 @@ public final class Controller {
         isLeaving = true
         engine.stop()
         isStopped = true
+        stopTrying()
+        actLoad?.cancel()
         model.flush()
         prefs.announcedUntil = lastLook
         prefs.flush()
@@ -192,6 +197,10 @@ public final class Controller {
         model.useIcon = { [weak self] in self?.useIcon($0) }
         // Quietly while somebody is setting up, where it can be seen anyway.
         model.happy = { [weak self] in if self?.welcome?.isVisible != true { self?.perform($0, else: .happy) } }
+        model.removeResting = { [weak self] pose in
+            guard let self else { return }
+            wear(nil, for: pose, prefs.persona.name, resting: true)
+        }
         model.usePose = { [weak self] in self?.usePose($0, $1) }
         model.choosePose = { [weak self] in self?.choosePose($0) }
         // One that would go on for as long as something takes is only shown for a moment.
@@ -204,7 +213,10 @@ public final class Controller {
         model.connect = { [weak self] in if $0 == .gitlab { await self?.connectGitLab() } else { self?.connectWispr() } }
         model.tryFestival = { [weak self] festival in
             guard let self else { return }
+            if trying != nil { actLoad?.cancel(); actLoad = nil; iconWindow.endPerformance() }
+            clearScenery()
             show(festival, on: festival.next(from: .now, calendar: store.calendar).map { WrapUp.day($0, self.store.calendar) } ?? "")
+            tryOutfit(festival.pose)
         }
         model.recordShortcut = { [weak self] isRecording in
             guard let self, !isTest else { return }
@@ -543,12 +555,38 @@ public final class Controller {
 
     private var season: Pose? {
         guard prefs.celebrates, prefs.dressesUp, !isCareful else { return nil }
-        return Festival.outfit(on: outfitDate, calendar: store.calendar, but: prefs.skippedDays)?.pose
+        return trying ?? Festival.outfit(on: outfitDate, calendar: store.calendar, but: prefs.skippedDays)?.pose
     }
 
     private func refreshOutfit() {
-        let pose = season, file = pose.flatMap { prefs.poses[$0.rawValue] }
+        if !prefs.dressesUp || !prefs.celebrates { stopTrying() }
+        let pose = season, file = pose.flatMap(prefs.persona.outfit)
         if prefs.iconFile == nil ? pose != outfitPose : file != fitting?.festive.lastPathComponent { loadIcon() }
+    }
+
+    private func stopTrying() {
+        tryOn?.cancel()
+        tryOn = nil
+        trying = nil
+    }
+
+    /// Start the twenty seconds when the celebration is over and the outfit is ready. Nothing is saved.
+    private func tryOutfit(_ pose: Pose) {
+        stopTrying()
+        guard !isStopped, !isCareful, prefs.celebrates, prefs.dressesUp, prefs.iconFile != nil, prefs.persona.outfit(pose) != nil else { refreshOutfit(); return }
+        trying = pose
+        loadIcon()
+        tryOn = Task { [weak self, actLoad, iconLoad, tryOnTime] in
+            await actLoad?.value
+            guard !Task.isCancelled else { return }
+            await self?.iconWindow.performance?.value
+            await iconLoad?.value
+            guard !Task.isCancelled else { return }
+            try? await Task.sleep(for: tryOnTime)
+            guard !Task.isCancelled, let self else { return }
+            stopTrying()
+            refreshOutfit()
+        }
     }
 
     private func loadIcon() {
@@ -566,7 +604,7 @@ public final class Controller {
         }
         let url = store.home.icon.appending(path: name), size = prefs.iconSize, background = prefs.iconBackground, isCartoon = prefs.isCartoon
         let scale = iconWindow.screen?.backingScaleFactor ?? 2, isResting = Resting.applies(to: url) && background != .circle
-        if let pose = outfitPose, let file = prefs.poses[pose.rawValue] {
+        if let pose = outfitPose, let file = prefs.persona.outfit(pose) {
             let festive = store.home.icon.appending(path: file)
             if fitting?.idle != url || fitting?.festive != festive { fitting = Outfit.Fitting(idle: url, festive: festive) }
         } else { fitting = nil }
@@ -625,6 +663,7 @@ public final class Controller {
         guard name != prefs.persona.name, prefs.persona(named: name) != nil else { return }
         actLoad?.cancel(); actLoad = nil
         iconWindow.endPerformance()
+        stopTrying()
         prefs.become(name)
         isArriving = true
         loadIcon()
@@ -666,7 +705,7 @@ public final class Controller {
     func forget(_ name: String) {
         guard prefs.personas.count > 1, let gone = prefs.persona(named: name) else { return }
         let wasHere = prefs.persona.name == gone.name
-        if wasHere { iconWindow.endPerformance() }
+        if wasHere { stopTrying(); actLoad?.cancel(); actLoad = nil; iconWindow.endPerformance() }
         prefs.forget(gone.name)
         gone.files.forEach(removePicture)
         if wasHere { isArriving = true; loadIcon() }
@@ -675,12 +714,13 @@ public final class Controller {
     private func removePicture(_ name: String) { try? FileManager.default.removeItem(at: store.home.icon.appending(path: name)) }
 
     /// Gives a character a new picture for an occasion, or none, and throws the old one away.
-    private func wear(_ file: String?, for pose: Pose, _ who: String) {
+    private func wear(_ file: String?, for pose: Pose, _ who: String, resting: Bool = false) {
         // Gone while the picture was being read.
         guard let before = prefs.persona(named: who) else { file.map(removePicture); return }
-        prefs.change(before.name) { if pose == .idle { $0.file = file } else { $0.poses[pose.rawValue] = file } }
-        if pose == .idle, before.name == prefs.persona.name { loadIcon() }
-        (pose == .idle ? before.file : before.poses[pose.rawValue]).map(removePicture)
+        var old: String?
+        prefs.change(before.name) { old = $0.wear(file, for: pose, resting: resting) }
+        if pose == .idle, before.name == prefs.persona.name { stopTrying(); loadIcon() }
+        old.map(removePicture)
     }
 
     // MARK: Animations for occasions
@@ -721,14 +761,16 @@ public final class Controller {
             switch await Self.importPicture(url, pose: pose, into: folder, background: .keep) {
             case .success(let name):
                 wear(name, for: pose, who)
-                if who == prefs.persona.name { perform([pose], else: nil, for: pose.rounds == nil ? 2 : nil) }
+                guard who == prefs.persona.name else { return }
+                if name.hasSuffix(Resting.mark), let festival = Festival.allCases.first(where: { $0.pose == pose }) { model.tryFestival(festival) }
+                else { perform([pose], else: nil, for: pose.rounds == nil ? 2 : nil) }
             case .failure(let problem): say(SpeechNote(title: "I can’t use that one", text: problem.message, tint: Theme.warn, lasts: 6))
             }
         }
     }
 
     /// Sheets that belong together, and whose they are.
-    struct SheetSet: Sendable, Equatable { var name: String; var sheets: [Pose: URL] }
+    struct SheetSet: Sendable, Equatable { var name: String; var sheets: [Pose: URL]; var rests: [Pose: URL] = [:] }
 
     /// They are named after their occasions, the way they come from whoever made them. They can be in the folder itself, in
     /// "sheets" inside of it, or in one folder for each character.
@@ -739,8 +781,12 @@ public final class Controller {
             // "sheets" is not a name. The folder it is in has one.
             let owner = folder.lastPathComponent.lowercased() == "sheets" ? folder.deletingLastPathComponent() : folder
             for place in [folder, folder.appending(path: "sheets", directoryHint: .isDirectory)] {
-                let found = inside(place).filter { !isFolder($0) }.compactMap { url in Pose(rawValue: url.deletingPathExtension().lastPathComponent.lowercased().trimmingCharacters(in: .whitespaces)).map { ($0, url) } }
-                if !found.isEmpty { return SheetSet(name: owner.lastPathComponent, sheets: Dictionary(found, uniquingKeysWith: { first, _ in first })) }
+                var set = SheetSet(name: owner.lastPathComponent, sheets: [:])
+                for url in inside(place) where !isFolder(url) {
+                    guard let (pose, resting) = Pose.sheet(url.deletingPathExtension().lastPathComponent) else { continue }
+                    if resting { set.rests[pose] = set.rests[pose] ?? url } else { set.sheets[pose] = set.sheets[pose] ?? url }
+                }
+                if !set.sheets.isEmpty || !set.rests.isEmpty { return set }
             }
             return nil
         }
@@ -762,6 +808,7 @@ public final class Controller {
                 return
             }
             var refused: [String] = [], learned: [Pose] = [], arrived: [String] = [], who = current
+            var preview: (who: String, pose: Pose)?
             for set in sets {
                 let isKnown = prefs.persona(named: set.name) != nil
                 func add(_ pose: Pose, _ url: URL) async -> String? {
@@ -781,8 +828,12 @@ public final class Controller {
                     // Without a picture to stand there with, the others would end up with somebody else.
                     continue
                 }
-                for (pose, url) in set.sheets.sorted(by: { $0.key.rawValue < $1.key.rawValue }) where pose != .idle {
-                    if let file = await add(pose, url) { wear(file, for: pose, who); learned.append(pose) }
+                for (pose, url) in (Array(set.sheets) + Array(set.rests)).sorted(by: { $0.key.rawValue < $1.key.rawValue }) where pose != .idle {
+                    if let file = await add(pose, url) {
+                        wear(file, for: pose, who)
+                        learned.append(pose)
+                        if file.hasSuffix(Resting.mark) { preview = (who, pose) }
+                    }
                 }
             }
             let trouble = refused.isEmpty ? "" : "These didn’t work: \(refused.prefix(6).joined(separator: ", "))\(refused.count > 6 ? " and \(refused.count - 6) more" : "")."
@@ -792,7 +843,12 @@ public final class Controller {
                 say(SpeechNote(title: arrived.count == 1 ? "\(last) is here" : "\(arrived.count) characters are here", text: (moves + trouble).trimmingCharacters(in: .whitespaces), tint: refused.isEmpty ? Theme.good : Theme.warn, lasts: 8))
             } else {
                 say(SpeechNote(title: learned.isEmpty ? "I can’t use these" : learned.count == 1 ? "\(who) has a new move" : "\(who) has \(learned.count) new moves", text: trouble, tint: learned.isEmpty ? Theme.warn : Theme.good, lasts: 8))
-                if who == prefs.persona.name, let first = learned.first(where: { $0.rounds != nil }) { perform([first], else: nil) }
+                if preview == nil, who == prefs.persona.name, let first = learned.first(where: { $0.rounds != nil }) { perform([first], else: nil) }
+            }
+            if let preview, preview.who == prefs.persona.name {
+                // Keep the count of new moves in the bubble.
+                perform([preview.pose], else: nil)
+                tryOutfit(preview.pose)
             }
         }
     }

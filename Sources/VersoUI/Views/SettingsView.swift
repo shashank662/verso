@@ -57,7 +57,12 @@ struct SettingsView: View {
                         .font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 8) {
                         Button("Copy one prompt for all of them") { model.copy(Pose.promptForAll) }.buttonStyle(QuietButtonStyle())
-                        if !prefs.poses.isEmpty { Button("Remove all") { for pose in Pose.allCases where prefs.poses[pose.rawValue] != nil { model.usePose(pose, nil) } }.buttonStyle(QuietButtonStyle(tint: Theme.late)) }
+                        if !prefs.poses.isEmpty {
+                            Button("Remove all") {
+                                for pose in Pose.allCases where prefs.poses[pose.rawValue] != nil { model.usePose(pose, nil) }
+                                for pose in Pose.festive where prefs.poses[pose.restKey] != nil { model.removeResting(pose) }
+                            }.buttonStyle(QuietButtonStyle(tint: Theme.late))
+                        }
                     }
                     ForEach([("Big moments", Pose.moves), ("Everyday", Pose.everyday), ("Any alert", Pose.alerts), ("By kind of watch", Pose.watches)], id: \.0) { group in
                         Text(group.0).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.ink2)
@@ -74,6 +79,7 @@ struct SettingsView: View {
                         }
                         Text("Click a day to see it now. Right-click the ones you don’t celebrate.").font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 126), spacing: 8)], spacing: 8) { ForEach(Festival.allCases.filter { !prefs.skippedDays.contains($0.rawValue) }) { PoseSlot(pose: $0.pose, model: model, festival: $0) } }
+                        Button("Copy one prompt for all resting states") { model.copy(Pose.allResting) }.buttonStyle(QuietButtonStyle())
                         if !prefs.skippedDays.isEmpty {
                             FlowLayout(spacing: 6) { ForEach(Festival.allCases.filter { prefs.skippedDays.contains($0.rawValue) }) { day in Button("Add \(day.title)") { prefs.skippedDays.remove(day.rawValue) }.buttonStyle(QuietButtonStyle(tint: Theme.ink3)) } }
                         }
@@ -385,7 +391,9 @@ struct PoseSlot: View {
     @State private var picture: NSImage?
 
     var body: some View {
-        let file = model.prefs.poses[pose.rawValue]
+        let celebration = model.prefs.poses[pose.rawValue], rest = model.prefs.poses[pose.restKey]
+        let file = celebration ?? rest
+        let remove = festival == nil ? "Remove" : celebration == nil ? "Remove resting state" : "Remove celebration"
         let title = festival?.title ?? pose.title
         Button { if let festival { model.tryFestival(festival) } else if file == nil { model.choosePose(pose) } else { model.tryPose(pose) } } label: {
             HStack(spacing: 8) {
@@ -396,7 +404,17 @@ struct PoseSlot: View {
                 .frame(width: 34, height: 34)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(file == nil && festival == nil ? Theme.ink2 : Theme.ink).lineLimit(festival == nil ? 2 : 1).multilineTextAlignment(.leading)
-                    if let day = festival?.next(from: .now, calendar: model.calendar) { Text(day, format: .dateTime.day().month().year()).font(.system(size: 10.5)).foregroundStyle(Theme.ink3).lineLimit(1) }
+                    if let festival {
+                        HStack(spacing: 3) {
+                            if let day = festival.next(from: .now, calendar: model.calendar) {
+                                ViewThatFits(in: .horizontal) {
+                                    Text(day, format: .dateTime.day().month().year()).fixedSize()
+                                    Text(day, format: .dateTime.day().month()).lineLimit(1)
+                                }
+                            }
+                            if rest != nil { Image(systemName: "wind").help("Has a resting state") }
+                        }.font(.system(size: 10.5)).foregroundStyle(Theme.ink3)
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -407,12 +425,16 @@ struct PoseSlot: View {
         }
         .buttonStyle(.plain)
         .help(festival != nil ? "See it now" : file == nil ? "Choose an animation for “\(pose.title)”" : "Play it")
-        .accessibilityLabel("\(title) animation, \(file == nil ? "none yet" : "set")")
+        .accessibilityLabel("\(title) animation, \(celebration == nil ? "none yet" : "set")\(rest == nil ? "" : ", has a resting state")")
         .overlay(alignment: .trailing) {
             RowButtons(when: isHovering) {
                 IconButton(symbol: "doc.on.doc", name: "Copy a prompt for this animation", size: 22) { model.copy(pose.prompt) }
                 if festival != nil, file == nil { IconButton(symbol: "plus", name: "Choose an animation", size: 22) { model.choosePose(pose) } }
-                if file != nil { IconButton(symbol: "xmark", name: "Remove", size: 22) { model.usePose(pose, nil) } }
+                if file != nil {
+                    IconButton(symbol: "xmark", name: remove, size: 22) {
+                        if celebration != nil { model.usePose(pose, nil) } else { model.removeResting(pose) }
+                    }
+                }
             }
             .padding(.trailing, 4)
         }
@@ -425,8 +447,12 @@ struct PoseSlot: View {
         .contextMenu {
             Button("Choose…") { model.choosePose(pose) }
             Button("Copy prompt") { model.copy(pose.prompt) }
-            if let festival { Button("I don’t celebrate this") { model.prefs.skippedDays.insert(festival.rawValue) } }
-            if file != nil { Button("Remove", role: .destructive) { model.usePose(pose, nil) } }
+            if let festival {
+                Button("Copy prompt for resting") { model.copy(pose.restingPrompt) }
+                Button("I don’t celebrate this") { model.prefs.skippedDays.insert(festival.rawValue) }
+            }
+            if celebration != nil { Button(remove, role: .destructive) { model.usePose(pose, nil) } }
+            if rest != nil { Button("Remove resting state", role: .destructive) { model.removeResting(pose) } }
         }
         .task(id: file) {
             guard let file else { picture = nil; return }

@@ -107,8 +107,155 @@ extension Drive {
         await eventually("the next day the outfit is gone") { icon.outfitExtent == nil }
     }
 
+    /// The same day gets two sheets. The tall glass belongs to the gesture, never to the celebration.
+    private static func restingDays() async throws {
+        let place = Home(root: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory))
+        try Store(home: place).set("icon.size", "46")
+        let controller = try await makeController(demo: false, at: place), prefs = controller.prefs, model = controller.model, window = controller.iconWindow
+        let icon = window.icon, home = controller.store.home, folder = home.root.appending(path: "Blue", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: home.icon, withIntermediateDirectories: true)
+        let usual = Sheets.draw(1, 1, count: 1, size: CGSize(width: 140, height: 160), backdrop: .clear)
+        _ = try Sheets.save(usual, home.icon.appending(path: "still.png"))
+        let party = folder.appending(path: "christmas.png")
+        try SpriteSheet.write([(usual, 0.35), (Sheets.draw(1, 1, count: 1, size: CGSize(width: 140, height: 160), backdrop: .clear, tall: 0.8), 0.4)], to: party)
+        try FileManager.default.copyItem(at: party, to: home.icon.appending(path: "party.png"))
+        prefs.add(Persona(name: "Blue", file: "still.png", poses: ["christmas": "party.png"]))
+        prefs.become("Blue")
+        prefs.usesBubble = true
+        prefs.wrapsUp = false
+        prefs.panelSizes[AppModel.Tab.ideas.rawValue] = CGSize(width: 440, height: 380)
+        func day(_ n: Int) -> Date { Due(text: "2026-12-\(n)")!.date(calendar: controller.store.calendar) }
+        controller.start(now: day(18))
+        icon.setMoving(true)
+        func gestures(_ window: IconWindow) -> Bool { abs((window.icon.art.animation(forKey: "frames")?.duration ?? 0) - 77.47) < 0.01 }
+        let rest = folder.appending(path: "CHRISTMAS_rest.png")
+        try drawRest(to: rest)
+        expect(controller.tryOnTime == .seconds(20), "twenty seconds to see the gesture")
+        controller.tryOnTime = .seconds(1)
+        model.usePose(.christmas, rest)
+        await eventually("a drop tries on the celebration") { window.isPerforming && prefs.poses["christmas.rest"] != nil }
+        await eventually("then the resting state even out of season") { !window.isPerforming && gestures(window) }
+        expect(prefs.poses["christmas"] == "party.png" && prefs.poses["christmas.rest"]?.hasSuffix(Resting.mark) == true, "two pictures, each in its own place")
+        expect(icon.art.animation(forKey: "weight") != nil && window.figure.height > icon.stance.height + 4, "the glass rises and leans with the body", "\(window.figure.height), \(icon.stance.height), \(icon.art.animationKeys() ?? [])")
+        icon.setMoving(false)
+        expect(icon.art.animation(forKey: "frames") == nil && icon.art.animation(forKey: "weight") == nil && icon.art.contents != nil, "when motion stops the first picture stays")
+        let motion = MotionPolicy { icon.setMoving($0) }
+        motion.motion = .hover
+        expect(!motion.isMoving, "no pointer, no gesture")
+        motion.isHovering = true
+        motion.motion = .never
+        expect(!motion.isMoving && icon.art.animation(forKey: "frames") == nil, "never means no gesture even under the pointer")
+        Motion.reducedForTests = true
+        motion.motion = .always
+        expect(!motion.isMoving && icon.art.contents != nil, "Reduce Motion keeps the first picture")
+        Motion.reducedForTests = nil
+        icon.setMoving(true)
+        controller.say(SpeechNote(title: "A toast", text: "Here’s to you!"))
+        expect(controller.bubble.map { $0.frame.minY + Balloon.room >= window.figure.maxY } == true, "the bubble stays above the glass")
+        await eventually("back to the ordinary picture") { icon.outfitExtent == nil }
+        controller.notes.forEach(controller.dismiss)
+        controller.tryOnTime = .seconds(20)
+        controller.showPanel(.ideas, settings: true)
+        if let panel = controller.panel {
+            let hands = Hands(window: panel), label = "Christmas animation, set, has a resting state"
+            if let slot = await hands.waitFor(label) {
+                hands.scroll(to: slot.frame)
+                await pause(300)
+                if let folder = ProcessInfo.processInfo.environment["VERSO_SNAPS"] { Shell2.shoot(panel, "\(folder)/resting-days.png") }
+                await hands.click(label)
+            } else { expect(false, "the day says it has both sheets") }
+            controller.closePanel()
+        }
+        await eventually("clicking the date plays the celebration first") { window.isPerforming }
+        await eventually("then the gesture") { !window.isPerforming && gestures(window) }
+        model.tryFestival(.holi)
+        await eventually("another day takes over") { icon.outfitExtent == nil }
+        model.tryFestival(.christmas)
+        await eventually("back for another look") { gestures(window) }
+        prefs.dressesUp = false
+        await eventually("switching off removes the preview") { icon.outfitExtent == nil }
+        prefs.dressesUp = true
+        controller.celebrate(now: day(22))
+        await eventually("in season the resting state wins") { gestures(window) }
+        let old = prefs.poses["christmas.rest"] ?? ""
+        model.removeResting(.christmas)
+        await eventually("the celebration still supplies a costume") { icon.outfitExtent != nil && !gestures(window) }
+        expect(!FileManager.default.fileExists(atPath: home.icon.appending(path: old).path) && prefs.poses["christmas"] == "party.png", "only the resting file went")
+        controller.celebrate(now: day(18))
+        icon.onFolder(folder)
+        await eventually("the folder brings both back", seconds: 12) { !model.isDressing && gestures(window) }
+        expect(controller.notes.first?.title.contains("2 new moves") == true && prefs.poses.count == 2, "both count as moves")
+        controller.chooseSpider()
+        controller.become("Blue")
+        await eventually("switching characters ended the preview") { !(icon.art is MascotLayer) && icon.outfitExtent == nil }
+        controller.celebrate(now: day(25))
+        await eventually("the special day still has its celebration") { window.isPerforming }
+        await eventually("the outfit stays when it ends") { !window.isPerforming && gestures(window) }
+        model.usePose(.christmas, nil)
+        expect(prefs.poses.count == 1 && prefs.poses["christmas.rest"] != nil && gestures(window), "remove just the celebration")
+        controller.celebrate(now: day(18))
+        await eventually("alone it comes off out of season too") { icon.outfitExtent == nil }
+        model.tryFestival(.christmas)
+        await eventually("a resting state alone can be tried on") { gestures(window) && !window.isPerforming }
+        controller.stop()
+        window.orderOut(nil)
+        controller.bubble?.orderOut(nil)
+        let again = try await makeController(demo: false, at: home)
+        defer { finish(again) }
+        again.start(now: day(18))
+        again.iconWindow.icon.setMoving(true)
+        await eventually("quitting lost the preview") { !(again.iconWindow.icon.art is MascotLayer) && again.iconWindow.icon.outfitExtent == nil }
+        again.celebrate(now: day(23))
+        await eventually("the resting sheet survived a restart") { gestures(again.iconWindow) }
+        again.model.removeResting(.christmas)
+        await eventually("neither sheet is left") { again.prefs.poses.isEmpty && again.iconWindow.icon.outfitExtent == nil }
+    }
+
+    private static func drawRest(to url: URL, fault: String = "") throws {
+        let pen = CGContext(data: nil, width: 1200, height: 600, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        pen.setFillColor(CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1))
+        pen.fill(CGRect(x: 0, y: 0, width: 1200, height: 600))
+        for i in 0..<7 {
+            let x = CGFloat(i % 4 * 300 + 150), y = CGFloat(i < 4 ? 320 : 20)
+            pen.saveGState()
+            pen.translateBy(x: x + (fault == "feet" && i == 6 ? 30 : 0), y: y)
+            if fault == "size" && i == 6 { pen.scaleBy(x: 0.7, y: 0.7) }
+            Sheets.figure(pen, 0, 0, 220, arm: 0)
+            pen.setFillColor(CGColor(gray: 0, alpha: 1))
+            let h = CGFloat(i < 3 && fault != "eyes" ? 16 - i * 6 : 16)
+            for eye in [-26.0, 12] { pen.fill(CGRect(x: eye, y: 166 - h / 2, width: 14, height: h)) }
+            pen.setFillColor(Theme.hex(0xFF9922).cgColor)
+            if fault == "drawing" && i == 1 { pen.fill(CGRect(x: -40, y: 30, width: 80, height: 120)) }
+            if i > 2 && fault != "gesture" {
+                let lift = fault == "ends" && i == 5 ? 4 : i
+                pen.fill(CGRect(x: lift == 5 ? 80 : 57, y: [142, 230, 201, 75][lift - 3], width: 28, height: 34))
+            }
+            if fault == "edge" && i == 3 { pen.fill(CGRect(x: 124, y: 80, width: 26, height: 22)) }
+            pen.restoreGState()
+        }
+        _ = try Sheets.save(pen.makeImage()!, url)
+    }
+
+    private static func checkResting() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let sheet = folder.appending(path: "christmas-rest.png")
+        for (fault, words) in [("", ""), ("drawing", "Frames 1 to 3 have to be the same drawing. Only the eyelids change."), ("eyes", "Close the eyes"), ("ends", "opposite ends"), ("gesture", "small gesture"), ("feet", "both feet"), ("size", "different size"), ("edge", "edge of its cell")] {
+            try drawRest(to: sheet, fault: fault)
+            let problems = try SheetTool.problems(sheet, .christmas, folder, resting: true)
+            expect(fault.isEmpty ? problems.isEmpty : problems.contains { $0.contains(words) }, "advice for “\(fault)”", problems.joined(separator: " "))
+        }
+    }
+
     /// Christmas, Diwali and the others.
     static func days() async throws {
+        let part = ProcessInfo.processInfo.environment["VERSO_PART"]
+        // Checking eight full sheets is a journey of its own in a debug build.
+        if part == "check" { try checkResting(); return }
+        if part == nil || part == "resting" { try await restingDays() }
+        if part == "resting" { return }
         try await outfits()
         let length = Scenery.length
         Scenery.length = 1.2

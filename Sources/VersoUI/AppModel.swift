@@ -113,6 +113,7 @@ public final class AppModel {
     @ObservationIgnored var recordShortcut: (Bool) -> Void = { _ in }
     /// Shows on the icon that something went well. Plays the first of these that has an animation.
     @ObservationIgnored var happy: ([Pose]) -> Void = { _ in }
+    @ObservationIgnored var removeResting: (Pose) -> Void = { _ in }
     @ObservationIgnored var usePose: (Pose, URL?) -> Void = { _, _ in }
     @ObservationIgnored var choosePose: (Pose) -> Void = { _ in }
     @ObservationIgnored var tryPose: (Pose) -> Void = { _ in }

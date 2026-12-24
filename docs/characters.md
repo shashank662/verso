@@ -93,6 +93,39 @@ SHEETS
 | guarding | You add a watch |
 | leaving, hello, doze, held | The end of the day, you are back, nobody is around, you drag it |
 | paint, send | It paints a dialog, or sends something to your phone |
-| christmas, newyear, sankranti, flag, holi, eid, rakhi, ganesh, dussehra, diwali | That day. `flag` is for Republic Day and Independence Day. The last calm picture of each is also what your character wears from three days before, so keep the hat on until the end |
+| christmas, newyear, sankranti, flag, holi, eid, rakhi, ganesh, dussehra, diwali | That day. `flag` is for Republic Day and Independence Day. Unless you add a resting sheet, the last calm picture of each is what your character wears from three days before, so keep the hat on until the end |
 
 No animation is ever shown for longer than about three seconds, whatever its file says.
+
+## At rest on special days
+
+Paste this into the same chat with the reference picture. Save the sheets as `christmas-rest.png`, `newyear-rest.png`, `sankranti-rest.png`, `flag-rest.png`, `holi-rest.png`, `rakhi-rest.png`, `ganesh-rest.png`, `dussehra-rest.png`, `diwali-rest.png` and `eid-rest.png`. Drop the folder on the figure or a single sheet on its day in Settings. Click the day to see the celebration, then watch for the small gesture about fifteen seconds later.
+
+```
+The attached picture shows my character. Make sprite sheets of exactly this character AT REST on special days: standing calmly in a festive outfit, with one small gesture. ONE sheet per message: make number 1 now, and each time I write a number, make that one. Never combine two.
+
+RULES FOR EVERY SHEET
+- Wide image, 2048 x 1024: 4 columns by 2 rows of equal cells. No lines, numbers or text.
+- 7 frames, left to right, top to bottom. The 8th cell, bottom right, stays empty: only background.
+- Frames 1, 2 and 3 are THE SAME DRAWING three times: standing relaxed, facing the viewer, a friendly look, already wearing and holding everything festive. Only the eyelids differ: 1 open, 2 half closed, 3 closed. Nothing else changes, not even a strand of hair.
+- Frames 4 to 7 are the gesture. It is small and calm, with arms and head only. 4 begins it. 5 and 6 are its two opposite ends and will alternate a few times. 7 is almost back in the pose of frame 1.
+- Legs and feet are the same in all 7 frames. No steps, no jumps, no turning around.
+- Same face, hair, clothes, colours, outlines and size in every frame. The character keeps its own clothes, the festive things are added to them.
+- Whole body visible, with clear green space above the hat and on all sides. Nothing crosses into the next cell.
+- Everything is held close to the body: no frame is wider than the character is tall. Nothing ever covers the eyes.
+- Modern 2D cartoon, clean outlines, flat colours with one soft shadow tone, as in the picture. No pixel art, no 3D, no blur.
+- Flames, light, powder and sparkles are small solid shapes with crisp edges, never see-through.
+- Background: one flat pure green #00FF00, no ground shadow. Use that green nowhere else.
+
+SHEETS
+1 Christmas: a red hat with white trim and a white bobble, a small present with a golden ribbon held in both hands. Gesture: 4 lifts the present to one ear, curious. 5 shakes it, present and bobble swing left. 6 present and bobble swing right, a grin. 7 lowers it again.
+2 New Year: a small shiny golden party hat, a paper streamer over one shoulder, a slim glass with a golden sparkling drink in one hand. Gesture: 4 raises the glass to the viewer. 5 the glass tips left, a few golden bubbles rise, a smile. 6 the glass tips right, a wide smile. 7 lowers it again.
+3 Makar Sankranti: a yellow scarf with red ends, a small red and yellow diamond kite on a short string. The kite floats right next to the head and is smaller than the head. Gesture: 4 tugs at the string. 5 the kite tips left, the eyes follow it. 6 the kite tips right, the eyes follow it. 7 the kite is calm again.
+4 Flag of India: a small flag on a short pole, held upright close to the shoulder. It is saffron on top, white with a small navy blue wheel in the middle and dark green #0B6623 at the bottom. A ribbon in the same three colours on the chest. Gesture: 4 the free hand goes to the heart. 5 the cloth waves up, a proud look. 6 the cloth waves down. 7 the hand is lowered again.
+5 Holi: pink, yellow and blue powder on hair, cheeks and clothes, a small bowl of pink powder in one hand. Gesture: 4 takes a pinch of powder. 5 a small pink puff hops from the fingers, delighted. 6 the puff is a little higher and rounder, laughing. 7 the hand is back at the bowl.
+6 Rakhi: a red and gold scarf, a red thread with a large golden flower around one wrist, held at chest height. Gesture: 4 raises the wrist and looks at it. 5 turns it left, a golden glint on the flower. 6 turns it right, a glint on its other side, a warm smile. 7 lowers it again.
+7 Ganesh Chaturthi: a garland of orange marigolds around the neck, a small brass plate of white modak dumplings in one hand. Gesture: 4 lifts one dumpling to the mouth. 5 chews with the left cheek full, eyes shut with joy. 6 chews with the right cheek full. 7 the hand is back at the plate, content.
+8 Dussehra: a red headband with a golden edge, a quiver of arrows on the back, a wooden bow held upright close to the body. Gesture: 4 takes an arrow from the quiver. 5 twirls it in the fingers, its golden tip points left. 6 the tip points right. 7 the arrow is back in the quiver.
+9 Diwali: a red and gold scarf, a small burning clay lamp on the open palm at chest height, warm light on the face. Gesture: 4 the other hand comes up to shield the flame. 5 the flame leans left. 6 the flame leans right and is brighter, a warm smile. 7 the hand is lowered again.
+10 Eid: an embroidered white cap, a small brass lantern with a warm glow in one hand. Gesture: 4 lifts the lantern and looks at it. 5 the lantern swings left, its light glints. 6 it swings right, a warm smile. 7 lowers it again.
+```

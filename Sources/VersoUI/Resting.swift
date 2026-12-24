@@ -7,7 +7,7 @@ import Foundation
 /// feet stay where they are. After that, two dozen small pictures are all there is. The window server shows them, no more than
 /// 20 a second, while this app sleeps.
 enum Resting {
-    /// Ends the names of files that hold the three poses needed for this: eyes open, half closed and closed.
+    /// Open, half closed and closed, with four more pictures for a special day.
     static let mark = ".rest.png"
     static func applies(to file: URL) -> Bool { file.lastPathComponent.hasSuffix(mark) }
 
@@ -47,6 +47,9 @@ enum Resting {
         return breath(1, blinks: 1) + breath(0.8, blinks: 0) + breath(1, blinks: 2) + breath(deepest, blinks: 1)
     }()
 
+    /// Picture numbers start at one in the prompt. Five and six swing back and forth three times.
+    static let gesture: [(frame: Int, seconds: Double)] = [(4, 0.25), (5, 0.32), (6, 0.32), (5, 0.32), (6, 0.32), (5, 0.32), (6, 0.32), (7, 0.30)]
+
     /// The same point at the feet in the drawing and on screen, in pixels from the top left. A hat needs room
     /// above the head, but the breath should still lift it just as far.
     struct Fit {
@@ -55,8 +58,9 @@ enum Resting {
     static let headroom = lift * deepest
 
     static func loop(_ poses: IconFrames, side: CGFloat, scale: CGFloat, fit: Fit? = nil) -> IconFrames? {
-        let sources = poses.images.prefix(3).compactMap(SpriteSheet.Pixels.init)
-        guard let first = sources.first else { return nil }
+        let pictures = poses.images.prefix(poses.images.count == 7 ? 7 : 3)
+        let sources = pictures.compactMap(SpriteSheet.Pixels.init)
+        guard let first = sources.first, sources.count == pictures.count else { return nil }
         let width: Int, height: Int, place: Fit
         if let fit {
             width = max(1, Int(side.rounded())); height = width
@@ -70,17 +74,35 @@ enum Resting {
             let bottom = Double(first.height) - (Double(first.height) - foot.y) / (1 + headroom)
             place = Fit(foot: foot, at: CGPoint(x: foot.x / ratio, y: bottom / ratio), height: Double(area.y.count), ratio: ratio * (1 + headroom))
         }
+        // Even behind a mask, the gesture has to start at picture four. Share identical pictures without losing their places.
+        let same = sources.indices.map { i in
+            (0..<i).first { sources[$0].width == sources[i].width && sources[$0].bytes == sources[i].bytes } ?? i
+        }
         var drawn: [Moment: CGImage] = [:]
+        func picture(_ i: Int, air: Int) -> CGImage? {
+            let key = Moment(air: air, eyes: same[i])
+            if let image = drawn[key] { return image }
+            let image = draw(sources[i], width, height, place, air: Double(air) / Double(steps))
+            drawn[key] = image
+            return image
+        }
         var images: [CGImage] = [], durations: [Double] = []
         for moment in moments {
-            if Task.isCancelled { return nil }
             // Without pictures for a blink, the eyes stay open.
-            let wanted = Moment(air: moment.air, eyes: min(moment.eyes, sources.count - 1))
-            guard let image = drawn[wanted] ?? draw(sources[wanted.eyes], width, height, place, air: Double(wanted.air) / Double(steps)) else { return nil }
-            drawn[wanted] = image
+            guard !Task.isCancelled, let image = picture(min(moment.eyes, sources.count - 1), air: moment.air) else { return nil }
             if images.last === image { durations[durations.count - 1] += 1 / rate } else { images.append(image); durations.append(1 / rate) }
         }
-        return IconFrames(images: images, durations: durations, scale: scale)
+        // Once after the first four breaths, at rest on either side. Reuse the very same pictures on every round.
+        if sources.count == 7 {
+            let breaths = images, times = durations
+            for step in gesture {
+                guard !Task.isCancelled, let image = picture(step.frame - 1, air: 0) else { return nil }
+                images.append(image)
+                durations.append(step.seconds)
+            }
+            for _ in 0..<4 { images += breaths; durations += times }
+        }
+        return IconFrames(images: images, durations: durations, scale: scale, preferredRate: Float(rate))
     }
 
     /// Draws one state of the breath. `air` is 0 when breathed out, 1 for an ordinary breath.

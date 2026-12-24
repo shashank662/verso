@@ -9,7 +9,7 @@ final class IconWindow: FloatingPanel {
     let icon: IconView
     /// Only there while an animation for an occasion plays.
     private(set) var stage: Stage?
-    private var performance: Task<Void, Never>?
+    private(set) var performance: Task<Void, Never>?
     private var playing: Act?
     /// An animation came to its own end.
     var onPerformed: () -> Void = {}

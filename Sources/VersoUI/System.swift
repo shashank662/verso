@@ -133,7 +133,7 @@ final class MotionPolicy {
     private func update() {
         let info = ProcessInfo.processInfo
         let wanted = motion == .always || (motion == .hover && isHovering)
-        let allowed = isScreenOn && isSessionActive && isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let allowed = isScreenOn && isSessionActive && isVisible && !Motion.isReduced
             && !info.isLowPowerModeEnabled && info.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
         let now = wanted && allowed
         if now != isMoving { isMoving = now; onChange(now) }

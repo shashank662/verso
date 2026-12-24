@@ -15,13 +15,24 @@ struct Persona: Codable, Equatable, Identifiable {
     var name: String
     /// The usual picture. nil is the built-in spider.
     var file: String?
-    /// Files for the occasions that have an animation of their own.
+    /// A celebration and its resting sheet can sit side by side, e.g. “christmas” and “christmas.rest”.
     var poses: [String: String] = [:]
     var background = IconBackground.keep.rawValue
     /// Gives a picture a hand-drawn finish.
     var isCartoon = false
     var id: String { name }
     var files: [String] { [file].compactMap { $0 } + poses.values }
+
+    /// Return just the file this one replaces, so none of the others is thrown away.
+    mutating func wear(_ name: String?, for pose: Pose, resting: Bool = false) -> String? {
+        if pose == .idle { let old = file; file = name; return old }
+        let key = resting || name?.hasSuffix(Resting.mark) == true ? pose.restKey : pose.rawValue
+        let old = poses[key]
+        poses[key] = name
+        return old
+    }
+
+    func outfit(_ pose: Pose) -> String? { poses[pose.restKey] ?? poses[pose.rawValue] }
 
     static let spider = "Spider"
 }
