@@ -233,6 +233,41 @@ struct PushoverTests {
         #expect(try await outcome(.text(#"{"status":1}"#, status: 500)) == .failed("Pushover isn’t working right now (500).", mayHaveArrived: true), "a yes that comes with an error is none")
     }
 
+    /// Should an answer ever repeat what Verso has sent, nobody gets to read a code in it, not even a part of one.
+    @Test func codesAreNeverRepeated() throws {
+        func said(_ reasons: String...) throws -> String {
+            let body = try JSONSerialization.data(withJSONObject: ["status": 0, "errors": reasons])
+            guard case .refused(let why) = Pushover.outcome(400, body, hiding: access) else { throw CheckProblem("It is a refusal") }
+            return why
+        }
+        let codes = [access.token, access.user, access.key]
+        /// Six letters in a row of any code, whatever their case.
+        func pieces(_ text: String) -> Set<String> { let text = Array(text.lowercased()); return Set(text.indices.dropLast(5).map { String(text[$0..<$0 + 6]) }) }
+        let secret = codes.map(pieces).reduce(Set()) { $0.union($1) }
+        #expect(!pieces("xx" + access.token.dropFirst(3).prefix(6).uppercased() + "yy").isDisjoint(with: secret), "(such a search does find something)")
+
+        func encoded(_ code: String, _ sign: String = "%") -> String { code.utf8.map { sign + String(format: "%02X", $0) }.joined() }
+        let disguises: [(String, (String) -> String)] = [
+            ("as it is", { $0 }), ("in capitals", { $0.uppercased() }), ("in small letters", { $0.lowercased() }), ("percent-encoded", { encoded($0) }), ("encoded in small letters", { encoded($0).lowercased() }),
+            ("encoded in part", { encoded(String($0.prefix(4))) + $0.dropFirst(4) }), ("encoded twice", { encoded($0, "%25") }), ("next to something that isn’t encoded properly", { "%zz" + encoded($0) + "%" }),
+            ("the first half", { String($0.prefix($0.count / 2)) }), ("the last half", { String($0.suffix($0.count / 2)) }), ("within a word", { "id" + $0 + "x" }),
+        ]
+        for code in codes {
+            for (name, disguise) in disguises { #expect(try said("The code \(disguise(code)) is not valid") == "Pushover says: The code … is not valid.", "\(name)") }
+            for sign in ["=", ":", "_", "/", "\"", "-"] { #expect(try said("a\(sign)\(code)\(sign)b") == "Pushover says: a\(sign)…\(sign)b.", "after “\(sign)”") }
+            // Wherever the reason is cut off
+            for length in 0...130 {
+                let why = try said(String(repeating: ".", count: length) + code + " is not valid", code)
+                #expect(pieces(why).isDisjoint(with: secret), "after \(length) others: \(why)")
+            }
+        }
+        // What it really says stays as it is.
+        for reason in ["application token is invalid, see https://pushover.net/api", "user identifier is not a valid user, group, or subscribed user key", "message cannot be blank", "100% of 10000 messages used, internationalization is off", "expected %d, got %zz"] {
+            #expect(try said(reason) == "Pushover says: \(reason).")
+        }
+        #expect(try said(String(repeating: "a long story ", count: 30)).count < 150, "and doesn’t get too long")
+    }
+
     /// Whether it may have arrived is not guessed from the kind of error. What counts is whether any of it has left.
     @Test func brokenConnections() async throws {
         let gate = Gate()
