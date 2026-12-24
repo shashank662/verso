@@ -27,13 +27,19 @@ class FloatingPanel: NSPanel {
     private(set) var surface: Surface?
 
     func fill(with content: NSView, corner: CGFloat, header: NSView? = nil, top: CGFloat = 0) {
-        surface?.removeFromSuperview()
+        let previous = surface
+        previous?.removeFromSuperview()
         surface = Surface(content, corner: corner, header: header, top: top)
+        // Quick capture needs a fresh field to take the keyboard, even when caught on its way out.
+        if let previous, way != .travelling {
+            surface?.settled = previous.settled
+            surface?.pages.alphaValue = previous.pages.alphaValue
+        }
         contentView = nil
         layGlass()
     }
 
-    func empty() { (contentView, surface) = (nil, nil) }
+    func empty() { orderOut(nil); (contentView, surface) = (nil, nil) }
 
     /// Puts the glass underneath, or leaves it out when nothing shines through anyway, which spares the graphics chip the work.
     func layGlass() {
@@ -52,65 +58,120 @@ class FloatingPanel: NSPanel {
 
     // MARK: Moving
 
-    private let motion = Motion()
+    let motion = Motion()
     /// Left, bottom, right and top. Every edge moves for itself, so one that stays where it is does not shake.
-    private var edges: [Sprung] = []
-    private var veil = Sprung(1, spring: .quick)
+    private(set) var edges: [Sprung] = []
+    private enum Way { case opening, closing, travelling }
+    private var way = Way.travelling
+    private var source = CGPoint.zero, room = CGRect.zero
+    private var showing: CGFloat = 1, solidity: CGFloat = 1
     /// Where the window belongs. While it is on its way, its frame is somewhere else.
     private(set) var home = CGRect.zero
     var isTravelling: Bool { motion.isRunning }
+    var isOpen: Bool { isVisible && way != .closing }
+
+    private func stop() {
+        motion.stop()
+        if way == .closing { ignoresMouseEvents = false }
+        way = .travelling
+        surface?.settled = nil
+        surface?.shine(0, showing: 1)
+        solidity = 1
+        alphaValue = 1
+    }
 
     /// Goes there at once.
     func put(at place: CGRect) {
-        motion.stop()
         home = place
-        surface?.settled = nil
-        alphaValue = 1
         setFrame(place, display: isVisible)
+        stop()
     }
 
-    /// Comes out of something next to it: slides the last bit of the way and fades in.
-    func appear(at place: CGRect, outOf source: CGRect) {
-        guard !isVisible else { travel(to: place); return }
-        put(at: place)
-        animationBehavior = .none
-        // Everything is ready before the first picture, so nothing pops in on the way.
-        contentView?.layoutSubtreeIfNeeded()
-        guard !Motion.isReduced else { orderFrontRegardless(); return }
-        let far = 16.0
-        let (dx, dy) = place.minY >= source.maxY ? (0, -far) : place.maxY <= source.minY ? (0, far) : place.midX < source.midX ? (far, 0) : (-far, 0)
-        edges = [place.minX + dx, place.minY + dy, place.maxX + dx, place.maxY + dy].map { Sprung($0) }
-        veil = Sprung(0, spring: .quick)
-        aim(at: place, now: 0)
-        show()
+    /// A square against the nearest edge, as close to the middle of the figure as it can get.
+    private var square: (frame: CGRect, vertical: Bool) {
+        let x = source.x, y = source.y
+        let vertical = max(home.minY - y, y - home.maxY) >= max(home.minX - x, x - home.maxX)
+        let size = CGSize(width: 28, height: 28)
+        var origin = Placement.clamped(CGPoint(x: (x - 14).rounded(), y: (y - 14).rounded()), size, home)
+        if vertical { origin.y = y < home.midY ? home.minY : home.maxY - 28 }
+        else { origin.x = x < home.midX ? home.minX : home.maxX - 28 }
+        return (CGRect(origin: origin, size: size), vertical)
+    }
+
+    func appear(at place: CGRect, outOf source: CGRect, accent: Accent = Look.shared.accent) {
+        self.source = CGPoint(x: source.midX, y: source.midY)
+        surface?.accent = accent
+        guard !isOpen else { travel(to: place); return }
+        if !isVisible || Motion.isReduced {
+            put(at: place)
+            contentView?.layoutSubtreeIfNeeded()
+            guard !Motion.isReduced else { orderFrontRegardless(); return }
+            edges = sides(of: square.frame).map { Sprung($0) }
+            surface?.pages.alphaValue = 0
+        } else {
+            home = place
+            ignoresMouseEvents = false
+        }
+        grow(.opening)
         orderFrontRegardless()
         displayIfNeeded()
-        go()
     }
 
     /// Slides and grows to another place. If it is still moving, it carries on from where it is, at the speed it has.
     func travel(to place: CGRect) {
-        guard isVisible, !Motion.isReduced, !inLiveResize else { put(at: place); return }
-        guard place != home || motion.isRunning else { return }
+        guard isOpen, !Motion.isReduced, !inLiveResize else { put(at: place); return }
+        guard place != home else { return }
         home = place
+        if way == .opening { grow(.opening); return }
         surface?.settled = .init(size: place.size, keepsRight: abs(place.maxX - frame.maxX) < abs(place.minX - frame.minX))
-        if !motion.isRunning { edges = [frame.minX, frame.minY, frame.maxX, frame.maxY].map { Sprung($0) } }
-        aim(at: place, now: motion.time)
+        if !motion.isRunning { edges = sides(of: frame).map { Sprung($0) } }
+        for (i, target) in sides(of: place).enumerated() { edges[i].aim(at: target, now: motion.time) }
         if !motion.isRunning { go() }
     }
 
-    /// Fades away. The window itself is gone at once, and with it the keyboard: only its picture takes a moment longer.
     func leave() {
-        guard isVisible else { return }
-        motion.stop()
-        surface?.settled = nil
-        animationBehavior = Motion.isReduced ? .none : .documentWindow
-        orderOut(nil)
+        guard isOpen else { return }
+        // The balloon makes way with the usual macOS fade.
+        guard surface != nil, !Motion.isReduced else {
+            animationBehavior = Motion.isReduced ? .none : .documentWindow
+            orderOut(nil)
+            return
+        }
+        if !motion.isRunning {
+            home = frame
+            edges = sides(of: frame).map { Sprung($0) }
+        }
+        grow(.closing)
+        ignoresMouseEvents = true
+        if isKeyWindow { resignKey() }
     }
 
-    private func aim(at place: CGRect, now: Double) {
-        for (i, target) in [place.minX, place.minY, place.maxX, place.maxY].enumerated() { edges[i].aim(at: target, now: now) }
-        veil.aim(at: 1, now: now)
+    override func orderOut(_ sender: Any?) {
+        super.orderOut(sender)
+        if way != .travelling || motion.isRunning { put(at: home) }
+    }
+
+    private func sides(of box: CGRect) -> [CGFloat] { [box.minX, box.minY, box.maxX, box.maxY] }
+
+    private func grow(_ direction: Way) {
+        let opening = direction == .opening, start = square
+        // A moving edge must not pause when somebody changes their mind.
+        let delay = opening && !isVisible ? 0.025 : 0
+        way = direction
+        showing = surface?.pages.alphaValue ?? 1
+        surface?.settled = .init(size: home.size, scales: true)
+        room = home.insetBy(dx: -8, dy: -8)
+        if let screen = NSScreen.screens.first(where: { $0.frame.contains(home) }) { room = room.intersection(screen.frame) }
+        // When the destination itself changes we can already be outside it.
+        if isVisible { room = room.union(frame) }
+        for (i, target) in sides(of: opening ? home : start.frame).enumerated() {
+            let along = (i % 2 == 1) == start.vertical
+            if opening { edges[i].spring = along ? .init(response: 0.30, damping: 0.86) : .init(response: 0.36, damping: 0.92) }
+            else { edges[i].spring = along ? .init(response: 0.24, damping: 1) : .quick }
+            edges[i].aim(at: target, now: along ? 0 : delay)
+        }
+        show(at: 0)
+        go()
     }
 
     private func go() {
@@ -118,27 +179,43 @@ class FloatingPanel: NSPanel {
         motion.run(on: view) { [weak self] _, time in
             guard let self else { return false }
             for i in edges.indices { edges[i].advance(to: time) }
-            veil.advance(to: time)
-            show()
-            return !(edges.allSatisfy { $0.isAtRest() } && veil.isAtRest(within: 0.004))
+            show(at: time)
+            if way == .closing { return solidity > 0 && time < 0.30 }
+            return (way == .travelling || time < 0.60) && !edges.allSatisfy { $0.isAtRest() }
         } finished: { [weak self] in
             guard let self else { return }
-            put(at: home)
+            if way == .closing { orderOut(nil) } else { put(at: home) }
         }
     }
 
-    private func show() {
+    private func show(at time: Double) {
         // Windows sit on whole points. Each edge is rounded for itself, or one that keeps still would shake.
         let x = edges[0].value.rounded(), y = edges[1].value.rounded()
-        setFrame(CGRect(x: x, y: y, width: edges[2].value.rounded() - x, height: edges[3].value.rounded() - y), display: true)
-        alphaValue = min(max(veil.value, 0), 1)
+        var box = CGRect(x: x, y: y, width: edges[2].value.rounded() - x, height: edges[3].value.rounded() - y)
+        if way != .travelling { box = box.intersection(room) }
+        CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
+        if frame != box { setFrame(box, display: true) }
+        guard way != .travelling else { return }
+        let width = (box.width - 28) / (home.width - 28), height = (box.height - 28) / (home.height - 28)
+        let glow = min(1, max(0, 1 - min(width, height)))
+        let opacity: CGFloat
+        if way == .closing {
+            opacity = showing * max(0, 1 - time / 0.08)
+            if max(box.width, box.height) < 40, time > 0 { solidity = max(0, solidity - 0.5) }
+        } else {
+            // The recorder is barely taller than the square.
+            let visible = max(0, min(1, (box.height / home.height - 1 / 3) * 2.4, (box.width - 28) / 12))
+            opacity = min(visible, showing + time / 0.08)
+            if time > 0 { solidity = min(1, solidity + 0.5) }
+        }
+        surface?.shine(glow, showing: opacity)
+        alphaValue = solidity
     }
 
     /// Somebody takes hold of an edge.
     override func setFrame(_ frame: NSRect, display: Bool) {
         if inLiveResize {
-            if motion.isRunning { motion.stop(); alphaValue = 1 }
-            surface?.settled = nil
+            if motion.isRunning { stop() }
             home = frame
         }
         super.setFrame(frame, display: display)
@@ -146,13 +223,16 @@ class FloatingPanel: NSPanel {
 
     // MARK: Keys
 
-    override var canBecomeKey: Bool { takesKeys }
+    override func isAccessibilityElement() -> Bool { way != .closing && super.isAccessibilityElement() }
+    override func accessibilityChildren() -> [Any]? { way == .closing ? [] : super.accessibilityChildren() }
+    override var canBecomeKey: Bool { takesKeys && way != .closing }
     override var canBecomeMain: Bool { false }
     override func cancelOperation(_ sender: Any?) { onCancel() }
 
     /// Called with 1 for Tab and -1 for Shift-Tab. Text fields use Tab themselves, so it has to be caught before they see it.
     var onTab: ((Int) -> Void)?
     override func sendEvent(_ event: NSEvent) {
+        guard way != .closing else { return }
         // Fields know Escape themselves. As long as none of them has the keyboard, nobody else may listen to it.
         if event.type == .keyDown, event.keyCode == 53, event.modifierFlags.isDisjoint(with: [.command, .control, .option]), !(firstResponder is NSTextView) { onCancel(); return }
         if let onTab, event.type == .keyDown, event.keyCode == 48, event.modifierFlags.isDisjoint(with: [.command, .control, .option]) {

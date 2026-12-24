@@ -43,7 +43,7 @@ extension Drive {
             switch what {
             case "settings": model.showsSettings.toggle()
             case "detail": model.show(.tasks); model.openIssue = model.openIssue == nil ? id : nil
-            case "open": if controller.panel?.isVisible == true { controller.closePanel() } else { controller.showPanel() }
+            case "open": controller.togglePanel()
             case "ideas": model.show(model.tab == .ideas ? .done : .ideas)
             case "slider": model.prefs.opacity = 0.3 + Double(Int.random(in: 0..<60)) / 100
             default: model.show(AppModel.Tab.allCases[rounds % 5])
@@ -78,12 +78,13 @@ extension Drive {
             print("    \(name.padding(toLength: 34, withPad: " ", startingAt: 0)) longest \(String(format: "%6.1f", meter.longest)) ms   lost \(String(format: "%6.1f", meter.late)) ms")
         }
         await measure("(nothing)") {}
-        await measure("open for the first time") { controller.showPanel(.ideas) }
+        await measure("open for the first time", 600) { controller.showPanel(.ideas) }
         controller.closePanel(); controller.releasePanel()
         await measure("point at the icon") { controller.preparePanel() }
-        await measure("and click") { controller.showPanel() }
-        await measure("close") { controller.closePanel() }
-        await measure("open again") { controller.showPanel(.ideas) }
+        await measure("and click", 600) { controller.showPanel() }
+        await measure("close", 300) { controller.closePanel() }
+        expect(controller.panel?.isVisible == false, "the panel is gone")
+        await measure("open again", 600) { controller.showPanel(.ideas) }
         for tab in [AppModel.Tab.tasks, .reminders, .watch, .done, .ideas] { await measure("switch to \(tab.title)") { model.show(tab) } }
         for tab in [AppModel.Tab.tasks, .reminders, .ideas] { await measure("and once more to \(tab.title)") { model.show(tab) } }
         await measure("open settings") { model.showsSettings = true }
@@ -107,7 +108,7 @@ extension Drive {
         await measure("tick off a task") { if let issue = controller.store.issues.first(where: { $0.completedAt == nil }) { model.finish(issue) } }
         await measure("add an idea") { model.addIdea("Another one") }
         controller.closePanel()
-        await measure("quick capture") { controller.showCapture() }
+        await measure("quick capture", 600) { controller.showCapture() }
         controller.toggleCapture()
         await measure("speech bubble") { controller.say(SpeechNote(title: "Hello", text: "There", lasts: 9)) }
         await measure("speech bubble with a lot to say", 2600) { controller.say(SpeechNote(title: "The nightly export is late", text: "It usually takes twenty minutes and has been running for an hour. The last line it wrote was about the second batch of customers.", details: [Detail("Started", "02:00"), Detail("Usually", "20 min")], choices: [.init(title: "Open", isMain: true) {}])) }

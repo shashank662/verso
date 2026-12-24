@@ -15,7 +15,7 @@ enum GlassTest {
         for (name, view) in [("white", AnyView(Color.white)), ("black", AnyView(Color.black)), ("busy", AnyView(BusyPage()))] {
             controller.showPanel(.reminders)
             guard let panel = controller.panel else { return }
-            let area = panel.frame.insetBy(dx: -24, dy: -24)
+            let area = panel.home.insetBy(dx: -24, dy: -24)
             let backdrop = NSPanel(contentRect: area, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             backdrop.level = NSWindow.Level(rawValue: panel.level.rawValue - 1)
             backdrop.contentView = NSHostingView(rootView: view)

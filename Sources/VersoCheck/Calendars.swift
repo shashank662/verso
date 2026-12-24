@@ -223,7 +223,7 @@ extension Drive {
         await desk.look()
         await hands.click("Connect calendars")
         expect(await hands.sees("Waiting for you…"), "it waits for the answer")
-        expect(model.isChoosing && panel.isVisible, "and the settings stay open while somebody clicks on macOS’s question")
+        expect(model.isChoosing && panel.isOpen, "and the settings stay open while somebody clicks on macOS’s question")
         mac.isThinking = false
         await eventually("allowed, the account shows up") { desk.accounts == [google] }
         expect(!model.isChoosing, "(clicks count again)")

@@ -638,7 +638,7 @@ enum Feel {
 enum Keyboard {
     /// Clears the selection in the field that holds exactly this text, if all of it is selected.
     static func unselect(_ text: String) {
-        for window in NSApp.windows where window.isVisible {
+        for window in NSApp.windows where ((window as? FloatingPanel)?.isOpen ?? window.isVisible) {
             guard let field = window.firstResponder as? NSTextView, field.string == text else { continue }
             let length = (text as NSString).length
             if length > 0, field.selectedRange() == NSRange(location: 0, length: length) { field.setSelectedRange(NSRange(location: length, length: 0)) }
@@ -646,5 +646,5 @@ enum Keyboard {
     }
 
     /// Takes the keyboard away from every field, so that nothing is typed into by accident.
-    static func rest() { for window in NSApp.windows where window.isVisible && window.firstResponder is NSTextView { window.makeFirstResponder(nil) } }
+    static func rest() { for window in NSApp.windows where ((window as? FloatingPanel)?.isOpen ?? window.isVisible) && window.firstResponder is NSTextView { window.makeFirstResponder(nil) } }
 }

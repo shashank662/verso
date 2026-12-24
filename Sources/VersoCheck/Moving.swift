@@ -117,6 +117,7 @@ extension Drive {
         prefs.panelSize = Preferences.smallestPanel
         controller.showPanel(.ideas, settings: true)
         guard let panel = controller.panel else { return expect(false, "Settings opened") }
+        await eventually("the settings are at full size") { !panel.isTravelling }
         let hands = Hands(window: panel)
         guard let button = await hands.waitFor("Turn around", role: "AXButton") else { return expect(false, "a button to turn around") }
         hands.scroll(to: button.frame)
@@ -214,7 +215,7 @@ extension Drive {
         await pause(120)
         expect(window.frame.origin == held, "completely")
         icon.release(clicks: 1, at: now)
-        expect(controller.panel?.isVisible != true, "catching it is not a click")
+        expect(controller.panel?.isOpen != true, "catching it is not a click")
         // Where a spring turns round it is slow, but not there yet.
         place(screen.width - 500, 500)
         await pull(window, by: CGVector(dx: 380, dy: 0), steps: 10)
@@ -222,13 +223,13 @@ extension Drive {
         for _ in 0..<600 where !isTurning { isTurning = window.pictureFrame.maxX > screen.maxX + 8 && abs(icon.speed) < 60; if !isTurning { try? await Task.sleep(for: .milliseconds(2)) } }
         if isTurning {
             icon.press(at: CGPoint(x: window.pictureFrame.midX, y: window.pictureFrame.midY), time: now); icon.release(clicks: 1, at: now)
-            expect(controller.panel?.isVisible != true, "and neither is catching it where it turns round")
+            expect(controller.panel?.isOpen != true, "and neither is catching it where it turns round")
         }
         await rest()
         let kept = Placement.origin(for: prefs.place, size: window.pictureFrame.size, screens: [(Placement.id(of: NSScreen.screens[0]), screen, screen)])
         expect(hypot(kept.x - window.pictureFrame.minX, kept.y - window.pictureFrame.minY) < 1, "and it stays where it was caught")
         icon.press(at: CGPoint(x: 500, y: 500)); icon.release(clicks: 1)
-        expect(controller.panel?.isVisible == true, "the next click opens the panel")
+        expect(controller.panel?.isOpen == true, "the next click opens the panel")
         controller.closePanel()
 
         // Caught and thrown again without letting go in between
@@ -331,19 +332,118 @@ extension Drive {
 
     static func sliding() async throws {
         let controller = try await makeController()
+        Motion.reducedForTests = false
+        defer { Motion.reducedForTests = nil }
         controller.start()
         let model = controller.model
         func rest() async { await eventually("windows come to rest") { Motion.running == 0 } }
-        func solidity(_ window: NSWindow?) -> CGFloat { window.flatMap { Shell2.solidity[$0.windowNumber] } ?? -1 }
+        func solidity(_ window: NSWindow?) -> CGFloat { window.flatMap { Shell2.solidity[ObjectIdentifier($0)] } ?? -1 }
         /// How large the window would be that the page is laid out for.
         func page(_ panel: FloatingPanel) -> CGSize { (panel.surface?.content.frame.size).map { CGSize(width: $0.width, height: $0.height + PanelHeader.height) } ?? .zero }
 
+        let icon = controller.iconWindow
+        func first(_ window: FloatingPanel) {
+            let box = window.frame, figure = icon.figure, home = window.home
+            expect(window.isOpen && window.isTravelling && solidity(window) == 1 && box.size == CGSize(width: 28, height: 28), "a solid square from the first frame", "\(box) \(solidity(window))")
+            let x = min(max(figure.midX, home.minX + 14), home.maxX - 14), y = min(max(figure.midY, home.minY + 14), home.maxY - 14)
+            expect(home.contains(box) && hypot(box.midX - x, box.midY - y) < 1, "at the figure", "\(box) \(figure) \(home)")
+            let radius = window.surface?.layer?.cornerRadius ?? 0, glass = window.contentView as? NSGlassEffectView
+            expect(abs(radius - 28.0 / 3) < 0.01 && (glass?.cornerRadius ?? radius) == radius, "even the little square has round corners", "\(radius)")
+            expect(window.surface?.pages.alphaValue == 0 && (window.surface?.layer?.borderColor?.alpha ?? 0) > 0.95, "just the accent line and the glass")
+        }
+
+        func whole(_ window: FloatingPanel, corner: CGFloat = 16) {
+            guard let surface = window.surface else { return expect(false, "it has a surface") }
+            let glass = window.contentView as? NSGlassEffectView, pages = surface.pages
+            expect(window.isOpen && window.frame == window.home && !window.isTravelling && solidity(window) == 1 && surface.settled == nil, "solid and at rest", "\(window.frame) \(window.home)")
+            expect(pages.frame == pages.bounds && pages.bounds == surface.bounds && pages.alphaValue == 1 && pages.layer.map { CATransform3DIsIdentity($0.transform) } == true, "the scale is gone", "\(pages.frame) \(pages.bounds)")
+            expect(surface.layer?.cornerRadius == corner && (glass?.cornerRadius ?? corner) == corner && surface.layer?.borderColor == Theme.hex(Look.shared.side.ink, 0.13).cgColor, "ordinary corners and hairline", "\(String(describing: surface.layer?.borderColor))")
+        }
+
+        func shut(_ window: FloatingPanel) {
+            expect(!window.isOpen && window.isVisible && Shell2.passesClicks[ObjectIdentifier(window)] == true, "closed and clicks go through straight away")
+            expect(!window.isAccessibilityElement() && window.accessibilityChildren()?.isEmpty == true, "and gone from VoiceOver")
+            let page = window.surface?.content.frame, header = window.surface?.header?.frame
+            var fixed = true, faded = false
+            for i in 1...36 where window.isVisible {
+                window.motion.advance(to: Double(i) / 120)
+                fixed = fixed && page == window.surface?.content.frame && header == window.surface?.header?.frame
+                if i == 10 { expect(window.surface?.pages.alphaValue == 0, "the words are gone after 80 ms") }
+                if window.isVisible && solidity(window) < 1 { faded = true; expect(max(window.frame.width, window.frame.height) < 40, "only the square disappears") }
+            }
+            expect(fixed && faded && !window.isVisible && !window.isTravelling && Motion.running == 0, "no layout on the way out, gone in 300 ms", "\(fixed) \(faded) \(window.frame) \(Motion.running)")
+        }
+
+        // Drive the same display link by hand, even on a sleeping display.
+        func opening(_ window: FloatingPanel, in screen: NSScreen, vertical: Bool) {
+            first(window)
+            let goal = window.home, surface = window.surface
+            let header = surface?.header?.frame, content = surface?.content.frame
+            var frames = [window.frame], full = 0, steady = true, fits = true, scaled = true
+            for i in 1...72 where window.isTravelling {
+                window.motion.advance(to: Double(i) / 120)
+                let box = window.frame
+                frames.append(box)
+                steady = steady && header == surface?.header?.frame && content == surface?.content.frame && page(window) == goal.size
+                fits = fits && goal.insetBy(dx: -8, dy: -8).contains(box) && screen.visibleFrame.contains(box) && solidity(window) == 1
+                if let pages = surface?.pages {
+                    let view = pages.convert(pages.bounds, to: nil)
+                    scaled = scaled && abs(view.width - box.width) < 1 && abs(view.height - box.height) < 1
+                    if box.height < goal.height / 3 { scaled = scaled && pages.alphaValue == 0 }
+                    if box.height > goal.height * 0.75 { scaled = scaled && pages.alphaValue == 1 }
+                }
+                let w = (box.width - 28) / (goal.width - 28), h = (box.height - 28) / (goal.height - 28)
+                if i == 10 { expect((vertical ? h - w : w - h) > 0.15, "the far edge leads", "\(w) \(h)") }
+                if min(w, h) < 0.98 { full = i + 1 }
+            }
+            for key in [\CGRect.minX, \.minY, \.maxX, \.maxY] {
+                let points = frames.map { $0[keyPath: key] }
+                let changes = zip(points, points.dropFirst()).compactMap { $0 == $1 ? nil : $0 < $1 }
+                expect(zip(changes, changes.dropFirst()).count { $0 != $1 } <= 1, "an edge turns back at most once", "\(points)")
+            }
+            expect(steady && fits && scaled, "one layout, scaled in place, inside the screen", "\(steady) \(fits) \(scaled) \(goal)")
+            expect(full <= 42 && !window.isTravelling, "98% by 350 ms, at rest by 600 ms", "\(full) \(frames.count)")
+            print("    \(screen.backingScaleFactor)× \(Int(goal.width))×\(Int(goal.height)): 98% in \(full * 1000 / 120) ms, at rest in \((frames.count - 1) * 1000 / 120) ms")
+            whole(window)
+        }
+
         controller.showPanel(.ideas)
         guard let panel = controller.panel else { expect(false, "the panel opens"); return finish(controller) }
-        expect(panel.isVisible && panel.isTravelling, "the panel slides in")
-        expect(panel.frame != panel.home && panel.frame.size == panel.home.size, "from a little closer to the icon")
+        first(panel)
+        func turn(after time: Double) {
+            panel.motion.advance(to: time)
+            let box = panel.frame, speeds = panel.edges.map(\.velocity), open = panel.isOpen
+            if open, let header = panel.surface?.header {
+                let target = CGPoint(x: box.width * 0.9, y: box.height * (1 - PanelHeader.height / panel.home.height / 2))
+                let point = header.convert(target, from: nil)
+                expect(abs(point.x - panel.home.width * 0.9) < 1 && abs(point.y - PanelHeader.height / 2) < 1, "clicks arrive where the scaled header can be seen", "\(target) → \(point)")
+            }
+            controller.togglePanel()
+            expect(Shell2.passesClicks[ObjectIdentifier(panel)] == open && model.isOpen == !open, "clicks and the page follow the change of mind")
+            expect(panel.isOpen != open && box == panel.frame && speeds.contains { abs($0) > 100 } && speeds == panel.edges.map(\.velocity), "turns round without a jump or losing speed", "\(box) → \(panel.frame) \(speeds)")
+        }
+        turn(after: 0.105); turn(after: 0.07)
         await rest()
-        expect(panel.frame == panel.home && solidity(panel) == 1 && panel.surface?.settled == nil, "and ends up solid and in its place", "\(panel.frame) \(panel.home) \(solidity(panel))")
+        whole(panel)
+        controller.closePanel()
+        shut(panel)
+        for screen in NSScreen.screens {
+            let area = screen.visibleFrame
+            for (x, y) in [(area.minX, area.minY), (area.maxX - 76, area.maxY - 76), (area.minX, area.midY - 38), (area.maxX - 76, area.midY - 38)] {
+                let vertical = abs(y - area.midY) > 80
+                controller.prefs.panelSize = CGSize(width: 440, height: vertical ? 380 : max(380, (area.height * 0.65).rounded(.up)))
+                icon.setFrameOrigin(CGPoint(x: x - IconWindow.margin, y: y - IconWindow.margin))
+                controller.showPanel(.ideas)
+                opening(panel, in: screen, vertical: vertical)
+                controller.closePanel()
+                shut(panel)
+            }
+        }
+        controller.prefs.panelSize = nil
+        controller.placeIcon()
+        controller.showPanel(.ideas)
+        await rest()
+        whole(panel)
         expect(NSScreen.screens[0].visibleFrame.contains(panel.frame), "on the screen")
 
         // From tab to tab
@@ -420,19 +520,38 @@ extension Drive {
         var isOpen = true
         for _ in 0..<40 { controller.togglePanel(); isOpen.toggle(); await pause(Int.random(in: 0...50)) }
         await rest()
-        expect(controller.panel?.isVisible == isOpen, "opened and closed forty times, it is what it should be", "\(isOpen)")
+        expect(controller.panel?.isOpen == isOpen, "opened and closed forty times, it is what it should be", "\(isOpen)")
         if !isOpen { controller.showPanel(); await rest() }
-        expect(controller.panel.map { $0.frame == $0.home } == true && solidity(controller.panel) == 1, "and complete")
+        whole(panel)
         controller.closePanel()
-        expect(controller.panel?.isVisible == false && Motion.running == 0, "closing is immediate")
+        shut(panel)
+
+        let before = footprint
+        for _ in 0..<100 {
+            autoreleasepool {
+                controller.showPanel(.ideas)
+                panel.motion.advance(to: 0.12); panel.motion.finish()
+                controller.closePanel()
+                panel.motion.advance(to: 0.08); panel.motion.finish()
+            }
+            await pause(8)
+        }
+        await pause(400)
+        malloc_zone_pressure_relief(nil, 0)
+        let after = footprint
+        print(String(format: "    100 openings and closings, %.1f → %.1f MiB", before, after))
+        expect(after - before < 30 && Motion.running == 0, "a hundred times leaves nothing running and no growth in memory")
+        controller.showPanel()
+        controller.closePanel()
 
         // Pointing at the icon gets it ready
         controller.releasePanel()
+        expect(!panel.isVisible && Motion.running == 0, "letting go of the panel ends the movement")
         controller.preparePanel()
-        expect(controller.panel != nil && controller.panel?.isVisible == false, "the panel is ready before the click")
+        expect(controller.panel != nil && controller.panel?.isOpen == false, "the panel is ready before the click")
         controller.showPanel(.tasks)
         await rest()
-        expect(controller.panel.map { $0.isVisible && $0.frame == $0.home && $0.frame.width == Preferences.usualPanel.width } == true, "and right even if something else is asked for")
+        expect(controller.panel.map { $0.isOpen && $0.frame == $0.home && $0.frame.width == Preferences.usualPanel.width } == true, "and right even if something else is asked for")
         controller.closePanel()
 
         // Getting ready is not looking
@@ -450,10 +569,25 @@ extension Drive {
         await pause(400)
         expect(controller.store.alerts.contains { !$0.seen }, "and one that comes right after closing it is new as well")
 
+        // A balloon still makes way at once.
+        controller.say(SpeechNote(title: "Just a moment"))
+        expect(controller.bubble?.isVisible == true && controller.bubble?.isTravelling == false, "the balloon pops up on its own")
+
         // Quick capture
         controller.showCapture()
-        await rest()
+        expect(controller.bubble?.isVisible == false, "the balloon makes way as before")
+        controller.notes.forEach(controller.dismiss)
         guard let capture = controller.capture else { expect(false, "capture opens"); return finish(controller) }
+        first(capture)
+        capture.motion.advance(to: 0.14)
+        controller.toggleCapture()
+        capture.motion.advance(to: 0.045)
+        let opacity = capture.surface?.pages.alphaValue, partway = capture.frame
+        controller.toggleCapture()
+        expect(capture.surface?.pages.alphaValue == opacity && capture.frame == partway, "the field comes back from where it was")
+        expect(await Hands(window: capture).ready(with: ""), "and can take typing again")
+        await rest()
+        whole(capture)
         let bottom = capture.frame.minY, height = capture.frame.height
         model.captureKind = .task; model.captureDraft = "Fix it !high #work by friday"
         await eventually("capture grows with what is typed") { capture.home.height > height + 5 }
@@ -461,6 +595,20 @@ extension Drive {
         expect(capture.frame == capture.home && abs(capture.frame.minY - bottom) < 1, "upwards", "\(capture.frame) \(bottom)")
         model.captureDraft = ""
         controller.toggleCapture()
+
+        shut(capture)
+
+        // Without ever turning on the microphone.
+        controller.voice.state = .recording(since: .now)
+        controller.unhide()
+        if let pill = controller.pill {
+            first(pill)
+            await rest()
+            whole(pill, corner: 12)
+            controller.voice.state = .idle
+            controller.unhide()
+            shut(pill)
+        } else { expect(false, "the recorder opens") }
 
         // Nobody can see it: a display that is asleep, or a view that is nowhere
         let nowhere = Motion()
@@ -470,13 +618,23 @@ extension Drive {
         await eventually("without a screen, things go straight to their place", seconds: 2) { isDone }
         expect(steps < 5 && abs(spring.value - 100) < 0.01 && !nowhere.isRunning, "at once", "\(steps) \(spring.value)")
 
+        controller.setUp()
+        if let setup = controller.welcome {
+            first(setup)
+            setup.motion.finish()
+            whole(setup)
+            setup.onCancel()
+            shut(setup)
+        } else { expect(false, "setup opens") }
+
         // Reduce Motion
         Motion.reducedForTests = true
         controller.showPanel(.ideas)
         expect(controller.panel.map { $0.frame == $0.home && !$0.isTravelling } == true && solidity(controller.panel) == 1, "with Reduce Motion the panel is simply there")
         controller.panel?.travel(to: beside(920, 640))
         expect(controller.panel.map { $0.frame == beside(920, 640) && !$0.isTravelling } == true, "and changes its size in one step")
-        Motion.reducedForTests = nil
+        controller.closePanel()
+        expect(controller.panel?.isVisible == false && Motion.running == 0, "and is gone in one step")
         finish(controller)
         expect(Motion.running == 0, "nothing is left running")
     }
@@ -589,7 +747,7 @@ extension Drive {
         await eventually("the next one is said") { controller.notes.count == 2 && window.icon.isTalking && window.talkingUntil > .now }
         expect(await hands.sees("Second"), "in the same bubble")
         await hands.click("Details")
-        await eventually("Details opens the watchlist") { controller.panel?.isVisible == true && model.tab == .watch }
+        await eventually("Details opens the watchlist") { controller.panel?.isOpen == true && model.tab == .watch }
         expect(!bubble.isVisible && controller.notes.map(\.title) == ["Third"], "what was waiting does not cover it", "\(controller.notes.map(\.title))")
 
         // With the panel open
