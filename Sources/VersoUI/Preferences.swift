@@ -107,6 +107,15 @@ public final class Preferences {
     var language: String { didSet { store.set("voice.language", language) } }
     var transcribes: Bool { didSet { store.set("voice.transcribe", transcribes ? "1" : "0") } }
 
+    /// The Ask tab, who was asked last, and the projects T3 Code can be asked about.
+    var asks: Bool { didSet { store.set("ask.on", asks ? "1" : "0") } }
+    var asksWhom: Assistant { didSet { store.set("ask.who", asksWhom.rawValue) } }
+    var askFolder: String { didSet { store.set("ask.folder", askFolder) } }
+    var askFolders: [String] { didSet { save("ask.folders", askFolders) } }
+
+    /// The tabs from left to right, the way the user has put them. One that isn't in here comes last.
+    var tabs: [String] { didSet { save("panel.tabs", tabs) } }
+
     var shortcuts: [String: Shortcut] { didSet { save("shortcuts", shortcuts) } }
     var panelSizes: [String: CGSize] { didSet { saveSoon("panel.sizes", encoded(panelSizes)) } }
     var project: Int { didSet { store.set("tasks.project", String(project)) } }
@@ -150,6 +159,11 @@ public final class Preferences {
         skippedDays = decoded("days.skipped") ?? [Festival.eid.rawValue]
         language = store.setting("voice.language") ?? Locale.current.identifier
         transcribes = flag("voice.transcribe", true)
+        asks = flag("ask.on", true)
+        asksWhom = store.setting("ask.who").flatMap(Assistant.init) ?? .claude
+        askFolder = store.setting("ask.folder") ?? ""
+        askFolders = decoded("ask.folders") ?? []
+        tabs = decoded("panel.tabs") ?? []
         shortcuts = decoded("shortcuts") ?? Shortcut.standard
         panelSizes = decoded("panel.sizes") ?? [:]
         project = store.setting("tasks.project").flatMap(Int.init) ?? 0

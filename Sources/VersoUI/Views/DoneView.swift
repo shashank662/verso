@@ -154,9 +154,9 @@ struct SearchView: View {
                 let issues = store.issues.filter { hits.issues.contains($0.id) && $0.completedAt == nil }
                 let reminders = store.reminders.filter { hits.reminders.contains($0.id) }
                 let watches = store.watches.filter { $0.name.localizedCaseInsensitiveContains(text) || $0.labels.contains { $0.localizedCaseInsensitiveContains(text) } }
-                let done = store.history(search: text, limit: 50)
-                if ideas.isEmpty, issues.isEmpty, reminders.isEmpty, watches.isEmpty, done.isEmpty {
-                    EmptyNote(title: "Nothing found", text: "No idea, task, reminder or watch contains “\(text)”.")
+                let chats = model.ask.isAvailable ? store.chats(containing: text) : [], done = store.history(search: text, limit: 50)
+                if ideas.isEmpty, issues.isEmpty, reminders.isEmpty, watches.isEmpty, chats.isEmpty, done.isEmpty {
+                    EmptyNote(title: "Nothing found", text: "Nothing in here contains “\(text)”.")
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
@@ -164,6 +164,7 @@ struct SearchView: View {
                             group("Tasks", issues.prefix(50)) { issue in result(issue.title, issue.kind.symbol, "\(issue.key) · \(store.columns.first { $0.id == issue.columnID }?.name ?? "")") { model.prefs.project = issue.projectID; model.issueFilter = Filter(); model.show(.tasks); model.openIssue = issue.id } }
                             group("Reminders", reminders.prefix(50)) { reminder in result(reminder.title, "bell", reminder.due?.label(now: model.now, calendar: model.calendar) ?? "No date") { model.reminderFilter = Filter(); model.show(.reminders); model.openReminder = reminder.id; model.findReminder = reminder.id } }
                             group("Watch", watches.prefix(50)) { watch in result(watch.name, watch.source.symbol, watch.state.value ?? "") { model.watchFilter = Filter(); model.watchPage = .list; model.show(.watch) } }
+                            group("Asked", chats.prefix(50)) { chat in result(chat.title, "bubble.left", chat.assistant.title) { model.ask.show(chat.id); model.show(.ask) } }
                             group("Done", done[...]) { entry in HistoryRow(entry: entry, model: model) }
                         }
                         .padding(.bottom, 40)

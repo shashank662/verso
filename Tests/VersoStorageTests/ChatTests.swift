@@ -1,0 +1,225 @@
+import Darwin
+import Foundation
+import Testing
+@testable import VersoCore
+
+@Suite("Chats")
+@MainActor
+final class ChatStoreTests: HomeTest {
+    @Test func aChatBeginsWithItsFirstQuestion() throws {
+        let store = try openStore()
+        let first = try #require(store.ask("\n  What is a monad?\nIn one line.", in: nil, begins: (.claude, ""), now: thisSecond))
+        #expect(store.chats.map(\.title) == ["What is a monad?"] && store.chats[0].assistant == .claude && !store.chats[0].isUnread)
+        #expect(store.messages(of: first.chat) == [ChatMessage(id: first.question, isMine: true, body: "\n  What is a monad?\nIn one line."), ChatMessage(id: first.answer, isMine: false, body: "", state: .running)])
+        #expect(store.unfinishedAnswers().map(\.answer.id) == [first.answer])
+
+        store.setChat(first.chat, session: "s-1", link: "https://example.com", answer: first.answer, run: "r-1")
+        store.setChat(first.chat, session: "s-1")
+        #expect(store.chats[0].session == "s-1" && store.chats[0].link == "https://example.com" && store.messages(of: first.chat)[1].run == "r-1")
+        #expect(store.setAnswer(first.answer, in: first.chat, "A monoid.", .done, isUnread: true))
+        #expect(store.chats[0].isUnread && store.unfinishedAnswers().isEmpty && store.messages(of: first.chat)[1].body == "A monoid.")
+        store.markChatRead(first.chat)
+        #expect(!store.chats[0].isUnread)
+
+        let other = try #require(store.ask("Another", in: nil, begins: (.t3code, "/p"), now: thisSecond.addingTimeInterval(1)))
+        #expect(store.chats.map(\.id) == [other.chat, first.chat] && store.chats[0].place == "/p")
+        let more = try #require(store.ask("And again?", in: first.chat, now: thisSecond.addingTimeInterval(2)))
+        #expect(more.chat == first.chat && store.chats.map(\.id) == [first.chat, other.chat] && store.messages(of: first.chat).count == 4)
+        try expectScreenMatchesDisk(store)
+        #expect(try Store(home: home).chats == store.chats)
+    }
+
+    @Test func aQuestionThatCantBeSavedLeavesNothingBehind() throws {
+        let store = try openStore()
+        try store.db.execute("CREATE TRIGGER full BEFORE INSERT ON messages WHEN NEW.is_mine = 0 BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+        #expect(store.ask("Hello", in: nil, begins: (.claude, "")) == nil)
+        #expect(store.chats.isEmpty && store.problem?.contains("disk full") == true, "neither the chat nor half of it")
+        store.problem = nil
+        #expect(store.ask("Hello", in: nil) == nil && store.problem != nil)
+        #expect(store.ask("Hello", in: 999) == nil, "a chat that isn’t there")
+    }
+
+    @Test func deletingAndLookingFor() throws {
+        let store = try openStore()
+        let a = try #require(store.ask("How do I bake bread?", in: nil, begins: (.claude, "")))
+        store.setAnswer(a.answer, in: a.chat, "With flour, 100% of it.", .done, isUnread: false)
+        let b = try #require(store.ask("Name a river", in: nil, begins: (.chatgpt, "")))
+        store.setAnswer(b.answer, in: b.chat, "Ganga", .done, isUnread: false)
+        #expect(store.chats(containing: "flour bread").map(\.id) == [a.chat], "one word in the answer, one in the question")
+        #expect(store.chats(containing: "ganga").map(\.id) == [b.chat] && store.chats(containing: "100%").map(\.id) == [a.chat] && store.chats(containing: "river_").isEmpty)
+        #expect(store.chats(containing: "  ").isEmpty)
+
+        store.setChatDeleted(a.chat, true, now: thisSecond)
+        #expect(store.chats.map(\.id) == [b.chat] && store.chats(containing: "flour").isEmpty)
+        store.tidy(now: thisSecond.addingTimeInterval(days(29)))
+        store.setChatDeleted(a.chat, false)
+        #expect(store.chats.count == 2 && store.messages(of: a.chat).count == 2, "back with everything in it")
+        store.setChatDeleted(a.chat, true, now: thisSecond)
+        store.tidy(now: thisSecond.addingTimeInterval(days(31)))
+        #expect(store.messages(of: a.chat).isEmpty && store.messages(of: b.chat).count == 2)
+    }
+
+    /// Somebody goes back to an older version after trying a newer one.
+    @Test func anAssistantFromTheFutureIsLeftOut() throws {
+        let store = try openStore()
+        _ = store.ask("Hi", in: nil, begins: (.claude, ""))
+        try store.db.execute("INSERT INTO chats (assistant, title, created_at, updated_at) VALUES ('somebody', 'x', 1, 1)")
+        try store.loadChats()
+        #expect(store.chats.count == 1)
+    }
+}
+
+@Suite("Asking assistants")
+@MainActor
+final class AssistantToolsTests: HomeTest {
+    private let heard = Collector<AssistantEvent>()
+    private var room: URL { file("Chats") }
+
+    /// A tool that writes down how it was called and then does what the test says.
+    private func pretend(_ script: String) throws -> AssistantTools {
+        let tool = file("tool")
+        try Data("#!/bin/sh\nhere='\(home.root.path)'\nn=$(($(cat \"$here/count\" 2>/dev/null || echo 0) + 1)); echo $n > \"$here/count\"\nprintf '%s\\n' \"$@\" > \"$here/arguments-$n\"\nenv > \"$here/env\"; pwd > \"$here/folder\"\n\(script)\n".utf8).write(to: tool)
+        chmod(tool.path, 0o700)
+        let path = tool.path
+        return AssistantTools(room: room, pauses: [0.02]) { _ in path }
+    }
+    private func written(_ name: String) -> String { ((try? String(contentsOf: file(name), encoding: .utf8)) ?? "").trimmingCharacters(in: .newlines) }
+    private func ask(_ tools: AssistantTools, _ question: AssistantQuestion) async -> [AssistantEvent] {
+        heard.removeAll()
+        await tools.ask(question) { [heard] in heard.add($0) }
+        return heard.all
+    }
+
+    private static let hello = #"""
+        cat > "$here/asked"
+        echo '{"type":"system","subtype":"init","session_id":"s-1"}'
+        echo '{"type":"stream_event","session_id":"s-1","event":{"type":"content_block_start","content_block":{"type":"text"}}}'
+        echo '{"type":"stream_event","session_id":"s-1","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hel"}}}'
+        sleep 0.05
+        printf '{"type":"stream_event","session_id":"s-1","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"lo"}}}\n{"type":"result","is_error":false,"result":"Hello","session_id":"s-1"}'
+        """#
+
+    @Test func aQuestionAndItsAnswer() async throws {
+        let tools = try pretend(Self.hello), text = "Say “hello”; $(rm -rf /) `x`\nनमस्ते"
+        #expect(await ask(tools, .init(.claude, text)) == [.began(session: "s-1"), .text("Hel"), .text("Hello"), .text("Hello"), .done], "also when the last line has no end")
+        #expect(written("asked") == text, "word for word, and nobody else gets to read it")
+        #expect(!written("arguments-1").contains("hello") && !written("arguments-1").contains("--resume"))
+        #expect(written("folder").hasSuffix("/Chats"))
+        #expect(!written("env").contains("CLAUDECODE="))
+        #expect((try FileManager.default.attributesOfItem(atPath: room.path)[.posixPermissions] as? Int) == 0o700)
+        _ = await ask(tools, .init(.claude, "More", session: "s-1"))
+        #expect(written("arguments-2").contains("--resume\ns-1"))
+    }
+
+    @Test func anOlderVersionIsAskedInSimplerWords() async throws {
+        let tools = try pretend(#"case "$*" in *--safe-mode*) echo "error: unknown option '--safe-mode'" >&2; exit 1;; esac"# + "\n" + Self.hello)
+        #expect(await ask(tools, .init(.claude, "Hi")) == [.began(session: "s-1"), .text("Hel"), .text("Hello"), .text("Hello"), .done])
+        #expect(written("count") == "2" && written("arguments-2").contains("WebSearch,WebFetch"))
+        let old = try pretend("echo \"error: unknown option '--tools'\" >&2; exit 1")
+        #expect(await ask(old, .init(.claude, "Hi")) == [.failed("This version of Claude is too old for that. Update it and try again.")])
+    }
+
+    /// They clear old chats away after a few weeks. Going on with one must still work.
+    @Test func aChatTheToolHasForgotten() async throws {
+        let claude = try pretend(#"case "$*" in *--resume*) cat > /dev/null; echo '{"type":"result","is_error":true,"errors":["No conversation found with session ID: old"],"session_id":"old"}'; echo 'No conversation found with session ID: old' >&2; exit 1;; esac"# + "\n" + Self.hello)
+        #expect(await ask(claude, .init(.claude, "And?", session: "old", retold: "Before: x. Now: And?")) == [.began(session: "s-1"), .text("Hel"), .text("Hello"), .text("Hello"), .done])
+        #expect(written("asked") == "Before: x. Now: And?" && written("count") == "2")
+        let chatgpt = try pretend(#"cat > "$here/asked"; case "$*" in *resume*) echo 'Error: thread/resume failed: no rollout found for thread id old (code -32600)' >&2; exit 1;; esac; echo '{"type":"thread.started","thread_id":"new"}'; echo '{"type":"item.completed","item":{"type":"agent_message","text":"Yes"}}'; echo '{"type":"turn.completed"}'"#)
+        #expect(await ask(chatgpt, .init(.chatgpt, "And?", session: "old", retold: "All of it")) == [.began(session: "new"), .text("Yes"), .text("Yes"), .done])
+        #expect(written("asked") == "All of it")
+        // Nothing helps if it goes on like that.
+        let broken = try pretend("echo 'No conversation found' >&2; exit 1")
+        #expect(await ask(broken, .init(.claude, "And?", session: "old")) == [.failed("No conversation found")])
+    }
+
+    @Test func nobodyHome() async throws {
+        #expect(await ask(AssistantTools(room: room) { _ in nil }, .init(.chatgpt, "Hi")) == [.failed("ChatGPT isn’t on this Mac.")])
+        #expect(await ask(AssistantTools(room: room) { _ in "/no/such/tool" }, .init(.claude, "Hi")) == [.failed("Could not start the command")])
+        #expect(await ask(try pretend("exit 3"), .init(.claude, "Hi")) == [.failed(AssistantReader.silence)])
+        #expect(!AssistantTools(room: room) { _ in nil }.isHere(.claude))
+    }
+
+    /// Stopping ends the tool and everything it started, and nothing more is heard of it.
+    @Test func stopping() async throws {
+        let tools = try pretend(#"cat > /dev/null; echo $$ > "$here/pid"; echo '{"type":"assistant","session_id":"s","message":{"content":[{"type":"text","text":"One"}]}}'; sleep 60; echo '{"type":"result","result":"Two"}'"#)
+        let asking = Task { [heard] in await tools.ask(.init(.claude, "Hi")) { heard.add($0) } }
+        await eventually("the first word comes") { heard.count == 2 }
+        let pid = try #require(pid_t(written("pid")))
+        asking.cancel()
+        await asking.value
+        #expect(heard.all == [.began(session: "s"), .text("One")])
+        await eventually("the tool is gone") { kill(pid, 0) != 0 }
+    }
+
+    // MARK: T3 Code
+
+    private func show(_ status: String, active: String = "null", latest: String = "\"r1\"", questions: Int = 0, _ messages: String = "", error: String = "null") -> String {
+        #"{"thread":{"threadId":"t1","link":"https://app.t3.codes/threads/t1","status":"\#(status)","latestRunId":\#(latest),"activeRunId":\#(active),"pendingRequestCount":\#(questions)},"messages":[\#(messages)],"error":\#(error)}"#
+    }
+    private func said(_ text: String, _ run: String = "r1") -> String { #"{"role":"assistant","runId":"\#(run)","text":"\#(text)"}"# }
+    /// Answers `start` or `send` with the first text and every `show` with the next one.
+    private func thread(_ started: String, _ shows: [String]) throws -> AssistantTools {
+        // Nothing left from the thread before
+        for name in try FileManager.default.contentsOfDirectory(atPath: home.root.path) where name.hasPrefix("show-") || name == "count" { try FileManager.default.removeItem(at: file(name)) }
+        for (i, show) in shows.enumerated() { try Data((show + "\n").utf8).write(to: file("show-\(i + 2)")) }
+        try Data((started + "\n").utf8).write(to: file("started"))
+        return try pretend("""
+            case "$2" in
+            start|send) cat > "$here/asked"; cat "$here/started" ;;
+            show) while [ ! -f "$here/show-$n" ]; do n=$((n - 1)); [ $n -lt 2 ] && exit 1; done; cat "$here/show-$n" ;;
+            esac
+            """)
+    }
+    private let started = #"{"threadId":"t1","projectId":"p","runId":"r1"}"#
+    private let link = "https://app.t3.codes/threads/t1"
+
+    @Test func aThreadIsFollowedToItsEnd() async throws {
+        let tools = try thread(started, [show("running", active: "\"r1\""), "", show("running", active: "\"r1\"", said("Looking")), show("completed", said("Looking") + "," + said("Done"))])
+        #expect(await ask(tools, .init(.t3code, "Fix it", place: "/p")) == [.began(session: "t1", run: "r1"), .began(session: "t1", run: "r1", link: link), .text("Looking"), .text("Done"), .done], "and one look that went wrong is no problem")
+        #expect(written("arguments-1") == "thread\nstart\n/p\n-\n--json\n--generate-title" && written("asked") == "Fix it")
+        #expect(written("arguments-2") == "thread\nshow\nt1\n--json\n--messages\n6")
+    }
+
+    @Test func aBusyThreadGetsToItLater() async throws {
+        let tools = try thread(#"{"threadId":"t1","runId":"r2","delivery":"queued"}"#, [show("running", active: "\"r1\"", said("Old")), show("completed", latest: "\"r2\"", said("Old")), show("running", active: "\"r2\"", latest: "\"r2\"", said("Old")), show("completed", latest: "\"r2\"", said("Old") + "," + said("New", "r2"))])
+        #expect(await ask(tools, .init(.t3code, "Then this", session: "t1")) == [.began(session: "t1", run: "r2"), .began(session: "t1", run: "r2", link: link), .text("New"), .done], "without taking the old answer for the new one")
+        #expect(written("arguments-1") == "thread\nsend\nt1\n-\n--json")
+    }
+
+    @Test func aThreadThatAsksOrFails() async throws {
+        var tools = try thread(started, [show("running", active: "\"r1\"", questions: 1, said("Which one?"))])
+        #expect(await ask(tools, .init(.t3code, "x", place: "/p")).suffix(2) == [.text("Which one?"), .asks])
+        // The answer to it goes on with what was running.
+        tools = try thread(#"{"threadId":"t1","requestId":"q","delivery":"answered"}"#, [show("running", active: "\"r1\""), show("completed", said("Thanks"))])
+        #expect(await ask(tools, .init(.t3code, "The first", session: "t1")).suffix(2) == [.text("Thanks"), .done])
+        tools = try thread(started, [show("failed", error: "\"No credits left\"")])
+        #expect(await ask(tools, .init(.t3code, "x", place: "/p")).last == .failed("No credits left"))
+        tools = try thread(started, [show("completed")])
+        #expect(await ask(tools, .init(.t3code, "x", place: "/p")).last == .failed(AssistantReader.silence))
+        #expect(written("count") == "5", "it looks a few times before it believes that")
+    }
+
+    @Test func t3CodeIsNotRunning() async throws {
+        let tools = try pretend("echo 'No running T3 Code server uses /x/.t3. Start T3 Code, then retry.' >&2; exit 1")
+        #expect(await ask(tools, .init(.t3code, "x", place: "/p")) == [.failed("T3 Code isn’t running. Open it and try again.")])
+        #expect(written("count") == "1", "the question is not sent twice")
+        #expect(await tools.threads(in: "/p").failure == "T3 Code isn’t running. Open it and try again.")
+        #expect(await tools.said(in: "t1") == nil)
+        heard.removeAll()
+        await tools.follow("t1", run: "r1") { [heard] in heard.add($0) }
+        #expect(heard.all == [.failed("T3 Code isn’t running. Open it and try again.")] && written("count") == "9", "while waiting for an answer it is given some time to come back")
+    }
+
+    @Test func listsAndLongThreads() async throws {
+        let long = String(repeating: "नमस्ते ", count: 60_000)
+        try Data((show("completed", #"{"role":"user","runId":"r1","text":"Hi"},"# + said(long)) + "\n").utf8).write(to: file("long"))
+        let tools = try pretend(#"case "$2" in list) echo '[{"threadId":"a","title":"One","status":"idle","link":"l","updatedAt":"2026-12-24T10:00:00.000Z"}]';; show) cat "$here/long";; esac"#)
+        #expect(try await tools.threads(in: "/p").get().map(\.title) == ["One"])
+        let said = try #require(await tools.said(in: "t1"))
+        #expect(said.count == 2 && said[0].isMine && said[1].text.count == long.count, "nothing is cut off")
+    }
+}
+
+extension Result where Failure == CheckProblem {
+    var failure: String? { if case .failure(let problem) = self { problem.message } else { nil } }
+}

@@ -18,7 +18,7 @@ struct Toast: Equatable, Identifiable {
 @MainActor @Observable
 public final class AppModel {
     enum Tab: String, CaseIterable, Identifiable {
-        case ideas, tasks, reminders, watch, done
+        case ideas, tasks, reminders, watch, done, ask
         var id: Self { self }
         var title: String { rawValue.capitalized }
         /// The board needs room for its columns.
@@ -30,9 +30,21 @@ public final class AppModel {
     @ObservationIgnored let engine: WatchEngine
     @ObservationIgnored let prefs: Preferences
     let voice: VoiceDesk
+    let ask: AskDesk
     let player = Player()
 
     var tab = Tab.ideas { didSet { if tab != oldValue { tabChanged() } } }
+    /// The tabs in the user's own order. Asking is left out where there is nobody to ask.
+    var tabs: [Tab] {
+        var seen: Set<Tab> = ask.isAvailable ? [] : [.ask]
+        return (prefs.tabs.compactMap(Tab.init) + Tab.allCases).filter { seen.insert($0).inserted }
+    }
+    /// Puts the tabs into another order.
+    func arrange(_ order: [Tab]) {
+        // One that is hidden right now keeps its place at the end.
+        let names = (order + Tab.allCases.filter { !order.contains($0) }).map(\.rawValue)
+        if names != prefs.tabs { prefs.tabs = names == Tab.allCases.map(\.rawValue) ? [] : names }
+    }
     /// The panel can be seen. Its views also exist shortly before it opens and for a while after it was closed.
     var isOpen = false
     /// How many more things there are to say after the one in the speech bubble.
@@ -68,8 +80,9 @@ public final class AppModel {
     /// Notes and checklist steps not added yet, by task.
     var noteDrafts: [Int: String] = [:]
     var stepDrafts: [Int: String] = [:]
-    enum CaptureKind: String, CaseIterable { case idea, task, reminder; var title: String { rawValue.capitalized } }
+    enum CaptureKind: String, CaseIterable { case idea, task, reminder, ask; var title: String { rawValue.capitalized } }
     var captureKind = CaptureKind.idea
+    var captureKinds: [CaptureKind] { ask.isAvailable ? CaptureKind.allCases : CaptureKind.allCases.filter { $0 != .ask } }
 
     private(set) var toast: Toast?
     /// Used for every "in 5 minutes" and "late by 2 days" on screen. Moves only while something is showing.
@@ -84,6 +97,9 @@ public final class AppModel {
     @ObservationIgnored var askToNotify: () -> Void = {}
     @ObservationIgnored var chooseIcon: () -> Void = {}
     @ObservationIgnored var useIcon: (URL?) -> Void = { _ in }
+    @ObservationIgnored var chooseFolder: () -> Void = {}
+    /// Opens a page or another app. Tests only write down which.
+    @ObservationIgnored var visit: (URL) -> Void = { NSWorkspace.shared.open($0) }
     @ObservationIgnored var recordShortcut: (Bool) -> Void = { _ in }
     /// Shows on the icon that something went well. Plays the first of these that has an animation.
     @ObservationIgnored var happy: ([Pose]) -> Void = { _ in }
@@ -107,8 +123,11 @@ public final class AppModel {
     /// Saved early when the window closes or the app quits, and kept until saving works.
     @ObservationIgnored var unsaved: [String: Unsaved] = [:]
 
-    init(store: Store, engine: WatchEngine, prefs: Preferences, voice: VoiceDesk) {
-        (self.store, self.engine, self.prefs, self.voice) = (store, engine, prefs, voice)
+    init(store: Store, engine: WatchEngine, prefs: Preferences, voice: VoiceDesk, ask: AskDesk) {
+        (self.store, self.engine, self.prefs, self.voice, self.ask) = (store, engine, prefs, voice, ask)
+        // What somebody put first is what they want to see first.
+        tab = tabs.first ?? .ideas
+        ask.isWatched = { [weak self] in self.map { $0.isOpen && $0.tab == .ask && !$0.showsSettings && !$0.isSearching } ?? false }
     }
 
     var calendar: Calendar { store.calendar }
@@ -145,9 +164,9 @@ public final class AppModel {
         focusRequest += 1
     }
 
-    /// How many things are waiting: late reminders and alerts not looked at yet.
+    /// How many things are waiting: late reminders, and alerts and answers not looked at yet.
     var waiting: Int {
-        store.reminders.count { $0.isLate(at: now, calendar: calendar) } + store.alerts.count { !$0.seen }
+        store.reminders.count { $0.isLate(at: now, calendar: calendar) } + store.alerts.count { !$0.seen } + (ask.isAvailable ? count(of: .ask) : 0)
     }
 
     func count(of tab: Tab) -> Int {
@@ -157,6 +176,7 @@ public final class AppModel {
         case .reminders: store.reminders.count
         case .watch: store.alerts.count { !$0.seen }
         case .done: 0
+        case .ask: store.chats.count { $0.isUnread }
         }
     }
 
@@ -295,6 +315,30 @@ public final class AppModel {
                 store.delete(.reminder(id)); store.unfinishIdea(idea.id)
             }
         }
+    }
+
+    /// Takes something over as a question. It is only sent once somebody has looked at it.
+    func askAbout(_ text: String) {
+        ask.show(nil)
+        ask.drafts[0] = text
+        show(.ask)
+    }
+
+    /// Where a chat can be seen in the app it belongs to. nil when there is no such app.
+    func place(of chat: Chat) -> URL? {
+        let question = ask.messages.last(where: \.isMine)?.body ?? ""
+        return chat.assistant.links(session: chat.session, link: chat.link, question: question).first { url in
+            if let known = canVisit[url.scheme ?? ""] { return known }
+            let can = NSWorkspace.shared.urlForApplication(toOpen: url) != nil
+            canVisit[url.scheme ?? ""] = can
+            return can
+        }
+    }
+    @ObservationIgnored var canVisit: [String: Bool] = [:]
+
+    func deleteChat(_ chat: Int) {
+        guard ask.delete(chat) else { return }
+        say("Chat deleted") { [ask] in ask.restore(chat) }
     }
 
     func snooze(_ reminder: Reminder, _ choice: Snooze) {

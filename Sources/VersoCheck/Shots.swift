@@ -6,7 +6,7 @@ import AppKit
 enum Shots {
     static func run(folder: String, theme: String, only: String?, palette: String?) async throws {
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        let controller = try await makeController()
+        let line = PretendLine(), controller = try await makeController(line: line)
         controller.start()
         let model = controller.model
         controller.prefs.appearance = theme == "dark" ? .dark : .light
@@ -76,6 +76,51 @@ enum Shots {
             await panel("meeting-list", .watch) { model.watchPage = .alerts }
             await panel("meeting-form", .watch) { model.editingWatch = WatchDraft(kind: .wispr) }
         }
+        if wanted("ask") {
+            let store = controller.store, day = 86400.0
+            func said(_ who: Assistant, _ question: String, _ answer: String, ago: Double, isUnread: Bool = false, place: String = "") {
+                guard let new = store.ask(question, in: nil, begins: (who, place), now: .now.addingTimeInterval(-ago)) else { return }
+                store.setAnswer(new.answer, in: new.chat, answer, .done, isUnread: isUnread, now: .now.addingTimeInterval(-ago))
+            }
+            said(.claude, "What does EXPLAIN tell me about an index?", "Look at `type` and `key`.", ago: 9 * day)
+            said(.claude, "A kinder way to say “as per my last email”", "“Just to bring this back up…”", ago: day)
+            said(.claude, "Which date is the second Monday of March 2027?", "**8 March 2027.**", ago: 4000, isUnread: true)
+            said(.claude, "How do I undo the last commit but keep my changes?", """
+                Use a soft reset. It takes the commit away and leaves **everything staged**:
+
+                ```sh
+                git reset --soft HEAD~1
+                ```
+
+                - To unstage it as well, leave out `--soft`.
+                - If it was pushed already, use `git revert HEAD` instead. More in [the manual](https://git-scm.com/docs/git-reset).
+
+                | You want | Use |
+                | --- | --- |
+                | keep changes staged | `--soft` |
+                | throw them away | `--hard` |
+                """, ago: 60)
+            await panel("ask", .ask) { model.ask.show(nil) }
+            await panel("ask-chat", .ask) { model.ask.show(store.chats.first?.id) }
+            if let id = store.chats.first?.id {
+                model.ask.reply("And if somebody has pulled it?")
+                for _ in 0..<50 where line.calls.isEmpty { try? await Task.sleep(for: .milliseconds(20)) }
+                line.calls.first?.say("Then don’t rewrite it. **Revert** makes a new commit that")
+                await panel("ask-writing", .ask) { if model.ask.open != id { model.ask.show(id) } }
+                line.calls.first?.end(.failed("You’ve hit your limit · resets 3 pm"))
+                await panel("ask-trouble", .ask)
+            }
+            model.canVisit = ["claude": true]
+            line.threads = .success([
+                AssistantThread(id: "a", title: "Preload the next question", link: "", isBusy: true, date: .now.addingTimeInterval(-90)),
+                AssistantThread(id: "b", title: "Move the timer to the server’s end time", link: "", isBusy: false, date: .now.addingTimeInterval(-7000)),
+                AssistantThread(id: "c", title: "Why is the nightly export slow since the last release of the reports service?", link: "", isBusy: false, date: .now.addingTimeInterval(-3 * day)),
+            ])
+            controller.prefs.asksWhom = .t3code
+            await panel("ask-which", .ask) { model.ask.show(nil) }
+            await panel("ask-threads", .ask) { model.ask.show(nil); model.ask.folder = "/Users/sam/work/quiz-platform" }
+            controller.prefs.asksWhom = .claude
+        }
         await panel("done", .done)
         await panel("search", .ideas) { model.isSearching = true; model.searchText = "quiz" }
         await panel("settings", .ideas) { model.showsSettings = true }
@@ -115,6 +160,23 @@ enum Shots {
             model.captureDraft = "Fix the export alert !high #work by friday"
             await shoot("capture", controller.capture)
             controller.capture?.orderOut(nil)
+        }
+        if wanted("quick") {
+            controller.showCapture(.ask)
+            model.captureDraft = "Name three rivers that end in the Bay of Bengal"
+            await shoot("quick", controller.capture)
+            controller.capture?.orderOut(nil)
+            model.captureDraft = ""
+        }
+        if wanted("answer") {
+            controller.prefs.usesBubble = true
+            model.ask.begin("How do I undo the last commit but keep my changes?", shows: false)
+            for _ in 0..<50 where line.calls.last?.question.text.hasPrefix("How do I undo") != true { try? await Task.sleep(for: .milliseconds(20)) }
+            line.calls.last?.say("Use a soft reset. It takes the commit away and leaves **everything staged**:\n\n```sh\ngit reset --soft HEAD~1\n```\n\nTo unstage it as well, leave out `--soft`.")
+            line.calls.last?.end()
+            try? await Task.sleep(for: .seconds(3.5))
+            await shoot("answer", controller.bubble)
+            controller.notes.forEach(controller.dismiss)
         }
         if wanted("wrapup") {
             controller.wrapUp()

@@ -96,8 +96,21 @@ struct SettingsView: View {
                         }
                     }
                 }
+                section("Assistants") {
+                    row("Ask them from here", note: "Your questions go out through their own tools, with the sign-in that is already on this Mac. No app has to be open.") {
+                        Toggle("Ask them from here", isOn: $prefs.asks).labelsHidden().toggleStyle(SwitchStyle())
+                    }
+                    if prefs.asks {
+                        ForEach(Assistant.allCases) { who in
+                            let isHere = model.ask.assistants.contains(who)
+                            row(who.title, note: isHere ? who == .t3code ? "Threads work in your real projects, as if you had started them there." : "Can’t see your files." : who.whereToGet) {
+                                Text(isHere ? "Ready" : "Not on this Mac").font(Theme.small).foregroundStyle(isHere ? Theme.good : Theme.ink3)
+                            }
+                        }
+                    }
+                }
                 section("Shortcuts that work in every app") {
-                    ForEach(Shortcut.Action.allCases, id: \.self) { action in
+                    ForEach(Shortcut.Action.allCases.filter { $0 != .ask || model.ask.isAvailable }, id: \.self) { action in
                         row(action.title) {
                             ShortcutField(shortcut: prefs.shortcuts[action.rawValue], isRefused: model.refusedShortcuts.contains(action), recording: model.recordShortcut) { prefs.shortcuts[action.rawValue] = $0 }
                         }

@@ -149,6 +149,7 @@ struct IdeaRow: View {
     @ViewBuilder private var menu: some View {
         Button("Make it a task") { model.turn(idea, into: .tasks) }
         Button("Make it a reminder") { model.turn(idea, into: .reminders) }
+        if model.ask.isAvailable { Button("Ask an assistant about it") { model.askAbout(idea.body) }.disabled(idea.body.isEmpty) }
         Divider()
         Button("Edit", action: edit)
         Button("Copy text") { model.copy(idea.body) }.disabled(idea.body.isEmpty)

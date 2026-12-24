@@ -1,0 +1,270 @@
+import VersoCore
+import SwiftUI
+
+/// Questions to Claude, ChatGPT and T3 Code, and what they say.
+struct AskView: View {
+    let model: AppModel
+
+    var body: some View {
+        Group {
+            if let chat = model.ask.chat { ChatPage(chat: chat, model: model).id(chat.id) } else { ChatList(model: model) }
+        }
+        .onChange(of: model.isOpen, initial: true) {
+            guard model.isOpen else { return }
+            model.ask.lookAround(); model.ask.markRead(); model.ask.lookForThreads()
+        }
+        .onChange(of: model.ask.open) { if model.ask.open == nil { model.ask.lookForThreads() } }
+    }
+}
+
+/// Who is asked, and for T3 Code about which project.
+struct AssistantChips: View {
+    let model: AppModel
+
+    var body: some View {
+        let desk = model.ask
+        FlowLayout(spacing: 6) {
+            ForEach(desk.assistants) { who in FilterChip(title: who.title, isOn: desk.current == who) { desk.current = who } }
+            if desk.current == .t3code {
+                Menu {
+                    ForEach(desk.folders, id: \.self) { folder in
+                        Toggle(Self.name(folder), isOn: Binding { desk.folder == folder } set: { _ in desk.folder = folder })
+                    }
+                    if !desk.folders.isEmpty { Divider() }
+                    Button("Choose a project…") { model.chooseFolder() }
+                    if !desk.folder.isEmpty { Button("Forget “\(Self.name(desk.folder))”") { desk.forgetFolder(desk.folder) } }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "folder").font(.system(size: 10.5, weight: .medium))
+                        Text(desk.folder.isEmpty ? "Choose a project…" : Self.name(desk.folder)).lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(Theme.ink3)
+                    }
+                    .font(.system(size: 12, weight: .medium)).padding(.horizontal, 6).frame(height: 25).contentShape(.rect)
+                }
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).foregroundStyle(Theme.ink2).frame(maxWidth: 170).fixedSize()
+                .accessibilityLabel(desk.folder.isEmpty ? "Choose a project" : "Project \(Self.name(desk.folder))")
+            }
+        }
+    }
+
+    private static func name(_ folder: String) -> String { URL(filePath: folder).lastPathComponent }
+}
+
+// MARK: The list
+
+private struct ChatList: View {
+    let model: AppModel
+
+    var body: some View {
+        let desk = model.ask, entries = desk.entries
+        VStack(spacing: 0) {
+            Composer(prompt: "Ask \(desk.current.title)…", text: desk.draft(), focusRequest: model.focusRequest, submit: send) {
+                IconButton(symbol: "arrow.up.circle.fill", name: "Ask", tint: model.accent.color, size: 28, action: send)
+            }
+            .padding(.horizontal, Theme.gutter).padding(.bottom, 10)
+            AssistantChips(model: model).padding(.horizontal, Theme.gutter).padding(.bottom, 8)
+            if let problem = desk.threadsProblem { Text(problem).font(Theme.small).foregroundStyle(Theme.warn).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Theme.gutter).padding(.bottom, 8) }
+            if desk.needsFolder {
+                EmptyNote(title: "Which project?", text: "Threads in T3 Code belong to a project. Choose the folder of one that you have there.")
+                Button("Choose a project…") { model.chooseFolder() }.buttonStyle(PrimaryButtonStyle()).padding(.top, -44)
+            } else if entries.isEmpty {
+                if desk.isLooking { ProgressView().controlSize(.small).padding(.top, 56) } else {
+                    EmptyNote(title: "Nothing asked yet", text: desk.current == .t3code ? "What you ask here becomes a thread in T3 Code. It works in the project itself, as if you had started it there." : "The answer comes here, and no app opens. You can close me meanwhile: I’ll tell you when it’s there.")
+                }
+            } else {
+                ScrollView { LazyVStack(spacing: 0) { ForEach(entries) { ChatRow(entry: $0, model: model) } }.padding(.bottom, 48) }
+            }
+        }
+    }
+
+    private func send() { if model.ask.begin(model.ask.drafts[0] ?? "", shows: true) { model.ask.drafts[0] = nil } }
+}
+
+private struct ChatRow: View {
+    let entry: AskDesk.Entry
+    let model: AppModel
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 8) {
+                ZStack {
+                    if entry.isBusy { ProgressView().controlSize(.mini).scaleEffect(0.8) } else { Circle().fill(entry.isUnread ? model.accent.color : Theme.ink3.opacity(0.35)).frame(width: 6, height: 6) }
+                }
+                .frame(width: 12)
+                Text(entry.title).font(.system(size: 13.5, weight: entry.isUnread ? .semibold : .regular)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
+                Text(when).font(Theme.small).foregroundStyle(Theme.ink3).monospacedDigit().fixedSize()
+            }
+            .padding(.horizontal, Theme.gutter).frame(height: 31)
+            .background(isHovering ? Theme.hover.opacity(0.6) : .clear).contentShape(.rect)
+        }
+        .buttonStyle(.plain).onHover { isHovering = $0 }
+        .accessibilityLabel(entry.title).accessibilityValue(entry.isBusy ? "Working" : entry.isUnread ? "New answer" : "")
+        .contextMenu {
+            Button("Open", action: open)
+            // A thread stays in T3 Code whatever happens here, so there is nothing to delete.
+            if let chat = entry.chat, entry.thread == nil { Divider(); Button("Delete", role: .destructive) { model.deleteChat(chat) } }
+        }
+    }
+
+    private func open() { if let chat = entry.chat { model.ask.show(chat) } else if let thread = entry.thread { model.ask.show(thread) } }
+
+    private var when: String {
+        guard entry.date > .distantPast else { return "" }
+        return model.calendar.isDate(entry.date, inSameDayAs: model.now) ? entry.date.formatted(.dateTime.hour().minute()) : entry.date.formatted(.dateTime.day().month(.abbreviated))
+    }
+}
+
+// MARK: One chat
+
+private struct ChatPage: View {
+    let chat: Chat
+    let model: AppModel
+    /// Of the part in which the conversation is.
+    @State private var room: CGFloat = 0
+
+    /// A question and what came back.
+    private struct Exchange: Identifiable { let id: Int; var messages: [ChatMessage] }
+    private var exchanges: [Exchange] {
+        var all: [Exchange] = []
+        for message in model.ask.messages { if message.isMine || all.isEmpty { all.append(Exchange(id: message.id, messages: [message])) } else { all[all.count - 1].messages.append(message) } }
+        return all
+    }
+
+    var body: some View {
+        let desk = model.ask, isBusy = desk.isBusy(chat.id)
+        VStack(spacing: 0) {
+            HStack(spacing: 4) {
+                IconButton(symbol: "chevron.left", name: "All chats", size: 24) { desk.show(nil) }
+                Text(chat.title).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 6)
+                if let place = model.place(of: chat) {
+                    Button { model.visit(place) } label: {
+                        HStack(spacing: 4) { Text(chat.assistant.title); Image(systemName: "arrow.up.forward").font(.system(size: 9, weight: .semibold)) }
+                            .font(Theme.smallStrong).foregroundStyle(Theme.ink2).padding(.horizontal, 6).frame(height: 24).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain).help(chat.assistant == .claude ? "Opens a new chat in the Claude app with your last question already typed" : "Opens this in \(chat.assistant.title)").accessibilityLabel("Open in \(chat.assistant.title)")
+                } else { Text(chat.assistant.title).font(Theme.small).foregroundStyle(Theme.ink3) }
+            }
+            .padding(.leading, 12).padding(.trailing, Theme.gutter - 6).padding(.bottom, 4)
+            conversation
+            Composer(prompt: "Reply…", text: desk.draft(chat.id), focusRequest: model.focusRequest, submit: send) {
+                if isBusy { IconButton(symbol: "stop.circle.fill", name: chat.assistant.worksAlone ? "Stop waiting. The thread goes on in \(chat.assistant.title)" : "Stop", tint: Theme.ink2, size: 28) { desk.stop(chat.id) } }
+                else { IconButton(symbol: "arrow.up.circle.fill", name: "Send", tint: model.accent.color, size: 28, action: send) }
+            }
+            .padding(.horizontal, Theme.gutter).padding(.top, 8).padding(.bottom, 14)
+        }
+    }
+
+    private func send() { if model.ask.reply(model.ask.drafts[chat.id] ?? "") { model.ask.drafts[chat.id] = nil } }
+
+    /// The last question is at the top, with the answer growing below it. Nothing scrolls away while somebody reads.
+    private var conversation: some View {
+        let exchanges = exchanges, last = exchanges.last?.id
+        return ScrollViewReader { reader in
+            ScrollView {
+                if exchanges.isEmpty, model.ask.isReading { ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.top, 40) }
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    ForEach(exchanges) { exchange in
+                        VStack(alignment: .leading, spacing: 9) { ForEach(exchange.messages) { message in if message.isMine { Asked(text: message.body) } else { Answer(message: message, chat: chat, model: model) } } }
+                            .frame(maxWidth: .infinity, minHeight: exchange.id == last ? max(room - 8, 0) : 0, alignment: .topLeading)
+                    }
+                }
+                .padding(.horizontal, Theme.gutter).padding(.top, 4)
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
+            .task(id: [last ?? 0, room > 0 ? 1 : 0]) {
+                guard let last, room > 0 else { return }
+                // Once it is laid out
+                for wait in [0, 60] {
+                    try? await Task.sleep(for: .milliseconds(wait))
+                    if Task.isCancelled { return }
+                    reader.scrollTo(last, anchor: .top)
+                }
+            }
+        }
+        // What an assistant wrote may lead to pages on the web, and to nothing on this Mac.
+        .environment(\.openURL, OpenURLAction { url in if let page = Fetcher.webURL(url.absoluteString) { model.visit(page) }; return .handled })
+    }
+}
+
+private struct Asked: View {
+    let text: String
+    @State private var isOpen = false
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Spacer(minLength: 44)
+            Text(IdeaRow.linked(text)).font(.system(size: 13)).lineSpacing(1.5).lineLimit(isOpen ? nil : 6).textSelection(.enabled)
+                .padding(.horizontal, 11).padding(.vertical, 7)
+                .background(Theme.raised, in: .rect(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
+                .contentShape(.rect).onTapGesture { isOpen = true }
+        }
+    }
+}
+
+private struct Answer: View {
+    let message: ChatMessage
+    let chat: Chat
+    let model: AppModel
+
+    var body: some View {
+        let text = model.ask.body(of: message)
+        VStack(alignment: .leading, spacing: 7) {
+            if !text.isEmpty { AnswerText(text: text, copy: model.copy) }
+            switch message.state {
+            case .done: if !text.isEmpty { IconButton(symbol: "doc.on.doc", name: "Copy this answer", tint: Theme.ink3, size: 22) { model.copy(text) }.padding(.leading, -5) }
+            case .running: HStack(spacing: 7) { ProgressView().controlSize(.mini); Text(chat.assistant.worksAlone ? "Working on it…" : text.isEmpty ? "Thinking…" : "Writing…").font(Theme.small).foregroundStyle(Theme.ink3) }
+            case .asks: note(text.isEmpty ? "It has a question for you. Open it in \(chat.assistant.title) to see it, or answer here." : "It waits for your answer.", Theme.warn, nil)
+            case .failed: note(message.problem, message.problem == "Stopped." ? Theme.ink3 : Theme.warn, chat.assistant.worksAlone && !message.run.isEmpty ? "Look again" : "Try again")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func note(_ text: String, _ tint: Color, _ again: String?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(text).font(.system(size: 12.5)).foregroundStyle(tint).fixedSize(horizontal: false, vertical: true)
+            if let again { Button(again) { model.ask.retry(message) }.buttonStyle(.plain).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(model.accent.color).fixedSize().disabled(model.ask.isBusy(chat.id)) }
+        }
+    }
+}
+
+/// A text in Markdown, as it is written in the narrow panel.
+struct AnswerText: View {
+    let text: String
+    let copy: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            ForEach(Array(Markdown.blocks(text).enumerated()), id: \.offset) { _, block in
+                switch block {
+                case .text(let text): words(text)
+                case .heading(let text): words(text).fontWeight(.semibold).padding(.top, 3)
+                case .quote(let text): words(text).foregroundStyle(Theme.ink2).padding(.leading, 10).overlay(alignment: .leading) { Capsule().fill(Theme.line).frame(width: 2.5) }
+                case .rule: Rectangle().fill(Theme.line).frame(height: 1).padding(.vertical, 3)
+                case .item(let marker, let depth, let text):
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(marker).monospacedDigit().foregroundStyle(Theme.ink3).frame(minWidth: 12, alignment: .trailing)
+                        words(text)
+                    }
+                    .font(.system(size: 13)).padding(.leading, CGFloat(depth) * 14)
+                case .code(let code):
+                    ScrollView(.horizontal) { Text(code).font(.system(size: 11.5, design: .monospaced)).lineSpacing(1.5).textSelection(.enabled).fixedSize().padding(.leading, 10).padding(.trailing, 32).padding(.vertical, 8) }
+                        .scrollIndicators(.never)
+                        .background(Theme.raised, in: .rect(cornerRadius: 8)).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line))
+                        .overlay(alignment: .topTrailing) { IconButton(symbol: "doc.on.doc", name: "Copy this code", tint: Theme.ink3, size: 22) { copy(code) }.background(Theme.raised, in: .circle).padding(3) }
+                case .table(let rows):
+                    Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 5) {
+                        ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
+                            GridRow { ForEach(Array(row.enumerated()), id: \.offset) { _, cell in words(cell).fontWeight(i == 0 ? .semibold : .regular) } }
+                        }
+                    }
+                    .font(.system(size: 12))
+                }
+            }
+        }
+    }
+
+    private func words(_ text: String) -> some View { Text(Markdown.inline(text)).font(.system(size: 13)).lineSpacing(2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
+}

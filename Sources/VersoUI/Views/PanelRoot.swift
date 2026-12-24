@@ -20,6 +20,7 @@ struct PanelRoot: View {
                     case .reminders: RemindersView(model: model)
                     case .watch: WatchView(model: model)
                     case .done: DoneView(model: model)
+                    case .ask: AskView(model: model)
                     }
                 }
             }
@@ -53,7 +54,7 @@ struct PanelRoot: View {
     /// Keyboard shortcuts that work anywhere in the panel.
     private var shortcuts: some View {
         ZStack {
-            ForEach(Array(AppModel.Tab.allCases.enumerated()), id: \.element) { i, tab in
+            ForEach(Array(model.tabs.enumerated()), id: \.element) { i, tab in
                 Button("") { model.show(tab) }.keyboardShortcut(KeyEquivalent(Character(String(i + 1))), modifiers: .command)
             }
             Button("") { model.showsSettings = false; model.isSearching = true }.keyboardShortcut("f", modifiers: .command)

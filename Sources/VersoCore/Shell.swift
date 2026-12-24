@@ -47,7 +47,31 @@ public enum Shell {
         spawn(tool, arguments, input: input, timeout: timeout, QOS_CLASS_USER_INITIATED, Leash())
     }
 
-    private static func spawn(_ program: String, _ words: [String], input: String?, timeout: TimeInterval, _ priority: qos_class_t, _ leash: Leash) -> Output {
+    /// Runs a tool that talks while it works, and hands over every line as it comes. Cancelling the task ends the tool.
+    static func talk(_ tool: String, _ arguments: [String], input: String, in folder: String, environment: [String: String], timeout: TimeInterval, isUrgent: Bool = true, heard: @escaping @Sendable (String) -> Void) async -> Output {
+        let leash = Leash()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                // A thread of its own. This can take minutes, and the shared ones are few.
+                Thread.detachNewThread {
+                    var rest = Data()
+                    let output = spawn(tool, arguments, input: input, timeout: timeout, isUrgent ? QOS_CLASS_USER_INITIATED : QOS_CLASS_UTILITY, leash, folder: folder, environment: environment) { chunk in
+                        rest.append(contentsOf: chunk)
+                        while let end = rest.firstIndex(of: 10) {
+                            heard(String(decoding: rest[..<end], as: UTF8.self))
+                            rest = Data(rest[rest.index(after: end)...])
+                        }
+                        if rest.count > 8 * 1024 * 1024 { rest = Data() }    // that is no line any more
+                    }
+                    if !rest.isEmpty { heard(String(decoding: rest, as: UTF8.self)) }
+                    continuation.resume(returning: output)
+                }
+            }
+        } onCancel: { leash.pull() }
+    }
+
+    private static func spawn(_ program: String, _ words: [String], input: String?, timeout: TimeInterval, _ priority: qos_class_t, _ leash: Leash,
+                              folder: String = NSHomeDirectory(), environment own: [String: String]? = nil, heard: ((ArraySlice<UInt8>) -> Void)? = nil) -> Output {
         var inPipe: [Int32] = [-1, -1]
         defer { for fd in inPipe where fd >= 0 { close(fd) } }
         var outPipe: [Int32] = [-1, -1], errPipe: [Int32] = [-1, -1]
@@ -60,7 +84,7 @@ public enum Shell {
         if input == nil { posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0) } else { posix_spawn_file_actions_adddup2(&actions, inPipe[0], 0) }
         posix_spawn_file_actions_adddup2(&actions, outPipe[1], 1)
         posix_spawn_file_actions_adddup2(&actions, errPipe[1], 2)
-        posix_spawn_file_actions_addchdir(&actions, NSHomeDirectory())
+        posix_spawn_file_actions_addchdir(&actions, folder)
 
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
@@ -78,7 +102,7 @@ public enum Shell {
 
         let arguments: [UnsafeMutablePointer<CChar>?] = ([program] + words).map { strdup($0) } + [nil]
         defer { arguments.forEach { free($0) } }
-        let environment: [UnsafeMutablePointer<CChar>?] = ProcessInfo.processInfo.environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        let environment: [UnsafeMutablePointer<CChar>?] = (own ?? ProcessInfo.processInfo.environment).map { strdup("\($0.key)=\($0.value)") } + [nil]
         defer { environment.forEach { free($0) } }
         var pid: pid_t = 0
         guard posix_spawn(&pid, program, &actions, &attributes, arguments, environment) == 0 else { return failure("Could not start the command") }
@@ -129,7 +153,7 @@ public enum Shell {
                 let count = read(entry.fd, &buffer, buffer.count)
                 if count > 0 {
                     // Past the limit, keep reading and throw it away, so the command is not left blocked on a full pipe.
-                    if entry.fd == outPipe[0] { if out.count < maxBytes { out.append(contentsOf: buffer[..<count]) } }
+                    if entry.fd == outPipe[0] { heard?(buffer[..<count]); if out.count < maxBytes { out.append(contentsOf: buffer[..<count]) } }
                     else if err.count < maxBytes { err.append(contentsOf: buffer[..<count]) }
                 } else if count == 0 || errno != EINTR {
                     open.removeAll { $0 == entry.fd }

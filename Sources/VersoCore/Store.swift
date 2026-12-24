@@ -20,6 +20,8 @@ public final class Store {
     public internal(set) var reminders: [Reminder] = []
     public internal(set) var watches: [Watch] = []
     public internal(set) var alerts: [Alert] = []
+    /// The latest chats with assistants. What was said in them is read when one is opened.
+    public internal(set) var chats: [Chat] = []
     /// Changes whenever the history does, so a view showing it knows to look again.
     public internal(set) var historyVersion = 0
     /// Checks whose outcome could not be saved. They still wait their turn, although the rows know nothing of it, or a full
@@ -102,6 +104,7 @@ public final class Store {
         try loadReminders()
         try loadWatches()
         try loadAlerts()
+        try loadChats()
         historyVersion += 1
     }
 
@@ -263,13 +266,14 @@ public final class Store {
         let done: Void? = write {
             // A reminder that was brought back on its own, or deleted later on, outlives the task it came with.
             try db.run("UPDATE reminders SET issue_id = NULL WHERE (deleted_at IS NULL OR deleted_at >= ?) AND issue_id IN (SELECT id FROM issues WHERE deleted_at < ?)", cutoff, cutoff)
-            for table in ["ideas", "reminders", "issues"] { try db.run("DELETE FROM \(table) WHERE deleted_at < ?", cutoff) }
+            for table in ["ideas", "reminders", "issues", "chats"] { try db.run("DELETE FROM \(table) WHERE deleted_at < ?", cutoff) }
             try db.run("DELETE FROM alerts WHERE id NOT IN (SELECT id FROM alerts ORDER BY created_at DESC, id DESC LIMIT 500)")
             try db.run("DELETE FROM samples WHERE at < ?", now.addingTimeInterval(-90 * 86400))
             try db.run("DELETE FROM received WHERE at < ?", cutoff)
             try loadIssues()
             try loadReminders()
             try loadAlerts()
+            try loadChats()
         }
         // Only once the rows are really gone, so a failed write never orphans a recording.
         guard done != nil else { return }

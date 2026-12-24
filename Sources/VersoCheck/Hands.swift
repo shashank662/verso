@@ -135,6 +135,21 @@ struct Hands {
         NSApp.postEvent(event, atStart: false)
     }
 
+    /// Takes something by its middle and lets go of it somewhere else, given in screen coordinates.
+    func drag(_ frame: CGRect, to end: CGPoint, onTheWay: (Int) async -> Void = { _ in }) async {
+        let from = window.convertPoint(fromScreen: CGPoint(x: frame.midX, y: frame.midY)), to = window.convertPoint(fromScreen: end)
+        mouse(.leftMouseDown, from)
+        try? await Task.sleep(for: .milliseconds(60))
+        for i in 1...12 {
+            mouse(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * CGFloat(i) / 12, y: from.y + (to.y - from.y) * CGFloat(i) / 12))
+            try? await Task.sleep(for: .milliseconds(16))
+            await onTheWay(i)
+        }
+        try? await Task.sleep(for: .milliseconds(60))
+        mouse(.leftMouseUp, to)
+        try? await Task.sleep(for: .milliseconds(120))
+    }
+
     /// Clicks the middle of something, given in screen coordinates.
     func click(_ frame: CGRect) async {
         let middle = window.convertPoint(fromScreen: CGPoint(x: frame.midX, y: frame.midY))

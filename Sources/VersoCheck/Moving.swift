@@ -279,8 +279,8 @@ extension Drive {
             await rest()
             expect(panel.frame.width == (tab == .tasks ? 500 : 440) && edges.allSatisfy { abs($0 - panel.home.minX) < 0.51 }, "small, \(tab.title) keeps still while the window moves", "\(edges) \(panel.home)")
             expect(ends.allSatisfy { $0 < 0.5 }, "and its tabs always fit", "\(ends.max() ?? 0)")
-            let hands = Hands(window: panel), names = AppModel.Tab.allCases.compactMap { hands.find($0.title)?.frame }
-            expect(names.count == 5 && names.allSatisfy { $0.height <= PanelHeader.height + 0.5 && abs($0.midY - names[0].midY) < 0.5 } && zip(names, names.dropFirst()).allSatisfy { $0.maxX <= $1.minX + 0.5 }, "next to each other on one line", "\(names)")
+            let hands = Hands(window: panel), names = model.tabs.compactMap { hands.find($0.title)?.frame }
+            expect(names.count == model.tabs.count && names.allSatisfy { $0.height <= PanelHeader.height + 0.5 && abs($0.midY - names[0].midY) < 0.5 } && zip(names, names.dropFirst()).allSatisfy { $0.maxX <= $1.minX + 0.5 }, "next to each other on one line", "\(names)")
         }
         controller.prefs.panelSizes = [:]
 

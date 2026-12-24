@@ -68,7 +68,7 @@ public final class Controller {
     private var isAsking = false, hasAsked = false
     private var isWatching = false, isStopped = false
 
-    init(home: Home, notifier: any Notifier, secrets: any Secrets, isTest: Bool = false) throws {
+    init(home: Home, notifier: any Notifier, secrets: any Secrets, line: (any AssistantLine)? = nil, isTest: Bool = false) throws {
         store = try Store(home: home)
         self.notifier = notifier
         self.isTest = isTest
@@ -78,7 +78,8 @@ public final class Controller {
         // A test must never look into the notes of whoever runs it.
         engine = WatchEngine(store: store, checker: isTest ? Checker(wispr: home.root.appending(path: "Wispr Flow", directoryHint: .isDirectory)) : Checker(), secrets: secrets)
         voice = VoiceDesk(store: store, prefs: prefs)
-        model = AppModel(store: store, engine: engine, prefs: prefs, voice: voice)
+        // A test must never ask anybody anything either.
+        model = AppModel(store: store, engine: engine, prefs: prefs, voice: voice, ask: AskDesk(store: store, prefs: prefs, line: line ?? (isTest ? DeadLine() : AssistantTools(home: home))))
         iconWindow = IconWindow(size: prefs.iconSize)
     }
 
@@ -110,6 +111,7 @@ public final class Controller {
         }
         tidyOncePerDay()
         Task { await voice.pickUp() }
+        model.ask.pickUp()
         greet()
         // Not in the first moment, when everything else starts as well.
         if !isTest { Task { try? await Task.sleep(for: .seconds(4)); celebrate() } }
@@ -128,6 +130,7 @@ public final class Controller {
         prefs.announcedUntil = lastLook
         prefs.flush()
         if voice.isRecording { voice.stop() }
+        model.ask.leave()
         engine.stop()
         hotkeys.clear()
         motion?.stop()
@@ -165,6 +168,8 @@ public final class Controller {
         }
         model.askToNotify = { [weak self] in self?.askToNotify() }
         model.chooseIcon = { [weak self] in self?.chooseIcon() }
+        model.chooseFolder = { [weak self] in self?.chooseFolder() }
+        model.ask.answered = { [weak self] in self?.tell($1, in: $0) }
         model.useIcon = { [weak self] in self?.useIcon($0) }
         model.happy = { [weak self] in self?.perform($0, else: .happy) }
         model.usePose = { [weak self] in self?.usePose($0, $1) }
@@ -210,6 +215,7 @@ public final class Controller {
             case .capture: self?.toggleCapture()
             case .voice: self?.toggleVoice()
             case .panel: self?.togglePanel()
+            case .ask: self?.toggleCapture(.ask)
             }
         }
     }
@@ -682,9 +688,22 @@ public final class Controller {
 
     private func chooseIcon() { choosePicture(prompt: "Use as icon") { [weak self] in self?.useIcon($0) } }
 
+    /// A project that T3 Code can be asked about.
+    private func chooseFolder() {
+        let picker = NSOpenPanel()
+        (picker.canChooseFiles, picker.canChooseDirectories) = (false, true)
+        picker.message = "Choose the folder of a project that you have in T3 Code."
+        if !model.ask.folder.isEmpty { picker.directoryURL = URL(filePath: model.ask.folder).deletingLastPathComponent() }
+        choose(with: picker, prompt: "Choose") { [weak self] in self?.model.ask.folder = $0.path }
+    }
+
     private func choosePicture(prompt: String, use: @escaping (URL) -> Void) {
         let picker = NSOpenPanel()
         picker.allowedContentTypes = [.image, .pdf]
+        choose(with: picker, prompt: prompt, use: use)
+    }
+
+    private func choose(with picker: NSOpenPanel, prompt: String, use: @escaping (URL) -> Void) {
         picker.prompt = prompt
         NSApp.activate()
         model.isChoosing = true
@@ -704,8 +723,9 @@ public final class Controller {
         }
         add("Write something down", .capture) { [weak self] in self?.showCapture() }
         add(voice.isRecording ? "Stop recording" : "Record a voice note", .voice) { [weak self] in self?.toggleVoice() }
+        if model.ask.isAvailable { add("Ask an assistant", .ask) { [weak self] in self?.showCapture(.ask) } }
         menu.addItem(.separator())
-        for tab in AppModel.Tab.allCases { add(tab.title) { [weak self] in self?.showPanel(tab) } }
+        for tab in model.tabs { add(tab.title) { [weak self] in self?.showPanel(tab) } }
         menu.addItem(.separator())
         add("Wrap up the day") { [weak self] in self?.wrapUp() }
         let who = NSMenuItem(title: "Character", action: nil, keyEquivalent: ""), names = NSMenu()
@@ -841,6 +861,7 @@ public final class Controller {
         else if model.tab == .tasks, model.openIssue != nil { model.flush(); model.openIssue = nil }
         else if model.tab == .reminders, model.openReminder != nil { model.flush(); model.openReminder = nil }
         else if model.tab == .watch, model.editingWatch != nil { model.cancelWatch() }
+        else if model.tab == .ask, model.ask.open != nil { model.ask.show(nil) }
         else { closePanel() }
     }
 
@@ -880,7 +901,7 @@ public final class Controller {
 
     // MARK: Capture and voice
 
-    func toggleCapture() { capture?.isVisible == true ? closeCapture() : showCapture() }
+    func toggleCapture(_ kind: AppModel.CaptureKind = .idea) { capture?.isVisible == true ? closeCapture() : showCapture(kind) }
 
     private func closeCapture() {
         guard let capture, capture.isVisible else { return }
@@ -889,20 +910,21 @@ public final class Controller {
         showNote()
     }
 
-    func showCapture() {
+    func showCapture(_ kind: AppModel.CaptureKind = .idea) {
         closePanel()
         hideBubble()
         model.now = .now
         applyLook()
+        model.ask.lookAround()
         // Starts as an idea, unless something half-written is waiting to be finished.
-        if model.captureDraft.isEmpty { model.captureKind = .idea }
+        if model.captureDraft.isEmpty || !model.captureKinds.contains(model.captureKind) { model.captureKind = model.captureKinds.contains(kind) ? kind : .idea }
         let window = capture ?? {
             let window = FloatingPanel(size: CGSize(width: 440, height: 130))
             window.hasShadow = true
             window.onCancel = { [weak self] in self?.closeCapture() }
             window.onTab = { [weak self] step in
                 guard let self else { return }
-                let all = AppModel.CaptureKind.allCases, index = all.firstIndex(of: model.captureKind) ?? 0
+                let all = model.captureKinds, index = all.firstIndex(of: model.captureKind) ?? 0
                 model.captureKind = all[(index + step + all.count) % all.count]
             }
             return window
@@ -1182,6 +1204,22 @@ public final class Controller {
     }
 
     private func chime(_ name: String) { if prefs.hasSound, !isTest { NSSound(named: name)?.play() } }
+
+    // MARK: Assistants
+
+    /// An answer has come, or won't, while nobody was looking at it. He says how it begins. The whole of it is in the panel, which
+    /// goes on counting it as new.
+    private func tell(_ answer: ChatMessage, in chat: Chat) {
+        let words = WatchJudge.clip(Markdown.plain(answer.body).split(whereSeparator: \.isNewline).joined(separator: "\n"), to: 260), who = chat.assistant.title
+        let show = SpeechNote.Choice(title: "Show", isMain: true) { [weak self] in self?.model.ask.show(chat.id); self?.showPanel(.ask) }
+        switch answer.state {
+        case .failed: say(SpeechNote(title: "\(who) couldn’t answer", text: answer.problem, tint: Theme.warn, choices: [show], lasts: 15))
+        case .asks: say(SpeechNote(title: "\(who) has a question", text: words.isEmpty ? chat.title : words, tint: Theme.warn, choices: [show], lasts: 30))
+        case .done, .running:
+            say(SpeechNote(title: WatchJudge.clip(chat.title, to: 46), text: words, tint: model.accent.color, choices: [show, .init(title: "Copy") { [weak self] in self?.model.copy(answer.body) }], lasts: 20))
+        }
+        chime("Pop")
+    }
 
     // MARK: Reminders
 

@@ -10,6 +10,8 @@ import AppKit
 //   VersoCheck sheet <picture> <pose> <folder>       cuts a sprite sheet apart and shows the result on four backgrounds
 //   VersoCheck realkeys [minutes]                    types for two seconds in the real window, once nobody is using the Mac
 //   VersoCheck gitlab                                asks the real GitLab once, with glab's sign-in, and prints how much came back
+//   VersoCheck ask claude|chatgpt <question> [session]   really asks, with your sign-in, and prints what comes back
+//   VersoCheck threads <project> [thread]            how many threads T3 Code has there, and how much was said in one of them
 //   VersoCheck drive [names]     clicks, drags and types through the main journeys, and checks the results
 
 setvbuf(stdout, nil, _IOLBF, 0)
@@ -87,9 +89,9 @@ enum Shell2 {
 }
 
 @MainActor
-func makeController(demo: Bool = true, at existing: Home? = nil, secrets: any Secrets = MemorySecrets()) async throws -> Controller {
+func makeController(demo: Bool = true, at existing: Home? = nil, secrets: any Secrets = MemorySecrets(), line: (any AssistantLine)? = nil) async throws -> Controller {
     let home = existing ?? Home(root: FileManager.default.temporaryDirectory.appending(path: "verso-check-\(UUID().uuidString)", directoryHint: .isDirectory))
-    let controller = try Controller(home: home, notifier: FakeNotifier(), secrets: secrets, isTest: true)
+    let controller = try Controller(home: home, notifier: FakeNotifier(), secrets: secrets, line: line, isTest: true)
     controller.prefs.hasMet = true
     controller.prefs.transcribes = false
     // Most journeys look at what macOS is given. That Verso says everything itself has one of its own.
@@ -163,6 +165,8 @@ Task { @MainActor in
         case "film" where arguments.count >= 2: try await PaintFilm.run(to: arguments[1], figure: arguments.count > 2 ? arguments[2] : nil)
         case "scenes" where arguments.count >= 2: try await PaintFilm.scenes(to: arguments[1], figure: arguments.count > 2 ? arguments[2] : nil, only: arguments.count > 3 ? arguments[3] : nil)
         case "gitlab": await gitLab()
+        case "ask" where arguments.count >= 3: await Asking.ask(arguments[1], arguments[2], session: arguments.count > 3 ? arguments[3] : "")
+        case "threads" where arguments.count >= 2: await Asking.threads(arguments[1], arguments.dropFirst(2).first)
         case "wispr": await wispr()
         case "drive": try await Drive.run(only: arguments.dropFirst().first)
         default: print("usage: VersoCheck shots <folder> dark|light [names] | drive")

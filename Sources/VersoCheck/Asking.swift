@@ -1,0 +1,349 @@
+import AppKit
+@testable import VersoCore
+@testable import VersoUI
+
+/// Assistants that say what a test wants, when it wants it.
+final class PretendLine: AssistantLine, @unchecked Sendable {
+    /// One question, and the way to answer it.
+    final class Call: @unchecked Sendable {
+        let question: AssistantQuestion, run: String?, heard: Heard
+        private let lock = NSLock()
+        private var isOver = false
+        private(set) var wasStopped = false
+        init(_ question: AssistantQuestion, run: String?, heard: @escaping Heard) { (self.question, self.run, self.heard) = (question, run, heard) }
+
+        func say(_ text: String, session: String = "s-1", run: String = "", link: String = "") { heard(.began(session: session, run: run, link: link)); heard(.text(text)) }
+        func end(_ event: AssistantEvent = .done) { heard(event); lock.withLock { isOver = true } }
+        fileprivate func wait() async {
+            while !lock.withLock({ isOver }) { if Task.isCancelled { wasStopped = true; return }; try? await Task.sleep(for: .milliseconds(5)) }
+        }
+    }
+
+    private let lock = NSLock()
+    private var all: [Call] = [], here: Set<Assistant>, list: Result<[AssistantThread], CheckProblem> = .success([]), words: [AssistantThread.Said]?
+    var calls: [Call] { lock.withLock { all } }
+    var threads: Result<[AssistantThread], CheckProblem> { get { lock.withLock { list } } set { lock.withLock { list = newValue } } }
+    var said: [AssistantThread.Said]? { get { lock.withLock { words } } set { lock.withLock { words = newValue } } }
+
+    init(_ here: Set<Assistant> = Set(Assistant.allCases)) { self.here = here }
+    func isHere(_ assistant: Assistant) -> Bool { lock.withLock { here.contains(assistant) } }
+    private func take(_ question: AssistantQuestion, _ run: String?, _ heard: @escaping Heard) async {
+        let call = Call(question, run: run, heard: heard)
+        lock.withLock { all.append(call) }
+        await call.wait()
+    }
+    func ask(_ question: AssistantQuestion, heard: @escaping Heard) async { await take(question, nil, heard) }
+    func follow(_ session: String, run: String, heard: @escaping Heard) async { await take(.init(.t3code, "", session: session), run, heard) }
+    func threads(in place: String) async -> Result<[AssistantThread], CheckProblem> { threads }
+    func said(in session: String) async -> [AssistantThread.Said]? { said }
+}
+
+/// The real assistants, for trying out by hand whether they still answer the way Verso expects.
+enum Asking {
+    static func ask(_ name: String, _ question: String, session: String) async {
+        guard let assistant = Assistant(rawValue: name), assistant != .t3code else { return print("Choose claude or chatgpt. A thread in T3 Code would do real work.") }
+        let room = FileManager.default.temporaryDirectory.appending(path: "verso-ask-\(UUID().uuidString)", directoryHint: .isDirectory), start = ContinuousClock.now
+        defer { try? FileManager.default.removeItem(at: room) }
+        await AssistantTools(room: room).ask(.init(assistant, question, session: session, retold: "(told again) " + question)) { event in
+            print("\((ContinuousClock.now - start).formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 2)))): \(event)".replacing("\n", with: "⏎"))
+        }
+    }
+
+    /// Only counts and times, nothing of what is in them.
+    static func threads(_ project: String, _ thread: String?) async {
+        let tools = AssistantTools(room: FileManager.default.temporaryDirectory), start = ContinuousClock.now
+        switch await tools.threads(in: project) {
+        case .success(let all): print("\(all.count) threads, \(all.count(where: \.isBusy)) at work, \(all.count { $0.date > .distantPast }) with a date, \(all.count { !Assistant.t3code.links(session: $0.id, link: $0.link, question: "").isEmpty }) with a link, \(ContinuousClock.now - start)")
+        case .failure(let problem): print("failed: \(problem.message)")
+        }
+        guard let thread else { return }
+        let said = await tools.said(in: thread)
+        print("said: \(said.map { $0.map { "\($0.isMine ? "question" : "answer") of \($0.text.count)" }.joined(separator: ", ") } ?? "nothing")")
+        await tools.follow(thread, run: "") { event in
+            if case .text(let text) = event { print("text of \(text.count)") } else if case .began(let session, let run, let link) = event { print("began: session \(session == thread), run \(!run.isEmpty), link \(link.prefix(28))…") } else { print(event) }
+        }
+    }
+}
+
+extension Drive {
+    /// Questions and answers, with the panel open and closed.
+    static func asking() async throws {
+        let line = PretendLine(), controller = try await makeController(demo: false, line: line)
+        controller.prefs.usesBubble = true
+        controller.prefs.panelSizes = ["ask": CGSize(width: 440, height: 380)]
+        controller.start()
+        controller.showPanel(.ask)
+        await pause(400)
+        guard let panel = controller.panel else { return expect(false, "the panel opens") }
+        let hands = Hands(window: panel), model = controller.model, desk = model.ask, store = controller.store
+        var visited: [URL] = []
+        model.visit = { visited.append($0) }
+        model.canVisit = ["claude": true, "codex": true, "t3code": true]
+
+        // The first question
+        await hands.type("What is **a monad**?")
+        await hands.enter()
+        await eventually("Return asks") { line.calls.count == 1 }
+        guard line.calls.count == 1 else { return finish(controller) }
+        expect(line.calls[0].question == .init(.claude, "What is **a monad**?"), "whoever is chosen, in the words that were typed", "\(line.calls[0].question)")
+        expect(desk.drafts.isEmpty && desk.open == store.chats.first?.id, "the field is empty and the chat is open")
+        let sees = await hands.sees("Thinking…"); expect(sees, "it says that it is on its way")
+        line.calls[0].say("A **mon")
+        await eventually("the first words are there at once") { desk.live.values.contains("A **mon") }
+        for i in 1...60 { line.calls[0].heard(.text("A **monoid** in the category" + String(repeating: " x", count: i))) }
+        line.calls[0].heard(.text("A **monoid** in the category of endofunctors.\n\n- one\n- two"))
+        let formatted = await hands.sees("A monoid in the category of endofunctors."); expect(formatted, "what it says is shown as it is meant")
+        line.calls[0].end()
+        await eventually("the answer is kept") { store.messages(of: store.chats[0].id).last.map { $0.state == .done && $0.body.hasSuffix("- two") } ?? false }
+        expect(desk.live.isEmpty && !store.chats[0].isUnread && controller.notes.isEmpty && model.waiting == 0, "nobody is told about what they are looking at")
+        expect(store.chats[0].session == "s-1" && store.chats[0].title == "What is **a monad**?", "the chat has a name to go on with")
+
+        // Going on, stopping and once more
+        await hands.type("And in one word?")
+        await hands.enter()
+        await eventually("a reply goes to the same chat") { line.calls.count == 2 && line.calls[1].question.session == "s-1" && line.calls[1].question.retold.contains("Me: What is **a monad**?") }
+        await hands.type("too early")
+        await hands.enter()
+        await pause(150)
+        expect(line.calls.count == 2 && desk.drafts[store.chats[0].id] == "too early", "one after the other, and the words stay", "\(desk.drafts)")
+        line.calls[1].say("Half an")
+        let hasStop = await hands.click("Stop"); expect(hasStop, "an answer can be stopped")
+        await eventually("which ends the tool") { line.calls[1].wasStopped && !desk.isBusy(store.chats[0].id) }
+        expect(store.messages(of: store.chats[0].id).last.map { $0.body == "Half an" && $0.state == .failed && $0.problem == "Stopped." } == true, "and keeps what was said", "\(store.messages(of: store.chats[0].id))")
+        expect(controller.notes.isEmpty, "without a word about it")
+        await hands.click("Try again")
+        await eventually("it can be asked again") { line.calls.count == 3 && line.calls[2].question.text == "And in one word?" }
+        line.calls[2].say("Burrito"); line.calls[2].end()
+        await eventually("and answers in the same place") { store.messages(of: store.chats[0].id).map(\.body).suffix(2) == ["And in one word?", "Burrito"] && store.messages(of: store.chats[0].id).count == 4 }
+        await hands.click("Open in Claude")
+        await eventually("the app itself is one click away") { visited.last?.absoluteString.hasPrefix("claude://claude.ai/new?q=And%20in") == true }
+        expect(desk.drafts[store.chats[0].id] == "too early", "half-written words wait")
+
+        // Back to the list
+        await hands.escape()
+        await eventually("Escape leads back to the list, not out of the panel") { desk.open == nil && panel.isVisible }
+        let listed = await hands.sees("What is **a monad**?"); expect(listed, "where the chat is")
+        desk.show(store.chats[0].id)
+        await pause(100)
+        await hands.click("Ask", role: "AXButton")
+        await eventually("so does a click on the tab that is open") { desk.open == nil && model.tab == .ask }
+        await hands.click("ChatGPT")
+        await eventually("somebody else can be asked") { desk.current == .chatgpt && desk.entries.isEmpty }
+        await hands.click("Claude")
+        await hands.click("What is **a monad**?")
+        await eventually("a click opens a chat again") { desk.open == store.chats[0].id && desk.messages.count == 4 }
+
+        // With the panel closed
+        desk.show(nil)
+        controller.closePanel()
+        controller.showCapture()
+        await pause(250)
+        guard let capture = controller.capture else { expect(false, "quick capture opens"); return finish(controller) }
+        let quick = Hands(window: capture)
+        for _ in 0..<3 { await quick.tab() }
+        expect(model.captureKind == .ask, "Tab gets to asking", "\(model.captureKind)")
+        await quick.click("ChatGPT")
+        await quick.click("Ask ChatGPT…")
+        _ = await quick.ready(with: "")
+        await quick.type("Name a river")
+        await quick.enter()
+        await eventually("asked from anywhere") { line.calls.count == 4 && line.calls[3].question == .init(.chatgpt, "Name a river") && !capture.isVisible }
+        guard line.calls.count == 4 else { return finish(controller) }
+        line.calls[3].say("The **Ganga**.\n\nIt is long.", session: UUID().uuidString)
+        await pause(200)
+        expect(controller.notes.isEmpty, "nothing is said before it is complete")
+        line.calls[3].end()
+        await eventually("he says that the answer is there") { controller.notes.first.map { $0.title == "Name a river" && $0.text == "The Ganga.\nIt is long." && $0.choices.map(\.title) == ["Show", "Copy"] } ?? false }
+        expect(store.chats[0].isUnread && model.waiting == 1 && model.count(of: .ask) == 1, "and it counts as new")
+        controller.notes.first?.choices.first?.action()
+        await pause(300)
+        expect(controller.panel?.isVisible == true && model.tab == .ask && desk.open == store.chats[0].id && model.waiting == 0, "Show opens it, and then it isn’t new any more")
+        controller.closePanel()
+
+        // Trouble
+        desk.current = .claude
+        desk.begin("Hello?", shows: false)
+        await eventually("(asked)") { line.calls.count == 5 }
+        line.calls[4].end(.failed("Claude isn’t signed in on this Mac. Open Terminal, type claude and sign in there."))
+        await eventually("he says why there is no answer") { controller.notes.first?.title == "Claude couldn’t answer" && controller.notes.first?.text.contains("sign in") == true }
+        expect(store.messages(of: store.chats[0].id).last?.state == .failed && store.chats[0].isUnread, "and it can be looked at")
+        controller.notes.forEach(controller.dismiss)
+        desk.show(store.chats[0].id)
+        if let failed = desk.messages.last { desk.retry(failed) }
+        await eventually("asking again begins anew where nothing ever began") { line.calls.count == 6 && line.calls[5].question == .init(.claude, "Hello?") }
+        line.calls[5].say("Hi", session: "s-9"); line.calls[5].end()
+        await eventually("(answered)") { store.chats.first?.session == "s-9" }
+
+        try store.db.execute("CREATE TRIGGER full BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+        controller.showPanel(.ask)
+        desk.show(nil)
+        await pause(250)
+        let again = Hands(window: controller.panel ?? panel)
+        _ = await again.ready()
+        await again.type("Precious words")
+        await again.enter()
+        await pause(200)
+        expect(desk.drafts[0] == "Precious words" && line.calls.count == 6 && store.problem != nil, "words that can’t be saved stay in the field and are not sent", "\(desk.drafts) \(line.calls.count)")
+        try store.db.execute("DROP TRIGGER full")
+        store.problem = nil
+
+        // Away and back
+        let count = store.chats.count, first = store.chats[0].id
+        model.deleteChat(first)
+        expect(store.chats.count == count - 1, "a chat can be deleted")
+        model.undo()
+        expect(store.chats.count == count, "and brought back")
+        model.isSearching = true; model.searchText = "ganga"
+        let found = await again.sees("Name a river"); expect(found, "search looks into answers")
+        model.isSearching = false; model.searchText = ""
+        finish(controller)
+
+        // Without anybody to ask there is nothing to see of it
+        let alone = try await makeController(demo: false, line: PretendLine([]))
+        alone.start(); alone.showPanel(.ideas)
+        expect(!alone.model.tabs.contains(.ask) && !alone.model.captureKinds.contains(.ask) && !alone.iconWindow.icon.makeMenu().items.contains { $0.title.contains("assistant") }, "nobody there, nothing to press")
+        finish(alone)
+    }
+
+    /// Threads in T3 Code: they belong to a project, and go on whether or not Verso runs.
+    static func threads() async throws {
+        let line = PretendLine(), controller = try await makeController(demo: false, line: line)
+        controller.prefs.usesBubble = true
+        controller.prefs.asksWhom = .t3code
+        controller.prefs.panelSizes = ["ask": CGSize(width: 440, height: 380)]
+        controller.start()
+        controller.showPanel(.ask)
+        await pause(400)
+        guard let panel = controller.panel else { return expect(false, "the panel opens") }
+        let hands = Hands(window: panel), model = controller.model, desk = model.ask, store = controller.store, link = "https://app.t3.codes/threads/e/t-1"
+        model.canVisit = ["t3code": true]
+        var visited: [URL] = [], hasChosen = false
+        model.visit = { visited.append($0) }
+        model.chooseFolder = { hasChosen = true }
+
+        let asksWhich = await hands.sees("Which project?"); expect(asksWhich, "it needs to know the project")
+        await hands.type("Fix it")
+        await hands.enter()
+        await pause(150)
+        expect(line.calls.isEmpty && desk.drafts[0] == "Fix it" && store.chats.isEmpty, "until then nothing is sent, and the words wait")
+        await hands.click("Choose a project…", role: "AXButton")
+        expect(hasChosen, "it can be chosen")
+        line.threads = .failure(CheckProblem("T3 Code isn’t running. Open it and try again."))
+        desk.folder = "/Users/somebody/shop"
+        let says = await hands.sees("T3 Code isn’t running. Open it and try again."); expect(says, "it says what is wrong")
+        line.threads = .success([AssistantThread(id: "t-7", title: "Older work", link: "https://app.t3.codes/threads/e/t-7", isBusy: false, date: .now.addingTimeInterval(-86400 * 3))])
+        desk.lookForThreads()
+        let older = await hands.sees("Older work"); expect(older, "the threads of the project are listed")
+
+        model.focusRequest += 1
+        _ = await hands.ready(with: "Fix it")
+        await hands.enter()
+        await eventually("a question becomes a thread in the project") { line.calls.count == 1 && line.calls[0].question == .init(.t3code, "Fix it", place: "/Users/somebody/shop") }
+        guard line.calls.count == 1 else { return finish(controller) }
+        line.calls[0].say("Looking", session: "t-1", run: "r-1", link: link)
+        let works = await hands.sees("Looking"); expect(works, "what it is doing right now")
+        await eventually("the thread can be found again") { store.chats[0].session == "t-1" && store.chats[0].link == link && store.messages(of: store.chats[0].id).last?.run == "r-1" }
+        await hands.click("Open in T3 Code")
+        await eventually("in the app itself") { visited.last?.absoluteString == "t3code://threads/e/t-1" }
+
+        // One that was begun over there
+        line.said = [.init(isMine: true, run: "r-0", text: "Tidy up"), .init(isMine: false, run: "r-0", text: "Tidied")]
+        desk.show(nil)
+        await hands.click("Older work")
+        let tidied = await hands.sees("Tidied"); expect(tidied, "shows what was said in it")
+        expect(desk.chat?.session == "t-7" && store.messages(of: desk.open ?? 0).isEmpty, "without copying it")
+        await hands.type("Once more")
+        await hands.enter()
+        await eventually("a reply goes on with it") { line.calls.count == 2 && line.calls[1].question.session == "t-7" && line.calls[1].question.text == "Once more" }
+        line.calls[1].say("Which half?", session: "t-7", run: "r-8"); line.calls[1].end(.asks)
+        let waits = await hands.sees("It waits for your answer."); expect(waits, "it can ask back")
+
+        // Verso is closed while one is still at work
+        controller.stop(); controller.closePanel(); controller.releasePanel(); controller.iconWindow.orderOut(nil)
+        await eventually("nobody waits for it now") { line.calls[0].wasStopped }
+        expect(store.unfinishedAnswers().map(\.answer.run) == ["r-1"], "it is still open")
+        _ = store.ask("A question in between", in: nil, begins: (.claude, ""))
+        let later = PretendLine(), back = try await makeController(demo: false, at: store.home, line: later)
+        back.prefs.usesBubble = true
+        back.start()
+        await eventually("after a restart it goes on waiting") { later.calls.count == 1 && later.calls[0].question.session == "t-1" && later.calls[0].run == "r-1" }
+        expect(back.store.messages(of: back.store.chats.first { $0.assistant == .claude }?.id ?? 0).last.map { $0.state == .failed && $0.problem.contains("closed") } == true, "the others can’t, and say so")
+        if let call = later.calls.first { call.say("Fixed.", session: "t-1", run: "r-1"); call.end() }
+        await eventually("and hears the end of it") { back.notes.contains { $0.title == "Fix it" && $0.text == "Fixed." } }
+
+        // Not waiting any more is not the same as stopping it
+        let chat = back.store.chats.first { $0.session == "t-1" }?.id ?? 0
+        back.model.ask.show(chat)
+        back.model.ask.reply("And the tests")
+        await eventually("(asked)") { later.calls.count == 2 }
+        later.calls[1].say("On it", session: "t-1", run: "r-2")
+        await eventually("(begun)") { back.model.ask.messages.last?.run == "r-2" }
+        back.model.ask.stop(chat)
+        await eventually("(stopped)") { !back.model.ask.isBusy(chat) }
+        if let answer = back.model.ask.messages.last { back.model.ask.retry(answer) }
+        await eventually("so looking again never has it done twice") { later.calls.count == 3 && later.calls[2].run == "r-2" && later.calls[2].question.text.isEmpty }
+        finish(back)
+        finish(controller)
+    }
+
+    /// The tabs in any order.
+    static func arranging() async throws {
+        let controller = try await makeController(demo: true, line: PretendLine())
+        controller.prefs.panelSizes = Dictionary(uniqueKeysWithValues: AppModel.Tab.allCases.map { ($0.rawValue, CGSize(width: $0 == .tasks ? 500 : 440, height: 380)) })
+        controller.start()
+        controller.showPanel(.ideas)
+        await pause(500)
+        guard let panel = controller.panel else { return expect(false, "the panel opens") }
+        let hands = Hands(window: panel), model = controller.model, usual = AppModel.Tab.allCases
+        func frame(_ tab: AppModel.Tab) -> CGRect { hands.find(model.count(of: tab) > 0 ? "\(tab.title), \(model.count(of: tab))" : tab.title, role: "AXButton")?.frame ?? .zero }
+        func shown() -> [AppModel.Tab] { usual.sorted { frame($0).minX < frame($1).minX } }
+        expect(model.tabs == usual && shown() == usual, "at first in the usual order", "\(shown())")
+
+        // The one in the hand is always under the pointer, and the others make way.
+        let from = frame(.reminders), to = CGPoint(x: frame(.ideas).minX + 2, y: frame(.ideas).midY)
+        var strays: [CGFloat] = []
+        await hands.drag(from, to: to) { step in
+            await pause(20)
+            let pointer = from.midX + (to.x - from.midX) * CGFloat(step) / 12, left = frame(.ideas).minX - 1
+            // It stops at the end of the row.
+            strays.append(abs(frame(.reminders).midX - max(pointer, min(left, frame(.reminders).minX) + from.width / 2)))
+            if let folder = ProcessInfo.processInfo.environment["VERSO_SNAPS"] { Shell2.shoot(panel, "\(folder)/drag-\(step).png") }
+        }
+        expect(strays.allSatisfy { $0 < 3 }, "a dragged tab sticks to the pointer", "\(strays.map { Int($0) })")
+        await eventually("Reminders dragged to the front is first") { model.tabs == [.reminders, .ideas, .tasks, .watch, .done, .ask] }
+        await pause(500)
+        expect(shown() == model.tabs, "and is shown there", "\(shown())")
+        expect(model.tab == .ideas, "moving a tab doesn’t open it")
+        let spans = model.tabs.map(frame)
+        expect(zip(spans, spans.dropFirst()).allSatisfy { abs($0.maxX - $1.minX) < 0.6 }, "without gaps", "\(spans)")
+
+        await hands.drag(frame(.ideas), to: CGPoint(x: panel.frame.maxX + 60, y: frame(.ideas).midY))
+        await eventually("the open one can be moved as well, and no further than the end") { model.tabs == [.reminders, .tasks, .watch, .done, .ask, .ideas] && model.tab == .ideas }
+        await pause(500)
+        await hands.drag(frame(.watch), to: CGPoint(x: frame(.watch).midX + 3, y: frame(.watch).midY))
+        expect(model.tabs == [.reminders, .tasks, .watch, .done, .ask, .ideas], "a shaky hand moves nothing", "\(model.tabs)")
+        await pause(300)
+        await hands.click(frame(.tasks))
+        await eventually("a click still opens a tab") { model.tab == .tasks }
+        await pause(500)
+
+        await hands.key("1", code: 18, .command)
+        await eventually("⌘1 is the first one, whichever that is") { model.tab == .reminders }
+        let menu = controller.iconWindow.icon.makeMenu().items.map(\.title).filter { title in usual.contains { $0.title == title } }
+        expect(menu == model.tabs.map(\.title), "the menu has the same order", "\(menu)")
+
+        // After a restart
+        controller.closePanel()
+        let again = try await makeController(demo: false, at: controller.store.home, line: PretendLine())
+        expect(again.model.tabs == model.tabs && again.model.tab == .reminders, "the order is kept, and the first one opens first", "\(again.model.tabs)")
+        again.model.arrange(usual)
+        expect(again.prefs.tabs.isEmpty && again.model.tabs == usual, "and back again")
+        again.prefs.tabs = ["done", "nonsense", "done", "tasks"]
+        expect(again.model.tabs == [.done, .tasks, .ideas, .reminders, .watch, .ask], "odd leftovers do no harm", "\(again.model.tabs)")
+        // While asking is switched off, its place is not lost to the others
+        again.prefs.asks = false
+        expect(again.model.tabs == [.done, .tasks, .ideas, .reminders, .watch], "one that is hidden is left out")
+        again.store.db.close()
+        finish(controller)
+    }
+}

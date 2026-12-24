@@ -184,6 +184,32 @@ enum Schema {
         """
         -- What it leaves to do, such as the next steps of a meeting, and which task each of them became.
         ALTER TABLE alerts ADD COLUMN todos TEXT NOT NULL DEFAULT '[]';
+        """,
+        """
+        -- What was asked, and what came back. A chat also lives on in the tool it belongs to, under `session`.
+        CREATE TABLE chats (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            assistant TEXT NOT NULL,
+            session TEXT NOT NULL DEFAULT '',
+            place TEXT NOT NULL DEFAULT '',
+            link TEXT NOT NULL DEFAULT '',
+            title TEXT NOT NULL,
+            unread INTEGER NOT NULL DEFAULT 0,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL,
+            deleted_at REAL
+        );
+        CREATE TABLE messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            chat_id INTEGER NOT NULL REFERENCES chats (id) ON DELETE CASCADE,
+            is_mine INTEGER NOT NULL,
+            body TEXT NOT NULL,
+            state TEXT NOT NULL DEFAULT 'done',
+            problem TEXT NOT NULL DEFAULT '',
+            run TEXT NOT NULL DEFAULT '',
+            created_at REAL NOT NULL
+        );
+        CREATE INDEX messages_by_chat ON messages (chat_id, id);
         """
     ]
 

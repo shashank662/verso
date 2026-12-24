@@ -41,6 +41,29 @@ struct TabFit: Equatable {
 
     var end: CGFloat { tabs.last.map { $0.start + $0.width } ?? 0 }
 
+    /// Where a tab that somebody drags belongs: past every other one whose middle it has crossed. `names` are the tabs in the
+    /// order they have now, and `middle` is where the dragged one is.
+    func order<Name: Equatable>(_ names: [Name], moving name: Name, to middle: CGFloat) -> [Name] {
+        guard let from = names.firstIndex(of: name), names.count == tabs.count else { return names }
+        let half = tabs[from].width / 2
+        var order = names, x = tabs.first?.start ?? 0
+        order.remove(at: from)
+        for (i, other) in order.enumerated() {
+            let width = tabs[names.firstIndex(of: other) ?? 0].width
+            // Compared with the edge that leads, so a wide one and a narrow one change places without flickering.
+            if middle - half < x + width / 2 { order.insert(name, at: i); return order }
+            x += width
+        }
+        return order + [name]
+    }
+
+    /// The same as a number of tabs, with parts of one in between. 0 is the middle of the first.
+    static func place(of x: CGFloat, in middles: [CGFloat]) -> Double {
+        guard let next = middles.firstIndex(where: { $0 >= x }) else { return Double(max(middles.count - 1, 0)) }
+        guard next > 0 else { return 0 }
+        return Double(next - 1) + Double((x - middles[next - 1]) / max(middles[next] - middles[next - 1], 0.001))
+    }
+
     private struct Measure: Hashable { var text: String, size: Int, isBold: Bool }
     @MainActor private static var known: [Measure: CGFloat] = [:]
 
@@ -63,12 +86,17 @@ struct PanelHeader: View {
     static let height: CGFloat = 54
     private static let leading: CGFloat = 8, trailing: CGFloat = 12, icon: CGFloat = 26
     let model: AppModel
+    /// A tab that somebody is moving, where its left edge is, and the order as it would be now.
+    private struct Hold: Equatable { var tab: AppModel.Tab, x: CGFloat, start: CGFloat, order: [AppModel.Tab] }
+    @State private var hold: Hold?
+    /// Letting go of a tab is not a click on it.
+    @State private var letGo = Date.distantPast
 
     /// The place for the names in a window this wide.
     static func room(in width: CGFloat) -> CGFloat { width - leading - trailing - 3 * icon - 6 }
 
-    @MainActor static func fit(_ model: AppModel, width: CGFloat) -> TabFit {
-        TabFit(AppModel.Tab.allCases.map { tab in
+    @MainActor static func fit(_ model: AppModel, width: CGFloat, order: [AppModel.Tab]? = nil) -> TabFit {
+        TabFit((order ?? model.tabs).map { tab in
             let count = model.count(of: tab)
             return .init(name: tab.title, number: count > 0 ? count.formatted() : nil)
         }, from: leading, room: room(in: width))
@@ -76,25 +104,61 @@ struct PanelHeader: View {
 
     var body: some View {
         GeometryReader { area in
-            let fit = Self.fit(model, width: area.size.width)
-            HStack(spacing: 0) {
-                ForEach(Array(AppModel.Tab.allCases.enumerated()), id: \.element) { i, tab in tabButton(tab, fit, fit.tabs[i]) }
-                Spacer(minLength: 0)
-                icons
-            }
-            .padding(.leading, Self.leading).padding(.trailing, Self.trailing)
-            .frame(width: area.size.width, height: Self.height)
-            // The open tab hangs from the edge of the panel by a thread, like the built-in spider.
-            .overlay(alignment: .topLeading) {
-                Thread(place: Double(AppModel.Tab.allCases.firstIndex(of: model.tab) ?? 0), middles: fit.tabs.map(\.middle), color: model.accent.color)
-                    .animation(Feel.quick, value: model.tab)
+            let order = hold?.order ?? model.tabs, fit = Self.fit(model, width: area.size.width, order: order), middles = fit.tabs.map(\.middle)
+            ZStack(alignment: .topLeading) {
+                HStack(spacing: 0) { Spacer(minLength: 0); icons }
+                    .padding(.trailing, Self.trailing).frame(width: area.size.width, height: Self.height)
+                // Each in its own place instead of in a row, so that one can be carried past the others.
+                ForEach(Array(order.enumerated()), id: \.element) { i, tab in
+                    let isHeld = hold?.tab == tab
+                    tabButton(tab, fit, fit.tabs[i])
+                        .background { if isHeld { Capsule().fill(Theme.hover).padding(.vertical, 13) } }
+                        // Ahead of the button, which would otherwise keep the pointer to itself until it is let go.
+                        .highPriorityGesture(DragGesture(minimumDistance: 5, coordinateSpace: .named("tabs")).onChanged { carry(tab, by: $0.translation.width, fit) }.onEnded { _ in drop() })
+                        .offset(x: isHeld ? hold?.x ?? 0 : fit.tabs[i].start)
+                        .zIndex(isHeld ? 1 : 0)
+                        // What makes way slides. What is in the hand sticks to it. A window that changes its width moves nothing by itself.
+                        .animation(isHeld ? nil : Feel.quick, value: Slot(index: i, isHeld: isHeld))
+                }
+                // The open tab hangs from the edge of the panel by a thread, like the built-in spider.
+                let isHeld = hold?.tab == model.tab, open = order.firstIndex(of: model.tab) ?? 0
+                let place = isHeld && open < fit.tabs.count ? TabFit.place(of: (hold?.x ?? 0) + fit.tabs[open].width / 2, in: middles) : Double(open)
+                Thread(place: place, middles: middles, color: model.accent.color)
+                    .animation(isHeld ? nil : Feel.quick, value: place)
                     .opacity(model.showsSettings || model.isSearching ? 0 : 1)
                     .allowsHitTesting(false).accessibilityHidden(true)
             }
+            .coordinateSpace(.named("tabs"))
         }
         .foregroundStyle(Theme.ink).font(Theme.body)
         .environment(\.accent, model.accent)
         .tint(model.accent.color)
+    }
+
+    private struct Slot: Equatable { var index: Int, isHeld: Bool }
+
+    private func carry(_ tab: AppModel.Tab, by distance: CGFloat, _ fit: TabFit) {
+        let order = hold?.order ?? model.tabs
+        guard let i = order.firstIndex(of: tab), i < fit.tabs.count, let first = fit.tabs.first else { return }
+        let width = fit.tabs[i].width, start = hold?.start ?? fit.tabs[i].start
+        // As far as the row goes, and no further.
+        let x = min(max(start + distance, first.start), max(fit.end - width, first.start))
+        hold = Hold(tab: tab, x: x, start: start, order: fit.order(order, moving: tab, to: x + width / 2))
+    }
+
+    private func drop() {
+        guard let hold else { return }
+        letGo = .now
+        model.arrange(hold.order)
+        self.hold = nil
+    }
+
+    /// The same without a mouse.
+    private func shift(_ tab: AppModel.Tab, by step: Int) {
+        var order = model.tabs
+        guard let i = order.firstIndex(of: tab), order.indices.contains(i + step) else { return }
+        order.swapAt(i, i + step)
+        model.arrange(order)
     }
 
     @ViewBuilder private var icons: some View {
@@ -115,7 +179,12 @@ struct PanelHeader: View {
         let isActive = model.tab == tab && !model.showsSettings && !model.isSearching
         let count = model.count(of: tab)
         let isAlert = tab == .watch && count > 0
-        return Button { model.show(tab) } label: {
+        return Button {
+            guard Date.now.timeIntervalSince(letGo) > 0.25 else { return }
+            // Once more on the open one leads from a chat back to all of them.
+            if isActive, tab == .ask { model.ask.show(nil) }
+            model.show(tab)
+        } label: {
             HStack(spacing: TabFit.space) {
                 // The place for it is as wide as when the tab is open.
                 Text(tab.title).font(.system(size: fit.letters, weight: .semibold)).hidden()
@@ -131,8 +200,16 @@ struct PanelHeader: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .help("Drag to change the order")
+        .contextMenu {
+            Button("Move left") { shift(tab, by: -1) }.disabled(model.tabs.first == tab)
+            Button("Move right") { shift(tab, by: 1) }.disabled(model.tabs.last == tab)
+            if !model.prefs.tabs.isEmpty { Divider(); Button("Back to the usual order") { model.arrange(AppModel.Tab.allCases) } }
+        }
         .accessibilityLabel(count > 0 ? "\(tab.title), \(count)" : tab.title)
         .accessibilityAddTraits(isActive ? .isSelected : [])
+        .accessibilityAction(named: "Move left") { shift(tab, by: -1) }
+        .accessibilityAction(named: "Move right") { shift(tab, by: 1) }
     }
 
     /// Slides from tab to tab. It moves in tabs and not in points, so it also ends up in the right place when the window grows

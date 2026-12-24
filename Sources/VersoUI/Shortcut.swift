@@ -9,12 +9,13 @@ struct Shortcut: Codable, Hashable {
     var modifiers: UInt
 
     enum Action: String, CaseIterable {
-        case capture, voice, panel
+        case capture, voice, panel, ask
         var title: String {
             switch self {
             case .capture: "Write something down"
             case .voice: "Start or stop a voice note"
             case .panel: "Open or close Verso"
+            case .ask: "Ask an assistant"
             }
         }
     }
@@ -24,7 +25,8 @@ struct Shortcut: Codable, Hashable {
         let all = NSEvent.ModifierFlags([.control, .option, .command]).rawValue
         return [Action.capture.rawValue: Shortcut(keyCode: UInt32(kVK_ANSI_N), modifiers: all),
                 Action.voice.rawValue: Shortcut(keyCode: UInt32(kVK_ANSI_V), modifiers: all),
-                Action.panel.rawValue: Shortcut(keyCode: UInt32(kVK_ANSI_C), modifiers: all)]
+                Action.panel.rawValue: Shortcut(keyCode: UInt32(kVK_ANSI_C), modifiers: all),
+                Action.ask.rawValue: Shortcut(keyCode: UInt32(kVK_ANSI_A), modifiers: all)]
     }()
 
     init(keyCode: UInt32, modifiers: UInt) { (self.keyCode, self.modifiers) = (keyCode, modifiers) }

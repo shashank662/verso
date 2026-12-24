@@ -20,11 +20,12 @@ struct CaptureView: View {
         let parser = QuickParse(calendar: model.calendar), kind = model.captureKind
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 6) {
-                ForEach(AppModel.CaptureKind.allCases, id: \.self) { option in FilterChip(title: option.title, isOn: kind == option) { model.captureKind = option } }
+                ForEach(model.captureKinds, id: \.self) { option in FilterChip(title: option.title, isOn: kind == option) { model.captureKind = option } }
                 Spacer()
                 Text("⇥ switches").font(Theme.small).foregroundStyle(Theme.ink3).accessibilityHidden(true)
             }
-            Composer(prompt: kind == .idea ? "What’s on your mind?" : kind == .task ? "What needs doing?" : "Remind me to…", text: $model.captureDraft, focusRequest: model.focusRequest, submit: save) { EmptyView() }
+            Composer(prompt: kind == .idea ? "What’s on your mind?" : kind == .task ? "What needs doing?" : kind == .reminder ? "Remind me to…" : "Ask \(model.ask.current.title)…", text: $model.captureDraft, focusRequest: model.focusRequest, submit: save) { EmptyView() }
+            if kind == .ask { AssistantChips(model: model) }
             if !model.captureDraft.isEmpty {
                 switch kind {
                 case .idea:
@@ -32,6 +33,7 @@ struct CaptureView: View {
                     if !labels.isEmpty { FlowLayout(spacing: 4) { ForEach(labels, id: \.self) { LabelChip(label: $0) } } }
                 case .task: ParsedPreview(parsed: parser.issue(model.captureDraft), isTask: true, model: model)
                 case .reminder: ParsedPreview(parsed: parser.reminder(model.captureDraft), model: model)
+                case .ask: EmptyView()
                 }
             }
         }
@@ -49,6 +51,8 @@ struct CaptureView: View {
         case .idea: model.addIdea(text)
         case .task: model.addIssue(parser.issue(text)) != nil
         case .reminder: model.addReminder(parser.reminder(text))
+        // The answer is said once it is there.
+        case .ask: model.ask.begin(text, shows: false)
         }
         // Kept if saving failed, so the words are not lost.
         if isSaved { model.captureDraft = ""; close() }

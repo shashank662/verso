@@ -206,6 +206,7 @@ struct IssueCard: View {
                 }
             }
             Button("Copy \(issue.key)") { model.copy(issue.key) }
+            if model.ask.isAvailable { Button("Ask an assistant about it") { model.askAbout(issue.details.isEmpty ? issue.title : issue.title + "\n\n" + issue.details) } }
             Divider()
             Button("Delete", role: .destructive) { model.delete(.issue(issue.id), name: issue.key) }
         }
