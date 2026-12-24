@@ -45,8 +45,10 @@ enum RealKeys {
         await pause(80)
         Drive.expect(controller.store.ideas.first?.body.lowercased() == "y", "Return saves")
         for character in ["o", "k"] { await press(character, 31) }
-        controller.closePanel(); await pause(60)
-        Drive.expect(NSApp.keyWindow == nil, "closing gives the keyboard back")
+        controller.closePanel()
+        // While it still shrinks back into the figure, whatever is typed belongs to the app in front again.
+        Drive.expect(NSApp.keyWindow == nil && controller.panel?.isVisible == true, "closing gives the keyboard back at once")
+        await pause(60)
         controller.showPanel(); await pause(250)
         await press("!", 18)
         Drive.expect(model.ideaDraft == "ok!", "reopening continues behind the unfinished text", model.ideaDraft)

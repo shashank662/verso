@@ -143,7 +143,13 @@ class FloatingPanel: NSPanel {
         }
         grow(.closing)
         ignoresMouseEvents = true
-        if isKeyWindow { resignKey() }
+        guard isKeyWindow else { return }
+        // Only a window that goes gives the keyboard back. So it goes and is here again in the same moment, without it.
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            super.orderOut(nil)
+            super.orderFrontRegardless()
+        }
     }
 
     override func orderOut(_ sender: Any?) {
