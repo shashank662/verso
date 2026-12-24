@@ -288,6 +288,18 @@ struct GmailTests {
         }
     }
 
+    /// It is there, but its words can't be had right now. The next look still has to take it for new.
+    @Test func whatCouldNotBeReadStaysNew() async throws {
+        let office = try PostOffice { heard in
+            var inbox = Inbox.small
+            if heard.last?.contains("BODY.PEEK") == true { inbox.letters.removeAll { $0.uid == 8 } }
+            return inbox.reply(heard)
+        }
+        let found = try await look(office).get()
+        #expect(found.ids == [id(9), id(7)] && found.order == MailOrder(validity: 1, next: 8))
+        #expect(try await look(try PostOffice { Inbox.small.reply($0) }).get().order == MailOrder(validity: 1, next: 9000))
+    }
+
     @Test(arguments: ["", "* OK [UIDNEXT 0]", "* OK [UIDNEXT +1]", "* OK [UIDNEXT 01]", "* OK [UIDNEXT 4294967296]", "* OK [UIDNEXT 2",
                       "* OK [UIDNEXT 3]x", "* NO [UIDNEXT 4]", "* 1 OK [UIDNEXT 4]", "* OK Soon [UIDNEXT 5]", "* OK [UIDNEXT 6 more]", "* OK [UIDNEXT 7]\r\n* OK [UIDNEXT 8]"])
     func noOrder(_ line: String) async throws {

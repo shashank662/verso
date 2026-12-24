@@ -78,7 +78,9 @@ public struct Gmail: MailLine {
         let present = all.filter { !missing.contains($0.mail.id) }
         var look = MailLook(ids: present.map(\.mail.id), mails: mails)
         look.uids = Dictionary(uniqueKeysWithValues: present.map { ($0.mail.id, $0.uid) })
-        look.order = opening
+        // For that, the next look mustn't take it for one that was there before.
+        let unread = Set(latest).subtracting(present.map(\.uid)).min() ?? .max
+        look.order = opening.map { MailOrder(validity: $0.validity, next: min($0.next, unread)) }
         return look
     }
 
