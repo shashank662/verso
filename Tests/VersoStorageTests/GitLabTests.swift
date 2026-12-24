@@ -250,6 +250,12 @@ struct GitLabTests {
             #expect(alert.title == title && alert.level == level && alert.body == "Fix the timer", "\(alert)")
             #expect(alert.details.contains { $0.label == "Failed job" } == (level == .warning && !title.hasSuffix("build failed") && !title.contains("look_around")), "\(alert.details)")
         }
+        let deployed = job("deploy_staging", "SUCCESS")
+        let mixed = try await hear("SUCCESS", [deployed, job("production_build", "FAILED")])
+        #expect(mixed.title == "quiz: deployed to staging, but production_build failed" && mixed.level == .warning)
+        let lint = try await hear("SUCCESS", [deployed] + ["lint", "test", "audit", "scan"].map { job($0, "FAILED") })
+        #expect(lint.title == "quiz: deployed to staging" && lint.level == .good)
+        #expect(lint.details.first == Detail("Also failed", "lint, test, audit"))
         // The question goes to the right project, and nothing but reading is asked for.
         let last = try #require(server.requests.last), question = try #require(last.path.removingPercentEncoding)
         #expect(last.method == "GET" && last.headers["private-token"] == "glpat-abc" && question.contains(#"p0: project(fullPath: "web/quiz") { pipeline(id: "gid://gitlab/Ci::Pipeline/\#(id)")"#), "\(question)")

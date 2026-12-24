@@ -129,11 +129,12 @@ public struct Pin: Hashable, Codable, Sendable {
         }
         let running = deciding.filter { active.contains($0.job.status) }, failed = deciding.filter { $0.job.status == "FAILED" }, passed = deciding.filter { $0.job.status == "SUCCESS" }
         if let step = running.first { return state("Deploying", .going, "", running, at: step.job.startedAt) }
-        if let step = failed.first { return state("Deploy failed", .bad, "\(step.name) failed", failed, at: step.job.finishedAt) }
+        if let step = failed.first, passed.isEmpty || status != "SUCCESS" { return state("Deploy failed", .bad, "\(step.name) failed", failed, at: step.job.finishedAt) }
         if let step = passed.first {
-            let trouble = steps.first(where: \.failed), build = passed.first { $0.builds && !$0.deploys }
+            let deployment = possible.first { $0.job.status == "FAILED" && ($0.deploys || $0.place != nil) }
+            let trouble = deployment ?? steps.first(where: \.failed), build = passed.first { $0.builds && !$0.deploys }
             let note = trouble.map { "\($0.name) failed" } ?? build.map { "\($0.name) passed" } ?? deciding.first(where: \.waits).map { "\($0.name) waits to be started" } ?? ""
-            return state("Deployed", .good, note, passed, at: step.job.finishedAt)
+            return state("Deployed", deployment == nil ? .good : .bad, note, passed, at: step.job.finishedAt)
         }
         let alone = deciding.isEmpty
         if let step = before.first(where: \.failed) { return state(alone ? "Failed" : "Not deployed", .bad, "\(step.name) failed", deciding, at: step.job.finishedAt) }

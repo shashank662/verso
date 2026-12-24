@@ -215,7 +215,7 @@ public enum GitLab {
         let name = WatchJudge.clip(project, to: 60)
         let verdict = steps.map(Pin.judge), there = verdict.map { $0.place.isEmpty ? "" : " to \($0.place)" } ?? "", note = verdict?.note ?? ""
         switch (verdict?.word, pipeline.status) {
-        case ("Deployed", "FAILED"): (alert.title, alert.level) = ("\(name): deployed\(there), but \(note.hasSuffix("failed") ? note : "the \(forge.run) failed")", .warning)
+        case ("Deployed", _) where pipeline.status == "FAILED" || verdict?.mark == .bad: (alert.title, alert.level) = ("\(name): deployed\(there), but \(note.hasSuffix("failed") ? note : "the \(forge.run) failed")", .warning)
         case ("Deployed", _): (alert.title, alert.level) = ("\(name): deployed\(there)", .good)
         case ("Deploy failed", _): (alert.title, alert.level) = ("\(name): deploy\(there) failed", .warning)
         case ("Not deployed", _) where verdict?.mark == .bad, ("Failed", "SUCCESS"): (alert.title, alert.level) = ("\(name): \(note)", .warning)
@@ -224,7 +224,9 @@ public enum GitLab {
         case (_, "FAILED"): (alert.title, alert.level) = ("\(name): \(forge.run) failed", .warning)
         default: alert.title = "\(name): \(forge.run) waits for you to start the next step"
         }
-        if alert.level == .warning, let first = failed.first, !alert.title.contains(first) {
+        if verdict?.word == "Deployed", alert.level == .good, !failed.isEmpty {
+            alert.details.insert(Detail("Also failed", WatchJudge.clip(failed.joined(separator: ", "), to: 160)), at: 0)
+        } else if alert.level == .warning, let first = failed.first, !alert.title.contains(first) {
             alert.details.insert(Detail(failed.count == 1 ? "Failed job" : "Failed jobs", WatchJudge.clip(failed.joined(separator: ", "), to: 160)), at: 0)
         }
         return News(id: id(pipeline), alert: alert)
