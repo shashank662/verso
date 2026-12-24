@@ -137,6 +137,10 @@ public final class Preferences {
 
     /// Until something is pinned, a line in Watch says that it can be done.
     var offersPins: Bool { didSet { store.set("pins.offered", offersPins ? "1" : "0") } }
+    struct GitLabPage: Hashable, Codable {
+        var requests = false, author = Pin.Author.everyone
+    }
+    var gitLabPages: [String: GitLabPage] { didSet { if gitLabPages != oldValue { save("pins.pages", gitLabPages) } } }
     private(set) var pins: [Pin]
     func savePins(_ new: [Pin]) {
         guard let text = encoded(new) else { return }
@@ -206,6 +210,7 @@ public final class Preferences {
         readsCalendars = flag("calendar.read", false)
         dayProfile = decoded("calendar.profile")
         heard = decoded("calendar.heard") ?? [:]
+        gitLabPages = decoded("pins.pages") ?? [:]
         pins = store.setting("pins").map(Pin.saved) ?? []
         offersPins = flag("pins.offered", true)
         language = store.setting("voice.language") ?? Locale.current.identifier

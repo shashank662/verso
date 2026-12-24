@@ -61,7 +61,7 @@ struct WatchEditor: View {
     /// A new connection to GitLab leads straight to what is going on there.
     private func save() {
         let isNew = draft.id == 0 && draft.kind == .gitlab, server = draft.source?.address
-        if model.save(draft), isNew { model.pickPipeline(server) }
+        if model.save(draft), isNew { model.pickPipeline(server, pipelines: true) }
     }
 
     // MARK: Fields

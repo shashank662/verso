@@ -24,12 +24,6 @@ final class PinDesk {
     private(set) var asking = false
     /// The server somebody is choosing from.
     var picking: String?
-    /// What there is to choose from before anybody has typed, by server.
-    private(set) var offers = [String: [Pin]]()
-    private(set) var trouble: Pin.Problem?
-    @ObservationIgnored private var offeredAt = [String: Date]()
-    @ObservationIgnored private var previewedAt = Date.distantPast
-    @ObservationIgnored private var offering: Task<Void, Never>?
     private struct Reading {
         var watch: Int, version: Int, state: Pin.State? = nil, read: Date? = nil, problem: Pin.Problem? = nil
     }
@@ -59,7 +53,7 @@ final class PinDesk {
     }
 
     private func cancel() { work?.cancel(); work = nil; asking = false }
-    func sleep() { asleep = true; cancel(); offering?.cancel(); offering = nil }
+    func sleep() { asleep = true; cancel() }
     func wake() { if !stopped { asleep = false } }
     func stop() { stopped = true; sleep() }
 
@@ -101,35 +95,104 @@ final class PinDesk {
 
     // MARK: Choosing
 
-    /// GitLab takes seconds to list projects. So this is asked for as soon as somebody may want to choose, and kept for a while. With it
-    /// comes how the likely ones are doing, which is to be seen before anything is pinned.
-    func prepare(_ server: String) {
-        let now = clock(), isOld = now.timeIntervalSince(offeredAt[server] ?? .distantPast) > 300
-        guard !asleep, offering == nil, watch(server) != nil, isOld || now.timeIntervalSince(previewedAt) >= 30 else { return }
-        if offers[server] == nil { trouble = nil }
-        offering = Task {
-            do throws(Pin.Problem) {
-                if isOld {
-                    let pins = try await choices("", server: server)
-                    guard !Task.isCancelled else { return }
-                    (offers[server], offeredAt[server], trouble) = (pins, clock(), nil)
-                }
-                if let watch = watch(server), let offer = offers[server] {
-                    let answers = await Pin.Source(watch, secrets: secrets, get: get).look(Array(offer.prefix(Pin.likely)))
-                    guard !Task.isCancelled else { return }
-                    keep(answers.filter { if case .success = $0.value { true } else { false } }, from: watch)
-                    previewedAt = clock()
-                }
-            } catch { if !Task.isCancelled { trouble = error } }
-            if !Task.isCancelled { offering = nil }
+    /// A different sign-in must never see the previous one's lists.
+    struct Account: Hashable {
+        let server: String, id: Int, version: Int
+    }
+    struct ListKey: Hashable {
+        let account: Account, page: Preferences.GitLabPage
+        var branches: Bool { !page.requests && page.author == .everyone }
+    }
+    struct List {
+        var pins = [Pin](), rows = [Pin.Row](), read = Date.distantPast, problem: Pin.Problem?
+    }
+    private struct Directory {
+        var people: Pin.People?, read = Date.distantPast, problem: Pin.Problem?
+    }
+    private(set) var lists = [ListKey: List]()
+    private var directories = [Account: Directory]()
+    private(set) var search: (key: ListKey, text: String, list: List)?
+
+    func account(_ server: String) -> Account? {
+        watch(server).map { Account(server: server, id: $0.id, version: $0.headerVersion) }
+    }
+
+    func authors(_ key: ListKey) -> [Pin.Person] {
+        let others = lists.filter { $0.key.account == key.account }.values.flatMap { $0.rows.compactMap(\.author) }
+        let added = search?.key.account == key.account ? search?.list.rows.compactMap(\.author) ?? [] : []
+        if let people = directories[key.account]?.people { return people.authors(adding: others + added, chosen: key.page.author) }
+        if case .person(let person) = key.page.author { return [person] }
+        return []
+    }
+
+    func username(_ key: ListKey) -> String? {
+        switch key.page.author {
+        case .everyone: return nil
+        case .person(let person): return person.username
+        case .me:
+            if let name = watch(key.account.server)?.state.gitlab?.account, !name.isEmpty { return name }
+            guard let name = directories[key.account]?.people?.me?.username, !name.isEmpty else { return nil }
+            return name
         }
     }
 
-    func choices(_ text: String, server: String) async throws(Pin.Problem) -> [Pin] {
-        guard !asleep, let watch = watch(server) else { throw .connect }
-        let choices = try await Pin.Source(watch, secrets: secrets, get: get).choices(text)
-        guard !asleep, let current = self.watch(server), current.id == watch.id, current.headerVersion == watch.headerVersion else { throw .connect }
-        return choices
+    func peopleProblem(_ account: Account) -> Pin.Problem? { directories[account]?.problem }
+    func hasList(_ account: Account) -> Bool { lists.keys.contains { $0.account == account } }
+
+    private func current(_ key: Account) -> Bool {
+        !Task.isCancelled && !asleep && picking == key.server && account(key.server) == key
+    }
+
+    func people(_ key: Account) async {
+        var directory = directories[key] ?? Directory()
+        guard current(key), let watch = watch(key.server), clock().timeIntervalSince(directory.read) >= 300 else { return }
+        do throws(Pin.Problem) {
+            directory.people = try await Pin.Source(watch, secrets: secrets, get: get).people()
+            directory.problem = directory.people?.me?.username.isEmpty == false ? nil : .away
+        } catch { directory.problem = error }
+        guard current(key) else { return }
+        directory.read = clock()
+        directories[key] = directory
+    }
+
+    func load(_ key: ListKey, text: String = "") async {
+        let account = key.account, page = key.page
+        let list = text.isEmpty ? lists[key] : search.flatMap { $0.key == key && $0.text == text ? $0.list : nil }
+        guard clock().timeIntervalSince(list?.read ?? .distantPast) >= 60 else { return }
+        if !text.isEmpty { try? await Task.sleep(for: .milliseconds(400)) }
+        guard current(account), let watch = watch(account.server) else { return }
+        let source = Pin.Source(watch, secrets: secrets, get: get)
+        var next = list ?? List()
+        next.problem = nil
+        do throws(Pin.Problem) {
+            if key.branches || text.contains("://") {
+                next.pins = try await source.choices(text)
+                guard current(account) else { return }
+                if text.isEmpty {
+                    lists[key] = next
+                    let answers = await source.look(Array(next.pins.prefix(Pin.likely)))
+                    guard current(account) else { return }
+                    keep(answers.filter { if case .success = $0.value { return true }; return false }, from: watch)
+                    for case .failure(let reason) in answers.values { next.problem = reason; break }
+                }
+            } else if page.requests {
+                next.rows = try await source.requests(page.author, search: text)
+            } else {
+                guard let name = username(key), !name.isEmpty else { return }
+                next.rows = try await source.pipelines(name)
+                guard current(account) else { return }
+                // Leave the last verdict in place while the same run's jobs are on their way.
+                let previous = list?.rows ?? []
+                for i in next.rows.indices.prefix(Pin.likely) {
+                    if let old = previous.first(where: { $0.id == next.rows[i].id }) { next.rows[i] = old }
+                }
+                lists[key] = next
+                (next.rows, next.problem) = await source.jobs(next.rows)
+            }
+        } catch { next.problem = error }
+        guard current(account) else { return }
+        next.read = clock()
+        if text.isEmpty { lists[key] = next } else { search = (key, text, next) }
     }
 
     func toggle(_ pin: Pin, model: AppModel) {
@@ -140,7 +203,7 @@ final class PinDesk {
             prefs.savePins(list)
             guard prefs.pins == list else { return }
             // Still among the suggestions, so how it is doing can still be seen.
-            if offers[pin.server]?.contains(pin) != true { readings[pin] = nil }
+            if !lists.values.contains(where: { $0.pins.contains(pin) }) { readings[pin] = nil }
             if asking { cancel(); look() }
             model.say("Pipeline unpinned") { [weak self] in self?.insert(pin, at: index) }
         } else if list.count == Pin.limit { model.say("You can pin up to eight pipelines.") }
@@ -163,7 +226,7 @@ final class PinDesk {
         guard !pins.isEmpty else { return }
         self.menu = menu
         for pin in pins {
-            let item = MenuAction.item("", keys: nil) { [weak self, weak model] in if let url = self?.state(pin)?.link { model?.visit(url) } }
+            let item = MenuAction.item("", keys: nil) { [weak self, weak model] in if let url = self?.state(pin)?.link ?? pin.pipelines { model?.visit(url) } }
             item.identifier = NSUserInterfaceItemIdentifier(pin.server + ":" + pin.project + ":" + (pin.ref ?? ""))
             menu.addItem(item)
         }
@@ -189,24 +252,37 @@ final class PinDesk {
 
 @MainActor
 struct PinLabel {
-    let state: Pin.State?, name: String, ref: String, word: String, group: String
+    let state: Pin.State?, name: String, ref: String, word: String, place: String, detail: String
     /// Something that isn't pinned has nothing to say about itself until it has been looked at.
     init(_ pin: Pin, _ desk: PinDesk, isPinned: Bool = true) {
         state = desk.state(pin)
         name = state.flatMap { $0.name.isEmpty ? nil : $0.name } ?? WatchJudge.clip(pin.name, to: 60)
         ref = state.flatMap { $0.ref.isEmpty ? nil : $0.ref } ?? WatchJudge.clip(pin.ref ?? "Any branch", to: 80)
         word = isPinned || state != nil ? desk.word(pin) : ""
-        group = String(pin.project.dropLast(pin.name.count + 1))
+        let group = String(pin.project.dropLast(pin.name.count + 1))
+        detail = state.map { $0.note.isEmpty ? $0.title : $0.note } ?? group
+        place = state?.place ?? ""
+    }
+    init(_ row: Pin.Row, everyone: Bool) {
+        state = row.state
+        word = row.state.word
+        name = row.isRequest ? row.state.title : row.state.name
+        ref = row.isRequest ? "" : row.state.ref
+        if let number = row.number {
+            detail = "\(row.state.name) \(number) · \(row.state.ref)"
+            place = everyone ? row.author?.first ?? "" : ""
+        } else {
+            detail = row.state.title
+            place = row.state.place
+        }
     }
     var symbol: String {
         switch state?.mark ?? .none { case .good: "checkmark.circle.fill"; case .going: "circle.dotted"; case .waiting: "pause.circle"; case .bad: "xmark.circle.fill"; case .none: "circle" }
     }
-    var place: String { state?.place ?? "" }
-    var detail: String { state.map { $0.note.isEmpty ? $0.title : $0.note } ?? group }
     private var verdict: String { word + (place.isEmpty ? "" : (word == "Deployed" ? " to " : " · ") + place) }
     var subtitle: String { verdict + (state?.since.map { ", " + WatchRow.ago($0, now: .now) } ?? "") }
     var spoken: String {
         let age = state?.since.map { ", " + $0.formatted(.relative(presentation: .numeric, unitsStyle: .wide)) } ?? ""
-        return "\(name), \(ref): \(verdict)\(age)" + (detail.isEmpty ? "" : ". " + detail)
+        return name + (ref.isEmpty ? "" : ", " + ref) + ": \(verdict)\(age)" + (detail.isEmpty ? "" : ". " + detail)
     }
 }

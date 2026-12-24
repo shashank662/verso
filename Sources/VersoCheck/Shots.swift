@@ -59,6 +59,17 @@ enum Shots {
             desk.look()
             await panel("pins", .watch) { model.watchPage = .list }
             await panel("pins-picker", .watch) { model.pickPipeline() }
+            if let account = desk.account(git.server) {
+                let people = desk.authors(.init(account: account, page: .init()))
+                if let anna = people.first(where: { $0.username == "anna" }) {
+                    await panel("pins-author", .watch) { model.prefs.gitLabPages[git.server] = .init(author: .person(anna)) }
+                }
+                await panel("pins-requests", .watch) { model.prefs.gitLabPages[git.server] = .init(requests: true) }
+                if let window = controller.panel { await Drive.author("Everyone", Hands(window: window), picture: "\(folder)/pins-menu-\(theme).png") }
+                if let kim = people.first(where: { $0.username == "kim" }) {
+                    await panel("pins-empty", .watch) { model.prefs.gitLabPages[git.server] = .init(requests: true, author: .person(kim)) }
+                }
+            }
             desk.picking = nil
             model.prefs.savePins([])
             if let watch = controller.store.watches.first(where: { $0.pinServer == git.server }) { controller.store.deleteWatch(watch.id) }

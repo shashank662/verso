@@ -1532,7 +1532,7 @@ public final class Controller {
         guard !servers.isEmpty else { return }    // whatever went wrong has been said
         say(SpeechNote(title: "GitLab is connected", text: "I’ll tell you when a pipeline of yours on \(servers.joined(separator: " or ")) passes or fails, and when somebody needs you there.", mood: .good,
                        // While somebody is setting up, one thing comes after the other.
-                       choices: isSettingUp ? [] : [.init(title: "Show my pipelines", isMain: true) { [weak self] in self?.showPanel(.watch); self?.model.pickPipeline() }], lasts: 12))
+                       choices: isSettingUp ? [] : [.init(title: "Show my pipelines", isMain: true) { [weak self] in self?.showPanel(.watch); self?.model.pickPipeline(pipelines: true) }], lasts: 12))
     }
 
     /// Watches the notes that Wispr Flow makes of meetings, if it is here.

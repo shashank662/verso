@@ -12,7 +12,7 @@ struct WatchView: View {
 
     @ViewBuilder private var content: some View {
         if let desk = model.pins, let server = desk.picking {
-            PinPicker(model: model, desk: desk, server: server)
+            PinPicker(model: model, desk: desk, server: server).id(server)
         } else if model.editingWatch != nil {
             WatchEditor(draft: Binding { model.editingWatch ?? WatchDraft(kind: .price) } set: { if model.editingWatch != nil { model.editingWatch = $0 } }, model: model)
         } else {

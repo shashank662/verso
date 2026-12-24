@@ -31,7 +31,7 @@ public struct Pin: Hashable, Codable, Sendable {
     public struct State: Sendable {
         public enum Mark: Sendable { case good, going, waiting, bad, none }
         public var word: String, mark: Mark = .none, note = "", place = "", since: Date? = nil
-        public var name = "", ref = "", title = "", link: URL? = nil
+        public var name = "", ref = "", title = "", link: URL? = nil, request: URL? = nil
     }
 
     static func clean(_ text: String?, _ length: Int) -> String {
@@ -40,6 +40,8 @@ public struct Pin: Hashable, Codable, Sendable {
 
     struct Pipeline: Decodable {
         var id: String? = nil, ref: String? = nil, status: String? = nil, createdAt: String? = nil, finishedAt: String? = nil, path: String? = nil
+        struct Merge: Decodable { var iid: String?, sourceBranch: String? }
+        var mergeRequest: Merge? = nil
         var commit: GitLab.Answer.Commit? = nil, jobs: GitLab.Answer.List<Job>? = nil
     }
 
@@ -103,7 +105,6 @@ public struct Pin: Hashable, Codable, Sendable {
             var whole = pipeline
             whole.jobs = nil
             var state = judge(whole)
-            if state.mark == .good { state.mark = .none }
             state.note = "It has too many jobs to tell more"
             return state
         }
@@ -143,7 +144,7 @@ public struct Pin: Hashable, Codable, Sendable {
         if active.contains(status) || status == "CREATED" || underway != nil {
             return state(alone ? "Running" : "Building", .going, underway.map { "\($0.name) is running" } ?? "", deciding, at: underway?.job.startedAt)
         }
-        if alone, status == "SUCCESS" { return state("Passed", .good, "No deploy step in it") }
+        if alone, status == "SUCCESS" { return pipeline.jobs == nil ? state("Passed") : state("Passed", .good, "No deploy step in it") }
         if let step = before.first(where: { $0.waits && $0.builds && !$0.deploys }) ?? before.first(where: \.waits) {
             return state(alone ? "Waiting" : "Not deployed yet", .waiting, "\(step.name) waits to be started", deciding)
         }
@@ -161,7 +162,7 @@ extension Pin {
         case refused = "GitLab doesn’t accept its token"
         case away = "Couldn’t ask GitLab"
         case connect = "Connect that GitLab server first."
-        case link = "Paste a link to a project, branch, pipeline or job."
+        case link = "Paste a link to a project, branch, merge request, pipeline or job."
         case branch = "GitLab didn’t show the branch. Try a link to the branch instead."
     }
 
@@ -188,6 +189,9 @@ extension Pin {
                 ref = value
             case "pipelines" where route.count == 1:
                 ref = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "ref" }?.value
+            case "merge_requests":
+                guard let iid = value?.components(separatedBy: "/").first, iid.wholeMatch(of: /[0-9]+/) != nil else { throw .link }
+                lookup = "mergeRequest(iid: \(quote(iid))) { sourceBranch }"
             case "pipelines", "jobs":
                 guard let value, value.wholeMatch(of: /[0-9]+/) != nil else { throw .link }
                 lookup = route.first == "jobs" ? "job(id: \"gid://gitlab/Ci::Build/\(value)\") { refName }" : "pipeline(id: \"gid://gitlab/Ci::Pipeline/\(value)\") { ref }"
@@ -253,9 +257,10 @@ extension Pin {
         return String(decoding: (try? encoder.encode(text)) ?? Data(), as: UTF8.self)
     }
 
-    private struct Project: Decodable {
+    struct Project: Decodable {
         struct Build: Decodable { var refName: String? }
         var id: String?, name: String?, fullPath: String?, pipelines: GitLab.Answer.List<Pipeline>?, pipeline: Pipeline?, job: Build?
+        var mergeRequest: Request?, mergeRequests: GitLab.Answer.List<Request>?
     }
 
     public typealias Answers = [Pin: Result<State, Problem>]
@@ -264,7 +269,7 @@ extension Pin {
         let watch: Watch, secrets: any Secrets, get: Get
         public init(_ watch: Watch, secrets: any Secrets, get: @escaping Get) { (self.watch, self.secrets, self.get) = (watch, secrets, get) }
 
-        private var server: String { watch.source.address ?? "" }
+        var server: String { watch.source.address ?? "" }
 
         private var token: String? {
             guard case .gitlab = watch.source, GitLab.isSafe(server), !Task.isCancelled,
@@ -273,7 +278,7 @@ extension Pin {
         }
 
         /// Decode each alias separately. Even an escaped copy of the token in a title disqualifies that answer.
-        private func ask(_ question: String) async throws(Problem) -> [String: Data] {
+        func ask(_ question: String) async throws(Problem) -> [String: Data] {
             guard let token, !question.contains(token), let address = GitLab.address(server, "{ \(question) }"), !Task.isCancelled,
                   let reply = try? await get(address, ["PRIVATE-TOKEN": token]) else { throw .away }
             if [401, 403].contains(reply.status) { throw .refused }
@@ -289,13 +294,13 @@ extension Pin {
         }
 
         /// Four projects leave room under GitLab’s limit. One bad answer costs only its own pin.
-        private func projects(_ pins: [Pin], field: (Pin) -> String) async -> [Pin: Result<Data, Problem>] {
-            await withTaskGroup(of: [Pin: Result<Data, Problem>].self) { group in
+        func projects<Key: Hashable & Sendable>(_ pins: [Key], path: (Key) -> String, field: (Key) -> String) async -> [Key: Result<Data, Problem>] {
+            await withTaskGroup(of: [Key: Result<Data, Problem>].self) { group in
                 for start in stride(from: 0, to: pins.count, by: 4) {
                     let batch = pins[start...].prefix(4)
-                    let query = batch.enumerated().map { i, pin in "p\(i): project(fullPath: \(quote(pin.project))) { name \(field(pin)) }" }.joined(separator: " ")
+                    let query = batch.enumerated().map { i, pin in "p\(i): project(fullPath: \(quote(path(pin)))) { name \(field(pin)) }" }.joined(separator: " ")
                     group.addTask {
-                        var results = [Pin: Result<Data, Problem>]()
+                        var results = [Key: Result<Data, Problem>]()
                         do {
                             let data = try await ask(query)
                             for (i, pin) in batch.enumerated() {
@@ -305,7 +310,7 @@ extension Pin {
                         return results
                     }
                 }
-                var results = [Pin: Result<Data, Problem>]()
+                var results = [Key: Result<Data, Problem>]()
                 for await part in group { results.merge(part) { _, new in new } }
                 return results
             }
@@ -319,7 +324,7 @@ extension Pin {
             for finding in [true, false] {
                 let asking = finding ? patterns : pins.filter { answers[$0] == nil }
                 guard !asking.isEmpty else { continue }
-                let results = await projects(asking) { pin in
+                let results = await projects(asking, path: \.project) { pin in
                     if finding { return "pipelines(first: 100) { nodes { id ref } }" }
                     if let id = ids[pin] { return "pipeline(id: \(quote(id))) { \(Pin.fields) }" }
                     return "pipelines(\(pin.ref.map { "ref: \(quote($0)), " } ?? "")first: 1) { nodes { \(Pin.fields) } }"
@@ -353,7 +358,8 @@ extension Pin {
                     guard pipeline.status != nil, let jobs = pipeline.jobs?.nodes, !jobs.contains(where: { $0 == nil }) else { continue }
                     var state = judge(pipeline)
                     (state.name, state.link) = (name, pin.destination(pipeline.path))
-                    state.ref = clean(pin.isExact ? pin.ref : ref.firstMatch(of: /^refs\/merge-requests\/(\d+)\//).map { "!" + $0.1 } ?? ref, 80)
+                    state.request = pin.requestLink(ref: ref)
+                    state.ref = clean(pin.isExact ? pin.ref : Pin.number(ref).map { "!" + $0 } ?? ref, 80)
                     answers[pin] = .success(state)
                 }
             }
@@ -372,20 +378,16 @@ extension Pin {
                 let result = try await ask("project(fullPath: \(quote(pin.project))) { \(link.lookup ?? fields) }")
                 guard let data = result["project"], let project = try? JSONDecoder().decode(Project.self, from: data) else { throw .branch }
                 if link.lookup == nil { return pin.choices(project.pipelines?.all.compactMap(\.ref) ?? []) }
-                let branch = Pin(server: server, project: pin.project, ref: project.pipeline?.ref ?? project.job?.refName)
+                let branch = Pin(server: server, project: pin.project, ref: project.mergeRequest?.sourceBranch ?? project.pipeline?.ref ?? project.job?.refName)
                 guard branch.ref != nil, branch.isValid else { throw .branch }
                 return [branch]
             }
-            let ids = (watch.state.gitlab?.projects ?? []).filter { $0.wholeMatch(of: /gid:\/\/gitlab\/Project\/\d+/) != nil }
-            let known = !text.isEmpty || ids.isEmpty ? "" : "known: projects(ids: [\(ids.map(quote).joined(separator: ", "))], first: 30) { nodes { \(fields) } }"
-            let search = text.isEmpty ? "" : ", search: \(quote(text))" + (text.contains("/") ? ", searchNamespaces: true" : "")
-            let result = try await ask("\(known) recent: projects(membership: true, sort: \"latest_activity_desc\", first: 20\(search)) { nodes { \(fields) } }")
-            let lists = ["known", "recent"].compactMap { result[$0] }.compactMap { try? JSONDecoder().decode(GitLab.Answer.List<Project>.self, from: $0) }
-            guard lists.contains(where: { $0.nodes != nil }) else { throw .away }
+            let ids = knownIDs
+            let projects = try await list(fields, search: text)
             // GitLab answers in an order of its own. Where somebody has started something last comes first.
             func place(_ project: Project) -> Int { ids.firstIndex(of: project.id ?? "") ?? ids.count }
             var seen = Set<String>(), choices = [[Pin]]()
-            for project in lists.flatMap(\.all).enumerated().sorted(by: { (place($0.element), $0.offset) < (place($1.element), $1.offset) }).map(\.element) {
+            for project in projects.enumerated().sorted(by: { (place($0.element), $0.offset) < (place($1.element), $1.offset) }).map(\.element) {
                 guard let path = project.fullPath, seen.insert(path).inserted else { continue }
                 choices.append(Pin(server: server, project: path).choices(project.pipelines?.all.compactMap(\.ref) ?? [], most: text.isEmpty ? 5 : .max))
             }
