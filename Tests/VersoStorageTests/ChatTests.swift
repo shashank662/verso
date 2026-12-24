@@ -328,7 +328,7 @@ final class AssistantToolsTests: HomeTest {
     }
 
     @Test func aBusyThreadGetsToItLater() async throws {
-        let tools = try thread(#"{"threadId":"t1","runId":"r2","delivery":"queued"}"#, [show("running", active: "\"r1\"", said("Old")), show("completed", latest: "\"r2\"", said("Old")), show("running", active: "\"r2\"", latest: "\"r2\"", said("Old")), show("completed", latest: "\"r2\"", said("Old") + "," + said("New", "r2"))])
+        let tools = try thread(#"{"threadId":"t1","runId":"r2","delivery":"queued"}"#, [show("running", active: "\"r1\"", latest: "\"r2\"", questions: 1, said("Old")), show("completed", latest: "\"r2\"", said("Old")), show("running", active: "\"r2\"", latest: "\"r2\"", said("Old")), show("completed", latest: "\"r2\"", said("Old") + "," + said("New", "r2"))])
         #expect(await ask(tools, .init(.t3code, "Then this", session: "t1")) == [.began(session: "t1", run: "r2"), .began(session: "t1", run: "r2", link: link), .text("New"), .done], "without taking the old answer for the new one")
         #expect(written("sent") == "thread\nsend\nt1\n-\n--json")
     }

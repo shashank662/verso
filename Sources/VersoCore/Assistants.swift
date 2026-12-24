@@ -668,7 +668,7 @@ public final class AssistantTools: AssistantLine {
             if told != report.link { told = report.link; heard(.began(session: session, run: run, link: report.link)) }
             let words = report.words(of: run)
             if !words.isEmpty, words != before { before = words; heard(.text(words)) }
-            if (report.questions ?? 0) > 0 { return heard(.asks) }
+            if (report.questions ?? 0) > 0, (report.activeRun ?? report.latestRun) == run { return heard(.asks) }
             if report.isWorking(on: run) { continue }
             guard words.isEmpty else { return heard(.done) }
             if let error = report.error { return heard(.failed(Self.explained(error, .t3code))) }

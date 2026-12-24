@@ -22,6 +22,18 @@ struct PinListTests {
         try JSONDecoder().decode(Pin.Person.self, from: Data(#"{"username":\#(Pin.quote(username))}"#.utf8))
     }
 
+    @Test func meFollowsTheToken() throws {
+        var watch = Watch(id: 1, name: "GitHub", source: .github(server: server), rule: .everything)
+        watch.state.github = GitHubMemory(account: "old")
+        let current = try person("current")
+        #expect(watch.pinLogin(nil) == "old" && watch.pinLogin(current) == "current")
+        watch.paused = true
+        #expect(watch.pinLogin(nil) == nil && watch.pinLogin(current) == "current")
+        watch.state.github = nil
+        watch.state.gitlab = GitLabMemory(account: "old")
+        #expect(watch.pinLogin(nil) == nil && watch.pinLogin(current) == "current")
+    }
+
     @Test func questions() async throws {
         let empty = #""recent":{"nodes":[]},"known":{"nodes":[]}"#, user = try person(#"a"b\c"#)
         @Sendable func known(_ query: String) -> Bool { query.contains(#"known: projects(ids: ["gid://gitlab/Project/17"], first: 30)"#) && !query.contains("bad-id") }

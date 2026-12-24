@@ -8,6 +8,8 @@ public struct GitHubMemory: Hashable, Codable, Sendable {
     /// What is said on the user's own pull requests. nil until the first complete look at them.
     public var talks: [String: Talk]?
     var waiting: [String]?
+    /// Since when finished builds wait for word of their jobs.
+    var heldSince: Date?
 }
 
 private extension Pin.Person {
@@ -61,10 +63,20 @@ public enum GitHub {
     fileprivate struct Run: Decodable {
         struct Commit: Decodable { let message: String? }
         struct Pull: Decodable { let number: Int }
-        let id: Int, headBranch: String, headSha: String, status: String
+        let id: Int, workflowId: Int?, headBranch: String, headSha: String, status: String
         let event: String?, name: String?, conclusion: String?, displayTitle: String?, htmlUrl: String?
         let createdAt: String?, runStartedAt: String?, updatedAt: String?, runAttempt: Int?
         let headCommit: Commit?, pullRequests: [Entry<Pull>]?, actor: User?
+
+        /// Dispatching the same workflow again creates a new run, even for the same commit.
+        static func latest(_ runs: [Run]) -> [Run] {
+            func key(_ run: Run) -> String {
+                let workflow = run.workflowId.map { "id:\($0)" } ?? run.name.map { "name:\($0)" } ?? "run:\(run.id)"
+                return run.headBranch + "\n" + workflow
+            }
+            let newest = Dictionary(runs.map { (key($0), $0.id) }, uniquingKeysWith: max)
+            return runs.filter { newest[key($0)] == $0.id }
+        }
 
         var counts: Bool {
             !["schedule", "issue_comment", "issues", "dynamic", "pull_request_target", "discussion", "watch", "label", "fork", "page_build", "status"].contains(event)
@@ -97,7 +109,9 @@ public enum GitHub {
 
     /// All the workflows of one commit on one branch. A retry keeps its run id.
     fileprivate struct Build: Sendable {
-        let pin: Pin, runs: [Run]
+        let pin: Pin
+        var runs: [Run], previousID: String? = nil
+        func known(_ seen: Set<String>) -> Bool { seen.contains(id) || previousID.map(seen.contains) == true }
         var first: Run { runs[0] }
         var number: Int? { runs.compactMap(\.number).first }
         var started: String? { runs.compactMap(\.runStartedAt).min() ?? first.createdAt }
@@ -138,7 +152,9 @@ public enum GitHub {
                 if active < 8 { active += 1 }
                 else { await withCheckedContinuation { waiting.append($0) } }
             }
-            func leave() {
+            var served: Date?
+            func leave(_ date: Date?) {
+                if let date { served = date }
                 if waiting.isEmpty { active -= 1 } else { waiting.removeFirst().resume() }
             }
             func read(_ path: String, _ work: @escaping @Sendable () async -> Result<Data, Pin.Problem>) async -> Result<Data, Pin.Problem> {
@@ -164,7 +180,7 @@ public enum GitHub {
             let headers = ["Authorization": "Bearer " + token, "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"]
             await desk.enter()
             let reply = Task.isCancelled ? nil : try? await get(address, headers)
-            await desk.leave()
+            await desk.leave(reply?.date)
             guard let reply else { return .failure(.away) }
             if reply.status == 401 { return .failure(.refused) }
             if reply.status == 403 {
@@ -243,7 +259,14 @@ extension GitHub.Source {
         return all.compactMap { run in
             let pin = Pin(server: server, project: project, ref: run.headBranch)
             guard seen.insert(key(run)).inserted, valid(pin), let group = groups[key(run)] else { return nil }
-            return GitHub.Build(pin: pin, runs: group)
+            var build = GitHub.Build(pin: pin, runs: group)
+            let latest = GitHub.Run.latest(group)
+            if latest.count != group.count {
+                // Older versions remembered every run, including the ones since replaced.
+                build.previousID = build.id
+                build.runs = latest
+            }
+            return build
         }
     }
 
@@ -518,7 +541,7 @@ extension GitHub.Source {
             let runs: GitHub.Runs
             do { runs = try await self.runs("/repos/\(path)/actions/runs?event=pull_request&per_page=30", events: []) }
             catch Pin.Problem.away { return selected.compactMap { row($0, path, []) } }
-            let groups = Dictionary(grouping: runs.all, by: \.headSha)
+            let groups = Dictionary(grouping: runs.all, by: \.headSha).mapValues(GitHub.Run.latest)
             return selected.compactMap { row($0, path, groups[$0.head.sha ?? ""] ?? []) }
         }
         return Pin.Row.newest(rows.flatMap { $0 }, limit: 40)
@@ -562,7 +585,7 @@ extension GitHub.Source {
 
         let finished = all.filter { ["SUCCESS", "FAILED", "MANUAL"].contains($0.status) }.sorted { ($0.ended ?? "") > ($1.ended ?? "") }
         let seen = Set(known ?? [])
-        let fresh = finished.indices.filter { old != nil && !seen.contains(finished[$0].id) }
+        let fresh = finished.indices.filter { old != nil && !finished[$0].known(seen) }
         @Sendable func item(_ build: GitHub.Build, _ pipeline: Pin.Pipeline) -> News {
             let start = GitHub.date(build.started), end = GitHub.date(build.ended)
             let duration = start.flatMap { start in end.map { $0.timeIntervalSince(start) } }
@@ -576,14 +599,18 @@ extension GitHub.Source {
             }
             return item
         }
-        let jobs = await many(Array(fresh.prefix(5))) { i in try await item(finished[i], steps(finished[i])) }
-        var news = [News]()
+        let jobs = await many(Array(fresh.prefix(10))) { i in try await item(finished[i], steps(finished[i])) }
+        let served = await desk.served ?? now, isPatient = old?.heldSince.map { served.timeIntervalSince($0) <= GitLab.patience } ?? true
+        var news = [News](), isHeld = false
         for (i, build) in finished.enumerated() {
-            if case .failure(.refused) = jobs[i] { throw .refused }
-            // Reporting the bare result now would hide a deployment when the retry succeeds.
-            if case .failure = jobs[i] { whole = false; continue }
+            let known = old == nil || build.known(seen)
+            if !known {
+                // Without its jobs, a failed deployment would pass for a good build. It comes with one of the next looks.
+                let isAway = if case .failure(.away) = jobs[i] { isPatient } else { jobs[i] == nil }
+                if isAway, build.status != "FAILED" { isHeld = true; continue }
+            }
             var result = (try? jobs[i]?.get()) ?? item(build, build.pipeline)
-            result.isLate = old == nil || seen.contains(build.id)
+            result.isLate = known
             news.append(result)
         }
 
@@ -599,8 +626,9 @@ extension GitHub.Source {
         }
         let active = all.sorted { ($0.ended ?? "") > ($1.ended ?? "") }.map(\.pin.project)
         let remembered = unique(active + (old?.projects ?? []), limit: 20)
-        var next = GitHubMemory(account: name, askedAt: whole ? now : old?.askedAt, projects: remembered,
+        var next = GitHubMemory(account: name, askedAt: whole && !isHeld ? now : old?.askedAt, projects: remembered,
                                reviews: heardReviews ? ids + (old?.reviews ?? []).filter { !ids.contains($0) }.prefix(100) : old?.reviews)
+        next.heldSince = isHeld ? old?.heldSince ?? served : nil
         var finding = GitHub.finding(server: server, running: all.count { $0.status == "RUNNING" }, reviews: ids.count, news: news)
         if comments {
             finding.conversations = try await conversations(old, now: now, next: &next)

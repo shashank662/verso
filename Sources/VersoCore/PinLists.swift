@@ -1,5 +1,13 @@
 import Foundation
 
+extension Watch {
+    public func pinLogin(_ me: Pin.Person?) -> String? {
+        if let name = me?.username, !name.isEmpty { return name }
+        guard !paused, let name = state.github?.account ?? state.gitlab?.account, !name.isEmpty else { return nil }
+        return name
+    }
+}
+
 extension Pin {
     public struct Person: Codable, Hashable, Sendable {
         public let username: String, name: String

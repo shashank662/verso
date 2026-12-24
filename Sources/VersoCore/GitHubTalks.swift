@@ -25,7 +25,12 @@ extension GitHub.Source {
     private func read(_ pull: GitHub.Own, since: Date, me: String, now: Date) async throws(Pin.Problem) -> Talk.Conversation {
         let repo = "/repos/\(pull.project)", path = "\(repo)/pulls/\(pull.number)"
         let after = since.addingTimeInterval(-GitLab.overlap).formatted(.iso8601)
-        let reviews: [GitHub.Review] = try await ask(path + "/reviews?per_page=100")
+        var reviews = [GitHub.Review]()
+        for page in 1...10 {
+            let batch: [GitHub.Review] = try await ask(path + "/reviews?per_page=100" + (page == 1 ? "" : "&page=\(page)"))
+            reviews += batch
+            if batch.count < 100 { break }
+        }
         let comments: [GitHub.Comment] = try await ask("\(repo)/issues/\(pull.number)/comments?since=\(after)&per_page=100")
         let lines: [GitHub.Comment] = try await ask(path + "/comments?sort=created&direction=desc&per_page=50")
 

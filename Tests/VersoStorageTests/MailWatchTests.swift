@@ -31,6 +31,20 @@ final class MailWatchTests: HomeTest {
         return (store, engine, id)
     }
 
+    @Test func mailStaysWithItsMailbox() throws {
+        let store = try openStore()
+        let id = try #require(store.addWatch(name: "Mail", source: source, rule: .everything))
+        let other = try #require(store.addWatch(name: "Other", source: source, rule: .everything))
+        for watch in [id, other] { store.record(watch, state: WatchState(), draft: AlertDraft(title: "Mail", body: "Private")) }
+        var edit = store.watches[0]
+        edit.name = "Renamed"
+        edit.source = .mail(address: "ANNA@example.com", picks: MailPicks(profile: .work))
+        #expect(store.updateWatch(edit) && store.alerts.count == 2)
+        edit.source = .mail(address: "new@example.com", picks: MailPicks(profile: .work))
+        #expect(store.updateWatch(edit) && store.alerts.map(\.watchID) == [other])
+        #expect(try Store(home: home).alerts.map(\.watchID) == [other])
+    }
+
     @Test func aNewMailIsToldOnce() async throws {
         let (store, engine, id) = try rig()
         defer { engine.stop() }

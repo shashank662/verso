@@ -56,7 +56,9 @@ struct GitHubWatchTests {
                 case let p where p.contains("/actions/runs?actor="):
                     return .text(#"{"workflow_runs":[{"id":52,"head_branch":"main","head_sha":"abc","status":"completed","conclusion":"failure"}]}"#)
                 case "/repos/team/book/actions/runs/52/jobs?per_page=100": return .text(#"{"jobs":[]}"#)
-                case let p where p.hasSuffix("/reviews?per_page=100"): return .text("[" + reviews.joined(separator: ",") + "]")
+                case let p where p.contains("/reviews?per_page=100"):
+                    let page = Int(p.components(separatedBy: "&page=").last ?? "") ?? 1
+                    return .text("[" + reviews.dropFirst((page - 1) * 100).prefix(100).joined(separator: ",") + "]")
                 case let p where p.contains("/issues/") && p.contains("/comments?since=") && p.hasSuffix("&per_page=100"):
                     return .text("[" + comments.joined(separator: ",") + "]")
                 case let p where p.hasSuffix("/comments?sort=created&direction=desc&per_page=50"): return .text("[" + lines.joined(separator: ",") + "]")
@@ -99,6 +101,19 @@ struct GitHubWatchTests {
         let reply = await c.look(7, at: 88005, comments: [c.comment(15), c.comment(16, "SAM"), c.comment(17)])
         #expect(reply?.body == "Line 17" && c.talk?.unread == 1 && c.talk?.quiet == nil)
         #expect(c.server.requests.allSatisfy { $0.method == "GET" && $0.headers["authorization"] == "Bearer fake-token" && !$0.path.contains("fake-token") })
+    }
+
+    @Test func laterReviewsHaveTheLastWord() async throws {
+        let c = try Clock()
+        await c.look(0)
+        let reviews = (1...100).map { c.review($0, "COMMENTED") } + [c.review(101, "APPROVED")]
+        await c.look(1, reviews: reviews, fail: "&page=2")
+        #expect(c.talk?.updatedAt == c.date(0) && c.watch.state.github?.waiting == [c.request])
+        #expect(await c.look(1, reviews: reviews)?.title == "Anna approved “New page”")
+        #expect(c.server.requests.count { $0.path.contains("/reviews?") } == 5)
+        let many = (1...1001).map { c.review($0, "COMMENTED") }
+        await c.look(2, reviews: many)
+        #expect(c.server.requests.count { $0.path.contains("/reviews?") } == 15)
     }
 
     @Test func reviewsAndDrafts() async throws {
