@@ -281,17 +281,22 @@ extension Drive {
         expect(line.looks == [.claude, .antigravity], "switching straight back checks neither one again")
 
         model.showsSettings = true
-        guard await hands.sees("Ask them from here"), let row = await hands.waitFor("Antigravity") else { return expect(false, "the assistants are in Settings") }
+        guard await hands.sees("Ask them from here"), let row = await hands.waitFor("T3 Code") else { return expect(false, "the assistants are in Settings") }
         hands.scroll(to: row.frame)
         await eventually("Settings checks the others and explains what is missing") {
             line.looks.contains(.chatgpt) && hands.find("Sign in first") != nil && hands.find("Ready") != nil && hands.find(Assistant.antigravity.howToSignIn) != nil
         }
-        let before = hands.find("T3 Code")?.frame
+        // The list may still be scrolling. Measure the space between the two names.
+        func rowHeight() -> CGFloat? {
+            guard let one = hands.find("Antigravity"), let next = hands.find("T3 Code") else { return nil }
+            return one.frame.minY - next.frame.minY
+        }
+        let before = rowHeight()
         line.signedOut = []
         await pause(3100)
         NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: panel)
         await eventually("back from signing in, Settings knows it too") { hands.find("Sign in first") == nil && hands.find("Antigravity") != nil }
-        expect(before != nil && hands.find("T3 Code")?.frame == before, "the next row stays where it was at the smallest size")
+        expect(before != nil && rowHeight() == before, "the row keeps its height at the smallest size")
         model.showsSettings = false
         desk.current = .antigravity
         await eventually("the list has lost the warning too") { hands.find("Ask Antigravity…") != nil && hands.find(warning) == nil }
