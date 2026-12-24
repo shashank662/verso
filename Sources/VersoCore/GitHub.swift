@@ -5,6 +5,8 @@ public struct GitHubMemory: Hashable, Codable, Sendable {
     public var askedAt: Date?
     public var projects: [String]?
     public var reviews: [Int]?
+    /// What is said on the user's own pull requests. nil until the first complete look at them.
+    public var talks: [String: Talk]?
 }
 
 private extension Pin.Person {
@@ -12,6 +14,14 @@ private extension Pin.Person {
 }
 
 public enum GitHub {
+    /// The token goes with every question as a header like any other, and is kept in the Keychain in the same way.
+    public static func headers(_ token: String) -> [String: String] { ["Authorization": "Bearer " + token] }
+    public static func token(in headers: [String: String]?) -> String? {
+        guard let value = headers?["Authorization"], value.hasPrefix("Bearer ") else { return nil }
+        let token = value.dropFirst(7).trimmingCharacters(in: .whitespaces)
+        return token.isEmpty ? nil : token
+    }
+
     static func status(_ status: String, _ conclusion: String?) -> String {
         let word = status == "completed" ? conclusion ?? status : status
         switch word {
@@ -563,4 +573,13 @@ extension GitHub {
         finding.again = running > 0 ? GitLab.whileRunning : nil
         return finding
     }
+}
+
+/// Takes over the sign-in of GitHub's own command line tool, if somebody has it.
+public enum GitHubTool {
+    public struct SignIn: Sendable, Hashable { public let server: String, token: String }
+
+    public static var servers: [String] { [] }
+    public static func token(for host: String) async -> String? { nil }
+    public static func signIns() async -> [SignIn] { [] }
 }

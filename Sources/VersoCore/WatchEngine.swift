@@ -11,7 +11,7 @@ public final class WatchEngine {
     /// Receives the alerts of one pass together, so a burst can be announced as one.
     public var announce: ([Alert]) -> Void = { _ in }
     /// A good moment to ask for pinned pipelines. The network is awake already.
-    public var checkedGitLab: (() -> Void)?
+    public var checkedForge: (() -> Void)?
     /// Told when scripts added ideas, tasks or reminders.
     public var added: ([InboxEvent]) -> Void = { _ in }
     /// When it is the turn of a watch that belongs to one part of the day, such as private mail. nil while it is.
@@ -229,7 +229,7 @@ public final class WatchEngine {
         if let watch = store.watches.first(where: { $0.id == started.id }), watch.source == started.source, watch.rule == started.rule,
            watch.headerVersion == started.headerVersion, !watch.paused {
             apply(result, to: watch)
-            if case .gitlab = watch.source { checkedGitLab?() }
+            if watch.source.forge != nil { checkedForge?() }
         }
         // Not just the next in line: an edited watch still needs a check of its own.
         runDue()

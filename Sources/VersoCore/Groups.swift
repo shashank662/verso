@@ -81,7 +81,7 @@ public enum ReminderGroup: Grouping {
 }
 
 public enum WatchGroup: Grouping {
-    case attention, mail, prices, sites, pages, values, feeds, gitlab, meetings, commands, files, scripts
+    case attention, mail, prices, sites, pages, values, feeds, gitlab, github, meetings, commands, files, scripts
     public var title: String {
         switch self {
         case .attention: "Needs attention"
@@ -92,6 +92,7 @@ public enum WatchGroup: Grouping {
         case .values: "JSON values"
         case .feeds: "Feeds"
         case .gitlab: "GitLab"
+        case .github: "GitHub"
         case .meetings: "Meetings"
         case .commands: "Commands"
         case .files: "Files"
@@ -102,7 +103,7 @@ public enum WatchGroup: Grouping {
     public func contains(_ watch: Watch, now: Date, calendar: Calendar) -> Bool {
         switch (self, watch.source) {
         case (.attention, _): !watch.paused && (watch.state.problemReported || (watch.rule == .outage && watch.state.holds == true))
-        case (.prices, .price), (.sites, .site), (.pages, .page), (.values, .json), (.feeds, .feed), (.mail, .mail), (.gitlab, .gitlab), (.meetings, .wispr), (.commands, .command), (.files, .file), (.scripts, .hook): true
+        case (.prices, .price), (.sites, .site), (.pages, .page), (.values, .json), (.feeds, .feed), (.mail, .mail), (.gitlab, .gitlab), (.github, .github), (.meetings, .wispr), (.commands, .command), (.files, .file), (.scripts, .hook): true
         default: false
         }
     }

@@ -27,6 +27,7 @@ public struct Talk: Hashable, Codable, Sendable {
     public private(set) var quiet: Date?
     var held = [Remark](), count = 0, firstLink: String?, only: String?
     var approved = Set<String>()
+    public var isApproved: Bool { !approved.isEmpty }
 
     mutating func opened(_ date: Date) {
         guard date > (seenThrough ?? .distantPast) else { return }

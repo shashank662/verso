@@ -31,7 +31,7 @@ final class PinDesk {
 
     init(_ store: Store, _ prefs: Preferences, _ engine: WatchEngine) {
         (self.store, self.prefs, secrets) = (store, prefs, engine.secrets)
-        engine.checkedGitLab = { [weak self] in self?.look() }
+        engine.checkedForge = { [weak self] in self?.look() }
     }
 
     var servers: [String] {

@@ -62,6 +62,7 @@ public struct Checker: Sendable {
                     return .found(Finding(value: items.first?.title ?? "No entries yet", etag: reply.etag, items: items))
                 }
             case .gitlab(let server, let comments): return try await gitlab(server, headers, known, comments != false)
+            case .github: return .unreadable("Verso can’t ask GitHub yet")
             case .mail(let address, let picks): return await mail(address, picks, headers, known)
             case .wispr: return Wispr.check(in: wispr, etag: etag, known: known)
             case .command(let line, let pick): return await command(line, pick)

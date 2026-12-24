@@ -113,6 +113,7 @@ struct WatchEditor: View {
             SettingRow(title: "Comments and approvals", note: "On merge requests of yours. After three comments I stay quiet about that one until you open it from here, or until the next day.") {
                 Toggle("Comments and approvals", isOn: $draft.comments).labelsHidden().toggleStyle(SwitchStyle())
             }
+        case .github: EmptyView()
         case .wispr:
             row("Your meetings", note: "They’re read from Wispr Flow on this Mac. Nothing is sent anywhere, and Verso never changes anything there.") {
                 Text("Verso tells you when the notes of a meeting are ready. If they contain to-dos for you, you can put them on your board with one click.")

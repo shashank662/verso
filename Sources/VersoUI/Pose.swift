@@ -188,7 +188,7 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
             case .json: .json
             case .feed: .feed
             case .mail: .mail
-            case .gitlab: .gitlab
+            case .gitlab, .github: .gitlab
             case .wispr: .meeting
             case .command: .command
             case .file: .file

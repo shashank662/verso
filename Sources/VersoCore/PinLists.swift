@@ -86,6 +86,18 @@ extension Pin {
         return destination("/" + (base.isEmpty ? "" : base + "/") + project + "/-/" + tail)
     }
 
+    /// The page with everything that has run for it.
+    public func pipelines(on forge: Forge) -> URL? {
+        guard forge == .github else { return pipelines }
+        guard isValid, let root = Fetcher.webURL(server), var parts = URLComponents(url: root, resolvingAgainstBaseURL: false) else { return nil }
+        parts.path = "/\(project)/actions"
+        if let ref, !ref.contains("*") {
+            parts.queryItems = [URLQueryItem(name: "query", value: "branch:" + ref)]
+            parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        }
+        return parts.url
+    }
+
     public var pipelines: URL? {
         guard let url = route("pipelines"), var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         guard let ref, !ref.contains("*") else { return url }

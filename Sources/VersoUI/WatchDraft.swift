@@ -4,7 +4,7 @@ import Foundation
 /// A watch while it is being filled in.
 struct WatchDraft: Identifiable, Equatable {
     enum Kind: String, CaseIterable, Identifiable {
-        case price, site, page, json, feed, mail, gitlab, wispr, command, file, hook
+        case price, site, page, json, feed, mail, gitlab, github, wispr, command, file, hook
         var id: Self { self }
         var title: String {
             switch self {
@@ -15,6 +15,7 @@ struct WatchDraft: Identifiable, Equatable {
             case .feed: "News feed"
             case .mail: "Gmail"
             case .gitlab: "GitLab"
+            case .github: "GitHub"
             case .wispr: "Wispr Flow"
             case .command: "Command"
             case .file: "File or folder"
@@ -30,6 +31,7 @@ struct WatchDraft: Identifiable, Equatable {
             case .feed: "New posts, releases or videos"
             case .mail: "Something important lands in your inbox"
             case .gitlab: "Your pipelines finish, or somebody needs you"
+            case .github: "Your workflows finish, or somebody needs you"
             case .wispr: "The notes of a meeting are ready, with your to-dos"
             case .command: "Whatever a shell command prints"
             case .file: "Something is added, or a log line appears"
@@ -45,6 +47,7 @@ struct WatchDraft: Identifiable, Equatable {
             case .feed: "dot.radiowaves.up.forward"
             case .mail: "envelope"
             case .gitlab: "arrow.triangle.branch"
+            case .github: "arrow.triangle.pull"
             case .wispr: "waveform.badge.mic"
             case .command: "terminal"
             case .file: "folder"
@@ -58,7 +61,7 @@ struct WatchDraft: Identifiable, Equatable {
             case .site: [.outage]
             case .page: [.changes, .contains, .lacks]
             case .json, .command: [.changes, .above, .below, .moves, .contains, .lacks, .outage]
-            case .feed, .mail, .gitlab, .wispr, .file, .hook: [.everything]
+            case .feed, .mail, .gitlab, .github, .wispr, .file, .hook: [.everything]
             }
         }
     }
@@ -114,7 +117,7 @@ struct WatchDraft: Identifiable, Equatable {
 
     init(kind: Kind) {
         (id, self.kind, ruleKind) = (-1, kind, kind.rules[0])
-        every = switch kind { case .site: 60; case .mail, .gitlab, .wispr: 120; case .page, .feed: 900; default: 300 }
+        every = switch kind { case .site: 60; case .mail, .gitlab, .github, .wispr: 120; case .page, .feed: 900; default: 300 }
     }
 
     init(_ watch: Watch, headers: [String: String]) {
@@ -130,6 +133,7 @@ struct WatchDraft: Identifiable, Equatable {
             kind = .mail; target = address; token = headers[Self.passwordHeader] ?? ""
             (takesAll, people, chosenTime) = (picks.isAll, picks.people.joined(separator: ", "), .some(picks.profile))
         case .gitlab(let server, let enabled): kind = .gitlab; comments = enabled != false; target = server; token = headers[Self.tokenHeader] ?? ""
+        case .github(let server, let enabled): kind = .github; comments = enabled != false; target = server; token = GitHub.token(in: headers) ?? ""
         case .wispr: kind = .wispr
         case .command(let line, let pick): kind = .command; command = line; self.pick = pick
         case .file(let path, let matching): kind = .file; target = path; self.matching = matching
@@ -220,6 +224,7 @@ struct WatchDraft: Identifiable, Equatable {
         case .feed: address.map { .feed(url: $0) }
         case .mail: Mail.address(cleanTarget).map { .mail(address: $0, picks: picks) }
         case .gitlab: address.map { .gitlab(server: $0, comments: comments ? nil : false) }
+        case .github: address.map { .github(server: $0, comments: comments ? nil : false) }
         case .wispr: .wispr
         case .command: command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : .command(line: command.trimmingCharacters(in: .whitespacesAndNewlines), pick: pick.trimmingCharacters(in: .whitespaces))
         case .file: cleanTarget.isEmpty ? nil : .file(path: (cleanTarget as NSString).expandingTildeInPath, matching: matching.trimmingCharacters(in: .whitespaces))
@@ -246,7 +251,7 @@ struct WatchDraft: Identifiable, Equatable {
         if source == nil {
             switch kind {
             case .price: return "Enter a ticker"
-            case .site, .page, .feed, .gitlab: return cleanTarget.isEmpty ? "Enter a web address" : "That isn’t a web address"
+            case .site, .page, .feed, .gitlab, .github: return cleanTarget.isEmpty ? "Enter a web address" : "That isn’t a web address"
             case .mail: return cleanTarget.isEmpty ? "Enter your Gmail address" : "That isn’t a mail address"
             case .json: return address == nil ? (cleanTarget.isEmpty ? "Enter a web address" : "That isn’t a web address") : "Choose a value: press Test and pick one"
             case .wispr: return nil
@@ -275,6 +280,7 @@ struct WatchDraft: Identifiable, Equatable {
         case .site, .page, .feed: address.flatMap { URL(string: $0)?.host() }?.replacing(/^www\./, with: "") ?? "Watch"
         case .mail: Mail.address(cleanTarget) ?? "Gmail"
         case .gitlab: "GitLab"
+        case .github: "GitHub"
         case .wispr: "Wispr Flow"
         case .json: path.split(separator: ".").last.map(String.init) ?? "Value"
         case .command: WatchJudge.clip(String(command.split(whereSeparator: \.isNewline).first ?? "Command"), to: 40)
@@ -294,6 +300,7 @@ extension WatchSource {
         case .feed: .feed
         case .mail: .mail
         case .gitlab: .gitlab
+        case .github: .github
         case .wispr: .wispr
         case .command: .command
         case .file: .file
@@ -321,6 +328,7 @@ extension Watch {
             case .hook: "Every event"
             case .mail(_, let picks): (picks.isAll ? "All new mail" : "Important mail") + (picks.profile == .personal ? ", after work" : picks.profile == .work ? ", during work" : "")
             case .gitlab: "Your pipelines and to-dos"
+            case .github: "Your workflows and reviews"
             case .wispr: "When meeting notes are ready"
             default: "Every new entry"
             }

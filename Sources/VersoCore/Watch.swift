@@ -15,6 +15,8 @@ public enum WatchSource: Hashable, Codable, Sendable {
     case feed(url: String)
     /// The user's own pipelines and to-dos on a GitLab server.
     case gitlab(server: String, comments: Bool? = nil)
+    /// The user's own workflow runs and pull requests on GitHub.
+    case github(server: String, comments: Bool? = nil)
     /// New mail in a Gmail inbox.
     case mail(address: String, picks: MailPicks)
     /// The notes Wispr Flow makes of the user's meetings, on this Mac.
@@ -36,7 +38,7 @@ public enum WatchSource: Hashable, Codable, Sendable {
 
     public var usesHeaders: Bool {
         switch self {
-        case .page, .json, .site, .feed, .gitlab, .mail: true
+        case .page, .json, .site, .feed, .gitlab, .github, .mail: true
         default: false
         }
     }
@@ -44,7 +46,7 @@ public enum WatchSource: Hashable, Codable, Sendable {
     /// The server a check depends on, if any.
     public var address: String? {
         switch self {
-        case .page(let url), .json(let url, _), .site(let url), .feed(let url), .gitlab(let url, _): url
+        case .page(let url), .json(let url, _), .site(let url), .feed(let url), .gitlab(let url, _), .github(let url, _): url
         case .price: "query1.finance.yahoo.com"
         case .mail: Mail.server
         case .wispr, .command, .file, .hook: nil
@@ -54,7 +56,7 @@ public enum WatchSource: Hashable, Codable, Sendable {
     /// What clicking an alert opens, when the check itself does not say.
     public var link: String? {
         switch self {
-        case .page(let url), .site(let url), .feed(let url), .gitlab(let url, _): url
+        case .page(let url), .site(let url), .feed(let url), .gitlab(let url, _), .github(let url, _): url
         case .price(let symbol): "https://finance.yahoo.com/quote/" + (symbol.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? symbol)
         case .file(let path, _): URL(fileURLWithPath: path).absoluteString
         case .mail(let address, _): Mail.link(in: address)
@@ -126,12 +128,16 @@ public struct WatchState: Hashable, Codable, Sendable {
     public var fileOffset: Int?
     public var fileModified: Date?
     public var gitlab: GitLabMemory?
+    public var github: GitHubMemory?
     var mailOrder: MailOrder?
     /// When an inbox was looked into the last time.
     public var lookedAt: Date?
     public var recentAlerts: [Date] = []
 
     public init() {}
+
+    /// What has been said on the user's own requests, whoever keeps them.
+    public var talks: [String: Talk]? { gitlab?.talks ?? github?.talks }
 }
 
 /// What a single check found.
@@ -146,6 +152,7 @@ public struct Finding: Hashable, Sendable {
     /// Everything worth an alert, whether it has been reported before or not.
     public var news: [News]?
     public var gitlab: GitLabMemory?
+    public var github: GitHubMemory?
     var mailOrder: MailOrder?
     var conversations = [GitLab.Conversation]()
     /// Seconds after which to look again, if that is sooner than usual.
