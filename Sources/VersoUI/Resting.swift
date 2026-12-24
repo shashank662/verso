@@ -60,7 +60,7 @@ enum Resting {
     static let headroom = 0.036
 
     static func loop(_ poses: IconFrames, side: CGFloat, scale: CGFloat, fit: Fit? = nil, drawingsOnly: Bool = false) -> IconFrames? {
-        let pictures = poses.images.prefix(poses.images.count == 7 ? 7 : 3)
+        let pictures = poses.images.prefix(drawingsOnly && poses.images.count == 7 ? 7 : 3)
         let sources = pictures.compactMap(SpriteSheet.Pixels.init)
         guard let first = sources.first, sources.count == pictures.count else { return nil }
         let width: Int, height: Int, place: Fit
@@ -88,7 +88,7 @@ enum Resting {
             drawn[key] = image
             return image
         }
-        // The helper only needs the figure at rest and the four drawings of the gesture.
+        // For a move we only need the figure at rest and the four drawings of the gesture.
         if drawingsOnly {
             let indices = sources.count == 7 ? [0, 3, 4, 5, 6] : [0]
             let images = indices.compactMap { picture($0, air: 0) }
@@ -101,18 +101,7 @@ enum Resting {
             guard !Task.isCancelled, let image = picture(min(moment.eyes, sources.count - 1), air: moment.air) else { return nil }
             if images.last === image { durations[durations.count - 1] += 1 / rate } else { images.append(image); durations.append(1 / rate) }
         }
-        // Once after the first three breaths, at rest on either side. Reuse the very same pictures on every round.
-        let gestureStart = sources.count == 7 ? images.count : nil
-        if sources.count == 7 {
-            let breaths = images, times = durations
-            for step in gesture {
-                guard !Task.isCancelled, let image = picture(step.frame - 1, air: 0) else { return nil }
-                images.append(image)
-                durations.append(step.seconds)
-            }
-            for _ in 0..<4 { images += breaths; durations += times }
-        }
-        return IconFrames(images: images, durations: durations, scale: scale, preferredRate: Float(rate), gestureStart: gestureStart)
+        return IconFrames(images: images, durations: durations, scale: scale, preferredRate: Float(rate))
     }
 
     /// Draws one state of the breath. `air` is 0 when breathed out, 1 for an ordinary breath.

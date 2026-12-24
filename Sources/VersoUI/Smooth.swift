@@ -146,7 +146,8 @@ struct SmoothJob: Codable, Hashable, Sendable {
                 pictures[key] = image
             }
             let film = Film(timeline: line, pictures: pictures)
-            let frames = occasion == nil ? film.frames(line.first) : IconFrames(images: line.beats.indices.map { pictures[.init($0 + 1)]! }, durations: line.beats, scale: 2)
+            if occasion == nil { return Act.gesture(film.frames(line.first), stance: stance, film: film) }
+            let frames = IconFrames(images: line.beats.indices.map { pictures[.init($0 + 1)]! }, durations: line.beats, scale: 2)
             return Act(frames: frames, frame: frame, stance: stance, body: line.beats.count == 7 ? occasion.flatMap(Choreography.of) : nil, isOneWay: occasion?.isOneWay == true, smooth: film)
         }
         let act = autoreleasepool(invoking: decode)
@@ -193,7 +194,6 @@ extension SmoothJob {
 final class Smoothing {
     var delay = Duration.seconds(4), timeout = Duration.seconds(60)
     var configure: (Process) -> Void = { _ in }
-    var finished: (SmoothJob, IconFrames) -> Void = { _, _ in }
     private(set) var process: Process?
     private var later: Task<Void, Never>?, worker: Task<Void, Never>?
     private var queue = [SmoothJob](), current: SmoothJob?
@@ -241,19 +241,13 @@ final class Smoothing {
             let started = await Task.detached(priority: .utility, operation: { job.prepare() }).value
             if started {
                 let worked = !Task.isCancelled ? await run(job) : false
-                if (worked && job.move != nil) || Task.isCancelled { unlink(job.note.path) }
+                if worked || Task.isCancelled { unlink(job.note.path) }
                 unlink(job.file.appendingPathExtension("part").path)
                 guard worked, !Task.isCancelled else { return }
                 await Task.detached(priority: .utility) { [wanted, otherLooks] in
                     job.tidy(keeping: wanted.union(await otherLooks?.value ?? []))
                 }.value
             }
-            guard job.move == nil, job.exists else { return }
-            let frames = await Task.detached(priority: .utility) { job.read()?.frames }.value
-            if let frames {
-                unlink(job.note.path)
-                if !Task.isCancelled { finished(job, frames) }
-            } else if !Task.isCancelled && !started && !job.exists { queue.append(job) }
         }
     }
 

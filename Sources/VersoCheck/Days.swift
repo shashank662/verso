@@ -107,7 +107,7 @@ extension Drive {
         await eventually("the next day the outfit is gone") { icon.outfitExtent == nil }
     }
 
-    /// The same day gets two sheets. The tall glass belongs to the gesture, never to the celebration.
+    /// The same day gets two sheets. The raised present belongs to the gesture, never to the celebration.
     private static func restingDays() async throws {
         let place = Home(root: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory))
         try Store(home: place).set("icon.size", "46")
@@ -128,34 +128,37 @@ extension Drive {
         func day(_ n: Int) -> Date { Due(text: "2026-12-\(n)")!.date(calendar: controller.store.calendar) }
         controller.start(now: day(18))
         icon.setMoving(true)
-        func gestures(_ window: IconWindow) -> Bool { abs((window.icon.art.animation(forKey: "frames")?.duration ?? 0) - 77.47) < 0.01 }
+        func dressed(_ window: IconWindow) -> Bool {
+            window.icon.outfitExtent != nil && window.figure.height > window.icon.stance.height + 4 && abs((window.icon.art.animation(forKey: "frames")?.duration ?? 0) - 15) < 0.01
+        }
+        func preview() -> Bool { dressed(window) && window.playing?.frames.durations == Resting.gesture.map(\.seconds) }
         let rest = folder.appending(path: "CHRISTMAS_rest.png")
         try drawRest(to: rest)
-        expect(controller.tryOnTime == .seconds(20), "twenty seconds to see the gesture")
-        controller.tryOnTime = .seconds(1)
+        expect(controller.tryOnTime == .seconds(8), "eight seconds to try on the outfit")
+        controller.tryOnTime = .seconds(3)
         model.usePose(.christmas, rest)
         await eventually("a drop tries on the celebration", seconds: 20) { window.isPerforming && prefs.poses["christmas.rest"] != nil }
-        await eventually("then the resting state even out of season") { !window.isPerforming && gestures(window) }
+        await eventually("then the gesture even out of season", preview)
         expect(prefs.poses["christmas"] == "party.png" && prefs.poses["christmas.rest"]?.hasSuffix(Resting.mark) == true, "two pictures, each in its own place")
-        expect(icon.art.animation(forKey: "weight") != nil && window.figure.height > icon.stance.height + 4, "the glass rises and leans with the body", "\(window.figure.height), \(icon.stance.height), \(icon.art.animationKeys() ?? [])")
+        expect(icon.art.animation(forKey: "weight") != nil && window.figure.height > icon.stance.height + 4, "the balloon leaves room for the raised present", "\(window.figure.height), \(icon.stance.height), \(icon.art.animationKeys() ?? [])")
         icon.setMoving(false)
         expect(icon.art.animation(forKey: "frames") == nil && icon.art.animation(forKey: "weight") == nil && icon.art.contents != nil, "when motion stops the first picture stays")
         let motion = MotionPolicy { icon.setMoving($0) }
         motion.motion = .hover
-        expect(!motion.isMoving, "no pointer, no gesture")
+        expect(!motion.isMoving, "no pointer, no breathing")
         motion.isHovering = true
         motion.motion = .never
-        expect(!motion.isMoving && icon.art.animation(forKey: "frames") == nil, "never means no gesture even under the pointer")
+        expect(!motion.isMoving && icon.art.animation(forKey: "frames") == nil, "never means no breathing even under the pointer")
         Motion.reducedForTests = true
         motion.motion = .always
         expect(!motion.isMoving && icon.art.contents != nil, "Reduce Motion keeps the first picture")
         Motion.reducedForTests = nil
         icon.setMoving(true)
         controller.say(SpeechNote(title: "A toast", text: "Here’s to you!"))
-        expect(controller.bubble.map { $0.frame.minY + Balloon.room >= window.figure.maxY } == true, "the bubble stays above the glass")
+        expect(controller.bubble.map { $0.frame.minY + Balloon.room >= window.figure.maxY } == true, "the bubble stays above the present")
         await eventually("back to the ordinary picture") { icon.outfitExtent == nil }
         controller.notes.forEach(controller.dismiss)
-        controller.tryOnTime = .seconds(20)
+        controller.tryOnTime = .seconds(8)
         controller.showPanel(.ideas, settings: true)
         if let panel = controller.panel {
             let hands = Hands(window: panel), label = "Christmas animation, set, has a resting state"
@@ -168,36 +171,38 @@ extension Drive {
             controller.closePanel()
         }
         await eventually("clicking the date plays the celebration first") { window.isPerforming }
-        await eventually("then the gesture") { !window.isPerforming && gestures(window) }
+        await eventually("then the gesture", preview)
         model.tryFestival(.holi)
         await eventually("another day takes over") { icon.outfitExtent == nil }
         model.tryFestival(.christmas)
-        await eventually("back for another look") { gestures(window) }
+        await eventually("back for another look", preview)
         prefs.dressesUp = false
         await eventually("switching off removes the preview") { icon.outfitExtent == nil }
         prefs.dressesUp = true
         controller.celebrate(now: day(22))
-        await eventually("in season the resting state wins") { gestures(window) }
+        await eventually("in season the resting state wins") { dressed(window) }
         let old = prefs.poses["christmas.rest"] ?? ""
         model.removeResting(.christmas)
-        await eventually("the celebration still supplies a costume") { icon.outfitExtent != nil && !gestures(window) }
+        await eventually("the celebration still supplies a costume") { icon.outfitExtent != nil && !dressed(window) }
         expect(!FileManager.default.fileExists(atPath: home.icon.appending(path: old).path) && prefs.poses["christmas"] == "party.png", "only the resting file went")
         controller.celebrate(now: day(18))
         icon.onFolder(folder)
-        await eventually("the folder brings both back", seconds: 12) { !model.isDressing && gestures(window) }
+        await eventually("the folder brings both back", seconds: 12) { !model.isDressing && preview() }
         expect(controller.notes.first?.title.contains("2 new moves") == true && prefs.poses.count == 2, "both count as moves")
         controller.chooseSpider()
         controller.become("Blue")
         await eventually("switching characters ended the preview") { !(icon.art is MascotLayer) && icon.outfitExtent == nil }
         controller.celebrate(now: day(25))
-        await eventually("the special day still has its celebration") { window.isPerforming }
-        await eventually("the outfit stays when it ends") { !window.isPerforming && gestures(window) }
+        await eventually("the special day still has its celebration") { window.playing?.frames.images.count == 2 }
+        await eventually("the outfit stays when it ends") { !window.isPerforming && dressed(window) }
+        await pause(300)
+        expect(!window.isPerforming, "no gesture after the day’s own celebration")
         model.usePose(.christmas, nil)
-        expect(prefs.poses.count == 1 && prefs.poses["christmas.rest"] != nil && gestures(window), "remove just the celebration")
+        expect(prefs.poses.count == 1 && prefs.poses["christmas.rest"] != nil && dressed(window), "remove just the celebration")
         controller.celebrate(now: day(18))
         await eventually("alone it comes off out of season too") { icon.outfitExtent == nil }
         model.tryFestival(.christmas)
-        await eventually("a resting state alone can be tried on") { gestures(window) && !window.isPerforming }
+        await eventually("a resting state alone can be tried on", preview)
         controller.stop()
         window.orderOut(nil)
         controller.bubble?.orderOut(nil)
@@ -207,9 +212,128 @@ extension Drive {
         again.iconWindow.icon.setMoving(true)
         await eventually("quitting lost the preview") { !(again.iconWindow.icon.art is MascotLayer) && again.iconWindow.icon.outfitExtent == nil }
         again.celebrate(now: day(23))
-        await eventually("the resting sheet survived a restart") { gestures(again.iconWindow) }
+        await eventually("the resting sheet survived a restart") { dressed(again.iconWindow) }
+        try await festiveNews(again, party)
         again.model.removeResting(.christmas)
         await eventually("neither sheet is left") { again.prefs.poses.isEmpty && again.iconWindow.icon.outfitExtent == nil }
+    }
+
+    private static func festiveNews(_ controller: Controller, _ party: URL) async throws {
+        let store = controller.store, window = controller.iconWindow, model = controller.model, prefs = controller.prefs
+        let icon = window.icon, dressed = icon.art, home = store.home.icon, before = prefs.poses
+        try FileManager.default.copyItem(at: party, to: home.appending(path: "notice.png"))
+        for pose in [Pose.news, .good, .trouble, .reminder, .leaving, .done] { prefs.poses[pose.rawValue] = "notice.png" }
+        for pose in [Pose.speaking, .paint] { prefs.poses[pose.rawValue] = "still.png" }
+        func clear() { window.endPerformance(); controller.notes.forEach(controller.dismiss) }
+        func gesture(_ why: String) async {
+            await eventually(why) { window.playing?.frames.durations == Resting.gesture.map(\.seconds) }
+            expect(icon.art === dressed && icon.isAway && window.playing?.frame == icon.art.frame, "the same outfit fills the stage")
+        }
+        func picture() -> CALayer? { window.stage?.contentView?.layer?.sublayers?.first?.sublayers?.first }
+        guard let loop = dressed.animation(forKey: "frames") as? CAKeyframeAnimation, let pictures = loop.values as? [CGImage] else { return expect(false, "a breathing loop") }
+        expect(abs(loop.duration - 15) < 0.01 && loop.repeatCount.isInfinite && !window.isPerforming, "three breaths, however long he waits")
+        let calm = Stance(of: IconFrames(images: pictures, durations: [], scale: 1))
+        expect(pictures.allSatisfy { (Stance(of: IconFrames(images: [$0], durations: [], scale: 1))?.height ?? .infinity) <= (calm?.height ?? 0) + 2 }, "the present never rises in the repeating pictures")
+        // Ask the loop for another five rounds. It has no second part waiting to play.
+        guard let times = loop.keyTimes?.map(\.doubleValue), times.count == pictures.count + 1 else { return expect(false, "times for every picture") }
+        func at(_ seconds: Double) -> CGImage {
+            let t = seconds.truncatingRemainder(dividingBy: loop.duration) / loop.duration
+            return pictures[times.lastIndex { $0 <= t } ?? 0]
+        }
+        expect((1...5).allSatisfy { at(15 * Double($0) + 0.27) === at(0.27) }, "even after a minute only the breathing repeats")
+        guard let file = prefs.poses["christmas.rest"] else { return expect(false, "a resting sheet") }
+        let fitting = Outfit.Fitting(idle: home.appending(path: "still.png"), festive: home.appending(path: file))
+        for scale in [1.0, 2] {
+            func dress(_ only: Bool) async throws -> Outfit.Dressed? {
+                try await fitting.dress(icon.stance, size: icon.size, scale: scale, margin: IconWindow.margin, cartoon: false, drawingsOnly: only)
+            }
+            guard let rest = try await dress(false), let drawings = try await dress(true), let act = Act.gesture(drawings.frames, stance: icon.stance),
+                  let feet = Stance(of: rest.frames) else { return expect(false, "two sizes of drawing") }
+            window.perform(act, rounds: 1)
+            expect(picture()?.frame == dressed.frame && act.frames.images.allSatisfy { image in
+                guard let own = Stance(of: IconFrames(images: [image], durations: [0], scale: scale)) else { return false }
+                return own.bottom == feet.bottom && own.middle == feet.middle
+            }, "feet stay put at \(Int(scale))×")
+            window.endPerformance()
+        }
+        window.face(true, animated: false)
+        let snaps = ProcessInfo.processInfo.environment["VERSO_SNAPS"]
+        if let snaps { Shell2.shoot(window, "\(snaps)/rest.png") }
+        controller.announce([store.happen("A parcel has arrived")])
+        await gesture("a message brings the gesture")
+        let start = ContinuousClock.now
+        expect(controller.bubble?.isVisible == true && controller.bubble.map { $0.frame.minY + Balloon.room >= window.figure.maxY } == true, "the message clears even the raised present")
+        expect(picture()?.animation(forKey: "act")?.repeatCount == 1 && picture()?.animation(forKey: "body") == nil, "one round, no hop")
+        if let stage = window.stage, let turn = picture()?.superlayer {
+            expect(turn.transform.m11 == -1 && turn.position.x + stage.frame.minX == window.pictureFrame.midX && turn.position.y + stage.frame.minY == window.pictureFrame.midY, "turned around the same centre even at the edge")
+        }
+        if let snaps, let stage = window.stage, let balloon = controller.bubble, let layer = picture() {
+            await pause(1100)
+            // A window photograph uses the layer's contents, not the picture Core Animation is showing.
+            let last = layer.contents
+            layer.contents = window.playing?.frames.images.dropFirst(3).first
+            Shell2.shoot(stage, "\(snaps)/gesture.png")
+            layer.contents = last
+            Shell2.shoot(balloon, "\(snaps)/balloon.png")
+            print("    stage \(stage.frame), balloon \(balloon.frame)")
+        }
+        await window.performance?.value
+        expect(ContinuousClock.now - start <= .seconds(3.4) && !window.isPerforming && icon.art === dressed && !icon.isAway && abs((dressed.animation(forKey: "frames")?.duration ?? 0) - 15) < 0.01, "back to breathing in the outfit within 3.4 seconds")
+        clear()
+        controller.announce([store.happen("Delivered", .good), store.happen("Signed for", .good)])
+        await gesture("good news together gets one gesture")
+        clear()
+        controller.announce([store.happen("The build failed. The tests for the address book couldn’t find a delivery address for the parcel. Please check the last change and try again.", .warning), store.happen("Another delivery", .good)])
+        await eventually("a warning keeps its own act") { window.playing?.frames.images.count == 2 }
+        await window.performance?.value
+        await pause(180)
+        expect(!window.isPerforming && icon.art === dressed && icon.isTalking, "after bad news he just nods in his outfit")
+        clear()
+        controller.say(SpeechNote(title: "Still here"))
+        await pause(150)
+        expect(icon.isTalking && !window.isPerforming, "neither paint nor speaking replaces the outfit")
+        clear()
+        let soon = Date.now.addingTimeInterval(120)
+        store.addReminder(title: "Tea", due: Due(soon, hasTime: true, calendar: store.calendar))
+        controller.lookAtClock(now: soon.addingTimeInterval(1))
+        await gesture("a reminder rings")
+        clear()
+        guard let task = model.addIssue(model.parser.issue("Pack the parcel today")) else { return expect(false, "a task for today") }
+        controller.wrapUp()
+        await gesture("the end of the day")
+        clear()
+        model.finish(task)
+        await eventually("finishing a task keeps its own act") { window.playing?.frames.images.count == 2 }
+        clear()
+        if let turn = store.ask("Where is it?", in: nil, begins: (.t3code, "/p")) {
+            store.setAnswer(turn.answer, in: turn.chat, "On the desk.", .done, isUnread: true)
+            if let chat = store.chats.first(where: { $0.id == turn.chat }), let answer = store.messages(of: turn.chat).last { model.ask.answered(chat, answer) }
+        }
+        await gesture("an assistant answers")
+        clear()
+        controller.announce([store.happen("While he is getting ready")])
+        controller.perform([.done], else: nil)
+        await eventually("a new act cancels a gesture still being read") { window.playing?.frames.images.count == 2 }
+        clear()
+        prefs.motion = .never
+        controller.announce([store.happen("Quiet")])
+        await pause(350)
+        expect(!window.isPerforming, "Never skips the gesture")
+        clear()
+        prefs.motion = .always
+        Motion.reducedForTests = true
+        controller.announce([store.happen("Just one picture")])
+        await gesture("Reduce Motion still shows the outfit")
+        expect(picture()?.contents != nil && picture()?.animationKeys()?.isEmpty != false, "one still picture on stage")
+        Motion.reducedForTests = nil
+        clear()
+        prefs.dressesUp = false
+        await eventually("off comes the outfit") { icon.outfitExtent == nil }
+        controller.announce([store.happen("Back to normal")])
+        await eventually("an ordinary alert has its usual act again") { window.playing?.frames.images.count == 2 }
+        clear()
+        prefs.poses = before
+        prefs.dressesUp = true
     }
 
     private static func drawRest(to url: URL, fault: String = "") throws {
@@ -221,16 +345,20 @@ extension Drive {
             pen.saveGState()
             pen.translateBy(x: x + (fault == "feet" && i == 6 ? 30 : 0), y: y)
             if fault == "size" && i == 6 { pen.scaleBy(x: 0.7, y: 0.7) }
-            Sheets.figure(pen, 0, 0, 220, arm: 0)
+            let step = i < 3 || fault == "gesture" ? 0 : fault == "ends" && i == 5 ? 4 : i
+            let lift = [66.0, 0, 0, 142, 230, 201, 75][step]
+            Sheets.figure(pen, 0, 0, 220, arm: (lift - 66) / 220)
             pen.setFillColor(CGColor(gray: 0, alpha: 1))
             let h = CGFloat(i < 3 && fault != "eyes" ? 16 - i * 6 : 16)
             for eye in [-26.0, 12] { pen.fill(CGRect(x: eye, y: 166 - h / 2, width: 14, height: h)) }
             pen.setFillColor(Theme.hex(0xFF9922).cgColor)
             if fault == "drawing" && i == 1 { pen.fill(CGRect(x: -40, y: 30, width: 80, height: 120)) }
-            if i > 2 && fault != "gesture" {
-                let lift = fault == "ends" && i == 5 ? 4 : i
-                pen.fill(CGRect(x: lift == 5 ? 80 : 57, y: [142, 230, 201, 75][lift - 3], width: 28, height: 34))
-            }
+            let gift = CGRect(x: step == 5 ? 66 : 50, y: lift - 5, width: 40, height: 36)
+            pen.setFillColor(Theme.hex(0xDE3344).cgColor)
+            pen.fill(gift)
+            pen.setFillColor(Theme.hex(0xFFCC33).cgColor)
+            pen.fill(gift.insetBy(dx: 16, dy: 0))
+            pen.fill(gift.insetBy(dx: 0, dy: 14))
             if fault == "edge" && i == 3 { pen.fill(CGRect(x: 124, y: 80, width: 26, height: 22)) }
             pen.restoreGState()
         }

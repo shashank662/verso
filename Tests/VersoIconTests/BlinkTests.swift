@@ -88,6 +88,10 @@ struct BlinkTests {
                 #expect(isTaken && file.hasSuffix(Resting.mark) == isForRest, "\(name)")
                 let shots = try Outfit.pictures(home.appending(path: file))
                 #expect(shots.count == 7)
+                if isForRest {
+                    let loop = try Resting.load(home.appending(path: file), size: 48, scale: 1, cartoon: false)
+                    #expect(abs(loop.length - 15) < 0.001 && Set(loop.images.map(ObjectIdentifier.init)).count == 20)
+                }
                 try FileManager.default.removeItem(at: home.appending(path: file))
             case .failure(let problem): #expect(!isTaken && problem.message.contains("same drawing"), "\(name): \(problem.message)")
             }

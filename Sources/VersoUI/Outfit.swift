@@ -20,7 +20,7 @@ struct Outfit: Sendable {
         if resting {
             guard festive.count == 7, let first = Pixels(festive[0]), let shape = Shape(first) else { return nil }
             var bounds = shape.bounds, height = shape.height
-            // A raised hand can reach well above the hat. Leave room for it throughout the loop.
+            // A raised hand can reach well above the hat. Keep the balloon clear even at rest.
             for image in festive.dropFirst() {
                 guard let pixels = Pixels(image), let area = pixels.content(in: (0..<pixels.width, 0..<pixels.height), threshold: 12) else { return nil }
                 bounds = bounds.union(CGRect(x: area.x.lowerBound, y: area.y.lowerBound, width: area.x.count, height: area.y.count))

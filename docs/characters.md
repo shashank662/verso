@@ -98,13 +98,13 @@ SHEETS
 | paint, send | It has something to say and draws the balloon for it, or it sends something to your phone |
 | christmas, newyear, sankranti, flag, holi, eid, rakhi, ganesh, dussehra, diwali | That day. `flag` is for Republic Day and Independence Day. Unless you add a resting sheet, the last calm picture of each is what your character wears from three days before, so keep the hat on until the end |
 
-Seven drawings are enough for a move. On Macs that support it, your Mac draws the pictures in between, even for the occasional gesture in a festive outfit.
+Seven drawings are enough for a move. On Macs that support it, your Mac draws the pictures in between, even for the small gesture that goes with a notification on a special day.
 
 No animation is ever shown for longer than about three seconds, whatever its file says.
 
 ## At rest on special days
 
-Paste this into the same chat with the reference picture. Save the sheets as `christmas-rest.png`, `newyear-rest.png`, `sankranti-rest.png`, `flag-rest.png`, `holi-rest.png`, `rakhi-rest.png`, `ganesh-rest.png`, `dussehra-rest.png`, `diwali-rest.png` and `eid-rest.png`. Drop the folder on the figure or a single sheet on its day in Settings. Click the day to see the celebration, then watch for the small gesture about fifteen seconds later.
+Paste this into the same chat with the reference picture. Save the sheets as `christmas-rest.png`, `newyear-rest.png`, `sankranti-rest.png`, `flag-rest.png`, `holi-rest.png`, `rakhi-rest.png`, `ganesh-rest.png`, `dussehra-rest.png`, `diwali-rest.png` and `eid-rest.png`. Drop the folder on the figure or a single sheet on its day in Settings. Click the day to see the celebration followed by the small gesture. At rest he just breathes and blinks.
 
 ```
 The attached picture shows my character. Make sprite sheets of exactly this character AT REST on special days: standing calmly in a festive outfit, with one small gesture. ONE sheet per message: make number 1 now, and each time I write a number, make that one. Never combine two.

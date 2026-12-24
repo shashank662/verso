@@ -229,15 +229,13 @@ enum SheetTool {
         page.interpolationQuality = .high
         page.setFillColor(Theme.hex(0x232638).cgColor); page.fill(CGRect(x: 0, y: 0, width: width, height: height))
         let shut = (Double(Resting.moments.prefix { $0.eyes != 2 }.count) + 0.5) / Resting.rate
-        func draw(_ loop: IconFrames, _ column: Int, resting: Bool = false) {
+        func draw(_ loop: IconFrames, _ column: Int, gesture: [CGImage] = []) {
             var time = 0.0
             let blink = loop.durations.firstIndex { time += $0; return time > shut } ?? 0
             let w = loop.pointSize.width, h = loop.pointSize.height
             var pictures = [loop.images[0], loop.images[blink]]
-            if resting {
-                let start = (loop.images.count - Resting.gesture.count) / 5
-                pictures += [0, 1, 2, Resting.gesture.count - 1].map { loop.images[start + $0] }
-            } else if column == 0 { pictures += Array(repeating: loop.images[0], count: rows - 2) }
+            if column == 0 { pictures += Array(repeating: loop.images[0], count: rows - 2) }
+            pictures += gesture
             for (row, image) in pictures.enumerated() {
                 page.draw(image, in: CGRect(x: CGFloat(column) * side + (side - w) / 2, y: CGFloat(rows - 1 - row) * side + (side - h) / 2, width: w, height: h))
             }
@@ -252,7 +250,12 @@ enum SheetTool {
             print("Column \(i + 2): picture \(cut.index + 1), \(cut.blinks ? "blinks" : "eyes unchanged"), analysis \(took), with loop \(ContinuousClock.now - start)")
             let pictures = Set(dressed.frames.images.map(ObjectIdentifier.init)).count, first = dressed.frames.images[0]
             print("\(pictures) pictures of \(first.width)×\(first.height), \(pictures * first.bytesPerRow * first.height / 1024) KiB, \(String(format: "%.2f", dressed.frames.length)) s")
-            draw(dressed.frames, i + 1, resting: resting)
+            var gesture = [CGImage]()
+            if resting {
+                guard let drawings = cut.draw(idle: idle, festive: festive, stance: stance, size: size, scale: scale, margin: margin, drawingsOnly: true) else { throw IconProblem.unreadable }
+                gesture = Array(drawings.frames.images.dropFirst())
+            }
+            draw(dressed.frames, i + 1, gesture: gesture)
         }
         let eyes = Outfit.Face(idle).map { ($0.foot.y - $0.eyes.midY) * stance.height / $0.height } ?? stance.height * 0.7
         page.setFillColor(CGColor(srgbRed: 0.45, green: 0.85, blue: 1, alpha: 0.44))

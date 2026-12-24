@@ -100,7 +100,13 @@ struct SmoothTests {
                 if rounds != 1 { #expect(abs(line.again.map(\.seconds).reduce(0, +) - beats.reduce(0, +)) < 0.000001) }
             }
         }
-        let gesture = Timeline.gesture.first
+    }
+
+    @Test func oneGesture() {
+        let line = Timeline.gesture, gesture = line.first
+        #expect(line.again.isEmpty && line.end.isEmpty && line.beats.isEmpty)
+        #expect(line.length(rounds: 1) <= Pose.longest)
+        #expect(gesture.first?.picture.from == 0 && gesture.last?.picture.to == 0)
         #expect(gesture.allSatisfy { abs($0.seconds * 20 - ($0.seconds * 20).rounded()) < 0.0001 })
         #expect(gesture.filter { $0.picture.eighth == 0 }.map(\.picture.from) == [4, 5, 6, 5, 6, 5, 6, 7])
         #expect(gesture.filter { $0.picture.from == 5 && $0.picture.to == 6 }.map(\.picture.eighth) == [2,4,6,6,4,2,2,4,6,6,4,2,2,4,6])
