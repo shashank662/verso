@@ -274,7 +274,7 @@ struct RecorderRow: View {
         }
         .padding(.leading, 14).padding(.trailing, 8).frame(minHeight: 44)
         .background(Theme.raised, in: .rect(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(model.voice.isRecording ? Theme.late : Theme.line, lineWidth: 1.5))
+        .overlay(Outline(shape: RoundedRectangle(cornerRadius: 12), color: model.voice.isRecording ? Theme.late : Theme.line, width: 1.5))
     }
 
     private func quiet(_ title: String, _ action: @escaping () -> Void) -> some View { Button(title, action: action).buttonStyle(QuietButtonStyle()) }

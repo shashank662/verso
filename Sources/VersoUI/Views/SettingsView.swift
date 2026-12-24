@@ -358,7 +358,7 @@ struct ThemeCard: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 0) { half(tones.light); half(tones.dark) }
                     .frame(height: 58).clipShape(.rect(cornerRadius: 9))
-                    .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(isOn ? accent.color : isHovering ? Theme.ink3 : Theme.line, lineWidth: isOn ? 2.5 : 1))
+                    .overlay(Outline(shape: RoundedRectangle(cornerRadius: 9), color: isOn ? accent.color : isHovering ? Theme.ink3 : Theme.line, width: isOn ? 2.5 : 1))
                 Text(palette.title).font(.system(size: 12.5, weight: isOn ? .semibold : .medium)).foregroundStyle(isOn ? Theme.ink : Theme.ink2)
             }
             .contentShape(.rect)

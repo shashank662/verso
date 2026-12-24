@@ -144,7 +144,7 @@ struct SearchView: View {
                 if !model.searchText.isEmpty { IconButton(symbol: "xmark.circle.fill", name: "Clear", tint: Theme.ink3, size: 22) { model.searchText = "" } }
             }
             .padding(.leading, 14).padding(.trailing, 8).frame(height: 40)
-            .background(Theme.raised, in: .rect(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(model.accent.color, lineWidth: 1.5))
+            .background(Theme.raised, in: .rect(cornerRadius: 12)).overlay(Outline(shape: RoundedRectangle(cornerRadius: 12), color: model.accent.color, width: 1.5))
             .padding(.horizontal, Theme.gutter).padding(.bottom, 12)
             .takesFocus($isFocused)
             .onExitCommand { model.isSearching = false }

@@ -179,13 +179,24 @@ struct SwitchStyle: ToggleStyle {
     }
 }
 
+/// An outline in whole pixels. Where there is only one to a point, half of one leaves dark notches in it.
+struct Outline<S: InsettableShape>: View {
+    let shape: S, color: Color, width: CGFloat
+    @Environment(\.displayScale) private var scale
+
+    var body: some View { shape.strokeBorder(color, lineWidth: whole(width, at: scale)) }
+}
+
+/// The nearest number of whole pixels, in points. Halfway between two it is the thinner line.
+nonisolated func whole(_ width: CGFloat, at scale: CGFloat) -> CGFloat { max(1, (width * scale - 0.5).rounded(.up)) / scale }
+
 struct CheckStyle: ToggleStyle {
     @Environment(\.accent) private var accent
     func makeBody(configuration: Configuration) -> some View {
         Button { configuration.isOn.toggle() } label: {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 RoundedRectangle(cornerRadius: 4).fill(configuration.isOn ? accent.color : .clear)
-                    .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(configuration.isOn ? .clear : Theme.ink3, lineWidth: 1.5))
+                    .overlay(Outline(shape: RoundedRectangle(cornerRadius: 4), color: configuration.isOn ? .clear : Theme.ink3, width: 1.5))
                     .overlay { if configuration.isOn { Image(systemName: "checkmark").font(.system(size: 8.5, weight: .heavy)).foregroundStyle(accent.ink) } }
                     .frame(width: 15, height: 15).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
                 configuration.label
@@ -475,7 +486,7 @@ struct Composer<Trailing: View>: View {
         }
         .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 5)
         .background(Theme.raised, in: .rect(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(isFocused ? accent.color : Theme.line, lineWidth: isFocused ? 1.5 : 1))
+        .overlay(Outline(shape: RoundedRectangle(cornerRadius: 12), color: isFocused ? accent.color : Theme.line, width: isFocused ? 1.5 : 1))
         .takesFocus($isFocused)
         .onChange(of: focusRequest) {
             // Let go first: after the window was closed, the field may believe it still has the keyboard when it doesn't.

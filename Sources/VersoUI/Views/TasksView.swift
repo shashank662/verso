@@ -112,7 +112,7 @@ struct BoardColumnView: View {
                     if isAdding {
                         Field("New task", text: $text).textFieldStyle(.plain).font(Theme.body).focused($isFocused)
                             .padding(10).background(Theme.raised, in: .rect(cornerRadius: Theme.corner))
-                            .overlay(RoundedRectangle(cornerRadius: Theme.corner).strokeBorder(model.accent.color, lineWidth: 1.5))
+                            .overlay(Outline(shape: RoundedRectangle(cornerRadius: Theme.corner), color: model.accent.color, width: 1.5))
                             .onSubmit { add(); isFocused = true }
                             .onExitCommand { text = ""; isAdding = false; isFocused = false }
                             .onChange(of: isFocused) { if !isFocused, isSettled { add(); isAdding = !text.isEmpty } }

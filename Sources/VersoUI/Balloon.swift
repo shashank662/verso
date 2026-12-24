@@ -293,7 +293,7 @@ struct InkButtonStyle: ButtonStyle {
             .font(.system(size: 12, weight: .semibold, design: .rounded)).foregroundStyle(isMain ? accent.ink : Theme.ink).lineLimit(1)
             .padding(.horizontal, 11).frame(height: 24)
             .background(isMain ? accent.color : isHovering || isDown ? accent.color.opacity(0.22) : Theme.raised, in: .capsule)
-            .overlay(Capsule(style: .circular).strokeBorder(Theme.ink.opacity(isMain || isHovering ? 1 : 0.55), lineWidth: 1.4))
+            .overlay(Outline(shape: Capsule(style: .circular), color: Theme.ink.opacity(isMain || isHovering ? 1 : 0.55), width: 1.4))
             .offset(x: isDown ? drop : 0, y: isDown ? drop : 0)
             .background { if isMain { Capsule().fill(Theme.ink).offset(x: drop, y: drop) } }
             .brightness(isMain && isHovering && !isDown ? 0.04 : 0)
