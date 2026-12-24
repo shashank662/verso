@@ -86,6 +86,8 @@ public final class AppModel {
     var captureKinds: [CaptureKind] { ask.isAvailable ? CaptureKind.allCases : CaptureKind.allCases.filter { $0 != .ask } }
 
     private(set) var toast: Toast?
+    /// A reply field or buttons sit at the bottom of the page. What is said there stands above them.
+    var hasBar: Bool { !showsSettings && !isSearching && (tab == .ask ? ask.open != nil : tab == .watch && editingWatch != nil) }
     /// Used for every "in 5 minutes" and "late by 2 days" on screen. Moves only while something is showing.
     var now = Date.now
     var accent = Accent()

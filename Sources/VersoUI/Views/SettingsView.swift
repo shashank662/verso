@@ -76,11 +76,11 @@ struct SettingsView: View {
                     }
                 }
                 section("Special days") {
-                    row("Celebrate them", note: "One short greeting when you start your day.") {
+                    row("Celebrate them", note: "A greeting on the day, and an outfit from three days before. Off means none of it.") {
                         Toggle("Celebrate special days", isOn: $prefs.celebrates).labelsHidden().toggleStyle(SwitchStyle())
                     }
                     if prefs.celebrates {
-                        row("Dress up", note: "From three days before.") {
+                        row("Dress up", note: "Without it, there is only the greeting.") {
                             Toggle("Dress up", isOn: $prefs.dressesUp).labelsHidden().toggleStyle(SwitchStyle())
                         }
                         Text("Click a day to see it now. Right-click the ones you don’t celebrate.").font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)

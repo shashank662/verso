@@ -49,7 +49,7 @@ enum Drive {
         watchKeyboard()
         let all: [(String, () async throws -> Void)] = [
             ("icon", icon), ("placement", placement), ("ideas", ideas), ("tasks", tasks), ("people", people), ("reminders", reminders), ("watch", watch), ("pins", pins), ("scripts", scripts), ("meetings", meetings), ("mail", mail),
-            ("capture", capture), ("search", search), ("settings", settings), ("done", done), ("keeping", keeping), ("careful", careful), ("leaving", leaving), ("looks", looks), ("heavy", heavy), ("sheets", sheets), ("mending", mending), ("slips", slips), ("unheard", unheard), ("acts", acts), ("smooth", smooth), ("endurance", endurance), ("flight", flight), ("facing", facing), ("sliding", sliding), ("talking", talking), ("flicking", flicking), ("lasting", lasting), ("days", days), ("parties", parties), ("characters", characters), ("welcome", welcome), ("calendars", calendars), ("phone", phone), ("asking", asking), ("threads", threads), ("arranging", arranging), ("fluid", fluid), ("again", again),
+            ("capture", capture), ("search", search), ("settings", settings), ("sliders", sliders), ("done", done), ("keeping", keeping), ("careful", careful), ("leaving", leaving), ("looks", looks), ("heavy", heavy), ("sheets", sheets), ("mending", mending), ("slips", slips), ("unheard", unheard), ("acts", acts), ("smooth", smooth), ("endurance", endurance), ("flight", flight), ("facing", facing), ("sliding", sliding), ("talking", talking), ("flicking", flicking), ("lasting", lasting), ("days", days), ("parties", parties), ("characters", characters), ("welcome", welcome), ("calendars", calendars), ("phone", phone), ("asking", asking), ("threads", threads), ("arranging", arranging), ("fluid", fluid), ("again", again),
         ]
         for (name, journey) in all where only.map({ $0.split(separator: ",").contains(Substring(name)) }) ?? true {
             part = name
@@ -601,6 +601,59 @@ enum Drive {
     }
 
     // MARK: Settings, Done, and staying safe
+
+    /// A slider follows the pointer from end to end, and nothing around it moves or jumps meanwhile.
+    static func sliders() async throws {
+        let (controller, hands) = try await open(.ideas)
+        let prefs = controller.prefs
+        prefs.opacity = 0.5
+        controller.showPanel(settings: true)
+        await eventually("settings are open") { Motion.running == 0 && controller.model.showsSettings }
+        let all: [(String, () -> Double, ClosedRange<Double>)] = [("Icon size", { prefs.iconSize }, Preferences.sizes), ("Icon opacity", { prefs.iconOpacity }, Preferences.opacities), ("Opacity", { prefs.opacity ?? -1 }, 0...1)]
+        for (name, value, range) in all {
+            guard let first = await hands.waitFor(name, role: "AXSlider") else { expect(false, "\(name): the slider is there"); continue }
+            hands.scroll(to: first.frame)
+            await pause(300)
+            guard let frame = hands.find(name, role: "AXSlider")?.frame else { expect(false, "\(name): it can be reached"); continue }
+            let window = hands.window, place = window.frame, scrolled = hands.lists.map(\.contentView.bounds.minY)
+            func isStill() -> Bool { window.frame == place && zip(hands.lists, scrolled).allSatisfy { abs($0.contentView.bounds.minY - $1) < 0.6 } }
+            func point(_ share: Double) -> CGPoint { window.convertPoint(fromScreen: CGPoint(x: frame.minX + frame.width * share, y: frame.midY)) }
+            hands.mouse(.leftMouseDown, point(0.5))
+            await pause(60)
+            var legs: [[Double]] = [], still = true
+            for (from, to) in [(0.5, 1.05), (1.05, -0.05), (-0.05, 1.05), (1.05, 0.5)] {
+                var leg: [Double] = []
+                for step in 0...30 {
+                    hands.mouse(.leftMouseDragged, point(from + (to - from) * Double(step) / 30))
+                    await pause(14)
+                    leg.append(value())
+                    still = still && isStill()
+                }
+                legs.append(leg)
+            }
+            hands.mouse(.leftMouseUp, point(0.5))
+            await pause(80)
+            func climbs(_ leg: [Double]) -> Bool { zip(leg, leg.dropFirst()).allSatisfy { $0 <= $1 + 0.0001 } }
+            expect(climbs(legs[0]) && climbs(legs[1].reversed()) && climbs(legs[2]) && climbs(legs[3].reversed()), "\(name): goes where the pointer goes", "\(legs.map { $0.map { ($0 * 100).rounded() / 100 } })")
+            expect(legs[0].last == range.upperBound && legs[1].last == range.lowerBound && legs[2].last == range.upperBound, "\(name): from end to end and back", "\(legs.compactMap(\.last))")
+            expect(still, "\(name): the window and its page stay where they are", "\(place) \(window.frame) \(scrolled) \(hands.lists.map(\.contentView.bounds.minY))")
+            expect((hands.find(name, role: "AXSlider")?.frame).map { hypot($0.minX - frame.minX, $0.minY - frame.minY) < 0.6 } == true, "\(name): and so does the slider itself")
+        }
+        // What can be undone says so without lying on top of a field or a button.
+        let model = controller.model
+        model.showsSettings = false
+        for (page, thing) in [("a page without", nil), ("the watch editor", "Cancel")] as [(String, String?)] {
+            model.show(.watch)
+            model.editingWatch = thing == nil ? nil : WatchDraft(kind: .site)
+            model.say("Something was removed") {}
+            await eventually("\(page): it can be undone") { hands.find("Undo") != nil }
+            await pause(450)
+            guard let undo = hands.find("Undo")?.frame else { continue }
+            expect(undo.minY > hands.window.frame.minY + 8 && hands.window.frame.contains(undo), "\(page): it is in the window")
+            if let thing, let other = hands.find(thing)?.frame { expect(undo.minY >= other.maxY, "\(page): it stands above the buttons", "\(undo) \(other)") }
+        }
+        finish(controller)
+    }
 
     static func settings() async throws {
         let (controller, hands) = try await open(.ideas)
