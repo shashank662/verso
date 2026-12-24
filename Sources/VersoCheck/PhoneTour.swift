@@ -34,7 +34,20 @@ final class PhoneSecrets: Secrets, Sendable {
     var wasAsked: Bool { seen.withLock { $0.any } }
     var heldUpMain: Bool { seen.withLock { $0.onMain } }
     private func note(_ watch: Int) { if watch == 0 { seen.withLock { $0 = (true, $0.onMain || Thread.isMainThread) } } }
-    func headers(for watch: Int, at address: String) -> [String: String]? { note(watch); return fussy.headers(for: watch, at: address) }
+    private let gate = Mutex<DispatchSemaphore?>(nil)
+    private let waiting = Mutex(false)
+    var isReading: Bool { waiting.withLock { $0 } }
+    func hold() { gate.withLock { $0 = DispatchSemaphore(value: 0) } }
+    func release() { gate.withLock { $0?.signal(); $0 = nil } }
+    func headers(for watch: Int, at address: String) -> [String: String]? {
+        note(watch)
+        if watch == 0, let gate = gate.withLock({ $0 }) {
+            waiting.withLock { $0 = true }
+            _ = gate.wait(timeout: .now() + 5)
+            waiting.withLock { $0 = false }
+        }
+        return fussy.headers(for: watch, at: address)
+    }
     func set(_ headers: [String: String], for watch: Int, at address: String) -> Bool { note(watch); return fussy.set(headers, for: watch, at: address) }
 }
 
@@ -294,7 +307,9 @@ extension Drive {
         controller.announce([try noticed(controller, "Just before")])
         await settled()
         phone.look(isGone: true)
+        who.isHere = false
         await eventually("and in the moment it is locked") { sent == 4 }
+        who.isHere = true
         controller.notes.forEach(controller.dismiss)
 
         // Answered in time
@@ -450,6 +465,18 @@ extension Drive {
             return alerts
         }
         func land() async { line.holdUp(false); await quiet(phone) }
+
+        // The Keychain can take as long as sending. In the meantime somebody comes back and deals with two of them.
+        who.isHere = false; secrets.hold()
+        let waiting = try ["Closed", "Read", "Later"].map { try noticed(controller, $0) }
+        controller.announce(waiting)
+        await eventually("(waiting for the Keychain)") { secrets.isReading }
+        who.isHere = true; close("Closed"); store.markAlertSeen(waiting[1].id)
+        secrets.release(); await quiet(phone)
+        expect(went().isEmpty && looks(phone, in: 120), "somebody came back before the codes did")
+        await leave()
+        expect(went() == ["Later"], "only what is still open goes when they leave again")
+        controller.notes.forEach(controller.dismiss)
 
         // Somebody comes back
         try await takeOff("One", "Two", "Three")
@@ -652,6 +679,16 @@ extension Drive {
         await leave()
         expect(line.got.last.map { $0.title == "Mum" && $0.text == "Hello" && $0.link == "https://mail.google.com/mail/" } == true, "mail reaches whoever has left", "\(line.got.last?.title ?? "none")")
         controller.notes.forEach(controller.dismiss)
+        let beforeWork = line.got.count
+        secrets.hold(); who.isHere = false
+        letter(from: "Private")
+        await eventually("(waiting for the Keychain)") { secrets.isReading }
+        desk.chosen = .work; await settled()
+        secrets.release(); await quiet(phone)
+        expect(line.got.count == beforeWork, "work began while the Keychain was busy")
+        desk.chosen = .personal
+        await eventually("the private mail follows after work") { line.got.last?.title == "Private" }
+        who.isHere = true; controller.notes.forEach(controller.dismiss)
         let letters = line.got.count
         desk.chosen = .work; await settled()
         letter(from: "Dad")
@@ -899,11 +936,22 @@ extension Drive {
         try await again(); await leave()
         expect(line.got.isEmpty && controller.phone.nextLook == nil, "what was read before the end stays here")
 
+        // Quitting while still waiting for the codes leaves the alert for the next start.
+        who.isHere = false; secrets.hold()
+        let waiting = line
+        controller.announce([try noticed(controller, "After quitting")])
+        await eventually("(waiting for the Keychain)") { secrets.isReading }
+        controller.phone.lastMinute = 0.05
+        controller.stop(); secrets.release()
+        try await again(); await quiet(controller.phone)
+        expect(waiting.got.isEmpty && line.got.map(\.title) == ["After quitting"], "only the next start sends it")
+        controller.notes.forEach(controller.dismiss)
+
         // It ends in the middle of sending
         line.holdUp(true); who.isHere = false
         let middle = line
         controller.announce(try ["In the middle", "Right behind it", "At the end"].map { try noticed(controller, $0) })
-        await eventually("(it is on its way)") { middle.got.count == 1 }
+        await eventually("(it is on its way)") { middle.got.last?.title == "In the middle" }
         try await again(); controller.phone.look(isGone: true); await quiet(controller.phone)
         expect(line.got.map(\.title) == ["Right behind it", "At the end"], "what may have been sent in the last moment is not sent again, and the others are not lost", "\(line.got.map(\.title))")
         middle.holdUp(false)
@@ -914,7 +962,7 @@ extension Drive {
         controller.phone.pauses = [0.05, 60]
         line.answer(unsure, unsure)
         controller.announce([try noticed(controller, "Third time")])
-        await eventually("(two attempts)") { line.got.count == 2 }
+        await eventually("(two attempts)") { line.got.count { $0.title == "Third time" } == 2 }
         await settled()
         let old = controller
         (old.phone.isHere, old.phone.idleTime) = ({ true }, { 0 })
@@ -987,7 +1035,7 @@ extension Drive {
     // MARK: The lid
 
     private static func lid() async throws {
-        let line = PretendPhone(), who = Somebody(), controller = try await open(line, who), phone = controller.phone
+        let line = PretendPhone(), who = Somebody(), secrets = PhoneSecrets(), controller = try await open(line, who, secrets: secrets), phone = controller.phone
         expect(phone.wakePause == 15 && phone.lastMinute == 5 && phone.patience == 120, "(as it is outside of a test)")
         func seconds(_ work: () -> Void) -> Double { let start = Date.now; work(); return Date.now.timeIntervalSince(start) }
         var planes = 0
@@ -1010,6 +1058,17 @@ extension Drive {
         let took = seconds(controller.sleep)
         expect(took >= 0.4 && took < 0.9 && line.got.last?.title == "Slow", "but not for longer than a moment", "\(took)")
         line.holdUp(false); await settled()
+        controller.notes.forEach(controller.dismiss)
+
+        // The main thread won't get another turn until sleep has had its chance.
+        phone.lastMinute = 5; who.isHere = false; secrets.hold()
+        controller.announce([try noticed(controller, "At the Keychain")])
+        await eventually("(waiting for the Keychain)") { secrets.isReading }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.1) { secrets.release() }
+        controller.sleep()
+        expect(line.got.last?.title == "At the Keychain", "the read that already began can finish while going to sleep")
+        phone.wakePause = 0; phone.wake(); await quiet(phone)
+        expect(line.got.count { $0.title == "At the Keychain" } == 1, "it only goes once")
         controller.notes.forEach(controller.dismiss)
 
         // One is on its way already, and another one has just come up
