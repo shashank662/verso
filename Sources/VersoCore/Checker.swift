@@ -158,16 +158,22 @@ public struct Checker: Sendable {
             case .failure(let refusal): return refusal.result
             case .success(let now) where now.content.currentUser?.username == name:
                 let pending = GitLab.pending(now.content, known: memory == nil ? nil : known.seenItems)
-                var steps: [String: Pin.Pipeline] = [:]
-                if let address = GitLab.steps(pending, server: server).flatMap({ GitLab.address(server, $0) }), let reply = try? await fetcher.get(address, headers: headers), (200..<300).contains(reply.status) {
-                    steps = GitLab.steps(reply.body)
+                var steps: [String: Pin.Pipeline] = [:], asked = 0, answered = 0
+                while asked < min(pending.count, GitLab.perLook) {
+                    let part = Array(pending[asked...].prefix(5))
+                    asked += part.count
+                    if let address = GitLab.steps(part, server: server).flatMap({ GitLab.address(server, $0) }) {
+                        guard let reply = try? await fetcher.get(address, headers: headers), (200..<300).contains(reply.status), let found = GitLab.steps(reply.body) else { break }
+                        steps.merge(found) { first, _ in first }
+                    }
+                    answered = asked
                 }
                 let changed = enabled ? GitLab.changed(now.content, memory) : []
                 var comments = [String: [Remark]]()
                 if let address = GitLab.comments(changed).flatMap({ GitLab.address(server, $0) }), let reply = try? await fetcher.get(address, headers: headers), (200..<300).contains(reply.status) {
                     comments = GitLab.comments(reply.body, for: changed, user: name)
                 }
-                let finding = GitLab.finding(now.content, server: server, memory: memory, isWhole: now.isWhole, served: now.date ?? .now, pending: pending, steps: steps, comments: comments, enabled: enabled)
+                let finding = GitLab.finding(now.content, server: server, memory: memory, isWhole: now.isWhole, served: now.date ?? .now, pending: pending, asked: asked, answered: answered, steps: steps, comments: comments, enabled: enabled)
                 return GitLab.gives(away: token, finding) ? .unreadable("Its answer can’t be used") : .found(finding)
             case .success: user = nil
             }

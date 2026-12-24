@@ -277,17 +277,20 @@ struct GitHubTests {
     }
 
     @Test func aMissingJobGetsFifteenMinutesOnTheServer() async throws {
-        let when = try now, memory = GitHubMemory(account: "sam", askedAt: when)
+        let when = try now
         let answers = ["/user": user, repos: book, mine: runs([run(1)]), reviews: #"{"items":[]}"#, jobs(1): "503"]
-        for age in [899, 901] {
-            let served = try Date("2026-01-02T10:04:00Z", strategy: .iso8601) + Double(age)
+        let first = try Date("2026-01-02T10:30:00Z", strategy: .iso8601)
+        var memory = GitHubMemory(account: "sam", askedAt: when)
+        for age in [0, 899, 901] {
+            let served = first + Double(age)
             let api = GitHub.Source(server: server, token: "pretend") { address, _ in
                 let text = answers[String(address.dropFirst("https://api.github.com".count))] ?? ""
                 return FetchReply(status: Int(text) ?? 200, body: Data(text.utf8), date: served)
             }
             let (found, saved) = try await api.look(memory, now: when + 120, comments: false)
             #expect(found.news?.count == (age > 900 ? 1 : 0))
-            #expect(saved.askedAt == (age > 900 ? when + 120 : when))
+            #expect(saved.askedAt == (age > 900 ? when + 120 : when) && saved.heldSince == (age > 900 ? nil : first))
+            memory = saved
         }
     }
 
@@ -305,12 +308,12 @@ struct GitHubTests {
             #expect(saved.askedAt == (isWhole ? next : when) && saved.projects == [repo], "\(path) \(answer.prefix(40))")
             if path == jobs(1) { #expect(found.news?.isEmpty == true) }
         }
-        let all = (1...6).map { run($0, sha: "a\($0)") }
+        let all = (1...11).map { run($0, sha: "a\($0)") }
         var replies = ["/user": user, authored: #"{"items":[]}"#, repos: "[]", mine: runs(all), reviews: #"{"items":[]}"#]
-        for i in 1...5 { replies[jobs(i)] = job("test") }
+        for i in 1...10 { replies[jobs(i)] = job("test") }
         let (found, saved) = try await source(replies).look(memory, now: next)
-        #expect(saved.askedAt == when && found.news?.count == 5)
-        replies[jobs(6)] = job("deploy_prod", "failure")
+        #expect(saved.askedAt == when && found.news?.count == 10)
+        replies[jobs(11)] = job("deploy_prod", "failure")
         let (last, complete) = try await source(replies).look(saved, now: next, known: found.news?.map(\.id))
         #expect(last.news?.filter { !$0.isLate }.map(\.alert.title) == ["book: deploy to production failed"] && complete.askedAt == next)
     }

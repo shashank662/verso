@@ -8,6 +8,8 @@ public struct GitHubMemory: Hashable, Codable, Sendable {
     /// What is said on the user's own pull requests. nil until the first complete look at them.
     public var talks: [String: Talk]?
     var waiting: [String]?
+    /// Since when finished builds wait for word of their jobs.
+    var heldSince: Date?
 }
 
 private extension Pin.Person {
@@ -300,7 +302,7 @@ extension GitHub.Source {
             guard let answer = try answers[run.id]?.get() else { throw .away }
             let list = answer.jobs.compactMap(\.value)
             let count = answer.totalCount ?? answer.jobs.count
-            guard list.count == answer.jobs.count, count > 100 || count <= answer.jobs.count else { throw .away }
+            guard count > 100 || count <= answer.jobs.count else { throw .away }
             more = more || count > 100
             jobs += list.map { job in
                 let status = GitHub.status(job.status, job.conclusion)
@@ -597,14 +599,15 @@ extension GitHub.Source {
             }
             return item
         }
-        let jobs = await many(Array(fresh.prefix(5))) { i in try await item(finished[i], steps(finished[i])) }
-        let served = await desk.served ?? now
-        var news = [News]()
+        let jobs = await many(Array(fresh.prefix(10))) { i in try await item(finished[i], steps(finished[i])) }
+        let served = await desk.served ?? now, isPatient = old?.heldSince.map { served.timeIntervalSince($0) <= GitLab.patience } ?? true
+        var news = [News](), isHeld = false
         for (i, build) in finished.enumerated() {
             let known = old == nil || build.known(seen)
             if !known {
-                guard let answer = jobs[i] else { whole = false; continue }
-                if case .failure = answer, let end = GitHub.date(build.ended), served.timeIntervalSince(end) <= 900 { whole = false; continue }
+                // Without its jobs, a failed deployment would pass for a good build. It comes with one of the next looks.
+                let isAway = if case .failure(.away) = jobs[i] { isPatient } else { jobs[i] == nil }
+                if isAway, build.status != "FAILED" { isHeld = true; continue }
             }
             var result = (try? jobs[i]?.get()) ?? item(build, build.pipeline)
             result.isLate = known
@@ -623,8 +626,9 @@ extension GitHub.Source {
         }
         let active = all.sorted { ($0.ended ?? "") > ($1.ended ?? "") }.map(\.pin.project)
         let remembered = unique(active + (old?.projects ?? []), limit: 20)
-        var next = GitHubMemory(account: name, askedAt: whole ? now : old?.askedAt, projects: remembered,
+        var next = GitHubMemory(account: name, askedAt: whole && !isHeld ? now : old?.askedAt, projects: remembered,
                                reviews: heardReviews ? ids + (old?.reviews ?? []).filter { !ids.contains($0) }.prefix(100) : old?.reviews)
+        next.heldSince = isHeld ? old?.heldSince ?? served : nil
         var finding = GitHub.finding(server: server, running: all.count { $0.status == "RUNNING" }, reviews: ids.count, news: news)
         if comments {
             finding.conversations = try await conversations(old, now: now, next: &next)

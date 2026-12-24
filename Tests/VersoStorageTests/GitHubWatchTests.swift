@@ -210,7 +210,7 @@ struct GitHubWatchTests {
         #expect(await c.look(2, asked: true) == nil)
         for i in 1...7 {
             let alert = await c.look(i + 2, reviews: [c.review(i, "APPROVED", who: "person-\(i)")])
-            #expect(alert?.silent == (i > 5))
+            #expect(alert?.silent == false)
         }
         #expect(c.watch.state.seenItems == ["todo-review-42"])
     }
