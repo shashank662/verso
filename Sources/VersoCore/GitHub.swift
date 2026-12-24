@@ -270,9 +270,13 @@ extension GitHub.Source {
     }
 
     private func steps(_ build: GitHub.Build) async throws(Pin.Problem) -> Pin.Pipeline {
-        var pipeline = build.pipeline, jobs = [Pin.Job](), more = build.runs.count > 5
-        for run in build.runs.prefix(5) {
-            let answer: GitHub.Jobs = try await ask("/repos/\(build.pin.project)/actions/runs/\(run.id)/jobs?per_page=100")
+        let runs = Array(build.runs.prefix(10))
+        var pipeline = build.pipeline, jobs = [Pin.Job](), more = build.runs.count > runs.count
+        let answers = await many(runs.map(\.id)) { id -> GitHub.Jobs in
+            try await ask("/repos/\(build.pin.project)/actions/runs/\(id)/jobs?per_page=100")
+        }
+        for run in runs {
+            guard let answer = try answers[run.id]?.get() else { throw .away }
             let list = answer.jobs.compactMap(\.value)
             let count = answer.totalCount ?? answer.jobs.count
             guard count > 100 || count <= answer.jobs.count else { throw .away }

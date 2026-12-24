@@ -82,13 +82,22 @@ struct GitHubTests {
     @Test func limitsAndPatterns() async throws {
         let path = "/repos/team/book/actions/runs?per_page=50&exclude_pull_requests=true"
         let pattern = Pin(server: server, project: repo, ref: "release-*"), any = Pin(server: server, project: repo)
-        let list = (1...6).map { run($0, ref: "release-2") } + [run(9, sha: "bbb", second: 5)]
+        let list = (11...21).map { run($0, ref: "release-2") } + [run(9, sha: "bbb", second: 5)]
         var replies = [path: runs(list), jobs(9): job("deploy", count: 101)]
-        for id in 1...5 { replies[jobs(id)] = job("deploy") }
+        for id in 11...20 { replies[jobs(id)] = job("deploy") }
         let answers = await source(replies).look([pattern, any])
         let chosen = try #require(try answers[pattern]?.get()), latest = try #require(try answers[any]?.get())
         #expect(chosen.ref == "release-2" && latest.ref == "main" && chosen.word == "Passed")
         #expect(chosen.note.contains("too many") && latest.note.contains("too many"))
+        // Ten workflows of one commit are looked into. If one of them can’t be read, nothing is claimed about any.
+        let main = Pin(server: server, project: repo, ref: "main")
+        var ten = [branch: runs((1...10).map { run($0, second: $0) })]
+        for id in 1...10 { ten[jobs(id)] = job(id == 1 ? "deploy_qa" : "lint \(id)") }
+        let state = try #require(try await source(ten).look([main])[main]?.get())
+        #expect(state.word == "Deployed" && state.place == "QA" && state.note.isEmpty)
+        ten[jobs(4)] = "500"
+        let partly = await source(ten).look([main])
+        #expect(throws: Pin.Problem.away) { try partly[main]?.get() }
     }
 
     @Test func linksAndEnterprise() async throws {
