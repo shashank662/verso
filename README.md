@@ -41,6 +41,8 @@ If anything is missing, it says what and how to get it. A minute or two later Ve
 
 ### The figure
 
+The first start asks a few short questions: who Verso should be, how it fits in, and what it should keep an eye on. Skip them if you like. All of it is in Settings, and “Set up again” there brings the questions back.
+
 | Do this | To |
 |---|---|
 | Click it, or `⌃⌥⌘C` in any app | Open or close Verso |

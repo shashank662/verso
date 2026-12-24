@@ -28,6 +28,14 @@ public final class MascotLayer: CALayer {
     @available(*, unavailable)
     nonisolated required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// A picture of him, for choosing between him and others.
+    static let portrait: NSImage? = {
+        let side = 108
+        guard let page = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        MascotLayer(size: CGFloat(side)).render(in: page)
+        return page.makeImage().map { NSImage(cgImage: $0, size: .zero) }
+    }()
+
     /// Pixels per point. 2 unless set otherwise.
     nonisolated override public var contentsScale: CGFloat {
         get { super.contentsScale }

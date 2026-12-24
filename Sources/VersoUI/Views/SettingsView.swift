@@ -4,7 +4,6 @@ import SwiftUI
 struct SettingsView: View {
     @Bindable var model: AppModel
     @State private var languages: [Locale] = []
-    @State private var startsAtLogin = LoginItem.isOn
     @State private var hasCommand = CommandTool.isInstalled
     @State private var isDropping = false
 
@@ -157,12 +156,12 @@ struct SettingsView: View {
                 }
                 section("Verso") {
                     row("Start at login", note: "Also brings Verso back by itself if it ever crashes.") {
-                        Toggle("Start at login", isOn: Binding { startsAtLogin } set: { on in
-                            do { try LoginItem.set(on) } catch { model.say("That didn’t work. \(error.localizedDescription)") }
-                            startsAtLogin = LoginItem.isOn
+                        Toggle("Start at login", isOn: Binding { model.startsAtLogin } set: { on in
+                            do { try model.startAtLogin(on) } catch { model.say("That didn’t work. \(error.localizedDescription)") }
                         })
                         .labelsHidden().toggleStyle(SwitchStyle())
                     }
+                    row("First steps", note: "The few questions from the first start.") { Button("Set up again") { model.setUp() }.buttonStyle(QuietButtonStyle()) }
                     row("Terminal command", note: "Lets scripts send alerts, ideas, tasks and reminders. Try: verso help") {
                         Button(hasCommand ? "Remove" : "Install verso") {
                             if hasCommand { CommandTool.remove() } else {
@@ -195,19 +194,21 @@ struct SettingsView: View {
 }
 
 /// Who the icon is. Those that come with Verso are there from the start, and everybody else moves in with a folder of sheets.
-private struct CharacterPicker: View {
+struct CharacterPicker: View {
     let model: AppModel
+    /// While somebody is setting up, it is only about choosing.
+    var isShort = false
     @State private var renaming: String?
     @State private var newName = ""
 
     var body: some View {
         let prefs = model.prefs, here = prefs.persona.name, guests = Cast.allCases.filter { prefs.persona(named: $0.name) == nil }
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 62, maximum: 80), spacing: 6)], spacing: 8) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 62, maximum: 80), spacing: 6, alignment: .leading)], spacing: 8) {
             ForEach(prefs.personas) { persona in
                 CharacterFace(name: persona.name, isHere: persona.name == here, load: { [home = model.store.home.icon] in persona.file.flatMap { IconLoader.thumbnail(home.appending(path: $0), side: 88) } }) { model.become(persona.name) }
                     .contextMenu {
-                        Button("Rename…") { (renaming, newName) = (persona.name, persona.name) }
-                        if prefs.personas.count > 1 { Button("Remove", role: .destructive) { model.forget(persona.name) } }
+                        if !isShort { Button("Rename…") { (renaming, newName) = (persona.name, persona.name) } }
+                        if !isShort, prefs.personas.count > 1 { Button("Remove", role: .destructive) { model.forget(persona.name) } }
                     }
             }
             ForEach(guests) { cast in CharacterFace(name: cast.name, isHere: false, isGuest: true, load: { cast.portrait() }) { model.choose(cast) }.help(cast.about) }
@@ -221,7 +222,7 @@ private struct CharacterPicker: View {
                 Button("Cancel") { renaming = nil }.buttonStyle(QuietButtonStyle())
             }
         }
-        Text("For somebody new, drop a folder of sheets onto the icon. It has the name of the character and at least an “idle” in it.").font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+        Text(isShort ? "Somebody of your own? docs/characters.md shows how." : "For somebody new, drop a folder of sheets onto the icon. It has the name of the character and at least an “idle” in it.").font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
     }
 
     private func rename(_ old: String) {
@@ -258,12 +259,13 @@ private struct CharacterFace: View {
         }
         .buttonStyle(.plain).onHover { isHovering = $0 }
         .accessibilityLabel("Character \(name)").accessibilityAddTraits(isHere ? .isSelected : [])
-        .task(id: name) { let load = load; picture = await Task.detached(priority: .utility) { load() }.value.map { NSImage(cgImage: $0, size: .zero) } }
+        // Without a picture of their own, everybody is the spider.
+        .task(id: name) { let load = load; picture = await Task.detached(priority: .utility) { load() }.value.map { NSImage(cgImage: $0, size: .zero) } ?? MascotLayer.portrait }
     }
 }
 
 /// What it is on the left, and how to change it on the right.
-private struct SettingRow<Control: View>: View {
+struct SettingRow<Control: View>: View {
     let title: String
     var note: String?
     @ViewBuilder var control: Control
@@ -281,7 +283,7 @@ private struct SettingRow<Control: View>: View {
 }
 
 /// A slider and what it stands at. It reads the value by itself, so moving it redraws this one row and not the whole page.
-private struct LevelRow: View {
+struct LevelRow: View {
     let title: String, name: String
     let range: ClosedRange<Double>
     let value: @MainActor () -> Double

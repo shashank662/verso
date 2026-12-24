@@ -23,7 +23,9 @@ struct Hands {
             // Accessibility counts from the top of the main screen, AppKit from the bottom.
             let frame = CGRect(x: origin.x, y: (NSScreen.screens.first?.frame.height ?? 0) - origin.y - size.height, width: size.width, height: size.height)
             let label = [values[1], values[2], values[7]].compactMap { $0 as? String }.first { !$0.isEmpty } ?? ""
-            return (Thing(label: label, role: values[0] as? String ?? "", value: values[3] as? String ?? "", frame: frame), values[6] as? [AXUIElement] ?? [])
+            // Switches and sliders have a number.
+            let value = values[3] as? String ?? (values[3] as? NSNumber)?.stringValue ?? ""
+            return (Thing(label: label, role: values[0] as? String ?? "", value: value, frame: frame), values[6] as? [AXUIElement] ?? [])
         }
         var visited = 0
         func visitAll(_ element: AXUIElement, _ depth: Int) -> Bool {
@@ -213,6 +215,12 @@ struct Hands {
     }
 
     func escape() async { await command(#selector(NSResponder.cancelOperation(_:))) }
+
+    /// A key without a field to type into. Straight to the window: macOS only knows the one that really has the keyboard.
+    func press(_ characters: String, code: UInt16) async {
+        if let event = press(characters, code: code, []) { window.sendEvent(event) }
+        try? await Task.sleep(for: .milliseconds(80))
+    }
 
     /// Straight to the window, which is where Verso catches it.
     func tab() async {

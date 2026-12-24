@@ -15,7 +15,8 @@ public final class VoiceDesk {
 
     @ObservationIgnored private let store: Store
     @ObservationIgnored private let prefs: Preferences
-    private(set) var state = State.idle
+    /// Only set from outside by tests, which must not ask for the microphone.
+    var state = State.idle
     /// The last few seconds of loudness, for the moving bars.
     private(set) var levels = [Float](repeating: 0, count: 28)
     @ObservationIgnored private var microphone: Microphone?

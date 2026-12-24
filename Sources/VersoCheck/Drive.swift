@@ -49,7 +49,7 @@ enum Drive {
         watchKeyboard()
         let all: [(String, () async throws -> Void)] = [
             ("icon", icon), ("placement", placement), ("ideas", ideas), ("tasks", tasks), ("reminders", reminders), ("watch", watch), ("scripts", scripts), ("meetings", meetings),
-            ("capture", capture), ("search", search), ("settings", settings), ("done", done), ("keeping", keeping), ("careful", careful), ("leaving", leaving), ("looks", looks), ("heavy", heavy), ("sheets", sheets), ("mending", mending), ("slips", slips), ("unheard", unheard), ("acts", acts), ("endurance", endurance), ("flight", flight), ("sliding", sliding), ("talking", talking), ("flicking", flicking), ("lasting", lasting), ("days", days), ("parties", parties), ("characters", characters), ("asking", asking), ("threads", threads), ("arranging", arranging), ("fluid", fluid), ("again", again),
+            ("capture", capture), ("search", search), ("settings", settings), ("done", done), ("keeping", keeping), ("careful", careful), ("leaving", leaving), ("looks", looks), ("heavy", heavy), ("sheets", sheets), ("mending", mending), ("slips", slips), ("unheard", unheard), ("acts", acts), ("endurance", endurance), ("flight", flight), ("sliding", sliding), ("talking", talking), ("flicking", flicking), ("lasting", lasting), ("days", days), ("parties", parties), ("characters", characters), ("welcome", welcome), ("asking", asking), ("threads", threads), ("arranging", arranging), ("fluid", fluid), ("again", again),
         ]
         for (name, journey) in all where only.map({ $0.split(separator: ",").contains(Substring(name)) }) ?? true {
             part = name
@@ -72,7 +72,7 @@ enum Drive {
     static func finish(_ controller: Controller) {
         controller.stop()
         controller.closePanel(); controller.releasePanel()
-        for window in [controller.iconWindow, controller.bubble, controller.capture, controller.pill].compactMap({ $0 }) { window.orderOut(nil) }
+        for window in [controller.iconWindow, controller.bubble, controller.capture, controller.pill, controller.welcome].compactMap({ $0 }) { window.orderOut(nil) }
         try? FileManager.default.removeItem(at: controller.store.home.root)
     }
 
@@ -93,6 +93,17 @@ enum Drive {
         expect(controller.panel?.isVisible == false, "another click closes it")
         icon.press(at: CGPoint(x: 500, y: 500)); icon.release(clicks: 1); icon.press(at: CGPoint(x: 500, y: 500)); icon.release(clicks: 2)
         expect(controller.panel?.isVisible == true, "a double-click opens it and leaves it open")
+
+        // Escape, while no field has the keyboard
+        if let panel = controller.panel {
+            let hands = Hands(window: panel)
+            controller.model.show(.done)
+            await pause(200)
+            panel.makeFirstResponder(nil)
+            await hands.key("\u{1B}", code: 53)
+            await eventually("Escape closes the panel, whatever is on it", seconds: 3) { !panel.isVisible }
+            controller.showPanel(.ideas)
+        }
 
         let before = window.frame.origin
         icon.press(at: CGPoint(x: 900, y: 300)); icon.drag(to: CGPoint(x: 902, y: 301), at: 1); icon.release(clicks: 1)

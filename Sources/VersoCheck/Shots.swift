@@ -178,6 +178,7 @@ enum Shots {
             await shoot("answer", controller.bubble)
             controller.notes.forEach(controller.dismiss)
         }
+        if wanted("welcome") { try await Drive.welcomePictures(controller, folder: folder, theme: theme) }
         if wanted("wrapup") {
             controller.wrapUp()
             await shoot("wrapup", controller.bubble)
