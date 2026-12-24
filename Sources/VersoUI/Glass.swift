@@ -28,8 +28,16 @@ enum Glass {
     /// `chosen` is the user's own setting, or nil to go along with macOS.
     static func opacity(chosen: Double?) -> Double {
         if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency { return 1 }
-        return min(max(chosen ?? opacity(systemTint: systemTint()), 0.2), 1)
+        return min(max(chosen ?? opacity(systemTint: systemTint()), 0), 1)
     }
+
+    /// Apple's regular glass darkens a white page by more than half all by itself. Below this the clear one takes over.
+    static let frosted = 0.2
+    static func style(_ opacity: Double) -> NSGlassEffectView.Style { opacity < frosted ? .clear : .regular }
+    /// How strongly the theme's ground covers the glass. Where the two styles meet, both look equally dark.
+    static func wash(_ opacity: Double) -> Double { opacity < frosted ? opacity / frosted * 0.57 : opacity }
+    /// On clear glass, words get a soft edge in the colour of the ground, as subtitles do. Otherwise light words vanish on a white page.
+    static func glow(_ opacity: Double) -> Double { max(0, 1 - opacity / frosted) }
 }
 
 /// Apple's glass under a window's content. It casts a shadow of its own, and the straight edges of the window cut that off, which
@@ -44,7 +52,7 @@ final class Pane: NSView {
         wantsLayer = true
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
-        glass.style = .regular
+        glass.style = Glass.style(Look.shared.opacity)
         glass.contentView = surface
         glass.frame = bounds
         glass.autoresizingMask = [.width, .height]
@@ -137,9 +145,18 @@ final class Surface: NSView {
     override func updateLayer() {
         let look = Look.shared, isDark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua, side = isDark ? look.tones.dark : look.tones.light
         CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
-        layer?.backgroundColor = Theme.hex(side.ground, look.opacity).cgColor
+        layer?.backgroundColor = Theme.hex(side.ground, Glass.wash(look.opacity)).cgColor
+        // A tight edge around every letter, and a wide one around that.
+        for (view, width) in [(header, 1.5), (content, 1.5), (pages, 5)] as [(NSView?, CGFloat)] {
+            let strength = Glass.glow(look.opacity), glow = NSShadow()
+            (glow.shadowColor, glow.shadowBlurRadius, glow.shadowOffset) = (Theme.hex(side.ground, strength), width, .zero)
+            view?.shadow = strength > 0 ? glow : nil
+        }
         outline()
     }
     /// After the theme or the opacity has changed.
-    func repaint() { needsDisplay = true }
+    func repaint() {
+        needsDisplay = true
+        (window?.contentView as? Pane)?.glass.style = Glass.style(Look.shared.opacity)
+    }
 }

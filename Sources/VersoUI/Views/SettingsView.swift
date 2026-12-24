@@ -338,7 +338,7 @@ private struct GlassRows: View {
             FilterChip(title: "My own", isOn: isOwn) { if prefs.opacity == nil { prefs.opacity = Look.shared.opacity } }
         }
         if isOwn {
-            LevelRow(title: "Opacity", name: "Opacity", range: 0.2...1, value: { prefs.opacity ?? 1 }, set: { prefs.opacity = $0 },
+            LevelRow(title: "Opacity", name: "Opacity", range: 0...1, value: { prefs.opacity ?? 1 }, set: { prefs.opacity = $0 },
                      note: { $0 < Glass.clearest ? "Text can get hard to read over a bright window." : nil })
         }
     }

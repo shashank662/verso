@@ -193,7 +193,7 @@ public final class Preferences {
         place = decoded("icon.place")
         theme = store.setting("look.theme").flatMap(Palette.ID.init) ?? .tokyoNight
         appearance = store.setting("look.appearance").flatMap(Appearance.init) ?? .system
-        opacity = store.setting("look.opacity").flatMap(Double.init).map { min(max($0, 0.2), 1) }
+        opacity = store.setting("look.opacity").flatMap(Double.init).map { min(max($0, 0), 1) }
         accentFromIcon = flag("look.accentFromIcon", false)
         usesBubble = flag("alerts.bubble", true)
         announcedUntil = store.setting("alerts.until").flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
