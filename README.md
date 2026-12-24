@@ -5,7 +5,7 @@ A little companion that floats on your Mac's screen. It keeps your ideas, tasks 
 ![A reminder being typed in Verso's window, and next to it the figure, saying that a pipeline has passed](docs/verso.png)
 
 - **Write the way you think.** `call mom tomorrow at 6 #family` becomes a reminder, from any app.
-- **Stop checking.** Verso tells you when a pipeline fails, a site goes down, a price crosses your line or the notes of a meeting are ready.
+- **Stop checking.** Verso tells you when important mail arrives, a pipeline fails, a site goes down, a price crosses your line or the notes of a meeting are ready.
 - **It stays out of your way.** The figure is small, sits where you put it and can be anybody you like. While nothing happens, nothing runs.
 - **Everything stays on your Mac,** unless you connect something yourself. No account and no server. Native Swift, nothing but what ships with macOS.
 
@@ -85,7 +85,7 @@ Verso only reads your calendars. It says each thing once, and nothing at all abo
 
 ### Watchlist
 
-Prices, sites going down, web page changes, a value in a JSON response, RSS and Atom feeds, GitLab, the notes of your meetings in Wispr Flow, the output of a command, and files or folders. Each watch has a Test button that shows what it sees right now.
+Prices, sites going down, web page changes, a value in a JSON response, RSS and Atom feeds, important mail in Gmail, GitLab, the notes of your meetings in Wispr Flow, the output of a command, and files or folders. Each watch has a Test button that shows what it sees right now.
 
 - An outage needs two failed checks in a row, and Verso first makes sure it isn't your own connection.
 - A price hovering at your limit alerts once, not on every check.
@@ -96,6 +96,10 @@ Prices, sites going down, web page changes, a value in a JSON response, RSS and 
 Tokens for private addresses are kept in the login Keychain, through macOS's own `security` command, so an update never makes macOS ask for your password. The price: other programs you run could ask that command for them too.
 
 **GitLab.** Hear when a pipeline of yours passes or fails, with the branch, the time it took and the jobs that failed, and when somebody asks for your review, mentions you or assigns you something. It looks every two minutes, and every minute while something is running. If you use GitLab's command line tool, `verso connect gitlab` takes over its sign-in. Otherwise add GitLab under Watch with a token of your own: `read_api` is enough, since Verso only ever reads.
+
+**Gmail.** Add it under Watch with your address and an app password, and Verso tells you when something important arrives: who wrote, and what it is about. A click opens it, in the right account. It looks every two minutes for unread mail in the main inbox that Gmail itself has marked as important, or for all of it if you like, and for mail from anybody you name. Promotions, social mail, updates and forums stay out of it. Private accounts can wait until after work, as addresses at gmail.com do unless you say otherwise, and then everything comes in one piece.
+
+Google makes the app password at [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords), in about a minute. It takes 2-Step Verification, and some companies don't allow it. It is a key to the whole mailbox, so treat it like one. Verso keeps it in your Keychain, opens the inbox for reading only and fetches sender and subject, never the mail itself. You can take the password back on the same page at any time.
 
 **Wispr Flow.** `verso connect wispr`, or Wispr Flow under Watch, makes Verso tell you when the notes of a meeting are ready: what it was about, and which next steps are yours. One click puts those on your board. Those of others, or where it isn't clear whose they are, can be added one by one. The notes are read from Wispr Flow's own database on this Mac, and nothing there is ever changed. That database isn't documented. Should an update change it, this one watch says that it can't be read.
 

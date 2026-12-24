@@ -51,27 +51,28 @@ SHEETS
 20 Web page: moves a magnifying glass over a sheet of paper, finds a bright spot
 21 JSON value: a small blank glass tile turns above the open hand and changes colour
 22 Feed: catches a rolled newspaper, unfolds it, reads with raised eyebrows
-23 Command: sits typing on a small laptop, presses one last key, turns the screen to the viewer
-24 File: a closed folder springs open, papers fly out, catches one
-25 Your scripts: catches a small parcel from above, opens it, warm light on the face
-26 Speaking: talks to the viewer, the mouth opens and closes in clearly different shapes, one hand gestures along, loops smoothly from frame 7 back to 1
-27 GitLab: holds a tiny toy rocket on the open palm, it lifts off in a puff of smoke, looks up after it with a grin
-28 Meeting notes: writes quickly into a small notebook with a quill, tears out the page and hands it to the viewer
-29 Painting his words: sweeps a wide paintbrush over the head to the right and back, a dark blue stroke follows it, then lowers the brush and points up
-30 Sent to iPhone: folds a sheet of paper into a small plane, aims and throws it up to the right, looks after it
-31 You’re back: looks up from a daydream, smiles, waves and bows a little
-32 Being carried: hangs in the air by the back of the collar, the head always at the same spot, the legs swing from side to side, loops smoothly from frame 7 back to 1
-33 Nobody around: both hands on a walking cane, dozes off standing up, the head sinks and comes back up, a small bubble at the nose grows and shrinks, loops smoothly from frame 7 back to 1
-34 Christmas: puts on a red hat with a white bobble, holds up a small present with a golden ribbon, shakes it next to the ear, the lid flies off and golden stars burst out, bows with the hat still on
-35 New Year: pulls the string of a golden party popper with eyes shut tight, streamers and confetti shoot up, looks up in delight, raises a glass to the viewer
-36 Makar Sankranti: throws up a small red and yellow diamond kite, leans back with both hands on the string, the kite swings left, then right, winds the string onto a wooden spool
-37 Flag of India: unrolls a small flag of India on a short pole, saffron on top, white with a small navy blue wheel, dark green #0B6623 at the bottom, it waves, a crisp salute, a proud smile
-38 Holi: throws a handful of pink powder into the air, clouds of pink, yellow and blue, a splash hits the shoulder, laughs with spots of colour on face and coat
-39 Raksha Bandhan: a red and gold thread is tied around the wrist, its golden flower shines, holds the wrist up proudly, offers a small box of sweets
-40 Ganesh Chaturthi: a garland of orange marigolds around the neck, tosses petals into the air, palms pressed together with the head bowed, offers a brass plate of small white dumplings
-41 Dussehra: lays an arrow on a wooden bow, its tip glows, shoots it up out of sight, golden sparks rain down, a satisfied nod
-42 Diwali: lights a small clay lamp on the open palm, sets it down next to two others, swings a sparkler that draws a ring of golden stars, palms pressed together between the lamps
-43 Eid: lights a small brass lantern, holds it high, a golden crescent moon and stars appear above, a hand on the chest and a slight bow
+23 Mail: catches a letter that flutters down, opens it, reads the first line with raised eyebrows
+24 Command: sits typing on a small laptop, presses one last key, turns the screen to the viewer
+25 File: a closed folder springs open, papers fly out, catches one
+26 Your scripts: catches a small parcel from above, opens it, warm light on the face
+27 Speaking: talks to the viewer, the mouth opens and closes in clearly different shapes, one hand gestures along, loops smoothly from frame 7 back to 1
+28 GitLab: holds a tiny toy rocket on the open palm, it lifts off in a puff of smoke, looks up after it with a grin
+29 Meeting notes: writes quickly into a small notebook with a quill, tears out the page and hands it to the viewer
+30 Painting his words: sweeps a wide paintbrush over the head to the right and back, a dark blue stroke follows it, then lowers the brush and points up
+31 Sent to iPhone: folds a sheet of paper into a small plane, aims and throws it up to the right, looks after it
+32 You’re back: looks up from a daydream, smiles, waves and bows a little
+33 Being carried: hangs in the air by the back of the collar, the head always at the same spot, the legs swing from side to side, loops smoothly from frame 7 back to 1
+34 Nobody around: both hands on a walking cane, dozes off standing up, the head sinks and comes back up, a small bubble at the nose grows and shrinks, loops smoothly from frame 7 back to 1
+35 Christmas: puts on a red hat with a white bobble, holds up a small present with a golden ribbon, shakes it next to the ear, the lid flies off and golden stars burst out, bows with the hat still on
+36 New Year: pulls the string of a golden party popper with eyes shut tight, streamers and confetti shoot up, looks up in delight, raises a glass to the viewer
+37 Makar Sankranti: throws up a small red and yellow diamond kite, leans back with both hands on the string, the kite swings left, then right, winds the string onto a wooden spool
+38 Flag of India: unrolls a small flag of India on a short pole, saffron on top, white with a small navy blue wheel, dark green #0B6623 at the bottom, it waves, a crisp salute, a proud smile
+39 Holi: throws a handful of pink powder into the air, clouds of pink, yellow and blue, a splash hits the shoulder, laughs with spots of colour on face and coat
+40 Raksha Bandhan: a red and gold thread is tied around the wrist, its golden flower shines, holds the wrist up proudly, offers a small box of sweets
+41 Ganesh Chaturthi: a garland of orange marigolds around the neck, tosses petals into the air, palms pressed together with the head bowed, offers a brass plate of small white dumplings
+42 Dussehra: lays an arrow on a wooden bow, its tip glows, shoots it up out of sight, golden sparks rain down, a satisfied nod
+43 Diwali: lights a small clay lamp on the open palm, sets it down next to two others, swings a sparkler that draws a ring of golden stars, palms pressed together between the lamps
+44 Eid: lights a small brass lantern, holds it high, a golden crescent moon and stars appear above, a hand on the chest and a slight bow
 ```
 
 If one frame is off, say so: "3 again, frame 5 has a third arm".
@@ -760,6 +761,29 @@ Frames:
 5. unfolding it
 6. reading, eyebrows up
 7. holding it up towards the viewer
+```
+
+### Mail
+
+```
+Using exactly the character in the picture, make one sprite sheet for a short animation: receiving a letter.
+
+- Wide image, 2048 x 1024: 4 columns by 2 rows of equal cells. No lines, numbers or text.
+- 7 frames, left to right, top to bottom. The 8th cell, bottom right, stays empty: only background.
+- Same face, hair, outfit, colours and outlines in every frame. Whole body visible and always the same size, about 60% of the cell height, so there is room for props and jumps. The feet stay on the same spot unless the action jumps.
+- Nothing crosses into the next cell.
+- Modern 2D cartoon, clean outlines, flat colours with one soft shadow tone, as in the picture. No pixel art, no 3D, no blur.
+- Slashes, sparks, smoke and light are solid shapes with crisp edges, never see-through.
+- Background: one flat pure green #00FF00, no ground shadow. Use that green nowhere else.
+
+Frames:
+1. looking up, one hand ready
+2. a sealed envelope flutters down from above
+3. catching it between two fingers
+4. breaking the seal with the thumb
+5. unfolding the letter
+6. reading the first line, eyebrows up
+7. holding the letter out towards the viewer
 ```
 
 ### GitLab
