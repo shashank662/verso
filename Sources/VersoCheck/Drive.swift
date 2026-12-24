@@ -732,7 +732,10 @@ enum Drive {
         // Occasions
         expect(Pose.allCases.allSatisfy { !$0.prompt.contains("  ") && $0.prompt.contains("7. ") }, "every occasion has a complete prompt")
         let alert = Alert(id: 1, title: "", body: "", details: [], level: .warning, createdAt: .now, seen: false)
-        expect(Pose.candidates(for: alert, source: .site(url: "")) == [.site, .trouble, .news], "an alert looks for its kind first, then its mood")
+        expect(Pose.candidates(for: alert, source: .site(url: "")) == [.trouble, .site, .news], "trouble goes before the kind of watch")
+        var calm = alert
+        calm.level = .good
+        expect(Pose.candidates(for: calm, source: .gitlab(server: "")) == [.gitlab, .good, .news], "and anything else after it")
 // Resting: on all day, so it has to be cheap, and it must not freeze
         for (columns, rows, count, size) in [(4, 2, 7, 44.0), (4, 2, 8, 76), (4, 4, 15, 76), (4, 4, 15, 160), (1, 1, 1, 76)] {
             let name = "\(count) frames at \(Int(size)) points"

@@ -162,7 +162,8 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
         [clearsDay ? .cleared : nil, priority >= .high ? .finisher : nil, kind == .bug ? .squash : nil, .done].compactMap { $0 }
     }
 
-    /// Which animations fit an alert, the most particular first: its kind of watch, then its mood, then any alert.
+    /// Which animations fit an alert, the most particular first: its kind of watch, then its mood, then any alert. When something
+    /// is wrong, that comes before everything else: nobody wants to see a rocket take off because a pipeline has failed.
     static func candidates(for alert: Alert, source: WatchSource?) -> [Pose] {
         let kind: Pose? = source.map {
             switch $0 {
@@ -179,7 +180,7 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
             }
         }
         let mood: Pose? = switch alert.level { case .good: .good; case .warning: .trouble; case .info: nil }
-        return [kind, mood, .news].compactMap { $0 }
+        return (alert.level == .warning ? [mood, kind, .news] : [kind, mood, .news]).compactMap { $0 }
     }
 
     // MARK: Prompts for image generators

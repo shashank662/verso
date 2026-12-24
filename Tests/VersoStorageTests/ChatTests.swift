@@ -16,7 +16,7 @@ final class ChatStoreTests: HomeTest {
         store.setChat(first.chat, session: "s-1", link: "https://example.com", answer: first.answer, run: "r-1")
         store.setChat(first.chat, session: "s-1")
         #expect(store.chats[0].session == "s-1" && store.chats[0].link == "https://example.com" && store.messages(of: first.chat)[1].run == "r-1")
-        #expect(store.setAnswer(first.answer, in: first.chat, "A monoid.", .done, isUnread: true))
+        #expect(store.setAnswer(first.answer, in: first.chat, "A monoid.", .done, isUnread: true, now: thisSecond))
         #expect(store.chats[0].isUnread && store.unfinishedAnswers().isEmpty && store.messages(of: first.chat)[1].body == "A monoid.")
         store.markChatRead(first.chat)
         #expect(!store.chats[0].isUnread)

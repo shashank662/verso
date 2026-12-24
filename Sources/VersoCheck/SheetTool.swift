@@ -17,7 +17,7 @@ enum SheetTool {
 
         - A new task: "Big task added" (high or urgent), then "Bug added" or "Story added", then "Task added".
         - A finished task: "Day cleared" (it was the last thing due), then "Big task done", then "Bug fixed", then "Ticked off".
-        - An alert: the animation for its kind of watch, then "Good news" or "Trouble", then "Any alert".
+        - An alert: the animation for its kind of watch, then "Good news", then "Any alert". When something is wrong, "Trouble" goes first.
 
         ## Everything with one prompt
 

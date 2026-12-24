@@ -400,6 +400,19 @@ extension Drive {
         expect(!icon.isPerforming && icon.stage == nil, "hiding the icon ends it")
         icon.orderFrontRegardless()
 
+        // Nobody around
+        controller.idleTime = { 400 }
+        controller.usePose(.doze, calm)
+        await eventually("he nods off when nobody has touched the Mac for a while") { icon.isPerforming }
+        await pause(300)
+        controller.idleTime = { 0 }
+        await eventually("and is awake as soon as somebody is back", seconds: 5) { !icon.isPerforming && !icon.icon.isAway }
+        controller.idleTime = { 400 }
+        controller.usePose(.doze, nil)
+        await pause(200)
+        expect(!icon.isPerforming, "without an animation for it he just stands there")
+        controller.idleTime = { 0 }
+
         // Order of preference
         expect(Pose.candidates(adding: .bug, .urgent) == [.strike, .bug, .task] && Pose.candidates(adding: .story, .low) == [.story, .task] && Pose.candidates(adding: .task, .medium) == [.task], "new tasks: size, then type")
         expect(Pose.candidates(finishing: .bug, .high, clearsDay: true) == [.cleared, .finisher, .squash, .done] && Pose.candidates(finishing: .task, .low, clearsDay: false) == [.done], "finished ones: the day, size, type")

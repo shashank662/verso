@@ -135,6 +135,7 @@ public final class Controller {
         hotkeys.clear()
         motion?.stop()
         returnWatch?.cancel()
+        vigil?.cancel()
         clearScenery()
         tokens.forEach { $0.0.removeObserver($0.1) }
         launchGuard.isFine()
@@ -150,7 +151,7 @@ public final class Controller {
             perform([.held], else: nil)
         }
         icon.onMoved = { [weak self] in self?.iconMoved() }
-        icon.onHover = { [weak self] isHovering in self?.motion?.isHovering = isHovering; self?.prepare(isHovering) }
+        icon.onHover = { [weak self] isHovering in self?.motion?.isHovering = isHovering; self?.prepare(isHovering); if isHovering { self?.wakeUp() } }
         icon.onPicture = { [weak self] in self?.useIcon($0) }
         icon.onFolder = { [weak self] in self?.learnMoves(in: $0) }
         icon.onText = { [weak self] text in
@@ -174,7 +175,8 @@ public final class Controller {
         model.happy = { [weak self] in self?.perform($0, else: .happy) }
         model.usePose = { [weak self] in self?.usePose($0, $1) }
         model.choosePose = { [weak self] in self?.choosePose($0) }
-        model.tryPose = { [weak self] in self?.perform([$0], else: .happy) }
+        // One that would go on for as long as something takes is only shown for a moment.
+        model.tryPose = { [weak self] in self?.perform([$0], else: .happy, for: $0.rounds == nil ? 2 : nil) }
         model.become = { [weak self] in self?.become($0) }
         model.choose = { [weak self] in self?.choose($0) }
         model.chooseSpider = { [weak self] in self?.chooseSpider() }
@@ -267,6 +269,8 @@ public final class Controller {
         observe({ [prefs.usesBubble, prefs.hasSound] }) { $0.planReminders(rebuild: true) }
         observe({ [prefs.wrapsUp, prefs.wrapUpMinutes] }) { $0.planReminders() }
         observe({ [prefs.shortcuts] }) { if !$0.isTest { $0.registerShortcuts() } }
+        observe({ [prefs.poses[Pose.doze.rawValue], prefs.motion] }) { $0.keepVigil() }
+        keepVigil()
         observe({ [voice.state] }) { $0.updatePill() }
         observe({ [model.waiting] }) { $0.iconWindow.icon.setBadge(model.waiting) }
         iconWindow.icon.setBadge(model.waiting)
@@ -560,6 +564,7 @@ public final class Controller {
     /// Plays the first of these that the user has made, or else the built-in reaction. `seconds` is for one that repeats for
     /// as long as something takes.
     func perform(_ poses: [Pose], else reaction: MascotLayer.Mood?, for seconds: Double? = nil) {
+        wakeUp()
         guard let pose = poses.first(where: { prefs.poses[$0.rawValue] != nil }), let name = prefs.poses[pose.rawValue], prefs.motion != .never, !isCareful else {
             if let reaction { iconWindow.icon.react(reaction) }
             return
@@ -574,6 +579,7 @@ public final class Controller {
             // The recording may have ended while its animation was being read.
             if pose == .listening, !voice.isRecording { return }
             if pose == .held, !isCarried { return }
+            if pose == .doze, seconds == nil { if idleTime() < 5 { return }; isDozing = true }
             if let act { iconWindow.perform(act, rounds: seconds.map { max(1, Int(($0 / max(act.frames.length, 0.1)).rounded())) } ?? pose.rounds) } else if let reaction { iconWindow.icon.react(reaction) }
         }
     }
@@ -1349,6 +1355,37 @@ public final class Controller {
             if let alert = store.alerts.first(where: { $0.id == id }), alert.link != nil { model.open(alert); store.markAlertSeen(id) } else { showPanel(.watch) }
         case .openAlerts: showPanel(.watch)
         }
+    }
+
+    // MARK: Nobody around
+
+    private var isDozing = false
+    private var vigil: Task<Void, Never>?
+    private static let nodsOffAfter = 300.0
+
+    /// Nods off after five minutes in which nobody has touched the Mac, if there is an animation for that. It looks as rarely as it
+    /// can: the next time is when those minutes could be over at the earliest.
+    private func keepVigil() {
+        vigil?.cancel()
+        wakeUp()
+        guard prefs.poses[Pose.doze.rawValue] != nil, prefs.motion != .never else { return }
+        vigil = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                let idle = idleTime(), isAlone = idle >= Self.nodsOffAfter && isHere()
+                if isDozing, !isAlone { wakeUp() }
+                else if !isDozing, isAlone, actLoad == nil, !iconWindow.isPerforming, !voice.isRecording, notes.isEmpty, panel?.isVisible != true, motion?.isMoving ?? true { perform([.doze], else: nil) }
+                // Somebody who comes back should not have to wait for him.
+                let wait = isDozing || actLoad != nil ? 2 : idle < Self.nodsOffAfter ? max(Self.nodsOffAfter - idle, 5) : 60
+                try? await Task.sleep(for: .seconds(wait), tolerance: .seconds(wait / 10))
+            }
+        }
+    }
+
+    private func wakeUp() {
+        guard isDozing else { return }
+        isDozing = false
+        iconWindow.endPerformance()
     }
 
     // MARK: Coming back
