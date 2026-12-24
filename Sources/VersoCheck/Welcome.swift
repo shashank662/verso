@@ -4,7 +4,7 @@ import AppKit
 
 /// The questions of the first start.
 extension Drive {
-    private static let pages = ["Who should I be?", "How I fit in", "What should I keep an eye on?", "Good to know"]
+    private static let pages = ["Who should I be?", "How I fit in", "What should I keep an eye on?", "Birthdays and work", "Anything else?", "Good to know"]
 
     /// Somebody on a new Mac, or wherever they were when they come back to the same `home`.
     private static func begin(at home: Home? = nil, _ prepare: (Controller) throws -> Void = { _ in }) async throws -> Controller {
@@ -44,7 +44,7 @@ extension Drive {
     static func welcome() async throws {
         // One part each, so that they can also be run alone: VERSO_PART=doors
         let only = ProcessInfo.processInfo.environment["VERSO_PART"]
-        for (name, journey) in [("keys", welcomeByKeyboard), ("mouse", welcomeByMouse), ("choices", welcomeChoices), ("sizes", welcomeAtAnySize), ("early", welcomeLeftEarly), ("way", welcomeMakesWay), ("eye", welcomeConnects), ("again", welcomeAgain)] as [(String, () async throws -> Void)] where only == nil || only == name {
+        for (name, journey) in [("keys", welcomeByKeyboard), ("mouse", welcomeByMouse), ("choices", welcomeChoices), ("sizes", welcomeAtAnySize), ("early", welcomeLeftEarly), ("way", welcomeMakesWay), ("eye", welcomeConnects), ("more", welcomeOffersMore), ("again", welcomeAgain)] as [(String, () async throws -> Void)] where only == nil || only == name {
             try await journey()
             await eventually("nothing is left moving") { Motion.running == 0 }
         }
@@ -58,10 +58,10 @@ extension Drive {
         await eventually("the first start asks a few questions") { isInPlace(controller) && page(controller) == 1 }
         expect(controller.notes.isEmpty && controller.prefs.hasMet, "and that is all he has to say", "\(controller.notes.map(\.title))")
         weak let window = controller.welcome
-        for number in 2...4 { await enter(controller); await turned(to: number, controller, "Return goes on to page \(number)") }
+        for number in 2...pages.count { await enter(controller); await turned(to: number, controller, "Return goes on to page \(number)") }
         if let window = controller.welcome { await Hands(window: window).key("[", code: 33, .command) }
-        await turned(to: 3, controller, "⌘[ goes back")
-        await enter(controller); await turned(to: 4, controller, "(and on again)")
+        await turned(to: pages.count - 1, controller, "⌘[ goes back")
+        await enter(controller); await turned(to: pages.count, controller, "(and on again)")
         await enter(controller)
         expect(controller.welcome == nil && window?.isVisible != true && controller.notes.isEmpty, "and on the last page it is done, without another word", "\(controller.notes.map(\.title))")
         expect(controller.model.startsAtLogin, "whoever says nothing else gets him back at login")
@@ -100,12 +100,12 @@ extension Drive {
         var places: [String: Set<String>] = [:]
         func look() { for name in ["Skip", "Back", "Next", "Start"] { if let frame = hands.find(name, role: "AXButton")?.frame { places[name == "Start" ? "Next" : name, default: []].insert("\(frame)") } } }
         look()
-        expect(hands.find("Back", role: "AXButton") == nil && hands.find("Page 1 of 4") != nil, "there is nothing before the first page")
-        for number in 2...4 { await click("Next", controller); await turned(to: number, controller, "Next goes on to page \(number)"); look() }
-        expect(hands.find("Skip", role: "AXButton") == nil && hands.find("Start", role: "AXButton") != nil && hands.find("Page 4 of 4") != nil, "nor anything after the last")
-        for number in [3, 2, 1] { await click("Back", controller); await turned(to: number, controller, "Back goes back to page \(number)"); look() }
+        expect(hands.find("Back", role: "AXButton") == nil && hands.find("Page 1 of \(pages.count)") != nil, "there is nothing before the first page")
+        for number in 2...pages.count { await click("Next", controller); await turned(to: number, controller, "Next goes on to page \(number)"); look() }
+        expect(hands.find("Skip", role: "AXButton") == nil && hands.find("Start", role: "AXButton") != nil && hands.find("Page \(pages.count) of \(pages.count)") != nil, "nor anything after the last")
+        for number in (1..<pages.count).reversed() { await click("Back", controller); await turned(to: number, controller, "Back goes back to page \(number)"); look() }
         expect(places.count == 3 && places.values.allSatisfy { $0.count == 1 }, "and the buttons never move", "\(places)")
-        for number in 2...4 { await click("Next", controller); await turned(to: number, controller, "(on to page \(number))") }
+        for number in 2...pages.count { await click("Next", controller); await turned(to: number, controller, "(on to page \(number))") }
         // What is said there is how it is
         expect(await hands.sees("⌃⌥⌘N writes something down from any app."), "the shortcut is the one that is set")
         controller.prefs.shortcuts["capture"] = Shortcut(keyCode: 40, modifiers: NSEvent.ModifierFlags([.control, .option]).rawValue)
@@ -238,7 +238,7 @@ extension Drive {
         // Somebody who has seen it all needs no directions
         let controller = try await begin()
         await turned(to: 1, controller, "(it is there)")
-        for number in 2...4 { await enter(controller); await turned(to: number, controller, "(on to page \(number))") }
+        for number in 2...pages.count { await enter(controller); await turned(to: number, controller, "(on to page \(number))") }
         await escape(controller)
         expect(controller.welcome == nil && controller.notes.isEmpty, "Escape on the last page is the same as Start", "\(controller.notes.map(\.title))")
         finish(controller)
@@ -358,7 +358,7 @@ extension Drive {
         expect(controller.scenery == nil && controller.prefs.celebratedDay.isEmpty && controller.notes.count == 2, "a special day waits as well")
 
         // And afterwards
-        await enter(controller); await turned(to: 4, controller, "(on)")
+        for number in 4...pages.count { await enter(controller); await turned(to: number, controller, "(on)") }
         await click("Start", controller)
         await eventually("what has waited is said afterwards") { controller.bubble?.isVisible == true && controller.notes.map(\.title) == ["The number changed", "It passed"] }
         expect(!setup.isVisible, "in its place")
@@ -414,9 +414,40 @@ extension Drive {
         await eventually("both of them") { store.watches.count == 2 && hands.find("GitLab is connected") != nil && hands.find("Wispr Flow is connected") != nil }
         await eventually("the first meeting is there soon", seconds: 9) { store.alerts.count == 1 && controller.notes.count == 1 }
         expect(isInPlace(controller) && page(controller) == 3, "and disturbs nobody")
-        await enter(controller); await turned(to: 4, controller, "(on)"); await enter(controller)
+        for number in 4...pages.count { await enter(controller); await turned(to: number, controller, "(on)") }
+        await enter(controller)
         await eventually("until all is said and done") { controller.welcome == nil && controller.bubble?.isVisible == true && controller.notes.first?.title == "Notes are ready: Planning" }
         finish(controller)
+    }
+
+    /// Calendars, and what not everybody needs.
+    private static func welcomeOffersMore() async throws {
+        let calendars = PretendCalendars(), controller = try await begin { controller in
+            controller.model.calendars.source = calendars
+        }
+        await turned(to: 1, controller, "(it is there)")
+        guard let window = controller.welcome else { return finish(controller) }
+        let hands = Hands(window: window), prefs = controller.prefs
+        for number in 2...4 { await enter(controller); await turned(to: number, controller, "(on)") }
+        expect(await hands.sees("Connect calendars") && hands.find("Add a Google account…") != nil, "calendars can be connected, and accounts added")
+        for number in 5...5 { await enter(controller); await turned(to: number, controller, "(on)") }
+        expect(!prefs.hasPeople && isOn("I lead a team", hands) == false, "nobody is taken for a lead")
+        await flip("I lead a team", hands)
+        expect(prefs.hasPeople, "but can say so")
+        expect(await hands.sees("Claude, ChatGPT and T3 Code can be asked from here once they are on this Mac."), "without an assistant there is nothing to switch on")
+        expect(isInPlace(controller), "(all of it is in its place)")
+        finish(controller)
+
+        let other = try await makeController(demo: false, line: PretendLine([.claude, .t3code]), isNew: true)
+        other.start()
+        await turned(to: 1, other, "(it is there)")
+        guard let window = other.welcome else { return finish(other) }
+        let more = Hands(window: window)
+        for number in 2...5 { await enter(other); await turned(to: number, other, "(on)") }
+        expect(await more.sees("Claude and T3 Code, without opening them."), "those that are here are named")
+        await flip("Ask assistants", more)
+        expect(!other.prefs.asks && !other.model.tabs.contains(.ask), "whoever doesn’t want them never sees their tab")
+        finish(other)
     }
 
     // MARK: Once more
@@ -440,7 +471,7 @@ extension Drive {
         await pause(300)
         await hands.click("Set up again", role: "AXButton")
         await eventually("asked for once more it starts at the beginning") { isInPlace(controller) && page(controller) == 1 }
-        for number in 2...4 { await enter(controller); await turned(to: number, controller, "(on to page \(number))") }
+        for number in 2...pages.count { await enter(controller); await turned(to: number, controller, "(on to page \(number))") }
         await enter(controller)
         expect(controller.welcome == nil && !model.startsAtLogin && controller.notes.map(\.title) == ["Waiting"], "and at the end everything is as it was", "\(controller.notes.map(\.title))")
         // Settings and the questions say the same, also while Settings is open

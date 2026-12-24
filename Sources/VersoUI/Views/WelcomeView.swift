@@ -31,7 +31,8 @@ struct WelcomeView: View {
             Page(title: "Who should I be?", view: AnyView(WhoPage(model: model))),
             Page(title: "How I fit in", view: AnyView(FitPage(model: model, startsAtLogin: $startsAtLogin)), leave: setLogin),
             Page(title: "What should I keep an eye on?", view: AnyView(EyePage(model: model, servers: servers, connecting: $connecting))),
-            // Calendars and work hours, the iPhone, and assistants (Claude, ChatGPT, T3 Code) go here, with a line each.
+            Page(title: "Birthdays and work", view: AnyView(CalendarRows(model: model))),
+            Page(title: "Anything else?", view: AnyView(MorePage(model: model))),
             Page(title: "Good to know", view: AnyView(TipsPage(model: model))),
         ]
     }
@@ -180,6 +181,23 @@ private struct EyePage: View {
             }
         }
         .padding(11).background(Theme.raised, in: .rect(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
+    }
+}
+
+/// What not everybody needs.
+private struct MorePage: View {
+    let model: AppModel
+
+    var body: some View {
+        @Bindable var prefs = model.prefs
+        @Bindable var model = model
+        let here = model.ask.assistants.map(\.title)
+        VStack(alignment: .leading, spacing: 13) {
+            SettingRow(title: "Ask assistants", note: here.isEmpty ? "Claude, ChatGPT and T3 Code can be asked from here once they are on this Mac." : "\(here.formatted(.list(type: .and))), without opening \(here.count == 1 ? "it" : "them").") {
+                if !here.isEmpty { Toggle("Ask assistants", isOn: $prefs.asks).labelsHidden().toggleStyle(SwitchStyle()) }
+            }
+            SettingRow(title: "I lead a team", note: "Tasks can say who is on them.") { Toggle("I lead a team", isOn: $model.hasPeople).labelsHidden().toggleStyle(SwitchStyle()) }
+        }
     }
 }
 
