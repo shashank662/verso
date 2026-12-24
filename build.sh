@@ -46,6 +46,7 @@ readonly trial home links
 readonly target=${home:?}/Applications/Verso.app
 readonly agent=${home:?}/Library/LaunchAgents/local.verso.plist
 readonly data="${home:?}/Library/Application Support/Verso"
+readonly ready=${home:?}/Library/Caches/local.verso    # as in Home.swift
 (( EUID )) || stop "Please run this without sudo. Verso is only for you, and needs no special rights."
 
 # MARK: What is what
@@ -268,6 +269,16 @@ confirm() {
     [[ $answer == delete ]] || stop "Nothing was removed."
 }
 
+# Pictures that were drawn ahead of time. Only what Verso puts there, and the folders once they are empty.
+clearReady() {
+    local file
+    [[ -d $ready/Ready && ! -L $ready && ! -L $ready/Ready ]] || return 0
+    for file in "$ready"/Ready/*(N.); do
+        if [[ ${file:t} =~ '^([0-9a-f]{64}|crash)\.(plist|failed)(\.part)?$' ]]; then rm -f -- "$file"; fi
+    done
+    rmdir -- "$ready/Ready" "$ready" 2>/dev/null || true
+}
+
 uninstall() {
     local link removed=()
     [[ ${1:-} != --data ]] || confirm
@@ -275,6 +286,7 @@ uninstall() {
     if isVerso "$target"; then rm -rf -- "$target"; removed+=("the app")
     elif [[ -e $target || -L $target ]]; then print "Verso.app in ~/Applications isn’t this one, so it stays."; fi
     outside launchctl bootout "gui/$UID/local.verso" 2>/dev/null || true
+    clearReady
     if isAgent; then rm -f -- "$agent"; removed+=("its start at login"); fi
     for link in $links; do if isCommand "$link"; then rm -f -- "$link"; removed+=("the verso command"); fi; done
 

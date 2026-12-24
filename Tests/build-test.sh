@@ -265,18 +265,26 @@ all() {
     print -l "Verso|Verso watch" "Verso 1a2b|Verso watch" "Verso|Verso watch" "Verso|Something else" "Other|Verso watch" "Verso|Verso watch" > "$fake/keychain"
 }
 
+drawn() {
+    local folder="$home/Library/Caches/local.verso/Ready" none= name
+    mkdir -p "$folder"
+    for name in "${(l:64::a1:)none}.plist" "${(l:64::b2:)none}.failed" "${(l:64::c3:)none}.plist.part" crash.failed "$@"; do print x > "$folder/$name"; done
+}
+
 all "removing"
-run uninstall
+drawn; run uninstall
+check "the pictures drawn ahead of time are gone, with their folders" '[[ -d $home/Library/Caches && ! -e $home/Library/Caches/local.verso ]]'
 check "the app, its start at login and the command are gone" '(( code == 0 )) && [[ ! -e $app && ! -e $agent && ! -L $home/opt/homebrew/bin/verso ]]'
 check "it was asked to quit, and macOS was told" '[[ $calls == *"kill -TERM 21"* && $calls == *"bootout gui/$UID/local.verso"* ]]'
 check "the data is still there, and that is said" '[[ -f "$data/Voice/a note.m4a" && $output == *"still in"* ]]'
 check "and the Keychain was not touched" '[[ $calls != *security* && $(wc -l < "$fake/keychain") -eq 6 ]]'
 
 part="what belongs to others"
-startAtLogin com.example.verso
+startAtLogin com.example.verso; drawn thesis.plist
 command "$home/opt/homebrew/bin/verso" "/somewhere/verso-cli"; mkdir -p "$home/usr/local/bin"; print x > "$home/usr/local/bin/verso"; command "$home/.local/bin/verso" "$app/Contents/Helpers/verso"
 run uninstall
 check "stays" '(( code == 0 )) && [[ -e $agent && -L $home/opt/homebrew/bin/verso && -f $home/usr/local/bin/verso ]]'
+check "also a file of theirs among the pictures" '[[ $(ls "$home/Library/Caches/local.verso/Ready") == thesis.plist ]]'
 check "also a command that leads nowhere is recognised as ours" '[[ ! -L $home/.local/bin/verso && $output == *"the verso command"* ]]'
 stranger "$home/other/Verso.app"; mkdir -p "$home/other/Verso.app/Contents/Helpers"; print x > "$home/other/Verso.app/Contents/Helpers/verso"
 for place in "/somewhere/Other.app/Contents/Helpers/verso" "Verso.app/Contents/Helpers/verso" "$home/other/Verso.app/Contents/Helpers/verso"; do
