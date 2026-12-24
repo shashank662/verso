@@ -40,7 +40,8 @@ struct WelcomeView: View {
     var body: some View {
         let pages = pages, isLast = page == pages.count - 1
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(spacing: 2) {
+                if page > 0 { BackButton(action: back) }
                 Text(pages[page].title).font(Theme.title).lineLimit(1).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
                 if model.notesWaiting > 0 { Text("+\(model.notesWaiting)").font(Theme.small).foregroundStyle(Theme.ink3).help("\(model.notesWaiting) more to say afterwards") }
@@ -56,8 +57,6 @@ struct WelcomeView: View {
                 Button("Skip", action: close).buttonStyle(.plain).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink2).help("All of it is in Settings too").keyboardShortcut(.cancelAction)
                     .opacity(isLast ? 0 : 1).allowsHitTesting(!isLast).accessibilityHidden(isLast)
                 Spacer(minLength: 0)
-                Button("Back", action: back).buttonStyle(QuietButtonStyle()).keyboardShortcut("[", modifiers: .command)
-                    .opacity(page == 0 ? 0 : 1).disabled(page == 0).accessibilityHidden(page == 0)
                 // As wide on every page, or the one next to it would move.
                 Button(action: next) { Text(isLast ? "Start" : "Next").frame(width: 34) }.buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.defaultAction)
             }

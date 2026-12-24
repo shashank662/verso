@@ -227,7 +227,8 @@ struct PinPicker: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            HStack(spacing: 6) {
+            HStack(spacing: 2) {
+                BackButton { desk.picking = nil }
                 Text("GitLab").font(Theme.title)
                 Spacer()
                 Menu {
@@ -236,8 +237,7 @@ struct PinPicker: View {
                     Button("Connection…", action: editConnection)
                     Button("Connect another GitLab…") { leave { model.edit(WatchDraft(kind: .gitlab)) } }
                 } label: { Image(systemName: "ellipsis").frame(width: 26, height: 26).contentShape(.rect) }
-                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).foregroundStyle(Theme.ink2).fixedSize().accessibilityLabel("More for GitLab")
-                Button("Done") { desk.picking = nil }.buttonStyle(QuietButtonStyle()).accessibilityLabel("Done pinning")
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).foregroundStyle(Theme.ink2).fixedSize().accessibilityLabel("More for GitLab").padding(.trailing, -6)
             }
             Field("Project, or a link from GitLab", text: $text).textFieldStyle(.plain).focused($typing)
                 .padding(.horizontal, 11).padding(.vertical, 8)

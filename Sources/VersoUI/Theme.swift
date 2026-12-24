@@ -115,6 +115,17 @@ struct IconButton: View {
     }
 }
 
+/// The way back to the page before. Always in front of the title, so nobody has to look for it.
+struct BackButton: View {
+    var name = "Back", key = KeyboardShortcut("[", modifiers: .command)
+    let action: () -> Void
+
+    var body: some View {
+        // The arrow stands where everything else on the page begins, not the circle around it.
+        IconButton(symbol: "chevron.left", name: name, action: action).keyboardShortcut(key).padding(.leading, -9)
+    }
+}
+
 struct PrimaryButtonStyle: ButtonStyle {
     @Environment(\.accent) private var accent
     @Environment(\.isEnabled) private var isEnabled

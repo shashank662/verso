@@ -134,8 +134,8 @@ private struct ChatPage: View {
     var body: some View {
         let desk = model.ask, isBusy = desk.isBusy(chat.id)
         VStack(spacing: 0) {
-            HStack(spacing: 4) {
-                IconButton(symbol: "chevron.left", name: "All chats", size: 24) { desk.show(nil) }
+            HStack(spacing: 2) {
+                BackButton(name: "All chats") { desk.show(nil) }
                 Text(chat.title).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 6)
                 if model.canVisit(chat) {
@@ -146,7 +146,7 @@ private struct ChatPage: View {
                     .buttonStyle(.plain).help(chat.assistant == .claude ? "Opens a new chat in the Claude app with your last question already typed" : "Opens this in \(chat.assistant.title)").accessibilityLabel("Open in \(chat.assistant.title)")
                 } else { Text(chat.assistant.title).font(Theme.small).foregroundStyle(Theme.ink3) }
             }
-            .padding(.leading, 12).padding(.trailing, Theme.gutter - 6).padding(.bottom, 4)
+            .padding(.leading, Theme.gutter).padding(.trailing, Theme.gutter - 6).padding(.bottom, 4)
             conversation
             Composer(prompt: "Reply…", text: desk.draft(chat.id), focusRequest: model.focusRequest, submit: send) {
                 if isBusy { IconButton(symbol: "stop.circle.fill", name: chat.assistant.worksAlone ? "Stop waiting. The thread goes on in \(chat.assistant.title)" : "Stop", tint: Theme.ink2, size: 28) { desk.stop(chat.id) } }

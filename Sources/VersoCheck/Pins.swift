@@ -137,16 +137,16 @@ extension Drive {
         expect(desk.picking == git.server && model.isOpen && model.tab == .watch && model.watchPage == .list, "the figure’s menu leads there from any page")
         await eventually("it finds out what there is on opening") { desk.state(git.pin(2)) != nil && git.calls == 5 }
         let asked = git.calls
-        await hands.click("Done pinning")
+        await hands.click("Back")
 
         // Connected once is connected. Whoever clicks on GitLab sees what is going on there, and never the question for a token.
         model.start(.gitlab)
         expect(desk.picking == git.server && model.editingWatch == nil, "choosing GitLab again opens the pipelines")
         expect(await hands.sees("Pin books/quiz, staging-temp") && hands.find("Access token") == nil, "with everything in it, and nothing to fill in")
-        await hands.click("Done pinning")
+        await hands.click("Back")
         await hands.click("GitLab", role: "AXStaticText")
         expect(desk.picking == git.server && model.editingWatch == nil, "so does a click on the watch itself")
-        await hands.click("Done pinning")
+        await hands.click("Back")
         if let watch = store.watches.first(where: { $0.pinServer != nil }) {
             model.edit(watch)
             expect(await hands.sees("Saved in your Keychain") && hands.find("Access token", role: "AXTextField") == nil, "its settings don’t ask for the token either")
@@ -215,7 +215,7 @@ extension Drive {
         expect(git.calls == shut, "the panel has to be open too")
         controller.showPanel(.watch)
         await eventually("the list and people are asked again on opening") { git.calls == shut + 2 }
-        await hands.click("Done pinning")
+        await hands.click("Back")
         let closed = git.calls
         git.time.addTimeInterval(301)
         model.now = .now
@@ -223,7 +223,7 @@ extension Drive {
         expect(git.calls == closed, "no list or people when the page is closed")
         await hands.click("Ours", role: "AXStaticText")
         expect(await hands.sees("Open Keep the timer") && hands.find("Author: Anna Berg") != nil, "the watch returns to the same page")
-        await hands.click("Done pinning")
+        await hands.click("Back")
         await hands.click(offer)
         expect(await hands.sees("Open quiz, !12: Deployed") && hands.find("Author: Anna Berg") != nil, "the offer leads to pipelines and keeps the author")
         await hands.click("Project, or a link from GitLab")
@@ -275,7 +275,7 @@ extension Drive {
         expect(await hands.click("All pipelines…"), "the plus opens the picker")
         expect(await hands.click("Unpin books/quiz, staging-temp") && !desk.visible.contains(pin), "unpin")
         expect(await hands.click("Undo") && desk.visible.first == pin, "undo puts it back in place")
-        await hands.click("Done pinning")
+        await hands.click("Back")
         expect(desk.picking == nil, "Done returns to the list")
         await done()
         // Leave one branch so each look is a single question.
