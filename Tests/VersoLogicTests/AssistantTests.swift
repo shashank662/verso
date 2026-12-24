@@ -135,6 +135,32 @@ struct AssistantReaderTests {
         #expect(long.count <= 300 && !long.contains("sk-ant"), "\(long)")
     }
 
+    @Test func labelledSecretsStayOutOfErrors() {
+        for name in ["password", "passwd", "secret", "credential", "credentials", "token", "key", "api_key", "access-token", "x-api-key", "ClientSecret"] {
+            for value in ["abcdefghijklmnop", "x", "123", "a/b:c==", "'two short words'", #""a \"quoted\" word""#] {
+                for separator in [": ", "="] {
+                    let problem = "Bad \(name)\(separator)\(value) here"
+                    let shown = AssistantTools.redacted(problem)
+                    #expect(!shown.contains(separator + value) && shown.hasSuffix(" here") && shown.contains("…"), "\(shown)")
+                }
+            }
+        }
+        for (problem, shown) in [
+            (#"{"api_key":"two words","credentials":"a \"quoted\" secret","code":7}"#, #"{"api_key":"…","credentials":"…","code":7}"#),
+            ("Authorization: Bearer short more words\nNo credits left", "Authorization: Bearer …\nNo credits left"),
+            ("cookie=a=b; c=d, also this\nNext", "cookie=…\nNext"),
+            ("Proxy-Authorization: Digest user=someone, pass=abc", "Proxy-Authorization: …"),
+            ("Bearer tiny and Basic x", "Bearer … and Basic …"),
+            ("Bearer: tiny and Basic=x", "Bearer: … and Basic=…"),
+            ("token=Bearer abc", "token=Bearer …"),
+            ("Error: invalid key: value pair on line 3", "Error: invalid key: … pair on line 3"),
+            ("token ab123c", "token …"),
+        ] { #expect(AssistantTools.redacted(problem) == shown) }
+        for fine in ["token expired", "key not found", "No credits left", "The model gpt-6 is at capacity"] {
+            #expect(AssistantTools.redacted(fine) == fine)
+        }
+    }
+
     @Test func links() {
         func links(_ assistant: Assistant, _ session: String = "", link: String = "", _ question: String = "x") -> [String] { assistant.links(session: session, link: link, question: question).map(\.absoluteString) }
         #expect(links(.claude, "s", "a & b?") == ["claude://claude.ai/new?q=a%20%26%20b%3F"])

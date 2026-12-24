@@ -64,6 +64,15 @@ public struct AssistantQuestion: Hashable, Sendable {
     /// The question together with what was said before it. For when the tool doesn't know the chat any more: they clear old ones
     /// away after a few weeks.
     public var retold: String
+    /// A reply can go on with the run that asked, without getting a name of its own.
+    public struct Asked: Hashable, Sendable {
+        public var run: String, words: String
+        public init(run: String, words: String) { (self.run, self.words) = (run, words) }
+    }
+    public var answers: Asked?
+    /// Earlier runs in this chat may have been asked the very same thing.
+    public var known: Set<String> = []
+
     public init(_ assistant: Assistant, _ text: String, session: String = "", place: String = "", retold: String? = nil) { (self.assistant, self.text, self.session, self.place, self.retold) = (assistant, text, session, place, retold ?? text) }
 }
 
@@ -226,7 +235,9 @@ struct AssistantReader {
 
 /// What `t3 thread … --json` prints.
 struct ThreadReport: Equatable {
-    var id = "", run = "", link = "", status = "", activeRun: String?, latestRun: String?, questions = 0, error: String?
+    var id = "", run = "", link = "", status = "", activeRun: String?, latestRun: String?, questions: Int?, error: String?
+    /// A start or send needn't list messages. Only a search relies on reading every one.
+    let hasMessages: Bool
     var said: [AssistantThread.Said] = []
     /// All messages in it, also those that nobody has said.
     var count = 0
@@ -238,8 +249,13 @@ struct ThreadReport: Equatable {
         guard let id = thread["threadId"] as? String, !id.isEmpty else { return nil }
         self.id = id
         (run, link, status) = (all["runId"] as? String ?? "", thread["link"] as? String ?? "", thread["status"] as? String ?? "")
-        (activeRun, latestRun, questions, error) = (thread["activeRunId"] as? String, thread["latestRunId"] as? String, thread["pendingRequestCount"] as? Int ?? 0, all["error"] as? String)
-        let messages = all["messages"] as? [[String: Any]] ?? []
+        (activeRun, latestRun, questions, error) = (thread["activeRunId"] as? String, thread["latestRunId"] as? String, thread["pendingRequestCount"] as? Int, all["error"] as? String)
+        let history = all["messages"] as? [[String: Any]]
+        hasMessages = history?.allSatisfy { message in
+            guard let role = message["role"] as? String else { return false }
+            return role != "user" || message["text"] is String
+        } ?? false
+        let messages = history ?? []
         count = messages.count
         said = messages.compactMap { message in
             guard let role = message["role"] as? String, role == "user" || role == "assistant", let text = message["text"] as? String, !text.isEmpty else { return nil }
@@ -340,7 +356,18 @@ public final class AssistantTools: AssistantLine {
         }
         return problem
             .replacing(/:\/\/[^\/\s@]+@/, with: "://…@")
-            .replacing(/((?i:key|token|secret|password|passwd|credentials?|authorization|bearer|cookie)["']?\s*[:= ]\s*["']?(?:(?i:bearer|basic)\s+)?)([^\s"',;&]+)/) { found in String(found.output.1) + (isSecret(found.output.2, from: 6) ? "…" : String(found.output.2)) }
+            // Headers can contain several secrets. A labelled value can be as short or as plain as any word.
+            .replacing(/((?i:authorization|cookie)["']?\h*[:=]\h*(?:(?i:bearer|basic)\h+)?).+/) { String($0.output.1) + "…" }
+            .replacing(#/
+                ((?:(?i:key|token|secret|password|passwd|credentials?|bearer|basic)["']?\h*[:=]\h*|(?i:bearer|basic)\h+)
+                    (?:(?i:bearer|basic)\h+)?)
+                ("(?:\\.|[^"\\])*"?|'(?:\\.|[^'\\])*'?|[^\s,;&]+)
+                /#) { found in
+                let value = found.output.2
+                let quote = value.first == "\"" || value.first == "'" ? String(value.prefix(1)) : ""
+                return String(found.output.1) + quote + "…" + quote
+            }
+            .replacing(/((?i:key|token|secret|password|passwd|credentials?|authorization|cookie)["']?\h+["']?)([^\s"',;&]+)/) { found in String(found.output.1) + (isSecret(found.output.2, from: 6) ? "…" : String(found.output.2)) }
             .replacing(/[A-Za-z0-9_\-.+=~%]{20,}/) { isSecret($0.output, from: 20) ? "…" : String($0.output) }
     }
 
@@ -395,19 +422,33 @@ public final class AssistantTools: AssistantLine {
             let isRefused = answer.output.status > 0 && ["no running t3 code server", "no t3 code project matches", "is not a thread id", "is waiting on", "the message is empty", "the title is empty", "has moved or been removed"].contains { answer.output.err.localizedCaseInsensitiveContains($0) }
             return heard(isRefused ? .failed(Self.problem(answer.output)) : .lost(Self.problem(answer.output)))
         }
-        heard(.began(session: report.id, run: report.run, link: report.link))
-        await follow(report.id, run: report.run, heard: heard)
+        // Only this reply can tell us what was active at the time. A later look may see somebody else's run.
+        var run = !report.run.isEmpty ? report.run : question.answers?.run ?? report.activeRun ?? ""
+        heard(.began(session: report.id, run: run, link: report.link))
+        if run.isEmpty {
+            var sent = question
+            sent.session = report.id
+            guard !Task.isCancelled else { return }
+            let found = await find(sent, since: .now, known: sent.known)
+            guard !Task.isCancelled else { return }
+            guard case .there(_, let name, let link) = found, !name.isEmpty else { return heard(.failed(Self.unnamed)) }
+            run = name
+            heard(.began(session: report.id, run: run, link: link))
+        }
+        await follow(report.id, run: run, heard: heard)
     }
+
+    public static let unnamed = "It has arrived in T3 Code, but I can’t tell which answer belongs to it. Look for it there."
 
     /// Threads go on by themselves. This only looks how far they are.
     public func follow(_ session: String, run: String, heard: @escaping Heard) async {
+        guard !run.isEmpty else { return heard(.failed(Self.unnamed)) }
         guard let tool = tool(.t3code) else { return heard(.failed("T3 Code isn’t on this Mac any more.")) }
-        var run = run, told = "", looks = 0, misses = 0, silences = 0, before = ""
+        var told: String?, looks = 0, misses = 0, silences = 0, before = ""
         // Whatever takes longer than half a day is better looked at over there.
         let end = ContinuousClock.now + .seconds(43_200)
         while ContinuousClock.now < end {
-            // What goes on is only certain for as long as nothing else has begun, so an answer without a name gets one at once.
-            let pause = run.isEmpty && looks == 0 ? 0 : pauses[min(looks, pauses.count - 1)]
+            let pause = pauses[min(looks, pauses.count - 1)]
             looks += 1
             try? await Task.sleep(for: .seconds(pause), tolerance: .seconds(pause / 5))
             guard !Task.isCancelled else { return }
@@ -420,12 +461,10 @@ public final class AssistantTools: AssistantLine {
                 continue
             }
             misses = 0
-            // It was the answer to a question of its own. The tool itself waits for the same one then.
-            if run.isEmpty { run = report.activeRun ?? report.latestRun ?? "" }
-            if told != run + "\n" + report.link { told = run + "\n" + report.link; heard(.began(session: session, run: run, link: report.link)) }
+            if told != report.link { told = report.link; heard(.began(session: session, run: run, link: report.link)) }
             let words = report.words(of: run)
             if !words.isEmpty, words != before { before = words; heard(.text(words)) }
-            if report.questions > 0 { return heard(.asks) }
+            if (report.questions ?? 0) > 0 { return heard(.asks) }
             if report.isWorking(on: run) { continue }
             guard words.isEmpty else { return heard(.done) }
             if let error = report.error { return heard(.failed(Self.explained(error, .t3code))) }
@@ -462,8 +501,20 @@ public final class AssistantTools: AssistantLine {
         var isCertain = sessions.count <= 20
         for session in sessions.prefix(20) {
             let answer = await call(tool, ["thread", "show", session, "--json", "--messages", "\(Self.depth)"])
-            guard let report = ThreadReport(answer.all) else { return .unknown(Self.problem(answer.output)) }
+            guard let report = ThreadReport(answer.all), report.id == session, report.hasMessages else { return .unknown(Self.problem(answer.output)) }
             if let mine = report.said.last(where: { $0.isMine && !known.contains($0.run) && plain($0.text) == text }) { return .there(session: report.id, run: mine.run, link: report.link) }
+            // An answer to its own question often leaves no user message. Only the very same question still waiting rules it out.
+            if let asked = question.answers {
+                let unknown = AssistantFind.unknown("I can’t tell whether T3 Code is still waiting for this. Look for it there.")
+                guard report.activeRun == asked.run || report.latestRun == asked.run || report.said.contains(where: { $0.run == asked.run }),
+                      let pending = report.questions, pending >= 0 else { return unknown }
+                if pending > 0 {
+                    let words = report.words(of: asked.run)
+                    guard !plain(words).isEmpty, !plain(asked.words).isEmpty else { return unknown }
+                    if words == asked.words { return .nowhere }
+                }
+                return .there(session: session, run: asked.run, link: report.link)
+            }
             // It could be further up, or be waiting for its turn. A new thread shows its first question at once.
             if report.count >= Self.depth || (isNew ? !report.said.contains(where: \.isMine) : report.isBusy) { isCertain = false }
         }

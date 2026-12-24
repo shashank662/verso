@@ -67,7 +67,8 @@ enum Asking {
         guard let thread else { return }
         let said = await tools.said(in: thread)
         print("said: \(said.map { $0.map { "\($0.isMine ? "question" : "answer") of \($0.text.count)" }.joined(separator: ", ") } ?? "nothing")")
-        await tools.follow(thread, run: "") { event in
+        guard let run = said?.last(where: { !$0.run.isEmpty })?.run else { return print("No run to follow.") }
+        await tools.follow(thread, run: run) { event in
             if case .text(let text) = event { print("text of \(text.count)") } else if case .began(let session, let run, let link) = event { print("began: session \(session == thread), run \(!run.isEmpty), link \(link.prefix(28))…") } else { print(event) }
         }
     }
@@ -330,7 +331,8 @@ extension Drive {
         expect(line.calls.count == 3 && last()?.run == AskDesk.Mark.unsure, "however often it is tried", "\(line.calls.count)")
         line.found = .nowhere
         if let answer = desk.messages.last { desk.retry(answer) }
-        await eventually("once it certainly isn’t there, it goes out") { line.calls.count == 4 && line.calls[3].question == .init(.t3code, "And the tests", session: "t-1", place: "/Users/somebody/shop", retold: line.calls[3].question.retold) }
+        await eventually("once it certainly isn’t there, it goes out") { line.calls.count == 4 && line.calls[3].question == line.searches.last }
+        expect(line.calls[3].question.text == "And the tests" && line.calls[3].question.session == "t-1" && line.calls[3].question.known == ["r-1"] && line.calls[3].question.answers == nil, "the previous run has its own answer")
         // An answer that says it is over, from a tool that takes its time to end
         line.calls[3].heard(.failed("No credits left"))
         await eventually("(failed)") { last()?.problem == "No credits left" && last()?.run == "" }
@@ -389,6 +391,8 @@ extension Drive {
         func last() -> ChatMessage? { store.messages(of: chat).last }
         desk.reply("The left one")
         await eventually("(answered)") { line.calls.count == calls + 2 }
+        let asked = AssistantQuestion.Asked(run: "r-1", words: "Which half?")
+        expect(line.calls[calls + 1].question.answers == asked && line.calls[calls + 1].question.known.contains("r-1"), "it remembers which run asked and what it said")
         line.calls[calls + 1].heard(.began(session: "t-3", run: "", link: ""))
         await eventually("it has arrived, even without a name") { last()?.run == AskDesk.Mark.unnamed }
         line.calls[calls + 1].heard(.began(session: "t-3", run: "r-1", link: ""))
@@ -401,8 +405,8 @@ extension Drive {
 
         // Verso ended before the answer had a name, and meanwhile something else was asked over there.
         guard let answer = last()?.id else { return }
-        func interrupt(asks: Bool) throws {
-            try store.db.run("UPDATE messages SET state = 'running', body = '', run = ? WHERE id = ?", AskDesk.Mark.unnamed, answer)
+        func interrupt(asks: Bool, run: String = AskDesk.Mark.unnamed) throws {
+            try store.db.run("UPDATE messages SET state = 'running', body = '', run = ? WHERE id = ?", run, answer)
             try store.db.run("UPDATE messages SET state = ? WHERE id = (SELECT MAX(id) FROM messages WHERE chat_id = ? AND is_mine = 0 AND id < ?)", asks ? "asks" : "done", chat, answer)
         }
         desk.show(nil)
@@ -420,6 +424,28 @@ extension Drive {
         if let answer = desk.messages.last { desk.retry(answer) }
         await eventually("(looked again)") { line.searches.count == searches + 2 && !desk.isBusy(chat) }
         expect(line.calls.count == calls + 3 && last()?.run == AskDesk.Mark.unnamed, "but never sent again, because it has arrived", "\(line.calls.count - calls)")
+        // The reply may have arrived before the tool could say so.
+        desk.show(nil)
+        try interrupt(asks: true, run: AskDesk.Mark.unsure)
+        line.found = .unknown("Try later.")
+        desk.pickUp()
+        await eventually("(looked after restarting)") { line.searches.count == searches + 3 && !desk.isBusy(chat) }
+        expect(line.searches.last?.answers == asked && last()?.run == AskDesk.Mark.unsure, "even a restart remembers what it asked")
+        desk.show(chat)
+        line.found = .there(session: "t-3", run: "r-1", link: "")
+        if let reply = desk.messages.last { desk.retry(reply) }
+        await eventually("(found the reply)") { line.calls.count == calls + 4 }
+        expect(line.searches.last?.answers == asked && line.calls.last?.run == "r-1", "Try again finds the reply on the run that asked")
+        line.calls.last?.end()
+        await eventually("(done)") { !desk.isBusy(chat) }
+
+        // A match without a run proves arrival, but cannot name an answer.
+        try interrupt(asks: false, run: AskDesk.Mark.unsure)
+        desk.show(chat)
+        line.found = .there(session: "t-3", run: "", link: "")
+        if let reply = desk.messages.last { desk.retry(reply) }
+        await eventually("(looked for its name)") { line.searches.count == searches + 5 && (!desk.isBusy(chat) || line.calls.count > calls + 4) }
+        expect(line.calls.count == calls + 4 && last()?.run == AskDesk.Mark.unnamed && last()?.problem.hasPrefix("It has arrived") == true, "it neither follows a guess nor sends the reply again")
         desk.show(nil)
     }
 

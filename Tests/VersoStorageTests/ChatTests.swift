@@ -201,6 +201,8 @@ final class AssistantToolsTests: HomeTest {
         #expect(await ask(tools, .init(.t3code, "Fix it", place: "/p")) == [.began(session: "t1", run: "r1"), .began(session: "t1", run: "r1", link: link), .text("Looking"), .text("Done"), .done], "and one look that went wrong is no problem")
         #expect(written("arguments-1") == "thread\nstart\n/p\n-\n--json\n--generate-title" && written("asked") == "Fix it")
         #expect(written("arguments-2") == "thread\nshow\nt1\n--json\n--messages\n6")
+        let partial = try thread(started, [#"{"threadId":"t1","status":"completed","messages":[{},{"role":"assistant","runId":"r1","text":"Done"}]}"#])
+        #expect(await ask(partial, .init(.t3code, "Fix it", place: "/p")).suffix(2) == [.text("Done"), .done], "following can still read the answer")
     }
 
     @Test func aBusyThreadGetsToItLater() async throws {
@@ -209,18 +211,48 @@ final class AssistantToolsTests: HomeTest {
         #expect(written("arguments-1") == "thread\nsend\nt1\n-\n--json")
     }
 
+    private let unnamed = "It has arrived in T3 Code, but I can’t tell which answer belongs to it. Look for it there."
+
+    @Test func onlyWhatWasSentCanNameAnAnswer() async throws {
+        let later = show("completed", latest: "\"r2\"", said("Thanks") + "," + said("Something else", "r2"))
+        var reply = AssistantQuestion(.t3code, "The first", session: "t1")
+        reply.answers = .init(run: "r1", words: "Which one?")
+        for (send, run, words) in [
+            (#"{"threadId":"t1","runId":"r2","activeRunId":"r1"}"#, "r2", "Something else"),
+            (#"{"threadId":"t1","requestId":"q","delivery":"answered","activeRunId":"r2"}"#, "r1", "Thanks"),
+            (#"{"threadId":"t1","requestId":"q","delivery":"answered"}"#, "r1", "Thanks"),
+        ] {
+            let tools = try thread(send, [later])
+            #expect(await ask(tools, reply) == [.began(session: "t1", run: run), .began(session: "t1", run: run, link: link), .text(words), .done])
+        }
+        reply.answers = nil
+        let tools = try thread(#"{"threadId":"t1","activeRunId":"r1"}"#, [later])
+        #expect(await ask(tools, reply) == [.began(session: "t1", run: "r1"), .began(session: "t1", run: "r1", link: link), .text("Thanks"), .done])
+    }
+
+    @Test func aNamelessSendGetsOneLookForItsOwnWords() async throws {
+        let send = #"{"threadId":"t1","latestRunId":"r2"}"#, old = #"{"role":"user","runId":"r2","text":"The first"}"#
+        var question = AssistantQuestion(.t3code, "The first", session: "t1")
+        question.known = ["r2"]
+        let mine = #"{"role":"user","runId":"r1","text":"The  \nfirst"}"#
+        let later = show("completed", latest: "\"r2\"", said("Thanks") + "," + said("Something else", "r2"))
+        var tools = try thread(send, [show("running", active: "\"r2\"", mine + "," + old), later])
+        let events = await ask(tools, question)
+        #expect(events.contains(.began(session: "t1", run: "r1", link: link)) && events.suffix(2) == [.text("Thanks"), .done])
+        #expect(written("arguments-2") == "thread\nshow\nt1\n--json\n--messages\n\(AssistantTools.depth)")
+        for messages in [old, #"{"role":"user","text":"The first"}"#, said("The first")] {
+            tools = try thread(send, [show("running", active: "\"r2\"", messages), later])
+            #expect(await ask(tools, question) == [.began(session: "t1"), .failed(unnamed)])
+            #expect(written("count") == "2")
+        }
+        heard.removeAll()
+        await tools.follow("t1", run: "") { [heard] in heard.add($0) }
+        #expect(heard.all == [.failed(unnamed)] && written("count") == "2")
+    }
+
     @Test func aThreadThatAsksOrFails() async throws {
         var tools = try thread(started, [show("running", active: "\"r1\"", questions: 1, said("Which one?"))])
         #expect(await ask(tools, .init(.t3code, "x", place: "/p")).suffix(2) == [.text("Which one?"), .asks])
-        // The answer to it goes on with what was running.
-        tools = try thread(#"{"threadId":"t1","requestId":"q","delivery":"answered"}"#, [show("running", active: "\"r1\"", latest: "\"r0\""), show("completed", latest: "\"r2\"", said("Thanks") + "," + said("Something else", "r2"))])
-        #expect(await ask(tools, .init(.t3code, "The first", session: "t1")) == [.began(session: "t1"), .began(session: "t1", run: "r1", link: link), .text("Thanks"), .done], "and not with what was asked after it")
-        let path = file("tool").path
-        tools = AssistantTools(room: room, pauses: [30]) { _ in path }
-        let answering = Task { [heard, tools] in heard.removeAll(); await tools.ask(.init(.t3code, "The first", session: "t1")) { heard.add($0) } }
-        await eventually("it gets its name at once, while nothing else can have begun") { heard.all.contains(.began(session: "t1", run: "r1", link: link)) }
-        answering.cancel()
-        await answering.value
         tools = try thread(started, [show("failed", error: "\"No credits left\"")])
         #expect(await ask(tools, .init(.t3code, "x", place: "/p")).last == .failed("No credits left"))
         tools = try thread(started, [show("failed", error: "\"Refused: Bearer sk-ant-api03-Ab1Cd2Ef3Gh4Ij5Kl6Mn7\"")])
@@ -237,6 +269,42 @@ final class AssistantToolsTests: HomeTest {
                                  ("exit 0", true), ("echo '{\"threadId\":'", true), ("kill -9 $$", true)] {
             let last = await ask(try pretend(script), .init(.t3code, "x", place: "/p")).last
             if case .lost = last { #expect(isLost, "\(script)") } else if case .failed = last { #expect(!isLost, "\(script)") } else { Issue.record("\(script): \(String(describing: last))") }
+        }
+    }
+
+    @Test func anUnreadableHistoryIsNeverProofOfAbsence() async throws {
+        let tools = try pretend(#"cat "$here/report""#)
+        func find(_ more: String) async throws -> AssistantFind {
+            try Data(#"{"threadId":"t1","status":"idle"\#(more)}"#.utf8).write(to: file("report"))
+            return await tools.find(.init(.t3code, "Hello", session: "t1"), since: .now, known: [])
+        }
+        for more in ["", #","messages":null"#, #","messages":{}"#, #","messages":[7]"#, #","messages":[{}]"#, #","messages":[{"role":7}]"#,
+                     #","messages":[{"role":"user"}]"#, #","messages":[{"role":"assistant"},{"role":"user","text":42}]"#,
+                     #","messages":[{"role":"user","text":"Hello","runId":"r1"},{}]"#] {
+            if case .unknown = try await find(more) { continue }
+            Issue.record("Unreadable messages: \(more)")
+        }
+        #expect(try await find(#","messages":[]"#) == .nowhere)
+        #expect(try await find(#","messages":[{"role":"system"},{"role":"assistant"}]"#) == .nowhere)
+    }
+
+    @Test func lookingForTheReplyToItsQuestion() async throws {
+        let tools = try pretend(#"cat "$here/report""#)
+        func find(_ pending: Int, _ messages: String, before: String = "Which one?", latest: String = "\"r1\"") async throws -> AssistantFind {
+            var reply = AssistantQuestion(.t3code, "The first", session: "t1")
+            reply.answers = .init(run: "r1", words: before)
+            try Data(show("idle", latest: latest, questions: pending, messages).utf8).write(to: file("report"))
+            return await tools.find(reply, since: .now, known: ["r1"])
+        }
+        let there = AssistantFind.there(session: "t1", run: "r1", link: link), asked = said("Which one?")
+        #expect(try await find(0, asked) == there)
+        #expect(try await find(0, "") == there, "the latest run is still the one that asked")
+        #expect(try await find(1, asked) == .nowhere)
+        #expect(try await find(1, asked + "," + said("Which side?")) == there)
+        #expect(try await find(1, asked + #",{"role":"user","runId":"r2","text":"The first"}"#) == .there(session: "t1", run: "r2", link: link))
+        for found in [try await find(1, ""), try await find(1, asked, before: ""), try await find(0, said("Other", "r2"), latest: "\"r2\"")] {
+            if case .unknown = found { continue }
+            Issue.record("There is too little to tell: \(found)")
         }
     }
 

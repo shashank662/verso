@@ -107,10 +107,10 @@ final class AskDesk {
     /// Asks once more, unless the question may have arrived already. In a thread that does real work, it would be done twice.
     func retry(_ answer: ChatMessage) {
         guard let chat, !isBusy(chat.id), let i = messages.firstIndex(where: { $0.id == answer.id }) else { return }
-        let trace = trace(of: messages[i], in: chat, messages), id = answer.id
+        let question = question(for: messages[i], in: chat, messages)
+        let trace = trace(of: messages[i], in: chat, question), id = answer.id
         var run = messages[i].run
         if case .run(let name) = trace { run = name } else if trace == .none, chat.assistant.worksAlone { run = Mark.unsure }
-        let question = messages[..<i].lastIndex(where: \.isMine).map { question(messages[$0].body, in: chat, after: Array(messages[..<$0])) }
         // Nothing goes out before it is written down that it may have.
         guard question != nil || trace == .run(run), store.setAnswer(id, in: chat.id, "", .running, run: run, isUnread: false) else { return }
         (messages[i].body, messages[i].state, messages[i].problem, messages[i].run) = ("", .running, "", run)
@@ -121,13 +121,17 @@ final class AskDesk {
 
     /// What there is to go by when an answer has to be found again. Without anything it was never asked for, or can't be found.
     private enum Trace: Equatable { case run(String), arrived, unsure, none }
-    private func trace(of answer: ChatMessage, in chat: Chat, _ messages: [ChatMessage]) -> Trace {
+    private func trace(of answer: ChatMessage, in chat: Chat, _ question: AssistantQuestion?) -> Trace {
         guard chat.assistant.worksAlone, !answer.run.isEmpty else { return .none }
         if answer.run == Mark.unsure { return .unsure }
         if answer.run != Mark.unnamed { return .run(answer.run) }
         // What answers a question of its own goes on with whatever had asked, and the tool has no other name for that.
-        guard let asked = messages.last(where: { !$0.isMine && $0.id < answer.id }), asked.state == .asks, !["", Mark.unsure, Mark.unnamed].contains(asked.run) else { return .arrived }
-        return .run(asked.run)
+        return question?.answers.map { .run($0.run) } ?? .arrived
+    }
+
+    private func question(for answer: ChatMessage, in chat: Chat, _ messages: [ChatMessage]) -> AssistantQuestion? {
+        guard let i = messages.lastIndex(where: { $0.isMine && $0.id < answer.id }) else { return nil }
+        return question(messages[i].body, in: chat, after: Array(messages[..<i]))
     }
 
     private func question(_ text: String, in chat: Chat, after before: [ChatMessage]) -> AssistantQuestion {
@@ -135,7 +139,14 @@ final class AskDesk {
         let said = before.filter { !$0.body.isEmpty }.suffix(12).map { ($0.isMine ? "Me: " : "You: ") + WatchJudge.clip($0.body, to: 6000) }
         let retold = said.isEmpty ? text : "This is what we have said so far:\n\n\(said.joined(separator: "\n\n"))\n\nNow I say: \(text)"
         // Nothing has come back yet in a chat without a name, so there is nothing to go on with.
-        return AssistantQuestion(chat.assistant, chat.session.isEmpty && chat.assistant != .t3code ? retold : text, session: chat.session, place: chat.place, retold: retold)
+        var question = AssistantQuestion(chat.assistant, chat.session.isEmpty && chat.assistant != .t3code ? retold : text, session: chat.session, place: chat.place, retold: retold)
+        if chat.assistant.worksAlone {
+            question.known = Set(before.map(\.run)).subtracting(["", Mark.unsure, Mark.unnamed])
+            if let last = before.last(where: { !$0.isMine }), last.state == .asks, question.known.contains(last.run) {
+                question.answers = .init(run: last.run, words: last.body)
+            }
+        }
+        return question
     }
 
     private func ask(_ question: AssistantQuestion, _ answer: Int, _ chat: Int, _ run: String) { listen(to: answer, in: chat, run) { [line] in await line.ask(question, heard: $0) } }
@@ -144,15 +155,16 @@ final class AskDesk {
     /// Looks whether a question has arrived of which nothing was heard. Only if it certainly hasn't, it is asked again, and only if
     /// somebody wanted that.
     private func look(for question: AssistantQuestion, _ answer: ChatMessage, _ chat: Int, asksAgain: Bool) {
-        let others = store.namedRuns(besides: [Mark.unsure, Mark.unnamed]), hasArrived = answer.run == Mark.unnamed
+        let others = store.namedRuns(besides: [Mark.unsure, Mark.unnamed]).union(question.known), hasArrived = answer.run == Mark.unnamed
         listen(to: answer.id, in: chat, hasArrived ? Mark.unnamed : Mark.unsure) { [line] heard in
             let found = await line.find(question, since: answer.date, known: others)
             guard !Task.isCancelled else { return }
             switch found {
             case .there(let session, let run, let link):
                 heard(.began(session: session, run: run, link: link))
+                guard !run.isEmpty else { return heard(.failed(AssistantTools.unnamed)) }
                 await line.follow(session, run: run, heard: heard)
-            case .nowhere where hasArrived: heard(.failed("It has arrived in T3 Code, but I can’t tell which answer belongs to it. Look for it there."))
+            case .nowhere where hasArrived: heard(.failed(AssistantTools.unnamed))
             case .nowhere: if asksAgain { await line.ask(question, heard: heard) } else { heard(.failed(Self.interrupted)) }
             case .unknown(let problem): heard(.lost(problem))
             }
@@ -344,10 +356,9 @@ final class AskDesk {
                 store.setAnswer(answer.id, in: chat, answer.body, .failed, problem: Self.interrupted, isUnread: false)
                 continue
             }
-            let all = store.messages(of: chat)
-            if case .run(let run) = trace(of: answer, in: known, all), !known.session.isEmpty { follow(answer.id, known, run); continue }
-            let asked = all.last { $0.isMine && $0.id < answer.id }?.body ?? ""
-            look(for: .init(known.assistant, asked, session: known.session, place: known.place), answer, chat, asksAgain: false)
+            let question = question(for: answer, in: known, store.messages(of: chat))
+            if case .run(let run) = trace(of: answer, in: known, question), !known.session.isEmpty { follow(answer.id, known, run); continue }
+            look(for: question ?? .init(known.assistant, "", session: known.session, place: known.place), answer, chat, asksAgain: false)
         }
     }
     private nonisolated static let interrupted = "Verso was closed before the answer came."
