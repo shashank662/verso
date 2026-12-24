@@ -87,6 +87,8 @@ findTools() {
     else places=(/Applications/Xcode.app/Contents/Developer "$(xcode-select -p 2>/dev/null || true)" /Library/Developer/CommandLineTools); fi
     unset SDKROOT
     for place in ${(u)places}; do
+        place=${place:A}
+        [[ $place != *.app ]] || place+=/Contents/Developer
         if [[ ! -d $place ]]; then
             [[ -z $chosen ]] || problems+=("DEVELOPER_DIR is set to $place, and there is no such folder.")
             continue

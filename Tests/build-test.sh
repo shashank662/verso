@@ -178,8 +178,14 @@ rm -r "$tools/SDKs/MacOSX26.sdk"; DEVELOPER_DIR=$tools run
 check "without it, it takes Xcode" '(( code == 1 )) && [[ $output == *"takes Xcode"* ]]'
 mkdir -p "$tools/usr/lib/swift/host/plugins"; touch "$tools/usr/lib/swift/host/plugins/libSwiftUIMacros.dylib"; DEVELOPER_DIR=$tools run
 check "unless they have learned about macros" '(( code == 0 )) && [[ $(tail -n 1 "$fake/sdk.txt") == none ]]'
-DEVELOPER_DIR=$xcode run
-check "Xcode uses its own" '(( code == 0 )) && [[ $(tail -n 1 "$fake/sdk.txt") == none ]]'
+for place in "$xcode" "$xcode/" "${xcode:h:h}"; do
+    rm -f "$fake/sdk.txt"; DEVELOPER_DIR=$place run
+    check "Xcode uses its own" '(( code == 0 )) && [[ $(tail -n 1 "$fake/sdk.txt") == none && $output == *"from Xcode 27"* ]]'
+done
+# All others are built into the compiler, or come with both.
+found=$(grep -rnE '^[^/]*(@(Entry|Animatable|AnimatableIgnored|Previewable|Model|Query|Generable|Guide)|#(Preview|Predicate|Expression|Playground|bundle))\>' "$project/Sources" --include='*.swift')
+output=$found code=0
+check "the sources do without macros whose plug-in only comes with Xcode" '[[ -z $found ]]'
 
 fresh "Intel"
 standIn sysctl 'exit 1'; run
