@@ -75,7 +75,15 @@ The figure says alerts and reminders itself, with no more noise than a short sou
 
 On weekdays at 7 pm it asks whether you are logging out and lists what is still open, ready to tick. It says nothing when everything is closed out, or while the Mac is asleep or locked. Time and switch are in Settings.
 
-<!-- PLACE FOR: calendars and work hours. "### Calendars and work hours", and a few lines: what it does, how to switch it on, which permission it asks for. -->
+### Calendars and work hours
+
+Connect your calendars in Settings, and Verso tells you about birthdays and anniversaries: on the day, the day before, and a week before if you like. They come from the calendars your Mac has, so any number of Google, iCloud or other accounts will do. Add them in System Settings under Internet Accounts. Leave Contacts on there as well if you want the birthdays from Google Contacts.
+
+Every account is personal or work. While you work, Monday to Friday from 9:30 am to 6:45 pm unless you change that, nothing personal is said. It waits until you are done. On days off it waits until ten. What is in a work calendar is only said during work. An account can also tell you about everything that is in it: a short note ten minutes before something starts.
+
+Right-click the icon to switch to Work or Personal by hand, for the rest of the day.
+
+Verso only reads your calendars. It says each thing once, and nothing at all about a new account until you have chosen whose it is.
 
 ### Watchlist
 

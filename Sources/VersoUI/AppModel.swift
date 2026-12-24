@@ -31,6 +31,7 @@ public final class AppModel {
     @ObservationIgnored let prefs: Preferences
     let voice: VoiceDesk
     let ask: AskDesk
+    let calendars: CalendarDesk
     let player = Player()
 
     var tab = Tab.ideas { didSet { if tab != oldValue { tabChanged() } } }
@@ -137,6 +138,7 @@ public final class AppModel {
 
     init(store: Store, engine: WatchEngine, prefs: Preferences, voice: VoiceDesk, ask: AskDesk) {
         (self.store, self.engine, self.prefs, self.voice, self.ask) = (store, engine, prefs, voice, ask)
+        calendars = CalendarDesk(store: store, prefs: prefs)
         // What somebody put first is what they want to see first.
         tab = tabs.first ?? .ideas
         ask.isWatched = { [weak self] in self.map { $0.isOpen && $0.tab == .ask && !$0.showsSettings && !$0.isSearching } ?? false }

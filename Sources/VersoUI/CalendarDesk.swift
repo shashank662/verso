@@ -1,0 +1,287 @@
+import AppKit
+import EventKit
+import Observation
+import VersoCore
+
+/// What Verso may see of the user's calendars.
+enum CalendarAccess: Sendable {
+    /// The user was never asked.
+    case unasked
+    case refused
+    /// macOS can also let an app add events without showing it any.
+    case addOnly
+    /// Whoever manages this Mac doesn't allow it, and the user can't change that.
+    case managed
+    case full
+}
+
+/// Where accounts and their events come from. All it has to know is that: whose calendar is whose, when something may be said and
+/// what has been said already is decided elsewhere, and stays as it is should there ever be another source next to this one. Its
+/// accounts would only need ids that no other source uses. Tests use a stand-in, since the real one knows somebody's life.
+protocol CalendarSource: Sendable {
+    func access() async -> CalendarAccess
+    /// Lets macOS ask the user. Only ever called because they pressed the button for it.
+    func ask() async
+    func look(in windows: [DateInterval]) async -> (accounts: [CalendarAccount], events: [CalendarEvent])
+    /// Calls back whenever something may be different: an event, an account, or what Verso is allowed to see.
+    func follow(_ changed: @escaping @MainActor @Sendable () -> Void) async
+}
+
+/// Follows the user's calendars, as far as they want that: what there is to say right now, and what has been said.
+@MainActor @Observable
+final class CalendarDesk {
+    private(set) var access = CalendarAccess.unasked
+    /// The question is on screen.
+    private(set) var isAsking = false
+    /// Everything that is on this Mac now, also what is switched off or new.
+    private(set) var accounts: [CalendarAccount] = []
+
+    /// nil in tests, so that none of them ever looks into the calendars of whoever runs it.
+    @ObservationIgnored var source: (any CalendarSource)?
+    /// There may be something to say, or to take back.
+    @ObservationIgnored var changed: () -> Void = {}
+    /// Verso may not read them any more, although somebody counts on it.
+    @ObservationIgnored var lost: () -> Void = {}
+    /// Tests have a time of their own.
+    @ObservationIgnored var clock: () -> Date = { .now }
+    /// Adding an account means dozens of changes in a row. They are looked at once.
+    @ObservationIgnored var patience = Duration.seconds(2)
+
+    @ObservationIgnored private let store: Store
+    @ObservationIgnored private let prefs: Preferences
+    @ObservationIgnored private var occasions: [Occasion] = []
+    /// The day and the time zone they were read for. nil when they have to be read again in any case.
+    @ObservationIgnored private var readFor: String?
+    @ObservationIgnored private var round = 0
+    @ObservationIgnored private var pause: Task<Void, Never>?
+    @ObservationIgnored private var wait = Duration.zero
+    @ObservationIgnored private var readAt = ContinuousClock.now
+    @ObservationIgnored private var isAsleep = false
+    @ObservationIgnored private var isStopped = false
+
+    init(store: Store, prefs: Preferences) { (self.store, self.prefs) = (store, prefs) }
+
+    // MARK: Reading
+
+    /// Never asks for anything by itself.
+    func start() {
+        guard let source else { return }
+        Task { [weak self] in
+            await source.follow { self?.lookSoon() }
+            await self?.look()
+        }
+    }
+
+    func stop() {
+        isStopped = true
+        pause?.cancel()
+    }
+
+    /// The lid is closed. Whatever changes now is read on waking up.
+    func sleep() {
+        isAsleep = true
+        pause?.cancel()
+        (pause, readFor) = (nil, nil)
+    }
+
+    /// The user has pressed the button.
+    func connect() async {
+        guard let source, !isAsking else { return }
+        isAsking = true
+        await source.ask()
+        isAsking = false
+        await look()
+    }
+
+    func look() async {
+        guard let source, !isStopped else { return }
+        // Somebody is there, or it wouldn't be asked to. Not every sleep that is announced happens.
+        isAsleep = false
+        round += 1
+        let mine = round, now = clock(), calendar = store.calendar, place = place
+        let access = await source.access()
+        let found = access == .full ? await source.look(in: Occasion.windows(from: now, calendar: calendar)) : ([], [])
+        let events = found.1, occasions = await Task.detached(priority: .utility) { Occasion.all(in: events, now: now, calendar: calendar) }.value
+        // Something newer is on its way, or it is read again later.
+        guard mine == round, !isStopped, !isAsleep else { return }
+        (readFor, readAt) = (place, .now)
+        if access == .full { prefs.calendarChoices.recognise(found.0) }
+        let isLost = access != .full && prefs.readsCalendars && prefs.calendarChoices.accounts.values.contains { $0.profile != nil }
+        prefs.readsCalendars = access == .full
+        if access != self.access || found.0 != accounts || occasions != self.occasions {
+            (self.access, accounts, self.occasions) = (access, found.0, occasions)
+            changed()
+        }
+        // Once. Otherwise birthdays would simply stop, and nobody would know why.
+        if isLost { lost() }
+    }
+
+    private func lookSoon() {
+        guard pause == nil, !isStopped, !isAsleep else { return }
+        // Calendars that never come to rest, as while an account is read for the first time, are looked at less and less often.
+        wait = ContinuousClock.now - readAt < patience * 2 ? min(max(wait, patience) * 2, patience * 16) : patience
+        pause = Task { [weak self, wait] in
+            try? await Task.sleep(for: wait)
+            guard !Task.isCancelled else { return }
+            self?.pause = nil
+            await self?.look()
+        }
+    }
+
+    private var place: String { "\(WrapUp.day(clock(), store.calendar)) \(store.calendar.timeZone.identifier)" }
+
+    /// Every day has its own week ahead, and a day in a calendar starts at another moment somewhere else.
+    private func keepUp() { if access == .full, readFor != place { lookSoon() } }
+
+    // MARK: Whose is whose
+
+    /// Those the user hasn't had a look at yet. Nothing is said about them until then.
+    var newAccounts: [CalendarAccount] { accounts.filter { prefs.calendarChoices.accounts[$0.id] == nil } }
+
+    /// Those that were in use and aren't on this Mac any more.
+    var goneAccounts: [(id: String, title: String)] {
+        guard access == .full else { return [] }
+        return prefs.calendarChoices.accounts.filter { id, account in account.profile != nil && !accounts.contains { $0.id == id } }.map { ($0.key, $0.value.title) }.sorted { ($0.1, $0.0) < ($1.1, $1.0) }
+    }
+
+    /// Puts accounts into a profile. nil switches them off.
+    func claim(_ accounts: [CalendarAccount], _ profile: Profile?) {
+        var all = prefs.calendarChoices.accounts
+        for account in accounts {
+            // Signed in to again, but with other calendars. The one it was before isn't missing any more.
+            for gone in goneAccounts where gone.title == account.title { all[gone.id] = nil }
+            all[account.id] = .init(account, profile, saysEverything: all[account.id]?.saysEverything ?? false)
+        }
+        prefs.calendarChoices.accounts = all
+    }
+
+    func forget(_ id: String) { prefs.calendarChoices.accounts[id] = nil }
+
+    // MARK: What to say
+
+    /// Picked by hand, for the rest of the day. nil goes by the clock.
+    var chosen: Profile? {
+        get { prefs.dayProfile.flatMap { $0.day == WrapUp.day(clock(), store.calendar) ? $0.profile : nil } }
+        set { prefs.dayProfile = newValue.map { .init(profile: $0, day: WrapUp.day(clock(), store.calendar)) } }
+    }
+
+    private var agenda: Agenda { Agenda(occasions, prefs.calendarChoices, chosen: chosen, now: clock(), calendar: store.calendar) }
+    private func isHeard(_ mention: Mention) -> Bool { mention.keys.contains { prefs.heard[$0] != nil } }
+
+    /// What is to be said now, unless it has been answered already.
+    func due() -> [Mention] {
+        guard !isStopped else { return [] }
+        isAsleep = false
+        keepUp()
+        return agenda.due(at: clock()).filter { !isHeard($0) }
+    }
+
+    /// What of these still holds: not over, not deleted, and in the words it has by now.
+    func current(_ mentions: [Mention]) -> [Mention] {
+        let now = clock(), all = agenda.mentions.filter { now < $0.until }
+        return mentions.compactMap { old in all.first { $0.isSame(as: old) } }
+    }
+
+    /// Somebody has closed the dialog about these. That settles it, whatever happens to Verso, the Mac or its clock.
+    func settle(_ mentions: [Mention]) {
+        guard !mentions.isEmpty else { return }
+        let today = WrapUp.day(clock(), store.calendar), old = WrapUp.day(clock().addingTimeInterval(-30 * 86400), store.calendar)
+        prefs.heard = prefs.heard.filter { $0.value >= old }.merging(mentions.flatMap(\.keys).map { ($0, today) }) { $1 }
+    }
+
+    /// When to look at the clock again, if `shown` is what stands in a dialog right now.
+    func next(showing shown: [Mention]) -> Date {
+        guard !isStopped, access == .full else { return .distantFuture }
+        keepUp()
+        let now = clock(), agenda = agenda
+        // After the clock was changed, for example. Whoever looks says it, and then it isn't new any more.
+        let isNow = shown.contains { $0.until <= now } || agenda.due(at: now).contains { mention in !isHeard(mention) && !shown.contains { $0.isSame(as: mention) } }
+        let next = isNow ? now : min(agenda.next(after: now), shown.map(\.until).min() ?? .distantFuture)
+        return .now.addingTimeInterval(next.timeIntervalSince(now))
+    }
+
+    func note(about mentions: [Mention]) -> SpeechNote {
+        let said = Mention.text(for: mentions, calendar: store.calendar)
+        return SpeechNote(title: said.title, text: said.text, details: said.lines, mentions: mentions)
+    }
+
+    /// Which profile it is, for the menu of the icon. Until there are calendars there is nothing to choose from.
+    func menuItem() -> NSMenuItem? {
+        guard access == .full, !accounts.isEmpty else { return nil }
+        let item = NSMenuItem(title: "Profile", action: nil, keyEquivalent: ""), choices = NSMenu()
+        for (title, profile) in [("By the clock", nil), ("Work", .work), ("Personal", .personal)] as [(String, Profile?)] {
+            let choice = MenuAction.item(title, keys: nil) { [weak self] in self?.chosen = profile }
+            choice.state = chosen == profile ? .on : .off
+            choices.addItem(choice)
+        }
+        item.submenu = choices
+        return item
+    }
+}
+
+// MARK: macOS
+
+/// The calendars that macOS knows, with every account the user has added in System Settings. So there is nothing to sign in to here,
+/// and nothing to look after. They are only ever read.
+actor SystemCalendars: CalendarSource {
+    /// EventKit keeps whoever asks it waiting, so it gets a queue of its own.
+    private let queue = DispatchSerialQueue(label: "local.verso.calendars", qos: .utility)
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+    /// Only there once it is needed. It is made for one time zone, which is where its days start, and for what is allowed at that
+    /// time: one from before may stay empty.
+    private var opened: (store: EKEventStore, zone: TimeZone, status: EKAuthorizationStatus)?
+    private var token: (any NSObjectProtocol)?
+
+    private func open(_ status: EKAuthorizationStatus) -> EKEventStore {
+        if let opened, opened.zone == .current, opened.status == status { return opened.store }
+        let store = EKEventStore()
+        opened = (store, .current, status)
+        return store
+    }
+
+    func access() -> CalendarAccess {
+        let status = EKEventStore.authorizationStatus(for: .event)
+        // macOS only tells somebody with a store when that changes. Before anybody was asked there is nothing to wait for.
+        if status != .notDetermined { _ = open(status) }
+        return switch status {
+        case .notDetermined: .unasked
+        case .fullAccess: .full
+        case .writeOnly: .addOnly
+        case .restricted: .managed
+        default: .refused
+        }
+    }
+
+    func ask() async {
+        let store = EKEventStore()
+        await withCheckedContinuation { answer in store.requestFullAccessToEvents { _, _ in answer.resume() } }
+        // It has to be there for as long as the question is on screen.
+        withExtendedLifetime(store) {}
+    }
+
+    func follow(_ changed: @escaping @MainActor @Sendable () -> Void) {
+        token = NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: nil, queue: .main) { _ in MainActor.assumeIsolated { changed() } }
+    }
+
+    func look(in windows: [DateInterval]) -> (accounts: [CalendarAccount], events: [CalendarEvent]) {
+        let store = open(.fullAccess)
+        let accounts = Dictionary(grouping: store.calendars(for: .event)) { $0.source?.sourceIdentifier ?? "" }.compactMap { id, calendars -> (rank: Int, account: CalendarAccount)? in
+            guard !id.isEmpty, let source = calendars.first?.source else { return nil }
+            // macOS has no telling name for where these two come from. The ones somebody has signed in to come first.
+            let kinds = Set(calendars.map(\.type)), isContacts = kinds == [.birthday], isFeeds = kinds == [.subscription]
+            let title = isContacts ? "Contacts" : isFeeds ? "Subscriptions" : source.title.isEmpty ? "An account without a name" : source.title
+            return (isFeeds ? 3 : isContacts ? 2 : source.sourceType == .local ? 1 : 0, CalendarAccount(id: id, title: title, calendars: calendars.map(\.title).sorted()))
+        }
+        let events = windows.flatMap { store.events(matching: store.predicateForEvents(withStart: $0.start, end: $0.end, calendars: nil)) }.compactMap(Self.event)
+        return (accounts.sorted { ($0.rank, $0.account.title, $0.account.id) < ($1.rank, $1.account.title, $1.account.id) }.map(\.account), events)
+    }
+
+    private static func event(_ event: EKEvent) -> CalendarEvent? {
+        guard let start = event.startDate, let calendar = event.calendar, let account = calendar.source?.sourceIdentifier else { return nil }
+        // Called off, or turned down by the user.
+        if event.status == .canceled || event.hasAttendees && event.attendees?.contains(where: { $0.isCurrentUser && $0.participantStatus == .declined }) == true { return nil }
+        return CalendarEvent(id: event.calendarItemExternalIdentifier ?? event.eventIdentifier ?? "", title: event.title ?? "", start: start, isAllDay: event.isAllDay,
+                             isYearly: event.hasRecurrenceRules && event.recurrenceRules?.contains { $0.frequency == .yearly && $0.interval == 1 } == true,
+                             account: account, calendar: calendar.title, isFromBirthdays: calendar.type == .birthday)
+    }
+}

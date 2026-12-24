@@ -104,6 +104,16 @@ public final class Preferences {
     /// Those that somebody has nothing to do with. Eid is there for whoever celebrates it, and off until then.
     var skippedDays: Set<String> { didSet { save("days.skipped", skippedDays.sorted()) } }
 
+    /// Whose calendar is whose, when work is, and what to hear about.
+    var calendarChoices: CalendarChoices { didSet { if calendarChoices != oldValue { save("calendar.choices", calendarChoices) } } }
+    /// They could be read the last time, so somebody may count on hearing about birthdays.
+    var readsCalendars: Bool { didSet { if readsCalendars != oldValue { store.set("calendar.read", readsCalendars ? "1" : "0") } } }
+    /// The profile somebody picked by hand. It only counts on that day.
+    struct DayProfile: Codable, Hashable { var profile: Profile; var day: String }
+    var dayProfile: DayProfile? { didSet { save("calendar.profile", dayProfile) } }
+    /// What was said from the calendars and answered, and on which day. Only fingerprints, no names.
+    var heard: [String: String] { didSet { if heard != oldValue { save("calendar.heard", heard) } } }
+
     var language: String { didSet { store.set("voice.language", language) } }
     var transcribes: Bool { didSet { store.set("voice.transcribe", transcribes ? "1" : "0") } }
 
@@ -159,6 +169,10 @@ public final class Preferences {
         celebrates = flag("days.on", true)
         celebratedDay = store.setting("days.last") ?? ""
         skippedDays = decoded("days.skipped") ?? []
+        calendarChoices = decoded("calendar.choices") ?? CalendarChoices()
+        readsCalendars = flag("calendar.read", false)
+        dayProfile = decoded("calendar.profile")
+        heard = decoded("calendar.heard") ?? [:]
         language = store.setting("voice.language") ?? Locale.current.identifier
         transcribes = flag("voice.transcribe", true)
         asks = flag("ask.on", true)

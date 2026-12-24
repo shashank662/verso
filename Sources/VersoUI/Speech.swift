@@ -30,8 +30,10 @@ struct SpeechNote: Identifiable, Equatable {
     var reminders: [Reminder] = []
     /// The alerts this is about.
     var alerts: [Int] = []
+    /// What it says from the calendars. Once that is over, or deleted there, the note goes too.
+    var mentions: [Mention] = []
     /// About this very moment, so it doesn't wait until somebody is done with something else.
-    var isUrgent: Bool { isWrapUp || !reminders.isEmpty }
+    var isUrgent: Bool { isWrapUp || !reminders.isEmpty || mentions.contains { $0.start != nil } }
     /// Has been said out loud. When it comes back, after the icon was moved for example, it is simply there again.
     var isSaid = false
     /// Was already waiting when the panel was opened. It waits on until the panel closes, instead of covering it.
