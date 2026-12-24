@@ -98,6 +98,8 @@ SHEETS
 | paint, send | It paints a dialog, or sends something to your phone |
 | christmas, newyear, sankranti, flag, holi, eid, rakhi, ganesh, dussehra, diwali | That day. `flag` is for Republic Day and Independence Day. Unless you add a resting sheet, the last calm picture of each is what your character wears from three days before, so keep the hat on until the end |
 
+Seven drawings are enough for a move. On Macs that support it, your Mac draws the pictures in between, even for the occasional gesture in a festive outfit.
+
 No animation is ever shown for longer than about three seconds, whatever its file says.
 
 ## At rest on special days

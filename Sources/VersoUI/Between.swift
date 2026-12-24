@@ -1,0 +1,176 @@
+import AppKit
+import VideoToolbox
+
+/// Only used in the helper. VideoToolbox takes video-range YUV, in blocks of sixteen, without alpha.
+final class Between {
+    static var supported: Bool { VTLowLatencyFrameInterpolationConfiguration.isSupported }
+    private let processor = VTFrameProcessor()
+    private let context = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
+    private let width: Int, height: Int, area: CGRect
+
+    init(width: Int, height: Int) throws {
+        self.width = (width + 31) / 16 * 16
+        self.height = (height + 31) / 16 * 16
+        area = CGRect(x: 8, y: 8, width: width, height: height)
+        guard Self.supported, let configuration = VTLowLatencyFrameInterpolationConfiguration(frameWidth: self.width, frameHeight: self.height, numberOfInterpolatedFrames: 3) else { throw IconProblem.unreadable }
+        try processor.startSession(configuration: configuration)
+    }
+    deinit { processor.endSession() }
+
+    private func frame(_ time: Int, _ image: CGImage? = nil, white: Bool = false) throws -> VTFrameProcessorFrame {
+        var made: CVPixelBuffer?
+        CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &made)
+        guard let buffer = made, let frame = VTFrameProcessorFrame(buffer: buffer, presentationTimeStamp: CMTime(value: CMTimeValue(time), timescale: 30)) else { throw IconProblem.unreadable }
+        // Core Image otherwise guesses from the dimensions. Use the same matrix in both directions.
+        CVBufferSetAttachment(buffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
+        if let image {
+            let foreground = CIImage(cgImage: image, options: [.colorSpace: NSNull()]).transformed(by: CGAffineTransform(translationX: area.minX, y: area.minY))
+            context.render(foreground.composited(over: CIImage(color: white ? .white : .black)), to: buffer)
+        }
+        return frame
+    }
+
+    private func pass(_ a: CGImage, _ b: CGImage, _ phases: [Int], white: Bool) async throws -> [VTFrameProcessorFrame] {
+        let outputs = try phases.map { try frame($0) }
+        guard let parameters = try VTLowLatencyFrameInterpolationParameters(sourceFrame: frame(8, b, white: white), previousFrame: frame(0, a, white: white), interpolationPhase: phases.map { Float($0) / 8 }, destinationFrames: outputs) else { throw IconProblem.unreadable }
+        // The other overloads can raise an Objective-C exception.
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+            processor.process(parameters: parameters) { _, error in
+                if let error { done.resume(throwing: error) } else { done.resume() }
+            }
+        }
+        return outputs
+    }
+
+    private func pixels(_ frame: VTFrameProcessorFrame) -> SpriteSheet.Pixels {
+        var result = SpriteSheet.Pixels(width: Int(area.width), height: Int(area.height))
+        CVBufferSetAttachment(frame.buffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
+        let image = CIImage(cvPixelBuffer: frame.buffer, options: [.colorSpace: NSNull()])
+        context.render(image, toBitmap: &result.bytes, rowBytes: result.width * 4, bounds: area, format: .RGBA8, colorSpace: nil)
+        return result
+    }
+
+    func pictures(_ a: CGImage, _ b: CGImage, _ phases: [Int]) async throws -> [CGImage] {
+        guard let left = SpriteSheet.Pixels(a), let right = SpriteSheet.Pixels(b), left.width == Int(area.width), left.height == Int(area.height), right.width == left.width, right.height == left.height else { throw IconProblem.unreadable }
+        // A still drawing loses colour along sharp edges in 4:2:0, even when nothing moves.
+        if left.bytes == right.bytes { return Array(repeating: a, count: phases.count) }
+        let black = try await pass(a, b, phases, white: false), white = try await pass(a, b, phases, white: true)
+        return try phases.indices.map { n in
+            var dark = pixels(black[n])
+            let light = pixels(white[n]).bytes
+            // What shows through on white is exactly what is missing on black. The latter is already premultiplied.
+            dark.bytes.withUnsafeMutableBufferPointer { d in
+                for i in stride(from: 0, to: d.count, by: 4) {
+                    let difference = Int(light[i]) + Int(light[i+1]) + Int(light[i+2]) - Int(d[i]) - Int(d[i+1]) - Int(d[i+2])
+                    let alpha = 255 - difference / 3
+                    // The two estimates can disagree inside the body, particularly at a moving dark line.
+                    let solid: UInt8 = alpha > 249 || (left.bytes[i+3] == 255 && right.bytes[i+3] == 255) ? 255 : alpha < 6 ? 0 : UInt8(alpha)
+                    for c in i...i+2 { d[c] = min(d[c], solid) }
+                    d[i+3] = solid
+                }
+            }
+            guard let image = dark.image() else { throw IconProblem.unreadable }
+            return image
+        }
+    }
+}
+
+extension SmoothJob {
+    static let argument = "--draw-between"
+    static func runIfAsked() {
+        guard CommandLine.arguments.dropFirst().first == argument else { return }
+        guard CommandLine.arguments.count == 3, let data = Data(base64Encoded: CommandLine.arguments[2]), let job = try? JSONDecoder().decode(Self.self, from: data) else { exit(1) }
+        Task.detached(priority: .utility) {
+            do { try await job.make(); exit(0) } catch { exit(1) }
+        }
+        dispatchMain()
+    }
+
+    private static func draw(_ image: CGImage, in rect: CGRect, on size: CGSize) throws -> CGImage {
+        guard let pen = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw IconProblem.unreadable }
+        pen.interpolationQuality = .high
+        pen.draw(image, in: rect)
+        guard let result = pen.makeImage() else { throw IconProblem.unreadable }
+        return result
+    }
+
+    private static func png(_ image: CGImage) throws -> Data {
+        let data = NSMutableData()
+        guard let writer = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else { throw IconProblem.unreadable }
+        CGImageDestinationAddImage(writer, image, nil)
+        guard CGImageDestinationFinalize(writer) else { throw IconProblem.unreadable }
+        return data as Data
+    }
+
+    func make() async throws {
+        guard Between.supported, (44...160).contains(size), let background = IconBackground(rawValue: background) else { throw IconProblem.unreadable }
+        let url = home.icon.appending(path: idle), margin = IconWindow.margin
+        let resting = Resting.applies(to: url) && background != .circle
+        let usual = try resting ? Resting.load(url, size: size, scale: 2, cartoon: cartoon, drawingsOnly: true) : IconLoader.load(url, size: size, scale: 2, background: background, cartoon: cartoon)
+        let stance = IconView.stance(of: usual, at: size)
+        let fitting = outfit.map { Outfit.Fitting(idle: url, festive: home.icon.appending(path: $0)) }
+        func dressed(_ scale: Double) async throws -> IconFrames {
+            guard let fitting else { return usual }
+            guard let look = try await fitting.dress(stance, size: size, scale: scale, margin: margin, cartoon: cartoon, drawingsOnly: true) else { throw IconProblem.unreadable }
+            return look.frames
+        }
+        let look = try await dressed(2), still = look.images[0]
+        let rest = CGRect(x: ((size * 2 - Double(still.width)) / 2).rounded(), y: ((size * 2 - Double(still.height)) / 2).rounded(), width: Double(still.width), height: Double(still.height))
+        var frame = rest, own = stance, line = Timeline.gesture, offset = CGPoint.zero
+        var drawings: [Int: CGImage] = [:], large: [Int: CGImage] = [:]
+        if let move, let occasion = pose.flatMap(Pose.init) {
+            let source = home.icon.appending(path: move)
+            guard let limit = IconLoader.drawingSize(source) else { throw IconProblem.unreadable }
+            let act = try Act.load(source, pose: occasion, size: size, scale: 2, takingOverFrom: stance)
+            let originals = act.frames.images
+            let beats = originals.count == 1 ? [2.5 / Double(occasion.rounds ?? 1)] : act.frames.durations
+            guard beats.count <= 16, beats.allSatisfy({ $0 > 0 && $0 <= 3600 }) else { throw IconProblem.unreadable }
+            line = Timeline.move(beats, rounds: occasion.rounds)
+            // Grow in whole pixels. Never scale a move to fit the resting picture, or the other way round.
+            let place = CGRect(x: (act.frame.minX * 2).rounded(), y: (act.frame.minY * 2).rounded(), width: act.frame.width * 2, height: act.frame.height * 2)
+            offset = CGPoint(x: act.frame.minX - place.minX / 2, y: act.frame.minY - place.minY / 2)
+            frame = frame.union(place)
+            own = act.stance
+            own.middle += (place.minX - frame.minX) / 2
+            own.bottom += (place.minY - frame.minY) / 2
+            let box = place.offsetBy(dx: -frame.minX, dy: -frame.minY), idleBox = rest.offsetBy(dx: -frame.minX, dy: -frame.minY)
+            drawings[0] = try Self.draw(still, in: idleBox, on: frame.size)
+            for (i, image) in originals.enumerated() { drawings[i+1] = try Self.draw(image, in: box, on: frame.size) }
+            let factor = min(2, CGFloat(limit) / max(box.width, box.height))
+            if factor != 1 {
+                let big = try IconLoader.load(source, size: max(box.width, box.height) * factor, scale: 1, background: .keep)
+                if big.images.count == originals.count {
+                    let zoom = CGAffineTransform(scaleX: factor, y: factor), canvas = frame.size.applying(zoom)
+                    large[0] = try Self.draw(still, in: idleBox.applying(zoom), on: canvas)
+                    for (i, image) in big.images.enumerated() { large[i+1] = try Self.draw(image, in: box.applying(zoom), on: canvas) }
+                }
+            }
+        } else {
+            guard look.images.count == 5 else { throw IconProblem.unreadable }
+            drawings = Dictionary(uniqueKeysWithValues: zip([0, 4, 5, 6, 7], look.images))
+            guard let fitting, let limit = IconLoader.drawingSize(fitting.festive) else { throw IconProblem.unreadable }
+            let factor = min(2, Double(min(384, limit)) / max(rest.width, rest.height))
+            if factor != 1 {
+                let big = try await dressed(2 * factor)
+                large = Dictionary(uniqueKeysWithValues: zip([0, 4, 5, 6, 7], big.images))
+            }
+        }
+        guard frame.width * frame.height * Double(line.pictures.count) <= 16_777_216 else { throw IconProblem.tooLarge }
+        let source = large.isEmpty ? drawings : large
+        guard let sample = source[0] else { throw IconProblem.unreadable }
+        let painter = try Between(width: sample.width, height: sample.height)
+        var archive = Archive(frame: frame.applying(CGAffineTransform(scaleX: 0.5, y: 0.5)).offsetBy(dx: offset.x, dy: offset.y), stance: own, timeline: line, png: [:])
+        for key in line.pictures where archive.png[key] == nil {
+            guard let a = source[key.from], let b = source[key.to], let original = drawings[key.from] else { throw IconProblem.unreadable }
+            if key.eighth == 0 { archive.png[key] = try Self.png(original); continue }
+            let pair = line.pictures.filter { $0.from == key.from && $0.to == key.to }.sorted { $0.eighth < $1.eighth }
+            let images = try await painter.pictures(a, b, pair.map(\.eighth))
+            for (key, image) in zip(pair, images) {
+                archive.png[key] = try Self.png(large.isEmpty ? image : Self.draw(image, in: CGRect(origin: .zero, size: frame.size), on: frame.size))
+            }
+        }
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        try Self.write(encoder.encode(archive), to: file)
+    }
+}

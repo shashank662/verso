@@ -15,6 +15,7 @@ import AppKit
 //   VersoCheck threads <project> [thread]            how many threads T3 Code has there, and how much was said in one of them
 //   VersoCheck drive [names]     clicks, drags and types through the main journeys, and checks the results
 
+SmoothJob.runIfAsked()
 setvbuf(stdout, nil, _IOLBF, 0)
 let arguments = Array(CommandLine.arguments.dropFirst())
 let app = NSApplication.shared

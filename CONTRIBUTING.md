@@ -27,6 +27,8 @@ Tests/build-test.sh           # build.sh itself, in a folder of its own
 | `VersoCheck sheet cat.png done /tmp` | What a sheet turns into. `moves out.png done.png` shows it from moment to moment, drawing and body together |
 | `VersoCheck prompts > Support/animation-prompts.md` | After a change to the occasions in `Pose.swift` |
 
+Verso runs a second copy of itself with `--draw-between` to let VideoToolbox draw the pictures between frames. The helper leaves them in `Home.ready` for next time, so a move never waits for it.
+
 ## Where things are
 
 | | |

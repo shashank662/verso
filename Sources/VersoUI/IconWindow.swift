@@ -5,12 +5,13 @@ import UniformTypeIdentifiers
 /// The floating icon: click to open, drag to move, drop a picture on it to change it.
 final class IconWindow: FloatingPanel {
     /// Room around the picture for the badge and for hopping.
-    static let margin: CGFloat = 12
+    nonisolated static let margin: CGFloat = 12
     let icon: IconView
     /// Only there while an animation for an occasion plays.
     private(set) var stage: Stage?
     private(set) var performance: Task<Void, Never>?
-    private var playing: Act?
+    private(set) var playing: Act?
+    var onRest: () -> Void = {}
     /// An animation came to its own end.
     var onPerformed: () -> Void = {}
 
@@ -94,6 +95,7 @@ final class IconWindow: FloatingPanel {
         stage.orderOut(nil)
         stage.clear()
         stage.close()
+        onRest()
     }
 
     override func orderOut(_ sender: Any?) {
@@ -130,6 +132,7 @@ final class IconView: NSView {
             guard isAway != oldValue else { return }
             CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
             bob.isHidden = isAway
+            if !isAway, isResting, picture != nil { applyMotion() }
         }
     }
     /// How solid the picture is while nobody points at it. Set on the picture and not on the window: the badge stays easy to
@@ -294,6 +297,17 @@ final class IconView: NSView {
 
     func setMoving(_ moving: Bool) {
         isMoving = moving
+        applyMotion()
+    }
+
+    /// Keep the breaths and blinks, replacing only the gesture between them.
+    func useGesture(_ gesture: IconFrames) {
+        guard let old = picture, let start = old.gestureStart else { return }
+        let section = start..<(start + Resting.gesture.count)
+        var images = old.images, durations = old.durations
+        images.replaceSubrange(section, with: gesture.images)
+        durations.replaceSubrange(section, with: gesture.durations)
+        picture = IconFrames(images: images, durations: durations, scale: old.scale, preferredRate: Float(Resting.rate))
         applyMotion()
     }
 

@@ -2,7 +2,7 @@ import AppKit
 import QuartzCore
 
 /// How a figure stands in a picture, in points from the picture's bottom left corner.
-struct Stance: Sendable, Equatable {
+struct Stance: Sendable, Equatable, Codable {
     var height: CGFloat
     var bottom: CGFloat
     /// The middle of its feet. More telling than the middle of everything, which an outstretched arm would move.
@@ -29,6 +29,7 @@ struct Act: Sendable {
     let stance: Stance
     let body: Choreography?
     let isOneWay: Bool
+    var smooth: Film?
 
     /// Where the feet are, measured from the middle of the picture.
     var foot: CGPoint { CGPoint(x: stance.middle - frame.width / 2, y: stance.bottom - frame.height / 2) }
@@ -113,13 +114,14 @@ final class Stage: FloatingPanel {
         turn.bounds = CGRect(origin: .zero, size: place.size)
         turn.position = CGPoint(x: place.midX - frame.minX, y: place.midY - frame.minY)
         face(like: icon, act, animated: false)
-        for key in ["act", "body"] { picture.removeAnimation(forKey: key) }
+        for key in ["act", "again", "end", "body"] { picture.removeAnimation(forKey: key) }
         picture.frame = act.frame
         picture.contentsScale = act.frames.scale
         // With Reduce Motion on, one telling picture from the middle is shown for a moment instead.
         let isStill = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         picture.contents = isStill ? act.frames.images[act.frames.images.count / 2] : act.frames.images.last
         guard !isStill else { return rounds.map { _ in 2.5 } }
+        if let film = act.smooth { return play(film, act, rounds: rounds) }
         let foot = act.foot
         guard let animation = act.frames.animation() else {
             // A single picture at least jumps in.
@@ -133,6 +135,34 @@ final class Stage: FloatingPanel {
             picture.add(body, forKey: "body")
         }
         return rounds.map { act.frames.length * Double($0) }
+    }
+
+    private func play(_ film: Film, _ act: Act, rounds: Int?) -> Double? {
+        let line = film.timeline, first = film.frames(line.first), again = film.frames(line.again), end = film.frames(line.end)
+        let repeats = rounds.map { max(0, $0 - 1) }
+        let length = line.length(rounds: rounds ?? 1)
+        let pace = line.pace(rounds: rounds)
+        let start = picture.convertTime(CACurrentMediaTime(), from: nil)
+        picture.contents = first.images.first
+        func show(_ frames: IconFrames, _ key: String, after: Double, count: Float = 1) {
+            guard count > 0, let animation = frames.animation() else { return }
+            animation.beginTime = start + after * pace
+            animation.duration *= pace
+            animation.repeatCount = count
+            picture.add(animation, forKey: key)
+        }
+        show(first, "act", after: 0)
+        show(again, "again", after: first.length, count: repeats.map(Float.init) ?? .infinity)
+        if let repeats { show(end, "end", after: first.length + again.length * Double(repeats)) }
+        if let body = act.body?.animation(durations: line.beats, height: act.stance.height, foot: act.foot) {
+            body.beginTime = start + line.lead * pace
+            body.duration *= pace
+            body.repeatCount = rounds.map(Float.init) ?? .infinity
+            picture.add(body, forKey: "body")
+        } else if line.beats.count == 1 {
+            picture.add(Hop.animation(height: act.stance.height * 0.16, foot: act.foot), forKey: "body")
+        }
+        return rounds.map { _ in min(length, Pose.longest) }
     }
 
     /// The figure talks while it does whatever it is doing.

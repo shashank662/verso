@@ -64,7 +64,7 @@ struct Outfit: Sendable {
         let extent: CGRect
     }
 
-    func draw(idle: [CGImage], festive: [CGImage], stance: Stance, size: CGFloat, scale: CGFloat, margin: CGFloat) -> Dressed? {
+    func draw(idle: [CGImage], festive: [CGImage], stance: Stance, size: CGFloat, scale: CGFloat, margin: CGFloat, drawingsOnly: Bool = false) -> Dressed? {
         guard festive.indices.contains(index), stance.height > 0 else { return nil }
         let picture = festive[index]
         var poses = resting ? festive : [picture]
@@ -83,7 +83,7 @@ struct Outfit: Sendable {
         guard factor > 0, factor.isFinite else { return nil }
         let fit = Resting.Fit(foot: foot, at: CGPoint(x: x * scale, y: (side - y) * scale), height: height, ratio: 1 / (factor * scale))
         let sources = IconFrames(images: poses, durations: Array(repeating: 1, count: poses.count), scale: 1)
-        guard let frames = Resting.loop(sources, side: side * scale, scale: scale, fit: fit) else { return nil }
+        guard let frames = Resting.loop(sources, side: side * scale, scale: scale, fit: fit, drawingsOnly: drawingsOnly) else { return nil }
         let extent = CGRect(x: stance.middle - left * factor, y: stance.bottom - bottom * factor, width: (left + right) * factor, height: (top + bottom) * factor)
         return Dressed(frames: frames, extent: extent)
     }
@@ -260,13 +260,13 @@ extension Outfit {
 
         init(idle: URL, festive: URL) { self.idle = idle; self.festive = festive }
 
-        func dress(_ stance: Stance, size: CGFloat, scale: CGFloat, margin: CGFloat, cartoon: Bool) throws -> Dressed? {
+        func dress(_ stance: Stance, size: CGFloat, scale: CGFloat, margin: CGFloat, cartoon: Bool, drawingsOnly: Bool = false) throws -> Dressed? {
             guard !Task.isCancelled else { return nil }
             let shots = try Outfit.pictures(festive, cartoon: cartoon)
             let usual = Resting.applies(to: idle) && (cut == nil || cut?.match != nil) ? try Outfit.pictures(idle, cartoon: cartoon) : []
             if cut == nil { cut = Outfit.choose(idle: usual, festive: shots, resting: Resting.applies(to: festive)) }
             guard !Task.isCancelled else { return nil }
-            return cut?.draw(idle: usual, festive: shots, stance: stance, size: size, scale: scale, margin: margin)
+            return cut?.draw(idle: usual, festive: shots, stance: stance, size: size, scale: scale, margin: margin, drawingsOnly: drawingsOnly)
         }
     }
 }

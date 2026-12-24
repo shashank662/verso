@@ -1,0 +1,274 @@
+import AppKit
+import CryptoKit
+import VersoCore
+
+/// Drawing zero is the figure at rest. Split a round inside the last hold so the next one can start
+/// with a swing back to the first drawing, or with a return to rest.
+struct Timeline: Codable, Equatable, Sendable {
+    struct Picture: Codable, Hashable, Sendable {
+        var from: Int, to: Int, eighth: Int
+        init(_ from: Int, _ to: Int? = nil, _ eighth: Int = 0) { self.from = from; self.to = to ?? from; self.eighth = eighth }
+    }
+    struct Step: Codable, Equatable, Sendable {
+        var picture: Picture, seconds: Double
+    }
+    var first = [Step](), again = [Step](), end = [Step]()
+    var beats = [Double](), lead = 0.0
+    func length(rounds: Int) -> Double {
+        first.map(\.seconds).reduce(0, +) + again.map(\.seconds).reduce(0, +) * Double(rounds - 1) + end.map(\.seconds).reduce(0, +)
+    }
+    func pace(rounds: Int?) -> Double {
+        guard let rounds else { return 1 }
+        return min(1, Pose.longest / length(rounds: rounds))
+    }
+    var pictures: Set<Picture> { Set((first + again + end).map(\.picture)) }
+    static let eighths = [[], [4], [2, 6], [2, 4, 6], [1, 3, 5, 7], [1, 2, 4, 6, 7], [1, 2, 3, 5, 6, 7], Array(1...7)]
+
+    private static func change(_ a: Int, _ b: Int, _ time: Double, rate: Double = 30) -> [Step] {
+        if a == b { return [Step(picture: Picture(a), seconds: time)] }
+        let phases = eighths[min(7, max(1, Int((time * rate).rounded())))]
+        return phases.map { Step(picture: Picture(a, b, $0), seconds: time / Double(phases.count)) }
+    }
+
+    static func move(_ times: [Double], rounds: Int?) -> Timeline {
+        var result = Timeline()
+        let n = times.count, beats = [0.3] + times
+        func half(_ a: Int, _ b: Int) -> Double { min(0.14, 0.3 * min(beats[a], beats[b])) }
+        // One refresh at either end makes the first and last picture exactly the one in the icon.
+        let refresh = 1.0 / 60, tail = min(0.14, beats[n] * 0.3)
+        result.lead = refresh + half(0, 1)
+        result.beats = times
+        func round(after previous: Int) -> [Step] {
+            var steps = [Step]()
+            for i in 1...n {
+                let before = i == 1 ? previous : i - 1
+                let after = i == n ? tail : half(i, i + 1)
+                steps += change(before, i, 2 * half(before, i))
+                steps.append(Step(picture: Picture(i), seconds: beats[i] - half(before, i) - after))
+            }
+            return steps
+        }
+        result.first = [Step(picture: Picture(0), seconds: refresh)] + round(after: 0)
+        func remainder(_ next: Int) -> [Step] {
+            let left = tail - half(n, next)
+            return left > 0 ? [Step(picture: Picture(n), seconds: left)] : []
+        }
+        if rounds != 1 { result.again = remainder(1) + round(after: n) }
+        result.end = remainder(0) + change(n, 0, 2 * half(n, 0)) + [Step(picture: Picture(0), seconds: refresh)]
+        return result
+    }
+
+    static let gesture: Timeline = {
+        var steps = change(0, 4, 0.2, rate: 20), previous = 4
+        for (frame, _) in Resting.gesture {
+            if previous == 6 && frame == 5 { steps += change(5, 6, 0.15, rate: 20).reversed() }
+            else if previous != frame { steps += change(previous, frame, 0.15, rate: 20) }
+            steps.append(Step(picture: Picture(frame), seconds: frame == 4 || frame == 7 ? 0.1 : 0.15))
+            previous = frame
+        }
+        return Timeline(first: steps + change(7, 0, 0.2, rate: 20))
+    }()
+}
+
+struct Film: Sendable {
+    let timeline: Timeline
+    let pictures: [Timeline.Picture: CGImage]
+
+    func frames(_ steps: [Timeline.Step]) -> IconFrames {
+        IconFrames(images: steps.map { pictures[$0.picture]! }, durations: steps.map(\.seconds), scale: 2)
+    }
+}
+
+/// Only finished pictures cross the process boundary. Read them for one performance, then let them go.
+struct SmoothJob: Codable, Hashable, Sendable {
+    static let version = 1
+    let root: URL
+    var idle: String, outfit: String?, move: String? = nil, pose: String? = nil, size: Double, cartoon: Bool, background: String
+    var home: Home { Home(root: root) }
+    var name: String {
+        let parts = [String(Self.version), idle, outfit ?? "", move ?? "", pose ?? "", String(size), String(cartoon), background]
+        return SHA256.hash(data: Data(parts.joined(separator: "\0").utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+    var file: URL { home.ready.appending(path: name + ".plist") }
+    var note: URL { home.ready.appending(path: name + ".failed") }
+
+    struct Archive: Codable {
+        var version = SmoothJob.version
+        var frame: CGRect, stance: Stance, timeline: Timeline
+        var png: [Timeline.Picture: Data]
+    }
+
+    private static func isFolder(_ url: URL) -> Bool {
+        var info = stat()
+        return lstat(url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
+    }
+
+    static func write(_ data: Data, to file: URL) throws {
+        let folder = file.deletingLastPathComponent(), manager = FileManager.default
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        guard isFolder(folder) else { throw IconProblem.unreadable }
+        if let mode = try manager.attributesOfItem(atPath: folder.path)[.posixPermissions] as? Int, mode & 0o077 != 0 {
+            try manager.setAttributes([.posixPermissions: mode & 0o700], ofItemAtPath: folder.path)
+        }
+        let temporary = file.appendingPathExtension("part")
+        // Never follow or truncate a file somebody else left here.
+        let fd = open(temporary.path, O_CREAT | O_EXCL | O_WRONLY, 0o600)
+        guard fd >= 0 else { throw IconProblem.unreadable }
+        defer { unlink(temporary.path) }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        try handle.write(contentsOf: data)
+        try handle.close()
+        guard rename(temporary.path, file.path) == 0 else { throw IconProblem.unreadable }
+    }
+
+    func read() -> Act? {
+        guard Self.isFolder(home.ready), let info = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]), info.isRegularFile == true else { return nil }
+        func decode() -> Act? {
+            guard (info.fileSize ?? 0) <= 64 << 20, let data = try? Data(contentsOf: file),
+                  let archive = try? PropertyListDecoder().decode(Archive.self, from: data), archive.version == Self.version else { return nil }
+            let frame = archive.frame, stance = archive.stance, line = archive.timeline, occasion = pose.flatMap(Pose.init)
+            guard [frame.origin.x, frame.origin.y, frame.size.width, frame.size.height, stance.height, stance.bottom, stance.middle].allSatisfy({ abs($0) < 2048 }),
+                  frame.size.width > 0, frame.size.height > 0, stance.height > 0 else { return nil }
+            if let occasion {
+                guard (1...16).contains(line.beats.count), line.beats.allSatisfy({ $0 > 0 && $0 <= 3600 }), line == Timeline.move(line.beats, rounds: occasion.rounds) else { return nil }
+            } else if line != .gesture { return nil }
+            let keys = line.pictures
+            guard keys == Set(archive.png.keys), frame.width * frame.height * Double(keys.count) <= 4_194_304 else { return nil }
+            var pictures: [Timeline.Picture: CGImage] = [:]
+            for (key, png) in archive.png {
+                guard let source = CGImageSourceCreateWithData(png as CFData, nil), CGImageSourceGetType(source) as String? == "public.png",
+                      let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                      info[kCGImagePropertyPixelWidth] as? Double == frame.width * 2, info[kCGImagePropertyPixelHeight] as? Double == frame.height * 2,
+                      let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
+                      CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else { return nil }
+                pictures[key] = image
+            }
+            let film = Film(timeline: line, pictures: pictures)
+            let frames = occasion == nil ? film.frames(line.first) : IconFrames(images: line.beats.indices.map { pictures[.init($0 + 1)]! }, durations: line.beats, scale: 2)
+            return Act(frames: frames, frame: frame, stance: stance, body: line.beats.count == 7 ? occasion.flatMap(Choreography.of) : nil, isOneWay: occasion?.isOneWay == true, smooth: film)
+        }
+        let act = autoreleasepool(invoking: decode)
+        if act == nil { unlink(file.path) }
+        return act
+    }
+}
+
+extension SmoothJob {
+    // Local builds often have the same bundle version. The executable's date changes on every rebuild.
+    static let build = Data("\(ProcessInfo.processInfo.operatingSystemVersionString) \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") ?? "") \(Bundle.main.executableURL.flatMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate?.timeIntervalSince1970 } ?? 0)".utf8)
+
+    var exists: Bool { FileManager.default.fileExists(atPath: file.path) }
+
+    func prepare() -> Bool {
+        guard !exists else { return false }
+        if let info = try? note.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]) {
+            guard info.isRegularFile == true, (info.fileSize ?? 0) < 4096, (try? Data(contentsOf: note)) != Self.build else { return false }
+        }
+        if let move, IconLoader.drawingSize(home.icon.appending(path: move)) == nil { return false }
+        // Leave the note first. Even if the helper dies before it can say anything, it won't be launched again.
+        do { try Self.write(Self.build, to: note); return true } catch { return false }
+    }
+
+    func tidy(keeping wanted: Set<String>, now: Date = .now) {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .contentModificationDateKey]
+        guard Self.isFolder(home.ready), let files = try? FileManager.default.contentsOfDirectory(at: home.ready, includingPropertiesForKeys: Array(keys)) else { return }
+        for file in files {
+            guard let match = file.lastPathComponent.wholeMatch(of: /([a-f0-9]{64})\.(plist|failed)(\.part)?/),
+                  !wanted.contains(String(match.1)) || match.3 != nil,
+                  let info = try? file.resourceValues(forKeys: keys), info.isRegularFile == true,
+                  let date = info.contentModificationDate, now.timeIntervalSince(date) > 3 * 86400 else { continue }
+            unlink(file.path)
+        }
+    }
+}
+
+/// One helper at a time, even when the previous one is still on its way out.
+@MainActor
+final class Smoothing {
+    var delay = Duration.seconds(4), timeout = Duration.seconds(60)
+    var configure: (Process) -> Void = { _ in }
+    var finished: (SmoothJob, IconFrames) -> Void = { _, _ in }
+    private(set) var process: Process?
+    private var later: Task<Void, Never>?, worker: Task<Void, Never>?
+    private var queue = [SmoothJob](), current: SmoothJob?
+    private var wanted = Set<String>()
+    private var otherLooks: Task<Set<String>, Never>?
+
+    func stop() {
+        later?.cancel()
+        queue.removeAll()
+        worker?.cancel()
+        if let process, process.isRunning {
+            kill(process.processIdentifier, SIGKILL)
+            // On quit the main loop may be gone by the time the child exits.
+            if let current { unlink(current.note.path) }
+        }
+    }
+
+    func plan(_ jobs: [SmoothJob], keeping names: Set<String>, others: [SmoothJob]) {
+        later?.cancel()
+        wanted = names
+        otherLooks = Task.detached(priority: .utility) { Set(others.map(\.name)) }
+        queue.removeAll()
+        if let current, !names.contains(current.name) { stop() }
+        guard !jobs.isEmpty else { return }
+        later = Task { [weak self, delay] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            for job in jobs { self?.request(job) }
+        }
+    }
+
+    func request(_ job: SmoothJob) {
+        guard job != current, !queue.contains(job) else { return }
+        wanted.insert(job.name)
+        queue.append(job)
+        next()
+    }
+
+    private func next() {
+        guard worker == nil, !queue.isEmpty else { return }
+        let job = queue.removeFirst()
+        current = job
+        worker = Task(priority: .utility) {
+            defer { worker = nil; current = nil; next() }
+            let started = await Task.detached(priority: .utility, operation: { job.prepare() }).value
+            if started {
+                let worked = !Task.isCancelled ? await run(job) : false
+                if (worked && job.move != nil) || Task.isCancelled { unlink(job.note.path) }
+                unlink(job.file.appendingPathExtension("part").path)
+                guard worked, !Task.isCancelled else { return }
+                await Task.detached(priority: .utility) { [wanted, otherLooks] in
+                    job.tidy(keeping: wanted.union(await otherLooks?.value ?? []))
+                }.value
+            }
+            guard job.move == nil, job.exists else { return }
+            let frames = await Task.detached(priority: .utility) { job.read()?.frames }.value
+            if let frames {
+                unlink(job.note.path)
+                if !Task.isCancelled { finished(job, frames) }
+            } else if !Task.isCancelled && !started && !job.exists { queue.append(job) }
+        }
+    }
+
+    private func run(_ job: SmoothJob) async -> Bool {
+        let child = Process()
+        child.executableURL = Bundle.main.executableURL
+        guard let data = try? JSONEncoder().encode(job) else { return false }
+        child.arguments = [SmoothJob.argument, data.base64EncodedString()]
+        child.qualityOfService = .utility
+        child.standardOutput = FileHandle.nullDevice
+        child.standardError = FileHandle.nullDevice
+        configure(child)
+        process = child
+        let limit = Task { [timeout] in
+            try? await Task.sleep(for: timeout)
+            if !Task.isCancelled, child.isRunning { kill(child.processIdentifier, SIGKILL) }
+        }
+        defer { limit.cancel(); process = nil }
+        return await withCheckedContinuation { done in
+            child.terminationHandler = { done.resume(returning: $0.terminationStatus == 0) }
+            do { try child.run() } catch { done.resume(returning: false) }
+        }
+    }
+}

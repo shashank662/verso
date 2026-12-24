@@ -8,6 +8,7 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
     private var signals: [any DispatchSourceSignal] = []
 
     public static func main() {
+        SmoothJob.runIfAsked()
         let app = NSApplication.shared
         keepFieldsSimple()
         // A second copy would fight over the same data. The first one is brought forward instead. With its own data folder

@@ -15,6 +15,7 @@ public struct IconFrames: Sendable {
 
     /// A long hold between breaths needn’t raise the rate of the whole loop.
     var preferredRate: Float?
+    var gestureStart: Int?
 
     public var isAnimated: Bool { images.count > 1 }
     /// Seconds for one round.
@@ -144,6 +145,16 @@ public enum IconLoader {
         }
     }
 
+    /// Check before repeated pictures are joined and long animations are thinned out.
+    static func drawingSize(_ url: URL) -> Int? {
+        guard let file = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), file.isRegularFile == true, (file.fileSize ?? 0) <= maxFileBytes,
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(source) <= 16,
+              let times = try? Reel.delays(source), times.count == 1 || times.allSatisfy({ Float($0) >= 0.06 }),
+              let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = info[kCGImagePropertyPixelWidth] as? Int, let height = info[kCGImagePropertyPixelHeight] as? Int else { return nil }
+        return max(width, height)
+    }
+
     // MARK: Accent
 
     /// A lively colour taken from the picture, for buttons and highlights: one version for light backgrounds, one for dark.
@@ -238,7 +249,7 @@ private final class Reel {
     }
 
     /// Reads the delays, and checks the dimensions on the way. Nothing is decoded for that.
-    private static func delays(_ source: CGImageSource) throws -> [Double] {
+    static func delays(_ source: CGImageSource) throws -> [Double] {
         let count = CGImageSourceGetCount(source)
         guard count > 0 else { throw IconProblem.unreadable }
         var delays: [Double?] = [], largest = (width: 0, height: 0)

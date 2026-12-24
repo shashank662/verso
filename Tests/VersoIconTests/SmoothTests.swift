@@ -1,0 +1,183 @@
+import CoreGraphics
+import Foundation
+import Testing
+@testable import VersoCore
+@testable import VersoUI
+
+@Suite("Pictures between drawings")
+struct SmoothTests {
+    @Test(.enabled(if: Between.supported, "This Mac has no low latency frame interpolation"))
+    func colours() async throws {
+        for size in [96, 151, 320] {
+            let height = size + 17
+            let painter = try Between(width: size, height: height)
+            let a = draw(size, height) { pen in
+                for (i, colour) in [0xDC4422, 0x1684DE, 0x15D35C, 0x000000, 0xFFFFFF].enumerated() {
+                    pen.box(rgb(colour), 7, Double(i * 18 + 8), Double(size - 14), 18)
+                }
+            }
+            let original = try #require(SpriteSheet.Pixels(a))
+            for image in try await painter.pictures(a, a, [1, 4, 7]) {
+                let pixels = try #require(SpriteSheet.Pixels(image))
+                var worst = 0, middle = 0
+                for i in stride(from: 0, to: original.bytes.count, by: 4) where original.bytes[i+3] == 255 {
+                    for c in i...i+3 {
+                        let error = abs(Int(original.bytes[c]) - Int(pixels.bytes[c]))
+                        worst = max(worst, error)
+                        if i/4%size == 40 && (i/4/size - 8) % 18 == 8 { middle = max(middle, error) }
+                    }
+                }
+                #expect(middle <= 3)
+                #expect(worst <= 3)
+            }
+        }
+    }
+
+    @Test(.enabled(if: Between.supported, "This Mac has no low latency frame interpolation"))
+    func movingSquare() async throws {
+        for size in [96, 173, 256] {
+            let painter = try Between(width: size, height: size)
+            func square(_ x: Double) -> CGImage { draw(size, size) { $0.box(rgb(0xDC4422), x, 20, 54, 54) } }
+            let images = try await painter.pictures(square(10), square(22), [2, 4, 6])
+            for (n, image) in images.enumerated() {
+                let p = try #require(SpriteSheet.Pixels(image))
+                var mass = 0.0, moment = 0.0, error = 0
+                for i in stride(from: 0, to: p.bytes.count, by: 4) {
+                    let x = i / 4 % size, y = i / 4 / size, a = Double(p.bytes[i+3])
+                    mass += a
+                    moment += (Double(x) + 0.5) * a
+                    if (27...59).contains(x), (25...68).contains(y) {
+                        error = max(error, 255 - Int(a))
+                    }
+                }
+                let center = moment / mass, expected = 40.0 + Double(n * 3)
+                #expect(abs(center - expected) < 2.5)
+                #expect(error == 0)
+                let i = (44 * size + 40) * 4
+                let drift = zip(p.bytes[i...i+2], [220, 68, 34]).map { abs(Int($0) - $1) }.max()!
+                #expect(drift <= 3)
+            }
+        }
+    }
+
+    @Test func beatsAndCuts() {
+        for beats in [[0.3], Pose.strike.beats, Array(repeating: 0.65, count: 16), [0.06, 0.12, 0.26, 0.4]] {
+            for rounds: Int? in [1, 2, nil] {
+                let line = Timeline.move(beats, rounds: rounds), count = rounds ?? 5
+                let all = line.first + Array(repeating: line.again, count: count - 1).flatMap { $0 } + line.end
+                #expect(all.first?.picture == .init(0) && all.last?.picture == .init(0))
+                #expect(all.allSatisfy { $0.seconds > 0 })
+                let holds = all.filter { $0.picture.eighth == 0 && $0.picture.from != 0 }.map(\.picture.from)
+                if beats.count > 1 {
+                    var order: [Int] = []
+                    for i in holds where order.last != i { order.append(i) }
+                    #expect(order == Array(repeating: Array(1...beats.count), count: count).flatMap { $0 })
+                }
+                var clock = 0.0, cut = line.lead, index = 0
+                for step in all {
+                    let p = step.picture
+                    if p.eighth != 0 {
+                        let a = p.from == 0 ? 0.3 : beats[p.from-1], b = p.to == 0 ? 0.3 : beats[p.to-1]
+                        let span = min(0.28, 0.6 * min(a, b)), phases = Timeline.eighths[min(7, max(1, Int((span * 30).rounded())))]
+                        #expect(abs(step.seconds * Double(phases.count) - span) < 0.000001)
+                        if phases.first == p.eighth && beats.count > 1 {
+                            #expect(abs(clock + span / 2 - cut) < 0.000001)
+                            cut += beats[index % beats.count]
+                            index += 1
+                        }
+                    }
+                    clock += step.seconds
+                }
+                let total = line.lead + beats.reduce(0, +) * Double(count) + 0.3 * min(0.3, beats.last!) + 1.0 / 60
+                #expect(abs(clock - total) < 0.000001)
+                #expect(abs(clock - line.length(rounds: count)) < 0.000001)
+                if let rounds {
+                    #expect(abs(line.length(rounds: rounds) * line.pace(rounds: rounds) - min(clock, 3.4)) < 0.000001)
+                } else { #expect(line.pace(rounds: nil) == 1) }
+                if rounds != 1 { #expect(abs(line.again.map(\.seconds).reduce(0, +) - beats.reduce(0, +)) < 0.000001) }
+            }
+        }
+        let gesture = Timeline.gesture.first
+        #expect(gesture.allSatisfy { abs($0.seconds * 20 - ($0.seconds * 20).rounded()) < 0.0001 })
+        #expect(gesture.filter { $0.picture.eighth == 0 }.map(\.picture.from) == [4, 5, 6, 5, 6, 5, 6, 7])
+        #expect(gesture.filter { $0.picture.from == 5 && $0.picture.to == 6 }.map(\.picture.eighth) == [2,4,6,6,4,2,2,4,6,6,4,2,2,4,6])
+    }
+
+    private func job(_ folder: URL) -> SmoothJob {
+        SmoothJob(root: folder, idle: "one.rest.png", outfit: nil, move: "two.png", pose: "done", size: 76, cartoon: false, background: "keep")
+    }
+
+    @Test func names() {
+        let first = job(URL(filePath: "/tmp"))
+        var names = Set([first.name])
+        var a = first; a.idle = "new.png"; names.insert(a.name)
+        a = first; a.outfit = "hat.png"; names.insert(a.name)
+        a = first; a.move = "wave.png"; names.insert(a.name)
+        a = first; a.pose = "held"; names.insert(a.name)
+        a = first; a.size += 1; names.insert(a.name)
+        a = first; a.cartoon = true; names.insert(a.name)
+        a = first; a.background = "circle"; names.insert(a.name)
+        #expect(names.count == 8)
+    }
+
+    @Test func shortOrFast() throws {
+        try inFolder { folder in
+            let job = job(folder)
+            try job.home.prepare()
+            let image = draw(88, 96, background: rgb(0x348654))
+            let file = job.home.icon.appending(path: "two.png")
+            for (count, time, allowed) in [(17, 0.1, false), (16, 0.06, true), (3, 0.04, false)] {
+                try SpriteSheet.write(Array(repeating: (image, time), count: count), to: file)
+                #expect((IconLoader.drawingSize(file) != nil) == allowed)
+            }
+            try SpriteSheet.write([(image, 1)], to: file)
+            #expect(job.prepare())
+            #expect(!job.prepare())
+            try Data("older build".utf8).write(to: job.note)
+            #expect(job.prepare())
+        }
+    }
+
+    @Test(.enabled(if: Between.supported, "This Mac has no low latency frame interpolation"))
+    func archive() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let job = job(root)
+        try job.home.prepare()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let idle = job.home.icon.appending(path: job.idle)
+        let figure = draw(147, 176) { $0.box(rgb(0x884488), 12, 15, 120, 140) }
+        try SpriteSheet.write([(figure, 1)], to: idle)
+        let wide = draw(231, 174) { pen in pen.box(rgb(0x558833), 56, 12, 120, 140); pen.box(rgb(0x558833), 124, 20, 104, 10) }
+        try SpriteSheet.write([(wide, 1), (figure, 1)], to: job.home.icon.appending(path: "two.png"))
+        try await job.make()
+        let saved = try Data(contentsOf: job.file)
+        let act = try #require(job.read()), film = try #require(act.smooth)
+        let original = try Resting.load(idle, size: job.size, scale: 2, cartoon: false)
+        let stance = IconView.stance(of: original, at: job.size)
+        let move = try Act.load(job.home.icon.appending(path: "two.png"), pose: .done, size: job.size, scale: 2, takingOverFrom: stance)
+        #expect(act.frame.minX + act.stance.middle == move.frame.minX + move.stance.middle)
+        #expect(act.frame.minY + act.stance.bottom == move.frame.minY + move.stance.bottom)
+        let box = CGRect(x: 2 * (move.frame.minX - act.frame.minX), y: 2 * (act.frame.maxY - move.frame.maxY), width: move.frame.width * 2, height: move.frame.height * 2)
+        for (image, saved) in zip(move.frames.images, act.frames.images) {
+            let cut = try #require(saved.cropping(to: box))
+            let same = SpriteSheet.Pixels(image)?.bytes == SpriteSheet.Pixels(cut)?.bytes
+            #expect(same)
+        }
+        let rest = original.images[0], from = try #require(SpriteSheet.Pixels(rest))
+        let x = ((job.size * 2 - Double(rest.width)) / 2).rounded() - act.frame.minX * 2
+        let y = act.frame.maxY * 2 - ((job.size * 2 - Double(rest.height)) / 2).rounded() - Double(rest.height)
+        for image in [film.frames(film.timeline.first).images.first!, film.frames(film.timeline.end).images.last!] {
+            let cut = try #require(image.cropping(to: CGRect(x: x, y: y, width: Double(rest.width), height: Double(rest.height))))
+            let pixels = try #require(SpriteSheet.Pixels(cut))
+            let same = pixels.bytes == from.bytes
+            #expect(same)
+        }
+        var wrong = try PropertyListDecoder().decode(SmoothJob.Archive.self, from: saved)
+        wrong.version += 1
+        for data in [Data(), saved.prefix(saved.count / 2), try PropertyListEncoder().encode(wrong)] {
+            try SmoothJob.write(data, to: job.file)
+            #expect(job.read() == nil)
+            #expect(!job.exists)
+        }
+    }
+}

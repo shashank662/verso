@@ -20,10 +20,10 @@ enum Resting {
     /// The deepest breath of the loop, compared to an ordinary one.
     private static let deepest = 1.2
 
-    static func load(_ file: URL, size: CGFloat, scale: CGFloat, cartoon: Bool) throws -> IconFrames {
+    static func load(_ file: URL, size: CGFloat, scale: CGFloat, cartoon: Bool, drawingsOnly: Bool = false) throws -> IconFrames {
         // Twice as large as needed, so that moving things by parts of a pixel does not blur them.
         let poses = try IconLoader.load(file, size: size * 2, scale: scale, background: .keep, cartoon: cartoon)
-        return loop(poses, side: size * scale, scale: scale) ?? poses
+        return loop(poses, side: size * scale, scale: scale, drawingsOnly: drawingsOnly) ?? poses
     }
 
     // MARK: The loop
@@ -57,7 +57,7 @@ enum Resting {
     }
     static let headroom = lift * deepest
 
-    static func loop(_ poses: IconFrames, side: CGFloat, scale: CGFloat, fit: Fit? = nil) -> IconFrames? {
+    static func loop(_ poses: IconFrames, side: CGFloat, scale: CGFloat, fit: Fit? = nil, drawingsOnly: Bool = false) -> IconFrames? {
         let pictures = poses.images.prefix(poses.images.count == 7 ? 7 : 3)
         let sources = pictures.compactMap(SpriteSheet.Pixels.init)
         guard let first = sources.first, sources.count == pictures.count else { return nil }
@@ -86,6 +86,13 @@ enum Resting {
             drawn[key] = image
             return image
         }
+        // The helper only needs the figure at rest and the four drawings of the gesture.
+        if drawingsOnly {
+            let indices = sources.count == 7 ? [0, 3, 4, 5, 6] : [0]
+            let images = indices.compactMap { picture($0, air: 0) }
+            guard images.count == indices.count else { return nil }
+            return IconFrames(images: images, durations: indices.map { _ in 0 }, scale: scale)
+        }
         var images: [CGImage] = [], durations: [Double] = []
         for moment in moments {
             // Without pictures for a blink, the eyes stay open.
@@ -93,6 +100,7 @@ enum Resting {
             if images.last === image { durations[durations.count - 1] += 1 / rate } else { images.append(image); durations.append(1 / rate) }
         }
         // Once after the first four breaths, at rest on either side. Reuse the very same pictures on every round.
+        let gestureStart = sources.count == 7 ? images.count : nil
         if sources.count == 7 {
             let breaths = images, times = durations
             for step in gesture {
@@ -102,7 +110,7 @@ enum Resting {
             }
             for _ in 0..<4 { images += breaths; durations += times }
         }
-        return IconFrames(images: images, durations: durations, scale: scale, preferredRate: Float(rate))
+        return IconFrames(images: images, durations: durations, scale: scale, preferredRate: Float(rate), gestureStart: gestureStart)
     }
 
     /// Draws one state of the breath. `air` is 0 when breathed out, 1 for an ordinary breath.

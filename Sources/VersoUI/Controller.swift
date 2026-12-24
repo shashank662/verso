@@ -53,6 +53,9 @@ public final class Controller {
     private var tryOn: Task<Void, Never>?
     var tryOnTime = Duration.seconds(20)
     private var fitting: Outfit.Fitting?
+    var smoothing: Smoothing?
+    private var restingJob: SmoothJob?
+    private var gesture: IconFrames?
     private var actLoad: Task<Void, Never>?
     private var glassWatch: NSKeyValueObservation?, nightWatch: NSKeyValueObservation?
     private var resizeWatch: (any NSObjectProtocol)?
@@ -81,6 +84,7 @@ public final class Controller {
         store = try Store(home: home)
         self.notifier = notifier
         self.isTest = isTest
+        if !isTest { smoothing = Smoothing() }
         launchGuard = LaunchGuard(file: home.root.appending(path: "starts"))
         isCareful = isTest ? false : launchGuard.isCrashLooping()
         prefs = Preferences(store: store)
@@ -145,6 +149,7 @@ public final class Controller {
         isLeaving = true
         engine.stop()
         isStopped = true
+        smoothing?.stop()
         stopTrying()
         actLoad?.cancel()
         model.flush()
@@ -166,6 +171,12 @@ public final class Controller {
 
     private func connect() {
         let icon = iconWindow.icon
+        iconWindow.onRest = { [weak self] in self?.useGesture() }
+        smoothing?.finished = { [weak self] job, frames in
+            guard let self, job == restingJob else { return }
+            gesture = frames
+            useGesture()
+        }
         icon.onClick = { [weak self] in self?.togglePanel() }
         icon.onDragStart = { [weak self] in
             guard let self else { return }
@@ -363,6 +374,7 @@ public final class Controller {
         }
         observe({ [prefs.iconSize] }) { $0.resizeIcon(); $0.loadIcon() }
         observe({ [prefs.celebrates, prefs.dressesUp, prefs.skippedDays, prefs.poses] }) { $0.refreshOutfit() }
+        observe({ [prefs.poses, prefs.motion] }) { $0.planMoves() }
         observe({ [prefs.iconBackground, prefs.isCartoon] }) { $0.loadIcon() }
         iconWindow.icon.opacity = prefs.iconOpacity
         observe({ [prefs.iconOpacity] }) { $0.iconWindow.icon.opacity = prefs.iconOpacity }
@@ -427,7 +439,8 @@ public final class Controller {
             if controller.panel?.isVisible == true { controller.startClock() }
             Task { await controller.refreshPermission() }
         }
-        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.accessibilityDisplayOptionsDidChangeNotification]) { $0.applyLook() }
+        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.accessibilityDisplayOptionsDidChangeNotification]) { $0.applyLook(); $0.planMoves() }
+        on(.default, [.NSProcessInfoPowerStateDidChange]) { $0.planMoves() }
         // Moving the Liquid Glass slider in System Settings changes an open window right away.
         glassWatch = UserDefaults.standard.observe(\.NSGlassTintAmount) { [weak self] _, _ in Task { @MainActor in self?.applyLook() } }
         // macOS changing between light and dark, for example at sunset.
@@ -528,6 +541,7 @@ public final class Controller {
         rememberPlace()
         // Between two displays there can be a corner that belongs to neither.
         if iconWindow.icon.isHeld { return }
+        useGesture()
         faceIcon()
         updatePill()
         showNote()
@@ -613,6 +627,9 @@ public final class Controller {
 
     private func loadIcon() {
         guard !isStopped else { return }
+        smoothing?.stop()
+        restingJob = nil
+        gesture = nil
         outfitPose = season
         guard let name = prefs.iconFile, !isCareful else {
             iconLoad?.cancel()
@@ -661,12 +678,68 @@ public final class Controller {
             }
             iconWindow.icon.show(loaded.0, isResting: isResting, outfit: dressed)
             shownFile = name
+            if smoothing != nil {
+                restingJob = SmoothJob(root: store.home.root, idle: name, outfit: dressed == nil ? nil : fitting?.festive.lastPathComponent, size: size, cartoon: isCartoon, background: background.rawValue)
+                planMoves()
+            }
             faceIcon(animated: false)
             fitBubble()
             iconAccent = loaded.1
             applyLook()
             arrive()
         }
+    }
+
+    private var canSmooth: Bool {
+        smoothing != nil && !isStopped && prefs.motion != .never && !Motion.isReduced && !ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+
+    private func moveJob(_ pose: Pose) -> SmoothJob? {
+        guard canSmooth, var job = restingJob, let move = prefs.poses[pose.rawValue] else { return nil }
+        job.move = move
+        job.pose = pose.rawValue
+        return job
+    }
+
+    private func planMoves() {
+        guard let smoothing else { return }
+        guard canSmooth, let rest = restingJob else { smoothing.stop(); return }
+        var jobs = [SmoothJob]()
+        if rest.outfit?.hasSuffix(Resting.mark) == true { jobs.append(rest) }
+        let moves = Pose.allCases.compactMap { pose -> SmoothJob? in
+            guard let job = moveJob(pose) else { return nil }
+            if !Pose.festive.contains(pose) || (pose == outfitPose && rest.outfit != nil) { jobs.append(job) }
+            return job
+        }
+        // A few days with a different character or a festive hat must not throw away the usual moves.
+        var others = [SmoothJob]()
+        for persona in prefs.personas {
+            guard let idle = persona.file else { continue }
+            for outfit in Set([nil, outfitPose.flatMap(persona.outfit)]) {
+                var look = SmoothJob(root: rest.root, idle: idle, outfit: outfit, size: rest.size, cartoon: persona.isCartoon, background: persona.background)
+                if look == rest { continue }
+                others.append(look)
+                for (key, move) in persona.poses where Pose(rawValue: key) != nil {
+                    look.pose = key
+                    look.move = move
+                    others.append(look)
+                }
+            }
+        }
+        smoothing.plan(jobs, keeping: Set(([rest] + moves).map(\.name)), others: others)
+    }
+
+    private func useGesture() {
+        guard let gesture, canSmooth, iconWindow.isVisible, !iconWindow.isPerforming, !iconWindow.icon.isHeld, actLoad == nil else { return }
+        if speakingUntil > .now {
+            Task { [weak self, speakingUntil] in
+                try? await Task.sleep(for: .seconds(max(0, speakingUntil.timeIntervalSinceNow)))
+                self?.useGesture()
+            }
+            return
+        }
+        self.gesture = nil
+        iconWindow.icon.useGesture(gesture)
     }
 
     /// Copies the picture, so the original can be moved or deleted. nil goes back to the spider.
@@ -762,13 +835,18 @@ public final class Controller {
             return
         }
         let url = store.home.icon.appending(path: name), size = prefs.iconSize, scale = iconWindow.screen?.backingScaleFactor ?? 2
+        let job = moveJob(pose)
         let stance = pose.isOneWay ? iconWindow.icon.screenStance : iconWindow.icon.stance
         actLoad?.cancel()
         actLoad = Task { [weak self] in
             // Read when needed instead of kept in memory: these moments are rare.
-            let act = await Task.detached(priority: .userInitiated) { try? Act.load(url, pose: pose, size: size, scale: scale, takingOverFrom: stance) }.value
+            let act = await Task.detached(priority: .userInitiated) {
+                job?.read() ?? (try? Act.load(url, pose: pose, size: size, scale: scale, takingOverFrom: stance))
+            }.value
             guard let self, !Task.isCancelled else { return }
             actLoad = nil
+            if let job, act?.smooth == nil, job == moveJob(pose) { smoothing?.request(job) }
+            defer { useGesture() }
             // The recording may have ended while its animation was being read.
             if pose == .listening, !voice.isRecording { return }
             if pose == .held, !isCarried { return }
@@ -985,6 +1063,7 @@ public final class Controller {
     public func unhide() {
         hiding?.cancel()
         iconWindow.orderFrontRegardless()
+        useGesture()
         updatePill()
         showNote()
     }
