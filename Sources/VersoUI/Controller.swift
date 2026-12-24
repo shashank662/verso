@@ -158,6 +158,7 @@ public final class Controller {
         if voice.isRecording { voice.stop() }
         model.ask.leave()
         model.calendars.stop()
+        model.pins?.stop()
         phone.stop()
         hotkeys.clear()
         iconLoad?.cancel()
@@ -430,6 +431,7 @@ public final class Controller {
         }
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.willSleepNotification]) { $0.sleep() }
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.didWakeNotification]) { controller in
+            controller.model.pins?.wake()
             controller.phone.wake()    // before anything that came due in the meantime
             controller.lookAtClock(); controller.engine.wake(); controller.tidyOncePerDay(); controller.celebrate()
             if controller.panel?.isVisible == true { controller.startClock() }
@@ -465,6 +467,7 @@ public final class Controller {
         phone.sleep()
         // Only now, because the iPhone is told what is in them.
         model.calendars.sleep()
+        model.pins?.sleep()
     }
 
     /// Verso floats next to the app you are in and never takes its place. macOS sometimes makes it the active app anyway, for
@@ -1021,6 +1024,7 @@ public final class Controller {
             let keys = shortcut.flatMap { prefs.shortcuts[$0.rawValue]?.label }
             menu.addItem(MenuAction.item(title, keys: keys, action))
         }
+        model.pins?.add(to: menu, model: model)
         add("Write something down", .capture) { [weak self] in self?.showCapture() }
         add(voice.isRecording ? "Stop recording" : "Record a voice note", .voice) { [weak self] in self?.toggleVoice() }
         if model.ask.isAvailable { add("Ask an assistant", .ask) { [weak self] in self?.showCapture(.ask) } }
@@ -1161,6 +1165,7 @@ public final class Controller {
         else if model.isSearching { model.isSearching = false }
         else if model.tab == .tasks, model.openIssue != nil { model.flush(); model.openIssue = nil }
         else if model.tab == .reminders, model.openReminder != nil { model.flush(); model.openReminder = nil }
+        else if model.tab == .watch, model.pins?.picking != nil { model.pins?.picking = nil }
         else if model.tab == .watch, model.editingWatch != nil { model.cancelWatch() }
         else if model.tab == .ask, model.ask.open != nil { model.ask.show(nil) }
         else { closePanel() }

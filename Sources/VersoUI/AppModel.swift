@@ -30,6 +30,7 @@ public final class AppModel {
     let voice: VoiceDesk
     let ask: AskDesk
     let calendars: CalendarDesk
+    private(set) var pins: PinDesk?
     let phone: PhoneDesk
     let player = Player()
 
@@ -149,6 +150,7 @@ public final class AppModel {
     init(store: Store, engine: WatchEngine, prefs: Preferences, voice: VoiceDesk, ask: AskDesk, phone: PhoneDesk) {
         (self.store, self.engine, self.prefs, self.voice, self.ask, self.phone) = (store, engine, prefs, voice, ask, phone)
         calendars = CalendarDesk(store: store, prefs: prefs)
+        if !prefs.pins.isEmpty { pins = PinDesk(store, prefs, engine) }
         // What somebody put first is what they want to see first.
         tab = tabs.first ?? .ideas
         ask.isWatched = { [weak self] in self.map { $0.isOpen && $0.tab == .ask && !$0.showsSettings && !$0.isSearching } ?? false }
@@ -421,6 +423,11 @@ public final class AppModel {
     }
 
     // MARK: Watches
+
+    func pickPipeline(_ server: String? = nil) {
+        if pins == nil { pins = PinDesk(store, prefs, engine) }
+        pins?.picking = server ?? pins?.servers.first
+    }
 
     func edit(_ draft: WatchDraft) { (editingWatch, watchBefore) = (draft, draft) }
 
