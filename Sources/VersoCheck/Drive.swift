@@ -476,6 +476,24 @@ enum Drive {
         expect(notifier.summaries == ["5 things happened"], "many at once become one notification")
         if let watch = store.watches.first { model.delete(watch) }
         expect(store.watches.count == 1, "a watch can be removed")
+        let blank = WatchDraft(kind: .site)
+        model.edit(blank)
+        model.editingWatch?.name = "First"
+        model.cancelWatch()
+        model.undo()
+        expect(model.editingWatch?.name == "First", "Undo brings back a discarded draft")
+        model.editingWatch?.name = blank.name
+        model.cancelWatch()
+        expect(model.toast == nil, "putting the original name back leaves no changes to discard")
+        model.edit(blank)
+        model.editingWatch?.name = "First"
+        model.cancelWatch()
+        expect(model.toast?.undo != nil, "it still knows what changed")
+        model.edit(WatchDraft(kind: .price))
+        model.editingWatch?.name = "Second"
+        expect(model.toast == nil, "another watch puts the discard offer away")
+        model.undo()
+        expect(model.editingWatch?.name == "Second", "Undo cannot replace a new watch")
         finish(controller)
         try await comments()
     }

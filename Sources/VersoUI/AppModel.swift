@@ -68,6 +68,7 @@ public final class AppModel {
     var editingWatch: WatchDraft?
     /// The same before anything was changed.
     @ObservationIgnored private var watchBefore: WatchDraft?
+    @ObservationIgnored private var discardedWatch: UUID?
     var isPinned = false
     /// A file dialog is open. Clicks in it belong to another process and must not count as clicking away.
     var isChoosing = false
@@ -455,13 +456,22 @@ public final class AppModel {
         pins?.picking = address
     }
 
-    func edit(_ draft: WatchDraft) { (editingWatch, watchBefore) = (draft, draft) }
+    func edit(_ draft: WatchDraft) {
+        if toast?.id == discardedWatch { toast = nil }
+        (editingWatch, watchBefore) = (draft, draft)
+    }
 
     /// Leaves the editor. What was filled in can be brought back for a few seconds.
     func cancelWatch() {
         guard let draft = editingWatch else { return }
-        editingWatch = nil
-        if draft != watchBefore { say("Changes discarded") { [weak self] in self?.editingWatch = draft } }
+        let before = watchBefore
+        (editingWatch, watchBefore) = (nil, nil)
+        guard draft != before else { return }
+        say("Changes discarded") { [weak self] in
+            guard let self, editingWatch == nil else { return }
+            (editingWatch, watchBefore) = (draft, before)
+        }
+        discardedWatch = toast?.id
     }
 
     /// Returns false when something could not be saved. What that was is in `store.problem`.
