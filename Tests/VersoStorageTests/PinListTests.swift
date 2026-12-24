@@ -34,6 +34,25 @@ struct PinListTests {
         #expect(watch.pinLogin(nil) == nil && watch.pinLogin(current) == "current")
     }
 
+    @Test func meWaitsForTheNewTokenButNewsCarriesOn() throws {
+        for source in [WatchSource.github(server: server), .gitlab(server: server)] {
+            var watch = Watch(id: 1, name: "Code", source: source, rule: .everything, headerVersion: 1)
+            var finding = Finding(value: "Quiet")
+            if source.forge == .github { finding.github = GitHubMemory(account: "sam") }
+            else { finding.gitlab = GitLabMemory(account: "sam") }
+            finding.news = [News(id: "1", alert: AlertDraft(title: "Earlier", body: ""))]
+            watch.state = WatchJudge.judge(watch, .found(finding), now: .now).0
+            #expect(watch.pinLogin(nil) == "sam")
+            watch.headerVersion += 1
+            #expect(watch.pinLogin(nil) == nil)
+            #expect(try watch.pinLogin(person("current")) == "current")
+            finding.news?.append(News(id: "2", alert: AlertDraft(title: "New", body: "")))
+            let (state, alert) = WatchJudge.judge(watch, .found(finding), now: .now)
+            watch.state = state
+            #expect(watch.pinLogin(nil) == "sam" && alert?.title == "New")
+        }
+    }
+
     @Test func questions() async throws {
         let empty = #""recent":{"nodes":[]},"known":{"nodes":[]}"#, user = try person(#"a"b\c"#)
         @Sendable func known(_ query: String) -> Bool { query.contains(#"known: projects(ids: ["gid://gitlab/Project/17"], first: 30)"#) && !query.contains("bad-id") }

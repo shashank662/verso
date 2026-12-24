@@ -129,6 +129,8 @@ public struct WatchState: Hashable, Codable, Sendable {
     public var fileModified: Date?
     public var gitlab: GitLabMemory?
     public var github: GitHubMemory?
+    /// The token that identified the account. Older watches didn't record it.
+    var accountVersion: Int?
     var mailOrder: MailOrder?
     /// When an inbox was looked into the last time.
     public var lookedAt: Date?
@@ -345,6 +347,7 @@ public enum WatchJudge {
         case .everything:
             if var news = seen.news {
                 (state.gitlab, state.github) = (seen.gitlab, seen.github)
+                if watch.source.forge != nil { state.accountVersion = watch.headerVersion }
                 // Somebody may have opened the request while the answer was on its way.
                 if var talks = state.talks {
                     for (key, date) in opened { talks[key]?.opened(date) }
