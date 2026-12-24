@@ -187,3 +187,7 @@ If you were given the app and have no `build.sh`: turn off "Start at login" and 
 The characters Bolt, Ivy, Finn, Maya, Arjun and Mort were drawn by [Kenney](https://kenney.nl) and are in the public domain (CC0). The spider is an original character drawn for this app.
 
 Theme palettes, each under its own open licence: [Catppuccin](https://github.com/catppuccin/catppuccin) (MIT), [Rosé Pine](https://rosepinetheme.com) (MIT), [Tokyo Night](https://github.com/folke/tokyonight.nvim) (Apache 2.0), [Flexoki](https://stephango.com/flexoki) by Steph Ango (MIT), [Kanagawa](https://github.com/rebelot/kanagawa.nvim) (MIT), [Everforest](https://github.com/sainnhe/everforest) (MIT).
+
+## Licence
+
+[MIT](LICENSE): use it, change it, pass it on. What comes from others is listed under Credits. Pictures of your own character stay yours. They live with your data and are never part of this folder.
