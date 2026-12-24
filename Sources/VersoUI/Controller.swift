@@ -419,7 +419,6 @@ public final class Controller {
         prefs.flush()
         if voice.isRecording { voice.stop() }
         engine.sleep()
-        model.calendars.sleep()
         ringTimer?.invalidate(); ringTimer = nil
         clock?.invalidate(); clock = nil
         clearScenery()
@@ -427,6 +426,8 @@ public final class Controller {
         notes.removeAll { $0.isWrapUp }
         showNote()
         phone.sleep()
+        // Only now, because the iPhone is told what is in them.
+        model.calendars.sleep()
     }
 
     /// Verso floats next to the app you are in and never takes its place. macOS sometimes makes it the active app anyway, for
@@ -1238,7 +1239,8 @@ public final class Controller {
         // Only now: with the first of them back, the list would otherwise forget the others for a moment.
         remembersNotes = true
         rememberNotes()
-        resumePhone()
+        // What the iPhone hasn't been told yet goes on waiting.
+        phone.look()
     }
 
     private func summary(of alerts: [Alert]) -> SpeechNote {
@@ -1416,6 +1418,8 @@ public final class Controller {
             if model.openToday(at: now).isEmpty { prefs.wrappedUpDay = WrapUp.day(now, store.calendar) } else { wrapUp(now: now) }
         }
         lookAtCalendars()
+        // What was private during work can go to the iPhone after it.
+        phone.lookSoon()
         planReminders()
         guard !due.isEmpty else { return }
         defer { rung.forEach { tellPhone(.init(reminder: $0.reminderID, rang: $0.rang)) } }
