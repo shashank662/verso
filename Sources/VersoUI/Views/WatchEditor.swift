@@ -110,7 +110,7 @@ struct WatchEditor: View {
                 signIns = await Task.detached { servers() }.value
                 if draft.target.isEmpty, let host = signIns.first(where: { $0 != "gitlab.com" }) ?? signIns.first { draft.target = "https://\(host)" }
             }
-            SettingRow(title: "Comments and approvals", note: "On merge requests of yours. After three comments I stay quiet about that one until you’ve opened it, or until the next day.") {
+            SettingRow(title: "Comments and approvals", note: "On merge requests of yours. After three comments I stay quiet about that one until you open it from here, or until the next day.") {
                 Toggle("Comments and approvals", isOn: $draft.comments).labelsHidden().toggleStyle(SwitchStyle())
             }
         case .wispr:

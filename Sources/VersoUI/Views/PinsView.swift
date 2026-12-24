@@ -120,7 +120,7 @@ private struct PinLine: View {
                     Text(row.detail)
                     if let talk, talk.unread > 0 {
                         Text("\(talk.unread) new").foregroundStyle(model.accent.color).fixedSize()
-                        if talk.quiet != nil { Image(systemName: "bell.slash").help("Quiet until you open it, or until tomorrow") }
+                        if talk.quiet != nil { Image(systemName: "bell.slash").help("Quiet until you open it from here, or until tomorrow") }
                     }
                     Spacer(minLength: 0)
                     Text([row.place, age].filter { !$0.isEmpty }.joined(separator: ", ")).layoutPriority(1)

@@ -51,7 +51,7 @@ extension Drive {
         expect(store.alerts.count == 1, "the next two wait")
         check(610, 3)
         expect(await speech.sees("2 comments on “Remember the last page”"), "the two are said together")
-        expect(controller.notes.first?.text.hasSuffix("I’ll stay quiet about this one until you’ve opened it, or until tomorrow.") == true, "and it says what happens now")
+        expect(controller.notes.first?.text.hasSuffix("I’ll stay quiet about this one until you open it from here, or until tomorrow.") == true, "and it says what happens now")
         await picture("comments", bubble)
         check(620, 3, approved: true)
         expect(controller.notes.last?.title == "Ravi approved “Remember the last page”", "approval gets through while quiet")

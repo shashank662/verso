@@ -6,7 +6,7 @@ import Testing
 struct TalkTests {
     let request = Talk.Request(key: "7", title: "Keep the timer", project: "quiz", number: "!7", link: "request")
     let start = Date(timeIntervalSince1970: 1_766_484_000)
-    let quiet = "I’ll stay quiet about this one until you’ve opened it, or until tomorrow."
+    let quiet = "I’ll stay quiet about this one until you open it from here, or until tomorrow."
     func note(_ id: Int, _ who: String = "Ravi") -> Remark {
         Remark(id: id, who: who, text: "Line \(id)", date: start + Double(id), link: "link-\(id)", isMine: who == "Sam")
     }

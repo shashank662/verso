@@ -19,7 +19,7 @@ public struct Talk: Hashable, Codable, Sendable {
     }
     struct Approval: Hashable, Sendable { let user: String, name: String }
 
-    public static let quietMessage = "I’ll stay quiet about this one until you’ve opened it, or until tomorrow."
+    public static let quietMessage = "I’ll stay quiet about this one until you open it from here, or until tomorrow."
     var newest = 0
     var seenThrough: Date?
     var told = 0, last: Date?
