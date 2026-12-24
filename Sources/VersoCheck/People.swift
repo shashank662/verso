@@ -212,7 +212,7 @@ extension Drive {
         // In the smallest window, a line that needs two rows, and so does what was understood of it
         func height(_ size: CGSize) async -> CGFloat {
             controller.closePanel()
-            controller.prefs.panelSizes[AppModel.Tab.tasks.rawValue] = size
+            controller.prefs.panelSize = size
             controller.showPanel(.tasks)
             _ = await hands.ready()
             await pause(500)

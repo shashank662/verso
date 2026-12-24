@@ -137,7 +137,7 @@ extension Drive {
         /// How much is in the field that has the keyboard. nil when none has.
         func field(_ hands: Hands) -> Int? { (hands.window.firstResponder as? NSTextView)?.string.count }
         func isInSight(_ hands: Hands, _ text: String) -> Bool { hands.find(text).map { hands.window.frame.contains($0.frame) } ?? false }
-        controller.prefs.panelSizes["ideas"] = CGSize(width: 440, height: 380)
+        controller.prefs.panelSize = Preferences.smallestPanel
         var hands = await settings()
         expect(!isInSight(hands, "Encryption key") && field(hands) == nil, "(Settings starts at the top)")
         expect(await hands.sees("Your data") && hands.things().contains { ($0.label + $0.value).hasSuffix("Nothing is uploaded.") }, "nothing is uploaded, and it says so")

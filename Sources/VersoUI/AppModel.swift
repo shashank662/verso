@@ -21,8 +21,6 @@ public final class AppModel {
         case ideas, tasks, reminders, watch, done, ask
         var id: Self { self }
         var title: String { rawValue.capitalized }
-        /// The board needs room for its columns.
-        var size: CGSize { self == .tasks ? CGSize(width: 920, height: 640) : CGSize(width: 470, height: 640) }
     }
     enum WatchPage { case list, alerts }
 

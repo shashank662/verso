@@ -195,12 +195,8 @@ public final class Controller {
         icon.makeMenu = { [weak self] in self?.menu() ?? NSMenu() }
 
         model.closePanel = { [weak self] in self?.closePanel() }
-        // Each tab keeps its own size. The board needs width, the lists do not.
-        model.tabChanged = { [weak self] in
-            guard let self, let panel, panel.isVisible else { return }
-            panel.travel(to: panelFrame())
-            showNote()
-        }
+        // The window stays exactly as it is, whichever tab is open.
+        model.tabChanged = { [weak self] in if self?.panel?.isVisible == true { self?.showNote() } }
         model.askToNotify = { [weak self] in self?.askToNotify() }
         model.chooseIcon = { [weak self] in self?.chooseIcon() }
         model.chooseFolder = { [weak self] in self?.chooseFolder() }
@@ -1111,8 +1107,7 @@ public final class Controller {
     }
 
     private func panelFrame() -> CGRect {
-        let size = prefs.panelSizes[model.tab.rawValue] ?? model.tab.size
-        return Placement.frame(size: size, beside: iconWindow.anchor, in: area(for: iconWindow))
+        Placement.frame(size: prefs.panelSize ?? Preferences.usualPanel, beside: iconWindow.anchor, in: area(for: iconWindow))
     }
 
     /// Somebody who points at the icon is probably about to click it. Building the panel takes longer than one frame, so it is
@@ -1146,16 +1141,16 @@ public final class Controller {
     }
 
     private func makePanel() -> FloatingPanel {
-        let window = FloatingPanel(size: model.tab.size, resizable: true)
+        let window = FloatingPanel(size: Preferences.usualPanel, resizable: true)
         window.title = "Verso"
-        window.minSize = CGSize(width: 440, height: 380)
+        window.minSize = Preferences.smallestPanel
         window.hasShadow = true
         let page = ClickThroughHost(rootView: PanelRoot(model: model)), header = ClickThroughHost(rootView: PanelHeader(model: model))
         (page.sizingOptions, header.sizingOptions) = ([], [])
         window.fill(with: page, corner: 16, header: header, top: PanelHeader.height)
         window.onCancel = { [weak self] in self?.escape() }
         resizeWatch = NotificationCenter.default.addObserver(forName: NSWindow.didEndLiveResizeNotification, object: window, queue: .main) { [weak self, weak window] _ in
-            MainActor.assumeIsolated { if let self, let window { self.prefs.panelSizes[self.model.tab.rawValue] = window.frame.size } }
+            MainActor.assumeIsolated { if let self, let window { self.prefs.panelSize = window.frame.size } }
         }
         return window
     }

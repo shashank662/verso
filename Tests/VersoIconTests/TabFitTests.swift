@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Testing
+@testable import VersoCore
 @testable import VersoUI
 
 /// The tabs have to fit into any window, and must not jump while it changes its size.
@@ -75,6 +76,26 @@ struct TabFitTests {
         let middles: [CGFloat] = [20, 60, 130, 170]
         #expect([0, 20, 40, 60, 95, 130, 170, 500].map { TabFit.place(of: $0, in: middles) } == [0, 0, 0.5, 1, 1.5, 2, 3, 3])
         #expect(TabFit.place(of: 5, in: []) == 0 && TabFit.place(of: 5, in: [9]) == 0 && TabFit.place(of: 50, in: [9]) == 0)
+    }
+
+    /// Before there was one size for all of them, every tab had its own. Nobody should have to pull at the window again.
+    @Test func oneSizeForAllTabs() throws {
+        let home = Home(root: FileManager.default.temporaryDirectory.appending(path: "verso-size-\(UUID().uuidString)", directoryHint: .isDirectory))
+        defer { try? FileManager.default.removeItem(at: home.root) }
+        try home.prepare()
+        let store = try Store(home: home)
+        func size() -> CGSize? { Preferences(store: store).panelSize }
+        #expect(size() == nil)
+        store.set("panel.sizes", #"{"ideas":[440,380],"done":[440,380],"watch":[520,595],"reminders":[440,380],"tasks":[500,380]}"#)
+        #expect(size() == CGSize(width: 440, height: 380))
+        store.set("panel.sizes", #"{"tasks":[900,700],"watch":[520,595]}"#)
+        #expect(size() == CGSize(width: 520, height: 595))
+        store.set("panel.sizes", "nonsense")
+        #expect(size() == nil)
+        let prefs = Preferences(store: store)
+        prefs.panelSize = CGSize(width: 600, height: 500)
+        prefs.flush()
+        #expect(size() == CGSize(width: 600, height: 500))
     }
 
     /// Opening another tab makes its name bold. The others stay where they are.

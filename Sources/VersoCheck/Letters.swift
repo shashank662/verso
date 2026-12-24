@@ -28,7 +28,7 @@ extension Drive {
     static func mail() async throws {
         let line = PretendMail(), controller = try await makeController(demo: false, mail: line), store = controller.store, model = controller.model, prefs = controller.prefs
         (prefs.usesBubble, prefs.wrapsUp) = (true, false)
-        prefs.panelSizes = ["watch": CGSize(width: 440, height: 380)]
+        prefs.panelSize = Preferences.smallestPanel
         // There is work all day long, every day, so it doesn't matter when this runs. Whose time it is gets picked by hand.
         (prefs.calendarChoices.workdays, prefs.calendarChoices.from, prefs.calendarChoices.until) = (Set(1...7), 0, 1439)
         func turn(_ profile: Profile?) { model.calendars.chosen = profile }

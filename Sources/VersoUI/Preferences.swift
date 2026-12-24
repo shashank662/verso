@@ -149,12 +149,14 @@ public final class Preferences {
     var tabs: [String] { didSet { save("panel.tabs", tabs) } }
 
     var shortcuts: [String: Shortcut] { didSet { save("shortcuts", shortcuts) } }
-    var panelSizes: [String: CGSize] { didSet { saveSoon("panel.sizes", encoded(panelSizes)) } }
+    /// One size for all tabs, so that nothing moves when another one is opened. nil until somebody pulls at an edge.
+    var panelSize: CGSize? { didSet { saveSoon("panel.size", encoded(panelSize)) } }
     var project: Int { didSet { store.set("tasks.project", String(project)) } }
     /// Tasks say who is on them. For those who lead a team, so it is off for everybody else.
     var hasPeople: Bool { didSet { store.set("tasks.people", hasPeople ? "1" : "0") } }
     var hasMet: Bool { didSet { store.set("welcomed", hasMet ? "1" : "0") } }
 
+    static let usualPanel = CGSize(width: 470, height: 640), smallestPanel = CGSize(width: 440, height: 380)
     static let sizes = 44.0...160.0
     static let opacities = 0.2...1.0
 
@@ -205,7 +207,10 @@ public final class Preferences {
         askFolders = decoded("ask.folders") ?? []
         tabs = decoded("panel.tabs") ?? []
         shortcuts = decoded("shortcuts") ?? Shortcut.standard
-        panelSizes = decoded("panel.sizes") ?? [:]
+        // Every tab used to have a size of its own. The one that most of them had is what somebody is used to.
+        let sizes = Array((decoded("panel.sizes") ?? [String: CGSize]()).values)
+        func rank(_ size: CGSize) -> (Int, CGFloat) { (sizes.count { $0 == size }, -size.width * size.height) }
+        panelSize = decoded("panel.size") ?? sizes.max { rank($0) < rank($1) }
         project = store.setting("tasks.project").flatMap(Int.init) ?? 0
         hasPeople = store.hasPeople
         hasMet = flag("welcomed", false)

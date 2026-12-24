@@ -334,9 +334,10 @@ enum Drive {
             expect(model.project?.key == "ME", "the board falls back when a project is deleted")
             await pause(200)
         }
-        expect(controller.panel?.frame.width ?? 0 > 800, "the board gets a wide panel")
+        let size = controller.panel?.frame.size
         model.show(.ideas)
-        await eventually("lists get a narrow one") { (controller.panel?.frame.width ?? 999) < 500 }
+        await pause(100)
+        expect(size == Preferences.usualPanel && controller.panel?.frame.size == size, "the board is in the same window as the lists")
         finish(controller)
     }
 

@@ -114,7 +114,7 @@ extension Drive {
         expect(icon.turn.animation(forKey: "turn") == nil, "no turn on changing pictures")
         controller.become("Blue")
         await eventually("the character looks in again") { icon.isTurned }
-        prefs.panelSizes[AppModel.Tab.ideas.rawValue] = CGSize(width: 440, height: 380)
+        prefs.panelSize = Preferences.smallestPanel
         controller.showPanel(.ideas, settings: true)
         guard let panel = controller.panel else { return expect(false, "Settings opened") }
         let hands = Hands(window: panel)
@@ -346,11 +346,23 @@ extension Drive {
         expect(NSScreen.screens[0].visibleFrame.contains(panel.frame), "on the screen")
 
         // From tab to tab
-        for tab in [AppModel.Tab.tasks, .watch, .done, .tasks, .ideas] {
-            let before = panel.frame.size
-            model.show(tab)
-            let wanted = panel.home.size
-            expect(wanted == (controller.prefs.panelSizes[tab.rawValue] ?? tab.size) || wanted.height < tab.size.height, "each tab has its size", "\(tab) \(wanted)")
+        func stays(_ why: String) async {
+            let before = panel.frame, home = panel.home
+            for tab in AppModel.Tab.allCases + [.ideas] {
+                model.show(tab)
+                expect(!panel.isTravelling && panel.frame == before && panel.home == home, why, "\(tab) \(panel.frame) \(before)")
+                await pause(30)
+                expect(!panel.isTravelling && panel.frame == before && page(panel) == before.size, "\(why), also a moment later", "\(tab) \(panel.frame) \(before)")
+            }
+        }
+        await stays("the window stays as it is")
+        expect(panel.frame.width == Preferences.usualPanel.width, "in the usual size")
+
+        // From size to size, for example on the way to a smaller display
+        func beside(_ width: CGFloat, _ height: CGFloat) -> CGRect { Placement.frame(size: CGSize(width: width, height: height), beside: controller.iconWindow.anchor, in: NSScreen.screens[0].visibleFrame) }
+        for place in [beside(920, 640), beside(470, 640), beside(440, 380), beside(920, 640), beside(470, 640)] {
+            let before = panel.frame.size, wanted = place.size
+            panel.travel(to: place)
             if wanted != before {
                 expect(panel.isTravelling && page(panel) == wanted, "what is in it is laid out for the final size once", "\(page(panel)) \(wanted)")
                 var widths: [CGFloat] = [], edges: [CGFloat] = [], keepsPace = true
@@ -368,13 +380,13 @@ extension Drive {
                 expect(page(panel) == wanted, "and stays laid out")
             }
             await rest()
-            expect(panel.frame == panel.home && page(panel) == panel.home.size && panel.surface?.content.frame.minX == 0, "\(tab.title) fits", "\(panel.frame) \(panel.home)")
+            expect(panel.frame == place && page(panel) == place.size && panel.surface?.content.frame.minX == 0, "it gets there", "\(panel.frame) \(place)")
         }
 
         // Changing one's mind halfway
-        model.show(.tasks); await pause(70)
+        panel.travel(to: beside(920, 640)); await pause(70)
         let halfway = panel.frame.width
-        model.show(.ideas)
+        panel.travel(to: beside(470, 640))
         await pause(12)
         expect(abs(panel.frame.width - halfway) < 160, "it turns round from where it is", "\(halfway) \(panel.frame.width)")
         await rest()
@@ -384,25 +396,24 @@ extension Drive {
         let own = CGRect(x: panel.frame.minX, y: panel.frame.minY, width: panel.frame.width + 40, height: panel.frame.height)
         panel.setFrame(own, display: true)
         expect(page(panel) == own.size && panel.surface?.header?.frame.width == own.width, "what is in it follows a resize by hand")
-
-        // As small as it gets, where the board is a little wider than the rest
-        controller.prefs.panelSizes = Dictionary(uniqueKeysWithValues: AppModel.Tab.allCases.map { ($0.rawValue, CGSize(width: $0 == .tasks ? 500 : 440, height: 380)) })
+        NotificationCenter.default.post(name: NSWindow.didEndLiveResizeNotification, object: panel)
+        expect(controller.prefs.panelSize == own.size, "and that is the size from now on")
+        await stays("a size of one's own counts for every tab")
         controller.closePanel(); controller.showPanel(.tasks); await rest()
+        expect(panel.frame.size == own.size, "also after closing it")
+
+        // As small as it gets
+        controller.prefs.panelSize = Preferences.smallestPanel
+        controller.closePanel(); controller.showPanel(.tasks); await rest()
+        await stays("small, it stays as it is")
         for tab in [AppModel.Tab.reminders, .tasks, .watch, .tasks, .done, .ideas] {
             model.show(tab)
-            var edges: [CGFloat] = [], ends: [CGFloat] = []
-            while panel.isTravelling, edges.count < 400 {
-                edges.append(panel.frame.minX + (panel.surface?.content.frame.minX ?? 0))
-                ends.append(PanelHeader.fit(model, width: panel.surface?.header?.frame.width ?? 0).end - PanelHeader.room(in: panel.frame.width) - 8)
-                await pause(4)
-            }
-            await rest()
-            expect(panel.frame.width == (tab == .tasks ? 500 : 440) && edges.allSatisfy { abs($0 - panel.home.minX) < 0.51 }, "small, \(tab.title) keeps still while the window moves", "\(edges) \(panel.home)")
-            expect(ends.allSatisfy { $0 < 0.5 }, "and its tabs always fit", "\(ends.max() ?? 0)")
+            await pause(60)
+            expect(PanelHeader.fit(model, width: panel.surface?.header?.frame.width ?? 0).end - PanelHeader.room(in: panel.frame.width) - 8 < 0.5, "and its tabs always fit", "\(tab)")
             let hands = Hands(window: panel), names = model.tabs.compactMap { hands.find($0.title)?.frame }
             expect(names.count == model.tabs.count && names.allSatisfy { $0.height <= PanelHeader.height + 0.5 && abs($0.midY - names[0].midY) < 0.5 } && zip(names, names.dropFirst()).allSatisfy { $0.maxX <= $1.minX + 0.5 }, "next to each other on one line", "\(names)")
         }
-        controller.prefs.panelSizes = [:]
+        controller.prefs.panelSize = nil
 
         // In a hurry
         var isOpen = true
@@ -420,7 +431,7 @@ extension Drive {
         expect(controller.panel != nil && controller.panel?.isVisible == false, "the panel is ready before the click")
         controller.showPanel(.tasks)
         await rest()
-        expect(controller.panel.map { $0.isVisible && $0.frame == $0.home && $0.frame.width > 800 } == true, "and right even if something else is asked for")
+        expect(controller.panel.map { $0.isVisible && $0.frame == $0.home && $0.frame.width == Preferences.usualPanel.width } == true, "and right even if something else is asked for")
         controller.closePanel()
 
         // Getting ready is not looking
@@ -462,8 +473,8 @@ extension Drive {
         Motion.reducedForTests = true
         controller.showPanel(.ideas)
         expect(controller.panel.map { $0.frame == $0.home && !$0.isTravelling } == true && solidity(controller.panel) == 1, "with Reduce Motion the panel is simply there")
-        model.show(.tasks)
-        expect(controller.panel.map { $0.frame == $0.home && !$0.isTravelling } == true, "and changes its size in one step")
+        controller.panel?.travel(to: beside(920, 640))
+        expect(controller.panel.map { $0.frame == beside(920, 640) && !$0.isTravelling } == true, "and changes its size in one step")
         Motion.reducedForTests = nil
         finish(controller)
         expect(Motion.running == 0, "nothing is left running")

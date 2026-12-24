@@ -79,7 +79,7 @@ extension Drive {
     static func asking() async throws {
         let line = PretendLine(), controller = try await makeController(demo: false, line: line)
         controller.prefs.usesBubble = true
-        controller.prefs.panelSizes = ["ask": CGSize(width: 440, height: 380)]
+        controller.prefs.panelSize = Preferences.smallestPanel
         controller.start()
         controller.showPanel(.ask)
         await pause(400)
@@ -224,7 +224,7 @@ extension Drive {
         let line = PretendLine(), controller = try await makeController(demo: false, line: line)
         controller.prefs.usesBubble = true
         controller.prefs.asksWhom = .t3code
-        controller.prefs.panelSizes = ["ask": CGSize(width: 440, height: 380)]
+        controller.prefs.panelSize = Preferences.smallestPanel
         controller.start()
         controller.showPanel(.ask)
         await pause(400)
@@ -452,7 +452,7 @@ extension Drive {
     /// The tabs in any order.
     static func arranging() async throws {
         let controller = try await makeController(demo: true, line: PretendLine())
-        controller.prefs.panelSizes = Dictionary(uniqueKeysWithValues: AppModel.Tab.allCases.map { ($0.rawValue, CGSize(width: $0 == .tasks ? 500 : 440, height: 380)) })
+        controller.prefs.panelSize = Preferences.smallestPanel
         controller.start()
         controller.showPanel(.ideas)
         await pause(500)

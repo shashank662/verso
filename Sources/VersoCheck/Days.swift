@@ -56,7 +56,7 @@ extension Drive {
         expect(icon.stance == usual && accent == controller.model.accent, "the same stance and accent in both")
         controller.celebrate(now: day(23))
         await eventually("dressed at midnight") { icon.outfitExtent != nil }
-        prefs.panelSizes[AppModel.Tab.ideas.rawValue] = CGSize(width: 440, height: 380)
+        prefs.panelSize = Preferences.smallestPanel
         controller.showPanel(.ideas, settings: true)
         if let panel = controller.panel {
             let hands = Hands(window: panel)
@@ -124,7 +124,7 @@ extension Drive {
         prefs.become("Blue")
         prefs.usesBubble = true
         prefs.wrapsUp = false
-        prefs.panelSizes[AppModel.Tab.ideas.rawValue] = CGSize(width: 440, height: 380)
+        prefs.panelSize = Preferences.smallestPanel
         func day(_ n: Int) -> Date { Due(text: "2026-12-\(n)")!.date(calendar: controller.store.calendar) }
         controller.start(now: day(18))
         icon.setMoving(true)

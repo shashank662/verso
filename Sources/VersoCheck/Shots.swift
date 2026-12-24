@@ -14,7 +14,7 @@ enum Shots {
         controller.prefs.opacity = 1    // glass only exists on a real screen
         // Every page in a window of this size, such as "440x380"
         if let size = ProcessInfo.processInfo.environment["VERSO_SIZE"]?.split(separator: "x").compactMap({ Double($0) }), size.count == 2 {
-            for tab in AppModel.Tab.allCases { controller.prefs.panelSizes[tab.rawValue] = CGSize(width: size[0], height: size[1]) }
+            controller.prefs.panelSize = CGSize(width: size[0], height: size[1])
         }
         try? await Task.sleep(for: .milliseconds(150))
         func wanted(_ screen: String) -> Bool { only.map { $0.split(separator: ",").contains { screen.contains($0) } } ?? true }
