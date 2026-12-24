@@ -540,6 +540,11 @@ public final class AppModel {
     /// When it is the turn of what belongs to one part of the day, such as private mail. nil while it is.
     func opens(_ profile: Profile?, after now: Date = .now) -> Date? { profile.flatMap { prefs.calendarChoices.opens($0, after: now, chosen: calendars.chosen, calendar: calendar) } }
     func opens(_ watch: Watch, after now: Date = .now) -> Date? { opens(profile(of: watch), after: now) }
+    func value(of watch: Watch) -> String? {
+        guard opens(watch, after: max(now, .now)) == nil, watch.rule != .outage || watch.state.holds != true else { return nil }
+        return watch.state.value
+    }
+
     /// The watches from the other part of the day.
     private var waitingWatches: Set<Int> { Set(store.watches.filter { opens($0, after: max(now, .now)) != nil }.map(\.id)) }
     func isHeldBack(_ alert: Alert) -> Bool { alert.watchID.map(waitingWatches.contains) ?? false }

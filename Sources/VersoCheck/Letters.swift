@@ -94,6 +94,15 @@ extension Drive {
         expect(controller.notes.isEmpty && store.alerts.isEmpty, "nothing is said about what was there before")
         await eventually("from now on he looks at the clock when one part of the day is over") { model.nextTurn < .distantFuture && controller.ringTimer.map { $0.fireDate <= model.nextTurn + 1 } == true }
         sees = await hands.sees("Important mail, after work · every 2 minutes"); expect(sees, "the list says what it does")
+        model.searchText = store.watches[0].name
+        model.isSearching = true
+        func showsCount() -> Bool { hands.things().contains { $0.label.contains("1 important mail") || $0.value.contains("1 important mail") } }
+        await eventually("search shows the inbox count in personal time", showsCount)
+        turn(.work)
+        await pause()
+        expect(hands.find(store.watches[0].name) != nil && !showsCount(), "search hides the private count during work")
+        model.isSearching = false
+        turn(.personal)
         // The hours can be changed without any calendars, and the icon knows about them.
         expect(controller.iconWindow.icon.makeMenu().items.contains { $0.title == "Profile" }, "the menu of the icon has the two profiles")
         controller.showPanel(settings: true)
