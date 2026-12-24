@@ -156,6 +156,12 @@ struct AssistantReaderTests {
         #expect(read(.antigravity, [agyStart(), agyEnd("", reason: "print_timeout")]) == [.failed(AssistantReader.tooLong)])
     }
 
+    @Test func signingIn() {
+        #expect(AssistantTools.explained("not logged in", .claude) == "Claude isn’t signed in on this Mac. Open Terminal, type claude and sign in there.")
+        #expect(AssistantTools.explained("not logged in", .chatgpt) == "ChatGPT isn’t signed in on this Mac. Open its app and sign in there.")
+        #expect(AssistantTools.explained("not logged in", .antigravity) == "Antigravity isn’t signed in on this Mac. Open Terminal, type agy login and sign in there.")
+    }
+
     @Test func theQuestionIsNeverAnArgument() {
         for assistant in Assistant.allCases {
             for session in ["", "0199-abc"] {

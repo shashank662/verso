@@ -12,6 +12,10 @@ final class AskDesk {
 
     /// Those that are on this Mac.
     private(set) var assistants: [Assistant] = []
+    private(set) var signedOut: Set<Assistant> = []
+    var showsAssistants = false
+    @ObservationIgnored private var checking: [Assistant: Task<Void, Never>] = [:]
+    @ObservationIgnored private var checkAfter: [Assistant: ContinuousClock.Instant] = [:]
     /// The chat on screen. nil is the list, where new ones begin.
     private(set) var open: Int?
     /// What was said in it.
@@ -77,6 +81,27 @@ final class AskDesk {
     func body(of message: ChatMessage) -> String { live[message.id] ?? message.body }
 
     func draft(_ chat: Int = 0) -> Binding<String> { Binding { self.drafts[chat] ?? "" } set: { self.drafts[chat] = $0.isEmpty ? nil : $0 } }
+
+    /// Only while somebody is looking. Even a look writes a log file in Antigravity.
+    func checkSignIns(_ visible: [Assistant]) {
+        for (who, check) in checking where !visible.contains(who) { check.cancel() }
+        for who in visible where who != .t3code && checking[who] == nil {
+            if let next = checkAfter[who], next > .now { continue }
+            checkAfter[who] = .now + .seconds(3)
+            checking[who] = Task { [weak self, line] in
+                defer { self?.checking[who] = nil }
+                guard !Task.isCancelled else { return }
+                let result = await line.isSignedIn(who)
+                guard !Task.isCancelled else { return }
+                self?.remember(who, signedIn: result)
+            }
+        }
+    }
+
+    private func remember(_ who: Assistant, signedIn: Bool?) {
+        checkAfter[who] = .now + .seconds(signedIn == true ? 60 : 3)
+        if signedIn == false { signedOut.insert(who) } else { signedOut.remove(who) }
+    }
 
     // MARK: Asking
 
@@ -204,7 +229,12 @@ final class AskDesk {
                 showing[answer] = nil
                 if let text = newest[answer], live[answer] != text { live[answer] = text }
             }
-        case .done: settle(answer, attempt, .done, "")
+        case .done:
+            if let who = store.chats.first(where: { $0.id == work.chat })?.assistant {
+                checking[who]?.cancel()    // an older look must not undo what the answer proves
+                remember(who, signedIn: true)
+            }
+            settle(answer, attempt, .done, "")
         case .asks: settle(answer, attempt, .asks, "")
         case .failed(let problem):
             // It certainly hasn't arrived, so it can simply be asked again.
@@ -365,6 +395,7 @@ final class AskDesk {
 
     /// Verso is about to end. The tools must not go on without it, and what has been said so far is kept.
     func leave() {
+        checkSignIns([])
         looking?.cancel()
         saveAgain()
         for (answer, work) in running {
@@ -380,6 +411,7 @@ final class AskDesk {
 /// Nobody at the other end.
 struct DeadLine: AssistantLine {
     func isHere(_ assistant: Assistant) -> Bool { false }
+    func isSignedIn(_ assistant: Assistant) async -> Bool? { nil }
     func ask(_ question: AssistantQuestion, heard: @escaping Heard) async { heard(.failed("There is nobody to ask.")) }
     func follow(_ session: String, run: String, heard: @escaping Heard) async { heard(.failed("There is nobody to ask.")) }
     func find(_ question: AssistantQuestion, since: Date, known: Set<String>) async -> AssistantFind { .unknown("There is nobody to ask.") }

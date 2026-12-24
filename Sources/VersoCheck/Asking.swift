@@ -25,6 +25,14 @@ final class PretendLine: AssistantLine, @unchecked Sendable {
     var found: AssistantFind { get { lock.withLock { place } } set { lock.withLock { place = newValue } } }
     var searches: [AssistantQuestion] { lock.withLock { wanted } }
     func find(_ question: AssistantQuestion, since: Date, known: Set<String>) async -> AssistantFind { lock.withLock { wanted.append(question); return place } }
+
+    private var away: Set<Assistant> = [], checked: [Assistant] = []
+    var signedOut: Set<Assistant> { get { lock.withLock { away } } set { lock.withLock { away = newValue } } }
+    var looks: [Assistant] { lock.withLock { checked } }
+    func isSignedIn(_ assistant: Assistant) async -> Bool? {
+        lock.withLock { checked.append(assistant); return assistant == .t3code ? nil : !away.contains(assistant) }
+    }
+
     var calls: [Call] { lock.withLock { all } }
     var threads: Result<[AssistantThread], CheckProblem> { get { lock.withLock { list } } set { lock.withLock { list = newValue } } }
     var said: [AssistantThread.Said]? { get { lock.withLock { words } } set { lock.withLock { words = newValue } } }
@@ -77,7 +85,9 @@ enum Asking {
 extension Drive {
     /// Questions and answers, with the panel open and closed.
     static func asking() async throws {
+        try await signingIn()
         let line = PretendLine(), controller = try await makeController(demo: false, line: line)
+        line.signedOut = [.antigravity]
         controller.prefs.usesBubble = true
         controller.prefs.panelSize = Preferences.smallestPanel
         controller.start()
@@ -144,6 +154,7 @@ extension Drive {
         await hands.click("ChatGPT")
         await eventually("somebody else can be asked") { desk.current == .chatgpt && desk.entries.isEmpty }
         await hands.click("Antigravity")
+        await eventually("it says how to sign in, but asking is still possible") { hands.find(Assistant.antigravity.signedOut) != nil }
         await hands.click("Ask Antigravity…")
         _ = await hands.ready(with: "")
         await hands.type("Name a planet")
@@ -161,6 +172,7 @@ extension Drive {
         expect(await hands.sees("Mars.") && hands.find("Open in Antigravity") == nil && hands.find("Antigravity") != nil, "its app can’t show a chat, so there is no way there")
         model.deleteChat(store.chats[0].id)
         await eventually("(back in the list)") { desk.open == nil && desk.entries.isEmpty }
+        await eventually("an answer means it is signed in after all") { hands.find("Ask Antigravity…") != nil && hands.find(Assistant.antigravity.signedOut) == nil }
         await hands.click("Claude")
         await hands.click("What is **a monad**?")
         await eventually("a click opens a chat again") { desk.open == store.chats[0].id && desk.messages.count == 4 }
@@ -235,6 +247,55 @@ extension Drive {
         alone.start(); alone.showPanel(.ideas)
         expect(!alone.model.tabs.contains(.ask) && !alone.model.captureKinds.contains(.ask) && !alone.iconWindow.icon.makeMenu().items.contains { $0.title.contains("assistant") }, "nobody there, nothing to press")
         finish(alone)
+    }
+
+    private static func signingIn() async throws {
+        let line = PretendLine(), controller = try await makeController(demo: false, line: line)
+        defer { finish(controller) }
+        line.signedOut = [.antigravity]
+        controller.prefs.panelSize = Preferences.smallestPanel
+        controller.start()
+        let model = controller.model, desk = model.ask
+        model.show(.ask)
+        controller.preparePanel()
+        await pause()
+        expect(line.looks.isEmpty, "neither starting nor preparing the panel checks a sign-in")
+        controller.showPanel()
+        guard let panel = controller.panel else { return expect(false, "the panel opens") }
+        let hands = Hands(window: panel), warning = "Antigravity isn’t signed in on this Mac. Open Terminal, type agy login and sign in there."
+        await eventually("only the chosen assistant is checked") { line.looks == [.claude] }
+        controller.closePanel()
+        desk.current = .antigravity
+        await pause()
+        expect(line.looks == [.claude], "choosing while the panel is closed checks nothing")
+        controller.prefs.asks = false
+        controller.showPanel(.ask)
+        await pause()
+        expect(line.looks == [.claude], "nothing is checked when asking is off")
+        controller.prefs.asks = true
+        await eventually("the list says what to do") { hands.find(warning) != nil }
+        desk.current = .claude
+        await eventually("the warning belongs to just one assistant") { hands.find("Ask Claude…") != nil && hands.find(warning) == nil }
+        desk.current = .antigravity
+        await eventually("the warning is remembered too") { hands.find(warning) != nil }
+        expect(line.looks == [.claude, .antigravity], "switching straight back checks neither one again")
+
+        model.showsSettings = true
+        guard await hands.sees("Ask them from here"), let row = await hands.waitFor("Antigravity") else { return expect(false, "the assistants are in Settings") }
+        hands.scroll(to: row.frame)
+        await eventually("Settings checks the others and explains what is missing") {
+            line.looks.contains(.chatgpt) && hands.find("Sign in first") != nil && hands.find("Ready") != nil && hands.find(Assistant.antigravity.howToSignIn) != nil
+        }
+        let before = hands.find("T3 Code")?.frame
+        line.signedOut = []
+        await pause(3100)
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: panel)
+        await eventually("back from signing in, Settings knows it too") { hands.find("Sign in first") == nil && hands.find("Antigravity") != nil }
+        expect(before != nil && hands.find("T3 Code")?.frame == before, "the next row stays where it was at the smallest size")
+        model.showsSettings = false
+        desk.current = .antigravity
+        await eventually("the list has lost the warning too") { hands.find("Ask Antigravity…") != nil && hands.find(warning) == nil }
+        expect(line.looks.count(where: { $0 == .claude }) == 1 && line.looks.count(where: { $0 == .chatgpt }) == 1, "signed-in assistants are left alone")
     }
 
     /// Threads in T3 Code: they belong to a project, and go on whether or not Verso runs.

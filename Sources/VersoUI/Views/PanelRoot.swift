@@ -4,6 +4,13 @@ import SwiftUI
 /// Everything below the tabs.
 struct PanelRoot: View {
     @Bindable var model: AppModel
+    weak var window: NSWindow?
+
+    private var signIns: [Assistant] {
+        guard model.isOpen, model.ask.isAvailable else { return [] }
+        if model.showsSettings { return model.ask.showsAssistants ? model.ask.assistants : [] }
+        return model.ask.isWatched() ? [model.ask.current] : []
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -31,6 +38,14 @@ struct PanelRoot: View {
         .environment(\.accent, model.accent)
         .tint(model.accent.color)
         .background { shortcuts }
+        .onChange(of: signIns, initial: true) { model.ask.checkSignIns(window?.isKeyWindow == true ? signIns : []) }
+        // Signing in happens in another window. A pinned panel can stay open all the while.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+            if note.object as? NSWindow === window { model.ask.checkSignIns(signIns) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in
+            if note.object as? NSWindow === window { model.ask.checkSignIns([]) }
+        }
     }
 
     @ViewBuilder private var toast: some View {

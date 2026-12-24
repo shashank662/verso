@@ -121,12 +121,14 @@ struct SettingsView: View {
                         Toggle("Ask them from here", isOn: $prefs.asks).labelsHidden().toggleStyle(SwitchStyle())
                     }
                     if prefs.asks {
-                        ForEach(Assistant.allCases) { who in
-                            let isHere = model.ask.assistants.contains(who)
-                            row(who.title, note: isHere ? who == .t3code ? "Threads work in your real projects, as if you had started them there." : "Can’t see your files." : who.whereToGet) {
-                                Text(isHere ? "Ready" : "Not on this Mac").font(Theme.small).foregroundStyle(isHere ? Theme.good : Theme.ink3)
+                        VStack(spacing: 12) {
+                            ForEach(Assistant.allCases) { who in
+                                let (status, tint, note) = assistant(who)
+                                row(who.title, note: note) { Text(status).font(Theme.small).foregroundStyle(tint).fixedSize() }
                             }
                         }
+                        .onScrollVisibilityChange(threshold: 0.01) { model.ask.showsAssistants = $0 }
+                        .onDisappear { model.ask.showsAssistants = false }
                     }
                 }
                 section("Shortcuts that work in every app") {
@@ -201,6 +203,12 @@ struct SettingsView: View {
             .frame(maxWidth: 560).frame(maxWidth: .infinity)
         }
         .task { languages = await Transcriber.languages() }
+    }
+
+    private func assistant(_ who: Assistant) -> (String, Color, String) {
+        guard model.ask.assistants.contains(who) else { return ("Not on this Mac", Theme.ink3, who.whereToGet) }
+        if model.ask.signedOut.contains(who) { return ("Sign in first", Theme.warn, who.howToSignIn) }
+        return ("Ready", Theme.good, who == .t3code ? "Threads work in your real projects, as if you had started them there." : "Can’t see your files.")
     }
 
     private func section(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {

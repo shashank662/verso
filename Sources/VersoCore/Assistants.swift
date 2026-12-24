@@ -35,6 +35,15 @@ public enum Assistant: String, CaseIterable, Codable, Identifiable, Sendable {
         }
     }
 
+    public var howToSignIn: String {
+        switch self {
+        case .claude: "Open Terminal, type claude and sign in there."
+        case .antigravity: "Open Terminal, type agy login and sign in there."
+        case .chatgpt, .t3code: "Open its app and sign in there."
+        }
+    }
+    public var signedOut: String { "\(title) isn’t signed in on this Mac. \(howToSignIn)" }
+
     /// How the identifiers of its maker's apps begin. A question is only handed to one of those.
     public var maker: String { switch self { case .claude: "com.anthropic."; case .chatgpt: "com.openai."; case .antigravity: "com.google.antigravity"; case .t3code: "com.t3tools." } }
 
@@ -111,6 +120,8 @@ public struct AssistantThread: Identifiable, Hashable, Sendable {
 public protocol AssistantLine: Sendable {
     typealias Heard = @Sendable (AssistantEvent) -> Void
     func isHere(_ assistant: Assistant) -> Bool
+    /// nil when the tool can't say.
+    func isSignedIn(_ assistant: Assistant) async -> Bool?
     /// Asks, and returns once there is nothing more to come. Ends early, without another word, when the task is cancelled.
     func ask(_ question: AssistantQuestion, heard: @escaping Heard) async
     /// Goes on waiting for an answer in a chat that works alone.
@@ -363,10 +374,13 @@ public final class AssistantTools: AssistantLine {
     private let pauses: [Double]
     /// Where the tools keep what the user has set up for them.
     private let home: String
+    private let signInLimit: TimeInterval
 
     public convenience init(home: Home) { self.init(room: home.root.appending(path: "Chats", directoryHint: .isDirectory)) }
 
-    init(room: URL, pauses: [Double] = [1.5, 2, 3, 4, 6, 8, 12, 20, 30, 45, 60], home: String = NSHomeDirectory(), tool: @escaping @Sendable (Assistant) -> String? = \.tool) { (self.room, self.pauses, self.home, self.tool) = (room, pauses, home, tool) }
+    init(room: URL, pauses: [Double] = [1.5, 2, 3, 4, 6, 8, 12, 20, 30, 45, 60], home: String = NSHomeDirectory(), signInLimit: TimeInterval = 10, tool: @escaping @Sendable (Assistant) -> String? = \.tool) {
+        (self.room, self.pauses, self.home, self.signInLimit, self.tool) = (room, pauses, home, signInLimit, tool)
+    }
 
     public func isHere(_ assistant: Assistant) -> Bool { tool(assistant) != nil }
 
@@ -406,6 +420,21 @@ public final class AssistantTools: AssistantLine {
     private static let rules = #"{"modelProvider":"","toolPermission":"request-review","agentMode":"","allowNonWorkspaceAccess":false,"permissions":{"deny":["command(*)","unsandboxed(*)","read_file(*)","write_file(*)","read_url(*)","execute_url(*)","mcp(*)"]}}"#
     /// The search, and what is only about the chat itself. It adds some of those whatever the file says.
     static let harmless: Set = ["search_web", "manage_task", "update_steps", "ask_question", "send_message", "wait", "wait_5_seconds", "finish"]
+
+    public func isSignedIn(_ assistant: Assistant) async -> Bool? {
+        let words: [String]
+        switch assistant {
+        case .claude: words = ["auth", "status"]
+        case .chatgpt: words = ["login", "status"]
+        case .antigravity: words = ["login", "--status"]
+        case .t3code: return nil
+        }
+        guard !Task.isCancelled, let tool = tool(assistant), let place = prepare(for: assistant) else { return nil }
+        // Both streams can name the person signed in. Only the exit code comes back.
+        let output = await Shell.talk(tool, words, input: "", in: place.path, environment: Self.environment(), timeout: signInLimit, isUrgent: false)
+        guard !Task.isCancelled, !output.timedOut else { return nil }
+        return switch output.status { case 0: true; case 1: false; default: nil }
+    }
 
     /// How to ask. The question itself is never in here, because other programs can read the arguments of a command.
     ///
@@ -482,9 +511,9 @@ public final class AssistantTools: AssistantLine {
         func has(_ words: String...) -> Bool { words.contains { problem.localizedCaseInsensitiveContains($0) } }
         if has("unknown option", "unexpected argument", "unrecognized", "flags provided but not defined", "unknown agent") { return "Verso and this version of \(assistant.title) don’t fit together. Update both and try again." }
         return switch assistant {
-        case .claude where has("/login", "not logged in", "invalid api key", "authentication_error", "oauth token"): "Claude isn’t signed in on this Mac. Open Terminal, type claude and sign in there."
-        case .chatgpt where has("not logged in", "401 unauthorized", "codex login", "log in again", "sign in again"): "ChatGPT isn’t signed in. Open its app, sign in there and try again."
-        case .antigravity where has("authentication required", "authentication failed", "not signed in", "not logged in", "unauthenticated"): "Antigravity isn’t signed in on this Mac. Open Terminal, type agy login and sign in there."
+        case .claude where has("/login", "not logged in", "invalid api key", "authentication_error", "oauth token"): assistant.signedOut
+        case .chatgpt where has("not logged in", "401 unauthorized", "codex login", "log in again", "sign in again"): assistant.signedOut
+        case .antigravity where has("authentication required", "authentication failed", "not signed in", "not logged in", "unauthenticated"): assistant.signedOut
         case .antigravity where has("resource_exhausted", "quota"): "Your limit at Antigravity is used up for now. Try again later."
         // What Google said is in the middle of a longer line.
         case .antigravity: WatchJudge.clip(redacted(problem.firstMatch(of: /Message: (.+?), Status:/).map { String($0.output.1) } ?? problem), to: 300)

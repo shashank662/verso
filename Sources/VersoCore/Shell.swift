@@ -48,15 +48,16 @@ public enum Shell {
     }
 
     /// Runs a tool that talks while it works, and hands over every line as it comes. Cancelling the task ends the tool, and so does
-    /// `heard` when it returns false.
-    static func talk(_ tool: String, _ arguments: [String], input: String, in folder: String, environment: [String: String], timeout: TimeInterval, isUrgent: Bool = true, heard: @escaping @Sendable (String) -> Bool) async -> Output {
+    /// `heard` when it returns false. Without a listener, both streams go straight to /dev/null.
+    static func talk(_ tool: String, _ arguments: [String], input: String, in folder: String, environment: [String: String], timeout: TimeInterval, isUrgent: Bool = true, heard: (@Sendable (String) -> Bool)? = nil) async -> Output {
         let leash = Leash()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 // A thread of its own. This can take minutes, and the shared ones are few.
                 Thread.detachNewThread {
                     var rest = Data(), isEnough = false
-                    let output = spawn(tool, arguments, input: input, timeout: timeout, isUrgent ? QOS_CLASS_USER_INITIATED : QOS_CLASS_UTILITY, leash, folder: folder, environment: environment) { chunk in
+                    let output = spawn(tool, arguments, input: input, timeout: timeout, isUrgent ? QOS_CLASS_USER_INITIATED : QOS_CLASS_UTILITY, leash, folder: folder, environment: environment, discardOutput: heard == nil) { chunk in
+                        guard let heard else { return true }
                         rest.append(contentsOf: chunk)
                         while !isEnough, let end = rest.firstIndex(of: 10) {
                             isEnough = !heard(String(decoding: rest[..<end], as: UTF8.self))
@@ -65,7 +66,7 @@ public enum Shell {
                         if rest.count > 8 * 1024 * 1024 { rest = Data() }    // that is no line any more
                         return !isEnough
                     }
-                    if !isEnough, !rest.isEmpty { _ = heard(String(decoding: rest, as: UTF8.self)) }
+                    if let heard, !isEnough, !rest.isEmpty { _ = heard(String(decoding: rest, as: UTF8.self)) }
                     continuation.resume(returning: output)
                 }
             }
@@ -73,19 +74,23 @@ public enum Shell {
     }
 
     private static func spawn(_ program: String, _ words: [String], input: String?, timeout: TimeInterval, _ priority: qos_class_t, _ leash: Leash,
-                              folder: String = NSHomeDirectory(), environment own: [String: String]? = nil, heard: ((ArraySlice<UInt8>) -> Bool)? = nil) -> Output {
+                              folder: String = NSHomeDirectory(), environment own: [String: String]? = nil, discardOutput: Bool = false, heard: ((ArraySlice<UInt8>) -> Bool)? = nil) -> Output {
         var inPipe: [Int32] = [-1, -1]
         defer { for fd in inPipe where fd >= 0 { close(fd) } }
         var outPipe: [Int32] = [-1, -1], errPipe: [Int32] = [-1, -1]
         defer { for fd in outPipe + errPipe where fd >= 0 { close(fd) } }
-        guard pipe(&outPipe) == 0, pipe(&errPipe) == 0, input == nil || pipe(&inPipe) == 0 else { return failure("Could not start the command") }
+        guard discardOutput || (pipe(&outPipe) == 0 && pipe(&errPipe) == 0), input == nil || pipe(&inPipe) == 0 else { return failure("Could not start the command") }
 
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
         if input == nil { posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0) } else { posix_spawn_file_actions_adddup2(&actions, inPipe[0], 0) }
-        posix_spawn_file_actions_adddup2(&actions, outPipe[1], 1)
-        posix_spawn_file_actions_adddup2(&actions, errPipe[1], 2)
+        if discardOutput {
+            for fd: Int32 in [1, 2] { posix_spawn_file_actions_addopen(&actions, fd, "/dev/null", O_WRONLY, 0) }
+        } else {
+            posix_spawn_file_actions_adddup2(&actions, outPipe[1], 1)
+            posix_spawn_file_actions_adddup2(&actions, errPipe[1], 2)
+        }
         posix_spawn_file_actions_addchdir(&actions, folder)
 
         var attributes: posix_spawnattr_t?
@@ -110,8 +115,10 @@ public enum Shell {
         guard posix_spawn(&pid, program, &actions, &attributes, arguments, environment) == 0 else { return failure("Could not start the command") }
         leash.attach(pid)
         defer { leash.detach() }
-        close(outPipe[1]); outPipe[1] = -1
-        close(errPipe[1]); errPipe[1] = -1
+        if !discardOutput {
+            close(outPipe[1]); outPipe[1] = -1
+            close(errPipe[1]); errPipe[1] = -1
+        }
         var toWrite = Array((input ?? "").utf8)[...]
         if input != nil {
             // Only the command holds the reading end now, so writing fails once it has ended. That must not take the app down,
@@ -125,7 +132,7 @@ public enum Shell {
         var status: Int32 = 0
         var exited = false, timedOut = false, isEnough = false, pause: UInt64 = 1
         var deadline = DispatchTime.now().uptimeNanoseconds + UInt64(timeout * 1e9)
-        var open: [Int32] = [outPipe[0], errPipe[0]]
+        var open: [Int32] = discardOutput ? [] : [outPipe[0], errPipe[0]]
         var buffer = [UInt8](repeating: 0, count: 32 * 1024)
 
         while !open.isEmpty || !exited {

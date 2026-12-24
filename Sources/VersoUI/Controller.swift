@@ -1150,7 +1150,7 @@ public final class Controller {
         window.title = "Verso"
         window.minSize = Preferences.smallestPanel
         window.hasShadow = true
-        let page = ClickThroughHost(rootView: PanelRoot(model: model)), header = ClickThroughHost(rootView: PanelHeader(model: model))
+        let page = ClickThroughHost(rootView: PanelRoot(model: model, window: window)), header = ClickThroughHost(rootView: PanelHeader(model: model))
         (page.sizingOptions, header.sizingOptions) = ([], [])
         window.fill(with: page, corner: 16, header: header, top: PanelHeader.height)
         window.onCancel = { [weak self] in self?.escape() }

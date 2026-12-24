@@ -94,18 +94,51 @@ final class AssistantToolsTests: HomeTest {
     private var room: URL { file("Chats") }
 
     /// A tool that writes down how it was called and then does what the test says.
-    private func pretend(_ script: String) throws -> AssistantTools {
+    private func pretend(_ script: String, signInLimit: TimeInterval = 10) throws -> AssistantTools {
         let tool = file("tool")
         try Data("#!/bin/sh\nhere='\(home.root.path)'\nn=$(($(cat \"$here/count\" 2>/dev/null || echo 0) + 1)); echo $n > \"$here/count\"\nprintf '%s\\n' \"$@\" > \"$here/arguments-$n\"\nenv > \"$here/env\"; pwd > \"$here/folder\"\n\(script)\n".utf8).write(to: tool)
         chmod(tool.path, 0o700)
         let path = tool.path
-        return AssistantTools(room: room, pauses: [0.02], home: home.root.path) { _ in path }
+        return AssistantTools(room: room, pauses: [0.02], home: home.root.path, signInLimit: signInLimit) { _ in path }
     }
     private func written(_ name: String) -> String { ((try? String(contentsOf: file(name), encoding: .utf8)) ?? "").trimmingCharacters(in: .newlines) }
     private func ask(_ tools: AssistantTools, _ question: AssistantQuestion) async -> [AssistantEvent] {
         heard.removeAll()
         await tools.ask(question) { [heard] in heard.add($0) }
         return heard.all
+    }
+
+    @Test func signInStatus() async throws {
+        let tools = try pretend("""
+            echo ignored
+            echo ignored >&2
+            exit $((n - 1))
+            """)
+        #expect(await tools.isSignedIn(.claude) == true)
+        #expect(written("arguments-1") == "auth\nstatus" && written("folder").hasSuffix("/Chats"))
+        #expect(written("env").contains("NO_COLOR=1") && !written("env").contains("CLAUDECODE="))
+        #expect(await tools.isSignedIn(.chatgpt) == false)
+        #expect(written("arguments-2") == "login\nstatus")
+        #expect(await tools.isSignedIn(.antigravity) == nil)
+        #expect(written("arguments-3") == "login\n--status" && written("folder").hasSuffix("/Chats/Antigravity"))
+        #expect(await tools.isSignedIn(.t3code) == nil)
+        #expect(written("count") == "3")
+        #expect(await AssistantTools(room: room) { _ in nil }.isSignedIn(.claude) == nil)
+    }
+
+    @Test func signInKeepsNothingItPrints() async {
+        let output = await Shell.talk("/bin/sh", ["-c", "echo one; echo two >&2; exit 1"], input: "", in: home.root.path, environment: AssistantTools.environment(), timeout: 2)
+        #expect(output.status == 1 && output.out.isEmpty && output.err.isEmpty)
+    }
+
+    @Test func signInDoesNotWaitForever() async throws {
+        let tools = try pretend("sleep 5; exit 1", signInLimit: 0.2)
+        #expect(await tools.isSignedIn(.antigravity) == nil)
+        let count = written("count"), ready = try pretend("exit 0")
+        let check = Task { await ready.isSignedIn(.chatgpt) }
+        check.cancel()
+        #expect(await check.value == nil)
+        #expect(written("count") == count)
     }
 
     private static let hello = #"""

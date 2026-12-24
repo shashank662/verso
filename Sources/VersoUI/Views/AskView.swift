@@ -63,7 +63,7 @@ private struct ChatList: View {
             }
             .padding(.horizontal, Theme.gutter).padding(.bottom, 10)
             AssistantChips(model: model).padding(.horizontal, Theme.gutter).padding(.bottom, 8)
-            if let problem = desk.threadsProblem { Text(problem).font(Theme.small).foregroundStyle(Theme.warn).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Theme.gutter).padding(.bottom, 8) }
+            if let problem = desk.signedOut.contains(desk.current) ? desk.current.signedOut : desk.threadsProblem { Text(problem).font(Theme.small).foregroundStyle(Theme.warn).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Theme.gutter).padding(.bottom, 8) }
             if desk.needsFolder {
                 EmptyNote(title: "Which project?", text: "Threads in T3 Code belong to a project. Choose the folder of one that you have there.")
                 Button("Choose a project…") { model.chooseFolder() }.buttonStyle(PrimaryButtonStyle()).padding(.top, -44)
