@@ -314,9 +314,11 @@ struct GitLabTests {
         }
         serve(1...23, after: 0, status: 503)
         #expect(await clock.look().alert == nil && clock.watch.state.seenItems == [])
+        #expect(clock.watch.state.gitlab?.held?.count == 5, "only the first five were asked")
         let held = clock.watch.state.gitlab?.askedAt
         serve(1...23, after: 120)
         #expect(await clock.look().alert?.title == "20 pipelines passed" && clock.watch.state.gitlab?.askedAt == held)
+        #expect(clock.watch.state.gitlab?.held == nil, "the last three haven't been asked about yet")
         #expect(await clock.look().alert?.title == "1 pipeline failed, 2 pipelines passed")
         #expect(clock.watch.state.gitlab?.askedAt == start + 120 && clock.watch.state.seenItems?.count == 23)
         #expect(await clock.look().alert == nil)
@@ -327,6 +329,27 @@ struct GitLabTests {
         }
         server.answer { $0.path.contains("recent") ? .text(Self.answer([Self.pipeline(30, "FAILED", failed: ["deploy"])])) : .text("", status: 503) }
         #expect(await clock.look().alert?.title == "quiz: pipeline failed")
+    }
+
+    @Test func eachPipelineGetsItsOwnWait() async throws {
+        let start = try Date("2026-12-24T08:00:00Z", strategy: .iso8601)
+        let server = try TestServer { _ in .text(Self.answer([]), headers: ["Date": Self.header(start)]) }
+        let clock = Clock(server)
+        await clock.look()
+        func serve(_ ids: [Int], after: Double) {
+            let list = Self.answer(ids.map { Self.pipeline($0, "SUCCESS") })
+            server.answer { $0.path.contains("recent") ? .text(list, headers: ["Date": Self.header(start + after)]) : .text("", status: 503) }
+        }
+        serve([1], after: 10)
+        #expect(await clock.look().alert == nil)
+        serve([1, 2], after: 911)
+        #expect(await clock.look().alert?.link?.hasSuffix("/pipelines/1") == true)
+        #expect(clock.watch.state.gitlab?.askedAt == start)
+        #expect(clock.watch.state.gitlab?.held == ["2-SUCCESS-2026-12-23T10:00:00Z": start + 911])
+        serve([2], after: 1810)
+        #expect(await clock.look().alert == nil)
+        serve([2], after: 1812)
+        #expect(await clock.look().alert?.link?.hasSuffix("/pipelines/2") == true)
     }
 
     /// A server that means no good, or has gone mad.

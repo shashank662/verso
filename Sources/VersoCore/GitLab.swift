@@ -28,8 +28,8 @@ public struct GitLabMemory: Hashable, Codable, Sendable {
     public var talks: [String: Talk]?
     /// Requests whose comments didn't arrive or didn't fit.
     var waiting: [String]?
-    /// Since when finished pipelines wait for word of their steps.
-    var heldSince: Date?
+    /// The first unanswered question about each pipeline's steps, in server time.
+    var held: [String: Date]?
 }
 
 /// The user's own pipelines and to-dos on a GitLab server.
@@ -147,6 +147,13 @@ public enum GitLab {
     /// Nobody waits longer than this for steps that don't come.
     static let patience: TimeInterval = 900
 
+    /// A finish beyond this check's limit waits too, but its clock only starts when we ask.
+    static func waits(_ id: String, since: Date?, asked: Bool, served: Date, held: inout [String: Date]) -> Bool {
+        if let since, served.timeIntervalSince(since) > patience { return false }
+        held[id] = since ?? (asked ? served : nil)
+        return true
+    }
+
     /// A green pipeline can hide a failed deployment. Ask separately, five at a time, or the question gets too large.
     static func steps(_ pending: [Answer.Pipeline], server: String) -> String? {
         let parts = pending.prefix(5).enumerated().compactMap { i, pipeline -> String? in
@@ -179,8 +186,11 @@ public enum GitLab {
         }
         // Without its steps, one that failed to deploy would pass for a good one. So it comes with one of the next looks. What is red
         // already is told at once.
-        let isPatient = memory?.heldSince.map { served.timeIntervalSince($0) <= patience } ?? true
-        let waiting = Set(pending.dropFirst(isPatient ? answered : asked).filter { $0.status != "FAILED" }.map(\.id))
+        var held = [String: Date](), waiting = Set<String>()
+        for (i, pipeline) in pending.enumerated().dropFirst(answered) where pipeline.status != "FAILED" {
+            let key = id(pipeline)
+            if waits(key, since: memory?.held?[key], asked: i < asked, served: served, held: &held) { waiting.insert(pipeline.id) }
+        }
         let news = finished.filter { !waiting.contains($0.1.id) }.map { news(about: $1, in: $0, root, steps[$1.id]) }
             + todos.filter { number($0.id) > last && !doubles($0) && !isKnown($0, by: failed) }.map(news)
         var details: [Detail] = []
@@ -192,7 +202,7 @@ public enum GitLab {
         let isEverything = isWhole && content.recent?.nodes != nil && content.currentUser?.todos?.nodes != nil && (memory?.projects.isEmpty != false || content.known?.nodes != nil)
         var new = GitLabMemory(account: content.currentUser?.username ?? "")
         new.askedAt = isEverything && waiting.isEmpty ? served : memory?.askedAt
-        new.heldSince = waiting.isEmpty ? nil : memory?.heldSince ?? served
+        new.held = held.isEmpty ? nil : held
         new.lastTodo = max(memory?.lastTodo ?? 0, todos.map { number($0.id) }.max() ?? 0)
         if enabled {
             if isWhole, let nodes = content.currentUser?.authoredMergeRequests?.nodes, !nodes.contains(where: { $0 == nil }) {
@@ -292,6 +302,7 @@ public enum GitLab {
             if has(request.title) || has(request.project) || has(request.number) || has(request.link) || has(request.key) || change.remarks.contains(where: has)
                 || change.approvals?.contains(where: { has($0.user) || has($0.name) || has($0.text) }) == true { return true }
         }
+        if finding.gitlab?.held?.keys.contains(where: has) == true || finding.github?.held?.keys.contains(where: has) == true { return true }
         if finding.gitlab?.waiting?.contains(where: has) == true || finding.github?.waiting?.contains(where: has) == true { return true }
         if has(finding.github?.account) || finding.github?.projects?.contains(where: has) == true { return true }
         return has(finding.gitlab?.account) || finding.gitlab?.projects.contains { has($0) } == true

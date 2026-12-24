@@ -307,9 +307,25 @@ struct GitHubTests {
             }
             let (found, saved) = try await api.look(memory, now: when + 120, comments: false)
             #expect(found.news?.count == (age > 900 ? 1 : 0))
-            #expect(saved.askedAt == (age > 900 ? when + 120 : when) && saved.heldSince == (age > 900 ? nil : first))
+            #expect(saved.askedAt == (age > 900 ? when + 120 : when) && saved.held == (age > 900 ? nil : ["team/book:abc:1.1:SUCCESS": first]))
             memory = saved
         }
+    }
+
+    @Test func eachBuildGetsItsOwnWait() async throws {
+        let when = try now, memory = GitHubMemory(account: "sam", askedAt: when)
+        var replies = ["/user": user, repos: book, mine: runs([run(1)]), reviews: #"{"items":[]}"#, jobs(1): "503"]
+        let first = try await source(replies).look(memory, now: when, comments: false)
+        #expect(first.finding.news == [])
+        replies[mine] = runs([run(1), run(2, sha: "def")])
+        replies[jobs(2)] = "503"
+        let second = try await source(replies).look(first.memory, now: when + 901, comments: false)
+        #expect(second.finding.news?.map(\.id) == ["team/book:abc:1.1:SUCCESS"])
+        #expect(second.memory.askedAt == when && second.memory.held == ["team/book:def:2.1:SUCCESS": when + 901])
+        replies[jobs(2)] = job("deploy_prod", "failure")
+        let last = try await source(replies).look(second.memory, now: when + 950, known: second.finding.news?.map(\.id), comments: false)
+        #expect(last.memory.held == nil)
+        #expect(last.finding.news?.filter { !$0.isLate }.map(\.alert.title) == ["book: deploy to production failed"])
     }
 
     @Test func partialAnswers() async throws {
