@@ -272,7 +272,8 @@ struct PinLabel {
             detail = "\(row.state.name) \(number) · \(row.state.ref)"
             place = everyone ? row.author?.first ?? "" : ""
         } else {
-            detail = row.state.title
+            // Why it failed or waits says more than what is in it.
+            detail = row.state.note.isEmpty ? row.state.title : row.state.note
             place = row.state.place
         }
     }
