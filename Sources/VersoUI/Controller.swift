@@ -867,12 +867,18 @@ public final class Controller {
                     target = folder.appending(path: "\(pose.rawValue)-\(UUID().uuidString.prefix(8)).\(url.pathExtension.lowercased())")
                     try FileManager.default.copyItem(at: url, to: target)
                 }
-                do { _ = try IconLoader.load(target, size: 76, scale: 2, background: background) } catch {
+                do {
+                    // One that is meant for resting must not take the place of a celebration.
+                    if !Resting.applies(to: target), let (day, isForRest) = Pose.sheet(url.deletingPathExtension().lastPathComponent), day == pose, isForRest {
+                        throw CheckProblem("Its first three pictures have to be the same drawing, and only the eyelids may change.")
+                    }
+                    _ = try IconLoader.load(target, size: 76, scale: 2, background: background)
+                } catch {
                     try? FileManager.default.removeItem(at: target)
                     throw error
                 }
                 return .success(target.lastPathComponent)
-            } catch { return .failure(CheckProblem((error as? IconProblem)?.message ?? error.localizedDescription)) }
+            } catch { return .failure(error as? CheckProblem ?? CheckProblem((error as? IconProblem)?.message ?? error.localizedDescription)) }
         }.value
     }
 
@@ -1192,7 +1198,7 @@ public final class Controller {
         showing = note
         let isSpoken = !note.isSaid && !Motion.isReduced
         if let i = notes.firstIndex(of: note) { notes[i].isSaid = true }
-        let host = ClickThroughHost(rootView: SpeechBubble(note: note, model: model, isSpoken: isSpoken, isPainted: paint != nil, close: { [weak self] in self?.dismiss(note) },
+        let host = ClickThroughHost(rootView: SpeechBubble(note: note, model: model, isSpoken: isSpoken, isPainted: paint != nil, close: { [weak self] in self?.dismiss(note) }, clearAll: { [weak self] in self?.dismissAll() },
                                                            answered: { [weak self] in self?.farewell = .taken }, dragged: { [weak self] in self?.bubbleDragged(note, isOver: $0) },
                                                            showAll: { [weak self] in self?.dismiss(note); self?.showPanel(.tasks) },
                                                            resized: { [weak self] in self?.fitBubble() }))
@@ -1292,6 +1298,16 @@ public final class Controller {
     func dismiss(_ note: SpeechNote) {
         model.calendars.settle(notes.first { $0.id == note.id }?.mentions ?? [])
         notes.removeAll { $0.id == note.id }
+        showNote()
+    }
+
+    /// Everything that is waiting to be said goes at once. It all stays in its list: a reminder isn't ticked off by this, and what an
+    /// assistant has answered still counts as new. What belongs to the other part of the day isn't mentioned, and comes when it is time.
+    func dismissAll() {
+        let all = open, gone = Set(all.map(\.id))
+        model.calendars.settle(all.flatMap(\.mentions))
+        all.flatMap(\.alerts).forEach(store.markAlertSeen)
+        notes.removeAll { gone.contains($0.id) }
         showNote()
     }
 

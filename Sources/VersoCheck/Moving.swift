@@ -449,7 +449,7 @@ extension Drive {
         // Two more
         controller.announce([try await alert(controller, "Second"), try await alert(controller, "Third")])
         expect(controller.notes.count == 3 && model.notesWaiting == 2 && controller.notes[0].title == "The number changed", "others wait their turn", "\(controller.notes.map(\.title))")
-        expect(await hands.sees("+2"), "and the bubble says how many")
+        expect(await hands.sees("Clear all 3"), "and the bubble says how many")
         await hands.click("Dismiss")
         await eventually("the next one is said") { controller.notes.count == 2 && window.icon.isTalking && window.talkingUntil > .now }
         expect(await hands.sees("Second"), "in the same bubble")
@@ -511,6 +511,22 @@ extension Drive {
         expect(bubble.isVisible && window.talkingUntil < .now, "and the same when the icon is told never to move")
         controller.notes.forEach(controller.dismiss)
         controller.prefs.motion = .always
+
+        // Everything at once
+        store.markAlertsSeen()
+        let ring = Date.now.addingTimeInterval(-60), reminder = store.addReminder(title: "Call back", due: Due(ring, hasTime: true, calendar: store.calendar)) ?? 0
+        controller.lookAtClock(now: ring.addingTimeInterval(-120)); controller.lookAtClock()
+        controller.announce([try await alert(controller, "One", level: .warning), try await alert(controller, "Two", level: .warning)])
+        expect(controller.notes.map(\.title) == ["Call back", "One", "Two"] && model.waiting == 3, "(three are waiting)", "\(controller.notes.map(\.title)), \(model.waiting)")
+        expect(await hands.sees("Clear all 3"), "a stack can be cleared")
+        if let folder = ProcessInfo.processInfo.environment["VERSO_SNAPS"] { await pause(2500); Shell2.shoot(bubble, "\(folder)/clear-all.png") }
+        await hands.click("Clear all 3")
+        await eventually("one click puts all of it away") { controller.notes.isEmpty && !bubble.isVisible }
+        expect(store.alerts.allSatisfy(\.seen) && store.reminders.contains { $0.id == reminder } && model.waiting == 1, "the alerts are seen, and the reminder is still to be done", "\(model.waiting)")
+        controller.announce([try await alert(controller, "On its own")])
+        expect(bubble.isVisible && hands.find("Clear all") == nil, "a single one has its cross and no more")
+        controller.notes.forEach(controller.dismiss)
+        store.delete(.reminder(reminder))
 
         // Missed while it was not running
         let due = Date.now.addingTimeInterval(-600)

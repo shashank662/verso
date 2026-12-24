@@ -135,8 +135,9 @@ extension Drive {
         expect(controller.notes.count == 1, "without being forgotten")
         controller.say(SpeechNote(title: "Something about work", lasts: 6))
         await eventually("it keeps nothing else waiting") { controller.bubble?.isVisible == true && model.notesWaiting == 0 }
-        controller.notes.filter { $0.title == "Something about work" }.forEach(controller.dismiss)
-        await pause(200)
+        controller.say(SpeechNote(title: "One more thing about work"))
+        if let bubble = controller.bubble { await Hands(window: bubble).click("Clear all 2") }
+        await eventually("clearing all of it doesn’t touch what nobody knows about") { controller.notes.map(\.title) == ["2 new mails"] && controller.bubble?.isVisible == false && store.alerts.contains { !$0.seen } }
 
         // Nor does the panel say a word about it
         model.show(.ideas)

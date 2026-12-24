@@ -89,6 +89,8 @@ struct SpeechBubble: View {
     var isSpoken = false
     var isPainted = false
     let close: () -> Void
+    /// This one and everything behind it.
+    var clearAll: () -> Void = {}
     /// Something was pressed, and Verso is about to do it.
     var answered: () -> Void = {}
     /// A hand has hold of it and moves, or lets go.
@@ -119,7 +121,10 @@ struct SpeechBubble: View {
                 if let tint = note.tint, !isPainted { Circle().fill(tint).frame(width: 7, height: 7) }
                 Text(note.title).font(isPainted ? .system(size: 14.5, weight: .semibold, design: .serif) : .system(size: 13.5, weight: .semibold, design: .rounded)).textRenderer(words(0)).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
-                if model.notesWaiting > 0 { Text("+\(model.notesWaiting)").font(Theme.small).foregroundStyle(Theme.ink3).help("\(model.notesWaiting) more after this one") }
+                if model.notesWaiting > 0 {
+                    Button("Clear all \(model.notesWaiting + 1)", action: clearAll).buttonStyle(.plain).font(Theme.small).foregroundStyle(Theme.ink3).lineLimit(1).fixedSize()
+                        .help("\(model.notesWaiting) more after this one. All of it stays in its list")
+                }
                 IconButton(symbol: "xmark", name: "Dismiss", tint: Theme.ink3, size: 18, action: close)
             }
             if !note.text.isEmpty { Text(note.text).font(.system(size: 12.5)).foregroundStyle(Theme.ink2).textRenderer(words(1)).lineLimit(4).fixedSize(horizontal: false, vertical: true) }

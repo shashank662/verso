@@ -58,9 +58,8 @@ enum SpriteSheet {
         if let grid = grid(of: pixels) { frames = cut(pixels, grid, stands: pose != .held) } else if let single = trimmed(pixels) { frames = [single] } else { return nil }
         guard !frames.isEmpty else { return nil }
         var rest = pose == .idle ? restingPoses(frames) : nil
-        if Pose.festive.contains(pose), let blink = blink(frames), blink.isResting {
-            rest = restingSequence(frames)
-        }
+        if let poses = rest, let blink = Blink(poses.map(\.image)), blink.closes { rest = Array(zip(blink.poses, poses.map(\.seconds))) }
+        if Pose.festive.contains(pose), let blink = blink(frames), blink.isResting { rest = restingSequence(blink.poses + frames[3...]) }
         let target = folder.appending(path: "\(pose.rawValue)-\(UUID().uuidString.prefix(8))" + (rest == nil ? ".png" : Resting.mark))
         try write(rest ?? sequence(frames, for: pose), to: target)
         return target
@@ -277,14 +276,9 @@ enum SpriteSheet {
         return ink == 0 ? 1 : Double(changed) / Double(ink)
     }
 
-    /// Cutting has already lined up the feet. A mask may hide the blink completely.
-    static func blink(_ frames: [CGImage]) -> (isResting: Bool, closes: Bool)? {
-        guard frames.count == 7, let a = sample(frames[0]), let b = sample(frames[1]), let c = sample(frames[2]) else { return nil }
-        let change = max(difference(a, b), difference(a, c), difference(b, c))
-        guard change <= 0.08 else { return (false, false) }
-        let closes = Outfit.Face(Array(frames.prefix(3)))?.concentrated == true
-        return (closes || change < 0.005, closes)
-    }
+    /// Whether a sheet for a special day shows the character at rest. nil when it isn't one of seven pictures. An eighth is an extra
+    /// that nobody has asked for.
+    static func blink(_ frames: [CGImage]) -> Blink? { 7...8 ~= frames.count ? Blink(Array(frames.prefix(3))) : nil }
 
     // MARK: Timing
 
