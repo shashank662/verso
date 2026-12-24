@@ -61,6 +61,10 @@ extension Store {
                        Self.json(state), recheck ? Date?.none : old.nextCheckAt, watch.id)
             if fresh { try db.run("DELETE FROM watch_texts WHERE watch_id = ?", watch.id) }
             if old.source != watch.source { try db.run("DELETE FROM samples WHERE watch_id = ?", watch.id) }
+            if case .mail(let before, _) = old.source, case .mail(let after, _) = watch.source, before.lowercased() != after.lowercased() {
+                try db.run("DELETE FROM alerts WHERE watch_id = ?", watch.id)
+                try loadAlerts()
+            }
             try loadWatches()
             return true
         }
