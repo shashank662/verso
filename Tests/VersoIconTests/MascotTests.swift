@@ -88,6 +88,22 @@ private func difference(_ a: Pixels, _ b: Pixels) -> Double {
 
 @MainActor
 @Suite("Mascot", .serialized) struct MascotTests {
+    /// On his way to a screen with other pixels, Core Animation asks copies of its own how things look. Whoever changes one of
+    /// those is thrown out, and the app with them.
+    @Test func anotherScreen() throws {
+        let mascot = MascotLayer(size: 76), stage = try Stage(mascot)
+        for (i, scale) in [1.0, 2, 1, 2].enumerated() {
+            CATransaction.begin(); CATransaction.setDisableActions(false)
+            mascot.contentsScale = scale
+            CATransaction.commit(); CATransaction.flush()
+            _ = try stage.picture(at: 0.02 * Double(i))
+            #expect(mascot.presentation() != nil && mascot.contentsScale == scale)
+        }
+        var open = mascot.sublayers ?? [], scales = Set<CGFloat>()
+        while let layer = open.popLast() { scales.insert(layer.contentsScale); open += layer.sublayers ?? [] }
+        #expect(scales == [2], "every part of him is as sharp as he is")
+    }
+
     @Test("Moving twice is the same as moving once") func startTwice() {
         let spider = MascotLayer(size: 72)
         #expect(animations(spider).isEmpty)

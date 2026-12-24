@@ -290,6 +290,8 @@ final class IconView: NSView {
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        // On a screen with other pixels he is as sharp as it gets at once, not after a while.
+        CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
         badgeText.contentsScale = scale
         art.contentsScale = scale
     }

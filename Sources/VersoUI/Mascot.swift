@@ -41,6 +41,8 @@ public final class MascotLayer: CALayer {
         get { super.contentsScale }
         set {
             super.contentsScale = newValue
+            // While this is animated, Core Animation sets it on a copy of its own as well, and nothing below that may be changed.
+            guard parts != nil else { return }
             for layer in below { layer.contentsScale = newValue; layer.rasterizationScale = newValue }
         }
     }

@@ -300,7 +300,8 @@ extension Drive {
         expect(screen.insetBy(dx: -1, dy: -1).contains(window.pictureFrame), "it does not stay half off the screen", "\(window.pictureFrame)")
         controller.closePanel()
 
-        // Anything, in any order
+        // Anything, in any order. With a second display next to this one, it may well end up over there.
+        func isOnAScreen() -> Bool { NSScreen.screens.contains { $0.visibleFrame.insetBy(dx: -1, dy: -1).contains(window.pictureFrame) } }
         var dice = SystemRandomNumberGenerator()
         for round in 0..<480 {
             // Three times over, each with an end of its own.
@@ -308,7 +309,7 @@ extension Drive {
                 icon.release(clicks: 2, at: now)
                 controller.closePanel()
                 await rest()
-                expect(screen.insetBy(dx: -1, dy: -1).contains(window.pictureFrame), "whatever happens to it, it ends up on the screen", "\(window.pictureFrame)")
+                expect(isOnAScreen(), "whatever happens to it, it ends up on the screen", "\(window.pictureFrame)")
             }
             let point = CGPoint(x: Double.random(in: -200...screen.width + 200, using: &dice), y: Double.random(in: -200...screen.height + 200, using: &dice))
             switch Int.random(in: 0..<9, using: &dice) {
@@ -323,7 +324,7 @@ extension Drive {
         icon.release(clicks: 2, at: now)
         controller.closePanel()
         await rest()
-        expect(screen.insetBy(dx: -1, dy: -1).contains(window.pictureFrame), "whatever happens to it, it ends up on the screen", "\(window.pictureFrame)")
+        expect(isOnAScreen(), "whatever happens to it, it ends up on the screen", "\(window.pictureFrame)")
         finish(controller)
         expect(Motion.running == 0, "and nothing is left running")
     }
