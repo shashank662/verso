@@ -59,7 +59,7 @@ struct PanelRoot: View {
             }
             .padding(.horizontal, 16).frame(minHeight: 36)
             .background(Theme.ink, in: .capsule)
-            .padding(.bottom, 16).padding(.horizontal, 24)
+            .padding(.bottom, model.hasBar ? 68 : 16).padding(.horizontal, 24)
             .transition(Motion.isReduced ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             .id(toast.id)
             .accessibilityElement(children: .contain)

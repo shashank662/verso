@@ -12,6 +12,13 @@ struct SettingsView: View {
 
     init(model: AppModel) { (_model, _isAboutPhone) = (Bindable(model), State(initialValue: model.phone.isLookedFor)) }
 
+    func dropIcon(_ urls: [URL]) -> Bool {
+        guard let url = urls.first(where: \.isFileURL) else { return false }
+        if url.hasDirectoryPath || (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true { model.learnMoves(url) }
+        else { model.useIcon(url) }
+        return true
+    }
+
     var body: some View {
         @Bindable var prefs = model.prefs
         ScrollView {
@@ -32,7 +39,7 @@ struct SettingsView: View {
                     }
                     .padding(12).background(isDropping ? model.accent.color.opacity(0.14) : Theme.raised, in: .rect(cornerRadius: 12))
                     .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(isDropping ? model.accent.color : Theme.line, style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
-                    .dropDestination(for: URL.self) { urls, _ in guard let url = urls.first(where: \.isFileURL) else { return false }; model.useIcon(url); return true } isTargeted: { isDropping = $0 }
+                    .dropDestination(for: URL.self) { urls, _ in dropIcon(urls) } isTargeted: { isDropping = $0 }
                     if prefs.iconFile != nil {
                         row("Background") {
                             FilterChip(title: "Keep", isOn: prefs.iconBackground == .keep) { prefs.iconBackground = .keep }
@@ -76,11 +83,11 @@ struct SettingsView: View {
                     }
                 }
                 section("Special days") {
-                    row("Celebrate them", note: "One short greeting when you start your day.") {
+                    row("Celebrate them", note: "A greeting on the day, and an outfit from three days before. Off means none of it.") {
                         Toggle("Celebrate special days", isOn: $prefs.celebrates).labelsHidden().toggleStyle(SwitchStyle())
                     }
                     if prefs.celebrates {
-                        row("Dress up", note: "From three days before.") {
+                        row("Dress up", note: "Without it, there is only the greeting.") {
                             Toggle("Dress up", isOn: $prefs.dressesUp).labelsHidden().toggleStyle(SwitchStyle())
                         }
                         Text("Click a day to see it now. Right-click the ones you don’t celebrate.").font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)

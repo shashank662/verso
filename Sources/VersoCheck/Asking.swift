@@ -240,12 +240,21 @@ extension Drive {
         model.isSearching = true; model.searchText = "ganga"
         let found = await again.sees("Name a river"); expect(found, "search looks into answers")
         model.isSearching = false; model.searchText = ""
+        controller.prefs.asks = false
+        desk.show(first)
+        expect(!desk.begin("New?", shows: false), "a new question stays here while Ask is off")
+        if let answer = desk.messages.last { desk.retry(answer) }
+        expect(!desk.isBusy(first), "retry stays here too")
+        desk.show(store.chats.last?.id)
+        expect(!desk.reply("More?"), "a reply stays here too")
+        expect(desk.drafts[0] == "Precious words", "the question stays where it was typed")
         finish(controller)
 
         // Without anybody to ask there is nothing to see of it
         let alone = try await makeController(demo: false, line: PretendLine([]))
         alone.start(); alone.showPanel(.ideas)
         expect(!alone.model.tabs.contains(.ask) && !alone.model.captureKinds.contains(.ask) && !alone.iconWindow.icon.makeMenu().items.contains { $0.title.contains("assistant") }, "nobody there, nothing to press")
+        expect(alone.activeShortcuts["ask"] == nil, "there is no shortcut without an assistant")
         finish(alone)
     }
 
@@ -268,11 +277,18 @@ extension Drive {
         desk.current = .antigravity
         await pause()
         expect(line.looks == [.claude], "choosing while the panel is closed checks nothing")
+        let keys = controller.prefs.shortcuts
+        model.arrange([.reminders, .ask])
         controller.prefs.asks = false
+        await eventually("the hidden page gives way even with the panel closed") { model.tab == .reminders }
         controller.showPanel(.ask)
         await pause()
         expect(line.looks == [.claude], "nothing is checked when asking is off")
+        expect(model.tab == .reminders, "turning off Ask leaves the first visible tab open")
+        expect(controller.activeShortcuts["ask"] == nil && controller.prefs.shortcuts == keys, "the Ask shortcut is free but remembered")
         controller.prefs.asks = true
+        expect(controller.activeShortcuts == keys, "the saved combination comes back")
+        model.show(.ask)
         await eventually("the list says what to do") { hands.find(warning) != nil }
         desk.current = .claude
         await eventually("the warning belongs to just one assistant") { hands.find("Ask Claude…") != nil && hands.find(warning) == nil }

@@ -119,7 +119,7 @@ struct TalkTests {
         let now = try Date("2025-12-23T12:00:00Z", strategy: .iso8601)
         let old = GitLabMemory(account: "sam", askedAt: now, talks: [:])
         let query = GitLab.question(user: "sam", memory: old, size: .usual, now: now)
-        #expect(query.contains("authoredMergeRequests(state: opened, sort: UPDATED_DESC, first: 20) { nodes { id iid title webPath createdAt updatedAt userNotesCount project { name fullPath } approvedBy { nodes { username name } } } } } recent:"))
+        #expect(query.contains("authoredMergeRequests(state: opened, sort: UPDATED_DESC, first: 20) { pageInfo { hasNextPage } nodes { id iid title webPath createdAt updatedAt userNotesCount project { name fullPath } approvedBy { nodes { username name } } } } } recent:"))
         #expect(!query.contains("approvalsRequired") && !query.contains("approvalsLeft") && !query.contains(" approved "))
         let requests = [Self.merge(9, count: 0), Self.merge(8, updated: "2025-12-23T11:44:59Z"), Self.merge().replacing("MergeRequest/7", with: "MergeRequest/1x")] + (1...7).map { Self.merge($0) }
         let content = try GitLab.read(Data(Self.answer(requests).utf8)).get().content
@@ -230,6 +230,28 @@ struct TalkTests {
         let (next, draft) = WatchJudge.judge(watch, on, now: start + 120)
         #expect(server.requests.count == 2 && server.requests.last?.path.contains("authoredMergeRequests") == true)
         #expect(next.gitlab?.talks?.values.first?.approved == ["ravi"] && draft == nil)
+    }
+
+    @Test func aQuietRequestCanSlipOffTheFirstPage() throws {
+        let server = "https://git.example.com", key = server + "/web/quiz/-/merge_requests/7"
+        var watch = Watch(id: 1, name: "GitLab", source: .gitlab(server: server), rule: .everything)
+        var quiet = Talk()
+        _ = look(&quiet, [1, 2, 3], at: 30)
+        watch.state.gitlab = GitLabMemory(account: "sam", askedAt: start, talks: [key: quiet])
+        func page(_ ids: [Int], more: Bool) throws {
+            var content = try GitLab.read(Data(Self.answer(ids.map { Self.merge($0) }).utf8)).get().content
+            content.currentUser?.authoredMergeRequests?.pageInfo = .init(hasNextPage: more)
+            let finding = GitLab.finding(content, server: server, memory: watch.state.gitlab, isWhole: true, served: start + 60)
+            watch.state = WatchJudge.judge(watch, .found(finding), now: start + 60).0
+        }
+        try page(Array(8...27), more: true)
+        #expect(quiet.quiet != nil && watch.state.talks?[key] == quiet)
+        try page([7], more: true)
+        #expect(watch.state.talks?[key]?.quiet == quiet.quiet)
+        for i in 1...6 { try page((1...20).map { i * 100 + $0 }, more: true) }
+        #expect(watch.state.talks?.count == 100)
+        try page([], more: false)
+        #expect(watch.state.talks == [:])
     }
 
     @Test func incompleteListAndBoundedMemory() throws {

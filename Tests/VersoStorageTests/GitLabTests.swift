@@ -212,8 +212,10 @@ struct GitLabTests {
             request.path.removingPercentEncoding?.contains("first: 100) { pageInfo") == true
                 ? .text(Self.answer((1...30).map { Self.pipeline($0, "SUCCESS") })) : .text(Self.answer((1...10).map { Self.pipeline($0, "SUCCESS") }, more: true))
         }
-        #expect(await clock.look().alert?.title == "30 pipelines passed", "\(server.requests.last?.path.suffix(700) ?? "")")
-        #expect(server.requests.count == before + 3, "with a single question more, and one for the steps")
+        #expect(await clock.look().alert?.title == "20 pipelines passed", "\(server.requests.last?.path.suffix(700) ?? "")")
+        #expect(server.requests.count == before + 2 + 4, "with a single question more, and four for the steps of twenty")
+        #expect(await clock.look().alert?.title == "10 pipelines passed", "and the rest the next time")
+        #expect(await clock.look().alert == nil)
     }
 
     /// Steps that are started by hand may fail without the pipeline turning red, and GitLab calls it a success before anybody has
@@ -240,6 +242,8 @@ struct GitLabTests {
             ("SUCCESS", [job("pre-prod-deploy", "FAILED"), job("pre-prod-build", "SUCCESS")], "quiz: deploy to pre-prod failed", .warning),
             ("SUCCESS", [job("pre-prod_deploy", "MANUAL"), job("qa-build", "FAILED")], "quiz: qa-build failed", .warning),
             ("SUCCESS", [job("build", "FAILED")], "quiz: build failed", .warning),
+            ("SUCCESS", [job("deploy_staging", "SUCCESS"), job("production_build", "FAILED")], "quiz: deployed to staging, but production_build failed", .warning),
+            ("SUCCESS", [job("staging_deploy", "SUCCESS"), job("qa_build", "FAILED")], "quiz: deployed to staging, but qa_build failed", .warning),
             ("FAILED", [job("deploy_prod", "SUCCESS"), job("look_around", "FAILED", byHand: false)], "quiz: deployed to production, but look_around failed", .warning),
             ("MANUAL", [job("production_build", "MANUAL", byHand: false)], "quiz: production_build waits to be started", .info),
             ("SUCCESS", [job("lint", "SUCCESS", byHand: false)], "quiz: pipeline passed", .good),
@@ -250,6 +254,9 @@ struct GitLabTests {
             #expect(alert.title == title && alert.level == level && alert.body == "Fix the timer", "\(alert)")
             #expect(alert.details.contains { $0.label == "Failed job" } == (level == .warning && !title.hasSuffix("build failed") && !title.contains("look_around")), "\(alert.details)")
         }
+        // What may fail without harm is mentioned, and the news stays good.
+        let lint = try await hear("SUCCESS", [job("staging_deploy", "SUCCESS")] + ["lint", "test", "audit", "scan"].map { job($0, "FAILED") })
+        #expect(lint.title == "quiz: deployed to staging" && lint.level == .good && lint.details.first == Detail("Also failed", "lint, test, audit"), "\(lint)")
         // The question goes to the right project, and nothing but reading is asked for.
         let last = try #require(server.requests.last), question = try #require(last.path.removingPercentEncoding)
         #expect(last.method == "GET" && last.headers["private-token"] == "glpat-abc" && question.contains(#"p0: project(fullPath: "web/quiz") { pipeline(id: "gid://gitlab/Ci::Pipeline/\#(id)")"#), "\(question)")
@@ -272,7 +279,7 @@ struct GitLabTests {
 
     @Test func asksForTheStepsOfFiveAtMost() throws {
         func question(_ pipelines: [String], known: [String]?, server: String = "https://git.example.com:8443/x") throws -> String? {
-            GitLab.steps(try GitLab.read(Data(GitLabTests.answer(pipelines).utf8)).get().content, known: known, server: server)
+            GitLab.steps(GitLab.pending(try GitLab.read(Data(GitLabTests.answer(pipelines).utf8)).get().content, known: known), server: server)
         }
         let many = (1...9).map { GitLabTests.pipeline($0, "SUCCESS", finished: "2026-12-23T10:0\($0):00Z").replacingOccurrences(of: "/web/quiz", with: "/x/web/quiz") }
         let asked = try #require(try question(many, known: ["9-SUCCESS-2026-12-23T10:09:00Z"]))
@@ -283,6 +290,41 @@ struct GitLabTests {
         for path in ["/web/quiz/-/pipelines/1", "/x/web/\\\"quiz/-/pipelines/1", "//evil.example.com/a/b/-/pipelines/1", "/x/web/quiz/-/tree/main"] {
             #expect(try question([GitLabTests.pipeline(1, "SUCCESS").replacingOccurrences(of: "/web/quiz/-/pipelines/1", with: path)], known: []) == nil, "\(path)")
         }
+    }
+
+    /// After a night there can be many, and a question can fail right after waking up. None of them may pass for a good one meanwhile.
+    @Test func everyFinishGetsItsTurn() async throws {
+        let start = try Date("2026-12-24T08:00:00Z", strategy: .iso8601)
+        let server = try TestServer { $0.path.contains("recent") ? .text(Self.answer([])) : .text(#"{"data":{"currentUser":{"username":"sam"}}}"#) }
+        let clock = Clock(server)
+        await clock.look()
+        /// The first one that finished is green, although its deployment has failed.
+        func serve(_ ids: ClosedRange<Int>, after: Double, status: Int = 200) {
+            let all = ids.map { Self.pipeline($0, "SUCCESS", finished: "2026-12-24T07:\($0 + 9):00Z") }, date = ["Date": Self.header(start + after)]
+            server.answer { request in
+                guard !request.path.contains("recent") else { return .text(Self.answer(all), headers: date) }
+                let question = request.path.removingPercentEncoding ?? "", numbers = question.matches(of: /Ci::Pipeline\/(\d+)/).compactMap { Int($0.1) }
+                let parts = numbers.enumerated().map { i, id in
+                    #""p\#(i)":{"pipeline":{"id":"gid://gitlab/Ci::Pipeline/\#(id)","status":"SUCCESS","jobs":{"nodes":[{"name":"deploy_prod","status":"\#(id == 1 ? "FAILED" : "SUCCESS")"}]}}}"#
+                }
+                return .text("{\"data\":{\(parts.joined(separator: ","))}}", status: status)
+            }
+        }
+        serve(1...23, after: 0, status: 503)
+        #expect(await clock.look().alert == nil && clock.watch.state.seenItems == [])
+        let held = clock.watch.state.gitlab?.askedAt
+        serve(1...23, after: 120)
+        #expect(await clock.look().alert?.title == "20 pipelines passed" && clock.watch.state.gitlab?.askedAt == held)
+        #expect(await clock.look().alert?.title == "1 pipeline failed, 2 pipelines passed")
+        #expect(clock.watch.state.gitlab?.askedAt == start + 120 && clock.watch.state.seenItems?.count == 23)
+        #expect(await clock.look().alert == nil)
+        // Nobody waits forever for a project that keeps its steps to itself. What is red already doesn't wait at all.
+        for (after, title) in [(200.0, nil), (1099, nil), (1101, "quiz: pipeline passed")] as [(Double, String?)] {
+            serve(24...24, after: after, status: 503)
+            #expect(await clock.look().alert?.title == title, "\(after)")
+        }
+        server.answer { $0.path.contains("recent") ? .text(Self.answer([Self.pipeline(30, "FAILED", failed: ["deploy"])])) : .text("", status: 503) }
+        #expect(await clock.look().alert?.title == "quiz: pipeline failed")
     }
 
     /// A server that means no good, or has gone mad.

@@ -93,7 +93,7 @@ struct Hands {
         return nil
     }
 
-    private var lists: [NSScrollView] {
+    var lists: [NSScrollView] {
         func all(in view: NSView) -> [NSScrollView] { ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(all) }
         return window.contentView.map(all) ?? []
     }
@@ -131,7 +131,7 @@ struct Hands {
         }
     }
 
-    private func mouse(_ type: NSEvent.EventType, _ point: CGPoint) {
+    func mouse(_ type: NSEvent.EventType, _ point: CGPoint) {
         guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                                              context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) else { return }
         NSApp.postEvent(event, atStart: false)

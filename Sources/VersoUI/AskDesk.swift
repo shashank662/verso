@@ -109,7 +109,7 @@ final class AskDesk {
     @discardableResult
     func begin(_ text: String, shows: Bool) -> Bool {
         let who = current, text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, assistants.contains(who), !needsFolder else { return false }
+        guard isAvailable, !text.isEmpty, assistants.contains(who), !needsFolder else { return false }
         let place = who == .t3code ? prefs.askFolder : "", mark = who.worksAlone ? Mark.unsure : ""
         guard let new = store.ask(text, in: nil, begins: (who, place), run: mark) else { return false }
         ask(.init(who, text, place: place), new.answer, new.chat, mark)
@@ -121,7 +121,7 @@ final class AskDesk {
     @discardableResult
     func reply(_ text: String) -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let chat, !text.isEmpty, !isBusy(chat.id) else { return false }
+        guard isAvailable, let chat, !text.isEmpty, !isBusy(chat.id) else { return false }
         let before = messages, mark = chat.assistant.worksAlone ? Mark.unsure : ""
         guard let new = store.ask(text, in: chat.id, run: mark) else { return false }
         messages += [ChatMessage(id: new.question, isMine: true, body: text), ChatMessage(id: new.answer, isMine: false, body: "", state: .running, run: mark, date: .now)]
@@ -131,7 +131,7 @@ final class AskDesk {
 
     /// Asks once more, unless the question may have arrived already. In a thread that does real work, it would be done twice.
     func retry(_ answer: ChatMessage) {
-        guard let chat, !isBusy(chat.id), let i = messages.firstIndex(where: { $0.id == answer.id }) else { return }
+        guard isAvailable, let chat, !isBusy(chat.id), let i = messages.firstIndex(where: { $0.id == answer.id }) else { return }
         let question = question(for: messages[i], in: chat, messages)
         let trace = trace(of: messages[i], in: chat, question), id = answer.id
         var run = messages[i].run

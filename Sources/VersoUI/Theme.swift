@@ -165,7 +165,8 @@ struct QuietButtonStyle: ButtonStyle {
             .font(.system(size: 13, weight: .medium))
             .foregroundStyle(tint)
             .padding(.horizontal, 12).frame(height: 28)
-            .background(configuration.isPressed || isHovering ? Theme.hover : .clear, in: .capsule)
+            // Filled like the chips. On clear glass an outline alone can hardly be seen.
+            .background(configuration.isPressed || isHovering ? Theme.hover : Theme.raised, in: .capsule)
             .overlay(Capsule(style: .circular).strokeBorder(Theme.line))
             .contentShape(.capsule)
             .onHover { isHovering = $0 }

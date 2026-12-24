@@ -148,6 +148,32 @@ extension Drive {
         func place(_ x: Double, _ y: Double) { icon.halt(); window.setFrameOrigin(CGPoint(x: screen.minX + x, y: screen.minY + y)) }
         func rest() async { await eventually("it comes to rest") { !icon.isHeld && Motion.running == 0 } }
 
+        icon.setBadge(123)
+        func badge() -> CGRect {
+            let layer = icon.layer?.sublayers?.first { $0.sublayers?.first is CATextLayer }
+            return (layer?.frame ?? .zero).offsetBy(dx: window.frame.minX, dy: window.frame.minY)
+        }
+        place(screen.width - icon.size - IconWindow.margin, screen.height - icon.size - IconWindow.margin)
+        icon.onMoved()
+        expect(badge().maxX == screen.maxX && badge().maxY == screen.maxY, "the whole number fits at the top right")
+        expect(window.pictureFrame.maxX == screen.maxX && window.pictureFrame.maxY == screen.maxY, "the picture keeps its place")
+        icon.displays = { [screen, screen.offsetBy(dx: screen.width, dy: 0)] }
+        icon.onMoved()
+        expect(badge().maxX == screen.maxX + 9 && badge().maxY == screen.maxY, "only the top is an edge where two displays meet")
+        place(screen.width - icon.size - IconWindow.margin, 300)
+        icon.onMoved()
+        expect(badge().maxX == screen.maxX + 9, "the number can reach onto the next display")
+        icon.displays = { [screen] }
+        controller.placeIcon()
+        expect(badge().maxX == screen.maxX, "unplugging it brings just the number inside")
+        place(screen.width - icon.size - IconWindow.margin - 5, 300)
+        icon.onMoved()
+        expect(badge().maxX == screen.maxX, "only the four points outside move in")
+        prefs.iconSize = 60
+        await eventually("shrinking the picture frees the corner") { icon.size == 60 && badge().maxX == window.pictureFrame.maxX + 9 }
+        prefs.iconSize = 76
+        await eventually("growing it brings the number inside again") { icon.size == 76 && badge().maxX == screen.maxX }
+
         // Thrown
         place(screen.width - 300, 300)
         await pull(window, by: CGVector(dx: -160, dy: 60), steps: 10)
@@ -189,6 +215,7 @@ extension Drive {
                 await pause(4)
             }
             await rest()
+            expect(screen.contains(badge()), "the number lands on screen too")
             expect(farthest <= 76 * 0.5 + 1, "it gives way at the \(name) edge, but never disappears", "\(farthest)")
             expect(screen.insetBy(dx: -0.5, dy: -0.5).contains(window.pictureFrame), "and ends up inside", "\(window.pictureFrame)")
         }
@@ -202,6 +229,9 @@ extension Drive {
         icon.release(clicks: 1, at: now)
         await rest()
         expect(abs(window.pictureFrame.maxX - screen.maxX) < 1 && !icon.isStretched, "and comes back when it is let go", "\(window.pictureFrame.maxX)")
+
+        expect(badge().maxX == screen.maxX, "the number comes back with it")
+        icon.setBadge(0)
 
         // Caught
         place(300, 500)

@@ -70,6 +70,14 @@ struct BalloonTests {
         for name in Set(Pose.allCases.map(\.symbol) + ["bell", "gift", "calendar", "checkmark", "exclamationmark", "sparkles", "gearshape"]) { #expect(NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil, "\(name)") }
     }
 
+    @Test func roomForFiveTitlesAndTheRest() {
+        let reminders = (1...7).map { Reminder(id: $0, title: "Call \($0)") }
+        #expect(SpeechNote(title: "Due", reminders: reminders).lineLimit == 6)
+        #expect(SpeechNote(title: "Two", reminders: Array(reminders.prefix(2))).lineLimit == 6)
+        #expect(SpeechNote(title: "One", reminders: [reminders[0]]).lineLimit == 4)
+        #expect(SpeechNote(title: "News").lineLimit == 4)
+    }
+
     @Test func aHandDecidesWhatHappens() throws {
         Motion.reducedForTests = true
         defer { Motion.reducedForTests = nil }

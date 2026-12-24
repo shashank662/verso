@@ -68,6 +68,7 @@ public final class AppModel {
     var editingWatch: WatchDraft?
     /// The same before anything was changed.
     @ObservationIgnored private var watchBefore: WatchDraft?
+    @ObservationIgnored private var discardedWatch: UUID?
     var isPinned = false
     /// A file dialog is open. Clicks in it belong to another process and must not count as clicking away.
     var isChoosing = false
@@ -81,11 +82,13 @@ public final class AppModel {
     /// Notes and checklist steps not added yet, by task.
     var noteDrafts: [Int: String] = [:]
     var stepDrafts: [Int: String] = [:]
-    enum CaptureKind: String, CaseIterable { case idea, task, reminder, ask; var title: String { rawValue.capitalized } }
+    enum CaptureKind: String, CaseIterable, Codable { case idea, task, reminder, ask; var title: String { rawValue.capitalized } }
     var captureKind = CaptureKind.idea
     var captureKinds: [CaptureKind] { ask.isAvailable ? CaptureKind.allCases : CaptureKind.allCases.filter { $0 != .ask } }
 
     private(set) var toast: Toast?
+    /// A reply field or buttons sit at the bottom of the page. What is said there stands above them.
+    var hasBar: Bool { !showsSettings && !isSearching && (tab == .ask ? ask.open != nil : tab == .watch && editingWatch != nil) }
     /// Used for every "in 5 minutes" and "late by 2 days" on screen. Moves only while something is showing.
     var now = Date.now
     var accent = Accent()
@@ -100,6 +103,7 @@ public final class AppModel {
     @ObservationIgnored var isAttended: () -> Bool = { true }
     @ObservationIgnored var chooseIcon: () -> Void = {}
     @ObservationIgnored var useIcon: (URL?) -> Void = { _ in }
+    @ObservationIgnored var learnMoves: (URL) -> Void = { _ in }
     @ObservationIgnored var chooseFolder: () -> Void = {}
     /// Opens a page or another app. Tests only write down which.
     @ObservationIgnored var browse: (URL) -> Void = { NSWorkspace.shared.open($0) }
@@ -153,12 +157,35 @@ public final class AppModel {
         (self.store, self.engine, self.prefs, self.voice, self.ask, self.phone) = (store, engine, prefs, voice, ask, phone)
         calendars = CalendarDesk(store: store, prefs: prefs)
         if !prefs.pins.isEmpty { pins = PinDesk(store, prefs, engine) }
+        if let text = store.setting("drafts"), let saved = try? JSONDecoder().decode(Drafts.self, from: Data(text.utf8)) {
+            (ideaDraft, issueDraft, reminderDraft) = (saved.idea, saved.issue, saved.reminder)
+            (captureDraft, captureKind) = (saved.capture, saved.kind)
+            (noteDrafts, stepDrafts, ask.drafts) = (saved.notes, saved.steps, saved.questions)
+        }
         // What somebody put first is what they want to see first.
         tab = tabs.first ?? .ideas
         ask.isWatched = { [weak self] in self.map { $0.isOpen && $0.tab == .ask && !$0.showsSettings && !$0.isSearching } ?? false }
     }
 
     var calendar: Calendar { store.calendar }
+
+    /// A watch draft can contain a token. Only the writing fields belong on disk.
+    private struct Drafts: Codable {
+        let idea, issue, reminder, capture: String
+        let kind: CaptureKind
+        let notes, steps, questions: [Int: String]
+    }
+
+    func saveDrafts() {
+        let notes = noteDrafts.filter { !$0.value.isEmpty }, steps = stepDrafts.filter { !$0.value.isEmpty }, questions = ask.drafts.filter { !$0.value.isEmpty }
+        if ideaDraft.isEmpty, issueDraft.isEmpty, reminderDraft.isEmpty, captureDraft.isEmpty, notes.isEmpty, steps.isEmpty, questions.isEmpty {
+            if store.setting("drafts") != nil { store.set("drafts", nil) }
+            return
+        }
+        let drafts = Drafts(idea: ideaDraft, issue: issueDraft, reminder: reminderDraft, capture: captureDraft, kind: captureKind, notes: notes, steps: steps, questions: questions)
+        do { store.set("drafts", String(decoding: try JSONEncoder().encode(drafts), as: UTF8.self)) }
+        catch { store.problem = "I couldn’t save the unfinished text. Try closing the panel again." }
+    }
 
     func flush() { for key in Array(unsaved.keys) { commit(key) } }
 
@@ -186,7 +213,7 @@ public final class AppModel {
 
     func show(_ tab: Tab) {
         flush()
-        self.tab = tab
+        self.tab = tab == .ask && !ask.isAvailable ? tabs.first ?? .ideas : tab
         showsSettings = false
         isSearching = false
         focusRequest += 1
@@ -240,6 +267,11 @@ public final class AppModel {
 
     /// The project on screen. Falls back to the first one if it was deleted.
     var project: Project? { store.projects.first { $0.id == prefs.project } ?? store.projects.first }
+
+    func openProject(_ id: Int) {
+        if project?.id != id { issueFilter = Filter() }
+        prefs.project = id
+    }
 
     @discardableResult
     func addIssue(_ parsed: QuickParse.Parsed, details: String = "", column: Int? = nil) -> Issue? {
@@ -452,13 +484,22 @@ public final class AppModel {
         pins?.picking = address
     }
 
-    func edit(_ draft: WatchDraft) { (editingWatch, watchBefore) = (draft, draft) }
+    func edit(_ draft: WatchDraft) {
+        if toast?.id == discardedWatch { toast = nil }
+        (editingWatch, watchBefore) = (draft, draft)
+    }
 
     /// Leaves the editor. What was filled in can be brought back for a few seconds.
     func cancelWatch() {
         guard let draft = editingWatch else { return }
-        editingWatch = nil
-        if draft != watchBefore { say("Changes discarded") { [weak self] in self?.editingWatch = draft } }
+        let before = watchBefore
+        (editingWatch, watchBefore) = (nil, nil)
+        guard draft != before else { return }
+        say("Changes discarded") { [weak self] in
+            guard let self, editingWatch == nil else { return }
+            (editingWatch, watchBefore) = (draft, before)
+        }
+        discardedWatch = toast?.id
     }
 
     /// Returns false when something could not be saved. What that was is in `store.problem`.
@@ -537,6 +578,11 @@ public final class AppModel {
     /// When it is the turn of what belongs to one part of the day, such as private mail. nil while it is.
     func opens(_ profile: Profile?, after now: Date = .now) -> Date? { profile.flatMap { prefs.calendarChoices.opens($0, after: now, chosen: calendars.chosen, calendar: calendar) } }
     func opens(_ watch: Watch, after now: Date = .now) -> Date? { opens(profile(of: watch), after: now) }
+    func value(of watch: Watch) -> String? {
+        guard opens(watch, after: max(now, .now)) == nil, watch.rule != .outage || watch.state.holds != true else { return nil }
+        return watch.state.value
+    }
+
     /// The watches from the other part of the day.
     private var waitingWatches: Set<Int> { Set(store.watches.filter { opens($0, after: max(now, .now)) != nil }.map(\.id)) }
     func isHeldBack(_ alert: Alert) -> Bool { alert.watchID.map(waitingWatches.contains) ?? false }

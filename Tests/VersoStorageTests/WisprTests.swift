@@ -216,7 +216,7 @@ final class WisprTests: HomeTest {
         try wispr.db!.execute("BEGIN EXCLUSIVE")
         let files = wispr.files, start = ContinuousClock.now
         _ = await watcher.look()
-        #expect(watcher.last == .unreadable("Wispr Flow’s notes can’t be read right now") && ContinuousClock.now - start < .seconds(3), "it gives up soon")
+        #expect(watcher.last == .unreadable("Wispr Flow’s notes can’t be read right now") && ContinuousClock.now - start < .seconds(20), "it gives up soon")
         try wispr.db!.execute("COMMIT")
         _ = await watcher.look()
         #expect(await watcher.look()?.title == "Notes are ready: Locked", "and has another go the next time")

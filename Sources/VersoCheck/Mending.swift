@@ -258,6 +258,11 @@ extension Drive {
 
         // Typed words are worth more than heard ones
         if let voice = store.addVoice(file: "none.m4a", duration: 1, peaks: []) {
+            controller.voice.read = { _, _ in "heard" }
+            await controller.voice.pickUp()
+            expect(store.ideas.first { $0.id == voice }?.transcript == Idea.Transcript.none, "automatic transcription stays off")
+            await controller.voice.transcribe(voice)
+            expect(store.ideas.first { $0.id == voice }?.body == "heard", "Turn into text works even when automatic transcription is off")
             store.editIdea(voice, body: "typed")
             store.finishIdea(voice)
             store.setTranscript(voice, .done, text: "heard")
@@ -399,6 +404,26 @@ extension Drive {
         icon.orderOut(nil)
         expect(!icon.isPerforming && icon.stage == nil, "hiding the icon ends it")
         icon.orderFrontRegardless()
+
+        model.prefs.poses["listening"] = model.prefs.poses["strike"]
+        model.voice.state = .recording(since: .now)
+        model.voice.onChange(true)
+        func pulses() -> Bool { icon.icon.layer?.sublayers?.contains { $0.animation(forKey: "pulse") != nil } == true }
+        await eventually("he listens throughout a recording") { icon.isPerforming && pulses() }
+        model.prefs.motion = .never
+        await pause()
+        expect(!icon.isPerforming && !pulses() && model.voice.isRecording, "Never stops the act and the pulse without stopping the recording")
+        model.prefs.motion = .always
+        await eventually("listening resumes") { icon.isPerforming && pulses() }
+        let moving = icon.stage
+        Motion.reducedForTests = true
+        controller.displayOptionsChanged()
+        await eventually("Reduce Motion replaces listening with a still and a steady ring", seconds: 2) { icon.isPerforming && icon.stage !== moving && !pulses() }
+        Motion.reducedForTests = nil
+        controller.displayOptionsChanged()
+        await eventually("the ring moves again") { pulses() }
+        model.voice.cancel()
+        model.prefs.poses["listening"] = nil
 
         // Nobody around
         controller.idleTime = { 400 }

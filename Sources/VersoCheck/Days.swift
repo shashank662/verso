@@ -64,7 +64,7 @@ extension Drive {
                 hands.scroll(to: button.frame)
                 await pause(200)
                 if let folder = ProcessInfo.processInfo.environment["VERSO_SNAPS"] { Shell2.shoot(panel, "\(folder)/outfits.png") }
-                expect(button.value == "1" && hands.find("From three days before.") != nil, "on to start with and says when")
+                expect(button.value == "1" && hands.find("A greeting on the day, and an outfit from three days before.") != nil, "on to start with and says when")
                 await hands.click("Dress up", role: "AXCheckBox")
             } else { expect(false, "a Dress up switch") }
             controller.closePanel()
@@ -203,6 +203,11 @@ extension Drive {
         await eventually("alone it comes off out of season too") { icon.outfitExtent == nil }
         model.tryFestival(.christmas)
         await eventually("a resting state alone can be tried on", preview)
+        prefs.skippedDays = ["christmas"]
+        await eventually("skipping that day ends the fitting", seconds: 2) { icon.outfitExtent == nil }
+        prefs.skippedDays = []
+        model.tryFestival(.christmas)
+        await eventually("it can be tried on again before quitting", preview)
         controller.stop()
         window.orderOut(nil)
         controller.bubble?.orderOut(nil)

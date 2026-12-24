@@ -61,16 +61,17 @@ final class PinDesk {
         }
     }
 
-    @ObservationIgnored private var sources = [Account: (start: Date, source: GitHub.Source)]()
+    @ObservationIgnored private var sources = [Account: (start: Date, login: String?, source: GitHub.Source)]()
     private func source(_ watch: Watch) -> any PinSource {
         guard case .github(let server, _) = watch.source else { return Pin.Source(watch, secrets: secrets, get: get) }
         let key = Account(server: server, id: watch.id, version: watch.headerVersion), start = clock()
-        if let recent = sources[key], start.timeIntervalSince(recent.start) < 5 { return recent.source }
+        let login = watch.pinLogin(directories[key]?.people?.me)
+        if let recent = sources[key], recent.login == login, start.timeIntervalSince(recent.start) < 5 { return recent.source }
         let token = GitHub.token(in: secrets.headers(for: watch.id, at: server)) ?? "", memory = watch.state.github
-        let source = GitHub.Source(server: server, token: token, login: memory?.account, projects: memory?.projects ?? []) { [questions = Questions(), get] in
+        let source = GitHub.Source(server: server, token: token, login: login, projects: memory?.projects ?? []) { [questions = Questions(), get] in
             try await questions.ask($0, $1, with: get)
         }
-        sources[key] = (start, source)
+        sources[key] = (start, login, source)
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(5))
             if self?.sources[key]?.start == start { self?.sources[key] = nil }
@@ -173,9 +174,7 @@ final class PinDesk {
         case .everyone: return nil
         case .person(let person): return person.username
         case .me:
-            if let state = watch(key.account.server)?.state, let name = state.github?.account ?? state.gitlab?.account, !name.isEmpty { return name }
-            guard let name = directories[key.account]?.people?.me?.username, !name.isEmpty else { return nil }
-            return name
+            return watch(key.account.server)?.pinLogin(directories[key.account]?.people?.me)
         }
     }
 
