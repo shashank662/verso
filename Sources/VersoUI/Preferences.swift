@@ -88,7 +88,7 @@ public final class Preferences {
     /// is still said afterwards.
     var announcedUntil: Date? { didSet { store.set("alerts.until", announcedUntil.map { String($0.timeIntervalSince1970) }) } }
     /// What Verso still has to say or is waiting for an answer to, so that quitting in the middle loses nothing.
-    struct Unanswered: Codable, Equatable { var alert: Int?; var reminder: Int?; var rang: String? }
+    struct Unanswered: Codable, Hashable { var alert: Int?; var reminder: Int?; var rang: String? }
     var unanswered: [Unanswered] { didSet { if unanswered != oldValue { save("alerts.unanswered", unanswered) } } }
     var hasSound: Bool { didSet { store.set("alerts.sound", hasSound ? "1" : "0") } }
 

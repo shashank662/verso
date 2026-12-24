@@ -89,9 +89,9 @@ enum Shell2 {
 }
 
 @MainActor
-func makeController(demo: Bool = true, at existing: Home? = nil, secrets: any Secrets = MemorySecrets(), line: (any AssistantLine)? = nil, isNew: Bool = false) async throws -> Controller {
+func makeController(demo: Bool = true, at existing: Home? = nil, secrets: any Secrets = MemorySecrets(), pushover: any PhoneLine = PretendPhone(), line: (any AssistantLine)? = nil, isNew: Bool = false) async throws -> Controller {
     let home = existing ?? Home(root: FileManager.default.temporaryDirectory.appending(path: "verso-check-\(UUID().uuidString)", directoryHint: .isDirectory))
-    let controller = try Controller(home: home, notifier: FakeNotifier(), secrets: secrets, line: line, isTest: true)
+    let controller = try Controller(home: home, notifier: FakeNotifier(), secrets: secrets, pushover: pushover, line: line, isTest: true)
     // Otherwise the first thing on screen would be the questions for somebody new.
     if !isNew { controller.prefs.hasMet = true }
     // Neither what starts at login on this Mac nor its sign-ins have anything to do with a test.

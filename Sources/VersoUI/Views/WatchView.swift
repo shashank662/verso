@@ -189,9 +189,10 @@ struct AlertList: View {
                 }
                 .padding(.horizontal, Theme.gutter).padding(.bottom, 56)
             }
-            .onChange(of: model.isOpen ? alerts.first?.id : nil, initial: true) {
-                // This page can also exist while the panel is closed. Nobody has seen anything then.
-                guard model.isOpen else { return }
+            // This page can also exist while the panel is closed, or be left open by somebody who has gone. Nobody has seen anything
+            // then. `now` moves on while the panel is open, so this notices when they are back.
+            .onChange(of: model.isOpen && model.now > .distantPast && model.isAttended() ? alerts.first?.id : nil, initial: true) { _, latest in
+                guard latest != nil else { return }
                 fresh.formUnion(model.store.alerts.filter { !$0.seen }.map(\.id))
                 model.store.markAlertsSeen()
             }

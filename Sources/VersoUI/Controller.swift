@@ -15,6 +15,7 @@ public final class Controller {
     let engine: WatchEngine
     let prefs: Preferences
     let voice: VoiceDesk
+    let phone: PhoneDesk
     let model: AppModel
     let notifier: any Notifier
     let iconWindow: IconWindow
@@ -24,7 +25,7 @@ public final class Controller {
     private(set) var pill: FloatingPanel?
     /// The questions of the first start. There for as long as somebody isn't through with them, also while something else is in its place.
     private(set) var welcome: FloatingPanel?
-    private(set) var notes: [SpeechNote] = [] { didSet { rememberNotes() } }
+    private(set) var notes: [SpeechNote] = [] { didSet { rememberNotes(); settlePhone(oldValue) } }
 
     private let hotkeys = Hotkeys()
     private var motion: MotionPolicy?
@@ -70,7 +71,7 @@ public final class Controller {
     private var isAsking = false, hasAsked = false
     private var isWatching = false, isStopped = false
 
-    init(home: Home, notifier: any Notifier, secrets: any Secrets, line: (any AssistantLine)? = nil, isTest: Bool = false) throws {
+    init(home: Home, notifier: any Notifier, secrets: any Secrets, pushover: any PhoneLine, line: (any AssistantLine)? = nil, isTest: Bool = false) throws {
         store = try Store(home: home)
         self.notifier = notifier
         self.isTest = isTest
@@ -80,14 +81,18 @@ public final class Controller {
         // A test must never look into the notes of whoever runs it.
         engine = WatchEngine(store: store, checker: isTest ? Checker(wispr: home.root.appending(path: "Wispr Flow", directoryHint: .isDirectory)) : Checker(), secrets: secrets)
         voice = VoiceDesk(store: store, prefs: prefs)
+        phone = PhoneDesk(line: pushover, secrets: secrets, saved: store.setting, save: store.set)
         // A test must never ask anybody anything either.
-        model = AppModel(store: store, engine: engine, prefs: prefs, voice: voice, ask: AskDesk(store: store, prefs: prefs, line: line ?? (isTest ? DeadLine() : AssistantTools(home: home))))
+        model = AppModel(store: store, engine: engine, prefs: prefs, voice: voice, ask: AskDesk(store: store, prefs: prefs, line: line ?? (isTest ? DeadLine() : AssistantTools(home: home))), phone: phone)
         iconWindow = IconWindow(size: prefs.iconSize)
         if !isTest { model.calendars.source = SystemCalendars() }
     }
 
     /// The app as installed.
-    public convenience init() throws { try self.init(home: .standard, notifier: SystemNotifier(), secrets: KeychainSecrets(home: .standard)) }
+    public convenience init() throws {
+        try self.init(home: .standard, notifier: SystemNotifier(), secrets: KeychainSecrets(home: .standard), pushover: Pushover())
+        phone.reachOut()
+    }
 
     // MARK: Starting
 
@@ -137,6 +142,7 @@ public final class Controller {
         model.ask.leave()
         engine.stop()
         model.calendars.stop()
+        phone.stop()
         hotkeys.clear()
         motion?.stop()
         returnWatch?.cancel()
@@ -216,6 +222,7 @@ public final class Controller {
             guard panel?.isVisible != true else { return }
             say(SpeechNote(title: "Voice note saved", lasts: 2.5))
         }
+        connectPhone()
         engine.announce = { [weak self] in self?.announce($0) }
         engine.added = { [weak self] in self?.scriptsAdded($0) }
         store.remindersChanged = { [weak self] in self?.planReminders() }
@@ -379,13 +386,15 @@ public final class Controller {
         }
         on(.default, [.NSCalendarDayChanged, .NSSystemClockDidChange, .NSSystemTimeZoneDidChange]) { $0.planReminders(rebuild: true); $0.tidyOncePerDay(); $0.celebrate() }
         // macOS tells everybody when the screen is locked and when it is not any more.
-        on(DistributedNotificationCenter.default(), [Notification.Name("com.apple.screenIsLocked")]) { $0.leftAt = .now }
+        on(DistributedNotificationCenter.default(), [Notification.Name("com.apple.screenIsLocked")]) { $0.leftAt = .now; $0.phone.look(isGone: true) }
+        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.screensDidSleepNotification]) { $0.phone.look(isGone: true) }
         on(DistributedNotificationCenter.default(), [Notification.Name("com.apple.screenIsUnlocked")]) { controller in
             // Once the desktop is there to be seen.
             Task { try? await Task.sleep(for: .seconds(1.5)); controller.celebrate(); controller.welcomeBack() }
         }
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.willSleepNotification]) { $0.sleep() }
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.didWakeNotification]) { controller in
+            controller.phone.wake()    // before anything that came due in the meantime
             controller.lookAtClock(); controller.engine.wake(); controller.tidyOncePerDay(); controller.celebrate()
             if controller.panel?.isVisible == true { controller.startClock() }
             Task { await controller.refreshPermission() }
@@ -417,6 +426,7 @@ public final class Controller {
         // Whoever closes the lid has left. The question would be stale by the time it opens again.
         notes.removeAll { $0.isWrapUp }
         showNote()
+        phone.sleep()
     }
 
     /// Verso floats next to the app you are in and never takes its place. macOS sometimes makes it the active app anyway, for
@@ -1183,7 +1193,7 @@ public final class Controller {
     /// True when alerts have to come from the icon itself: because that was chosen, or because macOS doesn't show them.
     private var speaksUp: Bool { prefs.usesBubble || permission != true }
 
-    private func note(for alert: Alert) -> SpeechNote {
+    func note(for alert: Alert) -> SpeechNote {
         var choices: [SpeechNote.Choice] = []
         let id = UUID(), mine = alert.waiting(.mine), others = alert.waiting(.unclear)
         if !mine.isEmpty { choices.append(.init(title: mine.count == 1 ? "Add my to-do" : "Add my \(mine.count) to-dos", isMain: true, closes: false) { [weak self] in self?.takeOn(mine, from: alert, id) }) }
@@ -1228,6 +1238,7 @@ public final class Controller {
         // Only now: with the first of them back, the list would otherwise forget the others for a moment.
         remembersNotes = true
         rememberNotes()
+        resumePhone()
     }
 
     private func summary(of alerts: [Alert]) -> SpeechNote {
@@ -1237,6 +1248,7 @@ public final class Controller {
 
     func announce(_ alerts: [Alert]) {
         guard !alerts.isEmpty else { return }
+        defer { alerts.forEach { tellPhone(.init(alert: $0.id)) } }
         // The first alert can come from a script, before anything on screen had a reason to ask.
         if knowsPermission, permission == nil { askToNotify() }
         // The one that matters most sets the mood when several arrive together.
@@ -1354,7 +1366,7 @@ public final class Controller {
     }
 
     /// Whether a ring is about something that has been dealt with since: ticked off, moved, snoozed or deleted.
-    private func isOver(_ id: Int, _ rang: String) -> Bool {
+    func isOver(_ id: Int, _ rang: String) -> Bool {
         guard let reminder = store.reminders.first(where: { $0.id == id }) else { return true }
         if let snoozed = reminder.snoozedUntil {
             if snoozed > .now { return true }
@@ -1398,6 +1410,7 @@ public final class Controller {
         lookAtCalendars()
         planReminders()
         guard !due.isEmpty else { return }
+        defer { rung.forEach { tellPhone(.init(reminder: $0.reminderID, rang: $0.rang)) } }
         perform([.reminder], else: .alert)
         // A crash right after saying one can make it come up twice.
         let unsaid = due.filter { reminder in !shown.contains(reminder.id) && !notes.contains { $0.reminders.contains { $0.id == reminder.id && $0.due == reminder.due } } }
@@ -1458,6 +1471,7 @@ public final class Controller {
     func respond(to response: NotificationResponse) {
         switch response {
         case .openReminder(let id):
+            phone.settle { $0.reminder == id }
             model.reminderFilter = Filter()
             showPanel(.reminders)
             if store.reminders.contains(where: { $0.id == id }) { model.openReminder = id; model.findReminder = id }

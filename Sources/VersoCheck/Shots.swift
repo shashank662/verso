@@ -6,7 +6,7 @@ import AppKit
 enum Shots {
     static func run(folder: String, theme: String, only: String?, palette: String?) async throws {
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        let line = PretendLine(), controller = try await makeController(line: line)
+        let line = PretendLine(), pushover = PretendPhone(), controller = try await makeController(pushover: pushover, line: line)
         controller.start()
         let model = controller.model
         controller.prefs.appearance = theme == "dark" ? .dark : .light
@@ -141,6 +141,7 @@ enum Shots {
             await shoot("people-settings", controller.panel)
             model.hasPeople = false
         }
+        if wanted("phone") { await phone(controller, pushover, shoot) }
         if wanted("animations") {
             // Sheets or cut files named after their occasion, such as "bug.png", if a folder is given.
             if let folder = ProcessInfo.processInfo.environment["VERSO_SHEETS"] {

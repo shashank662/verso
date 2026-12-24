@@ -32,6 +32,7 @@ public final class AppModel {
     let voice: VoiceDesk
     let ask: AskDesk
     let calendars: CalendarDesk
+    let phone: PhoneDesk
     let player = Player()
 
     var tab = Tab.ideas { didSet { if tab != oldValue { tabChanged() } } }
@@ -96,6 +97,8 @@ public final class AppModel {
     @ObservationIgnored var tabChanged: () -> Void = {}
     @ObservationIgnored var closePanel: () -> Void = {}
     @ObservationIgnored var askToNotify: () -> Void = {}
+    /// Whether anybody is at the Mac. What is on the screen has not been read by itself.
+    @ObservationIgnored var isAttended: () -> Bool = { true }
     @ObservationIgnored var chooseIcon: () -> Void = {}
     @ObservationIgnored var useIcon: (URL?) -> Void = { _ in }
     @ObservationIgnored var chooseFolder: () -> Void = {}
@@ -136,8 +139,8 @@ public final class AppModel {
     /// Saved early when the window closes or the app quits, and kept until saving works.
     @ObservationIgnored var unsaved: [String: Unsaved] = [:]
 
-    init(store: Store, engine: WatchEngine, prefs: Preferences, voice: VoiceDesk, ask: AskDesk) {
-        (self.store, self.engine, self.prefs, self.voice, self.ask) = (store, engine, prefs, voice, ask)
+    init(store: Store, engine: WatchEngine, prefs: Preferences, voice: VoiceDesk, ask: AskDesk, phone: PhoneDesk) {
+        (self.store, self.engine, self.prefs, self.voice, self.ask, self.phone) = (store, engine, prefs, voice, ask, phone)
         calendars = CalendarDesk(store: store, prefs: prefs)
         // What somebody put first is what they want to see first.
         tab = tabs.first ?? .ideas

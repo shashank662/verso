@@ -26,7 +26,7 @@ public enum FetchFailure: Error, Hashable, Sendable {
 /// A bare-bones GET with a size limit. No cookies, no cache on disk, nothing kept between requests.
 public final class Fetcher: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     public static let maxBytes = 5 * 1024 * 1024
-    private static let agent = "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 (KHTML, like Gecko)"
+    static let agent = "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 (KHTML, like Gecko)"
 
     private struct Pending {
         var body = Data()

@@ -106,6 +106,17 @@ struct KeychainStepTests {
         #expect(app.headers(for: 1, at: "x.com") == ["A": "1"] && keychain.items.count == 1)
     }
 
+    /// The codes for the iPhone live among the watches, under a number that no watch ever has.
+    @Test func theIPhoneIsNumberZero() throws {
+        let keychain = PretendKeychain(), app = keychain.open(), code = String(repeating: "Ab3", count: 10)
+        let access = try #require(PhoneAccess(user: code, token: String(code.reversed()), key: PhoneAccess.newKey()))
+        #expect(app.phone == .missing && app.set(["A": "1"], for: 1, at: Pushover.address) && app.setPhone(access))
+        #expect(keychain.open().phone == .ready(access) && Set(keychain.items.keys) == ["watch-0", "watch-1"], "still there after a restart")
+        #expect(app.setPhone(nil) && keychain.open().phone == .missing && Set(keychain.items.keys) == ["watch-1"], "and gone without a trace")
+        let locked = KeychainSecrets(service: "x", isLocked: { true }) { _, _, _ in Issue.record("a locked Keychain is left alone"); return PretendKeychain.failed }
+        #expect(locked.phone == .notNow && !locked.setPhone(access))
+    }
+
     /// Should the command ever hang, the app does not hang with it.
     @Test @MainActor func aStuckCommandDoesNotHoldUpTheApp() async throws {
         let keychain = PretendKeychain(), isStuck = Mutex(false)
