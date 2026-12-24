@@ -14,10 +14,10 @@ cd -- "${self:h}"
 # Apple's own tools, whatever else is installed.
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 
-room=    # where an update is put together, while there is one
+room=    # where an update is put together, while there is one. Only ever a folder that this run has made
 # Says what is wrong and what helps. Whatever was only half done is cleared away.
 stop() {
-    [[ ! -d $room ]] || rm -rf -- "$room"
+    [[ -z $room ]] || rm -rf -- "$room"
     print -ru2 -- $'\n'"$1"
     exit 1
 }
@@ -53,8 +53,19 @@ readonly data="${home:?}/Library/Application Support/Verso"
 # Verso itself, and not another app of that name, a link, or something else.
 isVerso() { [[ -d $1 && ! -L $1 && $(plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plist" 2>/dev/null) == local.verso ]] }
 isAgent() { [[ -f $agent && ! -L $agent && $(plutil -extract Label raw -o - "$agent" 2>/dev/null) == local.verso ]] }
-isCommand() { [[ -L $1 && $(readlink "$1") == */Contents/Helpers/verso ]] }
-isData() { [[ -d $data && ! -L $data && ( -f $data/verso.sqlite || -d $data/Backups || -d $data/Inbox ) ]] }
+# Verso may be gone already, but if something is still there, it has to be Verso.
+isCommand() {
+    local leads
+    leads=$(readlink "$1") && [[ $leads == /*/Verso.app/Contents/Helpers/verso ]] || return 1
+    [[ ! -e $leads ]] || isVerso "${leads%/Contents/Helpers/verso}"
+}
+# Only a database shows that the folder is Verso's: the one in use, a backup of it, or a damaged one that was set aside.
+isData() {
+    local found
+    [[ -d $data && ! -L $data ]] || return 1
+    found=("$data"/{verso,damaged-*,Backups/verso-*}.sqlite(N.))
+    (( $#found ))
+}
 
 # For everything that reaches beyond files. In a trial only a stand-in may answer.
 outside() { [[ -z $trial || -x $trial/stand-ins/$1 ]] && command "$@" }
@@ -144,12 +155,14 @@ All of the output is in build/log.txt."
 }
 
 build() {
+    # Everything in there is made anew, so it must not lead anywhere else.
+    [[ ! -L build ]] || stop "The folder “build” is a link to somewhere else. Remove it, then run this again."
     findTools
     # Asked this way because a terminal that runs under Rosetta takes every Mac for one with an Intel chip.
     local arch=x86_64 bin
     if [[ $(sysctl -n hw.optional.arm64 2>/dev/null) == 1 ]]; then arch=arm64; fi
     mkdir -p build
-    : > build/log.txt
+    rm -f build/log.txt
     quietly xcrun swift build -c release --arch $arch --product Verso
     quietly xcrun swift build -c release --arch $arch --product verso-cli
     bin=$(xcrun swift build -c release --arch $arch --show-bin-path)
@@ -181,6 +194,16 @@ checkTarget() {
 Rename it or move it away, then run this again."
 }
 
+# An update that was cut short by a power failure leaves its folder behind. One that is younger than an hour may still be in use, and
+# whatever has anything else in it is none of Verso's business.
+clearLeftovers() {
+    local folder thing
+    for folder in "${target:h}"/.verso-update.??????(N/mh+0); do
+        for thing in "$folder"/*(ND); do [[ ${thing:t} == (old|new).app ]] && isVerso "$thing" || continue 2; done
+        rm -rf -- "$folder"
+    done
+}
+
 install() {
     checkTarget
     build
@@ -189,20 +212,24 @@ install() {
 
     # First next to the old one, so that a full disk never leaves you without Verso.
     mkdir -p -- "${target:h}"
-    room=${home:?}/Applications/.verso-update
-    [[ ! -d $room || -L $room ]] || rm -rf -- "$room"    # left behind by one that was cut short
-    mkdir -- "$room"
+    room=$(mktemp -d "${target:h}/.verso-update.XXXXXX" 2>/dev/null) || stop "Nothing can be written into ~/Applications. Nothing was changed."
     ditto build/Verso.app "$room/new.app" && codesign --verify --strict "$room/new.app" || stop "Verso couldn’t be copied into ~/Applications. Nothing was changed. Is the disk full?"
     quit
     checkTarget
     trap '' INT TERM HUP    # not between these two
     [[ ! -e $target ]] || mv -- "$target" "$room/old.app" || stop "The old Verso can’t be replaced. Nothing was changed."
     if ! mv -- "$room/new.app" "$target"; then
-        [[ ! -e $room/old.app ]] || mv -- "$room/old.app" "$target"
-        stop "The new Verso couldn’t be put into place. Nothing was changed."
+        [[ -e $room/old.app ]] && ! mv -- "$room/old.app" "$target" || stop "The new Verso couldn’t be put into place. Nothing was changed."
+        local kept=$room
+        room=    # not to be cleared away, it has the only one there is
+        stop "The new Verso couldn’t be put into place, and the old one couldn’t be put back. It is safe, though. Move it back like this:
+
+        mv ${(q-)kept}/old.app ${(q-)target}"
     fi
     rm -rf -- "$room"
+    room=
     trap 'stop "Stopped."' INT TERM HUP
+    clearLeftovers || true
 
     # With "Start at login" on, macOS brings Verso back after a crash, but only if macOS has started it.
     if outside launchctl kickstart "gui/$UID/local.verso" 2>/dev/null || outside open "$target"; then

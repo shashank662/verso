@@ -44,8 +44,13 @@ enum CommandTool {
     private static var tool: URL { Bundle.main.bundleURL.appending(path: "Contents/Helpers/verso") }
     private static var folders: [URL] { [URL(filePath: "/opt/homebrew/bin"), URL(filePath: "/usr/local/bin"), URL.homeDirectory.appending(path: ".local/bin")] }
 
+    /// Another program may have the same name. If the app it leads to is gone, its name has to do.
     private static func isOurs(_ link: URL) -> Bool {
-        (try? FileManager.default.destinationOfSymbolicLink(atPath: link.path))?.hasSuffix("/Contents/Helpers/verso") == true
+        guard let path = try? FileManager.default.destinationOfSymbolicLink(atPath: link.path) else { return false }
+        if path == tool.path { return true }
+        let inside = "/Contents/Helpers/verso"
+        guard path.hasSuffix("/Verso.app" + inside) else { return false }
+        return !FileManager.default.fileExists(atPath: path) || Bundle(path: String(path.dropLast(inside.count)))?.bundleIdentifier == "local.verso"
     }
 
     static var installed: URL? { folders.map { $0.appending(path: "verso") }.first { isOurs($0) && FileManager.default.fileExists(atPath: $0.path) } }

@@ -69,7 +69,7 @@ prepare() {
 # An empty home folder, and a Mac on which everything works.
 fresh() {
     part=$1
-    rm -rf -- "$home"/^stand-ins(DN) "$home"/stand-ins/(ditto|sw_vers|sysctl)(N) "$fake" "$source/build" "$xcode" "$tools"
+    rm -rf -- "$home"/^stand-ins(DN) "$home"/stand-ins/(ditto|mv|sw_vers|sysctl)(N) "$fake" "$source/build" "$xcode" "$tools"
     mkdir -p "$fake" "$xcode" "$tools/SDKs/MacOSX26.sdk"
     export SWIFT=6.4.4 SDK=27.3 ANSWER=
 }
@@ -89,7 +89,7 @@ check() {
     if ! eval "$2"; then (( ++failures )); print -r -- "  ✗ [$part] $1"; print -r -- "exit $code: $output" | sed 's/^/      /'; fi
 }
 isInstalled() { [[ $(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist" 2>/dev/null) == local.verso ]] && /usr/bin/codesign --verify --strict "$app" }
-isTidy() { [[ ! -e $home/Applications/.verso-update ]] }
+isTidy() { local left=("$home"/Applications/.verso-update*(N)); (( ! $#left )) }
 # What is at the place of the app, down to the last file.
 look() { ls -ldn "$app"; [[ -d $app ]] && ls -lRn "$app/" || cat "$app"; }
 
@@ -126,14 +126,40 @@ run uninstall
 check "and nothing removed" '(( code == 1 )) && [[ -e $app && -e $data ]]'
 
 part="the disk is full"
-rm "$fake/stubborn" "$fake/runs"; standIn ditto '[[ $2 != */.verso-update/* ]] || { mkdir -p "$2/Contents"; exit 1 }; /usr/bin/ditto "$@"'; run install
+rm "$fake/stubborn" "$fake/runs"; standIn ditto '[[ $2 != */.verso-update.*/* ]] || { mkdir -p "$2/Contents"; exit 1 }; /usr/bin/ditto "$@"'; run install
 check "the old one stays" '(( code == 1 )) && isTidy && [[ -e $app/Contents/Resources/old && $output == *"disk full"* ]]'
 
 part="cut short"
 rm "$home/stand-ins/ditto"; touch "$fake/interrupts"; run install
 check "the old one stays" '(( code == 1 )) && isTidy && [[ -e $app/Contents/Resources/old && $output == *Stopped* ]]'
-rm "$fake/interrupts"; mkdir -p "$home/Applications/.verso-update/new.app"; run install
-check "what an earlier one left behind is cleared away" '(( code == 0 )) && isInstalled && isTidy'
+rm "$fake/interrupts"
+left() { local folder="$home/Applications/.verso-update$1"; mkdir -p "$folder"; cp -R "$app" "$folder/$2"; [[ -z ${3:-} ]] || print x > "$folder/$3"; touch -t 202601010000 "$folder"; }
+left .aaaaaa old.app; left .bbbbbb new.app; run install
+check "what earlier ones left behind is cleared away" '(( code == 0 )) && isInstalled && isTidy'
+left .cccccc thesis.app; left .dddddd old.app thesis.txt; left "" old.app; left .eeeeee new.app; touch "$home/Applications/.verso-update.eeeeee"
+stranger "$home/Applications/.verso-update.ffffff/old.app"; touch -t 202601010000 "$home/Applications/.verso-update.ffffff"
+run install
+check "but nothing that has something else in it, belongs to somebody else, or may still be in use" '(( code == 0 )) && isInstalled && [[ $(cd "$home/Applications"; print -r -- .verso-update*/*) == ".verso-update.cccccc/thesis.app .verso-update.dddddd/old.app .verso-update.dddddd/thesis.txt .verso-update.eeeeee/new.app .verso-update.ffffff/old.app .verso-update/old.app" ]]'
+rm -rf "$home"/Applications/.verso-update*
+
+part="the new one can’t be put into place"
+touch "$app/Contents/Resources/old"; standIn mv '[[ $2 != */new.app ]] || exit 1; /bin/mv "$@"'; run install
+check "the old one is back" '(( code == 1 )) && isTidy && [[ -e $app/Contents/Resources/old && $output == *"Nothing was changed"* ]]'
+standIn mv '[[ $3 != */Applications/Verso.app ]] || exit 1; /bin/mv "$@"'; run install
+check "if that fails as well, the old one is kept, and how to get it back is said" '(( code == 1 )) && [[ ! -e $app && $output == *"It is safe"* ]]'
+rm "$home/stand-ins/mv"; eval "$(grep "^        mv " "$room/output.txt")"
+check "and that works" '[[ -e $app/Contents/Resources/old ]]'
+rm -rf "$home"/Applications/.verso-update*
+
+part="nothing can be written there"
+chmod 500 "$home/Applications"; run install; chmod 700 "$home/Applications"
+check "is said, and only that" '(( code == 1 )) && [[ -e $app/Contents/Resources/old && $output == *"~/Applications"*"Nothing was changed"* && $output != *mktemp* ]]'
+
+fresh "the build folder leads somewhere else"
+mkdir -p "$room/elsewhere/Verso.app"; print x > "$room/elsewhere/log.txt"; ln -s "$room/elsewhere" "$source/build"; run
+check "it is not followed" '(( code == 1 )) && [[ $output == *"is a link"* && -d $room/elsewhere/Verso.app && $(<"$room/elsewhere/log.txt") == x ]]'
+rm "$source/build"; mkdir "$source/build"; ln -s "$room/elsewhere/log.txt" "$source/build/log.txt"; ln -s "$room/elsewhere/Verso.app" "$source/build/Verso.app"; run
+check "nor are links in it" '(( code == 0 )) && [[ $(<"$room/elsewhere/log.txt") == x && -z $(ls -A "$room/elsewhere/Verso.app") && -d $source/build/Verso.app && ! -L $source/build/Verso.app && ! -L $source/build/log.txt ]]'
 
 part="something else is at that place"
 for kind in app link file folder; do
@@ -237,6 +263,12 @@ command "$home/opt/homebrew/bin/verso" "/somewhere/verso-cli"; mkdir -p "$home/u
 run uninstall
 check "stays" '(( code == 0 )) && [[ -e $agent && -L $home/opt/homebrew/bin/verso && -f $home/usr/local/bin/verso ]]'
 check "also a command that leads nowhere is recognised as ours" '[[ ! -L $home/.local/bin/verso && $output == *"the verso command"* ]]'
+stranger "$home/other/Verso.app"; mkdir -p "$home/other/Verso.app/Contents/Helpers"; print x > "$home/other/Verso.app/Contents/Helpers/verso"
+for place in "/somewhere/Other.app/Contents/Helpers/verso" "Verso.app/Contents/Helpers/verso" "$home/other/Verso.app/Contents/Helpers/verso"; do
+    command "$home/.local/bin/verso" "$place"; run uninstall
+    check "one that leads into another app stays: $place" '(( code == 0 )) && [[ -L $home/.local/bin/verso ]]'
+    rm "$home/.local/bin/verso"
+done
 
 all "removing the data, but the answer is no"
 for word in "" no y yes Delete $'\n' "delete it" "del ete"; do
@@ -256,8 +288,14 @@ fresh "the data is somewhere else"
 mkdir -p "$room/other disk" "${data:h}"; print x > "$room/other disk/verso.sqlite"; ln -s "$room/other disk" "$data"; answer delete
 check "a link is not followed" '(( code == 0 )) && [[ -L $data && -f "$room/other disk/verso.sqlite" && $output == *"so it stays"* ]]'
 fresh "a folder of the same name"
-mkdir -p "$data"; print x > "$data/thesis.txt"; answer delete
-check "is left alone" '(( code == 0 )) && [[ -f $data/thesis.txt && $output == *"so it stays"* ]]'
+for thing in thesis.txt Inbox/letter.json Backups/thesis.sqlite damaged.sqlite verso.sqlite/letter.txt Voice/song.m4a; do
+    rm -rf "$data"; mkdir -p "$data/${thing:h}"; print x > "$data/$thing"; answer delete
+    check "is left alone, with $thing in it" '(( code == 0 )) && [[ -f $data/$thing && $output == *"so it stays"* && $output != *"everything you wrote down"* ]]'
+done
+for thing in verso.sqlite Backups/verso-2026-01-01.sqlite damaged-2026-01-01.sqlite; do
+    rm -rf "$data"; mkdir -p "$data/${thing:h}"; print x > "$data/$thing"; answer delete
+    check "is Verso’s, with $thing in it" '(( code == 0 )) && [[ ! -e $data && $output == *"everything you wrote down"* ]]'
+done
 
 # MARK: The folder for tests
 
