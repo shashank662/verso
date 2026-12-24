@@ -1080,9 +1080,12 @@ enum Drive {
             expect(abs(ground.redComponent - wanted.redComponent) < 0.01 && abs(ground.greenComponent - wanted.greenComponent) < 0.01 && abs(ground.blueComponent - wanted.blueComponent) < 0.01, "and keeps its colour")
             expect(controller.model.accent == accent, "the highlight colour stays")
         }
+        let news = SpeechNote(title: "Still here", mood: .warn)
+        controller.say(news)
         for theme in [Palette.ID.catppuccin, .flexoki, .tokyoNight] {
             controller.prefs.theme = theme
             await eventually("the number on the icon goes with the theme") { Look.shared.palette.id == theme && controller.iconWindow.icon.accent == Theme.hex(Look.shared.side.accent) }
+            expect(controller.bubble?.balloon.accent == controller.model.accent && controller.bubble?.balloon.tint == news.tint.map { NSColor($0) }, "the same open balloon wears the new colours")
         }
         // macOS draws a black line along with its shadow, square around the round corners.
         controller.closePanel()

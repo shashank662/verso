@@ -597,8 +597,6 @@ public final class Controller {
     private func applyLook() {
         let wasSolid = Look.shared.isSolid
         Look.shared.use(prefs.theme, opacity: Glass.opacity(chosen: prefs.opacity))
-        for window in [panel, capture, pill, welcome] { if wasSolid != Look.shared.isSolid { window?.layGlass() } else { window?.surface?.repaint() } }
-        bubble?.balloon.repaint()
         let accent = (prefs.accentFromIcon ? iconAccent : nil) ?? Look.shared.accent
         if model.accent != accent { model.accent = accent }
         let appearance: NSAppearance? = switch prefs.appearance {
@@ -608,6 +606,12 @@ public final class Controller {
         }
         if NSApp.appearance != appearance { NSApp.appearance = appearance }
         Look.shared.use(isDark: NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+        for window in [panel, capture, pill, welcome] { if wasSolid != Look.shared.isSolid { window?.layGlass() } else { window?.surface?.repaint() } }
+        if let balloon = bubble?.balloon {
+            balloon.accent = accent
+            balloon.tint = showing?.tint.map { NSColor($0) }
+            balloon.repaint()
+        }
         iconWindow.icon.wear(Look.shared.isDark ? accent.dark : accent.light, rim: Theme.hex(Look.shared.side.ground))
     }
 
