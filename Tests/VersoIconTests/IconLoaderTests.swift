@@ -60,6 +60,52 @@ private func plain(_ colour: Int, _ width: Int = 80, _ height: Int = 60) -> CGIm
         }
     }
 
+    @Test func olderDrawingsHaveThumbnails() throws {
+        try inFolder { folder in
+            for (ext, data) in [("svg", svg), ("pdf", pdf { $0.box(rgb(0x7A4BE0), 20, 20, 160, 60) })] {
+                let url = folder.appending(path: "a.\(ext)")
+                try data.write(to: url)
+                let image = try #require(IconLoader.thumbnail(url, side: 88))
+                #expect(image.width == 88 && image.height == 44)
+                #expect(Pixels(image).at(0.5, 0.5).isNear(0x7A4BE0, within: 12))
+            }
+        }
+    }
+
+    @Test func tinyFramesStillHaveALimit() throws {
+        try inFolder { folder in
+            let url = folder.appending(path: "long.gif")
+            for count in [3_000, 3_001, 100_000] {
+                try hollowGIF(width: 1, height: 1, frames: count).write(to: url)
+                if count == 3_000 { #expect(try IconLoader.read(url).delays.count == count) }
+                else { #expect(throws: IconProblem.tooLarge) { _ = try IconLoader.read(url) } }
+            }
+        }
+    }
+
+    @Test func cancellingALoadReachesItsDecoder() async {
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let request = Task {
+            await IconLoader.decode {
+                signal.yield(())
+                try? await Task.sleep(for: .seconds(5))
+                return Task.isCancelled
+            }
+        }
+        var next = started.makeAsyncIterator()
+        _ = await next.next()
+        request.cancel()
+        #expect(await request.value)
+    }
+
+    @Test func cancelledAnimationsStopReading() async {
+        let gif = hollowGIF(width: 1, height: 1, frames: 3_000)
+        await Task.detached {
+            withUnsafeCurrentTask { $0?.cancel() }
+            #expect(throws: CancellationError.self) { try load(gif) }
+        }.value
+    }
+
     @Test("Pages of a document and sizes of an icon are not an animation") func manyPictures() throws {
         let pages = try load(encode([plain(red), plain(green)], as: "public.tiff"))
         #expect(!pages.isAnimated && Pixels(pages.images[0]).at(0.5, 0.5).isNear(red))

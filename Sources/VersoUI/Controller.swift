@@ -901,9 +901,9 @@ public final class Controller {
             // Dragging the size slider asks many times a second. Only the last one is worth decoding.
             try? await Task.sleep(for: .milliseconds(120))
             guard !Task.isCancelled else { return }
-            let loaded = await Task.detached(priority: .userInitiated) {
+            let loaded = await IconLoader.decode {
                 try? Controller.standby(url, size: size, background: background, cartoon: isCartoon)
-            }.value
+            }
             guard !Task.isCancelled else { return }
             var dressed: Outfit.Dressed?
             if let fitting, let loaded {
@@ -1116,7 +1116,7 @@ public final class Controller {
         actLoad?.cancel()
         actLoad = Task { [weak self] in
             // Read when needed instead of kept in memory: these moments are rare.
-            let act = await Task.detached(priority: .userInitiated) { () -> Act? in
+            let act = await IconLoader.decode { () -> Act? in
                 if let ready = job?.read() { return ready }
                 if let outfit {
                     guard let drawings = try? await outfit.dress(stance, size: size, scale: scale, margin: IconWindow.margin, cartoon: cartoon, drawingsOnly: true) else { return nil }
@@ -1124,7 +1124,7 @@ public final class Controller {
                 }
                 guard let name else { return nil }
                 return try? Act.load(folder.appending(path: name), pose: pose, size: size, scale: scale, takingOverFrom: stance, like: idle, cartoon: cartoon)
-            }.value
+            }
             guard let self, !Task.isCancelled else { return }
             actLoad = nil
             if let outfit, outfit !== gesture || iconWindow.icon.isHeld || size != prefs.iconSize { return }
@@ -1208,6 +1208,7 @@ public final class Controller {
                 if !whole, who == current, previewMove == nil { previewMove = report.learned.first { $0.rounds != nil } }
                 if let pose = report.preview { preview = (who, pose) }
                 if report.arrived { arrived = true }
+                if report.problem == .slow { break }
             }
             if arrived {
                 showCharacter()

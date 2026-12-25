@@ -445,3 +445,39 @@ extension CharacterImportTests {
         }
     }
 }
+
+extension CharacterImportTests {
+    @Test func aLateDrawingCannotReplaceTheNextChoice() async throws {
+        let (finished, signal) = AsyncStream<Bool>.makeStream()
+        let result = await Controller.stagePicture(into: home.icon, limit: .milliseconds(30)) { staging in
+            let late = staging.appending(path: "late.png")
+            try? Data([1]).write(to: late)
+            do { try await Task.sleep(for: .seconds(10)) } catch {}
+            signal.yield(Task.isCancelled)
+            signal.finish()
+            return .success((late.lastPathComponent, nil))
+        }
+        guard case .failure(.slow) = result else { Testing.Issue.record("A slow drawing was accepted"); return }
+        pictures.replace(.idle, with: source) { _ in }
+        await pictures.finishPictures()
+        var next = finished.makeAsyncIterator()
+        #expect(await next.next() == true)
+        #expect(prefs.iconFile != nil)
+        try checkFiles()
+    }
+
+    @Test func drawingsAreSavedAtRetinaSizeAsPictures() async throws {
+        for (ext, data) in [("svg", svg), ("pdf", pdf { $0.box(rgb(0x7A4BE0), 20, 20, 160, 60) })] {
+            let drawing = home.root.appending(path: "portrait.\(ext)")
+            try data.write(to: drawing)
+            let saved = try await Controller.importPicture(drawing, pose: .idle, into: home.icon, background: .keep).get()
+            #expect(saved.file.hasSuffix(".png"))
+            let copy = home.icon.appending(path: saved.file)
+            let image = try #require(IconLoader.thumbnail(copy, side: 1024))
+            #expect(image.width >= Int(Preferences.sizes.upperBound * 2))
+            #expect(try IconLoader.read(copy).source != nil)
+            let icon = try IconLoader.load(copy, size: Preferences.sizes.upperBound, scale: 2, background: .keep)
+            #expect(Pixels(icon.images[0])[2, 60].a > 250)
+        }
+    }
+}

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import UniformTypeIdentifiers
 import VersoCore
@@ -39,29 +40,60 @@ extension Controller {
     }
 
     enum PictureFailure: Error {
-        case picture(CheckProblem), save
+        case picture(CheckProblem), save, slow
 
         var message: String {
             switch self {
             case .picture(let reason): reason.message
             case .save: "I couldn’t save that picture. Please try again."
+            case .slow: "This picture takes too long to draw. Try a simpler picture."
             }
         }
     }
 
-    /// Copies a picture into Verso's folder, cutting it into frames if it is a sprite sheet. Proves that it can be shown
-    /// before anything old is replaced. Returns the name of the new file.
-    nonisolated static func importPicture(_ url: URL, pose: Pose, into folder: URL, background: IconBackground) async -> Result<(file: String, colours: CharacterColours?), PictureFailure> {
-        await Task.detached(priority: .userInitiated) {
-            let files = FileManager.default
+    typealias PictureResult = Result<(file: String, colours: CharacterColours?), PictureFailure>
+
+    /// AppKit can spend a long time inside one draw call. Only the waiting task can move
+    /// a picture out of staging, so a late answer can never change the next choice.
+    nonisolated static func stagePicture(into folder: URL, limit: Duration = .seconds(20),
+                                         prepare: @escaping @Sendable (URL) async -> PictureResult) async -> PictureResult {
+        let files = FileManager.default
+        guard let staging = try? files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: folder, create: true) else { return .failure(.save) }
+        defer { try? files.removeItem(at: staging) }
+        let deadline = ContinuousClock.now + limit
+        let (answers, reply) = AsyncStream<PictureResult>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        let work = Task.detached(priority: .userInitiated) { _ = reply.yield(await prepare(staging)) }
+        let timer = Task {
+            try await Task.sleep(until: deadline, clock: .continuous)
+            reply.finish()
+        }
+        defer { work.cancel(); timer.cancel(); reply.finish() }
+        var next = answers.makeAsyncIterator()
+        guard let result = await next.next(), !Task.isCancelled, ContinuousClock.now < deadline else { return .failure(.slow) }
+        if case .success(let picture) = result {
+            do { try files.moveItem(at: staging.appending(path: picture.file), to: folder.appending(path: picture.file)) }
+            catch { return .failure(.save) }
+        }
+        return result
+    }
+
+    nonisolated static func importPicture(_ url: URL, pose: Pose, into folder: URL, background: IconBackground) async -> PictureResult {
+        await stagePicture(into: folder) { staging in
             let picture: IconLoader.Picture
             do { picture = try IconLoader.read(url) }
             catch { return .failure(.picture(CheckProblem((error as? IconProblem ?? .unreadable).message))) }
-            guard let staging = try? files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: folder, create: true) else { return .failure(.save) }
-            defer { try? files.removeItem(at: staging) }
             let target: URL
             do {
-                if let converted = try SpriteSheet.convert(picture, into: staging, pose: pose) { target = converted } else {
+                if picture.source == nil {
+                    // Draw once, with room to trim transparent margins even at the largest Retina size.
+                    let image: CGImage
+                    do { image = try IconLoader.thumbnail(picture, side: IconLoader.stillDetail) }
+                    catch { return .failure(.picture(CheckProblem(IconProblem.unreadable.message))) }
+                    target = staging.appending(path: "\(pose.rawValue)-\(UUID().uuidString.prefix(8)).png")
+                    try SpriteSheet.write([(image, 1)], to: target)
+                } else if let converted = try SpriteSheet.convert(picture, into: staging, pose: pose) {
+                    target = converted
+                } else {
                     target = staging.appending(path: "\(pose.rawValue)-\(UUID().uuidString.prefix(8)).\(url.pathExtension.lowercased())")
                     try picture.data.write(to: target)
                 }
@@ -78,10 +110,8 @@ extension Controller {
             } catch {
                 return .failure(.picture(error as? CheckProblem ?? CheckProblem((error as? IconProblem)?.message ?? error.localizedDescription)))
             }
-            do { try files.moveItem(at: target, to: folder.appending(path: target.lastPathComponent)) }
-            catch { return .failure(.save) }
             return .success((target.lastPathComponent, colours))
-        }.value
+        }
     }
 }
 
@@ -114,10 +144,10 @@ final class CharacterImports {
             guard person.sample == nil, let file = person.file, !file.contains("/") else { continue }
             let defaults = CharacterTraits.named(person.appearanceName)
             if (person.traits?.ground ?? defaults?.ground) != nil, (person.traits?.accent ?? defaults?.accent) != nil { continue }
-            let colour = await Task.detached(priority: .utility) { [home] in
+            let colour = await IconLoader.decode(priority: .utility) { [home] in
                 let frames = try? IconLoader.load(home.appending(path: file), size: 76, scale: 2, background: IconBackground(rawValue: person.background) ?? .keep)
                 return frames?.images.first.map(CharacterColours.sample)
-            }.value
+            }
             guard !Task.isCancelled, let colour, let current = prefs.personas.first(where: { $0.file == file && $0.sample == nil }) else { continue }
             prefs.change(current.name) { $0.sample = colour }
         }
@@ -243,7 +273,8 @@ final class CharacterImports {
         /// However many there are, it is one bubble, with what to do next in it.
         static func note(for warnings: [Warning]) -> SpeechNote? {
             let unsaved = warnings.filter { $0.problem == .save }
-            guard let first = unsaved.first ?? warnings.first else { return nil }
+            let slow = warnings.first { $0.problem == .slow }
+            guard let first = unsaved.first ?? slow ?? warnings.first else { return nil }
             let isOne = warnings.count == 1, who = WatchJudge.clip(first.name, to: 20)
             let files = warnings.flatMap { warning in warning.files.map { isOne ? $0 : "\(warning.name)/\($0)" } }
             let named = files.prefix(isOne ? 2 : 3).map { WatchJudge.clip($0, to: 30) }.joined(separator: ", ")
@@ -254,10 +285,14 @@ final class CharacterImports {
             case .save:
                 let more = unsaved.count > 1 ? " + \(unsaved.count - 1)" : ""
                 title = "I couldn’t save \(WatchJudge.clip(who, to: more.isEmpty ? 17 : 12))\(more)"
-                if let file = files.first {
+                if slow != nil { text = Controller.PictureFailure.slow.message }
+                else if let file = files.first {
                     let extra = files.count > 1 ? " + \(files.count - 1)" : ""
                     text = "Replace \(WatchJudge.clip(file, to: 22))\(extra), then drop the folder again."
                 } else { text = "Please drop the folder again." }
+            case .slow:
+                title = "\(WatchJudge.clip(first.files.first ?? who, to: 16)) takes too long to draw"
+                text = "Try a simpler picture, then drop the folder again."
             case _ where !isOne && !files.isEmpty: text = "Replace \(pictures), then drop the folder again."
             case .missingIdle(let reason): (title, text) = ("\(who) can’t move in yet", pictures + " — " + WatchJudge.clip(reason.message, to: 90))
             case _ where files.count == 1 && first.reason != nil:
@@ -275,7 +310,7 @@ final class CharacterImports {
 
     struct Report {
         enum Problem: Equatable {
-            case hops, skipped, missingIdle(CheckProblem), unchanged, save
+            case hops, skipped, missingIdle(CheckProblem), unchanged, save, slow
         }
         var problem: Problem?
         var arrived = false
@@ -302,6 +337,7 @@ final class CharacterImports {
                 ready.append((pose, picture.file))
                 if pose == .idle { sample = picture.colours }
             case .failure(.save): return failed
+            case .failure(.slow): return Report(problem: .slow, refused: [url.lastPathComponent])
             case .failure(.picture(let reason)):
                 if pose == .idle, prefs.persona(named: name) == nil { return Report(problem: .missingIdle(reason), refused: [url.lastPathComponent]) }
                 report.problem = whole ? .hops : .skipped

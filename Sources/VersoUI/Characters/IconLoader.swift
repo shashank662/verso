@@ -67,16 +67,31 @@ public enum IconProblem: Error, Sendable {
     public var message: String {
         switch self {
         case .unreadable: "This file isn’t a picture that can be shown, or it is damaged"
-        case .tooLarge: "This picture is too large. Try up to \(IconLoader.maxFileBytes / 1_048_576) MB and \(SpriteSheet.maxPixels / 1_000_000) megapixels."
+        case .tooLarge: "This picture is too large. Try up to \(IconLoader.maxFileBytes / 1_048_576) MB, \(IconLoader.maxPixels / 1_000_000) megapixels and \(IconLoader.maxSourceFrames) frames."
         }
     }
 }
 
 public enum IconLoader {
+    /// The next size or move makes the current decode obsolete, even off the main actor.
+    static func decode<T: Sendable>(priority: TaskPriority = .userInitiated, _ work: @escaping @Sendable () async -> T) async -> T {
+        let job = Task.detached(priority: priority, operation: work)
+        return await withTaskCancellationHandler { await job.value } onCancel: { job.cancel() }
+    }
+
     /// The first frame, small. Much cheaper than reading the whole animation.
     static func thumbnail(_ url: URL, side: Int) -> CGImage? {
-        guard let source = try? read(url).source else { return nil }
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: side, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary)
+        guard let picture = try? read(url) else { return nil }
+        return try? thumbnail(picture, side: side)
+    }
+
+    static func thumbnail(_ picture: Picture, side: Int) throws -> CGImage {
+        let limit = min(max(1, side), Int(maxSide))
+        guard let source = picture.source else { return try Reel.draw(picture.data, longest: limit) }
+        let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: limit,
+                       kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { throw IconProblem.unreadable }
+        return image
     }
 
     static let maxFileBytes = 60 * 1024 * 1024
@@ -84,9 +99,11 @@ public enum IconLoader {
     static let maxPixels = 110_000_000
     /// All frames of an animation together: 30 seconds of full HD at 25 frames a second. Takes a few seconds to read.
     static let maxAnimationPixels = 1_600_000_000
+    static let maxSourceFrames = 3_000
     static let maxFrames = 90
     static let maxDecodedBytes = 16 * 1024 * 1024
     static let maxSide = 2048.0
+    static let stillDetail = 1024
 
     /// Longest side becomes `size` points. Safe to call off the main thread: SVG and PDF go through `NSImage`, which any one
     /// thread may create and draw, and it never leaves this function. `cartoon` gives the picture a hand-drawn finish.
@@ -128,6 +145,7 @@ public enum IconLoader {
         var images: [CGImage] = [], durations: [Double] = []
         var last: Data?
         for shot in shots {
+            try Task.checkCancellation()
             try autoreleasepool {
                 let part = try stamp.cut(reel.picture(shot))
                 let image = try stamp.press(artist?.finish(part, stamp) ?? part)
@@ -165,6 +183,7 @@ public enum IconLoader {
     }
 
     static func read(_ url: URL) throws -> Picture {
+        try Task.checkCancellation()
         let data = try bytes(url.resolvingSymlinksInPath(), limit: maxFileBytes)
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
         if let source = CGImageSourceCreateWithData(data as CFData, options), let type = CGImageSourceGetType(source) as String?, type != "com.adobe.pdf" {
@@ -276,7 +295,7 @@ private final class Reel {
         delays = file.delays
         if let source = file.source {
             // More detail than the screen will show, to leave room for trimmed margins and clean cut-outs.
-            let detail = delays.count > 1 ? max(2 * side, 384) : max(side, 1024)
+            let detail = delays.count > 1 ? max(2 * side, 384) : max(side, IconLoader.stillDetail)
             let only = delays.count > 1 ? nil : CGImageSourceGetPrimaryImageIndex(source)
             let how = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
@@ -284,10 +303,8 @@ private final class Reel {
             ] as CFDictionary
             decode = { CGImageSourceCreateThumbnailAtIndex(source, only ?? $0, how) }
         } else {
-            // A PDF that was cut short lacks its end mark. NSImage would show what is there.
-            guard !data.starts(with: Data("%PDF".utf8)) || data.suffix(1024).range(of: Data("%%EOF".utf8)) != nil,
-                  let drawing = NSImage(data: data), drawing.isValid else { throw IconProblem.unreadable }
-            decode = { _ in Self.draw(drawing, longest: max(side, 1024)) }
+            let image = try Self.draw(data, longest: max(side, IconLoader.stillDetail))
+            decode = { _ in image }
         }
         guard let first = decode(0) else { throw IconProblem.unreadable }
         let all = delays.enumerated().map { IconShot(index: $0, duration: $1) }
@@ -301,8 +318,10 @@ private final class Reel {
     static func delays(_ source: CGImageSource) throws -> [Double] {
         let count = CGImageSourceGetCount(source)
         guard count > 0 else { throw IconProblem.unreadable }
+        guard count <= IconLoader.maxSourceFrames else { throw IconProblem.tooLarge }
         var delays: [Double?] = [], largest = (width: 0, height: 0)
         for index in 0..<count {
+            try Task.checkCancellation()
             guard let about = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [String: Any],
                   let width = about[kCGImagePropertyPixelWidth as String] as? Int, let height = about[kCGImagePropertyPixelHeight as String] as? Int,
                   width > 0, height > 0 else { throw IconProblem.unreadable }
@@ -326,13 +345,18 @@ private final class Reel {
         return nil
     }
 
-    private static func draw(_ drawing: NSImage, longest: Int) -> CGImage? {
+    static func draw(_ data: Data, longest: Int) throws -> CGImage {
+        // A PDF that was cut short lacks its end mark. NSImage would show what is there.
+        guard !data.starts(with: Data("%PDF".utf8)) || data.suffix(1024).range(of: Data("%%EOF".utf8)) != nil,
+              let drawing = NSImage(data: data), drawing.isValid else { throw IconProblem.unreadable }
         let size = drawing.size, most = max(size.width, size.height)
-        guard size.width > 0, size.height > 0, most.isFinite else { return nil }
+        guard size.width > 0, size.height > 0, most.isFinite else { throw IconProblem.unreadable }
         let width = max(1, Int(size.width / most * CGFloat(longest))), height = max(1, Int(size.height / most * CGFloat(longest)))
-        guard let bitmap = Bitmap(width: width, height: height, space: Bitmap.sRGB) else { return nil }
+        guard let bitmap = Bitmap(width: width, height: height, space: Bitmap.sRGB) else { throw IconProblem.unreadable }
         bitmap.draw(drawing)
-        return bitmap.image()
+        try Task.checkCancellation()
+        guard let image = bitmap.image() else { throw IconProblem.unreadable }
+        return image
     }
 
     func picture(at index: Int) throws -> CGImage {
@@ -390,6 +414,7 @@ private struct Survey {
         let now = try reel.bitmap(), before = try reel.bitmap()
         var shots: [IconShot] = [], whole = Box.empty(now)
         for (index, delay) in reel.delays.enumerated() {
+            try Task.checkCancellation()
             try autoreleasepool {
                 now.draw(try reel.picture(at: index))
                 if !keepPoses, index > 0, now.isSame(as: before) { shots[shots.count - 1].duration += delay; return }
@@ -423,6 +448,7 @@ private struct Survey {
         // Most frames must have one. The usual one is the one that most of these agree on.
         guard found.count * 2 > shots.count, let usual = found.map({ one in (one, found.count { one.isLike($0) }) }).max(by: { $0.1 < $1.1 })?.0 else { return nil }
         for i in shots.indices {
+            try Task.checkCancellation()
             try autoreleasepool {
                 bitmap.draw(try reel.picture(at: shots[i].index))
                 // A subject can fill most of the edge for a moment. While some of the usual background is left, it is still that.
@@ -970,7 +996,7 @@ private enum FileCheck {
     /// Throws when a picture, or all frames of an animation together, would take too much time and memory to decode.
     static func checkSize(_ width: Int, _ height: Int, frames: Int) throws {
         let area = width.multipliedReportingOverflow(by: height)
-        guard !area.overflow, area.partialValue <= IconLoader.maxPixels,
+        guard !area.overflow, area.partialValue <= IconLoader.maxPixels, frames <= IconLoader.maxSourceFrames,
               frames < 2 || area.partialValue <= IconLoader.maxAnimationPixels / frames else { throw IconProblem.tooLarge }
     }
 
@@ -1001,6 +1027,7 @@ private enum FileCheck {
                 guard let flags = number(bytes, at + 9, 1), let next = afterRuns(at + 11 + paletteSize(flags)) else { return false }
                 at = next
                 pictures += 1
+                guard pictures <= IconLoader.maxSourceFrames else { throw IconProblem.tooLarge }
             default: break walk
             }
         }
@@ -1019,7 +1046,9 @@ private enum FileCheck {
             }
             switch name.text {
             case "IHDR": size = (number(bytes, at + 8, 4) ?? 0, number(bytes, at + 12, 4) ?? 0)
-            case "acTL": frames = number(bytes, at + 8, 4) ?? 1
+            case "acTL":
+                frames = number(bytes, at + 8, 4) ?? 1
+                guard frames <= IconLoader.maxSourceFrames else { throw IconProblem.tooLarge }
             case "IEND":
                 try checkSize(size.width, size.height, frames: frames)
                 return true
