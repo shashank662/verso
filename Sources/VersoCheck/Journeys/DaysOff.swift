@@ -30,7 +30,6 @@ extension Drive {
         func pictures(_ name: String) async {
             guard let folder = ProcessInfo.processInfo.environment["VERSO_SNAPS"],
                   let list = hands.lists.max(by: { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }) else { return }
-            if name == "connected" { await eventually("the sign-in confirmation goes away") { model.toast == nil } }
             let inset: CGFloat = ["empty", "connected", "expired"].contains(name) ? 118 : 8
             for _ in 0..<3 {
                 if let title = await hands.waitFor("Days off", role: "AXStaticText") {
@@ -80,6 +79,8 @@ extension Drive {
         await hands.press("\r", code: 36)
         await eventually("one complete look") { portal.reads == 1 && model.daysOff.connected && prefs.calendarChoices.daysOff.count == 2 }
         expect(await hands.sees("Connected, looked today"), "the time of the last visit")
+        // At the smallest size the sign-in confirmation can cover Reconnect.
+        await eventually("the sign-in confirmation goes away") { model.toast == nil }
         await pictures("connected")
         portal.expired = true
         expect(await hands.click("Reconnect…", role: "AXButton"), "a sign-in that expired")

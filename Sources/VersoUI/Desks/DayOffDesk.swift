@@ -25,11 +25,13 @@ import VersoCore
     private(set) var message = ""
     private(set) var shape = ""
     /// Both Settings and the welcome window can disappear while someone is typing.
-    struct Draft {
+    @MainActor @Observable final class Draft {
         var first: Date
         var last: Date
         var title = ""
         var part = DayOff.Part.whole
+
+        init(_ date: Date) { first = date; last = date }
     }
     var day: Draft?
     var input = ""

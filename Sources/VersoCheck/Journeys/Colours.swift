@@ -42,7 +42,13 @@ extension Drive {
             for dark in [true, false] {
                 let mode = dark ? "dark" : "light", side = dark ? tones.dark : tones.light
                 prefs.appearance = dark ? .dark : .light
-                await eventually("the whole palette follows the figure") { Look.shared.palette == palette && Look.shared.isDark == dark }
+                // The panel repaints on the next display pass, after the palette has changed.
+                await eventually("the whole palette follows the figure") {
+                    guard Look.shared.palette == palette, Look.shared.isDark == dark else { return false }
+                    panel.displayIfNeeded()
+                    guard let fill = panel.surface?.layer?.backgroundColor.flatMap({ NSColor(cgColor: $0) }) else { return false }
+                    return Theme.rgb(fill) == side.ground
+                }
                 for tab in [AppModel.Tab.tasks, .watch] {
                     model.show(tab)
                     if tab == .watch { model.watchPage = .list }

@@ -474,7 +474,9 @@ extension Drive {
         expect(hands.find("For leads: who is on it.") != nil, "the same explanation as in Settings")
         await flip("Tasks have a person", hands)
         expect(prefs.hasPeople, "but can say so")
-        expect(await hands.sees("Claude, ChatGPT, Antigravity and T3 Code can be asked from here once they are on this Mac."), "without an assistant there is nothing to switch on")
+        let names = Assistant.allCases.map(\.title).formatted(.list(type: .and))
+        expect(await hands.sees("\(names) can be asked from here once they are on this Mac.") && isOn("Ask assistants", hands) == nil,
+               "without an assistant the page names them all and offers no switch")
         expect(isInPlace(controller), "(all of it is in its place)")
         await click("Set up the iPhone", controller)
         await eventually("the way to the iPhone leads into Settings") { controller.panel?.isOpen == true && controller.model.showsSettings && !window.isOpen }

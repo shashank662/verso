@@ -9,7 +9,7 @@ struct DaysOffRows: View {
 
     var body: some View {
         @Bindable var prefs = model.prefs
-        @Bindable var desk = model.daysOff
+        let desk = model.daysOff
         let today = Due(model.now, hasTime: false, calendar: model.calendar)
         let days = prefs.calendarChoices.daysOff.filter { $0.last >= today }.sorted { ($0.first, $0.title) < ($1.first, $1.title) }
         VStack(alignment: .leading, spacing: 5) {
@@ -17,10 +17,10 @@ struct DaysOffRows: View {
                 if days.count > count { Button("Show more") { count += 8 }.accessibilityLabel("Show more days") }
                 else if count > 2 { Button("Show less") { count = 2 } }
                 if desk.day == nil {
-                    Button("Add…") { desk.day = .init(first: model.now, last: model.now) }.accessibilityLabel("Add a day off")
+                    Button("Add…") { desk.day = .init(model.now) }.accessibilityLabel("Add a day off")
                 }
             }
-            if let day = Binding($desk.day) { editor(day, today: today) }
+            if let day = desk.day { editor(day, today: today) }
             ForEach(days.prefix(count), id: \.self) { day in
                 HStack(spacing: 6) {
                     Text(when(day)).font(Theme.smallStrong).fixedSize()
@@ -97,24 +97,26 @@ struct DaysOffRows: View {
         return day.part == .whole ? start : start + " · " + day.part.rawValue
     }
 
-    private func editor(_ draft: Binding<DayOffDesk.Draft>, today: Due) -> some View {
-        let first = draft.wrappedValue.first, last = draft.wrappedValue.last
+    private func editor(_ draft: DayOffDesk.Draft, today: Due) -> some View {
+        // SwiftUI can read the fields once more while the saved or cancelled form disappears.
+        @Bindable var draft = draft
+        let first = draft.first, last = draft.last
         let start = Due(first, hasTime: false, calendar: model.calendar), end = Due(last, hasTime: false, calendar: model.calendar)
-        let day = DayOff(start, through: end, title: draft.wrappedValue.title, part: start == end ? draft.wrappedValue.part : .whole)
+        let day = DayOff(start, through: end, title: draft.title, part: start == end ? draft.part : .whole)
         let valid = day != nil && end >= today && end >= start
         func save() {
             if valid, let day, model.calendars.add(day) { model.daysOff.day = nil }
         }
         return VStack(alignment: .leading, spacing: 8) {
-            field("Name of the day off", text: draft.title, input: .title).onSubmit(save)
+            field("Name of the day off", text: $draft.title, input: .title).onSubmit(save)
             HStack {
-                DatePicker("First day", selection: draft.first, displayedComponents: .date)
-                    .onChange(of: first) { if last < first { draft.last.wrappedValue = first } }
-                DatePicker("Last day", selection: draft.last, displayedComponents: .date)
+                DatePicker("First day", selection: $draft.first, displayedComponents: .date)
+                    .onChange(of: first) { if last < first { draft.last = first } }
+                DatePicker("Last day", selection: $draft.last, displayedComponents: .date)
             }.datePickerStyle(.field).font(Theme.small)
             HStack {
                 if start == end {
-                    Picker("Time off", selection: draft.part) {
+                    Picker("Time off", selection: $draft.part) {
                         ForEach(DayOff.Part.allCases, id: \.self) { Text($0.rawValue) }
                     }.labelsHidden().fixedSize()
                 }
@@ -125,7 +127,7 @@ struct DaysOffRows: View {
             if end < start || end < today {
                 Text("Choose a last day on or after today and the first day.").font(Theme.small).foregroundStyle(Theme.late)
             } else if day == nil {
-                let isEmpty = draft.wrappedValue.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                let isEmpty = draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 Text("Give it a name of up to \(DayOff.titleLimit) letters.").font(Theme.small).foregroundStyle(isEmpty ? Theme.ink2 : Theme.late)
             }
         }.padding(10).background(Theme.raised, in: .rect(cornerRadius: 12))
