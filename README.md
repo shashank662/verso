@@ -11,6 +11,20 @@ A little companion that floats on your Mac's screen. It keeps your ideas, tasks 
 
 ## Install
 
+### If you have the disk image
+
+You need macOS 26 or later. No developer tools are needed.
+
+1. Double-click `Verso-1.0.dmg`.
+2. Drag **Verso** onto **Applications**, then eject the Verso disk.
+3. Open **Verso** from Applications. The first time, you’ll see a few short setup questions.
+
+**If macOS stops you**, Verso has no certificate from Apple’s paid developer program. Only continue if you trust the person who sent it. In **System Settings → Privacy & Security**, scroll to **Security** and click **Open Anyway**. Confirm and enter your Mac login password if asked. The button stays for about an hour. If it’s gone, try opening Verso again.
+
+To **update**, quit Verso, drag in the new copy and choose **Replace**. To **remove** it, turn off **Start at login** in Verso’s Settings and remove the terminal command if you added it. Quit Verso and move it to the Trash. Your data stays in `~/Library/Application Support/Verso`.
+
+### To build it yourself
+
 You need macOS 26 or later, and either Apple's Command Line Tools or Xcode, 26 or later. If `git` works in your terminal, you have one of them. If not, run `xcode-select --install` first.
 
 ```
@@ -29,8 +43,6 @@ Choose a figure under **Settings → Character**. Personal folders take priority
 |---|---|
 | Update | `git pull && ./build.sh install`. Your data and permissions stay |
 | Remove | `./build.sh uninstall`. What you wrote down stays. With `--data` that goes as well, after asking |
-
-**Giving somebody the finished app** works less well than letting them build it. Verso has no certificate from Apple's paid developer program, so macOS blocks a copy that was downloaded, AirDropped or sent in a chat. Whoever knows and trusts its maker can move it into Applications, try to open it once, and then click Open Anyway in System Settings, Privacy & Security, within about an hour.
 
 ## First steps
 
@@ -197,8 +209,6 @@ Your codes for Pushover and the key are kept in the login Keychain, like the tok
 The pictures your Mac draws for smooth moves are in `~/Library/Caches/local.verso/`. They can go at any time, and it draws them again.
 
 If the database is damaged, Verso keeps the damaged file and tries to rebuild the indexes from your saved data. If that fails, it restores the newest good backup. It tells you what happened.
-
-If you were given the app and have no `build.sh`: turn off "Start at login" and remove the terminal command in Settings, quit, then delete the app and, if you like, this folder.
 
 ## How it is made
 

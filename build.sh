@@ -4,6 +4,7 @@
 #   ./build.sh                     makes build/Verso.app
 #   ./build.sh install             puts it into ~/Applications and starts it. The same command updates it
 #   Add --characters to either command to fetch the private character pack once with gh.
+#   ./build.sh dmg                 makes a disk image to share, for Apple silicon and Intel, without the private pack
 #   ./build.sh uninstall           removes it again. What you wrote down stays
 #   ./build.sh uninstall --data    removes that as well, after asking
 
@@ -220,17 +221,35 @@ includeCharacters() {
     if [[ ! -e $cache ]]; then mv -- "$copy" "$cache"; fi
 }
 
+# Make and check the whole disk beside the previous one. One rename replaces it, without touching either app.
+makeDisk() {
+    local app=$1 disk=$room/disk version image
+    version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
+    image=Verso-$version.dmg
+    [[ ! -L build/$image && ( ! -e build/$image || -f build/$image ) ]] || stop "Move build/$image aside and try again."
+    mkdir "$disk"
+    mv -- "$app" "$disk/"
+    ln -s /Applications "$disk/Applications"
+    cp -X Support/Disk/Layout "$disk/.DS_Store"
+    cp -X Support/Disk/Paper.tiff "$disk/.background.tiff"
+    quietly outside hdiutil create -volname Verso -fs HFS+ -format UDZO -srcfolder "$disk" "$room/$image"
+    quietly outside hdiutil verify "$room/$image"
+    mv -- "$room/$image" "build/$image"
+    print -r -- "Built build/$image ($(du -sh "build/$image" | cut -f 1 | tr -d ' '))."
+}
+
 build() {
     checkBuild
     findTools
     # Asked this way because a terminal that runs under Rosetta takes every Mac for one with an Intel chip.
-    local arch=x86_64 bin
-    if [[ $(sysctl -n hw.optional.arm64 2>/dev/null) == 1 ]]; then arch=arm64; fi
+    local option=${1:-} bin count archs=(--arch x86_64)
+    if [[ $option == dmg ]]; then archs=(--arch arm64 --arch x86_64)
+    elif [[ $(sysctl -n hw.optional.arm64 2>/dev/null) == 1 ]]; then archs=(--arch arm64); fi
     mkdir -p build
     rm -f build/log.txt
-    quietly xcrun swift build -c release --arch $arch --product Verso
-    quietly xcrun swift build -c release --arch $arch --product verso-cli
-    bin=$(xcrun swift build -c release --arch $arch --show-bin-path)
+    quietly xcrun swift build -c release $archs --product Verso
+    quietly xcrun swift build -c release $archs --product verso-cli
+    bin=$(xcrun swift build -c release $archs --show-bin-path)
 
     # Leave the last good build alone until everything has worked, even when cut short.
     room=$(mktemp -d build/.verso-build.XXXXXX)
@@ -243,16 +262,22 @@ build() {
     cp Support/Info.plist $app/Contents/Info.plist
     cp Support/AppIcon.icns $app/Contents/Resources/AppIcon.icns
     cp Support/Characters.json $app/Contents/Resources/Characters.json
-    if [[ -f Support/Characters.private.json ]]; then cp Support/Characters.private.json $app/Contents/Resources/; fi
-    includeCharacters "$app" "${1:-}"
+    if [[ $option == dmg ]]; then
+        count=$(git --git-dir=.git rev-list --count HEAD 2>/dev/null) || count=1
+        plutil -replace CFBundleVersion -string "$count" "$app/Contents/Info.plist"
+    else
+        if [[ -f Support/Characters.private.json ]]; then cp Support/Characters.private.json $app/Contents/Resources/; fi
+        includeCharacters "$app" "$option"
+    fi
     # Notes that Finder, iCloud or a browser left on the files. codesign refuses to work with some of them.
     xattr -cr $app
 
-    # Signed for this Mac only. macOS ties microphone and notification permission to the signature, and without the fixed
+    # Signed ad hoc. macOS ties microphone and notification permission to the signature, and without the fixed
     # requirement below it would treat every rebuild as a new app and ask again.
     quietly codesign --force --sign - --identifier local.verso.command $app/Contents/Helpers/verso
     quietly codesign --force --sign - --identifier local.verso -r='designated => identifier "local.verso"' $app
     quietly codesign --verify --strict $app
+    if [[ $option == dmg ]]; then makeDisk "$app"; return; fi
     checkBuild
     replaceApp "$app" build/Verso.app
     print -r -- "Built build/Verso.app ($(du -sh build/Verso.app | cut -f 1 | tr -d ' '))."
@@ -350,7 +375,7 @@ uninstall() {
 }
 
 case "$*" in
-    "" | --characters) build "$@" ;;
+    "" | --characters | dmg) build "$@" ;;
     install | "install --characters") shift; install "$@" ;;
     uninstall) uninstall ;;
     "uninstall --data") uninstall --data ;;

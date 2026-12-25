@@ -261,6 +261,54 @@ check "an explicit request fetches the pinned private release" '(( code == 0 )) 
 check "the signed app contains the pictures without writing to personal data" 'isInstalled && [[ -f "$app/Contents/Resources/Characters/Robin Red/idle.png" && ! -e "$data" ]]'
 run
 check "later builds use the verified local copy offline" '(( code == 0 )) && [[ $calls != *"gh release"* && -f "$source/build/Verso.app/Contents/Resources/Characters/Robin Red/idle.png" ]]'
+part="a disk to share"
+disk=$source/build/Verso-1.0.dmg
+stage=$fake/staged
+resources=$stage/Verso.app/Contents/Resources
+standIn git '[[ "$*" == *"rev-list --count HEAD" && ! -e $FAKE/no-git ]] || exit 1; print 274'
+standIn hdiutil '
+    if [[ $1 == verify ]]; then
+        [[ ! -e $FAKE/bad-disk && $(<"$2") == finished ]]
+        exit
+    fi
+    [[ $1 == create && "${@[-1]}" == build/.verso-build.*/Verso-1.0.dmg ]] || exit 1
+    for ((i=1; i<$#; i++)); do
+        if [[ $argv[i] == -srcfolder ]]; then
+            rm -rf "$FAKE/staged"
+            cp -R "$argv[i+1]" "$FAKE/staged" || exit 1
+        fi
+    done
+    print partial > "${@[-1]}"
+    [[ ! -e $FAKE/fail-disk ]] || exit 1
+    print finished > "${@[-1]}"'
+someData; installed=$(stat -f %i "$app"); print "17 local.verso" > "$fake/runs"
+# Keep the same test after the optional defaults have been removed from the checkout.
+print '{}' > "$source/Support/Characters.private.json"
+run
+check "the regular build includes the optional file and keeps its version" '(( code == 0 )) && cmp "$source/Support/Characters.private.json" "$source/build/Verso.app/Contents/Resources/Characters.private.json" && [[ $(plutil -extract CFBundleVersion raw "$source/build/Verso.app/Contents/Info.plist") == 1 ]]'
+touch "$source/build/Verso.app/old"
+print previous > "$disk"
+for problem in fail-disk bad-disk; do
+    touch "$fake/$problem"; run dmg; rm "$fake/$problem"
+    check "$problem leaves the previous image and both apps intact" '(( code == 1 )) && [[ $(<"$disk") == previous && $(stat -f %i "$app") == $installed && -e "$source/build/Verso.app/old" && -z $(ls -A "$source/build" | grep "^.verso-build") ]]'
+done
+run dmg
+check "only the finished image takes its place" '(( code == 0 )) && [[ $(<"$disk") == finished && $calls == *"hdiutil create"*"-volname Verso"*"-format UDZO"*"hdiutil verify"* ]]'
+check "both programs are built for both chips" '[[ $calls == *"--arch arm64 --arch x86_64 --product Verso"*"--arch arm64 --arch x86_64 --product verso-cli"* ]]'
+check "the signed app has the commit count" '[[ $(plutil -extract CFBundleVersion raw "$stage/Verso.app/Contents/Info.plist") == 274 ]] && /usr/bin/codesign --verify --strict --deep "$stage/Verso.app"'
+check "the link, background and layout are in place" '[[ $(readlink "$stage/Applications") == /Applications ]] && cmp "$stage/.DS_Store" "$source/Support/Disk/Layout" && cmp "$stage/.background.tiff" "$source/Support/Disk/Paper.tiff"'
+check "only public defaults, even with a cached pack" '[[ ! -e "$resources/Characters" && ! -e "$resources/Characters.private.json" && -f "$source/build/$archive" && $calls != *"gh release"* ]] && cmp "$source/Support/Characters.json" "$resources/Characters.json"'
+check "nothing installed, quit, started or removed" '[[ $(stat -f %i "$app") == $installed && -e "$source/build/Verso.app/old" && -e "$data/verso.sqlite" && -s "$fake/runs" && $calls != *kill* && $calls != *"open "* && $calls != *security* && $calls != *launchctl* ]]'
+touch "$fake/no-git"; run dmg
+check "without Git the build number stays one" '(( code == 0 )) && [[ $(plutil -extract CFBundleVersion raw "$stage/Verso.app/Contents/Info.plist") == 1 ]]'
+rm "$disk"; ln -s "$data" "$disk"; run dmg
+check "a link to another folder is left alone" '(( code == 1 )) && [[ -L "$disk" && ! -e "$data/Verso-1.0.dmg" ]]'
+rm "$disk" "$source/Support/Characters.private.json"; run
+check "a normal build needs no private file" '(( code == 0 )) && [[ ! -e "$source/build/Verso.app/Contents/Resources/Characters.private.json" ]]'
+run dmg --characters
+check "the pack cannot be requested with an image" '(( code == 2 )) && [[ -z $calls ]]'
+
+part="private character release"
 print damaged > "$source/build/$archive"
 run install
 check "a damaged cache leaves both working apps alone" '(( code != 0 )) && [[ $calls != *"gh release"* && -f "$source/build/Verso.app/Contents/Resources/Characters/Robin Red/idle.png" ]] && isInstalled'
@@ -386,7 +434,7 @@ done
 part="how it is called"
 run uninstall --all; check "unknown words do nothing" '(( code == 2 )) && [[ $output == *"build.sh install"* && -z $calls ]]'
 run install uninstall; check "nor do two at once" '(( code == 2 )) && [[ -z $calls ]]'
-run help; check "help helps" '(( code == 0 )) && [[ $output == *"uninstall --data"* ]]'
+run help; check "help helps" '(( code == 0 )) && [[ $output == *"build.sh dmg"*"uninstall --data"* ]]'
 
 fi
 print "$1: $checks checks, $failures failed"

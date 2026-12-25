@@ -1,6 +1,6 @@
 # Working on Verso
 
-Swift, AppKit and SwiftUI, and no packages from others. You need what the [README](README.md#install) says for installing, nothing more.
+Swift, AppKit and SwiftUI, and no packages from others. You need what the [README](README.md#to-build-it-yourself) says for installing, nothing more.
 
 ## Build and test
 
@@ -29,6 +29,12 @@ Tests/build-test.sh           # build.sh itself, in a folder of its own
 
 Verso runs a second copy of itself with `--draw-between` to let VideoToolbox draw the pictures between frames. The helper leaves them in `Home.ready` for next time, so a move never waits for it.
 
+## Make a disk image
+
+Run `./build.sh dmg`. Share `build/Verso-1.0.dmg` and the [three steps for opening it](README.md#if-you-have-the-disk-image). The app and command run on both Apple silicon and Intel. The build number is the commit count, or 1 without Git. The disk leaves out the private pack and its defaults, even if you have both. It leaves your normal build and installed app alone.
+
+The Finder layout and background are ready to copy in `Support/Disk/`. To change them, follow the first lines of `layout.py` and `paper.swift`. Commit the new `Layout` and `Paper.tiff` with the scripts.
+
 ## Where things are
 
 | | |
@@ -52,7 +58,7 @@ It takes no code. [Here’s how to make your own](docs/characters.md). Keep the 
 
 For the optional private build, `./build.sh --characters` fetches a versioned ZIP from the private GitHub release. Regular builds use the cached ZIP in the ignored `build/` directory if present. To build without it, move the archive out of that directory. The app reads the bundled pictures from `Contents/Resources/Characters` and only copies a character into personal storage when selected.
 
-Before making the repository public, remove the private character pack, its release links, and the private entries in `Support/Characters.json`.
+Before making the repository public, delete `Support/Characters.private.json`, the private pack and its release links. Keep `Support/Characters.json` for the built-in spider.
 
 Keep release artwork separate from Git and the code licence. Each archive contains only `<look>/<pose>.png` playback files. Exclude editing sheets, personal imports and application data. When the pack changes, use a new release tag and filename, update the pin in `Support/Characters.sha256`, and test both build paths.
 
