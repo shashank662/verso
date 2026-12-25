@@ -249,9 +249,6 @@ private struct TodoList: View {
 }
 
 extension Alert {
-    /// Both kinds of failure have always been saved as warnings. Only a failed check keeps the last good value.
-    var cannotCheck: Bool { level == .warning && title.hasPrefix("Can’t check ") && details.contains { $0.label == "Last good value" } }
-
     /// The to-dos of this kind that are not on the board yet, by their place in the list.
     func waiting(_ whose: Todo.Whose) -> [Int] { todos.indices.filter { todos[$0].whose == whose && todos[$0].task == nil } }
 }
@@ -260,7 +257,7 @@ struct AlertRow: View {
     let alert: Alert
     let isNew: Bool
     let model: AppModel
-    var tint: Color { switch alert.level { case .info: model.accent.color; case .good: Theme.good; case .warning: alert.cannotCheck ? Theme.warn : Theme.late } }
+    var tint: Color { switch alert.level { case .info: model.accent.color; case .good: Theme.good; case .warning: WatchJudge.isOnlyUnchecked(alert) ? Theme.warn : Theme.late } }
     /// Earlier versions saved the same reason twice.
     var details: [Detail] { alert.details.filter { $0.label != "Reason" || !alert.body.hasPrefix($0.value) } }
 

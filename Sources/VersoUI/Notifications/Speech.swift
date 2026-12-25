@@ -223,13 +223,13 @@ final class SpeechWindow: FloatingPanel {
         content.layoutSubtreeIfNeeded()
         // Keep the room this message needed, in units of the icon. The stage already allows for both directions.
         let scale = CGAffineTransform(translationX: picture.minX, y: picture.minY).scaledBy(x: picture.width, y: picture.height)
-        func place() -> Placement.Spot {
+        func best() -> Placement.Spot {
             Placement.speech(size: content.fittingSize, speaker: speaker, in: screen, avoiding: busy, offset: offset, prefersSide: prefersSide, stage: room.isNull ? nil : room.applying(scale))
         }
-        var spot = place()
+        var spot = best()
         if let stage, stage.insetBy(dx: -6, dy: -6).intersects(spot.box) {
             room = room.union(stage.applying(scale.inverted()))
-            spot = place()
+            spot = best()
         }
         let place = spot.box.insetBy(dx: -Balloon.room, dy: -Balloon.room)
         setFrame(place, display: false)

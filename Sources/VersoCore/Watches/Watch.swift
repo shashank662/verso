@@ -435,8 +435,15 @@ public enum WatchJudge {
         guard state.failures >= failuresBeforeReport, !state.problemReported else { return nil }
         state.problemReported = true
         let sentence = reason.hasSuffix(".") ? reason : reason + "."
-        return AlertDraft(title: "Can’t check \(watch.name)", body: "\(sentence) You’ll hear from this watch again once it works.",
-                          details: [Detail("Last good value", clip(state.value ?? "none yet", to: 200))], level: .warning)
+        return AlertDraft(title: cannotCheck + watch.name, body: "\(sentence) You’ll hear from this watch again once it works.",
+                          details: [Detail(lastGood, clip(state.value ?? "none yet", to: 200))], level: .warning)
+    }
+
+    private static let cannotCheck = "Can’t check ", lastGood = "Last good value"
+    /// Something is wrong with looking, and not with what is looked at. Alerts have always been saved without that difference, so
+    /// their words tell.
+    public static func isOnlyUnchecked(_ alert: Alert) -> Bool {
+        alert.level == .warning && alert.title.hasPrefix(cannotCheck) && alert.details.contains { $0.label == lastGood }
     }
 
     private static func clearProblem(_ state: inout WatchState) {

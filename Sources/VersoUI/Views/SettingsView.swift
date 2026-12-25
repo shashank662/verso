@@ -225,7 +225,7 @@ struct SettingsView: View {
 
     private var dataNote: String {
         let here = "This Mac keeps your recordings and daily database backups. "
-        switch (model.phone.isOn, model.prefs.asks) {
+        switch (model.phone.isOn, model.ask.isAvailable) {
         case (false, false): return here + "Nothing is uploaded."
         case (true, false): return here + "Messages to your iPhone are encrypted."
         case (false, true): return here + "Ask sends your chat to your chosen assistant."
