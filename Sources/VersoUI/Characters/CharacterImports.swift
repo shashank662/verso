@@ -55,7 +55,7 @@ extension Controller {
 
     /// AppKit can spend a long time inside one draw call. Only the waiting task can move
     /// a picture out of staging, so a late answer can never change the next choice.
-    nonisolated static func stagePicture(into folder: URL, limit: Duration = .seconds(20),
+    nonisolated static func stagePicture(into folder: URL, limit: Duration = .seconds(60),
                                          prepare: @escaping @Sendable (URL) async -> PictureResult) async -> PictureResult {
         let files = FileManager.default
         guard let staging = try? files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: folder, create: true) else { return .failure(.save) }
