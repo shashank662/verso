@@ -955,7 +955,7 @@ extension QuickParse {
     /// “With May 9 to noon next Tuesday” names a person and a day of its own.
     private static let afterPerson = #"(?<=\bwith\s[\p{L}\p{M}]{1,40}\s)(?=\#(beforeNoon)\s(?:\#(nearDay)|(?:next\s)?\#(weekday))\b)"#
     /// Otherwise one end must have minutes or an am or pm.
-    private static let pair = from + #"(?:(?:at|from|@)\s?|\#(afterPerson)|\#(afterDay)(?=\#(beforeNoon)|\d{1,2}\#(dash)\d{1,2}\#(endOfHours))"#
+    private static let pair = from + #"(?=\d|at|from|@|mid|noon)(?:(?:at|from|@)\s?|\#(afterPerson)|\#(afterDay)(?=\#(beforeNoon)|\d{1,2}\#(dash)\d{1,2}\#(endOfHours))"#
         + #"|(?<=\b(?:\d{1,2}\s\#(month)|\#(month)\s\d{1,2})\s)(?=\#(beforeNoon))"#
         + #"|(?!\#(beforeNoon)|\d{1,2}\#(dash)\d{1,2}\#(to)(?!\s[ap]\.?m\b)))\#(time)\#(dash)\#(time)"# + to
     private static let until = from + #"(?:till|until)\s"#
@@ -999,7 +999,7 @@ extension QuickParse {
         let lead = Self.from + #"(?:\#(afterTime)|\#(coming))(?=(?:coming\s)?\#(Self.weekday)\#(Self.to))"#
         // Tag the added “on” so restoring it can never take a word out of the title.
         let introduction = String(Self.label) + "on "
-        if let (range, _) = look(for: lead, in: words, { _ in true }) {
+        if has(#"\b(?:coming|\#(Self.weekday))\b"#, in: words), let (range, _) = look(for: lead, in: words, { _ in true }) {
             words.insert(contentsOf: introduction, at: range.upperBound)
         }
         // Removing the place can put “daily” next to its limit. Expand it before that limit is hidden.
@@ -1203,12 +1203,14 @@ extension QuickParse {
     private func takePlace(from text: inout String) -> String {
         let pattern = #"(?<!\b(?:look|looks|looking|looked|good|bad|aim|laugh|stare|glance))\s(?:at\s|@\s?)"#
         let time = #"^(?:\#(Self.clock)|\#(Self.noon)|\#(Self.part)|\#(Self.nearDay)|half|quarter|about|around)\b|^\d+[:.-]\d"#
-        let matches = Self.regex(pattern)?.matches(in: text, range: NSRange(text.startIndex..., in: text)) ?? []
+        // Only the last part of a long paste can hold a place. Never cross the omitted middle.
+        let start = text.range(of: Self.pasteMark, options: .backwards)?.upperBound ?? text.startIndex
+        let matches = Self.regex(pattern)?.matches(in: text, options: .withTransparentBounds, range: NSRange(start..., in: text)) ?? []
         for match in matches {
             guard let range = Range(match.range, in: text) else { continue }
             let tail = String(text[range.upperBound...])
             if has(time, in: tail), !has("^" + Self.timeName, in: tail) { continue }
-            guard !tail.contains(Self.pasteMark), !has(#"^(?:least|most|all|once|first|last|risk|ease|random|a\stime)\b"#, in: tail) else { return "" }
+            guard !has(#"^(?:least|most|all|once|first|last|risk|ease|random|a\stime)\b"#, in: tail) else { return "" }
             let end = endOfPlace(in: tail, after: text[..<range.lowerBound])
             if end == tail.startIndex { continue }
             let place = String(tail[..<end])

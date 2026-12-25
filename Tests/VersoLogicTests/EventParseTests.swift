@@ -10,7 +10,9 @@ struct EventParseTests {
         let now = try #require(Due(text: "2026-12-23T10:00")).date(calendar: calendar)
         let parser = QuickParse(now: now, calendar: calendar, locale: Locale(identifier: "en_IN"))
         let today = "2026-12-23", tomorrow = "2026-12-24"
+        let paste = "Meet at the library " + String(repeating: "more details ", count: 100)
         let cases: [(String, String, String, String, String)] = [
+            (paste+"friday 1pm at Cafe Zoe", String(paste.dropLast()), "2026-12-25T13:00", "2026-12-25T14:00", "Cafe Zoe"),
             ("Lunch with Anna tomorrow 1pm at Cafe Zoe", "Lunch with Anna", tomorrow+"T13:00", tomorrow+"T14:00", "Cafe Zoe"),
             ("Dinner at Mum's on Friday", "Dinner", "2026-12-25", "2026-12-25", "Mum's"),
             ("Lunch at Cafe Zoe tomorrow", "Lunch", tomorrow, tomorrow, "Cafe Zoe"),
