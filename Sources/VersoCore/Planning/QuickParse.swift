@@ -298,6 +298,7 @@ public struct QuickParse {
 
     private struct Found {
         var day: Due?
+        var saidToday = false
         var minutes: Int?
         /// "at 6" could be morning or evening.
         var isVague = false
@@ -515,6 +516,7 @@ public struct QuickParse {
         // "Today" and "tomorrow" nearly always say when, even in "today get slides ready for friday".
         if let word = take(Self.dayLead + "{0,3}" + Self.nearDay + Self.to, { $0[1] }) ?? take(Self.weakLead + Self.nearDay + Self.to + Self.nothingHangsOff, { $0[1] }) {
             found.day = today.adding(days: word.contains("after") ? 2 : word.hasPrefix("tod") || word == "tonight" ? 0 : 1, calendar: calendar)
+            found.saidToday = word == "today"
             if word == "tonight" { found.part = .tonight }
             return
         }
@@ -699,7 +701,7 @@ public struct QuickParse {
                 }
             }
             // The small hours of a night are already the next day, unless we are in them.
-            if found.part?.isNight == true, said < 5 * 60, !(isToday && isAhead(said)) { said += 1440 }
+            if found.saidToday || found.part?.isNight == true, said < 5 * 60, !(isToday && isAhead(said)) { said += 1440 }
             result = said
         } else if let part = found.part {
             result = part.span.start

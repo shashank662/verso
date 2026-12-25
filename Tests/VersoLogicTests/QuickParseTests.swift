@@ -317,6 +317,17 @@ private func parser(at now: String = "2026-12-23 10:00", zone: String = "Asia/Ko
         }
     }
 
+    @Test func smallHoursToday() {
+        for text in ["call dad today at 12am", "wish raj today 12 am"] {
+            #expect(parser().reminder(text).due == due("2026-12-24T00:00"))
+        }
+        #expect(parser().reminder("fast ends today 1am").due == due("2026-12-24T01:00"))
+        #expect(parser().issue("send today at 04:30").due == due("2026-12-24T04:30"))
+        #expect(parser(at: "2026-12-23 00:30").reminder("call today 1am").due == due("2026-12-23T01:00"))
+        #expect(parser().reminder("call today 5am").due == due("2026-12-23T05:00"))
+        #expect(parser().reminder("call 23 dec 1am").due == due("2026-12-23T01:00"))
+    }
+
     @Test func tonight() {
         for hour in 5...20 { #expect(parser(at: String(format: "2026-12-23 %02d:45", hour)).reminder("call dad tonight at 9").due == due("2026-12-23T21:00")) }
         for text in ["tonight at midnight", "tonight at 12", "tonight 12am", "today at midnight", "at midnight"] { #expect(parser().reminder("call dad " + text).due == due("2026-12-24T00:00"), "\(text)") }
