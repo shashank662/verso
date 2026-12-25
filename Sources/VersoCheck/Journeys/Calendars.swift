@@ -14,6 +14,9 @@ final class PretendCalendars: CalendarSource {
     var books: [EventCalendar] = []
     var entries: [Occurrence] = []
     var refuses = false, writes = 0
+    var declined = Set<Occurrence.ID>()
+    var uploaded: [Occurrence.ID: Date] = [:]
+    var removalDelay = Duration.zero
     var ranges: [DateInterval] = []
     private var changed: () -> Void = {}
 
@@ -25,7 +28,7 @@ final class PretendCalendars: CalendarSource {
     }
     func look(in windows: [DateInterval]) async -> (accounts: [CalendarAccount], events: [CalendarEvent]) {
         looks += 1
-        let appointments = entries.map { event in
+        let appointments = entries.filter { !declined.contains($0.id) }.map { event in
             CalendarEvent(id: event.id.item, title: event.fields.title, start: event.id.start, end: event.fields.until(.current.gregorian),
                           isAllDay: event.fields.allDay, isYearly: event.fields.repeats == .yearly, account: event.account)
         }

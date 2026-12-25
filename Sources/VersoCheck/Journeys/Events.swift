@@ -12,7 +12,7 @@ extension PretendCalendars: EventSource {
         guard allowed == .full else { return EventPage() }
         ranges.append(range)
         let visible = entries.filter {
-            accounts.contains($0.account) && $0.fields.start < range.end && $0.fields.until(.current.gregorian) > range.start &&
+            !declined.contains($0.id) && accounts.contains($0.account) && $0.fields.start < range.end && $0.fields.until(.current.gregorian) > range.start &&
             (text.isEmpty || $0.fields.title.localizedCaseInsensitiveContains(text) || $0.fields.place.localizedCaseInsensitiveContains(text))
         }
         return EventPage(events: visible.sorted { $0.id.start < $1.id.start })
@@ -29,9 +29,19 @@ extension PretendCalendars: EventSource {
         let target = try destination(fields.calendar)
         var f = fields
         f.calendar = target.id
-        entries.append(Occurrence(id: .init(item: UUID().uuidString, start: f.start), account: target.account, fields: f))
+        let id = Occurrence.ID(item: UUID().uuidString, start: f.start)
+        entries.append(Occurrence(id: id, account: target.account, fields: f))
+        saved(id)
+    }
+
+    /// A sync provider rewrites its timestamp shortly after each save.
+    private func saved(_ id: Occurrence.ID) {
         writes += 1
-        change {}
+        change { uploaded[id] = nil }
+        Task {
+            try? await Task.sleep(for: .milliseconds(40))
+            change { uploaded[id] = .now }
+        }
     }
 
     private func check(_ event: Occurrence) throws(EventProblem) {
@@ -52,15 +62,14 @@ extension PretendCalendars: EventSource {
             entries[index].fields = f
             entries[index].id.start = f.start
             entries[index].account = target.account
-            entries[index].modified = .now
             if id == original.id { result = entries[index] }
         }
-        writes += 1
-        change {}
+        saved(result.id)
         return result
     }
 
     func remove(_ original: Occurrence, span: EventSpan) async throws(EventProblem) {
+        try? await Task.sleep(for: removalDelay)
         try check(original)
         entries.removeAll { $0.id == original.id || span == .following && $0.id.item == original.id.item && $0.id.start > original.id.start }
         writes += 1
@@ -155,6 +164,9 @@ extension Drive {
         model.store.problem = nil
         book.save(edit, span: .one)
         await eventually("retry also moves it") { mac.entries.last?.fields.calendar == "office" && !edit.dirty }
+        await eventually("the provider rewrites the date after upload") { mac.uploaded[edit.original.id] != nil }
+        book.update(edit) { $0.notes = "Keep typing" }
+        await eventually("typing on after sync saves without conflict") { mac.entries.last?.fields.notes == "Keep typing" && !edit.dirty }
         book.update(edit) { $0.title = "Second draft" }
         mac.entries[6].fields.title = "Changed outside"
         model.flush()
@@ -174,7 +186,7 @@ extension Drive {
         mac.refuses = false
         model.store.problem = nil
         book.delete(current, span: .one, model: model)
-        mac.entries[6].modified = .now
+        mac.entries[6].fields.notes = "From outside"
         model.settleEvents()
         await eventually("an outside change during Undo prevents deletion") { !book.hidden(current) && model.store.problem != nil && mac.entries.count == 7 }
         model.store.problem = nil
@@ -226,6 +238,11 @@ extension Drive {
         let page = await book.read(query)
         expect(page.events.count == 1000 && !page.incomplete, "a thousand events in a day")
         expect(page.events.contains { $0.fields.title.rowPreview.count == 1501 && $0.fields.place.rowPreview.count == 1501 }, "large non-English names fit in a row")
+        mac.declined.insert(mac.entries[1].id)
+        let visible = await book.read(query)
+        let hints = await mac.look(in: [query.range])
+        expect(visible.events.count == 999 && !hints.events.contains { $0.id == mac.entries[1].id.item }, "declined invitations leave the page and hints")
+        mac.declined.removeAll()
         var invite = mac.entries[1]
         invite.invitation = "Organizer"
         let writes = mac.writes

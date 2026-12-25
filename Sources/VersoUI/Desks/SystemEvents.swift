@@ -51,7 +51,7 @@ extension SystemCalendars: EventSource {
 
     private static func value(_ event: EKEvent) -> Occurrence? {
         guard let calendar = event.calendar, let account = calendar.source?.sourceIdentifier, !account.isEmpty,
-              let start = event.startDate, let end = event.endDate, !event.calendarItemIdentifier.isEmpty, event.status != .canceled else { return nil }
+              let start = event.startDate, let end = event.endDate, !event.calendarItemIdentifier.isEmpty, includes(event) else { return nil }
         let cal = Calendar.current.gregorian
         var shortened = false
         func bounded(_ value: String?) -> String {
@@ -68,7 +68,7 @@ extension SystemCalendars: EventSource {
         let from = event.organizer.flatMap { $0.isCurrentUser ? nil : ($0.name ?? "Organizer").cut(to: 150) }
         let unknown = event.hasAttendees && event.organizer == nil
         return Occurrence(id: .init(item: event.calendarItemIdentifier, start: start), account: account, fields: fields,
-                          modified: event.lastModifiedDate, zone: event.timeZone, invitation: from, guests: event.hasAttendees && from == nil,
+                          zone: event.timeZone, invitation: from, guests: event.hasAttendees && from == nil,
                           readOnly: !writable(calendar) || unknown, shortened: shortened, detached: event.isDetached)
     }
 
@@ -94,6 +94,7 @@ extension SystemCalendars: EventSource {
             }
             throw .changed(nil)
         }
+        // Sync can change lastModifiedDate after our own save. Compare the actual contents.
         guard old == current else { throw .changed(current) }
         return event
     }

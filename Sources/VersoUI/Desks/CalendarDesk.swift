@@ -347,10 +347,14 @@ actor SystemCalendars: CalendarSource {
         return (accounts.sorted { ($0.rank, $0.account.title, $0.account.id) < ($1.rank, $1.account.title, $1.account.id) }.map(\.account), events)
     }
 
+    /// Hints, search and the page all skip cancelled and declined invitations.
+    static func includes(_ event: EKEvent) -> Bool {
+        guard event.status != .canceled else { return false }
+        return !event.hasAttendees || event.attendees?.contains { $0.isCurrentUser && $0.participantStatus == .declined } != true
+    }
+
     private static func event(_ event: EKEvent) -> CalendarEvent? {
-        guard let start = event.startDate, let calendar = event.calendar, let account = calendar.source?.sourceIdentifier else { return nil }
-        // Called off, or turned down by the user.
-        if event.status == .canceled || event.hasAttendees && event.attendees?.contains(where: { $0.isCurrentUser && $0.participantStatus == .declined }) == true { return nil }
+        guard includes(event), let start = event.startDate, let calendar = event.calendar, let account = calendar.source?.sourceIdentifier else { return nil }
         return CalendarEvent(id: event.calendarItemExternalIdentifier ?? event.eventIdentifier ?? "", title: event.title ?? "", start: start, end: event.endDate, isAllDay: event.isAllDay,
                              isYearly: event.hasRecurrenceRules && event.recurrenceRules?.contains { $0.frequency == .yearly && $0.interval == 1 } == true,
                              account: account, calendar: calendar.title, isFromBirthdays: calendar.type == .birthday)

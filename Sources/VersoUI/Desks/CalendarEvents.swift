@@ -87,7 +87,7 @@ struct Occurrence: Identifiable, Equatable, Sendable {
     struct ID: Hashable, Sendable { var item: String, start: Date }
     var id: ID
     var account: String, fields: EventFields
-    var modified: Date?, zone: TimeZone?
+    var zone: TimeZone?
     var invitation: String?, guests = false, readOnly = false, shortened = false, detached = false
     var editable: Bool { !readOnly && invitation == nil && !shortened }
     var series: Bool { fields.repeats != .never || detached }
