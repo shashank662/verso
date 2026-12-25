@@ -114,7 +114,7 @@ private struct WorkHours: View {
     var body: some View {
         @Bindable var prefs = model.prefs
         let calendar = model.calendar, days = (0..<7).map { (calendar.firstWeekday - 1 + $0) % 7 + 1 }, choices = prefs.calendarChoices
-        SettingRow(title: "Work", note: !choices.hasWork ? "Without any time for it, nothing is said from work calendars." : choices.until < choices.from ? "Until the next day. Personal things wait until it’s over." : "Personal things wait until it’s over. Work ones wait until it starts.") {
+        SettingRow(title: "Work", note: !choices.hasWork ? "Without any time for it, nothing is said from work calendars." : choices.until < choices.from ? "Until the next day. Personal alerts wait until it’s over." : "Personal alerts wait until it’s over. Work alerts wait until it starts.") {
             DayTime(name: "Work starts", minutes: $prefs.calendarChoices.from, calendar: calendar)
             Text("to").font(Theme.small).foregroundStyle(Theme.ink2)
             DayTime(name: "Work ends", minutes: $prefs.calendarChoices.until, calendar: calendar)
@@ -136,7 +136,7 @@ private struct HowEarly: View {
     var body: some View {
         @Bindable var prefs = model.prefs
         let choices = prefs.calendarChoices
-        SettingRow(title: "On days off", note: "From when on personal things are said.") { DayTime(name: "Days off start", minutes: $prefs.calendarChoices.free, calendar: model.calendar) }
+        SettingRow(title: "On days off", note: "The earliest time for personal alerts.") { DayTime(name: "Days off start", minutes: $prefs.calendarChoices.free, calendar: model.calendar) }
         VStack(alignment: .leading, spacing: 6) {
             Text("Birthdays and anniversaries").font(Theme.body)
             FlowLayout(spacing: 6) {

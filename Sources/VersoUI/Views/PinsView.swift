@@ -287,7 +287,8 @@ struct PinPicker: View {
             }
             Field(forge == .github ? "Repository, or a link from GitHub" : "Project, or a link from GitLab", text: $text).textFieldStyle(.plain).focused($typing)
                 .padding(.horizontal, 11).padding(.vertical, 8)
-                .background(Theme.raised, in: .rect(cornerRadius: 9)).overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.line))
+                .background(Theme.raised, in: .rect(cornerRadius: 9))
+                .overlay(Outline(shape: RoundedRectangle(cornerRadius: 9), color: typing ? model.accent.color : Theme.line, width: typing ? 1.5 : 1))
                 .onSubmit { if branches && pins.isEmpty && !query.isEmpty { submitted = query } else { pinFirst() } }
                 .onChange(of: text) { submitted = nil }
                 .onChange(of: page) { submitted = nil }

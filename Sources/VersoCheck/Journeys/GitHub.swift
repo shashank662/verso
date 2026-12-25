@@ -174,7 +174,7 @@ extension Drive {
         await picture("saved")
         await hands.click("Replace…")
         expect(model.editingWatch?.token == "" && hands.find("Get one…") != nil, "there is a way to another token")
-        await hands.click("Cancel")
+        await hands.click("Back")
 
         await controller.connectGitHub()
         expect(controller.notes.contains { $0.title == "I can’t find your GitHub sign-in" && $0.text.contains("gh auth login") }, "without gh there are directions")

@@ -51,7 +51,6 @@ struct WatchEditor: View {
             HStack(spacing: 10) {
                 Text(draft.missing ?? "").font(Theme.small).foregroundStyle(Theme.ink2)
                 Spacer()
-                Button("Cancel") { model.cancelWatch() }.buttonStyle(QuietButtonStyle())
                 let saving = model.savingWatches.contains(draft.session)
                 Button(saving ? "Saving…" : draft.id > 0 ? "Save" : "Start watching") { save() }
                     .buttonStyle(PrimaryButtonStyle()).disabled(saving || draft.missing != nil)
@@ -218,7 +217,7 @@ struct WatchEditor: View {
                             Toggle(isOn: Binding { chosen } set: { on in
                                 if on { draft.databases.insert(database.id) } else { draft.databases.remove(database.id) }
                             }) { Text(verbatim: database.name).font(Theme.body).lineLimit(2) }
-                            .toggleStyle(.checkbox).disabled(!chosen && draft.databases.count >= Notion.maxDatabases)
+                            .toggleStyle(CheckStyle()).disabled(!chosen && draft.databases.count >= Notion.maxDatabases)
                         }
                     }
                 }

@@ -275,7 +275,7 @@ struct CharacterPicker: View {
                 Button("Cancel") { renaming = nil }.buttonStyle(QuietButtonStyle())
             }.disabled(model.isDressing)
         }
-        Text(isShort ? "Drop a folder of pictures on me. See the README for tips." : "For somebody new, drop a folder of sheets onto the icon. It has the name of the character and at least an “idle” in it.").font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+        Text(isShort ? "Drop a folder of pictures on me to change who I am." : "For somebody new, drop a folder of sheets onto the icon. It has the name of the character and at least an “idle” in it.").font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
     }
 
     private func rename(_ old: String) {

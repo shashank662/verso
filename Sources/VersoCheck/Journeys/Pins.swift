@@ -205,7 +205,7 @@ extension Drive {
             if let after { await model.edit(after) }
             await hands.click("Replace…")
             expect(model.editingWatch?.token == "" && hands.find("Saved in your Keychain") == nil, "unless somebody wants to enter another one")
-            await hands.click("Cancel")
+            await hands.click("Back")
             expect(await model.headers(of: store.watches.first { $0.id == watch.id })?.values.first == "pretend", "which only counts once it is saved")
         }
         await hands.click(offer)
@@ -372,7 +372,7 @@ extension Drive {
         expect(await hands.sees("GitLab doesn’t accept its token"), "only then the page has something to say about it")
         await hands.click("Enter a new token…")
         expect(desk.picking == nil && model.editingWatch?.kind == .gitlab, "and leads to where another one can be entered")
-        await hands.click("Cancel")
+        await hands.click("Back")
         git.status = 200
         git.hold = true
         desk.look()

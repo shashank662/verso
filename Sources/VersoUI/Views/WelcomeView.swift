@@ -4,7 +4,7 @@ import SwiftUI
 /// The first start, one small page at a time. Every answer is the setting itself and counts at once, so nothing is lost by leaving
 /// in the middle, and Settings never says anything else.
 struct WelcomeView: View {
-    static let size = CGSize(width: 380, height: 320)
+    static let size = CGSize(width: 380, height: 340)
     let model: AppModel
     /// Told on the last page. After that there is no rest to speak of.
     let sawAll: () -> Void
@@ -30,7 +30,7 @@ struct WelcomeView: View {
             Page(title: "Who should I be?", view: AnyView(WhoPage(model: model))),
             Page(title: "How I fit in", view: AnyView(FitPage(model: model, startsAtLogin: $startsAtLogin)), leave: setLogin),
             Page(title: "What should I keep an eye on?", view: AnyView(EyePage(model: model, servers: servers, connecting: $connecting))),
-            Page(title: "Birthdays and work", view: AnyView(CalendarRows(model: model))),
+            Page(title: "Your calendars", view: AnyView(CalendarRows(model: model))),
             Page(title: "Anything else?", view: AnyView(MorePage(model: model))),
             Page(title: "Good to know", view: AnyView(TipsPage(model: model))),
         ]

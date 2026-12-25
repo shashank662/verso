@@ -107,8 +107,8 @@ extension Drive {
         expect(controller.iconWindow.icon.makeMenu().items.contains { $0.title == "Profile" }, "the menu of the icon has the two profiles")
         controller.showPanel(settings: true)
         await pause(300)
-        sees = await hands.sees("Personal things wait until it’s over. Work ones wait until it starts."); expect(sees, "the settings have the hours")
-        expect(hands.find("From when on personal things are said.") == nil, "and nothing about calendars that aren’t there")
+        sees = await hands.sees("Personal alerts wait until it’s over. Work alerts wait until it starts."); expect(sees, "the settings have the hours")
+        expect(hands.find("The earliest time for personal alerts.") == nil, "and nothing about calendars that aren’t there")
         controller.closePanel()
 
         // A new one

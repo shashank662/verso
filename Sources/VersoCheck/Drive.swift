@@ -841,7 +841,7 @@ enum Drive {
         // What can be undone says so without lying on top of a field or a button.
         let model = controller.model
         model.showsSettings = false
-        for (page, thing) in [("a page without", nil), ("the watch editor", "Cancel")] as [(String, String?)] {
+        for (page, thing) in [("a page without", nil), ("the watch editor", "Start watching")] as [(String, String?)] {
             model.show(.watch)
             model.editingWatch = thing == nil ? nil : WatchDraft(kind: .site)
             model.say("Something was removed") {}

@@ -4,7 +4,7 @@ import AppKit
 
 /// The questions of the first start.
 extension Drive {
-    private static let pages = ["Who should I be?", "How I fit in", "What should I keep an eye on?", "Birthdays and work", "Anything else?", "Good to know"]
+    private static let pages = ["Who should I be?", "How I fit in", "What should I keep an eye on?", "Your calendars", "Anything else?", "Good to know"]
 
     /// Somebody on a new Mac, or wherever they were when they come back to the same `home`.
     private static func begin(at home: Home? = nil, _ prepare: (Controller) throws -> Void = { _ in }) async throws -> Controller {
@@ -97,7 +97,7 @@ extension Drive {
         await eventually("(it is there)") { isInPlace(controller) && page(controller) == 1 }
         guard let window = controller.welcome else { return finish(controller) }
         let hands = Hands(window: window)
-        expect(hands.find("Character Spider", role: "AXButton") != nil && hands.find("Drop a folder of pictures on me. See the README for tips.") != nil, "even on his own the spider is there with the hint")
+        expect(hands.find("Character Spider", role: "AXButton") != nil && hands.find("Drop a folder of pictures on me to change who I am.") != nil, "even on his own the spider is there with the hint")
         var places: [String: Set<String>] = [:]
         func look() { for name in ["Skip", "Back", "Next", "Start"] { if let frame = hands.find(name, role: "AXButton")?.frame { places[name == "Start" ? "Next" : name, default: []].insert("\(frame)") } } }
         look()
