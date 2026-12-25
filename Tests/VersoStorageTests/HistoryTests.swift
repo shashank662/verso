@@ -286,6 +286,24 @@ final class HistoryTests: HomeTest {
 
     // MARK: Reminders
 
+    @Test(arguments: [
+        (Repeat.monthly(day: 5), "2027-01-05", "2027-01-10", Repeat.monthly(day: 10), "2027-02-10"),
+        (.yearly(month: 1, day: 5), "2027-01-05", "2027-03-10", .yearly(month: 3, day: 10), "2028-03-10"),
+        (.monthly(day: 31), "2027-04-30", "2027-04-30T11:00", .monthly(day: 31), "2027-05-31T11:00"),
+        (.yearly(month: 2, day: 29), "2027-02-28", "2027-02-28T11:00", .yearly(month: 2, day: 29), "2028-02-29T11:00"),
+    ])
+    func movingARepeat(_ repeats: Repeat, _ from: String, _ to: String, _ expected: Repeat, _ next: String) throws {
+        let store = try openStore(), first = try #require(Due(text: from)), moved = try #require(Due(text: to))
+        let now = first.startOfDay(calendar: store.calendar)
+        let id = try #require(store.addReminder(title: "Rent", due: first, repeats: repeats, now: now))
+        var edited = try #require(store.reminders.first)
+        edited.due = moved
+        try #require(store.updateReminder(edited, now: now))
+        #expect(try openStore().reminders.first?.repeats == expected)
+        store.completeReminder(id, now: moved.date(calendar: store.calendar))
+        #expect(store.reminders.first?.due?.text == next)
+    }
+
     @Test func reminders() throws {
         let store = try openStore()
         #expect(store.addReminder(title: " ") == nil)

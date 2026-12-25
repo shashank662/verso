@@ -60,9 +60,13 @@ extension Store {
     public func updateReminder(_ reminder: Reminder, now: Date = .now) -> Bool {
         guard let old = reminders.first(where: { $0.id == reminder.id }), old != reminder else { return true }
         let title = reminder.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        var repeats = reminder.due == nil ? .never : reminder.repeats
+        if let before = old.due, let after = reminder.due, (before.year, before.month, before.day) != (after.year, after.month, after.day) {
+            repeats = repeats.starting(on: after)
+        }
         let done: Bool? = write {
             try db.run("UPDATE reminders SET title = ?, notes = ?, due = ?, repeats = ?, labels = ?, snoozed_until = ? WHERE id = ?",
-                       title.isEmpty ? old.title : title, reminder.notes, reminder.due?.text, (reminder.due == nil ? .never : reminder.repeats).text,
+                       title.isEmpty ? old.title : title, reminder.notes, reminder.due?.text, repeats.text,
                        Self.packed(reminder.labels), old.due == reminder.due ? reminder.snoozedUntil : reminder.due.flatMap { ReminderPlan.lateStart(of: $0, now: now, calendar: calendar, forTask: reminder.issueID != nil) },
                        reminder.id)
             try loadReminders()

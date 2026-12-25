@@ -106,10 +106,11 @@ struct RepeatMenu: View {
     let repeats: Repeat
     let save: (Repeat) -> Void
     var body: some View {
+        let selected = repeats.starting(on: due)
         let choices: [Repeat] = [.never, .daily, .weekdays, .weekly, .monthly(day: due.day), .yearly(month: due.month, day: due.day)]
         Menu {
             ForEach(choices, id: \.self) { choice in
-                Button { save(choice) } label: { if choice == repeats { Image(systemName: "checkmark") }; Text(choice.label) }
+                Button { if choice != selected { save(choice) } } label: { if choice == selected { Image(systemName: "checkmark") }; Text(choice.label) }
             }
         } label: { HStack(spacing: 5) { Image(systemName: "repeat"); Text(repeats.label) } }
             .menuStyle(.button).buttonStyle(QuietButtonStyle(tint: repeats == .never ? Theme.ink2 : Theme.ink)).menuIndicator(.hidden).fixedSize()

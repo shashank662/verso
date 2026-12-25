@@ -164,6 +164,16 @@ public enum Repeat: Hashable, Sendable {
         }
     }
 
+    /// A repeat chosen for this date in the editor. A short month can put the tick on a different
+    /// day from the one we remember for the next month.
+    public func starting(on day: Due) -> Repeat {
+        switch self {
+        case .monthly: .monthly(day: day.day)
+        case .yearly: .yearly(month: day.month, day: day.day)
+        default: self
+        }
+    }
+
     /// The occurrence that follows `due`, or nil when it does not repeat.
     public func next(after due: Due, calendar: Calendar) -> Due? {
         switch self {
