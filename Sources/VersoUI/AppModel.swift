@@ -74,7 +74,8 @@ public final class AppModel {
     /// The watch being edited. A negative id is a new one.
     var editingWatch: WatchDraft?
     /// Reading an alert can interrupt a form. Keep it here, never on disk with its credentials.
-    private(set) var interruptedWatch: WatchDraft?
+    private var interrupted: (draft: WatchDraft, before: WatchDraft?)?
+    var interruptedWatch: WatchDraft? { interrupted?.draft }
     var notionList: Int?
     /// The same before anything was changed.
     @ObservationIgnored private var watchBefore: WatchDraft?
@@ -619,22 +620,32 @@ public final class AppModel {
     func showAlerts() {
         pins?.picking = nil
         notionList = nil
-        if let draft = editingWatch {
-            if draft != watchBefore { interruptedWatch = draft }
-            editingWatch = nil
-        }
+        interruptWatch()
         watchPage = .alerts
         show(.watch)
     }
 
+    /// The figure’s menu can open a connection over a half-filled form.
+    func interruptWatch() {
+        guard let draft = editingWatch else { return }
+        defer { (editingWatch, watchBefore) = (nil, nil) }
+        guard draft != watchBefore else { return }
+        if let previous = interrupted {
+            say("Earlier watch draft replaced") { [weak self] in self?.interrupted = previous }
+        }
+        interrupted = (draft, watchBefore)
+    }
+
     func continueWatch() {
-        guard let interruptedWatch else { return }
-        (editingWatch, self.interruptedWatch) = (interruptedWatch, nil)
+        guard let interrupted, editingWatch == nil else { return }
+        (editingWatch, watchBefore) = interrupted
+        self.interrupted = nil
     }
 
     func edit(_ draft: WatchDraft) {
         if toast?.id == discardedWatch { toast = nil }
         notionList = nil
+        if editingWatch?.session != draft.session { interruptWatch() }
         (editingWatch, watchBefore) = (draft, draft)
     }
 

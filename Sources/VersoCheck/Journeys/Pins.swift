@@ -102,9 +102,33 @@ extension Drive {
         await pause()
     }
 
+    private static func interruptedConnection() async throws {
+        let (controller, hands) = try await open(.watch)
+        defer { finish(controller) }
+        let model = controller.model, git = PretendGitLab()
+        _ = try git.connect(controller)
+        model.start(.json)
+        model.editingWatch?.target = "https://api.example.com/v1/build"
+        model.editingWatch?.headerText = "Accept: application/json"
+        let original = model.editingWatch
+        controller.closePanel()
+        controller.showPanel(.watch)
+        model.pickPipeline(git.server)
+        await choose("Connection…", in: "More for GitLab", hands)
+        await eventually("the connection leaves the unfinished watch waiting") { model.editingWatch?.kind == .gitlab && model.interruptedWatch == original }
+        model.editingWatch?.name = "New name"
+        model.showAlerts()
+        expect(model.interruptedWatch?.name == "New name" && model.toast?.undo != nil, "a second interruption offers Undo")
+        model.undo()
+        model.continueWatch()
+        expect(model.editingWatch == original, "Undo brings back the address and the headers")
+        model.cancelWatch()
+        expect(model.toast?.undo != nil, "the original form still knows it has changes")
+    }
+
     static func pins() async throws {
         let only = ProcessInfo.processInfo.environment["VERSO_PART"]
-        if only == nil || only == "gitlab" { try await gitLabPins() }
+        if only == nil || only == "gitlab" { try await interruptedConnection(); try await gitLabPins() }
         if only == nil || only == "github" { try await gitHubPins() }
     }
 
