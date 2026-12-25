@@ -18,7 +18,7 @@ struct RemindersView: View {
             }
             .padding(.horizontal, Theme.gutter).padding(.bottom, 12)
             if !model.prefs.usesBubble, !model.canNotify, store.reminders.contains(where: { $0.due != nil }) { NotificationsOff(model: model) }
-            FilterBar(filter: $model.reminderFilter, groups: Filter<ReminderGroup>.groups(in: store.reminders, now: model.now, calendar: model.calendar),
+            FilterBar(filter: $model.reminderFilter, groups: Filter<ReminderGroup>.groups(in: store.reminders, now: model.now, calendar: model.calendar, keeping: model.reminderFilter.group),
                       labels: Filter<ReminderGroup>.labels(in: store.reminders.map(\.labels)), total: store.reminders.count)
             if store.reminders.isEmpty {
                 EmptyNote(title: "Nothing to remember", text: "A date is optional. Without one, a reminder simply waits here until you tick it off.")

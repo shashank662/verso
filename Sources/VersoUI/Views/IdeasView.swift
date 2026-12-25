@@ -17,7 +17,7 @@ struct IdeasView: View {
                 }
                 .padding(.horizontal, Theme.gutter).padding(.bottom, 12)
             }
-            FilterBar(filter: $model.ideaFilter, groups: Filter<IdeaGroup>.groups(in: store.ideas, now: model.now, calendar: model.calendar),
+            FilterBar(filter: $model.ideaFilter, groups: Filter<IdeaGroup>.groups(in: store.ideas, now: model.now, calendar: model.calendar, keeping: model.ideaFilter.group),
                       labels: Filter<IdeaGroup>.labels(in: store.ideas.map(\.labels)), total: store.ideas.count)
             if store.ideas.isEmpty {
                 EmptyNote(title: "Nothing here yet", text: "Type a thought and press Return, or press the microphone and say it. Add #labels to find it again later.")

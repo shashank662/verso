@@ -324,6 +324,7 @@ struct TickButton: View {
 
 /// One way to narrow a list, with how much it would leave.
 struct FilterChip: View {
+    static let size: CGFloat = 12, gap: CGFloat = 5, side: CGFloat = 10, height: CGFloat = 25
     let title: String
     var count: Int?
     var tint: Color?
@@ -334,13 +335,13 @@ struct FilterChip: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) {
+            HStack(spacing: Self.gap) {
                 Text(title).foregroundStyle(isOn ? accent.ink : tint ?? Theme.ink)
                 if let count { Text(count, format: .number).foregroundStyle(isOn ? accent.ink.opacity(accent.countOpacity) : Theme.ink3).monospacedDigit() }
             }
-            .font(.system(size: 12, weight: .medium))
+            .font(.system(size: Self.size, weight: .medium))
             .lineLimit(1)
-            .padding(.horizontal, 10).frame(height: 25)
+            .padding(.horizontal, Self.side).frame(height: Self.height)
             .background(isOn ? accent.color : isHovering ? Theme.hover : Theme.raised, in: .capsule)
             .overlay(Capsule(style: .circular).strokeBorder(isOn ? .clear : Theme.line))
             .contentShape(.capsule)
@@ -365,55 +366,136 @@ struct LabelChip: View {
     }
 }
 
-/// The row of filters under every composer: ready-made groups first, then the user's labels.
+/// The first chip clears the filter. Keep that and every selection, then fit as many of
+/// the others as possible without changing their order. A long selection can scroll as one line.
+struct FilterFit {
+    static let gap: CGFloat = 6
+    let visible, hidden: [Int]
+    let scrolls: Bool
+
+    init(widths: [CGFloat], chosen: Set<Int>, room: CGFloat, menu: CGFloat) {
+        let indices = widths.indices
+        let all = widths.reduce(0, +) + CGFloat(max(0, widths.count - 1)) * Self.gap
+        if all <= room {
+            visible = Array(indices)
+            hidden = []
+            scrolls = false
+            return
+        }
+        var keep = Set(indices.filter { $0 == 0 || chosen.contains($0) })
+        let rest = indices.filter { !keep.contains($0) }.sorted { widths[$0] < widths[$1] }
+        // Count a gap after every chip except the last one when there is no menu.
+        var left = room + Self.gap
+        if !rest.isEmpty { left -= menu + Self.gap }
+        for i in keep { left -= widths[i] + Self.gap }
+        scrolls = left < 0
+        for i in rest {
+            guard widths[i] + Self.gap <= left else { break }
+            left -= widths[i] + Self.gap
+            keep.insert(i)
+        }
+        visible = indices.filter(keep.contains)
+        hidden = indices.filter { !keep.contains($0) }
+    }
+}
+
+struct FilterLine: View {
+    struct Choice: Identifiable {
+        let title: String, count: Int
+        var tint: Color?
+        var person: String?
+        let selected: Bool
+        let action: () -> Void
+        var id: String { person.map { "@" + $0 } ?? title }
+        @MainActor var width: CGFloat {
+            ceil(TabFit.width(title, FilterChip.size, .medium)) + ceil(TabFit.width(count.formatted(), FilterChip.size, .medium))
+                + 2 * FilterChip.side + FilterChip.gap
+        }
+    }
+
+    let choices: [Choice]
+
+    static func labels(_ labels: [(label: String, count: Int)], selected: Binding<Set<String>>) -> [Choice] {
+        let missing = selected.wrappedValue.subtracting(labels.map(\.label)).sorted()
+        return (labels + missing.map { (label: $0, count: 0) }).map { entry in
+            Choice(title: "#" + entry.label, count: entry.count, tint: Theme.color(of: entry.label), selected: selected.wrappedValue.contains(entry.label)) {
+                if selected.wrappedValue.remove(entry.label) == nil { selected.wrappedValue.insert(entry.label) }
+            }
+        }
+    }
+
+    var body: some View {
+        GeometryReader { area in
+            let menu = ceil(TabFit.width("\(choices.count) more", FilterChip.size, .medium)) + 18
+            let fit = FilterFit(widths: choices.map { $0.width }, chosen: Set(choices.indices.filter { choices[$0].selected }), room: area.size.width, menu: menu)
+            HStack(spacing: FilterFit.gap) {
+                if fit.scrolls {
+                    ScrollView(.horizontal) { chips(fit) }.scrollIndicators(.never)
+                } else { chips(fit) }
+                if !fit.hidden.isEmpty {
+                    Menu {
+                        ForEach(fit.hidden.map { choices[$0] }) { choice in
+                            Button("\(choice.id) (\(choice.count))", action: choice.action)
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("\(fit.hidden.count) more")
+                            Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+                        }
+                        .frame(width: menu, height: FilterChip.height).contentShape(.rect)
+                    }
+                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+                    .font(.system(size: FilterChip.size, weight: .medium)).foregroundStyle(Theme.ink2).fixedSize()
+                }
+            }
+        }
+        .frame(height: FilterChip.height).padding(.horizontal, Theme.gutter)
+    }
+
+    private func chips(_ fit: FilterFit) -> some View {
+        HStack(spacing: FilterFit.gap) {
+            ForEach(fit.visible.map { choices[$0] }) { choice in
+                FilterChip(title: choice.title, count: choice.count, tint: choice.tint, isOn: choice.selected, action: choice.action)
+                    .frame(width: choice.width)
+                    .help(choice.person ?? choice.title)
+                    .accessibilityLabel("\(choice.person ?? choice.title), \(choice.count)")
+            }
+        }
+    }
+}
+
+/// The same one-line filter on every page, with people only on the board.
 struct FilterBar<Group: Grouping>: View {
     @Binding var filter: Filter<Group>
     let groups: [(group: Group, count: Int)]
     let labels: [(label: String, count: Int)]
-    /// Only for tasks, and only while they have somebody.
     var people: [(person: String, count: Int)] = []
     let total: Int
-    /// Labels and people beyond this many go into a menu, so the bar never eats the list.
-    private let shown = 7, shownPeople = 4
 
     var body: some View {
-        if groups.isEmpty && labels.isEmpty && people.isEmpty && !filter.isActive { EmptyView() } else {
-            FlowLayout(spacing: 6) {
-                FilterChip(title: "All", count: total, isOn: !filter.isActive) { filter = Filter() }
-                ForEach(groups, id: \.group) { entry in
-                    FilterChip(title: entry.group.title, count: entry.count, tint: entry.group.isUrgent ? Theme.late : nil, isOn: filter.group == entry.group) {
-                        filter.group = filter.group == entry.group ? nil : entry.group
-                    }
-                }
-                // A chosen label always stays visible, wherever it ranks.
-                let visible = labels.enumerated().filter { $0.offset < shown || filter.labels.contains($0.element.label) }.map(\.element)
-                ForEach(visible, id: \.label) { entry in
-                    FilterChip(title: "#" + entry.label, count: entry.count, tint: Theme.color(of: entry.label), isOn: filter.labels.contains(entry.label)) { toggle(entry.label) }
-                }
-                let team = people.enumerated().filter { $0.offset < shownPeople || filter.person == $0.element.person }.map(\.element)
-                ForEach(team, id: \.person) { entry in
-                    FilterChip(title: "@" + People.short(entry.person, among: people.map(\.person)), count: entry.count, tint: Theme.color(of: entry.person), isOn: filter.person == entry.person) { choose(entry.person) }
-                        .help(entry.person).accessibilityLabel("\(entry.person), \(entry.count)")
-                }
-                let hidden = labels.filter { entry in !visible.contains { $0.label == entry.label } }, others = people.filter { entry in !team.contains { $0.person == entry.person } }
-                if !hidden.isEmpty || !others.isEmpty {
-                    Menu("\(hidden.count + others.count) more") {
-                        ForEach(hidden, id: \.label) { entry in Button("#\(entry.label) (\(entry.count))") { toggle(entry.label) } }
-                        ForEach(others, id: \.person) { entry in Button("@\(entry.person) (\(entry.count))") { choose(entry.person) } }
-                    }
-                    .menuStyle(.button).buttonStyle(.plain).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink2).fixedSize().frame(height: 25)
-                }
-            }
-            .padding(.horizontal, Theme.gutter)
-            .padding(.bottom, 10)
+        if !groups.isEmpty || !labels.isEmpty || !people.isEmpty || filter.isActive {
+            FilterLine(choices: choices).padding(.bottom, 10)
         }
     }
 
-    private func toggle(_ label: String) {
-        if filter.labels.remove(label) == nil { filter.labels.insert(label) }
+    private var choices: [FilterLine.Choice] {
+        var choices = [FilterLine.Choice(title: "All", count: total, selected: !filter.isActive) { filter = Filter() }]
+        for entry in groups {
+            let group = entry.group
+            choices.append(.init(title: group.title, count: entry.count, tint: group.isUrgent ? Theme.late : nil, selected: filter.group == group) {
+                filter.group = filter.group == group ? nil : group
+            })
+        }
+        choices += FilterLine.labels(labels, selected: $filter.labels)
+        let names = people.map(\.person)
+        for entry in people {
+            let name = entry.person
+            choices.append(.init(title: "@" + People.short(name, among: names), count: entry.count, tint: Theme.color(of: name), person: name, selected: filter.person == name) {
+                filter.person = filter.person == name ? nil : name
+            })
+        }
+        return choices
     }
-
-    private func choose(_ person: String) { filter.person = filter.person == person ? nil : person }
 }
 
 /// Lays children out in rows, like words in a paragraph.

@@ -62,7 +62,7 @@ struct WatchView: View {
         let store = model.store
         let shown = store.watches.filter { model.watchFilter.allows($0, labels: $0.labels, now: model.now, calendar: model.calendar) }
         if store.watches.isEmpty { templates } else {
-            FilterBar(filter: $model.watchFilter, groups: Filter<WatchGroup>.groups(in: store.watches, now: model.now, calendar: model.calendar),
+            FilterBar(filter: $model.watchFilter, groups: Filter<WatchGroup>.groups(in: store.watches, now: model.now, calendar: model.calendar, keeping: model.watchFilter.group),
                       labels: Filter<WatchGroup>.labels(in: store.watches.map(\.labels)), total: store.watches.count)
             if shown.isEmpty { EmptyNote(title: "No matches", text: "Nothing fits these filters together.") }
             ScrollView {

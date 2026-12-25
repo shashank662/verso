@@ -134,9 +134,9 @@ public struct Filter<Group: Grouping>: Hashable, Sendable {
     }
 
     /// Groups that have something in them, with how much. One that covers everything is left out, since it narrows nothing.
-    public static func groups(in items: [Group.Item], now: Date, calendar: Calendar) -> [(group: Group, count: Int)] {
+    public static func groups(in items: [Group.Item], now: Date, calendar: Calendar, keeping chosen: Group? = nil) -> [(group: Group, count: Int)] {
         Group.allCases.map { group in (group, items.count { group.contains($0, now: now, calendar: calendar) }) }
-            .filter { $0.1 > 0 && ($0.1 < items.count || $0.0.isUrgent) }
+            .filter { $0.0 == chosen || ($0.1 > 0 && ($0.1 < items.count || $0.0.isUrgent)) }
     }
 
     /// Labels in use with how often, most used first.

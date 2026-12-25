@@ -19,18 +19,7 @@ struct DoneView: View {
             if total == 0 {
                 EmptyNote(title: "Nothing finished yet", text: "Tick off a task, reminder or idea and it moves here. This list is never cleaned up.")
             } else {
-                FlowLayout(spacing: 6) {
-                    FilterChip(title: "All", count: total, isOn: kind == nil && labels.isEmpty) { kind = nil; labels = [] }
-                    ForEach(HistoryEntry.Kind.allCases, id: \.self) { option in
-                        if let count = counts[option], count < total || kind == option { FilterChip(title: option.title, count: count, isOn: kind == option) { kind = kind == option ? nil : option } }
-                    }
-                    ForEach(store.historyLabels().prefix(12), id: \.label) { entry in
-                        FilterChip(title: "#" + entry.label, count: entry.count, tint: Theme.color(of: entry.label), isOn: labels.contains(entry.label)) {
-                            if labels.remove(entry.label) == nil { labels.insert(entry.label) }
-                        }
-                    }
-                }
-                .padding(.horizontal, Theme.gutter).padding(.bottom, 6)
+                filters(counts, total: total).padding(.bottom, 6)
                 if entries.isEmpty { EmptyNote(title: "No matches", text: "Nothing fits these filters together.") }
                 ScrollView {
                     LazyVStack(spacing: 0) {
@@ -55,6 +44,17 @@ struct DoneView: View {
             entries = store.history(kind: kind, labels: labels, limit: keep)
             hasMore = entries.count == keep
         }
+    }
+
+    private func filters(_ counts: [HistoryEntry.Kind: Int], total: Int) -> some View {
+        var choices = [FilterLine.Choice(title: "All", count: total, selected: kind == nil && labels.isEmpty) { kind = nil; labels = [] }]
+        for option in HistoryEntry.Kind.allCases {
+            let count = counts[option] ?? 0
+            if (count > 0 && count < total) || kind == option {
+                choices.append(.init(title: option.title, count: count, selected: kind == option) { kind = kind == option ? nil : option })
+            }
+        }
+        return FilterLine(choices: choices + FilterLine.labels(model.store.historyLabels(), selected: $labels))
     }
 
     private func loadMore() {
