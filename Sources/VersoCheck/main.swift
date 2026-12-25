@@ -94,7 +94,10 @@ enum Shell2 {
         speech.executableURL = URL(filePath: "/usr/bin/say")
         speech.arguments = ["-o", file.path + ".aac", "--file-format=adts", "--data-format=aac", text]
         guard (try? speech.run()) != nil else { return nil }
-        speech.waitUntilExit()
+        // With the display off the voice never answers, and the journeys do without a recording.
+        let deadline = ContinuousClock.now + .seconds(20)
+        while speech.isRunning, ContinuousClock.now < deadline { usleep(50_000) }
+        guard !speech.isRunning else { speech.terminate(); return nil }
         return speech.terminationStatus == 0 ? URL(filePath: file.path + ".aac") : nil
     }
 
