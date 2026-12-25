@@ -127,7 +127,7 @@ extension Drive {
         guard let entry = figure.items.firstIndex(where: { $0.title == "GitLab pipelines…" }) else { return expect(false, "the figure’s menu offers it as well") }
         figure.performActionForItem(at: entry)
         expect(desk.picking == git.server && model.isOpen && model.tab == .watch && model.watchPage == .list, "the figure’s menu leads there from any page")
-        await eventually("it finds out what there is on opening") { desk.state(git.pin(2)) != nil && git.calls == 5 }
+        await eventually("it finds out what there is on opening") { desk.state(git.pin(2)) != nil && git.calls == 3 + Pin.likely / Pin.branchesPerQuestion }
         let asked = git.calls
         await hands.click("Back")
 
@@ -307,6 +307,7 @@ extension Drive {
         git.time.addTimeInterval(31)
         model.now = .now
         await eventually("what’s known stays when the server goes away", seconds: 2) { desk.problem(now: .now)?.contains("Last checked") == true && desk.state(pin)?.word == "Deploy failed" }
+        expect(first?.subtitle?.contains("seen ") == true && PinLabel(pin, desk).symbol == "clock", "the menu marks the last known result")
         git.status = 403
         desk.look(); await done()
         expect(desk.problem(now: .now)?.contains("token") == true, "a refused token is explained")

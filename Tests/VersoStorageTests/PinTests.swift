@@ -125,6 +125,41 @@ struct PinTests {
         #"{"id":"gid://gitlab/Ci::Pipeline/9","ref":"\#(ref)","commit":{"title":"\#(title)"},"status":"SUCCESS","jobs":{"nodes":[{"name":"deploy_prod","status":"SUCCESS"}]},"path":"\#(path)"}"#
     }
 
+    @Test func triggerJobsFollowTheirPipeline() async throws {
+        let server = try TestServer { _ in .text("") }
+        let pin = Pin(server: server.url(), project: "web/quiz", ref: "main")
+        for (status, expected) in [("FAILED", "Deploy failed"), ("RUNNING", "Deploying"), ("SUCCESS", "Deployed"), ("MANUAL", "Not deployed yet"), ("", "Passed")] {
+            let downstream = status.isEmpty ? "null" : #"{"status":"\#(status)"}"#
+            let pipeline = Self.pipeline().replacingOccurrences(of: #""name":"deploy_prod""#, with: #""name":"deploy_prod","kind":"BRIDGE","downstreamPipeline":\#(downstream)"#)
+            server.answer { _ in .text(#"{"data":{"p0":{"name":"quiz","pipelines":{"nodes":[\#(pipeline)]}}}}"#) }
+            let state = try #require(try await source(pin.server).look([pin])[pin]?.get())
+            #expect(state.word == expected)
+            if status.isEmpty { #expect(state.mark != .good && state.note.contains("deploy_prod started a pipeline")) }
+        }
+    }
+
+    @Test func aHiddenTriggerDoesNotCountBesideAFailure() {
+        var trigger = step("deploy-prod")
+        trigger.kind = "BRIDGE"
+        let state = verdict([trigger, step("test", "FAILED")])
+        #expect(state.word == "Not deployed" && state.mark == .bad)
+    }
+
+    @Test func olderGitLabIsAskedOnlyOnceAboutTriggers() async throws {
+        let server = try TestServer { request in
+            if request.path.contains("downstreamPipeline") {
+                return .text(#"{"errors":[{"message":"Field 'downstreamPipeline' doesn't exist on type 'CiJob'","extensions":{"code":"undefinedField","fieldName":"downstreamPipeline"}}]}"#)
+            }
+            return .text(#"{"data":{"p0":{"name":"quiz","pipelines":{"nodes":[\#(Self.pipeline())]}}}}"#)
+        }
+        let pin = Pin(server: server.url(), project: "web/quiz", ref: "main")
+        for _ in 1...2 {
+            let state = try #require(try await source(pin.server).look([pin])[pin]?.get())
+            #expect(state.word == "Passed" && state.mark != .good)
+        }
+        #expect(server.requests.map { $0.path.contains("downstreamPipeline") } == [true, false, false])
+    }
+
     @Test func batching() async throws {
         let server = try TestServer { _ in
             var reply = TestServer.Reply.text(#"{"data":{ "p0":\#(Self.empty),"p1":\#(Self.empty),"p2":\#(Self.empty),"p3":\#(Self.empty) }}"#)
@@ -133,11 +168,12 @@ struct PinTests {
         }
         let root = server.url("/git/"), pins = (0..<8).map { Pin(server: root, project: "web/quiz\($0)", ref: #"a"+\b"#) }
         let answers = await source(root).look(pins)
-        #expect(answers.count == 8 && server.requests.count == 2 && server.peak == 2)
+        #expect(answers.count == 8 && server.requests.count == 4 && server.peak <= 4)
         for request in server.requests {
             let path = try #require(request.path.removingPercentEncoding)
+            #expect(path.contains("kind downstreamPipeline { status }"))
             #expect(path.hasPrefix("/git/api/graphql?query=") && request.method == "GET" && request.headers["private-token"] == "secret-pin")
-            #expect(path.components(separatedBy: "project(fullPath:").count == 5 && path.contains(#"ref: "a\"+\\b""#) && path.contains("retried: false"))
+            #expect(path.components(separatedBy: "project(fullPath:").count == 3 && path.contains(#"ref: "a\"+\\b""#) && path.contains("retried: false"))
         }
         #expect(try answers[pins[0]]?.get().word == "No pipeline yet")
     }
@@ -202,8 +238,11 @@ struct PinTests {
 
     @Test func partialAndHostile() async throws {
         let long = String(repeating: "x", count: 1000)
-        let server = try TestServer { _ in
-            .text(#"{"data":{"p0":null,"p1":{"name":"\#(long)","pipelines":{"nodes":[\#(Self.pipeline("a\\nb" + long, path: "//away.example.org"))]}},"p2":{"pipelines":{"nodes":null}},"p3":{"pipelines":{"nodes":[\#(Self.pipeline("secret\\u002dpin"))]}}},"errors":[{"message":"secret-pin","path":["p2"]}]}"#)
+        let server = try TestServer { request in
+            if request.path.contains("web/p2") || request.path.removingPercentEncoding?.contains("web/p2") == true {
+                return .text(#"{"data":{"p0":null,"p1":{"pipelines":{"nodes":[\#(Self.pipeline("secret\\u002dpin"))]}}},"errors":[{"message":"secret-pin","path":["p0"]}]}"#)
+            }
+            return .text(#"{"data":{"p0":null,"p1":{"name":"\#(long)","pipelines":{"nodes":[\#(Self.pipeline("a\\nb" + long, path: "//away.example.org"))]}}}}"#)
         }
         let pins = (0..<4).map { Pin(server: server.url(), project: "web/p\($0)") }, client = source(server.url())
         let answers = await client.look(pins)

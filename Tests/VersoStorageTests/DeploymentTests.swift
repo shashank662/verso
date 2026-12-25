@@ -126,7 +126,7 @@ struct DeploymentTests {
     }
 
     @Test func skippedDeploymentBesideALongerName() {
-        for (name, other) in [("deploy", "inspect-deploy"), ("deployment-prod", "deploy-prod-metadata"), ("deploy-qa", "inspect-deploy-qa")] {
+        for (name, other) in [("deploy", "inspect-deploy"), ("deploy", "can-deploy"), ("deploy-prod", "deploy-prod-notification"), ("deployment-prod", "deploy-prod-metadata"), ("deploy-qa", "inspect-deploy-qa")] {
             let result = judge("SUCCESS", [step("build"), step(other), step(name, "SKIPPED")])
             #expect(result.word == "Not deployed" && result.note == "\(name) was skipped")
         }

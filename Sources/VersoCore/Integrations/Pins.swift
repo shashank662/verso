@@ -46,6 +46,14 @@ public struct Pin: Hashable, Codable, Sendable {
     struct Job: Decodable {
         var name: String, status: String, stage: GitLab.Answer.Named?, manualJob: Bool?, allowFailure: Bool?, startedAt: String?, finishedAt: String?
         var workflow: String? = nil
+        struct Downstream: Decodable { let status: String? }
+        var kind: String? = nil, downstreamPipeline: Downstream? = nil
+
+        var outcome: String {
+            guard kind == "BRIDGE", let child = downstreamPipeline?.status, !child.isEmpty else { return status }
+            return child
+        }
+        var unseen: Bool { kind == "BRIDGE" && status == "SUCCESS" && downstreamPipeline?.status?.isEmpty != false }
     }
 
     // MARK: Reading the names of steps
@@ -124,7 +132,7 @@ public struct Pin: Hashable, Codable, Sendable {
     }
 
     /// A manual step can fail without turning the pipeline red. A build can also be the whole deployment.
-    static func judge(_ pipeline: Pipeline) -> State {
+    static func judge(_ pipeline: Pipeline, legacy: Bool = false) -> State {
         let jobs = pipeline.jobs?.all ?? []
         if pipeline.jobs?.pageInfo?.hasNextPage == true || jobs.contains(where: { $0.name.utf8.count > 1024 || ($0.stage?.name?.utf8.count ?? 0) > 1024 || ($0.workflow?.utf8.count ?? 0) > 1024 }) {
             // One out of sight might be the one that failed. All that is certain is how the pipeline itself is doing.
@@ -134,7 +142,12 @@ public struct Pin: Hashable, Codable, Sendable {
             state.note = pipeline.jobs?.pageInfo?.hasNextPage == true ? "It has too many jobs to tell more" : "A job name is too long to tell more"
             return state
         }
-        let steps = jobs.map(Step.init), status = pipeline.status ?? "UNKNOWN"
+        let steps = jobs.map { job in
+            var resolved = job
+            resolved.status = job.outcome
+            return Step(resolved)
+        }
+        let status = pipeline.status ?? "UNKNOWN"
         let possible = steps.filter { !$0.excluded }
         // A named build is evidence only in the absence of a deployment, even one without a place.
         let actions = possible.filter { !$0.builds }
@@ -164,9 +177,20 @@ public struct Pin: Hashable, Codable, Sendable {
         func blocked(_ step: Step) -> Bool {
             !step.plainDeploy && skipped.contains { $0.place == step.place }
         }
-        let running = deciding.filter { active.contains($0.job.status) }, failed = deciding.filter { $0.job.status == "FAILED" }, passed = deciding.filter { $0.job.status == "SUCCESS" && !blocked($0) && (!$0.builds || stands($0)) }
+        let running = deciding.filter { active.contains($0.job.status) }, failed = deciding.filter { $0.job.status == "FAILED" }
+        let trigger = steps.first { $0.job.unseen }
+        let successes = deciding.filter { $0.job.status == "SUCCESS" && !blocked($0) && (!$0.builds || stands($0)) }
+        let passed = legacy || trigger != nil ? [] : successes
         if let step = running.first { return state("Deploying", .going, "", running, at: step.job.startedAt) }
         if let step = failed.first, passed.isEmpty { return state("Deploy failed", .bad, "\(step.name) failed", failed, at: step.job.finishedAt) }
+        if status == "SUCCESS", failed.isEmpty, !steps.contains(where: \.failed) {
+            if let trigger {
+                return state("Passed", .none, "\(trigger.name) started a pipeline Verso can’t see")
+            }
+            if !successes.isEmpty && legacy {
+                return state("Passed", .none, "This GitLab can’t confirm the deployment")
+            }
+        }
         if let step = passed.first {
             func isSamePlace(_ other: Step) -> Bool { passed.contains { $0.place == other.place } }
             func canBeSamePlace(_ other: Step) -> Bool { other.place == nil || passed.contains { $0.place == nil } || isSamePlace(other) }
@@ -216,7 +240,9 @@ public struct Pin: Hashable, Codable, Sendable {
             return state(alone ? "Waiting" : "Not deployed yet", .waiting, "\(step.name) waits to be started", deciding)
         }
         if ["MANUAL", "SCHEDULED"].contains(status) { return state(alone ? "Waiting" : "Not deployed yet", .waiting, "", deciding) }
-        if let step = skipped.first, deciding.contains(where: { $0.job.status == "SUCCESS" && blocked($0) }) {
+        if let step = skipped.first(where: { skipped in
+            steps.contains { $0.deploys && !$0.plainDeploy && $0.place == skipped.place && $0.job.status == "SUCCESS" }
+        }) {
             return state("Not deployed", .none, "\(step.name) was skipped", skipped)
         }
         let cancelled = status.hasPrefix("CANCEL") || deciding.contains { $0.job.status.hasPrefix("CANCEL") }
@@ -333,8 +359,11 @@ extension Pin {
 // MARK: Asking GitLab
 
 extension Pin {
-    /// Everything the verdict needs. With four of these a question stays well under GitLab’s limit.
-    static let fields = "id status ref createdAt finishedAt path commit { title } jobs(first: 100, retried: false) { pageInfo { hasNextPage } nodes { name status stage { name } manualJob allowFailure startedAt finishedAt } }"
+    /// Each alias by id costs 39 (40 with project name). A branch costs 3 + 2 × 10 + 4 × 14 = 79:
+    /// both the pipelines and jobs connections double the fields below them.
+    static let branchesPerQuestion = 2
+    static let bridgeFields = "kind downstreamPipeline { status } "
+    static let fields = "id status ref createdAt finishedAt path commit { title } jobs(first: 100, retried: false) { pageInfo { hasNextPage } nodes { name status \(bridgeFields)stage { name } manualJob allowFailure startedAt finishedAt } }"
 
     static func quote(_ text: String) -> String {
         let encoder = JSONEncoder()
@@ -364,18 +393,18 @@ extension Pin {
 
         /// Decode each alias separately. Even an escaped copy of the token in a title disqualifies that answer.
         func ask(_ question: String) async throws(Problem) -> [String: Data] {
-            guard let token, !Forge.contains(token, in: question), let address = GitLab.address(server, "{ \(question) }"), !Task.isCancelled,
-                  let reply = try? await get(address, ["PRIVATE-TOKEN": token]) else { throw .away }
+            guard let token, !Forge.contains(token, in: question),
+                  let reply = try? await GitLab.jobReply("{ \(question) }", server: server, get: { try await get($0, ["PRIVATE-TOKEN": token]) }) else { throw .away }
             if [401, 403].contains(reply.status) { throw .refused }
             guard (200..<300).contains(reply.status), let answers = GitLab.aliases(reply.body, token: token) else { throw .away }
             return answers
         }
 
-        /// Four projects leave room under GitLab’s limit. One bad answer costs only its own pin.
-        func projects<Key: Hashable & Sendable>(_ pins: [Key], path: (Key) -> String, field: (Key) -> String) async -> [Key: Result<Data, Problem>] {
+        /// One bad answer costs only its own pin.
+        func projects<Key: Hashable & Sendable>(_ pins: [Key], batchSize: Int = 4, path: (Key) -> String, field: (Key) -> String) async -> [Key: Result<Data, Problem>] {
             await withTaskGroup(of: [Key: Result<Data, Problem>].self) { group in
-                for start in stride(from: 0, to: pins.count, by: 4) {
-                    let batch = pins[start...].prefix(4)
+                for start in stride(from: 0, to: pins.count, by: batchSize) {
+                    let batch = pins[start...].prefix(batchSize)
                     let query = batch.enumerated().map { i, pin in "p\(i): project(fullPath: \(quote(path(pin)))) { name \(field(pin)) }" }.joined(separator: " ")
                     group.addTask {
                         var results = [Key: Result<Data, Problem>]()
@@ -402,7 +431,7 @@ extension Pin {
             for finding in [true, false] {
                 let asking = finding ? patterns : pins.filter { answers[$0] == nil }
                 guard !asking.isEmpty else { continue }
-                let results = await projects(asking, path: \.project) { pin in
+                let results = await projects(asking, batchSize: finding ? 4 : Pin.branchesPerQuestion, path: \.project) { pin in
                     if finding { return "pipelines(first: 100) { nodes { id ref } }" }
                     if let id = ids[pin] { return "pipeline(id: \(quote(id))) { \(Pin.fields) }" }
                     return "pipelines(\(pin.ref.map { "ref: \(quote($0)), " } ?? "")first: 1) { nodes { \(Pin.fields) } }"
@@ -434,7 +463,7 @@ extension Pin {
                         continue
                     }
                     guard pipeline.status != nil, let jobs = pipeline.jobs?.nodes, !jobs.contains(where: { $0 == nil }) else { continue }
-                    var state = judge(pipeline)
+                    var state = judge(pipeline, legacy: GitLab.needsOlderFields(server))
                     (state.name, state.link) = (name, pin.destination(pipeline.path))
                     state.request = pin.requestLink(ref: ref)
                     state.ref = clean(pin.isExact ? pin.ref : Pin.number(ref).map { "!" + $0 } ?? ref, 80)

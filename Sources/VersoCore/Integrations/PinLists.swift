@@ -198,7 +198,7 @@ extension Pin.Source {
                   let pipeline = project.pipeline, pipeline.id == rows[i].id, pipeline.status != nil,
                   let jobs = pipeline.jobs?.nodes, !jobs.contains(where: { $0 == nil }) else { problem = .away; continue }
             let old = rows[i].state
-            var state = Pin.judge(pipeline)
+            var state = Pin.judge(pipeline, legacy: GitLab.needsOlderFields(server))
             (state.name, state.ref, state.title, state.link, state.request) = (old.name, old.ref, old.title, old.link, old.request)
             rows[i].state = state
         }

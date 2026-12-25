@@ -290,6 +290,36 @@ struct GitLabTests {
         }
     }
 
+    @Test func aGreenTriggerCanStillFail() async throws {
+        let server = try TestServer { _ in .text(Self.answer([])) }
+        let clock = Clock(server)
+        await clock.look()
+        func serve(_ status: String) {
+            server.answer { request in
+                if request.path.contains("recent") { return .text(Self.answer([Self.pipeline(7, "SUCCESS")])) }
+                #expect(request.path.contains("downstreamPipeline") && request.path.contains("kind"))
+                let next = status.isEmpty ? "null" : #"{"status":"\#(status)"}"#
+                return .text(#"{"data":{"p0":{"pipeline":{"id":"gid://gitlab/Ci::Pipeline/7","status":"SUCCESS","jobs":{"nodes":[{"name":"deploy-prod","status":"SUCCESS","kind":"BRIDGE","downstreamPipeline":\#(next)}]}}}}}"#)
+            }
+        }
+        serve("MANUAL")
+        #expect(await clock.look().alert?.title.contains("waits to be started") == true)
+        #expect(await clock.look().alert == nil)
+        serve("RUNNING")
+        let busy = await clock.look()
+        #expect(busy.alert == nil && busy.delay == 60)
+        serve("FAILED")
+        let failed = await clock.look()
+        #expect(failed.alert?.title == "quiz: deploy to production failed" && failed.alert?.level == .warning)
+        #expect(await clock.look().alert == nil)
+        let hidden = Clock(server)
+        server.answer { _ in .text(Self.answer([])) }
+        await hidden.look()
+        serve("")
+        let alert = await hidden.look().alert
+        #expect(alert?.level == .info && alert?.title.contains("started a pipeline") == true)
+    }
+
     @Test func asksForTheStepsOfFiveAtMost() throws {
         func question(_ pipelines: [String], known: [String]?, server: String = "https://git.example.com:8443/x") throws -> String? {
             GitLab.steps(GitLab.pending(try GitLab.read(Data(GitLabTests.answer(pipelines).utf8)).get().content, known: known, server: server))

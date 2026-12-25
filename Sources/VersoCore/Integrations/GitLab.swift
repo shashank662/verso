@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Something that happened, with the alert to show for it.
 public struct News: Hashable, Sendable {
@@ -175,7 +176,7 @@ public enum GitLab {
     }
 
     /// So many finished ones are looked into at once. After a night there can be more than a few.
-    static let perLook = 20
+    static let perLook = 20, stepsPerQuestion = 5
     /// Nobody waits longer than this for steps that don't come.
     static let patience: TimeInterval = 900
 
@@ -186,9 +187,40 @@ public enum GitLab {
         return true
     }
 
+    private static let olderServers = Mutex<Set<String>>([])
+    static func needsOlderFields(_ server: String) -> Bool {
+        olderServers.withLock { $0.contains(server.trimmingCharacters(in: ["/"])) }
+    }
+
+    /// Schema errors reject the whole question. A failure of one alias, or a transport error,
+    /// says nothing about the server's version.
+    static func jobReply(_ question: String, server: String, get: (String) async throws -> FetchReply) async throws -> FetchReply {
+        func ask(_ query: String) async throws -> FetchReply {
+            guard !Task.isCancelled, let url = address(server, query) else { throw Pin.Problem.away }
+            return try await get(url)
+        }
+        guard question.contains(Pin.fields) else { return try await ask(question) }
+        let older = question.replacingOccurrences(of: Pin.fields, with: Pin.fields.replacingOccurrences(of: Pin.bridgeFields, with: ""))
+        if needsOlderFields(server) { return try await ask(older) }
+        let reply = try await ask(question)
+        guard [200, 400].contains(reply.status), reply.retryAfter == nil,
+              let json = try? JSONSerialization.jsonObject(with: reply.body) as? [String: Any],
+              json["data"] as? [String: Any] == nil, let errors = json["errors"] as? [[String: Any]],
+              errors.contains(where: { error in
+                  let info = error["extensions"] as? [String: Any]
+                  let message = error["message"] as? String ?? ""
+                  return ["kind", "downstreamPipeline"].contains { field in
+                      info?["code"] as? String == "undefinedField" && info?["fieldName"] as? String == field ||
+                      message.contains(field) && (message.contains("doesn't exist") || message.contains("Cannot query field"))
+                  }
+              }) else { return reply }
+        olderServers.withLock { _ = $0.insert(server.trimmingCharacters(in: ["/"])) }
+        return try await ask(older)
+    }
+
     /// A green pipeline can hide a failed deployment. Ask separately, five at a time, or the question gets too large.
     static func steps(_ pending: [Pending]) -> String? {
-        let parts = pending.prefix(5).enumerated().map { i, pipeline in
+        let parts = pending.prefix(stepsPerQuestion).enumerated().map { i, pipeline in
             "p\(i): project(fullPath: \(Pin.quote(pipeline.project))) { pipeline(id: \(Pin.quote(pipeline.id))) { \(Pin.fields) } }"
         }
         return parts.isEmpty ? nil : "{ \(parts.joined(separator: " ")) }"
@@ -208,7 +240,8 @@ public enum GitLab {
     /// A batch can answer for just some of the pipelines we asked about.
     static func finding(_ content: Answer.Content, server: String, memory: GitLabMemory?, isWhole: Bool, served: Date, pending: Set<String> = [], asked: Set<String> = [], steps: [String: Pin.Pipeline] = [:], comments: [String: [Remark]] = [:], enabled: Bool = true) -> Finding {
         let root = root(server), projects = content.projects, finished = finished(content)
-        let todos = content.currentUser?.todos?.all ?? [], running = all(content).count { active.contains($0.1.status) }
+        let todos = content.currentUser?.todos?.all ?? []
+        var running = all(content).count { active.contains($0.1.status) }
         let failed = finished.filter { $0.1.status == "FAILED" }.map(\.1)
         let last = memory?.lastTodo ?? .max
         var conversations = enabled ? conversations(content, server: server, memory: memory, served: served, comments: comments) : []
@@ -235,7 +268,16 @@ public enum GitLab {
             let key = id(pipeline)
             if waits(key, since: memory?.held?[key], asked: asked.contains(pipeline.id), served: served, held: &held) { waiting.insert(pipeline.id) }
         }
-        let news = finished.filter { !waiting.contains($0.1.id) }.map { news(about: $1, in: $0, root, steps[$1.id]) }
+        // A successful trigger can finish long before the deployment. Keep the parent's
+        // finish new until there's a verdict, even when the parent itself never changes again.
+        for (_, pipeline) in finished where pipeline.status == "SUCCESS" && pending.contains(pipeline.id) {
+            if steps[pipeline.id]?.jobs?.all.contains(where: { $0.kind == "BRIDGE" && (active.contains($0.outcome) || $0.outcome == "SCHEDULED") }) == true {
+                waiting.insert(pipeline.id)
+                running += 1
+            }
+        }
+        let legacy = needsOlderFields(server)
+        let news = finished.filter { !waiting.contains($0.1.id) }.map { news(about: $1, in: $0, root, steps[$1.id], legacy: legacy) }
             + todos.filter { number($0.id) > last && !doubles($0) && !isKnown($0, by: failed) }.map(news)
         var details: [Detail] = []
         if running > 0 { details.append(Detail("Running now", "\(running)")) }
@@ -283,17 +325,19 @@ public enum GitLab {
         }
     }
 
-    static func news(about pipeline: Answer.Pipeline, in project: String, _ root: String, _ steps: Pin.Pipeline?, on forge: Forge = .gitlab) -> News {
+    static func news(about pipeline: Answer.Pipeline, in project: String, _ root: String, _ steps: Pin.Pipeline?, on forge: Forge = .gitlab, legacy: Bool = false) -> News {
         let title = pipeline.commit?.title.map { WatchJudge.clip($0, to: 120) } ?? "", ref = pipeline.ref ?? "", merge = pipeline.mergeRequest?.iid
         // GitLab's name for the branch of a merge request is of no use to anyone.
         let place = merge.map { "Merge request !\($0)" } ?? ref
-        let failed = steps?.jobs?.all.filter { $0.status == "FAILED" }.prefix(3).map(\.name) ?? (pipeline.jobs?.all ?? []).compactMap(\.name)
+        let failed = steps?.jobs?.all.filter { $0.outcome == "FAILED" }.prefix(3).map(\.name) ?? (pipeline.jobs?.all ?? []).compactMap(\.name)
         var details = [Detail(merge == nil ? "Branch" : "For", WatchJudge.clip(place, to: 80))].filter { !$0.value.isEmpty }
         if let seconds = pipeline.duration, seconds > 0, seconds < 90 * 86400 { details.append(Detail("Took", WatchJudge.duration(seconds))) }
         var alert = AlertDraft(title: "", body: title, details: details, link: pipeline.path.map { root + $0 })
         let name = WatchJudge.clip(project, to: 60)
-        let verdict = steps.map(Pin.judge), there = verdict.map { $0.place.isEmpty ? "" : " to \($0.place)" } ?? "", note = verdict?.note ?? ""
+        let verdict = steps.map { Pin.judge($0, legacy: legacy) }, there = verdict.map { $0.place.isEmpty ? "" : " to \($0.place)" } ?? "", note = verdict?.note ?? ""
         switch (verdict?.word, pipeline.status) {
+        case ("Passed", "SUCCESS") where verdict?.mark == Pin.State.Mark.none && !note.isEmpty:
+            alert.title = "\(name): \(forge.run) passed. \(note)"
         case ("Partly deployed", _) where verdict?.mark != .bad: alert.title = "\(name): partly deployed\(there), \(note)"
         case ("Partly deployed", _): (alert.title, alert.level) = ("\(name): deployed\(there), but \(note)", .warning)
         case ("Deployed", "FAILED"): (alert.title, alert.level) = ("\(name): deployed\(there), but \(note.hasSuffix("failed") ? note : "the \(forge.run) failed")", .warning)
@@ -315,8 +359,11 @@ public enum GitLab {
             alert.details.insert(Detail(failed.count == 1 ? "Failed job" : "Failed jobs", WatchJudge.clip(failed.joined(separator: ", "), to: 160)), at: 0)
         }
         var item = News(id: id(pipeline), alert: alert)
-        if pipeline.status == "MANUAL", let jobs = steps?.jobs, jobs.pageInfo?.hasNextPage != true {
-            let names = jobs.all.filter { $0.status == "MANUAL" }.map(\.name).sorted()
+        // A manual child can finish without a change to the parent's status or timestamp.
+        let manualChild = pipeline.status == "SUCCESS" && steps?.jobs?.all.contains { $0.kind == "BRIDGE" && $0.outcome == "MANUAL" } == true
+        if manualChild { item.id += "-MANUAL" }
+        if pipeline.status == "MANUAL" || manualChild, let jobs = steps?.jobs, jobs.pageInfo?.hasNextPage != true {
+            let names = jobs.all.filter { $0.outcome == "MANUAL" }.map(\.name).sorted()
             if !names.isEmpty {
                 item.waitingStep = WatchJudge.fingerprint(names.joined(separator: "\n"))
                 if let first = names.first, !alert.title.contains(first) {

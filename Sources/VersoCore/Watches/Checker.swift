@@ -173,11 +173,11 @@ public struct Checker: Sendable {
                 let observed = Date.now
                 let pending = GitLab.pending(now.content, known: memory == nil ? nil : known.seenItems, server: server)
                 var steps: [String: Pin.Pipeline] = [:], asked = Set<String>()
-                for start in stride(from: 0, to: min(pending.count, GitLab.perLook), by: 5) {
-                    let part = Array(pending[start...].prefix(5))
-                    guard retry == nil, let question = GitLab.steps(part), let address = GitLab.address(server, question) else { break }
+                for start in stride(from: 0, to: min(pending.count, GitLab.perLook), by: GitLab.stepsPerQuestion) {
+                    let part = Array(pending[start...].prefix(GitLab.stepsPerQuestion))
+                    guard retry == nil, let question = GitLab.steps(part) else { break }
                     asked.formUnion(part.map(\.id))
-                    guard let reply = try? await get(address), (200..<300).contains(reply.status), let found = GitLab.steps(reply.body) else { break }
+                    guard let reply = try? await GitLab.jobReply(question, server: server, get: get), (200..<300).contains(reply.status), let found = GitLab.steps(reply.body) else { break }
                     for pipeline in part { steps[pipeline.id] = found[pipeline.id] }
                 }
                 let changed = enabled ? GitLab.changed(now.content, memory) : []
