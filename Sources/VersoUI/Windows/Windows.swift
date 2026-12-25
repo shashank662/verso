@@ -347,3 +347,24 @@ enum Placement {
                          y: top ? screen.frame.maxY - icon.maxY : icon.minY - screen.frame.minY)
     }
 }
+
+extension AppModel {
+    /// Verso floats next to the app you are in and never takes its place. macOS sometimes makes it the active app anyway, for
+    /// example right after launch, and then your typing would go nowhere. Unless a window or dialog needs it, focus goes back.
+    func stepBack() {
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(80))
+            if let self, !isChoosing { returnKeyboard() }
+        }
+    }
+
+    func choose(with picker: NSOpenPanel, prompt: String, use: @escaping (URL) -> Void) {
+        guard !isChoosing else { return }
+        picker.prompt = prompt
+        isChoosing = true
+        presentPicker(picker) { [weak self] response in
+            self?.isChoosing = false
+            if response == .OK, let url = picker.url { use(url) }
+        }
+    }
+}

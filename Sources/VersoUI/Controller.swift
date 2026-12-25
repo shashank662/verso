@@ -393,7 +393,7 @@ public final class Controller {
     private func showWelcome(_ isFree: Bool) {
         guard let welcome else { return }
         guard isFree else {
-            if welcome.isOpen { welcome.leave(); stepBack() }
+            if welcome.isOpen { welcome.leave(); model.stepBack() }
             return
         }
         model.notesWaiting = open.count
@@ -598,10 +598,10 @@ public final class Controller {
         nightWatch = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in Task { @MainActor in self?.applyLook() } }
         on(.default, [NSApplication.didBecomeActiveNotification]) { controller in
             Task { await controller.refreshPermission() }
-            controller.stepBack()
+            controller.model.stepBack()
         }
         // Launching can make an app active all by itself.
-        stepBack()
+        model.stepBack()
     }
 
     private var isSleeping = false
@@ -640,16 +640,6 @@ public final class Controller {
         model.calendars.sleep()
         model.daysOff.cancel()
         model.pins?.sleep()
-    }
-
-    /// Verso floats next to the app you are in and never takes its place. macOS sometimes makes it the active app anyway, for
-    /// example right after launch, and then your typing would go nowhere. Unless a window or dialog needs it, focus goes back.
-    private func stepBack() {
-        Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(80))
-            guard let self, NSApp.isActive, NSApp.keyWindow == nil, NSApp.modalWindow == nil, !model.isChoosing else { return }
-            NSApp.deactivate()
-        }
     }
 
     private func tidyOncePerDay() {
@@ -1121,24 +1111,13 @@ public final class Controller {
         (picker.canChooseFiles, picker.canChooseDirectories) = (false, true)
         picker.message = "Choose the folder of a project that you have in T3 Code."
         if !model.ask.folder.isEmpty { picker.directoryURL = URL(filePath: model.ask.folder).deletingLastPathComponent() }
-        choose(with: picker, prompt: "Choose") { [weak self] in self?.model.ask.folder = $0.path }
+        model.choose(with: picker, prompt: "Choose") { [weak self] in self?.model.ask.folder = $0.path }
     }
 
     private func choosePicture(prompt: String, use: @escaping (URL) -> Void) {
         let picker = NSOpenPanel()
         picker.allowedContentTypes = [.image, .pdf]
-        choose(with: picker, prompt: prompt, use: use)
-    }
-
-    private func choose(with picker: NSOpenPanel, prompt: String, use: @escaping (URL) -> Void) {
-        picker.prompt = prompt
-        NSApp.activate()
-        model.isChoosing = true
-        picker.begin { [weak self] response in
-            self?.model.isChoosing = false
-            if response == .OK, let url = picker.url { use(url) }
-        }
-        picker.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+        model.choose(with: picker, prompt: prompt, use: use)
     }
 
     private func menu() -> NSMenu {

@@ -90,6 +90,14 @@ enum Drive {
         controller.start()
         let icon = controller.iconWindow.icon, window = controller.iconWindow
         let screen = NSScreen.screens[0]
+        var answer: ((NSApplication.ModalResponse) -> Void)?, gaveBack = false
+        controller.model.presentPicker = { _, completion in answer = completion }
+        controller.model.returnKeyboard = { gaveBack = true }
+        let choiceMenu = icon.makeMenu()
+        choiceMenu.items.firstIndex { $0.title == "Change icon…" }.map(choiceMenu.performActionForItem)
+        expect(controller.model.isChoosing && !gaveBack, "the icon chooser has the keyboard")
+        answer?(.cancel)
+        await eventually("cancelling gives typing back to the previous app") { gaveBack && !controller.model.isChoosing }
         expect(window.isVisible, "the icon is on screen")
         expect(window.pictureFrame.maxX > screen.visibleFrame.maxX - 40 && window.pictureFrame.minY < screen.visibleFrame.minY + 40, "it starts at the bottom right", "\(window.pictureFrame)")
         expect(window.level.rawValue > NSWindow.Level.floating.rawValue && window.collectionBehavior.contains(.fullScreenAuxiliary) && window.collectionBehavior.contains(.canJoinAllSpaces), "it stays above other windows and follows to every space")

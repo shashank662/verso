@@ -408,14 +408,7 @@ struct WatchEditor: View {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = true
-        panel.prompt = "Watch"
-        NSApp.activate()
-        model.isChoosing = true
-        panel.begin { response in
-            model.isChoosing = false
-            if response == .OK, let url = panel.url { draft.target = url.path }
-        }
-        panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+        model.choose(with: panel, prompt: "Watch") { draft.target = $0.path }
     }
 }
 

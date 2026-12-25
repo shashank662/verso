@@ -75,7 +75,16 @@ public final class AppModel {
     @ObservationIgnored private var discardedWatch: UUID?
     var isPinned = false
     /// A file dialog is open. Clicks in it belong to another process and must not count as clicking away.
-    var isChoosing = false
+    var isChoosing = false { didSet { if !isChoosing { stepBack() } } }
+    @ObservationIgnored var returnKeyboard: () -> Void = {
+        if NSApp.isActive, NSApp.keyWindow == nil, NSApp.modalWindow == nil { NSApp.deactivate() }
+    }
+    @ObservationIgnored var presentPicker: (NSOpenPanel, @escaping (NSApplication.ModalResponse) -> Void) -> Void = { picker, completion in
+        NSApp.activate()
+        picker.begin(completionHandler: completion)
+        picker.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+    }
+
     var focusRequest = 0
 
     /// Half-written text, kept while the panel is closed or another tab is open.
