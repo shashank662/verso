@@ -127,7 +127,7 @@ extension Drive {
         await eventually("all three folders have been read", seconds: 15) { !model.isDressing }
         expect(prefs.persona(named: "Night Watch") == night && prefs.persona.name == "Finch" && prefs.persona(named: "Sky") == nil && isTidy(), "each character keeps its own result")
         let summary = controller.notes.first?.text ?? ""
-        expect(controller.notes.count == 1 && ["Night", "christmas-rest.png", "Finch/bug.png", "Sky/idle.png"].allSatisfy { summary.contains($0) } && summary.hasSuffix("and 2 more"), "one message names the pictures with their folders", summary)
+        expect(controller.notes.count == 1 && controller.notes.first?.title == "5 pictures can’t be used" && ["Finch/bug.png", "Finch/mail.png", "Finch/trouble.png"].allSatisfy { summary.contains($0) } && summary.contains("and 2 more"), "one message names the pictures with their folders", summary)
         if let warning = controller.notes.first { checkSize(warning) }
         controller.dismissAll()
         controller.forget("Finch")
@@ -197,7 +197,7 @@ extension Drive {
             model.become("Robin")
             expect(model.isDressing, "newer sheets start a refresh")
             await eventually("a broken pack is refused") { !model.isDressing }
-            expect(controller.notes.contains { $0.mood == .warn && $0.text.contains("listening.png") && $0.title.contains("unchanged") }, "an unreadable move is still reported")
+            expect(controller.notes.contains { $0.mood == .warn && $0.text.contains("listening.png") && $0.title == "Robin stays as before" }, "an unreadable move is still reported")
             expect(prefs.persona == taken && Preferences(store: controller.store).persona == taken && isTidy(), "no part of a broken pack is published")
 
             // Repair the same revision, but fail the database commit after copying all the pictures.

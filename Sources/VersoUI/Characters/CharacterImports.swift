@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import VersoCore
 
 extension Controller {
@@ -157,69 +157,30 @@ final class CharacterImports {
         return job
     }
 
+    /// What couldn't be taken over from one folder.
     struct Warning {
         let name: String
         let problem: Report.Problem
         let files: [String]
 
-        /// Even a long list of unusable sheets gets just one bubble. Leave room for the next step.
+        /// However many there are, it is one bubble, with what to do next in it.
         static func note(for warnings: [Warning]) -> SpeechNote? {
             guard let first = warnings.first else { return nil }
-            let title: String, text: String
-            if warnings.count == 1 {
-                let who = WatchJudge.clip(first.name, to: 20)
-                let names = first.files.prefix(2).map { WatchJudge.clip($0, to: 24) }.joined(separator: ", ")
-                let pictures = first.files.count > 2 ? names + " and \(first.files.count - 2) more" : names
-                switch first.problem {
-                case .hops:
-                    title = "\(who) is here"
-                    text = "I’ll hop instead until you replace \(pictures)."
-                case .missingIdle(let reason):
-                    title = "\(who) couldn’t move in"
-                    let why = WatchJudge.clip(reason.message, to: 82)
-                    text = "I need a new \(pictures). \(why)" + (why.hasSuffix(".") || why.hasSuffix("…") ? "" : ".")
-                case .unchanged:
-                    title = "\(who) is unchanged"
-                    text = "Replace \(pictures) and try the folder again."
-                case .skipped:
-                    title = first.files.count == 1 ? "I skipped one move" : "I skipped some moves"
-                    text = "Replace \(pictures) and try again."
-                case .save:
-                    title = "Nothing changed for \(who)"
-                    text = "I couldn’t save the pictures. Please try again."
-                }
-            } else {
-                title = "Try these folders again"
-                // Give each folder a turn before listing a second picture from any one of them.
-                let lines = warnings.map { warning in
-                    (warning.files.isEmpty ? [""] : warning.files).map { (warning, $0) }
-                }
-                let all = lines.compactMap(\.first) + lines.flatMap { $0.dropFirst() }
-                var shown = all.prefix(3).map { $0.0.line(for: $0.1) }
-                if all.count > shown.count { shown.append("and \(all.count - shown.count) more") }
-                text = shown.joined(separator: "\n")
+            let isOne = warnings.count == 1, who = WatchJudge.clip(first.name, to: 20)
+            let files = warnings.flatMap { warning in warning.files.map { isOne ? $0 : "\(warning.name)/\($0)" } }
+            let named = files.prefix(isOne ? 2 : 3).map { WatchJudge.clip($0, to: 30) }.joined(separator: ", ")
+            let pictures = named + (files.count > (isOne ? 2 : 3) ? " and \(files.count - (isOne ? 2 : 3)) more" : "")
+            var title = files.count == 1 ? "One picture can’t be used" : "\(files.count) pictures can’t be used"
+            let text: String
+            switch first.problem {
+            case _ where !isOne && !files.isEmpty: text = "Replace \(pictures), then drop the folder again."
+            case .save: (title, text) = ("Nothing has changed", "The pictures couldn’t be saved. Please try again.")
+            case .missingIdle(let reason): (title, text) = ("\(who) can’t move in yet", "The one picture I need is idle.png. " + WatchJudge.clip(reason.message, to: 90))
+            case .unchanged: (title, text) = ("\(who) stays as before", "Replace \(pictures), then try again.")
+            case .hops: text = "I’ll hop instead until you replace \(pictures)."
+            case .skipped: text = "Replace \(pictures), then try again."
             }
             return SpeechNote(title: title, text: text, mood: .warn, lasts: 8)
-        }
-
-        /// Keep each result on one line, shortening the folder name before the file name.
-        private func line(for file: String) -> String {
-            let action: String
-            switch problem {
-            case .hops: action = "Hop for"
-            case .missingIdle: action = "Need"
-            case .unchanged: action = "Kept old"
-            case .skipped: action = "Skipped"
-            case .save: action = "Couldn’t save"
-            }
-            var who = WatchJudge.clip(name, to: 16), picture = WatchJudge.clip(file, to: 24)
-            func words() -> String { "\(action) \(who)" + (picture.isEmpty ? "" : "/\(picture)") }
-            while (words() as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12.5)]).width > 230 {
-                if who.count > 3 { who = WatchJudge.clip(who, to: who.count - 1) }
-                else if picture.count > 3 { picture = WatchJudge.clip(picture, to: picture.count - 1) }
-                else { break }
-            }
-            return words()
         }
     }
 
@@ -249,8 +210,7 @@ final class CharacterImports {
             case .success(let file): ready.append((pose, file))
             case .failure(.save): return failed
             case .failure(.picture(let reason)):
-                if whole, prefs.persona(named: name) != nil { return Report(problem: .unchanged, refused: [url.lastPathComponent]) }
-                if pose == .idle { return Report(problem: .missingIdle(reason), refused: [url.lastPathComponent]) }
+                if pose == .idle, prefs.persona(named: name) == nil { return Report(problem: .missingIdle(reason), refused: [url.lastPathComponent]) }
                 report.problem = whole ? .hops : .skipped
                 report.refused.append(url.lastPathComponent)
             }
