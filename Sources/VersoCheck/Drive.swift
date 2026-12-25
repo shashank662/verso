@@ -466,6 +466,8 @@ enum Drive {
     // MARK: Watching
 
     static func watch() async throws {
+        try await detailsOfAlert()
+        try await clickingWithNews()
         let (controller, hands) = try await open(.watch)
         let store = controller.store, model = controller.model, notifier = controller.notifier as! FakeNotifier
         expect((await hands.sees("What should Verso keep an eye on?")), "an empty watchlist offers a start")
@@ -1096,6 +1098,7 @@ enum Drive {
 
     /// "Logging out? Check and close out your tasks before leaving."
     static func leaving() async throws {
+        try await typingAtSeven()
         let controller = try await makeController(demo: false)
         controller.start()
         let store = controller.store, prefs = controller.prefs, calendar = store.calendar
@@ -1284,6 +1287,62 @@ enum Drive {
         expect(notifier.asked == 1 && notifier.planned.count == 2, "only once", "\(notifier.asked) \(notifier.planned.count)")
         finish(controller)
     }
+
+    private static func typingAtSeven() async throws {
+        let (controller, hands) = try await open(.ideas), store = controller.store, calendar = store.calendar, project = store.projects[0].id
+        store.addIssue(title: "Half done", project: project, column: store.columns(of: project)[1].id)
+        (controller.prefs.usesBubble, controller.prefs.wrapsUp, controller.prefs.wrappedUpDay) = (true, true, "")
+        await hands.type("I am in the middle of")
+        controller.model.isPinned = true
+        controller.lookAtClock(now: calendar.date(from: DateComponents(year: 2026, month: 12, day: 23, hour: 19))!)
+        expect(controller.notes.contains(where: \.isWrapUp), "(it asks)")
+        expect(controller.panel?.isOpen == true, "the panel stays, or the rest of the sentence goes to another app", "draft: “\(controller.model.ideaDraft)”, pinned: \(controller.model.isPinned)")
+        expect(controller.model.ideaDraft == "I am in the middle of", "what was being typed stays")
+        let menu = controller.iconWindow.icon.makeMenu()
+        if let i = menu.items.firstIndex(where: { $0.title == "Wrap up the day" }) { menu.performActionForItem(at: i) }
+        expect(controller.panel?.isOpen == false, "asking by hand makes room for the question")
+        finish(controller)
+    }
+
+    private static func detailsOfAlert() async throws {
+        for (name, leave) in [("the list of pipelines", { (c: Controller) in c.model.pickPipeline("https://git.example") }), ("a form", { c in c.model.edit(WatchDraft(kind: .price)); c.model.editingWatch?.target = "AAPL" })] {
+            let (controller, _) = try await open(.watch), model = controller.model
+            (controller.prefs.usesBubble, controller.prefs.wrapsUp) = (true, false)
+            leave(controller); await pause(300)
+            controller.closePanel()
+            controller.announce([try await alert(controller, "The export failed", level: .warning)])
+            await pause(400)
+            guard let bubble = controller.bubble, bubble.isVisible else { expect(false, "(it is said)"); continue }
+            expect(await Hands(window: bubble).click("Details"), "(there is a button)")
+            await eventually("(the panel opens)") { controller.panel?.isOpen == true && controller.panel?.isTravelling == false }
+            await pause(400)
+            let hands = Hands(window: controller.panel!)
+            expect(hands.find("The export failed") != nil, "\(name) was left open: “Details” shows the alert", "page \(model.watchPage), still waiting to be said: \(controller.notes.count), read: \(controller.store.alerts.first?.seen == true)")
+            if name == "a form" {
+                expect(await hands.click("Continue editing"), "the unfinished form can be reopened")
+                expect(model.editingWatch?.target == "AAPL", "the address is still there")
+            }
+            finish(controller)
+        }
+    }
+
+    private static func clickingWithNews() async throws {
+        for (name, leave) in [("Settings", { (c: Controller) in c.model.showsSettings = true }), ("a search", { c in c.model.isSearching = true }), ("nothing", { _ in })] {
+            let (controller, _) = try await open(.ideas), model = controller.model
+            (controller.prefs.usesBubble, controller.prefs.wrapsUp) = (true, false)
+            leave(controller); await pause(300)
+            controller.closePanel()
+            _ = try await alert(controller, "The export failed", level: .warning)
+            await pause(300)
+            expect(model.waiting == 1, "(the number on him says so)")
+            controller.iconWindow.icon.onClick()
+            await eventually("(the panel opens)") { controller.panel?.isOpen == true && controller.panel?.isTravelling == false }
+            await pause(400)
+            expect(Hands(window: controller.panel!).find("The export failed") != nil, "\(name) was left open: a click opens it where something is waiting to be read", "page \(model.watchPage), tab \(model.tab), settings \(model.showsSettings), search \(model.isSearching)")
+            finish(controller)
+        }
+    }
+
 }
 
 enum Pictures {

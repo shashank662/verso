@@ -20,18 +20,25 @@ struct WatchView: View {
                 let alerts = model.alerts, unseen = alerts.count { !$0.seen }
                 HStack(spacing: 6) {
                     PageSwitch(pages: [("Watching", model.store.watches.count, false), ("Alerts", unseen > 0 ? unseen : alerts.count, unseen > 0)],
-                               selected: model.watchPage == .list ? 0 : 1) { model.watchPage = $0 == 0 ? .list : .alerts }
+                               selected: model.watchPage == .list ? 0 : 1) { page in
+                        model.watchPage = page == 0 ? .list : .alerts
+                        if page == 0 { model.continueWatch() }
+                    }
                     Spacer()
                     if model.watchPage == .alerts, !alerts.isEmpty { Button("Clear", action: model.clearAlerts).buttonStyle(QuietButtonStyle()) }
-                    Menu {
-                        ForEach(model.watchKinds) { kind in
-                            Button { model.start(kind) } label: {
-                                Image(systemName: kind.symbol)
-                                if let forge = kind.forge, model.pinServer(for: forge) != nil { Text(forge.menuTitle) } else { Text(kind.title) }
+                    if model.interruptedWatch != nil {
+                        Button("Continue editing", action: model.continueWatch).buttonStyle(PrimaryButtonStyle())
+                    } else {
+                        Menu {
+                            ForEach(model.watchKinds) { kind in
+                                Button { model.start(kind) } label: {
+                                    Image(systemName: kind.symbol)
+                                    if let forge = kind.forge, model.pinServer(for: forge) != nil { Text(forge.menuTitle) } else { Text(kind.title) }
+                                }
                             }
-                        }
-                    } label: { Text("Watch something") }
-                        .menuStyle(.button).buttonStyle(PrimaryButtonStyle()).menuIndicator(.hidden).fixedSize()
+                        } label: { Text("Watch something") }
+                            .menuStyle(.button).buttonStyle(PrimaryButtonStyle()).menuIndicator(.hidden).fixedSize()
+                    }
                 }
                 .padding(.horizontal, Theme.gutter).padding(.bottom, 12)
                 if !model.prefs.usesBubble, !model.canNotify, !model.store.watches.isEmpty { NotificationsOff(model: model) }

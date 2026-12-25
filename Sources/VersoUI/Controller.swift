@@ -1079,7 +1079,7 @@ public final class Controller {
         menu.addItem(.separator())
         for tab in model.tabs { add(tab.title) { [weak self] in self?.showPanel(tab) } }
         menu.addItem(.separator())
-        add("Wrap up the day") { [weak self] in self?.wrapUp() }
+        add("Wrap up the day") { [weak self] in self?.closePanel(); self?.wrapUp() }
         let who = NSMenuItem(title: "Character", action: nil, keyEquivalent: ""), names = NSMenu()
         func list(_ name: String, isHere: Bool = false, _ action: @escaping @MainActor () -> Void) { let item = MenuAction.item(name, keys: nil, action); item.state = isHere ? .on : .off; names.addItem(item) }
         for persona in prefs.personas { list(persona.name, isHere: persona.name == prefs.persona.name) { [weak self] in self?.pick(persona.name) } }
@@ -1131,11 +1131,11 @@ public final class Controller {
 
     func togglePanel() { panel?.isOpen == true ? closePanel() : showPanel() }
 
-    func showPanel(_ tab: AppModel.Tab? = nil, settings: Bool = false) {
-        if let tab { model.show(tab) }
-        if settings { model.isSearching = false; model.showsSettings = true }
-        if tab == nil || tab == .watch, !settings { turnToNews(isFree: tab == nil) }
+    func showPanel(_ tab: AppModel.Tab? = nil, settings: Bool = false, alerts: Bool = false) {
         model.now = .now
+        if settings { model.isSearching = false; model.showsSettings = true }
+        else if alerts || ((tab == nil || tab == .watch) && model.alerts.contains(where: { !$0.seen })) { model.showAlerts() }
+        else if let tab { model.show(tab) }
         model.isOpen = true
         applyLook()
         // Not repeated after the panel closes, when it would be old news. The rest waits until then.
@@ -1182,16 +1182,8 @@ public final class Controller {
         }
     }
 
-    /// Opens where something is waiting to be read.
-    private func turnToNews(isFree: Bool) {
-        guard model.alerts.contains(where: { !$0.seen }) else { return }
-        if isFree { model.tab = .watch }
-        model.watchPage = .alerts
-    }
-
     func preparePanel() {
         guard panel == nil, !isStopped, !iconWindow.icon.isHeld else { return }
-        turnToNews(isFree: true)
         model.now = .now
         let window = makePanel()
         panel = window
@@ -1511,9 +1503,9 @@ public final class Controller {
         var choices: [SpeechNote.Choice] = []
         let id = UUID(), mine = alert.waiting(.mine), others = alert.waiting(.unclear)
         if !mine.isEmpty { choices.append(.init(title: mine.count == 1 ? "Add my to-do" : "Add my \(mine.count) to-dos", isMain: true, closes: false) { [weak self] in self?.takeOn(mine, from: alert, id) }) }
-        else if !others.isEmpty { choices.append(.init(title: "Pick to-dos", isMain: true) { [weak self] in self?.showPanel(.watch) }) }
+        else if !others.isEmpty { choices.append(.init(title: "Pick to-dos", isMain: true) { [weak self] in self?.showPanel(alerts: true) }) }
         if let place = alert.link.flatMap(AppModel.destination) { choices.append(.init(title: place.isFileURL ? "Show in Finder" : "Open", isMain: choices.isEmpty) { [weak self] in self?.model.open(alert); self?.store.markAlertSeen(alert.id) }) }
-        if choices.count < 2 || !mine.isEmpty { choices.append(.init(title: "Details", isMain: choices.isEmpty) { [weak self] in self?.showPanel(.watch) }) }
+        if choices.count < 2 || !mine.isEmpty { choices.append(.init(title: "Details", isMain: choices.isEmpty) { [weak self] in self?.showPanel(alerts: true) }) }
         let steps = mine.map { Detail("You", alert.todos[$0].text) } + (mine.isEmpty && !others.isEmpty ? [Detail("To-dos", "\(others.count), but it isn’t clear for whom")] : [])
         return SpeechNote(id: id, title: alert.title, text: alert.body, details: steps + alert.details.filter { !alert.body.contains($0.value) },
                           mood: WatchJudge.isOnlyUnchecked(alert) ? .warn : alert.level == .warning ? .late : alert.level == .good ? .good : nil, choices: choices,
@@ -1563,7 +1555,7 @@ public final class Controller {
     }
 
     private func summary(of alerts: [Alert]) -> SpeechNote {
-        SpeechNote(title: "\(alerts.count) things happened", text: alerts.prefix(4).map(\.title).joined(separator: "\n"), mood: alerts.contains { $0.level == .warning } ? .late : nil, choices: [.init(title: "Show me", isMain: true) { [weak self] in self?.showPanel(.watch) }],
+        SpeechNote(title: "\(alerts.count) things happened", text: alerts.prefix(4).map(\.title).joined(separator: "\n"), mood: alerts.contains { $0.level == .warning } ? .late : nil, choices: [.init(title: "Show me", isMain: true) { [weak self] in self?.showPanel(alerts: true) }],
                    lasts: alerts.allSatisfy { $0.level == .good } ? Self.goodNewsLasts : nil, alerts: alerts.map(\.id))
     }
 
@@ -1778,7 +1770,6 @@ public final class Controller {
         prefs.wrappedUpDay = WrapUp.day(now, store.calendar)
         model.now = now
         notes.removeAll { $0.isWrapUp }
-        if panel?.isOpen == true { closePanel() }
         let isClear = model.openToday(at: now).isEmpty
         var note = SpeechNote(title: isClear ? "Nothing left open" : "Logging out?", text: isClear ? "" : "Check and close out your tasks before leaving.", lasts: isClear ? 4 : nil, isWrapUp: true)
         if !isClear {
@@ -1834,8 +1825,8 @@ public final class Controller {
         case .snoozeReminder(let id, let rang, let minutes):
             if !isOver(id, rang) { store.snooze(id, until: .now.addingTimeInterval(Double(minutes) * 60)) }
         case .openAlert(let id):
-            if let alert = store.alerts.first(where: { $0.id == id }), alert.link != nil { model.open(alert); store.markAlertSeen(id) } else { showPanel(.watch) }
-        case .openAlerts: showPanel(.watch)
+            if let alert = store.alerts.first(where: { $0.id == id }), alert.link != nil { model.open(alert); store.markAlertSeen(id) } else { showPanel(alerts: true) }
+        case .openAlerts: showPanel(alerts: true)
         }
     }
 

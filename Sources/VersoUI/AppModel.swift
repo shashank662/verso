@@ -66,6 +66,8 @@ public final class AppModel {
     var findReminder: Int?
     /// The watch being edited. A negative id is a new one.
     var editingWatch: WatchDraft?
+    /// Reading an alert can interrupt a form. Keep it here, never on disk with its credentials.
+    private(set) var interruptedWatch: WatchDraft?
     /// The same before anything was changed.
     @ObservationIgnored private var watchBefore: WatchDraft?
     @ObservationIgnored private var discardedWatch: UUID?
@@ -513,6 +515,21 @@ public final class AppModel {
         let address = server ?? pinServer
         if pipelines, let address { prefs.gitLabPages[address, default: .init()].requests = false }
         pins?.picking = address
+    }
+
+    func showAlerts() {
+        pins?.picking = nil
+        if let draft = editingWatch {
+            if draft != watchBefore { interruptedWatch = draft }
+            editingWatch = nil
+        }
+        watchPage = .alerts
+        show(.watch)
+    }
+
+    func continueWatch() {
+        guard let interruptedWatch else { return }
+        (editingWatch, self.interruptedWatch) = (interruptedWatch, nil)
     }
 
     func edit(_ draft: WatchDraft) {
