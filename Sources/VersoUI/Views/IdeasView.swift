@@ -239,7 +239,7 @@ struct VoiceStrip: View {
 
     private func play() {
         guard let file = idea.audioFile else { return }
-        if !model.player.toggle(idea.id, model.store.home.voice.appending(path: file)) { model.say("That recording can’t be played. Its file may be missing.") }
+        if !model.player.toggle(idea.id, model.store.home.voice.appending(path: file)) { model.say("That recording can’t be played. Check its file and your sound output.") }
     }
 
     static func clock(_ seconds: Double) -> String { String(format: "%d:%02d", Int(seconds) / 60, Int(seconds) % 60) }
