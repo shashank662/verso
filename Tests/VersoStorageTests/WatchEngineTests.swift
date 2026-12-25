@@ -359,7 +359,9 @@ final class WatchEngineTests: HomeTest {
             rig.store.record(id, state: state, draft: nil)
         }
         rig.engine.start()
-        await eventually("four are under way: \(rig.sofar)") { rig.server.requests.count == 4 }
+        await eventually("the first file position is saved and four requests are under way: \(rig.sofar)") {
+            rig.store.watches[0].state.fileOffset == 1 && rig.server.requests.count == 4
+        }
         rig.engine.stop()
         let before = rig.store.watches
         gate.open()
@@ -657,7 +659,7 @@ final class WatchEngineTests: HomeTest {
         _ = try watch(rig, "Mine", .file(path: file("mine.txt").path, matching: ""), .everything)
         #expect(home.root.path.hasPrefix(above))
         rig.engine.start()
-        try await Task.sleep(for: .milliseconds(300))
+        await eventually("the first look is over") { rig.engine.isIdle }
         for i in 0..<5 { rig.store.addIdea("note \(i)") }
         try Data("x".utf8).write(to: home.root.appending(path: "stray.txt"))
         try Data("x".utf8).write(to: file("mine.txt"))
