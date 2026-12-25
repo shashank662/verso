@@ -879,6 +879,10 @@ public final class Controller {
     /// Changes over to another one, with everything that belongs to it.
     func become(_ name: String) {
         guard name != prefs.persona.name, prefs.become(name) else { return }
+        showCharacter()
+    }
+
+    private func showCharacter() {
         actLoad?.cancel(); actLoad = nil
         iconWindow.endPerformance()
         stopTrying()
@@ -1000,34 +1004,29 @@ public final class Controller {
                 say(SpeechNote(title: "I can’t find any moves in there", text: "The pictures have to be named after their occasion, such as speaking.png.", mood: .warn, lasts: 8))
                 return
             }
-            var refused: [String] = [], arrived: String?, previewMove: Pose?
+            var warnings: [CharacterImports.Warning] = [], arrived = false, previewMove: Pose?
             var preview: (who: String, pose: Pose)?
             for set in sets {
                 let whole = set.sheets[.idle] != nil
                 let who = prefs.persona(named: set.name)?.name ?? (whole ? set.name : current)
                 let report = await pictures.install(set, for: who, revision: revision)
                 guard !Task.isCancelled else { return }
-                refused += report.refused.map { sets.count > 1 ? "\(set.name)/\($0)" : $0 }
+                if let problem = report.problem {
+                    warnings.append(.init(name: set.name, problem: problem, files: report.refused))
+                }
                 if !whole, who == current, previewMove == nil { previewMove = report.learned.first { $0.rounds != nil } }
                 if let pose = report.preview { preview = (who, pose) }
-                if whole, report.refused.isEmpty {
-                    arrived = who
-                    if who == prefs.persona.name { stopTrying(); loadIcon() }
-                }
+                if report.arrived { arrived = true }
             }
-            if let arrived {
-                become(arrived)
+            if arrived {
+                showCharacter()
             } else if let preview, preview.who == prefs.persona.name {
                 perform([preview.pose], else: nil)
                 tryOutfit(preview.pose)
             } else if let previewMove, current == prefs.persona.name {
                 perform([previewMove], else: nil)
             }
-            if !refused.isEmpty {
-                let files = refused.prefix(6).joined(separator: ", ")
-                let more = refused.count > 6 ? " and \(refused.count - 6) more" : ""
-                say(SpeechNote(title: "Some pictures couldn’t be imported", text: files + more, mood: .warn, lasts: 8))
-            }
+            if let warning = CharacterImports.Warning.note(for: warnings) { say(warning) }
         }
     }
 

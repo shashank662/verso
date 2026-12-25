@@ -120,24 +120,96 @@ final class CharacterImportTests {
         try checkFiles()
     }
 
+    private func broken(_ name: String) throws -> URL {
+        let url = home.root.appending(path: name)
+        try Data("broken".utf8).write(to: url)
+        return url
+    }
+
+    private func snapshot() throws -> [String: Data] {
+        var bytes: [String: Data] = [:]
+        for file in try FileManager.default.contentsOfDirectory(at: home.icon, includingPropertiesForKeys: nil) {
+            bytes[file.lastPathComponent] = try Data(contentsOf: file)
+        }
+        for (key, value) in try store.db.query("SELECT key, value FROM settings", map: { ($0.text(0), $0.data(1)) }) {
+            bytes["settings/\(key)"] = value
+        }
+        return bytes
+    }
+
     @Test func aWholePackCommitsItsRevisionAndPicturesTogether() async throws {
-        let broken = home.root.appending(path: "speaking.png")
-        try Data("broken".utf8).write(to: broken)
-        let pack = Controller.SheetSet(name: "Blue", sheets: [.idle: source, .speaking: broken])
+        let speaking = try broken("speaking.png")
+        let pack = Controller.SheetSet(name: "Blue", sheets: [.idle: source, .done: source, .speaking: speaking])
         let revision = Date.now
-        let refused = await pictures.install(pack, for: "Blue", revision: revision)
-        #expect(refused.refused == ["speaking.png"])
-        #expect(prefs.persona(named: "Blue") == nil)
+        let partial = await pictures.install(pack, for: "Blue", revision: revision)
+        #expect(partial.refused == ["speaking.png"])
+        #expect(partial.learned == [.done] && partial.arrived && partial.problem == .hops)
+        #expect(prefs.persona.name == pack.name && Preferences(store: store).persona == prefs.persona)
+        let blue = try #require(prefs.persona(named: "Blue"))
+        #expect(blue.file != nil && blue.poses.keys.sorted() == ["done"] && blue.importedAt == nil)
         try checkFiles()
-        try Data(contentsOf: source).write(to: broken)
+
+        try Data(contentsOf: source).write(to: speaking)
         let installed = await pictures.install(pack, for: "Blue", revision: revision)
-        #expect(installed.learned == [.speaking])
-        let before = try #require(prefs.persona(named: "Blue"))
-        #expect(before.importedAt == revision)
-        try store.db.execute("PRAGMA query_only = ON")
-        let failed = await pictures.install(pack, for: "Blue", revision: revision.addingTimeInterval(2))
-        #expect(!failed.refused.isEmpty)
-        #expect(prefs.persona(named: "Blue") == before)
+        #expect(installed.learned == [.done, .speaking])
+        #expect(prefs.persona(named: "Blue")?.importedAt == revision)
+        try checkFiles()
+    }
+
+    @Test func aNewCharacterNeedsAUsableIdleEvenWithGoodMoves() async throws {
+        let pack = Controller.SheetSet(name: "Blue", sheets: [.idle: try broken("idle.png"), .done: source, .bug: try broken("bug.png")])
+        let before = try snapshot()
+        let result = await pictures.install(pack, for: pack.name, revision: .now)
+        #expect(result.refused == ["idle.png"] && result.learned.isEmpty)
+        #expect(result.problem == .missingIdle(CheckProblem(IconProblem.unreadable.message)))
+        #expect(prefs.persona(named: pack.name) == nil)
+        #expect(try snapshot() == before)
+        try checkFiles()
+    }
+
+    @Test(arguments: [true, false])
+    func aBrokenRefreshLeavesEveryPictureAndSettingAlone(_ local: Bool) async throws {
+        var pack = Controller.SheetSet(name: "Blue", sheets: [.idle: source, .done: source, .speaking: source])
+        let revision = Date.now
+        _ = await pictures.install(pack, for: pack.name, revision: revision)
+        #expect(prefs.change(pack.name) { $0.isReversed = true })
+        let before = try snapshot(), everyone = prefs.personas, selected = prefs.persona
+        pack.sheets[.speaking] = try broken("speaking.png")
+        pack.sheets[.done] = try restingSheet("done.png")
+        let result = await pictures.install(pack, for: pack.name, revision: local ? revision.addingTimeInterval(2) : nil)
+        #expect(result.refused == ["speaking.png"] && result.learned.isEmpty)
+        #expect(result.problem == .unchanged && !result.arrived)
+        #expect(prefs.personas == everyone && prefs.persona == selected)
+        #expect(try snapshot() == before)
+        try checkFiles()
+    }
+
+    @Test(arguments: [true, false])
+    func aFailedSaveIsNotABadPicture(_ known: Bool) async throws {
+        let pack = Controller.SheetSet(name: "Blue", sheets: [.idle: source, .speaking: source])
+        if known { _ = await pictures.install(pack, for: pack.name, revision: .now) }
+        let before = try snapshot(), everyone = prefs.personas, selected = prefs.persona
+        store.problem = "An earlier problem."
+        try store.db.execute("""
+            CREATE TRIGGER no_choice BEFORE INSERT ON settings WHEN NEW.key = 'icon.persona' AND NEW.value = 'Blue'
+            BEGIN SELECT RAISE(ABORT, 'disk full'); END
+            """)
+        let failed = await pictures.install(pack, for: pack.name, revision: .now)
+        #expect(failed.problem == .save && !failed.arrived && failed.refused.isEmpty && failed.learned.isEmpty)
+        #expect(store.problem == "An earlier problem.")
+        #expect(prefs.personas == everyone && prefs.persona == selected)
+        #expect(try snapshot() == before)
+        try checkFiles()
+    }
+
+    @Test func cancellationLeavesNoPicturesOrSettings() async throws {
+        let pack = Controller.SheetSet(name: "Blue", sheets: [.idle: source, .done: source])
+        let before = try snapshot()
+        let job = Task { await pictures.install(pack, for: pack.name, revision: .now) }
+        job.cancel()
+        let result = await job.value
+        #expect(!result.arrived && result.learned.isEmpty)
+        #expect(try snapshot() == before)
         try checkFiles()
     }
 }

@@ -74,11 +74,63 @@ extension Drive {
         await eventually("(it has been read)", seconds: 10) { !model.isDressing }
         expect(prefs.persona.name == "Pip" && prefs.poses["idea"] != nil && prefs.persona(named: "Night Watch")?.poses["idea"] == nil && prefs.personas.count == 3 && isTidy(), "without a name that is known, to whoever is here", "\(prefs.personas.map(\.name))")
 
+        expect(controller.notes.first?.text.contains("news.png") == true, "only the missing move needs another picture")
+        controller.dismissAll()
+
+        // A new character can start with just idle and whatever other pictures work.
+        let finch = try sheets("Finch", ["idle", "done"])
+        try Data("broken".utf8).write(to: finch.appending(path: "christmas-rest.png"))
+        controller.learnMoves(in: finch)
+        await eventually("the folder has been read", seconds: 15) { !model.isDressing }
+        expect(prefs.persona.name == "Finch" && prefs.iconFile != nil && prefs.poses.keys.sorted() == ["done"] && isTidy(), "one broken picture leaves the other moves available")
+        expect(Preferences(store: controller.store).persona == prefs.persona, "the choice survives a restart")
+        let warning = controller.notes.first
+        expect(controller.notes.count == 1 && warning?.text.contains("christmas-rest.png") == true && warning?.text.contains("hop") == true, "one note names the missing picture and says what takes its place")
+        func checkSize(_ warning: SpeechNote) {
+            // The bubble leaves 15 points on the left and 11 on the right.
+            let font = NSFont.systemFont(ofSize: 12.5)
+            let height = (warning.text as NSString).boundingRect(with: CGSize(width: 232, height: CGFloat.greatestFiniteMagnitude), options: .usesLineFragmentOrigin, attributes: [.font: font]).height
+            expect(height <= CGFloat(warning.lineLimit) * NSLayoutManager().defaultLineHeight(for: font), "the whole message fits in the bubble", warning.text)
+        }
+        if let warning { checkSize(warning) }
+        controller.dismissAll()
+        controller.iconWindow.endPerformance()
+        controller.perform([.done], else: nil)
+        await eventually("the new character can move") { controller.iconWindow.isPerforming }
+        controller.become("Pip")
+        controller.forget("Finch")
+
+        try Data("broken".utf8).write(to: finch.appending(path: "idle.png"))
+        controller.learnMoves(in: finch)
+        await eventually("the bad idle has been read") { !model.isDressing }
+        expect(prefs.persona(named: "Finch") == nil && prefs.persona.name == "Pip" && isTidy(), "without idle nobody moves in")
+        if let warning = controller.notes.first { checkSize(warning) }
+        expect(controller.notes.first?.text.contains("idle.png") == true && controller.notes.first?.text.contains(IconProblem.unreadable.message) == true, "the required picture and the reason come first")
+        controller.dismissAll()
+
         // Several at once
         _ = try sheets("team/Ada", ["idle", "done"]); let team = try sheets("team/Grace/sheets", ["idle"])
         controller.learnMoves(in: team)
         await eventually("a folder of folders brings all of them", seconds: 15) { prefs.persona(named: "Ada") != nil && prefs.persona(named: "Grace") != nil && !model.isDressing }
         expect(prefs.persona(named: "Ada")?.poses.count == 1 && isTidy(), "each with their own")
+
+        // A broken refresh, a new arrival and a missing idle share one message.
+        let night = prefs.persona(named: "Night Watch")
+        let group = try sheets("group/Night Watch", ["idle"])
+        _ = try sheets("group/Finch", ["idle"])
+        _ = try sheets("group/Sky", ["done"])
+        let missing = ["Night Watch/christmas-rest.png", "Finch/bug.png", "Sky/idle.png"]
+        for path in missing + ["Finch/trouble.png", "Finch/mail.png"] {
+            try Data("broken".utf8).write(to: group.appending(path: path))
+        }
+        controller.learnMoves(in: group)
+        await eventually("all three folders have been read", seconds: 15) { !model.isDressing }
+        expect(prefs.persona(named: "Night Watch") == night && prefs.persona.name == "Finch" && prefs.persona(named: "Sky") == nil && isTidy(), "each character keeps its own result")
+        let summary = controller.notes.first?.text ?? ""
+        expect(controller.notes.count == 1 && ["Night", "christmas-rest.png", "Finch/bug.png", "Sky/idle.png"].allSatisfy { summary.contains($0) } && summary.hasSuffix("and 2 more"), "one message names the pictures with their folders", summary)
+        if let warning = controller.notes.first { checkSize(warning) }
+        controller.dismissAll()
+        controller.forget("Finch")
 
         // Changing over while a picture is still being read
         controller.become("Ada")
@@ -145,7 +197,7 @@ extension Drive {
             model.become("Robin")
             expect(model.isDressing, "newer sheets start a refresh")
             await eventually("a broken pack is refused") { !model.isDressing }
-            expect(controller.notes.contains { $0.mood == .warn && $0.text.contains("listening.png") }, "an unreadable move is still reported")
+            expect(controller.notes.contains { $0.mood == .warn && $0.text.contains("listening.png") && $0.title.contains("unchanged") }, "an unreadable move is still reported")
             expect(prefs.persona == taken && Preferences(store: controller.store).persona == taken && isTidy(), "no part of a broken pack is published")
 
             // Repair the same revision, but fail the database commit after copying all the pictures.
@@ -158,6 +210,7 @@ extension Drive {
             model.become("Robin")
             expect(model.isDressing, "the same revision can be tried again")
             await eventually("a failed write leaves the previous version in place") { !model.isDressing }
+            expect(controller.store.problem == nil && controller.notes.first?.text.contains("save") == true && controller.notes.first?.text.contains("again") == true, "a failed save says what to do")
             controller.usePose(.done, nil)
             controller.forget("Robin")
             expect(prefs.persona == taken && Preferences(store: controller.store).persona == taken && isTidy(), "failed refresh, clear and removal keep every file")

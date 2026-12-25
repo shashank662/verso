@@ -82,6 +82,20 @@ public final class Preferences {
         return true
     }
 
+    /// Save the choice with its pictures. The import reports failures for the whole folder in
+    /// one go, so keep any earlier panel message instead of showing a second error for this one.
+    func install(_ character: Persona, select: Bool) -> Bool {
+        var list = personas
+        if let index = list.firstIndex(where: { $0.name == character.name }) { list[index] = character }
+        else { list.append(character) }
+        let previous = store.problem
+        guard savePersonas(list, selected: select ? character.name : persona.name) else {
+            store.problem = previous
+            return false
+        }
+        return true
+    }
+
     /// Does nothing when that one has gone meanwhile.
     @discardableResult
     func change(_ name: String, _ change: (inout Persona) -> Void) -> Bool {
