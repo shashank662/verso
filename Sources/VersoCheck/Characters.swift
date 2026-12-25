@@ -92,6 +92,26 @@ extension Drive {
         let again = Preferences(store: controller.store)
         expect(again.persona == prefs.persona && again.personas == prefs.personas, "the next start knows")
 
+        // Local defaults appear beside the built-ins without changing the current character.
+        let packs = try sheets("packs/Robin/sheets", ["idle", "done"])
+        _ = try sheets("packs/Extra", ["news"])
+        _ = try sheets("packs/bolt", ["idle"])
+        _ = try sheets("packs/Spider", ["idle"])
+        _ = try sheets("packs/Bad", ["idle"])
+        try Data("broken".utf8).write(to: packs.appending(path: "Bad/idle.png"))
+        try FileManager.default.moveItem(at: packs, to: home.characters)
+        await model.findLocalCharacters()
+        let menuGuests = controller.iconWindow.icon.makeMenu().items.first { $0.title == "Character" }?.submenu?.items ?? []
+        expect(model.localGuests.map(\.name) == ["Robin"] && menuGuests.map(\.title).filter { $0 == "Robin" }.count == 1, "only local guests with a usable idle sheet appear")
+        expect(prefs.persona.name == "Bolt" && files().count == bolts, "discovery leaves the current character alone")
+        if let robin = model.localGuests.first {
+            model.chooseLocal(robin)
+            await eventually("the local guest brings its own moves", seconds: 15) { prefs.persona.name == "Robin" && prefs.poses["done"] != nil && !model.isDressing }
+            expect(model.localGuests.isEmpty && isTidy(), "a chosen guest appears only once")
+            controller.forget("Robin")
+            expect(model.localGuests.map(\.name) == ["Robin"] && isTidy() && FileManager.default.fileExists(atPath: home.characters.appending(path: "Robin/sheets/idle.png").path), "removing a copy leaves the default available")
+        }
+
         // From an older version, with one picture and its animations
         let old = try Store(home: Home(root: outside.appending(path: "old", directoryHint: .isDirectory)))
         old.set("icon.file", "mine.png"); old.set("icon.poses", #"{"done":"done-1.png"}"#); old.set("icon.background", "circle"); old.set("icon.cartoon", "1")

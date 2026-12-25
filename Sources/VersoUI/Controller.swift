@@ -116,6 +116,7 @@ public final class Controller {
         loadIcon()
         iconWindow.orderFrontRegardless()
         observePreferences()
+        if !isCareful { Task { await model.findLocalCharacters() } }
         // The first alerts have to know whether macOS shows them. Should it not answer, the watchlist starts all the same.
         Task { await refreshPermission(); startWatching() }
         Task { try? await Task.sleep(for: .seconds(3)); startWatching() }
@@ -214,6 +215,11 @@ public final class Controller {
         model.tryPose = { [weak self] in self?.perform([$0], else: .happy, for: $0.rounds == nil ? 2 : nil) }
         model.become = { [weak self] in self?.become($0) }
         model.choose = { [weak self] in self?.choose($0) }
+        model.chooseLocal = { [weak self] guest in
+            guard let self else { return }
+            if let known = prefs.persona(named: guest.name) { become(known.name); return }
+            learnMoves { [guest.sheets] }
+        }
         model.chooseSpider = { [weak self] in self?.chooseSpider() }
         model.forget = { [weak self] in self?.forget($0) }
         model.setUp = { [weak self] in self?.setUp() }
@@ -944,7 +950,7 @@ public final class Controller {
 
     /// They are named after their occasions, the way they come from whoever made them. They can be in the folder itself, in
     /// "sheets" inside of it, or in one folder for each character.
-    nonisolated static func sheetSets(in folder: URL) -> [SheetSet] {
+    nonisolated static func sheetSets(in folder: URL, childrenOnly: Bool = false) -> [SheetSet] {
         func inside(_ folder: URL) -> [URL] { ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)) ?? []).sorted { $0.path < $1.path } }
         func isFolder(_ url: URL) -> Bool { (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
         func set(_ folder: URL) -> SheetSet? {
@@ -960,19 +966,23 @@ public final class Controller {
             }
             return nil
         }
-        if let own = set(folder) { return [own] }
+        if !childrenOnly, let own = set(folder) { return [own] }
         return inside(folder).filter(isFolder).prefix(40).compactMap(set)
     }
 
     /// Takes over a whole folder of sheets. With an "idle" among them it is somebody new, named after the folder. Without one, they
     /// are new moves for whoever is here.
     func learnMoves(in folder: URL) {
+        learnMoves { Self.sheetSets(in: folder) }
+    }
+
+    private func learnMoves(_ collect: @escaping @Sendable () -> [SheetSet]) {
         let current = prefs.persona.name, home = store.home.icon
         guard !model.isDressing else { return }
         model.isDressing = true
         Task {
             defer { model.isDressing = false }
-            let sets = await Task.detached { Self.sheetSets(in: folder) }.value
+            let sets = await Task.detached { collect() }.value
             guard !sets.isEmpty else {
                 say(SpeechNote(title: "I can’t find any moves in there", text: "The pictures have to be named after their occasion, such as speaking.png.", mood: .warn, lasts: 8))
                 return
@@ -1102,6 +1112,7 @@ public final class Controller {
         func list(_ name: String, isHere: Bool = false, _ action: @escaping @MainActor () -> Void) { let item = MenuAction.item(name, keys: nil, action); item.state = isHere ? .on : .off; names.addItem(item) }
         for persona in prefs.personas { list(persona.name, isHere: persona.name == prefs.persona.name) { [weak self] in self?.become(persona.name) } }
         for cast in Cast.allCases where prefs.persona(named: cast.name) == nil { list(cast.name) { [weak self] in self?.choose(cast) } }
+        for guest in model.localGuests { list(guest.name) { [weak self] in self?.model.chooseLocal(guest) } }
         if prefs.persona(named: Persona.spider) == nil { list(Persona.spider) { [weak self] in self?.chooseSpider() } }
         who.submenu = names
         menu.addItem(who)

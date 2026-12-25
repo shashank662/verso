@@ -123,6 +123,7 @@ public final class AppModel {
     @ObservationIgnored var tryFestival: (Festival) -> Void = { _ in }
     @ObservationIgnored var become: (String) -> Void = { _ in }
     @ObservationIgnored var choose: (Cast) -> Void = { _ in }
+    @ObservationIgnored var chooseLocal: (LocalCharacter) -> Void = { _ in }
     @ObservationIgnored var chooseSpider: () -> Void = {}
     @ObservationIgnored var forget: (String) -> Void = { _ in }
     /// Opens Settings where the iPhone is.
@@ -168,6 +169,16 @@ public final class AppModel {
     }
 
     var calendar: Calendar { store.calendar }
+
+    private(set) var localCharacters: [LocalCharacter] = []
+    var localGuests: [LocalCharacter] {
+        localCharacters.filter { prefs.persona(named: $0.name) == nil }
+    }
+
+    func findLocalCharacters() async {
+        let folder = store.home.characters
+        localCharacters = await Task.detached(priority: .utility) { LocalCharacter.inFolder(folder) }.value
+    }
 
     /// A watch draft can contain a token. Only the writing fields belong on disk.
     private struct Drafts: Codable {

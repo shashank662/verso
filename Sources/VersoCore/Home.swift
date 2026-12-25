@@ -6,6 +6,7 @@ public struct Home: Sendable {
     public var database: URL { root.appending(path: "verso.sqlite") }
     public var voice: URL { root.appending(path: "Voice", directoryHint: .isDirectory) }
     public var icon: URL { root.appending(path: "Icon", directoryHint: .isDirectory) }
+    public var characters: URL { root.appending(path: "Characters", directoryHint: .isDirectory) }
     public var ready: URL { (isUsual ? URL.cachesDirectory.appending(path: "local.verso", directoryHint: .isDirectory) : root).appending(path: "Ready", directoryHint: .isDirectory) }
     public var inbox: URL { root.appending(path: "Inbox", directoryHint: .isDirectory) }
     public var backups: URL { root.appending(path: "Backups", directoryHint: .isDirectory) }

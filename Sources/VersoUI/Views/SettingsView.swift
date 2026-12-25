@@ -247,6 +247,9 @@ struct CharacterPicker: View {
                     }
             }
             ForEach(guests) { cast in CharacterFace(name: cast.name, isHere: false, isGuest: true, load: { cast.portrait() }) { model.choose(cast) }.help(cast.about) }
+            ForEach(model.localGuests) { guest in
+                CharacterFace(name: guest.name, isHere: false, isGuest: true, load: { guest.portrait }) { model.chooseLocal(guest) }
+            }
             if prefs.persona(named: Persona.spider) == nil { CharacterFace(name: Persona.spider, isHere: false, isGuest: true, load: { nil }) { model.chooseSpider() } }
         }
         .disabled(model.isDressing).opacity(model.isDressing ? 0.55 : 1)
