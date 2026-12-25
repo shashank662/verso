@@ -52,7 +52,7 @@ struct PhoneRows: View {
     // MARK: Connected
 
     @ViewBuilder private var choices: some View {
-        SettingRow(title: "When to send", note: "Away means locked, or untouched for two minutes.") {
+        SettingRow(title: "When to send", note: "Away means locked, or untouched for \(WatchJudge.wait(phone.patience)).") {
             FilterChip(title: "When I’m away", isOn: !phone.isAlways) { phone.isAlways = false }
             FilterChip(title: "Always", isOn: phone.isAlways) { phone.isAlways = true }.accessibilityLabel("Always send to iPhone")
         }

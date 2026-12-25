@@ -128,7 +128,7 @@ public final class Pushover: PhoneLine {
 
     public convenience init() { self.init(address: Self.address) }
 
-    init(address: String, silence: TimeInterval = 20, total: TimeInterval = 40, seal: @escaping @Sendable (_ text: String, _ key: [UInt8]) -> String? = { Seal.close($0, key: $1) }) {
+    init(address: String, silence: TimeInterval = Fetcher.silence, total: TimeInterval = 40, seal: @escaping @Sendable (_ text: String, _ key: [UInt8]) -> String? = { Seal.close($0, key: $1) }) {
         (self.address, self.seal) = (address, seal)
         let config = URLSessionConfiguration.ephemeral
         (config.urlCache, config.httpCookieStorage, config.httpShouldSetCookies) = (nil, nil, false)
@@ -189,7 +189,7 @@ public final class Pushover: PhoneLine {
         do {
             let (body, response) = try await session.data(for: request, delegate: trip)
             return Self.outcome((response as? HTTPURLResponse)?.statusCode ?? 0, body, hiding: access)
-        } catch { return Self.outcome(error, hasLeft: trip.hasLeft.withLock { $0 }) }
+        } catch { return Self.outcome(error, hasLeft: trip.hasLeft.withLock { $0 }, silence: session.configuration.timeoutIntervalForRequest) }
     }
 
     /// What an answer means. After a 4xx the same again makes no sense. Everything that is not a clear answer is a bad moment.
@@ -223,8 +223,8 @@ public final class Pushover: PhoneLine {
         }
     }
 
-    static func outcome(_ error: any Error, hasLeft: Bool) -> PhoneOutcome {
-        let reason = switch Fetcher.explain(error) { case .offline: "This Mac is offline"; case .failed(let why): why }
+    static func outcome(_ error: any Error, hasLeft: Bool, silence: TimeInterval = Fetcher.silence) -> PhoneOutcome {
+        let reason = switch Fetcher.explain(error, silence: silence) { case .offline: "This Mac is offline"; case .failed(let why): why }
         return .failed(reason.hasSuffix(".") ? reason : reason + ".", mayHaveArrived: hasLeft)
     }
 }

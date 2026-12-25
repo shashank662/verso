@@ -11,6 +11,7 @@ public enum Shell {
         public var timedOut: Bool
     }
 
+    public static let commandLimit: TimeInterval = 60
     static let maxBytes = 256 * 1024
 
     /// Lets another thread end a command that is running.
@@ -26,7 +27,7 @@ public enum Shell {
     }
 
     /// Cancelling the task ends the command early, as if its time was up.
-    public static func run(_ line: String, timeout: TimeInterval = 60) async -> Output {
+    public static func run(_ line: String, timeout: TimeInterval = commandLimit) async -> Output {
         let leash = Leash()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in

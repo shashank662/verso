@@ -20,6 +20,9 @@ private extension Pin.Person {
 }
 
 public enum GitHub {
+    static let jobsPerPage = 100
+    static let jobsPath = "/jobs?per_page=\(jobsPerPage)"
+
     /// The token goes with every question as a header like any other, and is kept in the Keychain in the same way.
     public static func headers(_ token: String) -> [String: String] { ["Authorization": "Bearer " + token] }
     public static func token(in headers: [String: String]?) -> String? {
@@ -297,14 +300,14 @@ extension GitHub.Source {
         let runs = Array(build.runs.prefix(10))
         var pipeline = build.pipeline, jobs = [Pin.Job](), more = build.runs.count > runs.count
         let answers = await many(runs.map(\.id)) { id -> GitHub.Jobs in
-            try await ask("/repos/\(build.pin.project)/actions/runs/\(id)/jobs?per_page=100")
+            try await ask("/repos/\(build.pin.project)/actions/runs/\(id)\(GitHub.jobsPath)")
         }
         for case .failure(.refused) in answers.values { throw .refused }
         for run in runs {
             guard let answer = try answers[run.id]?.get() else { throw .away }
             let count = answer.totalCount ?? answer.jobs.count
-            guard count > 100 || count == answer.jobs.count else { throw .away }
-            more = more || count > 100
+            guard count > GitHub.jobsPerPage || count == answer.jobs.count else { throw .away }
+            more = more || count > GitHub.jobsPerPage
             for job in answer.jobs {
                 guard !job.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !job.status.isEmpty,
                       job.status != "completed" || job.conclusion?.isEmpty == false else { throw .away }

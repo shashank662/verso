@@ -101,8 +101,8 @@ struct FetcherTests {
             return Reply(body: Data(repeating: 1, count: 1000), pieces: 100, pause: 0.1)    // never quiet, never done
         }
         let fetcher = Fetcher(silence: 0.4, total: 1)
-        #expect(await failure { try await fetcher.get(server.url("/silent")) } == .failed("It took longer than 20 seconds to answer"))
-        #expect(await failure { try await fetcher.get(server.url("/drip")) } == .failed("It took longer than 20 seconds to answer"))
+        #expect(await failure { try await fetcher.get(server.url("/silent")) } == .failed("It took longer than 0.4 seconds to answer"))
+        #expect(await failure { try await fetcher.get(server.url("/drip")) } == .failed("It took longer than 0.4 seconds to answer"))
     }
 
     @Test func droppedConnections() async throws {

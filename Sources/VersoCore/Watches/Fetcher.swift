@@ -22,12 +22,14 @@ public struct FetchReply: Sendable {
 public enum FetchFailure: Error, Hashable, Sendable {
     case offline
     case failed(String)
-    static let tooLarge = FetchFailure.failed("The response is larger than 5 MB")
+    static let tooLarge = FetchFailure.failed("The response is larger than \(Fetcher.maxBytes / Fetcher.megabyte) MB")
 }
 
 /// A request with a size limit. No cookies, no cache on disk, nothing kept between requests.
 public final class Fetcher: NSObject, Sendable {
-    public static let maxBytes = 5 * 1024 * 1024
+    static let megabyte = 1024 * 1024
+    public static let maxBytes = 5 * megabyte
+    static let silence: TimeInterval = 20
     static let agent = "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 (KHTML, like Gecko)"
 
     // A session keeps its delegate until invalidation. The delegate owns only the requests,
@@ -35,7 +37,7 @@ public final class Fetcher: NSObject, Sendable {
     private let delegate = FetchDelegate()
     private let session: URLSession
 
-    public override convenience init() { self.init(silence: 20, total: 45) }
+    public override convenience init() { self.init(silence: Self.silence, total: 45) }
 
     /// Gives up after `silence` seconds without hearing anything, or when the whole thing takes longer than `total`.
     init(silence: TimeInterval, total: TimeInterval, protocols: [AnyClass]? = nil) {
@@ -117,11 +119,11 @@ public final class Fetcher: NSObject, Sendable {
         return format.date(from: header.trimmingCharacters(in: .whitespaces))
     }
 
-    static func explain(_ error: any Error) -> FetchFailure {
+    static func explain(_ error: any Error, silence: TimeInterval = silence) -> FetchFailure {
         let code = (error as? URLError)?.code
         switch code {
         case .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .callIsActive: return .offline
-        case .timedOut: return .failed("It took longer than 20 seconds to answer")
+        case .timedOut: return .failed("It took longer than \(WatchJudge.wait(silence)) to answer")
         case .cannotFindHost, .dnsLookupFailed: return .failed("The address couldn’t be found")
         case .cannotConnectToHost: return .failed("The server refused the connection")
         case .networkConnectionLost: return .failed("The connection dropped")
@@ -197,7 +199,7 @@ private final class FetchDelegate: NSObject, URLSessionDataDelegate, @unchecked 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
         guard let entry = lock.withLock({ pending.removeValue(forKey: task.taskIdentifier) }) else { return }
         if entry.tooLarge, !entry.cutsShort { return entry.continuation.resume(throwing: FetchFailure.tooLarge) }
-        if let error, !entry.tooLarge { return entry.continuation.resume(throwing: Fetcher.explain(error)) }
+        if let error, !entry.tooLarge { return entry.continuation.resume(throwing: Fetcher.explain(error, silence: session.configuration.timeoutIntervalForRequest)) }
         guard let response = entry.response else { return entry.continuation.resume(throwing: FetchFailure.failed("No response")) }
         entry.continuation.resume(returning: FetchReply(
             status: response.statusCode, body: entry.body, etag: response.value(forHTTPHeaderField: "ETag"),

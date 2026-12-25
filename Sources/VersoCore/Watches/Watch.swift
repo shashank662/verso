@@ -222,7 +222,7 @@ public enum WatchJudge {
     /// A watch that fails this many times in a row says so once.
     static let failuresBeforeReport = 3
     /// An outage needs a second failed check, so one dropped packet at 3 am wakes nobody.
-    static let failuresBeforeOutage = 2
+    public static let failuresBeforeOutage = 2
     /// After this many alerts in an hour the rest are only listed, not announced.
     static let alertsPerHour = 6
     /// Pipelines were started by the user, who wants to hear about each of them.
@@ -557,6 +557,12 @@ public enum WatchJudge {
     /// 1250000 → "1,250,000", 0.00042 → "0.00042"
     public static func plain(_ number: Double) -> String {
         number.formatted(.number.precision(.significantDigits(1...10)).locale(Locale(identifier: "en_US")))
+    }
+
+    public static func wait(_ seconds: TimeInterval) -> String {
+        let minutes = seconds >= 60 && seconds.truncatingRemainder(dividingBy: 60) == 0
+        let count = minutes ? seconds / 60 : seconds
+        return "\(plain(count)) \(minutes ? "minute" : "second")" + (count == 1 ? "" : "s")
     }
 
     static func duration(_ seconds: TimeInterval) -> String {

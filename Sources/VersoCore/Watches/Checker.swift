@@ -116,7 +116,7 @@ public struct Checker: Sendable {
             do { return try await fetcher.get(address, headers: headers) }
             catch {
                 // A missing job list is retried separately from the rest of the watch.
-                if !address.hasSuffix("/jobs?per_page=100") { failure.withLock { $0 = error } }
+                if !address.hasSuffix(GitHub.jobsPath) { failure.withLock { $0 = error } }
                 throw error
             }
         }
@@ -232,7 +232,7 @@ public struct Checker: Sendable {
 
     private func command(_ line: String, _ pick: String) async -> CheckResult {
         let output = await Shell.run(line)
-        if output.timedOut { return .down("The command ran for over a minute and was stopped") }
+        if output.timedOut { return .down("The command ran for over \(WatchJudge.wait(Shell.commandLimit)) and was stopped") }
         guard output.status == 0 else {
             let reason = (output.err.isEmpty ? output.out : output.err).split(whereSeparator: \.isNewline).last.map { WatchJudge.clip(AssistantTools.redacted(String($0)), to: 200) }
             return .down("It exited with \(output.status)" + (reason.map { ": \($0)" } ?? ""))

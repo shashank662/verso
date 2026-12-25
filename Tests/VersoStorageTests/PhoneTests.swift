@@ -275,11 +275,11 @@ struct PushoverTests {
         let server = try TestServer { $0.path == "/silent" ? Reply(gate: gate) : .hangUp }, message = PhoneMessage(title: "x")
         // Only as impatient as it has to be, or a busy Mac looks like a silent server.
         func send(_ address: String, silence: Double = 20) async -> PhoneOutcome { await Pushover(address: address, silence: silence, total: silence * 2).send(message, with: access) }
-        #expect(await send(server.url("/silent"), silence: 2) == .failed("It took longer than 20 seconds to answer.", mayHaveArrived: true), "it was sent, and there was no answer")
+        #expect(await send(server.url("/silent"), silence: 2) == .failed("It took longer than 2 seconds to answer.", mayHaveArrived: true), "it was sent, and there was no answer")
         #expect(await send(server.url("/drop")) == .failed("The connection dropped.", mayHaveArrived: true))
         #expect(server.requests.count == 2)
         // This server knows nothing of encryption and never answers the greeting.
-        #expect(await send("https://127.0.0.1:\(server.port)/", silence: 2) == .failed("It took longer than 20 seconds to answer.", mayHaveArrived: false), "without a secure connection nothing has left")
+        #expect(await send("https://127.0.0.1:\(server.port)/", silence: 2) == .failed("It took longer than 2 seconds to answer.", mayHaveArrived: false), "without a secure connection nothing has left")
         // Only the system could take port 1, so nobody ever answers there.
         #expect(await send("http://127.0.0.1:1/") == .failed("The server refused the connection.", mayHaveArrived: false))
         #expect(Pushover.outcome(URLError(.notConnectedToInternet), hasLeft: false) == .failed("This Mac is offline.", mayHaveArrived: false))

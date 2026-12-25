@@ -286,7 +286,7 @@ final class PinDesk {
             if !lists.values.contains(where: { $0.pins.contains(pin) }) { readings[pin] = nil }
             if asking { cancel(); look(manual: true) }
             model.say(forge(pin.server).run.capitalized + " unpinned") { [weak self] in self?.insert(pin, at: index) }
-        } else if list.count == Pin.limit { model.say("You can pin up to eight \(forge(pin.server).run)s.") }
+        } else if list.count == Pin.limit { model.say("You can pin up to \(Pin.limit) \(forge(pin.server).run)s.") }
         else { insert(pin, at: list.count) }
     }
 

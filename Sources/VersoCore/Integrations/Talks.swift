@@ -29,6 +29,7 @@ public struct Talk: Hashable, Codable, Sendable {
         var limited = false, observed: Date?
     }
 
+    public static let commentsBeforeQuiet = 3
     public static let quietMessage = "I’ll stay quiet about this one until you open it from here, or until tomorrow."
     /// GitHub marks a request as changed even when a comment was only edited.
     var updatedAt: String?, checkedAt: Date?
@@ -100,7 +101,7 @@ public struct Talk: Hashable, Codable, Sendable {
             var body = n == 1 ? newest.text : talk.held.suffix(2).map { WatchJudge.clip("\(WatchJudge.clip($0.who, to: 40)): \($0.text)", to: 90) }.joined(separator: "\n")
             talk.told += n
             talk.last = now
-            if talk.told >= 3 {
+            if talk.told >= commentsBeforeQuiet {
                 talk.quiet = now
                 body += (body.isEmpty ? "" : "\n") + quietMessage
             }

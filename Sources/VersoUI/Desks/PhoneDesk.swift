@@ -424,7 +424,7 @@ final class PhoneDesk {
     /// be pasted right there.
     private func put(_ secret: String) {
         guard !isStopped else { return }
-        say("Copied for 3 minutes", nil)
+        say("Copied for \(WatchJudge.wait(keyTime))", nil)
         guard let board else { return }
         let item = NSPasteboardItem()
         // Marked as confidential, so that clipboard managers leave it out. That comes first: they can look at any moment, and macOS
