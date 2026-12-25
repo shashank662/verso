@@ -153,7 +153,7 @@ struct Tones: Sendable {
         side.late = Contrast.legibleOnOwnTint(side.late, on: surfaces, hover: side.hover)
         side.good = Contrast.legibleOnOwnTint(side.good, on: surfaces, hover: side.hover)
         side.warn = Contrast.legibleOnOwnTint(side.warn, on: surfaces, hover: side.hover)
-        side.hues = side.hues.map { Contrast.legibleOnOwnTint($0, on: surfaces) }
+        side.hues = side.hues.map { Contrast.legibleOnOwnTint($0, on: surfaces + [side.hover]) }
         return side
     }
 }

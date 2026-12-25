@@ -333,12 +333,14 @@ extension AccentTests {
             let accent = try Accent(light: #require(NSColor(cgColor: pair.light)), dark: #require(NSColor(cgColor: pair.dark)))
             for palette in Palette.all {
                 let tones = Tones(palette), checked = accent.checked(on: tones)
-                #expect(checked.dark == accent.dark)
-                for ground in [tones.light.ground, tones.light.raised] {
-                    let text = Theme.rgb(checked.light)
-                    #expect(Contrast.ratio(text, Contrast.mix(ground, text, Contrast.labelTint)) >= 4.5)
+                for (color, side) in [(checked.light, tones.light), (checked.dark, tones.dark)] {
+                    let text = Theme.rgb(color)
+                    for ground in [side.ground, side.raised] {
+                        #expect(Contrast.ratio(text, Contrast.mix(ground, text, Contrast.labelTint)) >= 4.5)
+                    }
+                    #expect(Contrast.ratio(text, side.hover) >= 4.5)
+                    #expect(Contrast.ratio(text, Theme.rgb(Theme.ink(on: color))) >= 4.5)
                 }
-                #expect(Contrast.ratio(Theme.rgb(checked.light), tones.light.hover) >= 4.5)
             }
         }
     }

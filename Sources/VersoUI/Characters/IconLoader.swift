@@ -1151,8 +1151,9 @@ private enum FileCheck {
 extension Accent {
     /// Keep the colour sampled from the picture so changing the theme can start afresh.
     func checked(on tones: Tones) -> Accent {
-        let side = tones.light
-        let value = Contrast.legibleOnOwnTint(Theme.rgb(light), on: [side.ground, side.raised], hover: side.hover)
-        return Accent(light: Theme.hex(value), dark: dark)
+        func checked(_ color: NSColor, _ side: Palette.Side) -> NSColor {
+            Theme.hex(Contrast.legibleOnOwnTint(Theme.rgb(color), on: [side.ground, side.raised], hover: side.hover))
+        }
+        return Accent(light: checked(light, tones.light), dark: checked(dark, tones.dark))
     }
 }

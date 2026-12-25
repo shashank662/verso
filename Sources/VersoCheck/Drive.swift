@@ -1374,7 +1374,7 @@ enum Drive {
             let tones = Tones(palette)
             for (side, name, published, worst) in [(tones.light, "light", palette.light, Tones.glassOverBlack), (tones.dark, "dark", palette.dark, Tones.glassOverWhite)] {
                 let place = "\(palette.title) \(name)", glass = Contrast.mix(side.ground, worst, 1 - Tones.usualOpacity)
-                for surface in [side.ground, side.raised] {
+                for surface in [side.ground, side.raised, side.hover] {
                     expect(Contrast.ratio(side.ink, surface) >= 7, "main text is very clear", place)
                     for (part, color) in [("secondary text", side.ink2), ("small text", side.ink3), ("accent", side.accent), ("late", side.late), ("good", side.good), ("warning", side.warn)] {
                         expect(Contrast.ratio(color, surface) >= 4.5, "\(part) reads on every surface", "\(place): \(Contrast.ratio(color, surface))")

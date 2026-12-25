@@ -56,6 +56,11 @@ extension CharacterColourTests {
         for pair in pairs + [0, 0xffffff, 0xff0000, 0x00ff00, 0x0000ff, 0x808080].map({ CharacterColours(ground: $0, accent: $0) }) {
             for dark in [false, true] {
                 let side = pair.side(dark: dark)
+                let tones = Tones(CharacterTheme(name: "Sample", colours: pair).palette)
+                let drawn = dark ? tones.dark : tones.light
+                for surface in [drawn.ground, drawn.raised, drawn.hover] {
+                    for hue in drawn.hues { #expect(Contrast.ratio(hue, Contrast.mix(surface, hue, Contrast.labelTint)) >= 4.5) }
+                }
                 #expect(side.hues.count == 8)
                 for surface in [side.ground, side.raised, side.hover] {
                     for color in [side.ink, side.ink2, side.ink3, side.accent, side.late, side.good, side.warn] + side.hues {
