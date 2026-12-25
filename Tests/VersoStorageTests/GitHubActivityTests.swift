@@ -228,4 +228,60 @@ struct GitHubActivityTests {
         }
         #expect(said == ["Ravi commented on “New page”"], "\(said)")
     }
+
+    /// CI can finish a day before somebody approves the release of the same commit.
+    @Test(arguments: ["failure", "success"], ["same day", "two days later", "CI unreadable", "CI deleted", "release failed", "old key"])
+    func approvedBesideAnotherWorkflow(_ ci: String, _ scenario: String) async throws {
+        let check = run(1, "completed", ci).replacing("Release", with: "CI")
+        var watch = Watch(id: 1, name: "GitHub", source: .github(server: "https://github.com"), rule: .everything)
+        watch.state.github = GitHubMemory(account: "sam", askedAt: now - 120, projects: ["team/book"])
+        let old = scenario == "old key"
+        watch.state.seenItems = old ? ["team/book:abc:1.1,2.1:" + (ci == "failure" ? "FAILED" : "MANUAL")] : []
+        func look(_ time: Date, _ status: String, _ result: String? = nil) async throws -> String? {
+            let release = run(2, status, result)
+            let api = source { path in
+                if path.contains("/runs/1/jobs") { return #"{"jobs":[{"name":"lint","status":"completed","conclusion":"\#(ci)"}]}"# }
+                if path.contains("/runs/2/jobs") {
+                    return #"{"jobs":[{"name":"deploy-prod","status":"\#(status)","conclusion":\#(result.map { "\"\($0)\"" } ?? "null")}]}"#
+                }
+                if path.hasSuffix("/runs/1") { return scenario == "CI unreadable" ? nil : scenario == "CI deleted" ? "404" : check }
+                if path.hasSuffix("/runs/2") { return release }
+                guard let since = path.firstMatch(of: /created=%3E%3D([0-9TZ:\-]+)/), String(since.1) <= "2026-01-05T08:00:00Z" else { return nil }
+                return #"{"workflow_runs":[\#(check),\#(release)]}"#
+            }
+            let found = try await api.look(watch.state.github, now: time, known: watch.state.seenItems, comments: false)
+            let (state, alert) = WatchJudge.judge(watch, .found(found.finding), now: time)
+            watch.state = state
+            return alert?.title
+        }
+        let first = try await look(now, "waiting")
+        #expect((first == nil) == old)
+        #expect(watch.state.github?.following?.map(\.id).sorted() == [1, 2])
+        let later = ["two days later", "CI unreadable", "CI deleted"].contains(scenario) ? now + 2 * 86400 : now + 120
+        #expect(try await look(later, "waiting") == nil)
+        #expect(try await look(later + 120, "waiting") == nil)
+        #expect(try await look(later + 240, "in_progress") == nil)
+        let fails = scenario == "release failed", result = fails ? "failure" : "success"
+        let end = try await look(later + 360, "completed", result)
+        if old && ci == "failure" { #expect(end == nil) } // The old key already covers this outcome.
+        else { #expect(end?.contains(fails ? "deploy to production failed" : "deployed to production") == true) }
+        #expect(try await look(later + 480, "completed", result) == nil)
+    }
+
+    @Test func aRunWithoutABranch() async throws {
+        let good = run(1, "completed", "success")
+        let other = run(2, "completed", "failure").replacing(#""head_branch":"main""#, with: #""head_branch":null"#)
+        let api = source { path in
+            if path.hasPrefix("/user/repos") { return #"[{"full_name":"team/book","pushed_at":"2026-01-05T08:59:00Z"}]"# }
+            return path.contains("/runs?") ? #"{"workflow_runs":[\#(other),\#(good)]}"# : nil
+        }
+        let pin = Pin(server: "https://github.com", project: "team/book", ref: "main")
+        #expect(try await api.look([pin])[pin]?.get().word == "Passed")
+        #expect(try await api.pipelines("sam").map(\.branch) == ["main"])
+        let found = try await api.look(GitHubMemory(account: "sam"), now: now, known: [], comments: false)
+        #expect(found.finding.news?.map(\.id) == ["team/book:abc:1.1:SUCCESS"] && found.memory.askedAt == now)
+        let broken = source { _ in #"{"workflow_runs":[\#(other.replacing("abc", with: "?")),\#(good)]}"# }
+        let answer = await broken.look([pin])
+        #expect(throws: Pin.Problem.away) { try answer[pin]?.get() }
+    }
 }

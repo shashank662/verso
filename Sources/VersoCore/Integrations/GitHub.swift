@@ -67,7 +67,7 @@ public enum GitHub {
     fileprivate struct Run: Decodable {
         struct Commit: Decodable { let message: String? }
         struct Pull: Decodable { let number: Int }
-        let id: Int, workflowId: Int?, headBranch: String, headSha: String, status: String
+        let id: Int, workflowId: Int?, headBranch: String?, headSha: String, status: String
         let event: String?, name: String?, conclusion: String?, displayTitle: String?, htmlUrl: String?
         let createdAt: String?, runStartedAt: String?, updatedAt: String?, runAttempt: Int?
         let headRepository: Repo?
@@ -80,7 +80,7 @@ public enum GitHub {
         static func latest(_ runs: [Run]) -> [Run] {
             func key(_ run: Run) -> String {
                 let workflow = run.workflowId.map { "id:\($0)" } ?? run.name.map { "name:\($0)" } ?? "run:\(run.id)"
-                return run.headBranch + "\n" + workflow + (run.event == "pull_request" ? "\nPR" : "")
+                return (run.headBranch ?? "") + "\n" + workflow + (run.event == "pull_request" ? "\nPR" : "")
             }
             let newest = Dictionary(runs.map { (key($0), $0.id) }, uniquingKeysWith: max)
             return runs.filter { newest[key($0)] == $0.id }
@@ -90,7 +90,7 @@ public enum GitHub {
             !["schedule", "issue_comment", "issues", "dynamic", "pull_request_target", "discussion", "watch", "label", "fork", "page_build", "status"].contains(event)
         }
         var valid: Bool {
-            id > 0 && !headBranch.isEmpty && headSha.wholeMatch(of: /[0-9a-fA-F]{1,64}/) != nil
+            id > 0 && headBranch != "" && headSha.wholeMatch(of: /[0-9a-fA-F]{1,64}/) != nil
                 && !status.isEmpty && (status != "completed" || conclusion?.isEmpty == false)
         }
         var word: String { GitHub.status(status, conclusion) }
@@ -110,8 +110,9 @@ public enum GitHub {
             }
         }
         var cutShort: Bool { more || unreadable }
+        // GitHub can return null for a run outside any branch. It belongs to no pin.
         var all: [Run] {
-            workflowRuns.compactMap(\.value).filter { $0.counts && $0.valid }
+            workflowRuns.compactMap(\.value).filter { $0.counts && $0.valid && $0.headBranch != nil }
         }
     }
     fileprivate struct Runs: Sendable {
@@ -130,15 +131,20 @@ public enum GitHub {
         var runs: [Run], previousID: String? = nil
         func known(_ seen: Set<String>) -> Bool {
             if seen.contains(id) || previousID.map(seen.contains) == true { return true }
+            // Before waiting attempts had a mark, the same build could already have been announced.
+            let waiting = hasManual
+            if waiting && seen.contains(key(markWaiting: false)) { return true }
             // Earlier workflows can leave the 24-hour window while a later deployment is still in it.
             // A manual run can finish without changing its attempt number.
             let prefix = "\(pin.project):\(first.headSha):"
-            let current = Set(attempts)
+            let current = Set(attempts(markWaiting: true)), manual = status == "MANUAL"
+            let unmarked = waiting ? Set(attempts(markWaiting: false)) : current
             return seen.contains { key in
                 guard key.hasPrefix(prefix) else { return false }
                 let parts = key.dropFirst(prefix.count).split(separator: ":")
-                guard parts.count == 2, parts[1] == "SUCCESS" || parts[1] == "FAILED" else { return false }
-                return current.isStrictSubset(of: parts[0].split(separator: ",").map(String.init))
+                guard parts.count == 2, parts[1] == "SUCCESS" || parts[1] == "FAILED" || manual && parts[1] == "MANUAL" else { return false }
+                let earlier = parts[0].split(separator: ",").map(String.init)
+                return (parts[0].contains(Self.waitingMark) ? current : unmarked).isStrictSubset(of: earlier)
             }
         }
         var first: Run { runs[0] }
@@ -154,8 +160,15 @@ public enum GitHub {
             if words.contains("CANCELED") { return "CANCELED" }
             return "SUCCESS"
         }
-        var attempts: [String] { runs.map { "\($0.id).\($0.runAttempt ?? 1)" } }
-        var id: String { "\(pin.project):\(first.headSha):\(attempts.sorted().joined(separator: ",")):\(status)" }
+        private static let waitingMark = "m"
+        var hasManual: Bool { runs.contains { $0.word == "MANUAL" } }
+        func attempts(markWaiting: Bool) -> [String] {
+            runs.map { "\($0.id).\($0.runAttempt ?? 1)" + (markWaiting && $0.word == "MANUAL" ? Self.waitingMark : "") }
+        }
+        func key(markWaiting: Bool) -> String {
+            "\(pin.project):\(first.headSha):\(attempts(markWaiting: markWaiting).sorted().joined(separator: ",")):\(status)"
+        }
+        var id: String { key(markWaiting: true) }
         var pipeline: Pin.Pipeline {
             Pin.Pipeline(id: id, ref: first.headBranch, status: status, createdAt: started, finishedAt: ended, commit: .init(title: first.title))
         }
@@ -280,7 +293,7 @@ extension GitHub.Source {
 
     private func builds(_ project: String, _ runs: GitHub.Runs) -> [GitHub.Build] {
         let all = runs.all.filter { $0.belongs(to: project) }
-        func key(_ run: GitHub.Run) -> String { run.headSha + ":" + run.headBranch }
+        func key(_ run: GitHub.Run) -> String { run.headSha + ":" + (run.headBranch ?? "") }
         let groups = Dictionary(grouping: all, by: key)
         var seen = Set<String>()
         return all.compactMap { run in
@@ -290,7 +303,7 @@ extension GitHub.Source {
             let latest = GitHub.Run.latest(group)
             if latest.count != group.count {
                 // Older versions remembered every run, including the ones since replaced.
-                build.previousID = build.id
+                build.previousID = build.key(markWaiting: false)
                 build.runs = latest
             }
             return build
@@ -349,7 +362,7 @@ extension GitHub.Source {
             let runs = try await runs("/repos/\(pin.project)/actions/runs?\(query)&exclude_pull_requests=true", events: ["push", "workflow_dispatch"], missing: true)
             guard !runs.unreadable else { throw Pin.Problem.away }
             guard !runs.missing else { return Pin.State(word: "Not found", note: "GitHub doesn’t show it to this token") }
-            guard let build = builds(pin.project, runs).first(where: { pin.matches($0.first.headBranch) }) else {
+            guard let build = builds(pin.project, runs).first(where: { pin.matches($0.first.headBranch ?? "") }) else {
                 return Pin.State(word: "No pipeline yet", name: Pin.clean(pin.name, 60))
             }
             return try await state(build, steps(build))
@@ -402,10 +415,10 @@ extension GitHub.Source {
                 guard found.ref != nil, valid(found) else { throw .branch }
                 return [found]
             }
-            return try await pin.choices(recent(pin.project).map(\.headBranch))
+            return try await pin.choices(recent(pin.project).compactMap(\.headBranch))
         }
         let choices = try await collect(list(text)) { path in
-            try await Pin(server: server, project: path).choices(recent(path).map(\.headBranch), most: text.isEmpty ? 5 : .max)
+            try await Pin(server: server, project: path).choices(recent(path).compactMap(\.headBranch), most: text.isEmpty ? 5 : .max)
         }
         let likely = text.isEmpty ? choices.prefix(Pin.likely).compactMap(\.first) : []
         return likely + choices.flatMap { $0 }.filter { !likely.contains($0) }
@@ -419,7 +432,7 @@ extension GitHub.Source {
         }.flatMap { $0 }
         let rows = all.map { build in
             Pin.Row(id: build.id, project: build.pin.project, pin: build.pin, author: nil, state: state(build, build.pipeline),
-                    branch: build.first.headBranch, target: "", number: nil, date: Forge.date(build.first.createdAt ?? build.started))
+                    branch: build.first.headBranch ?? "", target: "", number: nil, date: Forge.date(build.first.createdAt ?? build.started))
         }
         let newest = Pin.Row.newest(rows, limit: 30)
         let ids = Set(newest.prefix(Pin.likely).map(\.id))
@@ -648,8 +661,8 @@ extension GitHub.Source {
             switch extra[key] {
             case .failure(.refused): throw .refused
             case .success(nil): break  // deleted
-            case .success(let run?) where run.id == key.id && run.headSha.wholeMatch(of: /[0-9a-fA-F]{1,64}/) != nil:
-                groups[key.project, default: []].append(run)
+            case .success(let run?) where run.id == key.id && run.valid:
+                if run.headBranch != nil { groups[key.project, default: []].append(run) }
             default:
                 later.append(key)
                 if first.contains(key.project) { whole = false }
@@ -704,7 +717,7 @@ extension GitHub.Source {
         func follow(_ build: GitHub.Build) {
             following += build.runs.map { GitHubMemory.Run(project: build.pin.project, id: $0.id) }
         }
-        for build in all where build.status == "RUNNING" || build.status == "MANUAL" { follow(build) }
+        for build in all where build.status == "RUNNING" || build.hasManual { follow(build) }
         var news = [News](), held = [String: Date](), isHeld = false
         for (i, build) in finished.enumerated() {
             if case .failure(.refused) = jobs[i] { throw .refused }
