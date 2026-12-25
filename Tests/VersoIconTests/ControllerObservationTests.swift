@@ -23,6 +23,16 @@ struct ControllerObservationTests {
         }
     }
 
+    @Test func onlyTemporaryCopiesNeedMoving() {
+        let external = "/Volumes/My drive/Verso.app"
+        let moved = "/private/var/folders/x/AppTranslocation/123/d/Verso.app"
+        #expect(VersoApp.needsMoving(path: external, readOnly: true, customHome: false))
+        #expect(VersoApp.needsMoving(path: moved, readOnly: false, customHome: false))
+        #expect(!VersoApp.needsMoving(path: moved, readOnly: true, customHome: true))
+        #expect(!VersoApp.needsMoving(path: external, readOnly: false, customHome: false))
+        #expect(!VersoApp.needsMoving(path: "/Applications/MyAppTranslocation/Verso.app", readOnly: false, customHome: false))
+    }
+
     @Test func onlyOneCopyStays() {
         #expect(!VersoApp.yields(to: 90, launched: false, own: 80))
         #expect(VersoApp.yields(to: 80, launched: false, own: 90))

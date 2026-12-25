@@ -12,13 +12,31 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
         other != own && (launched || other < own)
     }
 
+    static func needsMoving(path: String, readOnly: Bool, customHome: Bool) -> Bool {
+        !customHome && (readOnly || path.contains("/AppTranslocation/"))
+    }
+
     public static func main() {
+        let customHome = ProcessInfo.processInfo.environment["VERSO_HOME"] != nil
+        let bundle = Bundle.main.bundleURL
+        let readOnly = try? bundle.resourceValues(forKeys: [.volumeIsReadOnlyKey]).volumeIsReadOnly
+        // Explain even if an installed copy is running, before handing over to it or opening any data.
+        if needsMoving(path: bundle.path, readOnly: readOnly == true, customHome: customHome) {
+            let app = NSApplication.shared
+            let alert = NSAlert()
+            alert.messageText = "Move Verso to your Applications folder first"
+            alert.informativeText = "Verso can’t start with your Mac from here."
+            alert.addButton(withTitle: "Quit")
+            app.activate()
+            alert.runModal()
+            exit(0)
+        }
         SmoothJob.runIfAsked()
         let app = NSApplication.shared
         keepItSimple()
         // A second copy would fight over the same data. The first one is brought forward instead. With its own data folder
         // it can do no harm, which is how a new build is tried out next to the installed one.
-        if ProcessInfo.processInfo.environment["VERSO_HOME"] == nil, let id = Bundle.main.bundleIdentifier,
+        if !customHome, let id = Bundle.main.bundleIdentifier,
            let other = NSRunningApplication.runningApplications(withBundleIdentifier: id).first(where: { !$0.isTerminated && yields(to: $0.processIdentifier, launched: $0.isFinishedLaunching, own: getpid()) }) {
             other.activate()
             exit(0)
