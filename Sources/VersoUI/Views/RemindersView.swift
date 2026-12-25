@@ -12,7 +12,7 @@ struct RemindersView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Composer(prompt: "Remind me to… “call mom tomorrow at 6”", text: $model.reminderDraft, focusRequest: model.focusRequest) {
                     guard !model.reminderDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-                    if model.addReminder(QuickParse(calendar: model.calendar).reminder(model.reminderDraft)) { model.reminderDraft = "" }
+                    if model.addReminder(QuickParse(calendar: model.calendar).reminder(model.reminderDraft)) { model.sent($model.reminderDraft) }
                 } trailing: { EmptyView() }
                 if !model.reminderDraft.isEmpty { ParsedPreview(parsed: QuickParse(calendar: model.calendar).reminder(model.reminderDraft), model: model) }
             }

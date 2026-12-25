@@ -77,7 +77,7 @@ private struct ChatList: View {
         }
     }
 
-    private func send() { if model.ask.begin(model.ask.drafts[0] ?? "", shows: true) { model.ask.drafts[0] = nil } }
+    private func send() { if model.ask.begin(model.ask.drafts[0] ?? "", shows: true) { model.sent(model.ask.draft(0)) } }
 }
 
 private struct ChatRow: View {
@@ -156,7 +156,7 @@ private struct ChatPage: View {
         }
     }
 
-    private func send() { if model.ask.reply(model.ask.drafts[chat.id] ?? "") { model.ask.drafts[chat.id] = nil } }
+    private func send() { if model.ask.reply(model.ask.drafts[chat.id] ?? "") { model.sent(model.ask.draft(chat.id)) } }
 
     /// The last question is at the top, with the answer growing below it. Nothing scrolls away while somebody reads.
     private var conversation: some View {

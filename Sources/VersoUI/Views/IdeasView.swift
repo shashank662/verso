@@ -11,7 +11,7 @@ struct IdeasView: View {
         VStack(spacing: 0) {
             if model.voice.state != .idle { RecorderRow(model: model).padding(.horizontal, Theme.gutter).padding(.bottom, 12) } else {
                 Composer(prompt: "What’s on your mind?", text: $model.ideaDraft, focusRequest: model.focusRequest) {
-                    if model.addIdea(model.ideaDraft) { model.ideaDraft = "" }
+                    if model.addIdea(model.ideaDraft) { model.sent($model.ideaDraft) }
                 } trailing: {
                     IconButton(symbol: "mic.fill", name: "Record a voice note", tint: model.accent.color, size: 28) { model.voice.start(labels: model.ideaFilter.labels.sorted()) }
                 }

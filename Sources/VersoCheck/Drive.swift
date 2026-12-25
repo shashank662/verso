@@ -196,6 +196,8 @@ enum Drive {
         await hands.enter()
         await eventually("and typing carries on where it stopped") { store.ideas.first?.body.lowercased() == "half a thought" }
 
+        expect(store.setting("drafts") == nil, "sending the idea clears its saved draft")
+
         // Ticking off and undo
         await hands.click("Done with this idea")
         await eventually("the tick moves an idea to Done") { store.ideas.count == 2 && store.history().count == 1 }
@@ -264,10 +266,12 @@ enum Drive {
         await pause(200)
         let seesPriority = await hands.sees("High"), seesLabel = await hands.sees("#auth")
         expect(seesPriority && seesLabel, "what was understood shows while typing")
+        model.saveDrafts()
         await hands.enter()
         await eventually("a task is added with everything in it") {
             store.issues.first.map { $0.title == "Fix login" && $0.priority == .high && $0.labels == ["auth"] && $0.due != nil && $0.key == "ME-1" } ?? false
         }
+        expect(store.setting("drafts") == nil, "sending the task clears its saved draft")
         expect(await hands.click("Add a task to In progress"), "each column can take a new task")
         expect(await hands.ready(with: ""), "its field takes the keyboard")
         await pause(200)
@@ -301,13 +305,17 @@ enum Drive {
         await eventually("opening a task leaves the keyboard alone") { !(controller.panel?.firstResponder is NSTextView) }
         expect(await hands.click("Add a step"), "there is a place to add a step")
         await hands.type("Write a test")
+        model.saveDrafts()
         await hands.enter()
+        expect(store.setting("drafts") == nil, "sending the step clears its saved draft")
         await eventually("a step is added") { store.steps(of: issue.id).map(\.title) == ["Write a test"] }
         await hands.click("Write a test")
         await eventually("and can be ticked") { store.steps(of: issue.id).first?.done == true }
         expect(await hands.click("Write a note…"), "and one for notes")
         await hands.type("Seen on Safari")
+        model.saveDrafts()
         await hands.enter()
+        expect(store.setting("drafts") == nil, "sending the note clears its saved draft")
         await eventually("a note is kept") { store.activity(of: issue.id).contains { $0.kind == .comment && $0.body == "Seen on Safari" } }
         await hands.click("Remind me")
         await eventually("a task can have a reminder") { store.reminders.contains { $0.issueID == issue.id } }
@@ -379,8 +387,10 @@ enum Drive {
         await pause(200)
         let by12 = await hands.sees("Tomorrow, 6:00"), by24 = await hands.sees("Tomorrow, 18:00")    // as the clock of this Mac is set
         expect(by12 || by24, "the date shows while typing")
+        model.saveDrafts()
         await hands.enter()
         await eventually("a reminder is saved with its time") { store.reminders.first.map { $0.title == "Call mom" && $0.due?.minutes == 18 * 60 } ?? false }
+        expect(store.setting("drafts") == nil, "sending the reminder clears its saved draft")
         await eventually("and handed to macOS") { notifier.planned.contains { $0.title == "Call mom" } }
         await hands.type("buy a lamp")
         await hands.enter()
