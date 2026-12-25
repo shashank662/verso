@@ -185,6 +185,7 @@ public final class AppModel {
         // What somebody put first is what they want to see first.
         tab = tabs.first ?? .ideas
         ask.draftChanged = { [weak self] in self?.saveDraftsSoon() }
+        ask.retrying = { [weak phone] in phone?.retrying($0) }
         ask.isWatched = { [weak self] in self.map { $0.isOpen && $0.tab == .ask && !$0.showsSettings && !$0.isSearching } ?? false }
     }
 

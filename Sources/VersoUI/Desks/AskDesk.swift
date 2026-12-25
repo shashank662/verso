@@ -55,6 +55,7 @@ final class AskDesk {
 
     /// Whether somebody is looking at the chat that is open here.
     @ObservationIgnored var isWatched: () -> Bool = { false }
+    @ObservationIgnored var retrying: (Int) -> Void = { _ in }
     /// An answer, or the reason why there is none, has come while nobody was looking.
     @ObservationIgnored var answered: (Chat, ChatMessage) -> Void = { _, _ in }
 
@@ -141,6 +142,7 @@ final class AskDesk {
         if case .run(let name) = trace { run = name } else if trace == .none, chat.assistant.worksAlone { run = Mark.unsure }
         // Nothing goes out before it is written down that it may have.
         guard question != nil || trace == .run(run), store.setAnswer(id, in: chat.id, "", .running, run: run, isUnread: false) else { return }
+        retrying(id)
         (messages[i].body, messages[i].state, messages[i].problem, messages[i].run) = ("", .running, "", run)
         if trace == .run(run) { follow(id, chat, run) } else if let question {
             if trace == .none { ask(question, id, chat.id, run) } else { look(for: question, messages[i], chat.id, asksAgain: trace == .unsure) }

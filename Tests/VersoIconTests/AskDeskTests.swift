@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import VersoCore
 @testable import VersoUI
@@ -77,6 +78,30 @@ final class AskDeskTests {
         #expect(!desk.hasEarlier && desk.messages.isEmpty)
     }
 
+    @Test func theAnswerAfterAFailure() async throws {
+        let first = try #require(store.ask("First", in: chat))
+        try #require(store.setAnswer(first.answer, in: chat, "", .failed, run: "known", isUnread: true))
+        let line = Answers(), secrets = MemorySecrets()
+        secrets.setPhone(PhoneAccess(user: String(repeating: "u", count: 30), token: String(repeating: "t", count: 30), key: PhoneAccess.newKey()))
+        let phone = PhoneDesk(line: line, secrets: secrets, saved: { $0 == "phone.on" ? "1" : nil }, save: store.set)
+        defer { phone.stop() }
+        let prefs = Preferences(store: store)
+        let model = AppModel(store: store, engine: WatchEngine(store: store, secrets: secrets), prefs: prefs,
+                             voice: VoiceDesk(store: store, prefs: prefs), ask: desk, phone: phone)
+        phone.isHere = { false }
+        phone.words = { [store, chat] _ in store.messages(of: chat).last.map { PhoneMessage(title: $0.state == .failed ? "Failed" : $0.body) } }
+        let about = Preferences.Unanswered(answer: first.answer)
+        phone.offer(about, date: .now)
+        try await waitFor { line.titles == ["Failed"] }
+        model.ask.answered = { _, _ in phone.offer(about, date: .now) }
+        desk.show(chat)
+        desk.retry(try #require(desk.messages.last))
+        try await waitFor { !phone.isSending && line.titles == ["Failed", "Recovered"] }
+        phone.offer(about, date: .now)
+        phone.look()
+        #expect(!phone.isSending && line.titles == ["Failed", "Recovered"])
+    }
+
     @Test func replyCanFinishBeforeHistoryArrives() async throws {
         let read = try await open()
         #expect(desk.isReading)
@@ -128,5 +153,14 @@ final class AskDeskTests {
         #expect(desk.isReading)
         await deliver("Still current", to: read)
         #expect(!desk.isReading && desk.messages.map(\.body) == ["Still current"])
+    }
+}
+
+private final class Answers: PhoneLine {
+    private let sent = Mutex<[String]>([])
+    var titles: [String] { sent.withLock { $0 } }
+    func send(_ message: PhoneMessage, with access: PhoneAccess) async -> PhoneOutcome {
+        sent.withLock { $0.append(message.title) }
+        return .delivered
     }
 }

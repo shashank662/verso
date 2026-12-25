@@ -155,6 +155,13 @@ final class PhoneDesk {
         look(in: 0)
     }
 
+    /// Try again reuses the answer's number. A late failure of the old delivery mustn't put it back in line.
+    func retrying(_ answer: Int) {
+        settle { $0.answer == answer }
+        fresh = fresh.filter { $0.answer != answer }
+        memory.told.removeAll { $0.answer == answer }
+    }
+
     /// Somebody has answered, read or put these away.
     func settle(_ isSettled: (Preferences.Unanswered) -> Bool) {
         if memory.waiting.contains(where: { isSettled($0.about) }) { memory.waiting.removeAll { isSettled($0.about) } }
