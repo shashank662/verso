@@ -257,13 +257,14 @@ public struct QuickParse {
 
     /// How a time is introduced.
     private static let timeLead = #"((?:(?:starting|exactly)\s)?(?:at\s(?:about|around)|at|by|before|after|around|from|till|until|@))"#
-    /// Groups: hour, ":" or ".", minutes, "a" or "p", "o'clock".
-    private static let clock = #"(\d{1,2})(?:([:.])(\d{2})(?:\s?(?:hrs?|hours)\b)?)?(?:\s?([ap])\.?m\b\.?|\s?(o['’]?\s?clock)"#
+    /// Groups: how far past, hour, separator, minutes, "a" or "p", "o'clock".
+    private static let clock = #"(?:(half|quarter|\d{1,2})\spast\s)?(\d{1,2})(?:([:.]|\s(?=\d{2}\s?[ap]\.?m\b))(\d{2})(?:\s?(?:hrs?|hours)\b)?)?(?:\s?([ap])\.?m\b\.?|\s?(o['’]?\s?clock)"#
         + #"|(?!\s(?:stars?|places?|people|points?|percent|rupees|rs|dollars|times|hours|hrs|minutes|mins|different|more|of)\b))(?:\ssharp)?"#
     private static let noon = #"(?:12(?:[:.]00)?\s)?(noon|midday|midnight)"#
     /// A time that can't be anything else, and one that can only be a time next to a day.
     private static let clearTime = #"(?:\d{1,2}(?:[:.]\d{2})?\s?[ap]\.?m\b\.?|\d{1,2}:\d{2}|(?:12\s)?(?:noon|midday|midnight))"#
-    private static let anyTime = #"(?:(?:\#(timeLead)\s?)?\#(clearTime)|\#(timeLead)\s?\#(clock)|(?:(?:in\sthe|this|at)\s)?\#(part))"#
+    private static let partHour = #"(?:\s\d{1,2}\b(?![:.]\d|\s?[ap]\.?m\b))?"#
+    private static let anyTime = #"(?:(?:\#(timeLead)\s?)?\#(clearTime)|\#(timeLead)\s?\#(clock)|(?:(?:in\sthe|this|at)\s)?\#(part)\#(partHour))"#
 
     private static let amounts: [String: Double] = [
         "a": 1, "an": 1, "half an": 0.5, "a couple of": 2, "couple of": 2, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
@@ -531,13 +532,25 @@ public struct QuickParse {
             if word == "midnight", found.part != .tonight { found.part = .night }
         } else if let time = takeClock(from: &text) { (found.minutes, found.isVague) = time }
 
-        guard found.part == nil else { return }
+        if found.part == nil { findPart(in: &text, &found) }
+        // A bare number is enough just after "tonight", "tomorrow morning" or "every evening".
+        if found.part != nil, found.minutes == nil,
+           let (range, groups) = look(for: #"\x03[\s,\x02]+(?:\#(Self.timeLead)\s?)?"# + Self.clock + Self.to, in: text, { $0 }) {
+            guard let time = readClock(groups, .besidePart) else { found = Found(); return }
+            remove(range, from: &text, leaving: Self.when)
+            (found.minutes, found.isVague) = time
+        }
+    }
+
+    private func findPart(in text: inout String, _ found: inout Found) {
         let introduced = Self.from + #"(?<!\b(?:from|since|of|to)\s)(in\sthe|this|at(?=\snight)|(?:by|before|till|until)(?:\sthe)?)\s"# + Self.part + Self.to
         if let word = cut(#"\x03[\s,\x02]*(?:(?:in\sthe|this|at|by|before)\s)?"# + Self.part + Self.to, from: &text, leaving: Self.when, { $0[1] }) {
             found.part = Part(rawValue: word)
         } else if let (lead, word) = cut(introduced, from: &text, leaving: Self.when, { groups in groups[1].flatMap { lead in groups[2].map { (lead, $0) } } }) {
             found.part = Part(rawValue: word)
             if lead == "this", found.day == nil { found.day = today }
+        } else if let word = cut(Self.from + Self.part + #"(?=\s\#(Self.clock)\#(Self.to))"#, from: &text, leaving: Self.when, { $0[1] }) {
+            found.part = Part(rawValue: word)
         }
     }
 
@@ -572,7 +585,7 @@ public struct QuickParse {
         return nil
     }
 
-    private enum Place { case nextToDay, introduced, beforePart, alone }
+    private enum Place { case nextToDay, introduced, besidePart, alone }
 
     private func takeClock(from text: inout String) -> (Int, Bool)? {
         let lead = Self.timeLead, clock = Self.clock, isPart = #"(?=\s(?:in\sthe\s\#(Self.part)|at\snight)"# + Self.to + ")"
@@ -582,7 +595,7 @@ public struct QuickParse {
             // "look at 3 flats"
             (.introduced, Self.from + #"(?<!\b(?:look|looks|looking|looked|good|bad)\s)\#(lead)\s?\#(clock)"# + Self.to),
             // "5 in the evening", but not "a table for 4 in the evening"
-            (.beforePart, Self.from + #"(?<!\b(?:for|of|to|with|page|chapter|room|gate)\s)()"# + clock + isPart),
+            (.besidePart, Self.from + #"(?<!\b(?:for|of|to|with|page|chapter|room|gate)\s)()"# + clock + isPart),
             (.alone, Self.from + #"(?<!\b(?:to|since|than)\s)()"# + clock + Self.to),
         ]
         for (place, pattern) in places {
@@ -593,13 +606,14 @@ public struct QuickParse {
 
     /// Groups: how it was introduced, and those of `clock`.
     private func readClock(_ g: [String?], _ place: Place) -> (Int, Bool)? {
-        guard let time = minutes(g[2], g[4], g[5]) else { return nil }
-        if g[5] != nil { return (time, false) }
+        let past = g[2].map { $0 == "half" ? "30" : $0 == "quarter" ? "15" : $0 }
+        guard past == nil || g[5] == nil, let time = minutes(g[3], past ?? g[5], g[6]) else { return nil }
+        if g[6] != nil { return (time, false) }
         // Without am or pm, "9" and "5.20" are only times when something says so: "at 9", "tomorrow by 5.20".
         let lead = g[1] ?? "", isAt = lead == "@" || lead.split(separator: " ").contains("at")
-        let isNextToDay = place == .nextToDay && (!lead.isEmpty || (g[3] == "." && time % 15 == 0))
-        guard g[3] == ":" || g[6] != nil || isAt || isNextToDay || place == .beforePart else { return nil }
-        return (time, (60..<13 * 60).contains(time) && g[2]?.first != "0")
+        let isNextToDay = place == .nextToDay && (!lead.isEmpty || (g[4] == "." && time % 15 == 0))
+        guard past != nil || g[4] == ":" || g[7] != nil || isAt || isNextToDay || place == .besidePart else { return nil }
+        return (time, (60..<13 * 60).contains(time) && g[3]?.first != "0")
     }
 
     // MARK: Deadlines
@@ -609,7 +623,7 @@ public struct QuickParse {
         let (gap, time) = (Self.gap, Self.anyTime), by = #"(?:by|before|until|till)\s"#
         // "Session expires after 30 minutes" is about the session, so only days and longer count.
         let inDays = #"in\s\#(Self.duration)(?<=days|day|weeks|week|months|month|years|year)"#
-        let day = "(?:\(([Self.nearDay, inDays] + dayRules.map(\.pattern)).joined(separator: "|")))"
+        let day = "(?:\((["tonight" + Self.partHour, Self.nearDay, inDays] + dayRules.map(\.pattern)).joined(separator: "|")))"
         let onDay = #"(?:(?:on|by|this|coming)\s){0,2}\#(day)"#
         let at = #"(?:(?:at|around)\s|@\s?)(?:(?:about|around)\s)?(?:\#(Self.clearTime)|\#(Self.clock))"#
         // "by friday 5pm", "by 5pm on friday" and "friday by 5pm". Looking for the "by" first saves trying every word.

@@ -31,6 +31,14 @@ private func parser(at now: String = "2026-12-23 10:00", zone: String = "Asia/Ko
     }
 
     @Test(arguments: [
+        ("call mom tomorrow morning 10", "Call mom", "2026-12-24T10:00"),
+        ("meet raj today evening 7", "Meet raj", "2026-12-23T19:00"),
+        ("practice evening 7", "Practice", "2026-12-23T19:00"),
+        ("dinner tonight 9", "Dinner", "2026-12-23T21:00"),
+        ("call bob at half past 5pm", "Call bob", "2026-12-23T17:30"),
+        ("call bob at 10 past 5pm", "Call bob", "2026-12-23T17:10"),
+        ("call at 6 30 pm", "Call", "2026-12-23T18:30"),
+        ("train tomorrow at quarter past 7", "Train", "2026-12-24T07:15"),
         ("send monthly report tomorrow", "Send monthly report", "2026-12-24"),
         ("cancel yearly subscription tomorrow at 10", "Cancel yearly subscription", "2026-12-24T10:00"),
         ("submit weekly status report by friday 5pm", "Submit weekly status report", "2026-12-25T17:00"),
@@ -171,6 +179,7 @@ private func parser(at now: String = "2026-12-23 10:00", zone: String = "Asia/Ko
         "take pills daily at 8 until friday", "class every monday from 31 feb", "class every day from 31 feb", "pay on 32 every month", "meet every month on the first monday",
         "buy 2 shirts", "read chapter 5", "fix bug 404", "sat on the chair", "march to work", "may the force be with you", "update to 5.2", "update to 5.2.26", "pay 500",
         "call 9876543210", "call 1800 202 6161", "second draft", "2 may be enough", "fix 24/7 support", "buy 1/2 kg paneer", "pay 1/2 of the bill", "read page 3/4", "score was 30/40", "party 31/2",
+        "call tomorrow morning 99", "call tonight at 15pm",
         "watch clip at 45:30", "mount 10.0.0.0/24", "meet on the 2nd floor", "call bank for the 2nd time", "notes for 10th class", "wait for 3rd party", "look at 3 flats", "meet at 5 star hotel",
         "read https://x.com/2026/12/25", "read https://x.com/today", "fix monday.com integration", "open friday.txt", "read usatoday", "renew india today subscription", "check black friday deals",
         "notes from last monday", "invoice since last friday", "gym every other friday", "on 2nd saturday visit bank", "prepare the friday report", "prepare for tomorrow's meeting", "move demo to friday",
@@ -354,6 +363,9 @@ private func parser(at now: String = "2026-12-23 10:00", zone: String = "Asia/Ko
         ("Ship it friday", "Ship it", "2026-12-25"),
         ("Ship it friday 5pm", "Ship it", "2026-12-25T17:00"),
         ("Ship it friday at 5pm", "Ship it", "2026-12-25T17:00"),
+        ("Ship it tomorrow morning 10", "Ship it", "2026-12-24T10:00"),
+        ("Ship it by tonight 9", "Ship it", "2026-12-23T21:00"),
+        ("Ship it at half past 5pm", "Ship it", "2026-12-23T17:30"),
         ("Ship it tomorrow morning", "Ship it", "2026-12-24T09:00"),
         ("Ship it 25 dec 4:30pm", "Ship it", "2026-12-25T16:30"),
         ("Ship it fri", "Ship it", "2026-12-25"),
