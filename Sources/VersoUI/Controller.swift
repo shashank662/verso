@@ -214,7 +214,6 @@ public final class Controller {
         // One that would go on for as long as something takes is only shown for a moment.
         model.tryPose = { [weak self] in self?.perform([$0], else: .happy, for: $0.rounds == nil ? 2 : nil) }
         model.become = { [weak self] in self?.become($0) }
-        model.choose = { [weak self] in self?.choose($0) }
         model.chooseLocal = { [weak self] guest in
             guard let self else { return }
             if let known = prefs.persona(named: guest.name) { become(known.name); return }
@@ -833,23 +832,6 @@ public final class Controller {
         if voice.isRecording { perform([.listening], else: nil) } else { perform([.hello], else: .happy) }
     }
 
-    /// One of those that come with Verso.
-    func choose(_ cast: Cast) {
-        if let known = prefs.persona(named: cast.name) { become(known.name); return }
-        guard !model.isDressing else { return }
-        model.isDressing = true
-        Task {
-            defer { model.isDressing = false }
-            do {
-                let persona = try await cast.arrive(in: store.home.icon)
-                // Somebody of that name may have come in meanwhile.
-                guard prefs.persona(named: persona.name) == nil else { persona.files.forEach(removePicture); become(persona.name); return }
-                prefs.add(persona)
-                become(persona.name)
-            } catch { say(SpeechNote(title: "\(cast.name) can’t come", text: (error as? CheckProblem)?.message ?? error.localizedDescription, mood: .warn, lasts: 8)) }
-        }
-    }
-
     /// The built-in spider, who needs no files at all.
     func chooseSpider() {
         prefs.add(Persona(name: Persona.spider))
@@ -1111,7 +1093,6 @@ public final class Controller {
         let who = NSMenuItem(title: "Character", action: nil, keyEquivalent: ""), names = NSMenu()
         func list(_ name: String, isHere: Bool = false, _ action: @escaping @MainActor () -> Void) { let item = MenuAction.item(name, keys: nil, action); item.state = isHere ? .on : .off; names.addItem(item) }
         for persona in prefs.personas { list(persona.name, isHere: persona.name == prefs.persona.name) { [weak self] in self?.become(persona.name) } }
-        for cast in Cast.allCases where prefs.persona(named: cast.name) == nil { list(cast.name) { [weak self] in self?.choose(cast) } }
         for guest in model.localGuests { list(guest.name) { [weak self] in self?.model.chooseLocal(guest) } }
         if prefs.persona(named: Persona.spider) == nil { list(Persona.spider) { [weak self] in self?.chooseSpider() } }
         who.submenu = names

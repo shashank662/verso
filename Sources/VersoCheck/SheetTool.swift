@@ -135,28 +135,6 @@ enum SheetTool {
         return []
     }
 
-    /// Every occasion of a character that comes with Verso, one below the other. Usage: cast <out.png> <name> [first occasion] [how many]
-    static func cast(_ out: String, _ name: String, from: Int, count: Int) throws {
-        guard let cast = Cast.named(name), let sheet = cast.sheet else { throw CheckProblem("Nobody of that name") }
-        let poses = Array(Pose.allCases.dropFirst(from).prefix(count)), things = Cast.things(for: poses), side = (w: 150, h: 170)
-        guard let page = CGContext(data: nil, width: side.w * 7 + 170, height: side.h * poses.count, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
-        page.setFillColor(Theme.hex(0x2B3658).cgColor); page.fill(CGRect(x: 0, y: 0, width: page.width, height: page.height))
-        page.interpolationQuality = .high
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: page, flipped: false)
-        for (row, pose) in poses.enumerated() {
-            guard let frames = Cast.frames(for: pose, from: sheet, things) else { print("\(pose) failed"); continue }
-            let y = page.height - (row + 1) * side.h
-            (pose.title as NSString).draw(at: CGPoint(x: 8, y: Double(y) + 74), withAttributes: [.font: NSFont.systemFont(ofSize: 15, weight: .medium), .foregroundColor: NSColor.white])
-            for (column, frame) in frames.enumerated() {
-                let scale = min(Double(side.w - 8) / Double(frame.width), Double(side.h - 8) / Double(frame.height)), (w, h) = (Double(frame.width) * scale, Double(frame.height) * scale)
-                page.draw(frame, in: CGRect(x: 170 + Double(column * side.w) + (Double(side.w) - w) / 2, y: Double(y) + 4, width: w, height: h))
-            }
-        }
-        if let image = page.makeImage() { try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(filePath: out)) }
-        let missing = Set(Pose.allCases.flatMap(Cast.steps).compactMap(\.thing)).subtracting(Cast.things(for: Pose.allCases).keys)
-        print("\(poses.count) occasions\(missing.isEmpty ? "" : ", symbols that don’t exist: \(missing.sorted())")")
-    }
-
     /// The pictures `iconutil` turns into Support/AppIcon.icns.
     static func appIcon(folder: String) throws {
         let out = URL(filePath: folder, directoryHint: .isDirectory)

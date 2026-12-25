@@ -12,7 +12,7 @@ struct LocalCharacter: Identifiable, Sendable {
 
     /// Settings look every time they open. Whoever is `known` and hasn't changed isn't cut out again.
     static func inFolder(_ folder: URL, known: [LocalCharacter] = []) -> [LocalCharacter] {
-        var seen = Set(Cast.allCases.map { $0.name.lowercased() } + [Persona.spider.lowercased()])
+        var seen: Set<String> = [Persona.spider.lowercased()]
         return Controller.sheetSets(in: folder, childrenOnly: true).compactMap { set in
             // A folder of extra moves must never be applied to the current character by mistake.
             guard let idle = set.sheets[.idle], !seen.contains(set.name.lowercased()) else { return nil }

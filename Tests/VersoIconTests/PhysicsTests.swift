@@ -263,6 +263,15 @@ import Testing
         #expect(talk.duration > 1.3 && talk.duration < 1.9)
     }
 
+    /// Nothing keeps anybody from working for longer than this.
+    @Test @MainActor func everythingIsOverSoon() {
+        for pose in Pose.allCases { if let rounds = pose.rounds {
+            let length = (pose.beats.isEmpty ? 6 * 0.14 + 0.45 : pose.beats.reduce(0, +)) * Double(rounds)
+            #expect(length <= Pose.longest, "\(pose) takes \(length) s")
+        } }
+        #expect(Pose.longest <= 4 && Scenery.length <= 4)
+    }
+
     @Test(arguments: Pose.allCases) @MainActor func everyMoveIsWhole(_ pose: Pose) throws {
         guard let move = Choreography.of(pose) else { #expect([.idle, .speaking, .listening, .held, .doze].contains(pose)); return }
         let durations = pose.beats.isEmpty ? Array(repeating: 0.14, count: 6) + [0.45] : pose.beats, length = durations.reduce(0, +), foot = CGPoint(x: 2, y: -36)
