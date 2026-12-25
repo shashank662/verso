@@ -14,9 +14,7 @@ struct PanelRoot: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let problem = model.store.problem {
-                Banner(text: problem, tint: Theme.late, close: { model.store.problem = nil })
-            }
+            SaveProblem(store: model.store)
             Group {
                 if model.showsSettings { SettingsView(model: model) }
                 else if model.isSearching { SearchView(model: model) }

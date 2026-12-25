@@ -10,6 +10,16 @@ struct RecorderPill: View {
     }
 }
 
+/// While a window is open it can cover the bubble that would otherwise explain the failure.
+struct SaveProblem: View {
+    let store: Store
+    var body: some View {
+        if let problem = store.problem {
+            Banner(text: problem, tint: Theme.late, close: { store.problem = nil })
+        }
+    }
+}
+
 /// Write something down from any app: shortcut, type, Return.
 struct CaptureView: View {
     @Bindable var model: AppModel
@@ -19,6 +29,7 @@ struct CaptureView: View {
     var body: some View {
         let parser = QuickParse(calendar: model.calendar), kind = model.captureKind
         VStack(alignment: .leading, spacing: 9) {
+            SaveProblem(store: model.store)
             HStack(spacing: 6) {
                 ForEach(model.captureKinds, id: \.self) { option in FilterChip(title: option.title, isOn: kind == option) { model.captureKind = option } }
                 Spacer()

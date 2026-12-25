@@ -636,7 +636,13 @@ enum Drive {
         expect(window.isOpen && window.frame.width > 300 && window.frame.height > 60, "capture opens at a usable size", "\(window.frame)")
         expect(!window.frame.intersects(controller.iconWindow.pictureFrame), "next to the icon, not over it")
         let hands = Hands(window: window)
+        try store.db.run("PRAGMA query_only = ON")
         await hands.type("A thought")
+        await hands.enter()
+        expect(window.isOpen && model.captureDraft == "A thought", "when saving fails the words stay")
+        expect(await hands.sees("That couldn’t be saved"), "the reason is right there in quick capture")
+        try store.db.run("PRAGMA query_only = OFF")
+        await hands.click("Dismiss", role: "AXButton")
         await hands.enter()
         await eventually("type, Return, saved") { store.ideas.first?.body == "A thought" }
         await eventually("and it closes itself") { controller.capture?.isOpen == false }
