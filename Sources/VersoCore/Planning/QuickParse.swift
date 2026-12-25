@@ -1,12 +1,14 @@
 import Foundation
 import Synchronization
 
+private protocol Titled { var title: String { get set } }
+
 /// Turns "call mom tomorrow at 6 #family" into a title, a date and a label.
 ///
 /// Deterministic and offline. The interface always shows what was understood before saving, so a wrong guess is visible.
 /// When in doubt the words are left alone: a missing date is quickly added, but a title with a hole in it has to be typed again.
 public struct QuickParse {
-    public struct Parsed: Hashable, Sendable {
+    public struct Parsed: Hashable, Sendable, Titled {
         public var title: String
         public var due: Due?
         public var repeats = Repeat.never
@@ -33,9 +35,11 @@ public struct QuickParse {
 
     // MARK: Entry points
 
+    private static let pasteMark = "\u{5}"
+
     /// A paste can be a whole log. Look for instructions only on its first line and near the end.
     /// Stand in for the rest with a word so labels beside it still know which end they're at.
-    private func readingEnds(of text: String, _ read: (String) -> Parsed) -> Parsed {
+    private func readingEnds<T: Titled>(of text: String, _ read: (String) -> T) -> T {
         let head = 312, tail = 200
         guard text.utf8.count > head + tail,
               let limit = text.index(text.startIndex, offsetBy: head + tail, limitedBy: text.endIndex),
@@ -46,10 +50,10 @@ public struct QuickParse {
         let start = boundary.map { text.index(after: $0) } ?? text.startIndex
         let end = text.suffix(tail).firstIndex(where: \.isWhitespace) ?? text.endIndex
         let left = text[..<start], right = text[end...]
-        var word = "\u{5}x\u{5}"
-        while left.contains(word) || right.contains(word) { word += "\u{5}" }
+        var word = Self.pasteMark + "x" + Self.pasteMark
+        while left.contains(word) || right.contains(word) { word += Self.pasteMark }
         var parsed = read(String(left) + word + right)
-        guard let gap = parsed.title.range(of: word) else { return Parsed(title: text) }
+        guard let gap = parsed.title.range(of: word) else { parsed = read(""); parsed.title = text; return parsed }
         parsed.title.replaceSubrange(gap, with: text[start..<end])
         return parsed
     }
@@ -916,7 +920,7 @@ private extension Due {
 
 /// All-day ends name the last day, just as somebody writes it. A timed end is an instant.
 extension QuickParse {
-    public struct Event: Sendable {
+    public struct Event: Sendable, Titled {
         public var title: String, place: String
         public var start: Due, end: Due
         public var repeats: Repeat
@@ -925,7 +929,9 @@ extension QuickParse {
         public var preview: Parsed { Parsed(title: title, due: start, repeats: repeats) }
     }
 
-    public func event(_ text: String) -> Event {
+    public func event(_ text: String) -> Event { readingEnds(of: text, readEvent) }
+
+    private func readEvent(_ text: String) -> Event {
         var words = Self.singleSpaced(text.filter { !Self.isMark($0) }).trimmingCharacters(in: .whitespacesAndNewlines)
         let place = takePlace(from: &words)
         func result(_ start: Due, _ end: Due, _ repeats: Repeat = .never) -> Event {
@@ -998,7 +1004,7 @@ extension QuickParse {
         guard let match = Self.regex(pattern)?.matches(in: text, range: NSRange(text.startIndex..., in: text)).last,
               let range = Range(match.range, in: text) else { return "" }
         let tail = String(text[range.upperBound...])
-        guard !tail.isEmpty, tail.contains(where: \.isLetter),
+        guard !tail.contains(Self.pasteMark), tail.contains(where: \.isLetter),
               !has(#"^(?:\#(Self.clock)|\#(Self.noon)|\#(Self.part)|\#(Self.nearDay)|half|quarter|least|most|all|once|first|last|risk|ease|random|about|around|a\stime)\b"#, in: tail),
               !has(#"^\d+[:.-]\d|(?:^|\s)\#(Self.clearTime)\#(Self.to)"#, in: tail) else { return "" }
         text.removeSubrange(range.lowerBound...)

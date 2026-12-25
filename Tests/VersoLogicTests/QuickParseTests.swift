@@ -694,6 +694,7 @@ private func parser(at now: String = "2026-12-23 10:00", zone: String = "Asia/Ko
         expectQuick { _ = parser().idea(text) }
         expectQuick { _ = parser().reminder(text + "x") }
         expectQuick { _ = parser().issue("x" + text) }
+        expectQuick { _ = parser().event("x" + text) }
     }
 
     @Test func readsTheEndsOfALongPaste() {
@@ -706,6 +707,11 @@ private func parser(at now: String = "2026-12-23 10:00", zone: String = "Asia/Ko
         #expect(p.issue("check by friday\n" + middle + "last line").due == due("2026-12-25"))
         #expect(p.reminder(pasted).due == due("2026-12-25"))
         #expect(p.idea(pasted).labels == ["top", "end"])
+        expectQuick {
+            let event = p.event("meet\n" + middle + "last line friday 1pm at Library")
+            #expect(event.title == "Meet\n" + middle + "last line")
+            #expect(event.place == "Library" && event.start == due("2026-12-25T13:00"))
+        }
         let uninterrupted = String(repeating: "a", count: 48_000)
         #expect(p.issue(uninterrupted).title == uninterrupted)
         let short = "check\n" + String(repeating: "a", count: 220) + " @anna #inside by friday " + String(repeating: "b", count: 220)
