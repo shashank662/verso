@@ -292,19 +292,42 @@ extension CharacterImportTests {
         }
     }
 
-    @Test func tooManyPixelsAreRefusedBeforeCutting() async throws {
-        // One bit per pixel keeps a real 40.5-megapixel picture cheap to make.
-        let data = Data(repeating: 0, count: 1125 * 4500)
+    /// One bit per pixel keeps a full camera picture cheap to make.
+    private func largePicture(sheet: Bool) throws -> Data {
+        let width = sheet ? 9_600 : 8_000, height = sheet ? 5_000 : 6_000, stride = width / 8
+        var data = Data(repeating: 255, count: stride * height)
+        let cells = sheet ? SpriteSheet.standard : SpriteSheet.Grid(columns: 1, rows: 1)
+        for (x, y) in SpriteSheet.cells(stride, height, cells).prefix(7) {
+            let row = Data(repeating: 0, count: x.count / 2)
+            for line in y.dropFirst(y.count / 4).prefix(y.count / 2) {
+                let start = line * stride + x.lowerBound + x.count / 4
+                data.replaceSubrange(start..<start + row.count, with: row)
+            }
+        }
         let provider = try #require(CGDataProvider(data: data as CFData))
-        let image = try #require(CGImage(width: 9000, height: 4500, bitsPerComponent: 1, bitsPerPixel: 1, bytesPerRow: 1125,
+        let image = try #require(CGImage(width: width, height: height, bitsPerComponent: 1, bitsPerPixel: 1, bytesPerRow: stride,
                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: [], provider: provider, decode: nil,
                                          shouldInterpolate: false, intent: .defaultIntent))
-        // Even a PNG rejected by the decoder's earlier safety check needs the import limit.
-        for picture in [try png(image), hollowPNG(width: 14000, height: 14000)] {
+        return try png(image)
+    }
+
+    @Test func a48MegapixelPhotoCanBeTheFigure() async throws {
+        let data = try largePicture(sheet: false)
+        try data.write(to: source)
+        pictures.replace(.idle, with: source) { _ in }
+        await pictures.finishPictures()
+        let name = try #require(prefs.iconFile)
+        #expect(try Data(contentsOf: home.icon.appending(path: name)) == data)
+        try checkFiles()
+    }
+
+    @Test func tooManyPixelsAreRefusedBeforeCutting() async throws {
+        for (picture, limit) in [(try largePicture(sheet: true), SpriteSheet.maxPixels),
+                                 (hollowPNG(width: 14000, height: 14000), IconLoader.maxPixels)] {
             try picture.write(to: source)
             let result = await Controller.importPicture(source, pose: .done, into: home.icon, background: .keep)
             guard case .failure(let problem) = result else { Testing.Issue.record("Expected a size error"); return }
-            #expect(problem.message.contains("40 megapixels"), "\(problem.message)")
+            #expect(problem.message.contains("\(limit / 1_000_000) megapixels"), "\(problem.message)")
             try checkFiles()
         }
     }

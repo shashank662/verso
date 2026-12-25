@@ -55,11 +55,22 @@ enum SpriteSheet {
 
     static let maxPixels = 40_000_000
 
-    static func still(_ picture: IconLoader.Picture) throws -> Pixels? {
+    static func still(_ picture: IconLoader.Picture, sheetOnly: Bool = true) throws -> Pixels? {
         guard let source = picture.source, CGImageSourceGetCount(source) == 1,
               let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = info[kCGImagePropertyPixelWidth] as? Int, let height = info[kCGImagePropertyPixelHeight] as? Int, height > 0 else { return nil }
-        guard width <= maxPixels / height else { throw CheckProblem("This sheet is too large. Try one up to \(maxPixels / 1_000_000) megapixels.") }
+        if width > maxPixels / height {
+            // Check the layout on a small copy. A camera photo can go straight to the
+            // normal loader without allocating a full sheet of pixels here.
+            if !sheetOnly {
+                guard var sample = Pixels(try IconLoader.thumbnail(picture, side: 640)) else { throw IconProblem.unreadable }
+                if removeBackdrop(&sample) || isCutOut(sample) {
+                    removeLines(&sample)
+                    guard try layout(sample) != nil else { return nil }
+                } else if !looksLikeSheet(sample) { return nil }
+            }
+            throw CheckProblem("This sheet is too large. Try one up to \(maxPixels / 1_000_000) megapixels.")
+        }
         // Leave upright pictures on the original path, with no resampling or colour change.
         if (info[kCGImagePropertyOrientation] as? Int ?? 1) == 1 {
             return CGImageSourceCreateImageAtIndex(source, 0, nil).flatMap(Pixels.init)
@@ -70,7 +81,7 @@ enum SpriteSheet {
     }
 
     static func convert(_ picture: IconLoader.Picture, into folder: URL, pose: Pose) throws -> URL? {
-        guard var pixels = try still(picture) else { return nil }
+        guard var pixels = try still(picture, sheetOnly: false) else { return nil }
         let keyed = removeBackdrop(&pixels)
         if !keyed && !isCutOut(pixels) {
             if looksLikeSheet(pixels) { throw CheckProblem(backgroundAdvice) }
