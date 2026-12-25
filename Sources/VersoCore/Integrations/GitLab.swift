@@ -256,11 +256,13 @@ public enum GitLab {
         let name = WatchJudge.clip(project, to: 60)
         let verdict = steps.map(Pin.judge), there = verdict.map { $0.place.isEmpty ? "" : " to \($0.place)" } ?? "", note = verdict?.note ?? ""
         switch (verdict?.word, pipeline.status) {
+        case ("Partly deployed", _) where verdict?.mark != .bad: alert.title = "\(name): partly deployed\(there), \(note)"
         case ("Partly deployed", _): (alert.title, alert.level) = ("\(name): deployed\(there), but \(note)", .warning)
         case ("Deployed", "FAILED"): (alert.title, alert.level) = ("\(name): deployed\(there), but \(note.hasSuffix("failed") ? note : "the \(forge.run) failed")", .warning)
         case ("Deployed", _): (alert.title, alert.level) = ("\(name): deployed\(there)", .good)
         case ("Deploy failed", _): (alert.title, alert.level) = ("\(name): deploy\(there) failed", .warning)
         case ("Not deployed", _) where verdict?.mark == .bad, ("Failed", "SUCCESS"): (alert.title, alert.level) = ("\(name): \(note)", .warning)
+        case ("Not deployed", "SUCCESS"): alert.title = "\(name): not deployed. \(note)"
         case ("Not deployed yet", _) where !note.isEmpty: alert.title = "\(name): \(note)"
         case (_, "SUCCESS"): (alert.title, alert.level) = ("\(name): \(forge.run) passed", .good)
         case (_, "FAILED"): (alert.title, alert.level) = ("\(name): \(forge.run) failed", .warning)

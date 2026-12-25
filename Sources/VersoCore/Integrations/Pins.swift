@@ -50,29 +50,43 @@ public struct Pin: Hashable, Codable, Sendable {
     // MARK: Reading the names of steps
 
     private struct Step {
-        let job: Job, place: String?, deploys: Bool, builds: Bool, excluded: Bool, fallback: Bool
+        let job: Job, place: String?, deploys: Bool, builds: Bool, excluded: Bool, fallback: Bool, removes: Bool, gate: Bool
         var production: Bool? { place.map { $0 == "production" } }
-        var rank: Int { deploys ? 2 : builds ? 0 : 1 }
         var name: String { clean(job.name, 70) }
-        var failed: Bool { job.status == "FAILED" && (job.allowFailure == false || job.manualJob == true) }
+        var failed: Bool { job.status == "FAILED" && (job.allowFailure != true || job.manualJob == true) }
         var waits: Bool { job.status == "MANUAL" }
 
         init(_ job: Job) {
             self.job = job
-            let words = Self.words(job.name), stage = Self.words(job.stage?.name ?? "")
-            place = Self.place(words) ?? Self.place(stage)
-            deploys = words.contains { $0.hasPrefix("deploy") }
-            builds = words.contains { ["build", "compile", "package", "image", "docker", "prepare"].contains($0) }
-            excluded = words.contains(where: Self.never.contains) || !deploys && stage.contains(where: Self.never.contains)
-            fallback = words.contains { ["release", "publish", "rollout", "promote", "ship", "upload", "pages"].contains($0) }
+            // A reusable workflow's caller can name the environment, but only the last job says what ran.
+            let parts = job.name.components(separatedBy: " / ")
+            let words = Self.words(parts.last ?? ""), stage = Self.words(job.stage?.name ?? "")
+            let keys = Set(words)
+            place = Self.place(words) ?? parts.dropLast().reversed().compactMap { Self.place(Self.words($0)) }.first ?? Self.place(stage)
+            removes = !keys.isDisjoint(with: Self.removal)
+            gate = !keys.isDisjoint(with: Self.gates) || zip(words, words.dropFirst()).contains { $0 == "pre" && ["deploy", "deployment"].contains($1) }
+            deploys = !keys.isDisjoint(with: ["deploy", "deployment", "redeploy"])
+                || (keys.contains("helm") && !keys.isDisjoint(with: ["upgrade", "install"]))
+                || (keys.contains("apply") && !keys.isDisjoint(with: ["terraform", "terragrunt", "kubectl", "kubernetes", "k8s"]))
+                || (keys.contains("sync") && !keys.isDisjoint(with: ["argo", "argocd"]))
+                || (keys.isSuperset(of: ["docker", "compose", "up"]))
+            fallback = !keys.isDisjoint(with: ["release", "publish", "rollout", "promote", "ship", "upload", "pages"])
+            builds = !deploys && !fallback && !keys.isDisjoint(with: ["build", "compile", "package", "image", "docker"])
+            // An environment by itself is a common name for a manual deployment. An arbitrary action
+            // mentioning that environment (e.g. npm-install-prod) tells us far less.
+            let bare = Self.place(words) != nil && (words.count == 1 || words.count == 2 && ["pre", "non"].contains(words.first))
+            excluded = removes || gate || !keys.isDisjoint(with: Self.never) || !deploys && stage.contains(where: Self.never.contains)
+                || !(deploys || fallback || builds || bare)
         }
 
         static func words(_ name: String) -> [String] {
             name.replacingOccurrences(of: "(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", with: " ", options: .regularExpression)
-                .split { !$0.isLetter && !$0.isNumber }.map { $0.lowercased().replacing(/\d+$/, with: "") }
+                .split { !$0.isLetter && !$0.isNumber }.map { String($0.lowercased().reversed().drop(while: \.isNumber).reversed()) }
         }
 
-        static let never: Set<String> = ["test", "tests", "e2e", "lint", "check", "validate", "verify", "scan", "audit", "smoke", "sanity", "regression", "coverage", "notify", "cleanup", "stop", "undeploy", "teardown", "plan"]
+        static let removal: Set<String> = ["destroy", "delete", "remove", "rollback", "revert", "uninstall", "undo", "down", "cleanup", "stop", "undeploy", "teardown"]
+        static let gates: Set<String> = ["approve", "approval", "gate", "prepare", "preparation", "preflight", "post", "wait", "dry", "dryrun"]
+        static let never: Set<String> = Set(["test", "tests", "e2e", "lint", "check", "validate", "verify", "scan", "audit", "smoke", "sanity", "regression", "coverage", "notify", "plan", "status", "diff", "template", "init"]).union(removal)
 
         static func place(_ words: [String]) -> String? {
             var previous = ""
@@ -82,7 +96,7 @@ public struct Pin: Hashable, Codable, Sendable {
                     if previous == "pre" { return "pre-prod" }
                     if previous == "non" { return "non-prod" }
                     if previous != "not" { return "production" }
-                case "staging", "stage", "stg": return "staging"
+                case "staging", "stage", "stg": if word != "stage" || words.last == word { return "staging" }
                 case "qa", "uat": return word.uppercased()
                 case "dev", "development": return "dev"
                 case "preprod": return "pre-prod"
@@ -108,11 +122,10 @@ public struct Pin: Hashable, Codable, Sendable {
         }
         let steps = (pipeline.jobs?.all ?? []).map(Step.init), status = pipeline.status ?? "UNKNOWN"
         let possible = steps.filter { !$0.excluded }
-        var candidates = possible.filter { $0.deploys || $0.place != nil }
-        if candidates.isEmpty { candidates = possible.filter(\.fallback) }
-        // Keep GitLab’s order, including when several places have something waiting.
-        let deciding = candidates.filter { step in
-            !candidates.contains { $0.production == step.production && $0.rank > step.rank }
+        // A named build is evidence only in the absence of a deployment, even one without a place.
+        let actions = possible.filter { !$0.builds }
+        let deciding = actions.isEmpty ? possible.filter { $0.place != nil } : actions.filter { step in
+            !step.fallback || step.job.status != "SUCCESS" || !actions.contains { $0.deploys && $0.place == step.place }
         }
         let before = steps.filter { step in step.production == nil || deciding.isEmpty || deciding.contains { $0.production == step.production } }
         let active = ["PENDING", "RUNNING", "PREPARING", "WAITING_FOR_RESOURCE", "WAITING_FOR_CALLBACK", "CANCELING", "CANCELLING"]
@@ -127,28 +140,40 @@ public struct Pin: Hashable, Codable, Sendable {
             let plain = clean(status, 20).lowercased().replacingOccurrences(of: "_", with: " ")
             return state(plain.prefix(1).uppercased() + plain.dropFirst())
         }
-        let running = deciding.filter { active.contains($0.job.status) }, failed = deciding.filter { $0.job.status == "FAILED" }, passed = deciding.filter { $0.job.status == "SUCCESS" }
+        let canUseBuild = status == "SUCCESS" && !steps.contains { $0.gate || $0.removes || $0.failed }
+        let running = deciding.filter { active.contains($0.job.status) }, failed = deciding.filter { $0.job.status == "FAILED" }, passed = deciding.filter { $0.job.status == "SUCCESS" && (!$0.builds || canUseBuild) }
         if let step = running.first { return state("Deploying", .going, "", running, at: step.job.startedAt) }
         if let step = failed.first, passed.isEmpty { return state("Deploy failed", .bad, "\(step.name) failed", failed, at: step.job.finishedAt) }
         if let step = passed.first {
-            // Somewhere else it went wrong. Started by hand, that doesn't even turn the pipeline red.
-            if let broken = failed.first ?? possible.first(where: { other in
-                other.job.status == "FAILED" && (other.deploys || other.place != nil) && !passed.contains { $0.place == other.place }
-            }) {
+            func samePlace(_ other: Step) -> Bool { passed.contains { $0.place == nil || other.place == nil || $0.place == other.place } }
+            if let removed = steps.first(where: { $0.removes && $0.job.status == "SUCCESS" && samePlace($0) }) {
+                return state("Not deployed", .none, "\(removed.name) passed", passed, at: removed.job.finishedAt)
+            }
+            if let broken = failed.first ?? steps.first(where: { $0.failed && ($0.gate || !$0.excluded && $0.place != nil) }) {
                 return state("Partly deployed", .bad, "\(broken.name) failed", passed, at: step.job.finishedAt)
             }
+            if let missing = steps.first(where: { other in
+                samePlace(other) && (other.gate || !other.excluded && (!other.builds || other.place != nil))
+                    && other.job.status != "SUCCESS" && other.job.status != "FAILED"
+            }) {
+                let cancelled = missing.job.status.hasPrefix("CANCEL"), skipped = missing.job.status == "SKIPPED"
+                let why = cancelled ? "was cancelled" : skipped ? "was skipped" : "waits to be started"
+                return state("Partly deployed", cancelled || skipped ? .none : .waiting, "\(missing.name) \(why)", passed, at: step.job.finishedAt)
+            }
+            if status == "FAILED" && !steps.contains(where: { $0.failed && $0.excluded }) { return state("Failed", .bad, at: pipeline.finishedAt) }
+            if status.hasPrefix("CANCEL") || status == "SKIPPED" { return state(status == "SKIPPED" ? "Skipped" : "Cancelled") }
             let trouble = steps.first(where: \.failed), build = passed.first { $0.builds && !$0.deploys }
             let note = trouble.map { "\($0.name) failed" } ?? build.map { "\($0.name) passed" } ?? deciding.first(where: \.waits).map { "\($0.name) waits to be started" } ?? ""
             return state("Deployed", .good, note, passed, at: step.job.finishedAt)
         }
         let alone = deciding.isEmpty
         if let step = before.first(where: \.failed) { return state(alone ? "Failed" : "Not deployed", .bad, "\(step.name) failed", deciding, at: step.job.finishedAt) }
-        if alone, status == "FAILED" { return state("Failed", .bad, at: pipeline.finishedAt) }
+        if status == "FAILED" { return state("Failed", .bad, at: pipeline.finishedAt) }
         let underway = before.first { active.contains($0.job.status) }
         if active.contains(status) || status == "CREATED" || underway != nil {
             return state(alone ? "Running" : "Building", .going, underway.map { "\($0.name) is running" } ?? "", deciding, at: underway?.job.startedAt)
         }
-        if alone, status == "SUCCESS" { return pipeline.jobs == nil ? state("Passed") : state("Passed", .good, "No deploy step in it") }
+        if status == "SUCCESS", deciding.allSatisfy({ $0.builds && $0.job.status == "SUCCESS" }) { return pipeline.jobs == nil ? state("Passed") : state("Passed", .good, "No deploy step in it") }
         if let step = before.first(where: { $0.waits && $0.builds && !$0.deploys }) ?? before.first(where: \.waits) {
             return state(alone ? "Waiting" : "Not deployed yet", .waiting, "\(step.name) waits to be started", deciding)
         }
