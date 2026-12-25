@@ -79,15 +79,15 @@ public final class AppModel {
     var focusRequest = 0
 
     /// Half-written text, kept while the panel is closed or another tab is open.
-    var ideaDraft = ""
-    var issueDraft = ""
-    var reminderDraft = ""
-    var captureDraft = ""
+    var ideaDraft = "" { didSet { saveDraftsSoon() } }
+    var issueDraft = "" { didSet { saveDraftsSoon() } }
+    var reminderDraft = "" { didSet { saveDraftsSoon() } }
+    var captureDraft = "" { didSet { saveDraftsSoon() } }
     /// Notes and checklist steps not added yet, by task.
-    var noteDrafts: [Int: String] = [:]
-    var stepDrafts: [Int: String] = [:]
+    var noteDrafts: [Int: String] = [:] { didSet { saveDraftsSoon() } }
+    var stepDrafts: [Int: String] = [:] { didSet { saveDraftsSoon() } }
     enum CaptureKind: String, CaseIterable, Codable { case idea, task, reminder, ask; var title: String { rawValue.capitalized } }
-    var captureKind = CaptureKind.idea
+    var captureKind = CaptureKind.idea { didSet { saveDraftsSoon() } }
     var captureKinds: [CaptureKind] { ask.isAvailable ? CaptureKind.allCases : CaptureKind.allCases.filter { $0 != .ask } }
 
     private(set) var toast: Toast?
@@ -172,6 +172,7 @@ public final class AppModel {
         }
         // What somebody put first is what they want to see first.
         tab = tabs.first ?? .ideas
+        ask.draftChanged = { [weak self] in self?.saveDraftsSoon() }
         ask.isWatched = { [weak self] in self.map { $0.isOpen && $0.tab == .ask && !$0.showsSettings && !$0.isSearching } ?? false }
     }
 
@@ -208,7 +209,19 @@ public final class AppModel {
         saveDrafts()
     }
 
+    @ObservationIgnored private var draftTimer: Task<Void, Never>?
+
+    private func saveDraftsSoon() {
+        draftTimer?.cancel()
+        draftTimer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { self?.saveDrafts() }
+        }
+    }
+
     func saveDrafts() {
+        draftTimer?.cancel()
+        draftTimer = nil
         let notes = noteDrafts.filter { !$0.value.isEmpty }, steps = stepDrafts.filter { !$0.value.isEmpty }, questions = ask.drafts.filter { !$0.value.isEmpty }
         if ideaDraft.isEmpty, issueDraft.isEmpty, reminderDraft.isEmpty, captureDraft.isEmpty, notes.isEmpty, steps.isEmpty, questions.isEmpty {
             if store.setting("drafts") != nil { store.set("drafts", nil) }

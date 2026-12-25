@@ -24,7 +24,8 @@ final class AskDesk {
     /// What has been said so far in answers that are still on their way.
     private(set) var live: [Int: String] = [:]
     /// Half-written questions, by chat. 0 is for a new one.
-    var drafts: [Int: String] = [:]
+    var drafts: [Int: String] = [:] { didSet { draftChanged() } }
+    @ObservationIgnored var draftChanged: () -> Void = {}
     /// The threads of the project, as T3 Code has them. nil until it has said so.
     private(set) var threads: [AssistantThread]?
     private(set) var threadsProblem: String?

@@ -622,6 +622,7 @@ public final class Controller {
         releaseIfNeeded()
         isSleeping = true
         model.flush()
+        model.saveDrafts()
         prefs.flush()
         if voice.isRecording { voice.stop() }
         engine.sleep()

@@ -194,6 +194,8 @@ enum Drive {
         await eventually("Option-Return starts a new line") { store.ideas.first?.body == "Line one\nline two" || store.ideas.first?.body == "line one\nline two" }
 
         await hands.type("half a thou")
+        expect(store.setting("drafts") == nil, "typing doesn’t write on every key")
+        await eventually("a pause saves the words even with the panel still open", seconds: 3) { store.setting("drafts")?.contains("half a thou") == true }
         controller.closePanel()
         await pause(100)
         controller.showPanel()
@@ -859,6 +861,13 @@ enum Drive {
         model.ask.drafts = [0: "New?", 1: "Again?"]
         model.edit(WatchDraft(kind: .site))
         model.editingWatch?.headerText = "Never write this"
+        await eventually("a pause saves all the composers", seconds: 3) { store.setting("drafts")?.contains("Again?") == true }
+        let afterCrash = try await makeController(demo: false, at: home)
+        expect(afterCrash.model.issueDraft == "Task" && afterCrash.model.reminderDraft == "Ring" && afterCrash.model.ask.drafts == model.ask.drafts, "unfinished work is on disk before closing")
+        afterCrash.stop()
+        model.ask.draft().wrappedValue = "Sleeping?"
+        controller.sleep()
+        expect(store.setting("drafts")?.contains("Sleeping?") == true, "closing the lid saves the last key at once")
         controller.stop()
         let back = try await makeController(demo: false, at: home), drafts = back.model
         let reopened = back.store
