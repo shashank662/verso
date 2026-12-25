@@ -24,6 +24,50 @@ extension Drive {
         await pause(500)
     }
 
+    static func showingResults() async throws {
+        let (controller, hands) = try await open(.ideas)
+        defer { finish(controller) }
+        controller.engine.stop()
+        let store = controller.store, model = controller.model
+        controller.prefs.panelSize = Preferences.smallestPanel
+        for i in 0..<60 { store.addIdea("Garden note \(i)", now: .now.addingTimeInterval(Double(-i) * 86400)) }
+        store.addIdea("Plant the walnut", now: .now.addingTimeInterval(-200 * 86400))
+        model.isSearching = true
+        model.searchText = "garden"
+        expect(await hands.sees("Ideas  First 50 of 60"), "the heading counts all matches")
+        model.searchText = "walnut"
+        await hands.click("Plant the walnut", role: "AXButton")
+        func visible(_ title: String) -> Bool {
+            hands.things().contains { $0.role == "AXStaticText" && $0.value == title && hands.window.frame.intersects($0.frame) }
+        }
+        await eventually("an old idea scrolls into view") { !model.isSearching && visible("Plant the walnut") }
+        let git = PretendGitLab()
+        _ = try git.connect(controller)
+        for i in 0..<16 { store.addWatch(name: "Price \(i)", source: .price(symbol: "ABC\(i)"), rule: .above(5), every: 300) }
+        store.addWatch(name: "Walnut price", source: .price(symbol: "WAL"), rule: .above(5), every: 300)
+        model.start(.json)
+        model.editingWatch?.name = "Rainfall"
+        model.pickPipeline(git.server)
+        model.isSearching = true
+        model.searchText = "walnut"
+        await hands.click("Walnut price", role: "AXButton")
+        await eventually("a watch opens in the list, leaving an unfinished form safe") {
+            model.pins?.picking == nil && model.interruptedWatch?.name == "Rainfall" && visible("Walnut price")
+        }
+    }
+
+    static func foldedReminder() async throws {
+        let (controller, hands) = try await open(.reminders)
+        defer { finish(controller) }
+        let store = controller.store
+        let due = Due(.now, hasTime: false, calendar: store.calendar).adding(days: 2, calendar: store.calendar)
+        guard let id = store.addReminder(title: "Send the invoice", due: due) else { return expect(false, "a reminder") }
+        await hands.click("Upcoming, 1")
+        await eventually("the group has folded") { hands.find("Send the invoice") == nil }
+        controller.respond(to: .openReminder(id))
+        await eventually("opening the notification unfolds the group") { hands.find("Send the invoice") != nil }
+    }
+
     static func removingRows() async throws {
         let (controller, hands) = try await open(.tasks)
         defer { finish(controller) }

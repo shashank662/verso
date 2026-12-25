@@ -69,8 +69,10 @@ public final class AppModel {
     /// title, and reading a task would turn into editing it.
     var openIssue: Int? { didSet { if openIssue != nil, oldValue != openIssue { Keyboard.rest() } } }
     var openReminder: Int?
-    /// A reminder to scroll to, when it was opened from a notification or a search.
+    /// Scroll to the row opened from a notification or search.
+    var findIdea: Int?
     var findReminder: Int?
+    var findWatch: Int?
     /// The watch being edited. A negative id is a new one.
     var editingWatch: WatchDraft?
     /// Reading an alert can interrupt a form. Keep it here, never on disk with its credentials.

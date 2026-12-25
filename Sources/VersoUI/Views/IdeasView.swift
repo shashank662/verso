@@ -24,14 +24,22 @@ struct IdeasView: View {
             } else if shown.isEmpty {
                 EmptyNote(title: "No matches", text: "Nothing fits these filters together.")
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(sections(shown), id: \.title) { section in
-                            SectionHeader(title: section.title, count: section.ideas.count, isFolded: fold(section.title))
-                            if !folded.contains(section.title) { ForEach(section.ideas) { IdeaRow(idea: $0, model: model) } }
+                let groups = sections(shown)
+                ScrollViewReader { scroll in
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(groups, id: \.title) { section in
+                                SectionHeader(title: section.title, count: section.ideas.count, isFolded: fold(section.title))
+                                if !folded.contains(section.title) { ForEach(section.ideas) { IdeaRow(idea: $0, model: model).id($0.id) } }
+                            }
                         }
+                        .padding(.bottom, 56)
                     }
-                    .padding(.bottom, 56)
+                    .onChange(of: model.findIdea, initial: true) {
+                        guard let id = model.findIdea else { return }
+                        scroll.scrollTo(id, anchor: .center)
+                        model.findIdea = nil
+                    }
                 }
             }
         }

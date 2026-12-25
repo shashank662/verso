@@ -453,6 +453,7 @@ enum Drive {
     // MARK: Reminders
 
     static func reminders() async throws {
+        try await foldedReminder()
         let (controller, hands) = try await open(.reminders)
         let store = controller.store, model = controller.model, notifier = controller.notifier as! FakeNotifier
         controller.prefs.wrapsUp = false    // around seven it would join in
@@ -771,6 +772,7 @@ enum Drive {
     }
 
     static func search() async throws {
+        try await showingResults()
         let (controller, hands) = try await open(.ideas, demo: true)
         let model = controller.model
         await hands.key("f", code: 3, .command)
@@ -1261,6 +1263,7 @@ enum Drive {
         controller.showPanel(.tasks); await pause(200)
         time("a keystroke on a full board", limit: 250) { controller.model.issueDraft += "a"; controller.panel?.contentView?.layoutSubtreeIfNeeded(); controller.panel?.displayIfNeeded() }
         time("searching", limit: 150) { _ = store.search("number 12"); _ = store.history(search: "thing 12", limit: 50) }
+        expect(store.historyCount(search: "Finished thing") == 20_000 && store.historyCount(search: "") == nil, "Done counts all matches without loading their rows")
         time("adding an idea", limit: 250) { controller.model.addIdea("One more") }
         time("planning reminders", limit: 150) { controller.planReminders() }
         finish(controller)

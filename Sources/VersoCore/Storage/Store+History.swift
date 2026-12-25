@@ -87,6 +87,27 @@ extension Store {
             sql += " AND instr(' ' || labels || ' ', ?) > 0"
             arguments.append(" \(label) ")
         }
+        matchHistory(search, sql: &sql, arguments: &arguments)
+        if let last {
+            sql += " AND (done_at, id) < (?, ?)"
+            arguments += [last.doneAt, last.id]
+        }
+        arguments.append(limit)
+        return (try? db.query(sql + " ORDER BY done_at DESC, id DESC LIMIT ?", with: arguments) {
+            HistoryEntry(id: $0.int(0), kind: HistoryEntry.Kind(rawValue: $0.text(1)) ?? .issue, itemID: $0.int(2), title: $0.text(3), tag: $0.text(4),
+                         labels: Self.unpacked($0.text(5)), createdAt: $0.date(6), doneAt: $0.date(7), person: $0.text(8))
+        }) ?? []
+    }
+
+    /// Only needed when the first page of search results is full.
+    public func historyCount(search: String) -> Int? {
+        guard !Self.words(search).isEmpty else { return nil }
+        var sql = "SELECT COUNT(*) FROM history WHERE 1", arguments: [any SQLBindable] = []
+        matchHistory(search, sql: &sql, arguments: &arguments)
+        return try? db.query(sql, with: arguments) { $0.int(0) }.first
+    }
+
+    private func matchHistory(_ search: String, sql: inout String, arguments: inout [any SQLBindable]) {
         let words = Self.words(search)
         if let query = Self.matchQuery(words: words) {
             // Done keeps a snapshot even after a project is deleted. While the task exists its other words count too.
@@ -105,15 +126,6 @@ extension Store {
             }
             sql += ")"
         }
-        if let last {
-            sql += " AND (done_at, id) < (?, ?)"
-            arguments += [last.doneAt, last.id]
-        }
-        arguments.append(limit)
-        return (try? db.query(sql + " ORDER BY done_at DESC, id DESC LIMIT ?", with: arguments) {
-            HistoryEntry(id: $0.int(0), kind: HistoryEntry.Kind(rawValue: $0.text(1)) ?? .issue, itemID: $0.int(2), title: $0.text(3), tag: $0.text(4),
-                         labels: Self.unpacked($0.text(5)), createdAt: $0.date(6), doneAt: $0.date(7), person: $0.text(8))
-        }) ?? []
     }
 
     public func historyCounts() -> [HistoryEntry.Kind: Int] {

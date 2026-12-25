@@ -33,7 +33,7 @@ struct RemindersView: View {
                                     .sorted { ($0.ringsAt(calendar: model.calendar) ?? $0.createdAt, $0.id) < ($1.ringsAt(calendar: model.calendar) ?? $1.createdAt, $1.id) }
                                 if !items.isEmpty {
                                     SectionHeader(title: section.title, count: items.count, tint: section.isUrgent ? Theme.late : Theme.ink2, isFolded: fold(section))
-                                    if !folded.contains(section) { ForEach(items) { ReminderRow(reminder: $0, model: model).id($0.id) } }
+                                    if !folded.contains(section) || items.contains(where: { $0.id == model.findReminder }) { ForEach(items) { ReminderRow(reminder: $0, model: model).id($0.id) } }
                                 }
                             }
                         }
@@ -41,6 +41,9 @@ struct RemindersView: View {
                     }
                     .onChange(of: model.findReminder, initial: true) {
                         guard let id = model.findReminder else { return }
+                        if let reminder = shown.first(where: { $0.id == id }) {
+                            folded = folded.filter { !$0.contains(reminder, now: model.now, calendar: model.calendar) }
+                        }
                         scroll.scrollTo(id, anchor: .center)
                         model.findReminder = nil
                     }

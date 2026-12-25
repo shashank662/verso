@@ -65,13 +65,20 @@ struct WatchView: View {
             FilterBar(filter: $model.watchFilter, groups: Filter<WatchGroup>.groups(in: store.watches, now: model.now, calendar: model.calendar, keeping: model.watchFilter.group),
                       labels: Filter<WatchGroup>.labels(in: store.watches.map(\.labels)), total: store.watches.count)
             if shown.isEmpty { EmptyNote(title: "No matches", text: "Nothing fits these filters together.") }
-            ScrollView {
-                LazyVStack(spacing: 8) {
-                    if !model.watchFilter.isActive {
-                        if let desk = model.pins, !desk.visible.isEmpty { PinsView(model: model, desk: desk) } else if model.pinServer != nil, model.prefs.offersPins { PinOffer(model: model) }
-                    }
-                    ForEach(shown) { WatchRow(watch: $0, model: model) }
-                }.padding(.horizontal, Theme.gutter).padding(.bottom, 56)
+            ScrollViewReader { scroll in
+                ScrollView {
+                    LazyVStack(spacing: 8) {
+                        if !model.watchFilter.isActive {
+                            if let desk = model.pins, !desk.visible.isEmpty { PinsView(model: model, desk: desk) } else if model.pinServer != nil, model.prefs.offersPins { PinOffer(model: model) }
+                        }
+                        ForEach(shown) { WatchRow(watch: $0, model: model).id($0.id) }
+                    }.padding(.horizontal, Theme.gutter).padding(.bottom, 56)
+                }
+                .onChange(of: model.findWatch, initial: true) {
+                    guard let id = model.findWatch else { return }
+                    scroll.scrollTo(id, anchor: .center)
+                    model.findWatch = nil
+                }
             }
         }
     }

@@ -147,6 +147,7 @@ struct SearchView: View {
         guard let start = cal.date(byAdding: .month, value: -3, to: today), let end = cal.date(byAdding: .year, value: 1, to: today) else { return nil }
         return model.events.request(DateInterval(start: start, end: end), accounts: model.eventPrivacy.searchable, text: text)
     }
+    private let limit = 50
 
     var body: some View {
         let store = model.store
@@ -173,25 +174,33 @@ struct SearchView: View {
                 let issues = store.issues.filter { hits.issues.contains($0.id) && $0.completedAt == nil }
                 let reminders = store.reminders.filter { hits.reminders.contains($0.id) }
                 let watches = store.watches.filter { $0.name.localizedCaseInsensitiveContains(text) || $0.labels.contains { $0.localizedCaseInsensitiveContains(text) } }
-                let chats = model.ask.isAvailable ? store.chats(containing: text) : [], done = store.history(search: text, limit: 50)
+                let chats = model.ask.isAvailable ? store.chats(containing: text) : [], done = store.history(search: text, limit: limit)
                 if ideas.isEmpty, issues.isEmpty, reminders.isEmpty, watches.isEmpty, chats.isEmpty, done.isEmpty, events.isEmpty, query == nil || ready {
                     EmptyNote(title: "Nothing found", text: "Nothing in here contains “\(text)”.")
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
-                            group("Ideas", ideas.prefix(50)) { idea in result(idea.body.isEmpty ? "Voice note" : idea.body, idea.kind == .voice ? "mic" : "lightbulb", idea.createdAt.formatted(date: .abbreviated, time: .shortened)) { model.ideaFilter = Filter(); model.show(.ideas) } }
-                            group("Tasks", issues.prefix(50)) { issue in result(issue.title, issue.kind.symbol, "\(issue.key) · \(store.columns.first { $0.id == issue.columnID }?.name ?? "")\(model.hasPeople && !issue.person.isEmpty ? " · \(issue.person)" : "")") { model.openProject(issue.projectID); model.show(.tasks); model.openIssue = issue.id } }
-                            group("Reminders", reminders.prefix(50)) { reminder in result(reminder.title, "bell", reminder.due?.label(now: model.now, calendar: model.calendar) ?? "No date") { model.reminderFilter = Filter(); model.show(.reminders); model.openReminder = reminder.id; model.findReminder = reminder.id } }
-                            group("Calendar", events.prefix(50)) { event in
+                            group("Ideas", ideas) { idea in result(idea.body.isEmpty ? "Voice note" : idea.body, idea.kind == .voice ? "mic" : "lightbulb", idea.createdAt.formatted(date: .abbreviated, time: .shortened)) { model.ideaFilter = Filter(); model.findIdea = idea.id; model.show(.ideas) } }
+                            group("Tasks", issues) { issue in result(issue.title, issue.kind.symbol, "\(issue.key) · \(store.columns.first { $0.id == issue.columnID }?.name ?? "")\(model.hasPeople && !issue.person.isEmpty ? " · \(issue.person)" : "")") { model.openProject(issue.projectID); model.show(.tasks); model.openIssue = issue.id } }
+                            group("Reminders", reminders) { reminder in result(reminder.title, "bell", reminder.due?.label(now: model.now, calendar: model.calendar) ?? "No date") { model.reminderFilter = Filter(); model.show(.reminders); model.openReminder = reminder.id; model.findReminder = reminder.id } }
+                            group("Calendar", events) { event in
                                 let fields = event.fields
                                 result(fields.title, "calendar", Due(fields.start, hasTime: !fields.allDay, calendar: model.calendar).fixedLabel(now: model.now, calendar: model.calendar)) {
                                     model.events.open(event)
                                     model.show(.calendar)
                                 }
                             }
-                            group("Watch", watches.prefix(50)) { watch in result(watch.name, watch.source.symbol, model.value(of: watch) ?? "") { model.watchFilter = Filter(); model.watchPage = .list; model.show(.watch) } }
-                            group("Asked", chats.prefix(50)) { chat in result(chat.title, "bubble.left", chat.assistant.title) { model.ask.show(chat.id); model.show(.ask) } }
-                            group("Done", done[...]) { entry in HistoryRow(entry: entry, model: model) }
+                            group("Watch", watches) { watch in result(watch.name, watch.source.symbol, model.value(of: watch) ?? "") {
+                                model.interruptWatch()
+                                model.pins?.picking = nil
+                                model.notionList = nil
+                                model.watchFilter = Filter()
+                                model.watchPage = .list
+                                model.findWatch = watch.id
+                                model.show(.watch)
+                            } }
+                            group("Asked", chats) { chat in result(chat.title, "bubble.left", chat.assistant.title) { model.ask.show(chat.id); model.show(.ask) } }
+                            group("Done", done, total: done.count == limit ? store.historyCount(search: text) : nil) { entry in HistoryRow(entry: entry, model: model) }
                         }
                         .padding(.bottom, 40)
                     }
@@ -209,11 +218,12 @@ struct SearchView: View {
         }
     }
 
-    @ViewBuilder private func group<Item: Identifiable>(_ title: String, _ items: ArraySlice<Item>, @ViewBuilder row: @escaping (Item) -> some View) -> some View {
+    @ViewBuilder private func group<Item: Identifiable>(_ title: String, _ items: [Item], total: Int? = nil, @ViewBuilder row: @escaping (Item) -> some View) -> some View {
         if !items.isEmpty {
-            Text("\(title)  \(items.count)").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.ink2).padding(.horizontal, Theme.gutter).frame(height: 30)
+            let count = total ?? items.count
+            Text(count > limit ? "\(title)  First \(limit) of \(count)" : "\(title)  \(count)").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.ink2).padding(.horizontal, Theme.gutter).frame(height: 30)
             // Every list counts from 1. In one stack, two rows with the same number would leave one of them empty.
-            ForEach(items.map { (id: "\(title) \($0.id)", item: $0) }, id: \.id) { row($0.item) }
+            ForEach(items.prefix(limit).map { (id: "\(title) \($0.id)", item: $0) }, id: \.id) { row($0.item) }
         }
     }
 
