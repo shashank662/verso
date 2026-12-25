@@ -273,7 +273,8 @@ part="a disk to share"
 disk=$source/build/Verso-1.0.dmg
 stage=$fake/staged
 resources=$stage/Verso.app/Contents/Resources
-standIn git '[[ "$*" == *"rev-list --count HEAD" && ! -e $FAKE/no-git ]] || exit 1; print 274'
+# Only its own count. A ZIP that was unpacked inside another project has none.
+standIn git '[[ "$*" == "--git-dir=.git rev-list --count HEAD" && ! -e $FAKE/no-git ]] || exit 1; print 274'
 standIn hdiutil '
     if [[ $1 == verify ]]; then
         [[ ! -e $FAKE/bad-disk && $(<"$2") == finished ]]
@@ -287,6 +288,7 @@ standIn hdiutil '
         fi
     done
     print partial > "${@[-1]}"
+    [[ ! -e $FAKE/interrupts-disk ]] || { /bin/kill -TERM $PPID; exit 1 }
     [[ ! -e $FAKE/fail-disk ]] || exit 1
     print finished > "${@[-1]}"'
 someData; installed=$(stat -f %i "$app"); print "17 local.verso" > "$fake/runs"
@@ -300,6 +302,8 @@ for problem in fail-disk bad-disk; do
     touch "$fake/$problem"; run dmg; rm "$fake/$problem"
     check "$problem leaves the previous image and both apps intact" '(( code == 1 )) && [[ $(<"$disk") == previous && $(stat -f %i "$app") == $installed && -e "$source/build/Verso.app/old" && -z $(ls -A "$source/build" | grep "^.verso-build") ]]'
 done
+touch "$fake/interrupts-disk"; run dmg; rm "$fake/interrupts-disk"
+check "stopped in the middle, it says so and leaves them too" '(( code == 1 )) && [[ $output == *Stopped* && $(<"$disk") == previous && -e "$source/build/Verso.app/old" && -z $(ls -A "$source/build" | grep "^.verso-build") ]]'
 run dmg
 check "only the finished image takes its place" '(( code == 0 )) && [[ $(<"$disk") == finished && $calls == *"hdiutil create"*"-volname Verso"*"-format UDZO"*"hdiutil verify"* ]]'
 check "both programs are built for both chips" '[[ $calls == *"--arch arm64 --arch x86_64 --product Verso"*"--arch arm64 --arch x86_64 --product verso-cli"* ]]'
@@ -311,6 +315,9 @@ touch "$fake/no-git"; run dmg
 check "without Git the build number stays one" '(( code == 0 )) && [[ $(plutil -extract CFBundleVersion raw "$stage/Verso.app/Contents/Info.plist") == 1 ]]'
 rm "$disk"; ln -s "$data" "$disk"; run dmg
 check "a link to another folder is left alone" '(( code == 1 )) && [[ -L "$disk" && ! -e "$data/Verso-1.0.dmg" ]]'
+rm "$disk"; mkdir "$disk"; run dmg
+check "and so is a folder of that name" '(( code == 1 )) && [[ -d "$disk" && -z $(ls -A "$disk") && $output == *"aside"* ]]'
+rmdir "$disk"; print x > "$disk"
 rm "$disk" "$source/Support/Characters.private.json"; run
 check "a normal build needs no private file" '(( code == 0 )) && [[ ! -e "$source/build/Verso.app/Contents/Resources/Characters.private.json" ]]'
 run dmg --characters

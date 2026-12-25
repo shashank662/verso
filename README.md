@@ -21,7 +21,9 @@ You need macOS 26 or later. No developer tools are needed.
 
 **The first time, macOS says Verso was “Not Opened”**, because it has no certificate from Apple’s paid developer program. Only go on if you trust the person who sent it. Click **Done**, not the blue button, which would throw Verso away. In **System Settings → Privacy & Security**, scroll to **Security** and click **Open Anyway**. Confirm and enter your Mac login password if asked. The button stays for about an hour. If it’s gone, try opening Verso again. macOS may ask once more after an update.
 
-To **update**, quit Verso, drag in the new copy and choose **Replace**. Your version is at the end of Verso’s Settings. To **remove** it, turn off **Start at login** in Verso’s Settings and remove the terminal command if you added it. Quit Verso and move it to the Trash. Your data stays in `~/Library/Application Support/Verso`.
+To **update**, quit Verso, drag in the new copy and choose **Replace**. Your version is at the end of Verso’s Settings. To **remove** it, turn off **Start at login** in Verso’s Settings and remove the terminal command if you added it. Quit Verso and move it to the Trash. Your data stays in `~/Library/Application Support/Verso`, and tokens stay in the Keychain. To remove those, look for “Verso watch” in Keychain Access.
+
+If you built Verso yourself before, run `./build.sh uninstall` first, or you will have two. Your data stays.
 
 ### To build it yourself
 

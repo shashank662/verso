@@ -242,8 +242,8 @@ makeDisk() {
     ln -s /Applications "$disk/Applications"
     cp -X Support/Disk/Layout "$disk/.DS_Store"
     cp -X Support/Disk/Paper.tiff "$disk/.background.tiff"
-    quietly outside hdiutil create -volname Verso -fs HFS+ -format UDZO -srcfolder "$disk" "$room/$image"
-    quietly outside hdiutil verify "$room/$image"
+    quietly hdiutil create -volname Verso -fs HFS+ -format UDZO -srcfolder "$disk" "$room/$image"
+    quietly hdiutil verify "$room/$image"
     mv -- "$room/$image" "build/$image"
     print -r -- "Built build/$image ($(du -sh "build/$image" | cut -f 1 | tr -d ' '))."
 }
