@@ -26,6 +26,7 @@ Tests/build-test.sh           # build.sh itself, in a folder of its own
 | `VersoCheck check preview cat/*.png` | Whether sheets are good enough, and what to ask the image generator for |
 | `VersoCheck sheet cat.png done /tmp` | What a sheet turns into. `moves out.png done.png` shows it from moment to moment, drawing and body together |
 | `VersoCheck prompts > Support/animation-prompts.md` | After a change to the occasions in `Pose.swift` |
+| `VersoCheck appicon .build/Logo.iconset && iconutil -c icns .build/Logo.iconset -o Support/AppIcon.icns` | After a change to the logo in `AppIconArt.swift` |
 
 Verso runs a second copy of itself with `--draw-between` to let VideoToolbox draw the pictures between frames. The helper leaves them in `Home.ready` for next time, so a move never waits for it.
 
