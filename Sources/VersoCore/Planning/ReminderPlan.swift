@@ -20,7 +20,9 @@ public enum ReminderPlan {
 
     /// Reminders for a day without a time ring at nine. One that is written down later on that same day would never ring, so
     /// it rings in the evening instead, or in an hour if it is evening already. nil when nine is still to come.
-    static func lateStart(of due: Due, now: Date, calendar: Calendar) -> Date? {
+    /// A task keeps its deadline even when it is late. Give its reminder a first ring of its own.
+    static func lateStart(of due: Due, now: Date, calendar: Calendar, forTask: Bool = false) -> Date? {
+        if forTask, due.isLate(at: now, calendar: calendar) { return now.addingTimeInterval(10) }
         guard !due.hasTime, due.daysAway(from: now, calendar: calendar) == 0, due.date(calendar: calendar) <= now else { return nil }
         func today(at hour: Int, _ minute: Int = 0) -> Date { var time = due; time.minutes = hour * 60 + minute; return time.date(calendar: calendar) }
         if now < today(at: 17, 30) { return today(at: 18) }

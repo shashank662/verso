@@ -24,7 +24,7 @@ extension Store {
         if let deadline = old.due, deadline != due {
             let copied = linked + " AND due = ? AND repeats = 'never'"
             if let due {
-                let snooze = ReminderPlan.lateStart(of: due, now: now, calendar: calendar)
+                let snooze = ReminderPlan.lateStart(of: due, now: now, calendar: calendar, forTask: true)
                 changed += try db.run("UPDATE reminders SET due = ?, snoozed_until = ? \(copied)", due.text, snooze, old.id, deadline.text)
             } else {
                 changed += try db.run("UPDATE reminders SET deleted_at = ? \(copied)", now, old.id, deadline.text)
@@ -47,7 +47,7 @@ extension Store {
         guard !title.isEmpty else { return nil }
         let id = write {
             let id = try insertReminder(title: title, due: due, repeats: repeats, notes: notes, labels: labels, issue: issue, now: now,
-                                        firstRing: due.flatMap { ReminderPlan.lateStart(of: $0, now: now, calendar: calendar) })
+                                        firstRing: due.flatMap { ReminderPlan.lateStart(of: $0, now: now, calendar: calendar, forTask: issue != nil) })
             if let fromIdea { try archiveIdea(fromIdea, becoming: "a reminder", destination: .reminder(id), now: now) }
             return id
         }
@@ -63,7 +63,7 @@ extension Store {
         let done: Bool? = write {
             try db.run("UPDATE reminders SET title = ?, notes = ?, due = ?, repeats = ?, labels = ?, snoozed_until = ? WHERE id = ?",
                        title.isEmpty ? old.title : title, reminder.notes, reminder.due?.text, (reminder.due == nil ? .never : reminder.repeats).text,
-                       Self.packed(reminder.labels), old.due == reminder.due ? reminder.snoozedUntil : reminder.due.flatMap { ReminderPlan.lateStart(of: $0, now: now, calendar: calendar) },
+                       Self.packed(reminder.labels), old.due == reminder.due ? reminder.snoozedUntil : reminder.due.flatMap { ReminderPlan.lateStart(of: $0, now: now, calendar: calendar, forTask: reminder.issueID != nil) },
                        reminder.id)
             try loadReminders()
             return true

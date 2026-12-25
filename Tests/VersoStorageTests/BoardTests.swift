@@ -135,6 +135,18 @@ final class BoardTests: HomeTest {
         try expectScreenMatchesDisk(store)
     }
 
+    @Test func aLateTaskCanStillRemind() throws {
+        let store = try openStore(), now = thisSecond
+        for late in [Due(now - days(1), hasTime: false, calendar: store.calendar), Due(now - 120, hasTime: true, calendar: store.calendar)] {
+            let task = try #require(store.addIssue(title: "Pack", project: store.projects[0].id, due: late))
+            let id = try #require(store.addReminder(title: "Pack", due: late, issue: task, now: now))
+            let saved = try #require(try openStore().reminders.first { $0.id == id })
+            #expect(saved.due == late)
+            #expect(ReminderPlan.rings(for: [saved], now: now, calendar: store.calendar).map(\.date) == [now + 10])
+            #expect(ReminderPlan.rings(for: [saved], now: now + 11, calendar: store.calendar).isEmpty)
+        }
+    }
+
     @Test func aTaskTakesItsReminderAlongUnlessEditedByHand() throws {
         let store = try openStore()
         let now = try #require(store.calendar.date(bySettingHour: 12, minute: 0, second: 0, of: thisSecond))

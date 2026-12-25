@@ -98,8 +98,12 @@ struct IssueDetail: View {
     @ViewBuilder private var remindButton: some View {
         let linked = model.store.reminders.first { $0.issueID == issue.id }
         Button {
+            let now = Date.now
             if let linked { model.store.delete(.reminder(linked.id)); model.say("Reminder removed") { [store = model.store] in store.restore(.reminder(linked.id)) } }
-            else if model.store.addReminder(title: "\(issue.key) \(issue.title)", due: issue.due, labels: issue.labels, issue: issue.id) != nil { model.askToNotify(); model.say("You’ll be reminded \(issue.due?.label(now: .now, calendar: model.calendar) ?? "")") }
+            else if let due = issue.due, model.store.addReminder(title: "\(issue.key) \(issue.title)", due: due, labels: issue.labels, issue: issue.id, now: now) != nil {
+                model.askToNotify()
+                model.say(due.isLate(at: now, calendar: model.calendar) ? "You’ll be reminded in a few seconds" : "Reminder set")
+            }
         } label: { HStack(spacing: 5) { Image(systemName: linked == nil ? "bell" : "bell.fill"); Text(linked == nil ? "Remind me" : "Reminder on") } }
             .buttonStyle(QuietButtonStyle(tint: linked == nil ? Theme.ink2 : model.accent.color))
     }
