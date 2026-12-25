@@ -64,7 +64,7 @@ extension SystemCalendars: EventSource {
         let last = event.isAllDay ? cal.startOfDay(for: max(start, end - 1)) : end
         let fields = EventFields(calendar: calendar.calendarIdentifier, title: bounded(event.title), start: start, end: last, allDay: event.isAllDay,
                                  place: bounded(event.location), link: bounded(event.url?.absoluteString), notes: bounded(event.notes),
-                                 repeats: rhythm(event), alert: alarm(event))
+                                 repeats: rhythm(event.recurrenceRules, at: start, in: Self.calendar(event.timeZone)), alert: alarm(event.alarms))
         let from = event.organizer.flatMap { $0.isCurrentUser ? nil : ($0.name ?? "Organizer").cut(to: 150) }
         let unknown = event.hasAttendees && event.organizer == nil
         return Occurrence(id: .init(item: event.calendarItemIdentifier, start: start), account: account, fields: fields,
@@ -74,7 +74,7 @@ extension SystemCalendars: EventSource {
 
     /// The first event with this identifier can be years away. Never fall back to it.
     private func checked(_ old: Occurrence, in store: EKEventStore) throws(EventProblem) -> EKEvent {
-        guard old.editable, !old.id.item.isEmpty, old.id.start == old.fields.start,
+        guard !old.id.item.isEmpty, !old.fields.calendar.isEmpty,
               let day = Calendar.current.gregorian.dateInterval(of: .day, for: old.id.start),
               let calendar = store.calendar(withIdentifier: old.fields.calendar), Self.writable(calendar) else { throw .changed(nil) }
         let predicate = store.predicateForEvents(withStart: day.start, end: day.end, calendars: [calendar])
@@ -95,7 +95,7 @@ extension SystemCalendars: EventSource {
             throw .changed(nil)
         }
         // Sync can change lastModifiedDate after our own save. Compare the actual contents.
-        guard old == current else { throw .changed(current) }
+        try old.check(current)
         return event
     }
 
@@ -103,7 +103,7 @@ extension SystemCalendars: EventSource {
         guard access() == .full else { throw .refused }
         let store = open(.fullAccess), event = try checked(original, in: store)
         do { try store.remove(event, span: span == .one ? .thisEvent : .futureEvents) }
-        catch { store.reset(); throw .refused }
+        catch { store.reset(); throw access() == .full ? .rejected : .refused }
     }
 
     func add(_ fields: EventFields) throws(EventProblem) {
@@ -117,51 +117,69 @@ extension SystemCalendars: EventSource {
     func change(_ original: Occurrence, to fields: EventFields, span: EventSpan) throws(EventProblem) -> Occurrence {
         guard access() == .full else { throw .refused }
         let store = open(.fullAccess), event = try checked(original, in: store)
-        try save(fields, replacing: original.fields, event: event, store: store, span: span, onlyDefault: false)
+        try save(fields, replacing: original, event: event, store: store, span: span, onlyDefault: false)
         guard let value = Self.value(event) else { throw .changed(nil) }
         return value
     }
 
-    private func save(_ fields: EventFields, replacing old: EventFields?, event: EKEvent, store: EKEventStore, span: EventSpan, onlyDefault: Bool) throws(EventProblem) {
+    private func save(_ fields: EventFields, replacing original: Occurrence?, event: EKEvent, store: EKEventStore, span: EventSpan, onlyDefault: Bool) throws(EventProblem) {
         guard !fields.calendar.isEmpty, !onlyDefault || fields.calendar == EventCalendar.system,
               let target = onlyDefault ? store.defaultCalendarForNewEvents : store.calendar(withIdentifier: fields.calendar),
               onlyDefault || Self.writable(target) else { throw .missingCalendar }
-        guard fields.until(.current.gregorian) > fields.start, fields.link.isEmpty || old?.link == fields.link || fields.webLink != nil else { throw .refused }
+        let old = original?.fields, changes = EventChanges(fields, replacing: old)
+        guard fields.until(.current.gregorian) > fields.start, fields.link.isEmpty || !changes.link || fields.webLink != nil,
+              span == .following || original?.requiresFollowing(fields) != true else { throw .rejected }
         let zone = event.timeZone
-        if old?.calendar != fields.calendar { event.calendar = target }
-        if old?.title != fields.title { event.title = fields.title }
-        if old?.place != fields.place { event.location = fields.place.isEmpty ? nil : fields.place }
-        if old?.link != fields.link { event.url = fields.webLink }
-        if old?.notes != fields.notes { event.notes = fields.notes.isEmpty ? nil : fields.notes }
-        if old?.start != fields.start || old?.end != fields.end || old?.allDay != fields.allDay {
+        let rules = try Self.replacement(event.recurrenceRules, from: old, to: fields, span: span, in: Self.calendar(zone))
+        if changes.calendar { event.calendar = target }
+        if changes.title { event.title = fields.title }
+        if changes.place { event.location = fields.place.isEmpty ? nil : fields.place }
+        if changes.link { event.url = fields.webLink }
+        if changes.notes { event.notes = fields.notes.isEmpty ? nil : fields.notes }
+        if changes.dates {
             event.isAllDay = fields.allDay
             event.timeZone = fields.allDay ? nil : old == nil || old?.allDay == true ? .current : zone
             event.startDate = fields.start
             event.endDate = fields.allDay ? fields.until(.current.gregorian) - 1 : fields.end
         }
         // Leaving these properties alone also keeps exceptions, multiple alarms and unfamiliar rules intact.
-        if old?.repeats != fields.repeats, fields.repeats != .other { event.recurrenceRules = Self.rule(fields.repeats).map { [$0] } }
-        if old?.alert != fields.alert, fields.alert != .other {
+        if let rules { event.recurrenceRules = rules.isEmpty ? nil : rules }
+        if changes.alert {
             event.alarms = fields.alert == .none ? nil : [EKAlarm(relativeOffset: -Double(fields.alert.rawValue) * 60)]
         }
         do { try store.save(event, span: span == .one ? .thisEvent : .futureEvents) }
-        catch { store.reset(); throw .refused }
+        catch {
+            store.reset()
+            let permission = access()
+            throw permission == .full || onlyDefault && permission == .addOnly ? .rejected : .refused
+        }
     }
 
-    private static func alarm(_ event: EKEvent) -> EventAlert {
-        guard let alerts = event.alarms, let first = alerts.first else { return .none }
+    private static func calendar(_ zone: TimeZone?) -> Calendar {
+        var cal = Calendar.current.gregorian
+        if let zone { cal.timeZone = zone }
+        return cal
+    }
+
+    static func alarm(_ alerts: [EKAlarm]?) -> EventAlert {
+        guard let alerts, let first = alerts.first else { return .none }
         guard alerts.count == 1, first.type == .display, first.absoluteDate == nil, first.structuredLocation == nil,
               let minutes = Int(exactly: -first.relativeOffset / 60), minutes >= 0 else { return .other }
         return EventAlert(rawValue: minutes) ?? .other
     }
 
-    private static func rhythm(_ event: EKEvent) -> EventRepeat {
-        guard let rules = event.recurrenceRules, let rule = rules.first else { return .never }
-        guard rules.count == 1, rule.interval == 1, rule.recurrenceEnd == nil, rule.daysOfTheMonth == nil, rule.daysOfTheYear == nil,
+    static func rhythm(_ rules: [EKRecurrenceRule]?, at start: Date, in cal: Calendar) -> EventRepeat {
+        guard let rules, let rule = rules.first else { return .never }
+        guard rules.count == 1, rule.interval == 1, rule.recurrenceEnd == nil, rule.daysOfTheYear == nil,
               rule.weeksOfTheYear == nil, rule.monthsOfTheYear == nil, rule.setPositions == nil else { return .other }
         if let days = rule.daysOfTheWeek, !days.isEmpty {
-            return rule.frequency == .weekly && days.count == 5 && days.allSatisfy({ $0.weekNumber == 0 }) &&
-                days.map({ $0.dayOfTheWeek.rawValue }).sorted() == [2, 3, 4, 5, 6] ? .weekdays : .other
+            guard rule.frequency == .weekly, rule.daysOfTheMonth == nil, days.allSatisfy({ $0.weekNumber == 0 }) else { return .other }
+            let numbers = days.map { $0.dayOfTheWeek.rawValue }.sorted()
+            if numbers == [cal.component(.weekday, from: start)] { return .weekly }
+            return numbers == [2, 3, 4, 5, 6] ? .weekdays : .other
+        }
+        if let days = rule.daysOfTheMonth, !days.isEmpty {
+            return rule.frequency == .monthly && days == [NSNumber(value: cal.component(.day, from: start))] ? .monthly : .other
         }
         switch rule.frequency {
         case .daily: return .daily
@@ -172,7 +190,34 @@ extension SystemCalendars: EventSource {
         }
     }
 
-    private static func rule(_ rhythm: EventRepeat) -> EKRecurrenceRule? {
+    /// nil leaves the provider’s rule alone. An empty list explicitly ends the repeat.
+    static func replacement(_ rules: [EKRecurrenceRule]?, from old: EventFields?, to fields: EventFields, span: EventSpan,
+                            in cal: Calendar) throws(EventProblem) -> [EKRecurrenceRule]? {
+        let changes = EventChanges(fields, replacing: old)
+        if let old, span == .following, !cal.isDate(old.start, inSameDayAs: fields.start) {
+            let rhythm = rhythm(rules, at: old.start, in: cal)
+            guard rhythm != .other && rhythm != .weekdays else { throw .fixedDays }
+            if !changes.repeats, let rule = rules?.first {
+                if rhythm == .weekly, rule.daysOfTheWeek?.isEmpty == false,
+                   let day = EKWeekday(rawValue: cal.component(.weekday, from: fields.start)) {
+                    return [named(.weekly, weekdays: [day])]
+                }
+                if rhythm == .monthly, rule.daysOfTheMonth?.isEmpty == false {
+                    return [named(.monthly, day: cal.component(.day, from: fields.start))]
+                }
+            }
+        }
+        guard changes.repeats else { return nil }
+        return rule(fields.repeats).map { [$0] } ?? []
+    }
+
+    private static func named(_ frequency: EKRecurrenceFrequency, weekdays: [EKWeekday]? = nil, day: Int? = nil) -> EKRecurrenceRule {
+        EKRecurrenceRule(recurrenceWith: frequency, interval: 1, daysOfTheWeek: weekdays?.map { EKRecurrenceDayOfWeek($0) },
+                         daysOfTheMonth: day.map { [NSNumber(value: $0)] }, monthsOfTheYear: nil, weeksOfTheYear: nil,
+                         daysOfTheYear: nil, setPositions: nil, end: nil)
+    }
+
+    static func rule(_ rhythm: EventRepeat) -> EKRecurrenceRule? {
         let frequency: EKRecurrenceFrequency
         switch rhythm {
         case .never, .other: return nil
@@ -181,9 +226,7 @@ extension SystemCalendars: EventSource {
         case .monthly: frequency = .monthly
         case .yearly: frequency = .yearly
         case .weekdays:
-            let days: [EKWeekday] = [.monday, .tuesday, .wednesday, .thursday, .friday]
-            return EKRecurrenceRule(recurrenceWith: .weekly, interval: 1, daysOfTheWeek: days.map { EKRecurrenceDayOfWeek($0) },
-                                    daysOfTheMonth: nil, monthsOfTheYear: nil, weeksOfTheYear: nil, daysOfTheYear: nil, setPositions: nil, end: nil)
+            return named(.weekly, weekdays: [.monday, .tuesday, .wednesday, .thursday, .friday])
         }
         return EKRecurrenceRule(recurrenceWith: frequency, interval: 1, end: nil)
     }

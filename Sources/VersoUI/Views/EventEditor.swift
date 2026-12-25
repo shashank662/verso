@@ -25,7 +25,7 @@ struct EventEditor: View {
                             Button("Discard changes", role: .destructive) { book.discard(edit) }
                         }
                     if case .changed = edit.failure { EmptyView() }
-                    else if original.series || edit.changedRepeat { scope("Save") { save($0) } }
+                    else if original.series || edit.onlyFollowing { scope("Save") { save($0) } }
                     else { Button("Save") { save(.one) }.buttonStyle(QuietButtonStyle()) }
                 } else if original.editable {
                     if original.series { scope("Delete") { remove($0) } }
@@ -73,7 +73,7 @@ struct EventEditor: View {
 
     private func scope(_ title: String, action: @escaping (EventSpan) -> Void) -> some View {
         Menu {
-            if !edit.changedRepeat { Button("Only this one") { action(.one) } }
+            if !edit.onlyFollowing { Button("Only this one") { action(.one) } }
             Button("This and all that follow") { action(.following) }
         } label: { HStack(spacing: 5) { Text(title); Image(systemName: "chevron.down") } }
         .menuStyle(.button).buttonStyle(QuietButtonStyle()).menuIndicator(.hidden).fixedSize()

@@ -1,4 +1,5 @@
 import Foundation
+import EventKit
 import Testing
 @testable import VersoCore
 @testable import VersoUI
@@ -70,6 +71,87 @@ struct EventTests {
         draft.review(current)
         #expect(draft.fields.title == "Tea" && draft.fields.place == "Garden")
         #expect(draft.original == current && draft.asks && draft.dirty)
+    }
+
+    @Test func calendarRules() throws {
+        let cal = Calendar.current.gregorian
+        let monday = try #require(Due(text: "2026-12-21T14:30")).date(calendar: cal)
+        for repeatChoice in EventRepeat.allCases where repeatChoice != .other {
+            let rules = SystemCalendars.rule(repeatChoice).map { [$0] }
+            #expect(SystemCalendars.rhythm(rules, at: monday, in: cal) == repeatChoice)
+        }
+        let weekly = named(.weekly, weekdays: [.monday])
+        #expect(SystemCalendars.rhythm([weekly], at: monday, in: cal) == .weekly)
+        let monthly = named(.monthly, day: 21)
+        #expect(SystemCalendars.rhythm([monthly], at: monday, in: cal) == .monthly)
+        for rule in [named(.weekly, weekdays: [.tuesday]), named(.monthly, day: 22),
+                     named(.weekly, weekdays: [.monday, .tuesday]), named(.weekly, weekdays: [.monday], count: 3)] {
+            #expect(SystemCalendars.rhythm([rule], at: monday, in: cal) == .other)
+        }
+        #expect(SystemCalendars.rhythm([weekly, weekly], at: monday, in: cal) == .other)
+    }
+
+    private func named(_ frequency: EKRecurrenceFrequency, weekdays: [EKWeekday]? = nil, day: Int? = nil, count: Int? = nil) -> EKRecurrenceRule {
+        EKRecurrenceRule(recurrenceWith: frequency, interval: 1, daysOfTheWeek: weekdays?.map { EKRecurrenceDayOfWeek($0) },
+                         daysOfTheMonth: day.map { [NSNumber(value: $0)] }, monthsOfTheYear: nil, weeksOfTheYear: nil, daysOfTheYear: nil,
+                         setPositions: nil, end: count.map { EKRecurrenceEnd(occurrenceCount: $0) })
+    }
+
+    @Test func calendarAlerts() {
+        #expect(SystemCalendars.alarm(nil) == .none)
+        let ten = EKAlarm(relativeOffset: -600)
+        #expect(SystemCalendars.alarm([ten]) == .ten)
+        #expect(SystemCalendars.alarm([ten, ten]) == .other)
+        #expect(SystemCalendars.alarm([EKAlarm(absoluteDate: .now)]) == .other)
+        for seconds in [60.0, -61, -120] {
+            #expect(SystemCalendars.alarm([EKAlarm(relativeOffset: seconds)]) == .other)
+        }
+    }
+
+    @Test func movingARecurringMeeting() throws {
+        let cal = Calendar.current.gregorian
+        let monday = try #require(Due(text: "2026-12-21T14:30")).date(calendar: cal)
+        let tuesday = try #require(cal.date(byAdding: .day, value: 1, to: monday))
+        func moving(_ rule: EKRecurrenceRule, to day: Date, span: EventSpan = .following) throws -> [EKRecurrenceRule]? {
+            let old = EventFields(calendar: "office", title: "Meeting", start: monday, end: monday + 900,
+                                  repeats: SystemCalendars.rhythm([rule], at: monday, in: cal))
+            var next = old
+            next.move(to: day, in: cal)
+            return try SystemCalendars.replacement([rule], from: old, to: next, span: span, in: cal)
+        }
+        let weekly = try moving(named(.weekly, weekdays: [.monday]), to: tuesday)
+        #expect(weekly?.first?.daysOfTheWeek?.map(\.dayOfTheWeek) == [.tuesday])
+        let monthly = try moving(named(.monthly, day: 21), to: tuesday)
+        #expect(monthly?.first?.daysOfTheMonth == [22])
+        for rule in [named(.weekly, weekdays: [.monday, .tuesday]), named(.weekly, weekdays: [.monday], count: 3),
+                     named(.monthly, day: 22), named(.weekly, weekdays: [.monday, .tuesday, .wednesday, .thursday, .friday])] {
+            #expect(throws: EventProblem.fixedDays) { try moving(rule, to: tuesday) }
+            #expect(try moving(rule, to: monday + 900) == nil)
+            #expect(try moving(rule, to: tuesday, span: .one) == nil)
+        }
+    }
+
+    @Test func writingOnlyWhatChanged() throws {
+        let start = Date.now
+        let old = EventFields(calendar: "office", title: "Meeting", start: start, end: start + 900, repeats: .weekly, alert: .other)
+        let occurrence = Occurrence(id: .init(item: "meeting", start: start), account: "work", fields: old)
+        try occurrence.check(occurrence)
+        var latest = occurrence
+        latest.fields.notes = "Bring sketches"
+        #expect(throws: EventProblem.changed(latest)) { try occurrence.check(latest) }
+        #expect(throws: EventProblem.changed(nil)) { try occurrence.check(nil) }
+        var next = latest.fields
+        let changes = EventChanges(next, replacing: old)
+        #expect(changes.notes && !changes.calendar && !changes.title && !changes.link && !changes.place)
+        #expect(!changes.dates && !changes.alert && !changes.repeats)
+        next.calendar = "team"
+        #expect(occurrence.requiresFollowing(next))
+        next.repeats = .never
+        let clear = try SystemCalendars.replacement(nil, from: old, to: next, span: .following, in: .current)
+        #expect(clear?.isEmpty == true)
+        let add = EventChanges(next, replacing: nil)
+        #expect(add.calendar && add.title && add.place && add.link && add.notes && add.dates && add.repeats && !add.alert)
+        #expect(EventProblem.rejected.message != EventProblem.refused.message)
     }
 
     @Test func linksAndLimits() {

@@ -82,6 +82,22 @@ struct EventFields: Equatable, Sendable {
     }
 }
 
+/// The same differences drive a save and a review after a sync conflict.
+struct EventChanges {
+    let calendar, title, place, link, notes, dates, repeats, alert: Bool
+
+    init(_ fields: EventFields, replacing old: EventFields?) {
+        calendar = old?.calendar != fields.calendar
+        title = old?.title != fields.title
+        place = old?.place != fields.place
+        link = old?.link != fields.link
+        notes = old?.notes != fields.notes
+        dates = old?.start != fields.start || old?.end != fields.end || old?.allDay != fields.allDay
+        repeats = old?.repeats != fields.repeats && fields.repeats != .other
+        alert = old?.alert != fields.alert && fields.alert != .other
+    }
+}
+
 extension EventFields {
     init(_ event: QuickParse.Event, into target: String, in cal: Calendar) {
         func date(_ day: Due) -> Date { day.hasTime ? day.date(calendar: cal) : day.startOfDay(calendar: cal) }
@@ -99,16 +115,26 @@ struct Occurrence: Identifiable, Equatable, Sendable {
     var invitation: String?, guests = false, readOnly = false, shortened = false, detached = false
     var editable: Bool { !readOnly && invitation == nil && !shortened }
     var series: Bool { fields.repeats != .never || detached }
+
+    func requiresFollowing(_ next: EventFields) -> Bool {
+        fields.repeats != next.repeats || series && fields.calendar != next.calendar
+    }
+
+    func check(_ current: Occurrence?) throws(EventProblem) {
+        guard editable, !id.item.isEmpty, !fields.calendar.isEmpty, id.start == fields.start, self == current else { throw .changed(current) }
+    }
 }
 
 enum EventSpan: Sendable { case one, following }
 
 enum EventProblem: Error, Equatable {
-    case changed(Occurrence?), refused, missingCalendar, tooMany
+    case changed(Occurrence?), refused, rejected, fixedDays, missingCalendar, tooMany
     var message: String {
         switch self {
         case .changed: "The event changed elsewhere. Check Calendar before trying again."
         case .refused: "Calendar couldn’t make that change. Check access in System Settings and try again."
+        case .rejected: "Calendar didn’t accept this change. Try it in Calendar itself."
+        case .fixedDays: "This repeats on certain days. Change them in Calendar."
         case .missingCalendar: "That calendar isn’t available. Choose another one."
         case .tooMany: "Too many events to show at once. Try a shorter time or a more specific search."
         }

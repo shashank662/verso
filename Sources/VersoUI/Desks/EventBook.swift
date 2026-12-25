@@ -22,24 +22,24 @@ final class EventEdit {
     var dirty: Bool { original.fields != fields }
     var reviewing = false
     var needsDecision: Bool { dirty && (asks || failure != nil) }
-    var changedRepeat: Bool { fields.repeats != original.fields.repeats }
-    var asks: Bool { original.series || changedRepeat || original.guests || reviewing }
+    var onlyFollowing: Bool { original.requiresFollowing(fields) }
+    var asks: Bool { original.series || onlyFollowing || original.guests || reviewing }
 
     /// Only bring across fields the user changed. A phone edit to a different field must survive.
     func review(_ latest: Occurrence) {
         guard case .changed(let newer) = failure, newer == latest, latest.editable, latest.id == original.id else { return }
-        let old = original.fields
+        let changes = EventChanges(fields, replacing: original.fields)
         var merged = latest.fields
-        if fields.title != old.title { merged.title = fields.title }
-        if fields.notes != old.notes { merged.notes = fields.notes }
-        if fields.place != old.place { merged.place = fields.place }
-        if fields.link != old.link { merged.link = fields.link }
-        if fields.calendar != old.calendar { merged.calendar = fields.calendar }
-        if fields.start != old.start || fields.end != old.end || fields.allDay != old.allDay {
+        if changes.title { merged.title = fields.title }
+        if changes.notes { merged.notes = fields.notes }
+        if changes.place { merged.place = fields.place }
+        if changes.link { merged.link = fields.link }
+        if changes.calendar { merged.calendar = fields.calendar }
+        if changes.dates {
             (merged.start, merged.end, merged.allDay) = (fields.start, fields.end, fields.allDay)
         }
-        if fields.repeats != old.repeats && merged.repeats != .other { merged.repeats = fields.repeats }
-        if fields.alert != old.alert && merged.alert != .other { merged.alert = fields.alert }
+        if changes.repeats && merged.repeats != .other { merged.repeats = fields.repeats }
+        if changes.alert && merged.alert != .other { merged.alert = fields.alert }
         (original, fields, failure, reviewing) = (latest, merged, nil, true)
     }
     init(_ event: Occurrence) { original = event; fields = event.fields }
@@ -164,7 +164,7 @@ final class EventBook {
             if current.dirty {
                 current.reviewing = true
                 hiddenEdits.append(current)
-                store.problem = "An event has unsaved changes. Show its calendar again to finish editing."
+                if !current.saving { store.problem = "An event has unsaved changes. Show its calendar again to finish editing." }
             }
         }
         hiddenEdits.removeAll { !$0.dirty }
@@ -199,7 +199,7 @@ final class EventBook {
 
     func save(_ current: EventEdit, span: EventSpan) {
         guard current === edit, current.original.editable, current.dirty, !current.saving else { return }
-        guard span == .following || !current.changedRepeat,
+        guard span == .following || !current.onlyFollowing,
               privacy(at: desk.clock()).searchable.contains(current.original.account) else { return }
         if case .changed = current.failure { return }
         typing?.cancel()
@@ -221,6 +221,7 @@ final class EventBook {
                 current.failure = nil
                 current.reviewing = false
                 current.saving = false
+                if !current.dirty { self.hiddenEdits.removeAll { $0 === current } }
                 self.changed()
                 // Typing may have continued while EventKit was busy.
                 if current === self.edit, current.dirty, !current.asks { self.flush() }

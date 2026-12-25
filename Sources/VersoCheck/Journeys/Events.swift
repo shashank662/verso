@@ -19,7 +19,7 @@ extension PretendCalendars: EventSource {
     }
 
     private func destination(_ id: String) throws(EventProblem) -> EventCalendar {
-        guard !refuses else { throw .refused }
+        guard !refuses else { throw .rejected }
         if allowed == .addOnly, id == EventCalendar.system, let first = books.first(where: \.writable) { return first }
         guard allowed == .full, let target = books.first(where: { $0.id == id && $0.writable }) else { throw .missingCalendar }
         return target
@@ -45,9 +45,9 @@ extension PretendCalendars: EventSource {
     }
 
     private func check(_ event: Occurrence) throws(EventProblem) {
-        guard allowed == .full, !refuses, event.editable else { throw .refused }
-        let current = entries.first { $0.id == event.id }
-        guard current == event else { throw .changed(current) }
+        guard allowed == .full else { throw .refused }
+        guard !refuses else { throw .rejected }
+        try event.check(entries.first { $0.id == event.id })
     }
 
     func change(_ original: Occurrence, to fields: EventFields, span: EventSpan) async throws(EventProblem) -> Occurrence {
@@ -204,7 +204,7 @@ extension Drive {
         mac.refuses = true
         book.update(edit) { $0.title = "First draft"; $0.calendar = "office"; $0.notes = "文字" }
         model.flush()
-        await eventually("a refused change keeps every field") { edit.failure == .refused && edit.fields.notes == "文字" && mac.entries.last == added }
+        await eventually("a refused change keeps every field") { edit.failure == .rejected && edit.fields.notes == "文字" && mac.entries.last == added }
         mac.refuses = false
         model.store.problem = nil
         book.save(edit, span: .one)
@@ -345,7 +345,7 @@ extension Drive {
         expect(edit.fields.alert == .other, "an unfamiliar alert survives")
         book.update(edit) { $0.repeats = .monthly }
         book.save(edit, span: .one)
-        expect(edit.changedRepeat && !edit.saving && edit.dirty, "a different rhythm cannot change just one occurrence")
+        expect(edit.onlyFollowing && !edit.saving && edit.dirty, "a different rhythm cannot change just one occurrence")
         book.update(edit) { $0.place = "Atelier" }
         book.save(edit, span: .following)
         await eventually("following occurrences also change") { !edit.saving && mac.entries.last?.fields.place == "Atelier" && mac.entries.last?.fields.repeats == .monthly }
@@ -398,7 +398,6 @@ extension Drive {
             book.day = model.calendar.date(byAdding: .month, value: 2, to: .now)
             await pause(400)
             expect(await hands.click("Show", role: "AXButton"), "Show reaches a held edit on another day")
-            if !book.revealed { book.revealed = true }
             await eventually("revealing the calendar restores unsaved words for review") { book.edit?.fields.notes == "Still here" && privateEdit.needsDecision }
             book.discard(privateEdit)
         } else { expect(false, "open the private event again") }
