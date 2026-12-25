@@ -74,7 +74,9 @@ final class MailWatchTests: HomeTest {
         engine.checkNow(id)
         await eventually("still offline") { inbox.looks == 3 && !engine.isChecking(id) }
         let saved = try Store(home: home).watches[0]
-        #expect(saved.checkedAt == checked && saved.state.offlineSince == since && saved.nextCheckAt != nil)
+        // SQLite stores seconds since 1970, so compare in that clock’s precision.
+        #expect(saved.checkedAt?.timeIntervalSince1970 == checked?.timeIntervalSince1970)
+        #expect(saved.state.offlineSince == since && saved.nextCheckAt != nil)
         inbox.problem = nil
         engine.checkNow(id)
         await eventually("back online") { store.watches[0].state.offlineSince == nil }
