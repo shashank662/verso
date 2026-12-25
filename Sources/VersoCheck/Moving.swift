@@ -49,16 +49,27 @@ extension Drive {
             let before = icon.isTurned
             await pull(window, by: CGVector(dx: screen.minX + part * screen.width - window.pictureFrame.midX, dy: 0), steps: 5, letGo: false, waiting: 110)
             await eventually("the held animation plays") { window.isPerforming }
-            expect(icon.isTurned == before && icon.isHeld, "the hand keeps it facing the same way")
+            expect(icon.isTurned == turned && icon.isHeld, "in the hand it already looks the right way")
+            if before != turned { expect(window.stage?.turn.transform.m11 == (turned ? -1 : 1), "and what is playing turns with it") }
             icon.release(clicks: 1)
-            await eventually("the held animation ends and the figure faces the right way") { !icon.isHeld && !window.isPerforming && icon.isTurned == turned }
-            if before != turned { expect(icon.turn.animation(forKey: "turn")?.duration == 0.3, "it turns when let go") }
+            await eventually("the held animation ends and the figure faces the same way") { !icon.isHeld && !window.isPerforming && icon.isTurned == turned }
         }
         await drop(at: 0.25, turned: false)
-        await drop(at: 0.52, turned: false)
-        await drop(at: 0.75, turned: true)
-        await drop(at: 0.48, turned: true)
+        await drop(at: 0.52, turned: true)
+        await drop(at: 0.5 - 5 / screen.width, turned: true)
+        await drop(at: 0.48, turned: false)
+        await drop(at: 0.5 + 5 / screen.width, turned: false)
         await drop(at: 0.7, turned: true)
+        // Across and back in one move
+        let there = CGPoint(x: window.pictureFrame.midX, y: window.pictureFrame.midY)
+        icon.press(at: there, time: 1)
+        for (x, turned) in [(screen.midX + 9, true), (screen.midX - 13, false), (screen.midX + 13, true)] {
+            icon.drag(to: CGPoint(x: x, y: there.y), at: 1.1)
+            expect(icon.isTurned == turned && (x == screen.midX + 9 || icon.turn.animation(forKey: "turn")?.duration == 0.3), "it turns the moment it is past the middle", "\(x - screen.midX) \(icon.isTurned)")
+        }
+        icon.drag(to: there, at: 2)
+        icon.release(clicks: 1, at: 3)
+        await eventually("(back again)") { !icon.isHeld && !window.isPerforming }
         let start = CGPoint(x: window.pictureFrame.midX, y: window.pictureFrame.midY)
         icon.press(at: start, time: 1)
         icon.drag(to: CGPoint(x: start.x - 120, y: start.y), at: 1.03)
@@ -66,19 +77,21 @@ extension Drive {
         expect(icon.isHeld && icon.isTurned && (icon.destination?.x ?? screen.maxX) < screen.midX, "thrown across the middle, still looking the same way")
         await eventually("the held animation goes on in the air") { window.isPerforming }
         if CGDisplayIsAsleep(CGMainDisplayID()) == 0, let stage = window.stage, let root = stage.contentView?.layer {
-            var behind = 0.0, fits = true, isAlike = true
+            var behind = 0.0, fits = true, isAlike = true, turnedAt: CGFloat?
             while window.stage === stage, icon.isHeld {
                 let art = stage.picture, head = art.convert(CGPoint(x: art.bounds.midX, y: art.bounds.maxY), to: root), feet = art.convert(CGPoint(x: art.bounds.midX, y: 0), to: root)
                 let angle = atan2(feet.x - head.x, head.y - feet.y)
                 isAlike = isAlike && abs(angle - icon.swing.value) < 0.02
                 fits = fits && root.bounds.insetBy(dx: -1, dy: -1).contains(art.convert(art.bounds, to: root))
                 behind = max(behind, angle)
+                if turnedAt == nil, !icon.isTurned { turnedAt = window.pictureFrame.midX }
                 await pause(8)
             }
+            expect(turnedAt.map { (screen.midX - 160..<screen.midX).contains($0) } == true, "in the air it turns right behind the middle", "\(String(describing: turnedAt)) of \(screen.midX)")
             expect(behind > 0.2 && isAlike, "it leans like the icon, with the feet trailing behind", "\(behind)")
             expect(fits, "and there is room for it")
         }
-        await eventually("it turns after landing") { !icon.isHeld && !icon.isTurned && !window.isPerforming }
+        await eventually("and lands like that") { !icon.isHeld && !icon.isTurned && !window.isPerforming }
 
         func checkFeet(_ pose: Pose) {
             guard let stage = window.stage, let root = stage.contentView?.layer, let image = stage.picture.contents, case let (turn, art) = (stage.turn, stage.picture),

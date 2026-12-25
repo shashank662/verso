@@ -110,6 +110,8 @@ final class IconWindow: FloatingPanel {
 final class IconView: NSView {
     var onClick: () -> Void = {}
     var onMoved: () -> Void = {}
+    /// Every step of the way, in a hand and in the air.
+    var onTravel: () -> Void = {}
     var onDragStart: () -> Void = {}
     var onHover: (Bool) -> Void = { _ in }
     var onPicture: (URL) -> Void = { _ in }
@@ -521,7 +523,10 @@ final class IconView: NSView {
     var destination: CGPoint? { flight.map { CGPoint(x: $0.x.destination, y: $0.y.destination) } }
 
     /// Windows sit on whole points. Left to itself, macOS would always round down, and an icon would stop just short of an edge.
-    private func put(_ x: Double, _ y: Double) { window?.setFrameOrigin(CGPoint(x: (x - IconWindow.margin).rounded(), y: (y - IconWindow.margin).rounded())) }
+    private func put(_ x: Double, _ y: Double) {
+        window?.setFrameOrigin(CGPoint(x: (x - IconWindow.margin).rounded(), y: (y - IconWindow.margin).rounded()))
+        if isHeld { onTravel() }
+    }
 
     /// Sends the picture somewhere, with whatever speed it has.
     func fly(to place: CGPoint) {

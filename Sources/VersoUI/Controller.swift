@@ -185,6 +185,8 @@ public final class Controller {
             perform([.held], else: nil)
         }
         icon.onMoved = { [weak self] in self?.iconMoved() }
+        // Past the middle he turns at once, and not only when he has landed.
+        icon.onTravel = { [weak self] in self?.faceIcon() }
         icon.onHover = { [weak self] isHovering in self?.motion?.isHovering = isHovering; self?.prepare(isHovering); if isHovering { self?.wakeUp() } }
         icon.onPicture = { [weak self] in self?.useIcon($0) }
         icon.onFolder = { [weak self] in self?.learnMoves(in: $0) }
@@ -558,7 +560,7 @@ public final class Controller {
     }
 
     private func faceIcon(animated: Bool = true) {
-        guard !iconWindow.icon.isHeld, let screen = iconScreen else { return }
+        guard let screen = iconScreen else { return }
         let right = Placement.onRight(iconWindow.pictureFrame, in: screen.frame, was: onRight)
         onRight = right
         iconWindow.face(shownFile != nil && prefs.persona.turned(onRight: right, inward: prefs.looksInward), animated: animated)

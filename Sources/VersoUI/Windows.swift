@@ -255,9 +255,9 @@ class FloatingPanel: NSPanel {
 }
 
 enum Placement {
-    /// A small move across the middle shouldn't keep turning the figure back and forth.
+    /// A hand that trembles right on the middle shouldn't keep turning the figure back and forth.
     static func onRight(_ icon: CGRect, in display: CGRect, was before: Bool?) -> Bool {
-        if let before, abs(icon.midX - display.midX) <= display.width * 0.04 { return before }
+        if let before, abs(icon.midX - display.midX) <= 8 { return before }
         return icon.midX >= display.midX
     }
 

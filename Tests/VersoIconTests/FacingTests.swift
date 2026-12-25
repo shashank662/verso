@@ -5,12 +5,12 @@ import Testing
 @Suite @MainActor struct FacingTests {
     @Test func eitherSideOfEachDisplay() {
         for screen in [CGRect(x: -1800, y: 400, width: 1800, height: 1000), CGRect(x: 0, y: 0, width: 1000, height: 800), CGRect(x: 1000, y: -300, width: 2600, height: 1400)] {
-            func right(_ part: Double, _ was: Bool?) -> Bool {
-                Placement.onRight(CGRect(x: screen.midX + part * screen.width - 32, y: screen.midY, width: 64, height: 64), in: screen, was: was)
+            func right(_ way: Double, _ was: Bool?) -> Bool {
+                Placement.onRight(CGRect(x: screen.midX + way - 32, y: screen.midY, width: 64, height: 64), in: screen, was: was)
             }
-            #expect(right(0, nil) && !right(-0.001, nil))
-            #expect(right(-0.04, true) && !right(0.04, false))
-            #expect(!right(-0.041, true) && right(0.041, false))
+            #expect(right(0, nil) && !right(-1, nil))
+            #expect(right(-8, true) && !right(8, false))
+            #expect(!right(-9, true) && right(9, false))
         }
     }
 
