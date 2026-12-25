@@ -11,10 +11,10 @@ struct RemindersView: View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
                 Composer(prompt: "Remind me to… “call mom tomorrow at 6”", text: $model.reminderDraft, focusRequest: model.focusRequest) {
-                    guard !model.reminderDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                    guard store.accepts(model.reminderDraft, as: "reminder"), !model.reminderDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
                     if model.addReminder(QuickParse(calendar: model.calendar).reminder(model.reminderDraft)) { model.sent($model.reminderDraft) }
                 } trailing: { EmptyView() }
-                if !model.reminderDraft.isEmpty { ParsedPreview(parsed: QuickParse(calendar: model.calendar).reminder(model.reminderDraft), model: model) }
+                if !model.reminderDraft.isEmpty, Store.fits(model.reminderDraft) { ParsedPreview(parsed: QuickParse(calendar: model.calendar).reminder(model.reminderDraft), model: model) }
             }
             .padding(.horizontal, Theme.gutter).padding(.bottom, 12)
             if !model.prefs.usesBubble, !model.canNotify, store.reminders.contains(where: { $0.due != nil }) { NotificationsOff(model: model) }
@@ -83,8 +83,8 @@ struct ReminderRow: View {
             TickButton(name: "Done") { if isOpen { model.openReminder = nil }; model.finish(reminder) }
             VStack(alignment: .leading, spacing: 5) {
                 if isOpen { editor } else {
-                    Text(reminder.title).font(Theme.body).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
-                    if !reminder.notes.isEmpty { Text(reminder.notes).font(.system(size: 12.5)).foregroundStyle(Theme.ink2).lineLimit(2) }
+                    Text(reminder.title.rowPreview).font(Theme.body).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
+                    if !reminder.notes.isEmpty { Text(reminder.notes.rowPreview).font(.system(size: 12.5)).foregroundStyle(Theme.ink2).lineLimit(2) }
                 }
                 FlowLayout(spacing: 6) {
                     if !isOpen, let label = dueLabel { Text(label).foregroundStyle(isLate ? Theme.late : Theme.ink2) }

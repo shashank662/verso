@@ -49,6 +49,23 @@ final class StoreTests: HomeTest {
         try expectScreenMatchesDisk(store)
     }
 
+    @Test func longTextStaysOutOfIdeasButARecordingKeepsEveryWord() throws {
+        let store = try openStore(), text = String(repeating: "字", count: 50_000)
+        let id = try #require(store.addIdea(text))
+        let long = text + "!"
+        #expect(store.addIdea(long) == nil)
+        #expect(store.problem?.contains("too long") == true)
+        #expect(!store.editIdea(id, body: long))
+        #expect(store.ideas.map(\.body) == [text])
+        #expect(store.addIssue(title: long, project: store.projects[0].id) == nil)
+        #expect(store.addReminder(title: long) == nil)
+        #expect(!Store.fits("a" + String(repeating: "\u{301}", count: 50_000)))
+        let voice = try #require(store.addVoice(file: "a.m4a", duration: 5, peaks: []))
+        store.setTranscript(voice, .done, text: long)
+        #expect(store.ideas.first { $0.id == voice }?.body == long)
+        try expectScreenMatchesDisk(store)
+    }
+
     @Test func voiceNotes() throws {
         let store = try openStore()
         let id = try #require(store.addVoice(file: "a.m4a", duration: 3.5, peaks: [0, 128, 255], labels: ["x"], now: thisSecond))

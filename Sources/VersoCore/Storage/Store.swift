@@ -214,6 +214,21 @@ public final class Store {
         mostUsed([ideas.map(\.labels), issues.map(\.labels), reminders.map(\.labels), watches.map(\.labels)].joined().joined()).map(\.0)
     }
 
+    /// Check the raw text before looking for labels or dates. Even one written character can contain
+    /// arbitrarily many combining marks, so count Unicode scalars, with a quick exit for very large drops.
+    nonisolated public static func fits(_ text: String) -> Bool {
+        let limit = 50_000
+        if text.utf8.count <= limit { return true }
+        return text.utf8.count <= 4 * limit && text.unicodeScalars.count <= limit
+    }
+
+    /// The caller can distinguish a refusal from a failed write before doing any parsing.
+    public func accepts(_ text: String, as kind: String = "idea") -> Bool {
+        guard !Self.fits(text) else { return true }
+        problem = "That’s too long for one \(kind). Save it as a file and use a link instead."
+        return false
+    }
+
     // MARK: Ideas
 
     func loadIdeas() throws {
@@ -233,6 +248,7 @@ public final class Store {
 
     @discardableResult
     public func addIdea(_ text: String, labels: [String] = [], now: Date = .now) -> Int? {
+        guard accepts(text) else { return nil }
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { return nil }
         return write {
@@ -255,7 +271,8 @@ public final class Store {
     /// Returns false when it could not be saved.
     @discardableResult
     public func editIdea(_ id: Int, body: String) -> Bool {
-        write {
+        guard accepts(body) else { return false }
+        return write {
             try db.run("UPDATE ideas SET body = ? WHERE id = ?", body.trimmingCharacters(in: .whitespacesAndNewlines), id)
             try loadIdeas()
             return true

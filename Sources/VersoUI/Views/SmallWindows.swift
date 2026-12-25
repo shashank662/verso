@@ -37,7 +37,7 @@ struct CaptureView: View {
             }
             Composer(prompt: kind == .idea ? "What’s on your mind?" : kind == .task ? "What needs doing?" : kind == .reminder ? "Remind me to…" : "Ask \(model.ask.current.title)…", text: $model.captureDraft, focusRequest: model.focusRequest, submit: save) { EmptyView() }
             if kind == .ask { AssistantChips(model: model) }
-            if !model.captureDraft.isEmpty {
+            if !model.captureDraft.isEmpty, Store.fits(model.captureDraft) {
                 switch kind {
                 case .idea:
                     let labels = parser.idea(model.captureDraft).labels
@@ -56,7 +56,8 @@ struct CaptureView: View {
 
     private func save() {
         let text = model.captureDraft
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard model.store.accepts(text, as: model.captureKind == .ask ? "question" : model.captureKind.rawValue),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let parser = QuickParse(calendar: model.calendar)
         let isSaved = switch model.captureKind {
         case .idea: model.addIdea(text)

@@ -72,7 +72,6 @@ struct IdeaRow: View {
     @State private var isOpen = false
     @State private var text = ""
     @FocusState private var isFocused: Bool
-    private var isLong: Bool { idea.body.count > 420 || idea.body.count(where: \.isNewline) > 6 }
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -125,7 +124,9 @@ struct IdeaRow: View {
                 .onChange(of: text) { let latest = text; model.unsaved[key] = .init(text: latest) { Self.keep(latest, idea, model) } }
                 .takesFocus($isFocused) { isSettled = true }
         } else if !idea.body.isEmpty {
-            Text(Self.linked(idea.body)).font(Theme.body).lineSpacing(2.5).lineLimit(isOpen || !isLong ? nil : 6)
+            let preview = idea.body.rowPreview
+            let isLong = preview.count > 420 || preview.count(where: \.isNewline) >= 6
+            Text(Self.linked(isOpen ? idea.body : preview)).font(Theme.body).lineSpacing(2.5).lineLimit(isOpen || !isLong ? nil : 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
                 .onTapGesture(perform: edit)
@@ -173,6 +174,8 @@ struct IdeaRow: View {
     }
 
     private static func keep(_ text: String, _ idea: Idea, _ model: AppModel) -> Bool {
+        guard text != idea.body else { return true }
+        guard model.store.accepts(text) else { return false }
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // Clearing the text of a typed idea is not the same as deleting it, so the old words stay.
         guard !clean.isEmpty || idea.kind == .voice, let current = model.store.ideas.first(where: { $0.id == idea.id }), clean != current.body else { return true }

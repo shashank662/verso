@@ -41,6 +41,7 @@ extension Store {
 
     @discardableResult
     public func addReminder(title: String, due: Due? = nil, repeats: Repeat = .never, notes: String = "", labels: [String] = [], issue: Int? = nil, fromIdea: Int? = nil, now: Date = .now) -> Int? {
+        guard accepts(title, as: "reminder") else { return nil }
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return nil }
         let id = write {
@@ -58,6 +59,7 @@ extension Store {
     @discardableResult
     public func updateReminder(_ reminder: Reminder, now: Date = .now) -> Bool {
         guard let old = reminders.first(where: { $0.id == reminder.id }), old != reminder else { return true }
+        guard old.title == reminder.title || accepts(reminder.title, as: "reminder"), old.notes == reminder.notes || accepts(reminder.notes, as: "note") else { return false }
         let title = reminder.title.trimmingCharacters(in: .whitespacesAndNewlines)
         var repeats = reminder.due == nil ? .never : reminder.repeats
         if let before = old.due, let after = reminder.due, (before.year, before.month, before.day) != (after.year, after.month, after.day) {

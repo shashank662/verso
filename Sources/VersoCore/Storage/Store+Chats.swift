@@ -94,7 +94,8 @@ extension Store {
     /// Saves a question and the place for its answer, both or neither. `begins` starts a new chat with it, and `run` says what is
     /// known of the answer before the question goes out.
     public func ask(_ text: String, in chat: Int?, begins new: (assistant: Assistant, place: String)? = nil, run: String = "", now: Date = .now) -> (chat: Int, question: Int, answer: Int)? {
-        write {
+        guard accepts(text, as: "question") else { return nil }
+        return write {
             let id: Int
             if let chat { id = chat } else if let new {
                 id = try db.insert("INSERT INTO chats (assistant, place, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)", new.assistant.rawValue, new.place, Self.chatTitle(text), now, now)

@@ -240,7 +240,16 @@ public final class AppModel {
             if store.setting("drafts") != nil { store.set("drafts", nil) }
             return
         }
-        let drafts = Drafts(idea: ideaDraft, issue: issueDraft, reminder: reminderDraft, capture: captureDraft, kind: captureKind, notes: notes, steps: steps, questions: questions)
+        // Keep oversized pastes in their fields, out of startup and the daily backups.
+        func draft(_ text: String) -> String {
+            guard Store.fits(text) else {
+                store.problem = "That draft is too long to save. Copy it to a file before quitting."
+                return ""
+            }
+            return text
+        }
+        let drafts = Drafts(idea: draft(ideaDraft), issue: draft(issueDraft), reminder: draft(reminderDraft), capture: draft(captureDraft),
+                            kind: captureKind, notes: notes.mapValues(draft), steps: steps.mapValues(draft), questions: questions.mapValues(draft))
         do { store.set("drafts", String(decoding: try JSONEncoder().encode(drafts), as: UTF8.self)) }
         catch { store.problem = "I couldn’t save the unfinished text. Try closing the panel again." }
     }
@@ -311,6 +320,7 @@ public final class AppModel {
     /// These return false when nothing was saved, so that the words stay where they were typed.
     @discardableResult
     func addIdea(_ text: String) -> Bool {
+        guard store.accepts(text) else { return false }
         let parsed = QuickParse(calendar: calendar).idea(text)
         guard let id = store.addIdea(parsed.title, labels: parsed.labels + (isOpen && tab == .ideas ? ideaFilter.labels.sorted() : [])) else { return false }
         let idea = store.ideas.first { $0.id == id }

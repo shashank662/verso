@@ -24,9 +24,9 @@ struct TasksView: View {
                         projectMenu(project)
                         VStack(alignment: .leading, spacing: 6) {
                             Composer(prompt: prompts[0], shorter: Array(prompts.dropFirst()), text: $model.issueDraft, focusRequest: model.focusRequest) {
-                                if model.addIssue(model.parser.issue(model.issueDraft)) != nil { model.sent($model.issueDraft) }
+                                if store.accepts(model.issueDraft, as: "task"), model.addIssue(model.parser.issue(model.issueDraft)) != nil { model.sent($model.issueDraft) }
                             } trailing: { EmptyView() }
-                            if !model.issueDraft.isEmpty { ParsedPreview(parsed: model.parser.issue(model.issueDraft), isTask: true, model: model) }
+                            if !model.issueDraft.isEmpty, Store.fits(model.issueDraft) { ParsedPreview(parsed: model.parser.issue(model.issueDraft), isTask: true, model: model) }
                         }
                     }
                     .padding(.horizontal, Theme.gutter).padding(.bottom, 12)
@@ -149,6 +149,7 @@ struct BoardColumnView: View {
     /// Returns false when it could not be saved. The words are kept then.
     @discardableResult
     private func add() -> Bool {
+        guard model.store.accepts(text, as: "task") else { return false }
         if !text.trimmingCharacters(in: .whitespaces).isEmpty, model.addIssue(model.parser.issue(text), column: column.id) == nil { return false }
         text = ""
         return true
@@ -180,7 +181,7 @@ struct IssueCard: View {
             HStack(alignment: .top, spacing: 4) {
                 TickButton(name: isDone ? "Finished" : "Mark \(issue.key) as done", isDone: isDone) { if !isDone { model.finish(issue) } }
                 VStack(alignment: .leading, spacing: 7) {
-                    Text(issue.title).font(Theme.body).foregroundStyle(isDone ? Theme.ink2 : Theme.ink).lineLimit(4).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
+                    Text(issue.title.rowPreview).font(Theme.body).foregroundStyle(isDone ? Theme.ink2 : Theme.ink).lineLimit(4).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
                     if !issue.labels.isEmpty { FlowLayout(spacing: 4) { ForEach(issue.labels, id: \.self) { LabelChip(label: $0) } } }
                     FlowLayout(spacing: 7) {
                         Text(issue.key).font(Theme.code).foregroundStyle(Theme.ink3)
@@ -205,7 +206,7 @@ struct IssueCard: View {
         .onTapGesture { model.openIssue = issue.id }
         .onHover { isHovering = $0 }
         .draggable(Self.payload(issue)) {
-            Text(issue.title).font(Theme.body).lineLimit(2).padding(10).frame(width: 200, alignment: .leading).background(Theme.raised, in: .rect(cornerRadius: Theme.corner)).foregroundStyle(Theme.ink)
+            Text(issue.title.rowPreview).font(Theme.body).lineLimit(2).padding(10).frame(width: 200, alignment: .leading).background(Theme.raised, in: .rect(cornerRadius: Theme.corner)).foregroundStyle(Theme.ink)
         }
         .dropDestination(for: String.self) { items, _ in Self.drop(items, column: issue.columnID, before: issue.id, model: model) } isTargeted: { isTargeted = $0 }
         .contextMenu {
@@ -221,7 +222,7 @@ struct IssueCard: View {
             Button("Delete", role: .destructive) { model.delete(.issue(issue.id), name: issue.key) }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(issue.key), \(issue.title)")
+        .accessibilityLabel("\(issue.key), \(issue.title.rowPreview)")
         .accessibilityAction(named: "Open") { model.openIssue = issue.id }
     }
 }

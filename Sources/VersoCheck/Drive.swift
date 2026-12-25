@@ -701,6 +701,16 @@ enum Drive {
         if let pill = controller.pill { expect(await Hands(window: pill).sees("Verso isn’t allowed"), "the microphone warning stays visible too") }
         model.voice.dismissProblem()
         await eventually("only the recorder goes away") { controller.pill?.isOpen != true && !controller.iconWindow.isVisible }
+        controller.showCapture(.idea)
+        let long = String(repeating: "word ", count: 10_001)
+        model.captureDraft = long
+        await pause(400)
+        await hands.enter()
+        await eventually("a refused capture keeps the original words") { store.problem?.contains("too long") == true && window.isOpen && model.captureDraft == long }
+        model.ideaDraft = "A short thought"
+        model.saveDrafts()
+        let saved = store.setting("drafts") ?? ""
+        expect(saved.contains("A short thought") && !saved.contains(long), "a long paste stays in the field while other drafts are saved")
         finish(controller)
     }
 
@@ -1167,6 +1177,7 @@ enum Drive {
 
     /// Years of use: does it still open and react at once?
     static func heavy() async throws {
+        try await longIdea()
         let controller = try await makeController(demo: false)
         let store = controller.store, me = store.projects[0].id, columns = store.columns(of: me)
         try store.db.transaction {

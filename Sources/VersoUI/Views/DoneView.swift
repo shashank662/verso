@@ -87,7 +87,7 @@ struct HistoryRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: "checkmark").font(.system(size: 10, weight: .heavy)).foregroundStyle(model.accent.color)
             VStack(alignment: .leading, spacing: 4) {
-                Text(entry.title).font(Theme.body).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                Text(entry.title.rowPreview).font(Theme.body).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                 FlowLayout(spacing: 6) {
                     HStack(spacing: 4) { Image(systemName: entry.kind.symbol); Text(entry.doneAt, format: .dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()) }.foregroundStyle(Theme.ink3)
                     if !entry.tag.isEmpty { Text(entry.tag).foregroundStyle(Theme.ink2) }
@@ -194,8 +194,8 @@ struct SearchResult: View {
         Button(action: open) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Image(systemName: symbol).font(.system(size: 12)).foregroundStyle(Theme.ink3).frame(width: 16)
-                Text(title).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(2).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                Text(detail).font(Theme.small).foregroundStyle(Theme.ink2).lineLimit(1)
+                Text(title.rowPreview).font(Theme.body).foregroundStyle(Theme.ink).lineLimit(2).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                Text(detail.rowPreview).font(Theme.small).foregroundStyle(Theme.ink2).lineLimit(1)
             }
             .padding(.horizontal, Theme.gutter).padding(.vertical, 7).background(isHovering ? Theme.hover.opacity(0.6) : .clear).contentShape(.rect)
         }

@@ -505,6 +505,15 @@ struct LabelButton: View {
 
 // MARK: Text
 
+extension String {
+    /// Line limits do not stop SwiftUI from measuring the whole string. Older notes and transcripts
+    /// can be much longer than the part that fits in a row.
+    var rowPreview: String {
+        let head = unicodeScalars.prefix(1_500)
+        return head.endIndex == endIndex ? self : String(head) + "…"
+    }
+}
+
 /// A field that grows with its text. Return sends, Option-Return starts a new line.
 struct Composer<Trailing: View>: View {
     let prompt: String

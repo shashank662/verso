@@ -92,14 +92,14 @@ private struct ChatRow: View {
                     if entry.isBusy { ProgressView().controlSize(.mini).scaleEffect(0.8) } else { Circle().fill(entry.isUnread ? model.accent.color : Theme.ink3.opacity(0.35)).frame(width: 6, height: 6) }
                 }
                 .frame(width: 12)
-                Text(entry.title).font(.system(size: 13.5, weight: entry.isUnread ? .semibold : .regular)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
+                Text(entry.title.rowPreview).font(.system(size: 13.5, weight: entry.isUnread ? .semibold : .regular)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
                 Text(when).font(Theme.small).foregroundStyle(Theme.ink3).monospacedDigit().fixedSize()
             }
             .padding(.horizontal, Theme.gutter).frame(height: 31)
             .background(isHovering ? Theme.hover.opacity(0.6) : .clear).contentShape(.rect)
         }
         .buttonStyle(.plain).onHover { isHovering = $0 }
-        .accessibilityLabel(entry.title).accessibilityValue(entry.isBusy ? "Working" : entry.isUnread ? "New answer" : "")
+        .accessibilityLabel(entry.title.rowPreview).accessibilityValue(entry.isBusy ? "Working" : entry.isUnread ? "New answer" : "")
         .contextMenu {
             Button("Open", action: open)
             // A thread stays in T3 Code whatever happens here, so there is nothing to delete.
@@ -136,7 +136,7 @@ private struct ChatPage: View {
         VStack(spacing: 0) {
             HStack(spacing: 2) {
                 BackButton(name: "All chats") { desk.show(nil) }
-                Text(chat.title).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.tail)
+                Text(chat.title.rowPreview).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 6)
                 if model.canVisit(chat) {
                     Button { model.visit(chat) } label: {
@@ -198,7 +198,7 @@ private struct Asked: View {
     var body: some View {
         HStack(spacing: 0) {
             Spacer(minLength: 44)
-            Text(IdeaRow.linked(text)).font(.system(size: 13)).lineSpacing(1.5).lineLimit(isOpen ? nil : 6).textSelection(.enabled)
+            Text(IdeaRow.linked(isOpen ? text : text.rowPreview)).font(.system(size: 13)).lineSpacing(1.5).lineLimit(isOpen ? nil : 6).textSelection(.enabled)
                 .padding(.horizontal, 11).padding(.vertical, 7)
                 .background(Theme.raised, in: .rect(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
                 .contentShape(.rect).onTapGesture { isOpen = true }
@@ -237,18 +237,29 @@ private struct Answer: View {
 struct AnswerText: View {
     let text: String
     let copy: (String) -> Void
+    @State private var isOpen = false
 
     var body: some View {
+        let preview = text.rowPreview
         VStack(alignment: .leading, spacing: 7) {
             // While an answer grows, only its last part changes.
-            ForEach(Array(Markdown.blocks(text).enumerated()), id: \.offset) { _, block in Part(block: block, copy: copy).equatable() }
+            let blocks = Markdown.blocks(isOpen ? text : preview)
+            ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
+                // The preview may end inside a code block. Only offer to copy a complete block.
+                let complete = isOpen || preview == text || index < blocks.count - 1
+                Part(block: block, complete: complete, copy: copy).equatable()
+            }
+            if preview != text {
+                Button(isOpen ? "Show less" : "Show all") { isOpen.toggle() }.buttonStyle(.plain).font(Theme.smallStrong)
+            }
         }
     }
 
     private struct Part: View, Equatable {
         let block: Markdown.Block
+        let complete: Bool
         let copy: (String) -> Void
-        nonisolated static func == (a: Part, b: Part) -> Bool { a.block == b.block }
+        nonisolated static func == (a: Part, b: Part) -> Bool { a.block == b.block && a.complete == b.complete }
 
         var body: some View {
             switch block {
@@ -266,7 +277,9 @@ struct AnswerText: View {
                 ScrollView(.horizontal) { Text(code).font(.system(size: 11.5, design: .monospaced)).lineSpacing(1.5).textSelection(.enabled).fixedSize().padding(.leading, 10).padding(.trailing, 32).padding(.vertical, 8) }
                     .scrollIndicators(.never)
                     .background(Theme.raised, in: .rect(cornerRadius: 8)).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line))
-                    .overlay(alignment: .topTrailing) { IconButton(symbol: "doc.on.doc", name: "Copy this code", tint: Theme.ink3, size: 22) { copy(code) }.background(Theme.raised, in: .circle).padding(3) }
+                    .overlay(alignment: .topTrailing) {
+                        if complete { IconButton(symbol: "doc.on.doc", name: "Copy this code", tint: Theme.ink3, size: 22) { copy(code) }.background(Theme.raised, in: .circle).padding(3) }
+                    }
             case .table(let rows):
                 Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 5) {
                     ForEach(Array(rows.enumerated()), id: \.offset) { i, row in

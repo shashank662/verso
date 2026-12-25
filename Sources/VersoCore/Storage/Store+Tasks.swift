@@ -172,6 +172,7 @@ extension Store {
     @discardableResult
     public func addIssue(title: String, project: Int, column: Int? = nil, kind: IssueKind = .task, priority: Priority = .medium, labels: [String] = [],
                          due: Due? = nil, details: String = "", person: String = "", fromIdea: Int? = nil, now: Date = .now) -> Int? {
+        guard accepts(title, as: "task") else { return nil }
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, let column = columns(of: project).first(where: { $0.id == column }) ?? firstOpenColumn(of: project) else { return nil }
         let id = write {
@@ -194,6 +195,10 @@ extension Store {
     /// Saves edits to a task's fields. Moving between columns is `moveIssue`.
     @discardableResult
     public func updateIssue(_ issue: Issue, now: Date = .now) -> Bool {
+        // Only new words are measured. A long text from an earlier version may stay.
+        if let old = self.issue(issue.id) {
+            guard old.title == issue.title || accepts(issue.title, as: "task"), old.details == issue.details || accepts(issue.details, as: "task") else { return false }
+        }
         let changed = write {
             guard let old = try readIssue(issue.id), old != issue else { return false }
             let trimmed = issue.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -297,6 +302,7 @@ extension Store {
     /// Returns false when there was nothing to add or it could not be saved.
     @discardableResult
     public func addStep(to issue: Int, title: String) -> Bool {
+        guard accepts(title, as: "step") else { return false }
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return false }
         return write { try db.run("INSERT INTO steps (issue_id, title) VALUES (?, ?)", issue, title); try loadIssues(); return true } ?? false
@@ -314,6 +320,7 @@ extension Store {
     /// Returns false when there was nothing to add or it could not be saved.
     @discardableResult
     public func comment(on issue: Int, _ text: String, now: Date = .now) -> Bool {
+        guard accepts(text, as: "note") else { return false }
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
         return write { try log(issue, .comment, text, now); return true } ?? false
