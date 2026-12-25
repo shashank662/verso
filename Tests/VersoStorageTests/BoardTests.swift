@@ -198,6 +198,22 @@ final class BoardTests: HomeTest {
 
     // MARK: Tasks
 
+    @Test func historyPagesKeepTiesAndSkipHiddenPeople() throws {
+        let store = try openStore(), time = Date.now
+        let id = try #require(store.addIssue(title: "Pack", project: store.projects[0].id, now: time))
+        for i in 1...100 { try store.log(id, .comment, "Note \(i)", time) }
+        try store.log(id, .person, "Person changed", time)
+        #expect(store.activity(of: id).first?.kind == .person)
+        let latest = store.activity(of: id, people: false)
+        #expect(latest.count == 50 && latest.first?.body == "Note 100" && latest.last?.body == "Note 51")
+        let last = try #require(latest.last)
+        #expect(store.hasActivity(of: id, people: false, before: last))
+        let next = store.activity(of: id, people: false, before: last)
+        #expect(next.count == 50 && next.first?.body == "Note 50" && next.last?.body == "Note 1")
+        #expect(store.activity(of: id, people: false, before: next.last).map(\.body) == ["Created"])
+        #expect(store.activity(of: -1).isEmpty)
+    }
+
     @Test func tasks() throws {
         let store = try openStore()
         let project = store.projects[0].id, columns = store.columns(of: project)

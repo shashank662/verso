@@ -7,6 +7,7 @@ struct IssueDetail: View {
     let model: AppModel
     @State private var steps: [Step] = []
     @State private var activity: [Activity] = []
+    @State private var hasEarlier = false
     @State private var isEditingLabels = false
 
     /// Text that is not added yet. Kept outside this view, which goes away with the panel.
@@ -26,7 +27,15 @@ struct IssueDetail: View {
 
     private func reload() {
         steps = model.store.steps(of: issue.id)
-        activity = model.store.activity(of: issue.id).filter { model.hasPeople || $0.kind != .person }
+        loadHistory(earlier: false)
+    }
+
+    private func loadHistory(earlier: Bool) {
+        let count = earlier ? Store.activityPage : max(Store.activityPage, activity.count)
+        let page = model.store.activity(of: issue.id, people: model.hasPeople, before: earlier ? activity.last : nil, limit: count)
+        hasEarlier = page.count == count && page.last.map { model.store.hasActivity(of: issue.id, people: model.hasPeople, before: $0) } == true
+        if !earlier { activity.removeAll() }
+        activity.append(contentsOf: page)
     }
 
     var body: some View {
@@ -67,6 +76,7 @@ struct IssueDetail: View {
         // must not turn into editing it, so it is put to rest until a field is clicked.
         .task { for wait in [0, 30, 80] { try? await Task.sleep(for: .milliseconds(wait)); if !Task.isCancelled { Keyboard.rest() } } }
         .onChange(of: issue) { reload() }
+        .onChange(of: model.hasPeople) { reload() }
     }
 
     private var columnMenu: some View {
@@ -130,7 +140,10 @@ struct IssueDetail: View {
             Field("Write a note…", text: draft(\.noteDrafts), axis: .vertical).textFieldStyle(.plain).lineLimit(1...6)
                 .padding(9).background(Theme.raised, in: .rect(cornerRadius: 8)).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line))
                 .onSubmit { if model.store.comment(on: issue.id, model.noteDrafts[issue.id] ?? "") { model.sent(draft(\.noteDrafts)); reload() } }
-            ForEach(activity) { entry in
+            if hasEarlier {
+                Button("Show earlier") { loadHistory(earlier: true) }.buttonStyle(.plain).font(Theme.smallStrong).foregroundStyle(model.accent.color)
+            }
+            ForEach(activity.reversed()) { entry in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(entry.body).font(entry.kind == .comment ? Theme.body : Theme.small).foregroundStyle(entry.kind == .comment ? Theme.ink : Theme.ink2).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)

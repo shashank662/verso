@@ -1238,6 +1238,7 @@ enum Drive {
 
     /// Years of use: does it still open and react at once?
     static func heavy() async throws {
+        try await taskHistory()
         try await longIdea()
         let controller = try await makeController(demo: false)
         let store = controller.store, me = store.projects[0].id, columns = store.columns(of: me)

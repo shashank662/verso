@@ -68,6 +68,21 @@ extension Drive {
         await eventually("opening the notification unfolds the group") { hands.find("Send the invoice") != nil }
     }
 
+    static func taskHistory() async throws {
+        let (controller, hands) = try await open(.tasks)
+        defer { finish(controller) }
+        let store = controller.store
+        guard let id = store.addIssue(title: "Long story", project: store.projects[0].id) else { return expect(false, "a task") }
+        let now = Date.now
+        try store.db.transaction {
+            for i in 1...1000 { try store.log(id, .comment, "Note \(i)", now) }
+        }
+        controller.model.openIssue = id
+        expect(await hands.click("Show earlier", role: "AXButton"), "a long history opens a page at a time")
+        let notes = hands.things().map(\.value).filter { $0.hasPrefix("Note ") }
+        expect(notes.count == 100 && notes.contains("Note 901") && notes.contains("Note 1000"), "one more page of notes", "\(notes.count)")
+    }
+
     static func removingRows() async throws {
         let (controller, hands) = try await open(.tasks)
         defer { finish(controller) }

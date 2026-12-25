@@ -311,10 +311,30 @@ extension Store {
     public func setStep(_ id: Int, done: Bool) { write { try db.run("UPDATE steps SET done = ? WHERE id = ?", done, id); try loadIssues() } }
     public func deleteStep(_ id: Int) { write { try db.run("DELETE FROM steps WHERE id = ?", id); try loadIssues() } }
 
-    public func activity(of issue: Int) -> [Activity] {
-        (try? db.query("SELECT id, kind, body, created_at FROM activity WHERE issue_id = ? ORDER BY created_at DESC, id DESC", issue) {
+    public static let activityPage = 50
+
+    /// Filter before taking a page, so hidden assignments never leave holes or reveal their number.
+    public func activity(of issue: Int, people: Bool = true, before last: Activity? = nil, limit: Int = activityPage) -> [Activity] {
+        let (whereClause, arguments) = activityFilter(issue, people, last)
+        return (try? db.query("SELECT id, kind, body, created_at FROM activity " + whereClause + " ORDER BY created_at DESC, id DESC LIMIT ?", with: arguments + [max(0, limit)]) {
             Activity(id: $0.int(0), kind: Activity.Kind(rawValue: $0.text(1)) ?? .change, body: $0.text(2), createdAt: $0.date(3))
         }) ?? []
+    }
+
+    public func hasActivity(of issue: Int, people: Bool, before last: Activity) -> Bool {
+        let (whereClause, arguments) = activityFilter(issue, people, last)
+        return (try? db.query("SELECT 1 FROM activity " + whereClause + " LIMIT 1", with: arguments) { _ in true }.first) == true
+    }
+
+    private func activityFilter(_ issue: Int, _ people: Bool, _ last: Activity?) -> (String, [any SQLBindable]) {
+        var sql = "WHERE issue_id = ?"
+        var arguments: [any SQLBindable] = [issue]
+        if !people { sql += " AND kind <> ?"; arguments.append(Activity.Kind.person.rawValue) }
+        if let last {
+            sql += " AND (created_at, id) < (?, ?)"
+            arguments += [last.createdAt, last.id]
+        }
+        return (sql, arguments)
     }
 
     /// Returns false when there was nothing to add or it could not be saved.
