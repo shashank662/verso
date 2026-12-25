@@ -25,13 +25,14 @@ final class PinDesk {
     /// The server somebody is choosing from.
     var picking: String? { didSet { if let picking { prefs.pinServer = picking } } }
     private struct Reading {
+        var failures = 0, retry = Date.distantPast
         var watch: Int, version: Int, state: Pin.State? = nil, read: Date? = nil, problem: Pin.Problem? = nil
     }
     private var readings = [Pin: Reading]()
 
     init(_ store: Store, _ prefs: Preferences, _ engine: WatchEngine) {
         (self.store, self.prefs, secrets) = (store, prefs, engine.secrets)
-        engine.checkedForge = { [weak self] in self?.look() }
+        engine.checkedForge = { [weak self] in self?.look(automatically: true) }
     }
 
     var servers: [String] {
@@ -62,14 +63,35 @@ final class PinDesk {
     }
 
     @ObservationIgnored private var sources = [Account: (start: Date, login: String?, source: GitHub.Source)]()
+    @ObservationIgnored private var waits = [Account: Date]()
+
+    private func ready(_ key: Account) -> Bool {
+        guard let watch = watch(key.server), account(key.server) == key else { return false }
+        let now = clock()
+        return (watch.state.retryAt ?? .distantPast) <= now && (waits[key] ?? .distantPast) <= now
+    }
+
+    private func wait(_ seconds: TimeInterval, for key: Account) {
+        guard seconds > 0, account(key.server) == key else { return }
+        waits = waits.filter { $0.value > clock() && account($0.key.server) == $0.key }
+        waits[key] = max(waits[key] ?? .distantPast, clock() + min(seconds, 86400))
+    }
+
     private func source(_ watch: Watch) -> any PinSource {
-        guard case .github(let server, _) = watch.source else { return Pin.Source(watch, secrets: secrets, get: get) }
-        let key = Account(server: server, id: watch.id, version: watch.headerVersion), start = clock()
+        let key = Account(server: watch.pinServer ?? "", id: watch.id, version: watch.headerVersion), start = clock()
+        // The picker and pins borrow the same sign-in. A wait applies to both.
+        let fetch: Pin.Source.Get = { [weak self, get] address, headers in
+            guard await self?.ready(key) == true else { throw FetchFailure.offline }
+            let reply = try await get(address, headers)
+            if let seconds = reply.retryAfter { await self?.wait(seconds, for: key) }
+            return reply
+        }
+        guard case .github(let server, _) = watch.source else { return Pin.Source(watch, secrets: secrets, get: fetch) }
         let login = watch.pinLogin(directories[key]?.people?.me)
         if let recent = sources[key], recent.login == login, start.timeIntervalSince(recent.start) < 5 { return recent.source }
         let token = GitHub.token(in: secrets.headers(for: watch.id, at: server)) ?? "", memory = watch.state.github
-        let source = GitHub.Source(server: server, token: token, login: login, projects: memory?.projects ?? []) { [questions = Questions(), get] in
-            try await questions.ask($0, $1, with: get)
+        let source = GitHub.Source(server: server, token: token, login: login, projects: memory?.projects ?? []) { [questions = Questions()] in
+            try await questions.ask($0, $1, with: fetch)
         }
         sources[key] = (start, login, source)
         Task { [weak self] in
@@ -101,9 +123,13 @@ final class PinDesk {
     func wake() { if !stopped { asleep = false } }
     func stop() { stopped = true; sleep() }
 
-    func look(ifOlderThan age: TimeInterval = 0) {
+    func look(ifOlderThan age: TimeInterval = 0, automatically: Bool = false) {
         guard !asking, !asleep, !prefs.pins.isEmpty else { return }
-        let pins = visible
+        let pins = visible.filter { pin in
+            guard let key = account(pin.server), ready(key) else { return false }
+            // “Look again” can retry an ordinary failure, but never before Retry-After.
+            return !automatically && age == 0 || (reading(pin)?.retry ?? .distantPast) <= clock()
+        }
         guard !pins.isEmpty, age == 0 || clock().timeIntervalSince(last) >= age || pins.contains(where: { reading($0) == nil }) else { return }
         asking = true
         let groups = Dictionary(grouping: pins, by: \.server)
@@ -130,8 +156,13 @@ final class PinDesk {
             guard let current = watch(pin.server), current.id == started.id, current.headerVersion == started.headerVersion else { continue }
             var result = reading(pin) ?? Reading(watch: current.id, version: current.headerVersion)
             switch answer {
-            case .success(let state): (result.state, result.read, result.problem) = (state, .now, nil)
-            case .failure(let error): result.problem = error
+            case .success(let state):
+                (result.state, result.read, result.problem) = (state, .now, nil)
+                (result.failures, result.retry) = (0, .distantPast)
+            case .failure(let error):
+                result.problem = error
+                result.failures = min(6, result.failures + 1)
+                result.retry = clock() + 30 * pow(2, Double(result.failures))
             }
             readings[pin] = result
         }

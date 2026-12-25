@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import VersoCore
 @testable import VersoUI
@@ -142,5 +143,58 @@ final class WatchSetupTests {
         editing.target = "https://another.example"
         #expect(!editing.sameConnection(as: request))
         #expect(!editing.acceptsTest(of: request))
+    }
+    /// The address came from the browser, with a slash at its end. Later the token has run out, and "verso connect gitlab" brings a new one.
+    @Test func aNewTokenIsAllThatChanges() throws {
+        var draft = WatchDraft(kind: .gitlab)
+        (draft.target, draft.token) = ("https://git.example.com/", "old")
+        #expect(model.save(draft))
+        #expect(store.watches.first?.pinServer == "https://git.example.com")
+        let watch = try #require(store.watches.first), server = try #require(watch.pinServer)
+        var state = WatchState()
+        (state.seenItems, state.value) = (["1-SUCCESS-x"], "All quiet")
+        state.gitlab = GitLabMemory(account: "sam", askedAt: .now, projects: ["gid://gitlab/Project/1"])
+        store.record(watch.id, state: state, draft: nil)
+        model.pickPipeline(server)
+        let desk = try #require(model.pins), pin = Pin(server: server, project: "web/quiz", ref: "main")
+        desk.get = { _, _ in throw FetchFailure.offline }
+        desk.toggle(pin, model: model)
+        #expect(desk.visible == [pin])
+
+        #expect(model.watchGitLab("https://git.example.com", token: "new"))
+        #expect(store.watches.count == 1 && store.watches[0].headerVersion == 2)
+        #expect(store.watches[0].source == watch.source, "it was \(watch.source), and is \(store.watches[0].source)")
+        #expect(store.watches[0].state.seenItems != nil, "all that it knew is gone, so what finished meanwhile is learned without a word")
+        #expect(desk.visible == [pin], "the pins are gone: \(model.prefs.pins.map(\.server)) for \(store.watches.compactMap(\.pinServer))")
+    }
+
+    /// GitHub says how long to leave it alone. The panel is open.
+    @Test func pinsAskOnAndOn() async throws {
+        var draft = WatchDraft(kind: .github)
+        draft.token = "a-secret"
+        #expect(model.save(draft))
+        let server = try #require(store.watches.first?.pinServer)
+        model.pickPipeline(server)
+        let desk = try #require(model.pins), asked = Mutex(0)
+        var time = Date.now
+        desk.clock = { time }
+        desk.get = { _, _ in asked.withLock { $0 += 1 }; return FetchReply(status: 429, body: Data(), retryAfter: 3600) }
+        desk.toggle(Pin(server: server, project: "team/book", ref: "main"), model: model)
+        for _ in 0..<10 {
+            for _ in 0..<400 where desk.asking { try await Task.sleep(for: .milliseconds(5)) }
+            time += 31
+            desk.look(ifOlderThan: 30)
+        }
+        for _ in 0..<400 where desk.asking { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(asked.withLock { $0 } <= 2, "asked \(asked.withLock { $0 }) times in five minutes, after it was told to wait for an hour")
+    }
+
+    @Test func reconnectKeepsASavedPathAndSlash() throws {
+        let server = "https://git.example.com/code/"
+        let id = try #require(store.addWatch(name: "GitLab", source: .gitlab(server: server), rule: .everything, headerVersion: 1))
+        secrets.set(["PRIVATE-TOKEN": "before"], for: id, at: server)
+        #expect(model.watchGitLab("https://git.example.com", token: "after"))
+        #expect(store.watches.first?.pinServer == server)
+        #expect(secrets.headers(for: id, at: server)?["PRIVATE-TOKEN"] == "after")
     }
 }

@@ -98,7 +98,7 @@ public struct Checker: Sendable {
         let start = ContinuousClock.now
         let reply = try await fetcher.get(url, headers: headers, cutsShort: true)    // a large answer is an answer
         let took = Int((ContinuousClock.now - start) / .milliseconds(1))
-        guard reply.status < 400 else { return .down(Self.explain(reply.status)) }
+        guard reply.status < 400 else { return .down(Self.explain(reply.status), retryAfter: reply.retryAfter) }
         return .found(Finding(value: "Up, \(took) ms", number: Double(took), details: [Detail("Answered in", "\(took) ms"), Detail("Status", "HTTP \(reply.status)")], link: url))
     }
 
@@ -120,7 +120,7 @@ public struct Checker: Sendable {
         do { result = .found(try await source.look(known.github, now: .now, known: known.seenItems, comments: enabled).finding) }
         catch {
             if error == .refused { return .unreadable("GitHub doesn’t accept its token any more") }
-            result = .down("GitHub didn’t answer")
+            result = .down("GitHub didn’t answer", retryAfter: await source.retryAfter)
         }
         if let reason = failure.withLock({ $0 }) { throw reason }
         return result

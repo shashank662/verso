@@ -154,8 +154,9 @@ public enum GitHub {
                 if active < 8 { active += 1 }
                 else { await withCheckedContinuation { waiting.append($0) } }
             }
-            var served: Date?
-            func leave(_ date: Date?) {
+            var served: Date?, retryAfter: TimeInterval?
+            func leave(_ date: Date?, wait: TimeInterval?) {
+                if let wait, wait > 0 { retryAfter = max(retryAfter ?? 0, wait) }
                 if let date { served = date }
                 if waiting.isEmpty { active -= 1 } else { waiting.removeFirst().resume() }
             }
@@ -170,6 +171,7 @@ public enum GitHub {
             func remember(_ list: [Build]) { for build in list { builds[build.id] = build } }
         }
 
+        var retryAfter: TimeInterval? { get async { await desk.retryAfter } }
         var root: String { server.hasSuffix("/") ? String(server.dropLast()) : server }
         private var api: String { Fetcher.isSameServer(server, "https://github.com") ? "https://api.github.com" : root + "/api/v3" }
         private func safe(_ text: String) -> Bool { !token.isEmpty && !Forge.contains(token, in: text) }
@@ -181,8 +183,9 @@ public enum GitHub {
             guard GitHub.isServer(server), safe(address), !Task.isCancelled else { return .failure(.away) }
             let headers = ["Authorization": "Bearer " + token, "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"]
             await desk.enter()
-            let reply = Task.isCancelled ? nil : try? await get(address, headers)
-            await desk.leave(reply?.date)
+            let waiting = await desk.retryAfter != nil
+            let reply = Task.isCancelled || waiting ? nil : try? await get(address, headers)
+            await desk.leave(reply?.date, wait: reply?.retryAfter)
             guard let reply else { return .failure(.away) }
             if reply.status == 401 { return .failure(.refused) }
             if reply.status == 403 {
@@ -695,6 +698,7 @@ extension GitHub.Source {
             finding.conversations = try await conversations(old, now: now, next: &next)
         }
         finding.github = next
+        finding.retryAfter = await retryAfter
         guard !GitLab.gives(away: token, finding), safe(server), remembered.allSatisfy(safe) else { throw .away }
         return (finding, next)
     }

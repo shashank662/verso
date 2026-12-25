@@ -120,6 +120,8 @@ struct WatchDraft: Identifiable, Equatable {
     private var chosenTime: Profile??
     /// The server that the token or the headers came with, unless they were typed in just now. They must never go to another one.
     private var origin: String?
+    /// Pins and saved state use the exact address that was saved, including a trailing slash.
+    private var savedServer: String?
     /// Them, while the address says something else.
     private var aside: String?
     /// The watch had some, but they are not in the Keychain any more.
@@ -162,6 +164,7 @@ struct WatchDraft: Identifiable, Equatable {
         case .outage: ruleKind = .outage
         case .everything: ruleKind = .everything
         }
+        if kind.forge != nil { savedServer = watch.source.address }
         headerText = headers.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: "\n")
         // All of Gmail is on one server.
         (origin, isMissingSome) = (headers.isEmpty || kind == .mail ? nil : watch.source.address, watch.hasHeaders && headers.isEmpty)
@@ -201,7 +204,10 @@ struct WatchDraft: Identifiable, Equatable {
     }
 
     /// Takes over a sign-in from somewhere else.
-    mutating func use(token: String, for server: String) { (target, self.token, origin, aside) = (server, token, server, nil) }
+    mutating func use(token: String, for server: String) {
+        let existing = savedServer.flatMap { Fetcher.isSameServer($0, server) ? $0 : nil }
+        (target, self.token, origin, aside) = (existing ?? server, token, server, nil)
+    }
 
     /// What has to stay secret, in whichever field this kind has for it.
     private var secret: String {
@@ -242,7 +248,18 @@ struct WatchDraft: Identifiable, Equatable {
     private var cleanTarget: String { target.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// The full address, with https:// added when it was left out.
-    private var address: String? { Fetcher.webURL(cleanTarget)?.absoluteString }
+    private var address: String? {
+        guard let url = Fetcher.webURL(cleanTarget) else { return nil }
+        guard kind.forge != nil else { return url.absoluteString }
+        func trimmed(_ address: String) -> String {
+            var result = address
+            while result.hasSuffix("/") { result.removeLast() }
+            return result
+        }
+        let server = trimmed(url.absoluteString)
+        if let savedServer, trimmed(savedServer) == server { return savedServer }
+        return server
+    }
 
     var newToken: URL? {
         guard kind == .github, let address, GitLab.isSafe(address), let url = URL(string: address), url.user == nil, url.password == nil,

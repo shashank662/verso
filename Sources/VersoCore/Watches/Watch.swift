@@ -120,6 +120,7 @@ public struct WatchState: Hashable, Codable, Sendable {
     public var holds: Bool?
     public var holdsSince: Date?
     public var failures = 0
+    public internal(set) var retryAt: Date?
     public var problem: String?
     public var problemReported = false
     public var etag: String?
@@ -168,6 +169,7 @@ public struct Finding: Hashable, Sendable {
     var conversations = [Talk.Conversation]()
     /// Seconds after which to look again, if that is sooner than usual.
     public var again: Double?
+    var retryAfter: TimeInterval?
 
     public init(value: String, number: Double? = nil, details: [Detail] = [], link: String? = nil, etag: String? = nil, items: [FeedItem]? = nil) {
         (self.value, self.number, self.details, self.link, self.etag, self.items) = (value, number, details, link, etag, items)
@@ -191,6 +193,16 @@ public enum CheckResult: Hashable, Sendable {
     case down(String, retryAfter: TimeInterval? = nil)
     /// It answered, but the expected value was not in there.
     case unreadable(String)
+
+    var requestedWait: TimeInterval? {
+        let seconds: TimeInterval? = switch self {
+        case .down(_, let wait): wait
+        case .found(let finding): finding.retryAfter
+        default: nil
+        }
+        guard let seconds, seconds > 0 else { return nil }
+        return min(seconds, 6 * 3600)
+    }
 }
 
 /// Decides what a check result means. Pure: state in, state and maybe an alert out.
@@ -226,6 +238,9 @@ public enum WatchJudge {
         case .unreadable(let reason):
             draft = failed(reason, isOutage: false, watch, &state, now)
         }
+        if watch.source.forge != nil {
+            state.retryAt = result.requestedWait.map { now.addingTimeInterval($0) }
+        }
         if var alert = draft {
             alert.link = alert.link ?? watch.source.link
             draft = limit(alert, &state, now, perHour: watch.source.forge == nil ? alertsPerHour : ownAlertsPerHour)
@@ -236,16 +251,16 @@ public enum WatchJudge {
     /// Seconds until the next check. Slows down while something is failing, so a dead server is not hammered.
     public static func delay(after result: CheckResult, for watch: Watch, state: WatchState) -> TimeInterval {
         switch result {
-        case .found(let seen): return min(seen.again ?? watch.every, watch.every)
+        case .found(let seen): return max(result.requestedWait ?? 0, min(seen.again ?? watch.every, watch.every))
         case .same: return watch.every
         case .offline: return 60
-        case .down(_, let retryAfter):
+        case .down:
+            let asked = result.requestedWait ?? 0
             if watch.rule == .outage {
                 // Confirm a first failure quickly, then keep the normal pace so recovery is noticed on time.
-                return state.failures == 1 ? min(20, watch.every) : watch.every
+                return max(asked, state.failures == 1 ? min(20, watch.every) : watch.every)
             }
             // A server may ask for more time, but it does not get to switch a watch off for a year.
-            let asked = retryAfter.map { $0.isNaN ? 0 : $0 } ?? 0
             return min(max(asked, slower(watch.every, state.failures)), slowest(watch.every))
         case .unreadable: return slower(watch.every, state.failures)
         }

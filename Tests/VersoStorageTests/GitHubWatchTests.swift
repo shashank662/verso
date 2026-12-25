@@ -348,3 +348,21 @@ extension GitHubWatchTests {
         #expect(on == nil && c.talk?.isApproved == true && c.talk?.unread == 0)
     }
 }
+
+extension GitHubWatchTests {
+    @Test func honourTheServersWait() async throws {
+        let server = try TestServer { _ in .text("", status: 429, headers: ["Retry-After": "3600"]) }
+        let checker = Checker(onlineProbe: server.url("/probe"))
+        for source in [WatchSource.github(server: server.url("")), .site(url: server.url("/"))] {
+            let watch = Watch(id: 1, name: "Busy", source: source, rule: .outage, every: 60)
+            let result = await checker.check(source, headers: GitHub.headers("fake-token"))
+            guard case .down(_, let wait) = result else { Issue.record("Expected a refusal"); return }
+            #expect(wait == 3600)
+            for failures in [1, 5] {
+                var state = WatchState()
+                state.failures = failures
+                #expect(WatchJudge.delay(after: result, for: watch, state: state) >= 3600)
+            }
+        }
+    }
+}
