@@ -26,9 +26,9 @@ extension Drive {
         // Two characters on this Mac. Only one can move in at a time.
         await eventually("both are there to choose from") { model.localGuests.map(\.name) == ["Pip", "Sky"] }
         guard let pip = model.localGuests.first, let sky = model.localGuests.last else { return finish(controller) }
-        model.chooseLocal(pip)
+        model.become(pip.name)
         expect(model.isDressing, "getting dressed takes a moment")
-        model.chooseLocal(sky)
+        model.become(sky.name)
         await eventually("Pip is there", seconds: 20) { prefs.persona.name == "Pip" && !model.isDressing }
         expect(prefs.personas.map(\.name) == ["Spider", "Pip"] && Set(prefs.poses.keys) == Set(moves.map(\.rawValue)) && prefs.iconFile != nil, "with all his moves, and nobody else pushed in", "\(prefs.personas.map(\.name)) \(prefs.poses.keys)")
         expect(isTidy() && model.localGuests.map(\.name) == ["Sky"], "every picture belongs to him and only Sky is still a guest")
@@ -46,7 +46,7 @@ extension Drive {
         await model.findLocalCharacters()
         model.chooseSpider()
         expect(prefs.persona.name == Persona.spider && prefs.iconFile == nil && prefs.poses.isEmpty, "the spider has nothing of his")
-        model.chooseLocal(pip)
+        model.become(pip.name)
         expect(prefs.persona.name == "Pip" && files() == pictures, "the second time he is there at once")
 
         // A folder of sheets, named after somebody
@@ -114,9 +114,23 @@ extension Drive {
         expect(model.localGuests.map(\.name) == ["Robin"] && menuGuests.map(\.title) == ["Pip", "Robin", "Spider"], "only local guests with a usable idle sheet appear")
         expect(prefs.persona == again.persona && isTidy(), "discovery leaves the current character alone")
         if let robin = model.localGuests.first {
-            model.chooseLocal(robin)
+            model.become(robin.name)
             await eventually("the local guest brings its own moves", seconds: 15) { prefs.persona.name == "Robin" && prefs.poses["done"] != nil && !model.isDressing }
             expect(model.localGuests.isEmpty && isTidy(), "a chosen guest appears only once")
+
+            // His folder gets a new picture
+            let taken = prefs.persona, sheet = home.characters.appending(path: "Robin/sheets/done.png")
+            model.become("Bolder"); model.become("Pip"); model.become("Robin")
+            expect(prefs.persona == taken && !model.isDressing, "coming back brings nothing new")
+            try FileManager.default.setAttributes([.modificationDate: Date.now], ofItemAtPath: sheet.path)
+            await model.findLocalCharacters()
+            model.become("Robin")
+            await eventually("choosing him again takes over the new pictures", seconds: 15) { prefs.persona.name == "Robin" && prefs.poses["done"] != nil && prefs.poses["done"] != taken.poses["done"] && !model.isDressing }
+            expect(prefs.personas.filter { $0.name == "Robin" }.count == 1 && isTidy(), "in place of the old ones")
+            let renewed = prefs.persona
+            model.become("Robin")
+            await pause(100)
+            expect(prefs.persona == renewed && !model.isDressing, "once is enough")
             controller.forget("Robin")
             expect(model.localGuests.map(\.name) == ["Robin"] && isTidy() && FileManager.default.fileExists(atPath: home.characters.appending(path: "Robin/sheets/idle.png").path), "removing a copy leaves the default available")
 

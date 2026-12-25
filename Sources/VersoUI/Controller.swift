@@ -213,12 +213,7 @@ public final class Controller {
         model.choosePose = { [weak self] in self?.choosePose($0) }
         // One that would go on for as long as something takes is only shown for a moment.
         model.tryPose = { [weak self] in self?.perform([$0], else: .happy, for: $0.rounds == nil ? 2 : nil) }
-        model.become = { [weak self] in self?.become($0) }
-        model.chooseLocal = { [weak self] guest in
-            guard let self else { return }
-            if let known = prefs.persona(named: guest.name) { become(known.name); return }
-            learnMoves { [guest.sheets] }
-        }
+        model.become = { [weak self] in self?.pick($0) }
         model.chooseSpider = { [weak self] in self?.chooseSpider() }
         model.forget = { [weak self] in self?.forget($0) }
         model.setUp = { [weak self] in self?.setUp() }
@@ -812,6 +807,15 @@ public final class Controller {
 
     // MARK: Characters
 
+    /// Somebody was chosen. Whoever has newer pictures in the folder than the ones that were taken over brings them along.
+    func pick(_ name: String) {
+        let known = prefs.persona(named: name)
+        let taken = known?.file.flatMap { try? store.home.icon.appending(path: $0).resourceValues(forKeys: [.creationDateKey]).creationDate }
+        guard let pack = model.localCharacters.first(where: { $0.name.compare(name, options: .caseInsensitive) == .orderedSame }),
+              taken.map({ $0 < pack.changed ?? .distantPast }) ?? true else { become(known?.name ?? name); return }
+        learnMoves { [pack.sheets] }
+    }
+
     /// Changes over to another one, with everything that belongs to it.
     func become(_ name: String) {
         guard name != prefs.persona.name, prefs.persona(named: name) != nil else { return }
@@ -1092,8 +1096,10 @@ public final class Controller {
         add("Wrap up the day") { [weak self] in self?.wrapUp() }
         let who = NSMenuItem(title: "Character", action: nil, keyEquivalent: ""), names = NSMenu()
         func list(_ name: String, isHere: Bool = false, _ action: @escaping @MainActor () -> Void) { let item = MenuAction.item(name, keys: nil, action); item.state = isHere ? .on : .off; names.addItem(item) }
-        for persona in prefs.personas { list(persona.name, isHere: persona.name == prefs.persona.name) { [weak self] in self?.become(persona.name) } }
-        for guest in model.localGuests { list(guest.name) { [weak self] in self?.model.chooseLocal(guest) } }
+        for persona in prefs.personas { list(persona.name, isHere: persona.name == prefs.persona.name) { [weak self] in self?.pick(persona.name) } }
+        for guest in model.localGuests { list(guest.name) { [weak self] in self?.pick(guest.name) } }
+        // By the time somebody is chosen, it is known whether there are newer pictures.
+        if !isCareful { Task { await model.findLocalCharacters() } }
         if prefs.persona(named: Persona.spider) == nil { list(Persona.spider) { [weak self] in self?.chooseSpider() } }
         who.submenu = names
         menu.addItem(who)

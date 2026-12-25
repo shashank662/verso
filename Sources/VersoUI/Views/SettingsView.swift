@@ -247,7 +247,7 @@ struct CharacterPicker: View {
                     }
             }
             ForEach(model.localGuests) { guest in
-                CharacterFace(name: guest.name, isHere: false, load: { guest.portrait }) { model.chooseLocal(guest) }
+                CharacterFace(name: guest.name, isHere: false, load: { guest.portrait }) { model.become(guest.name) }
             }
             if prefs.persona(named: Persona.spider) == nil { CharacterFace(name: Persona.spider, isHere: false, load: { nil }) { model.chooseSpider() } }
         }

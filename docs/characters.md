@@ -14,7 +14,7 @@ An image generator such as Gemini can draw all the animations. You need nothing 
 4. Save each picture under the word next to its number, such as `idle.png` or `speaking.png`, all in one folder. The folder has the name of the character.
 5. Drag the folder onto the figure on your screen. That is all. Verso cuts out the frames, removes the green, and changes over.
 
-Several characters to choose from? Put their folders into `~/Library/Application Support/Verso/Characters/`. The next time you open Settings, they are in the list.
+Several characters to choose from? Put their folders into `~/Library/Application Support/Verso/Characters/`. The next time you open Settings, they are in the list. After you have changed some of the sheets, click the character again to take over the new ones.
 
 If a frame is off, say so: "3 again, frame 5 has a third arm". To check sheets before you use them: `swift run VersoCheck check preview "My Character/"*.png`
 
