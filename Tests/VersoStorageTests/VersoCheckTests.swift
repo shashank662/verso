@@ -30,7 +30,7 @@ final class VersoCheckTests: HomeTest {
         #expect(valid.status == 0 && valid.out.contains("checks, 0 failed"))
     }
 
-    /// Seven different coloured figures on a green sheet. Checking it really would write a preview.
+    /// A blink with no other movement. Checking it really would write a preview.
     private func sheet() throws -> URL {
         let url = file("idle.png")
         let context = try #require(CGContext(data: nil, width: 1200, height: 600, bitsPerComponent: 8, bytesPerRow: 0,
@@ -38,13 +38,22 @@ final class VersoCheckTests: HomeTest {
         context.setFillColor(CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: 1200, height: 600))
         for i in 0..<7 {
-            context.setFillColor(CGColor(gray: CGFloat(i) / 7, alpha: 1))
-            context.fillEllipse(in: CGRect(x: i % 4 * 300 + 85, y: i < 4 ? 360 : 60, width: 130, height: 180))
+            let x = i % 4 * 300 + 150, y = i < 4 ? 360 : 60
+            context.setFillColor(CGColor(gray: 0.8, alpha: 1))
+            context.fillEllipse(in: CGRect(x: x - 65, y: y, width: 130, height: 180))
+            context.setFillColor(CGColor(gray: 0.1, alpha: 1))
+            let height = i == 6 ? 2 : i == 5 ? 8 : 14
+            for side in [-20, 20] { context.fill(CGRect(x: x + side - 5, y: y + 110, width: 10, height: height)) }
         }
         let png = try #require(CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil))
         CGImageDestinationAddImage(png, try #require(context.makeImage()), nil)
         try #require(CGImageDestinationFinalize(png))
         return url
+    }
+
+    @Test func unknownSheetNamesPointToTheGuide() throws {
+        let result = try run("check", file("preview").path, file("unknown.png").path)
+        #expect(result.status != 0 && result.out.contains("docs/characters.md"))
     }
 
     @Test func protectsTheOriginalEvenThroughLinks() throws {
