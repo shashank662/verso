@@ -1196,11 +1196,15 @@ extension QuickParse {
         let matches = Self.regex(pattern)?.matches(in: tail, range: NSRange(tail.startIndex..., in: tail)) ?? []
         // “Sat” without a time may be a word, and “Monday Club” a name.
         let name = #"^(?:[,;]?\s)?(?:(?!\#(Self.fullWeekday)\b)\#(Self.weekday)\b|\#(Self.weekday)\b(?:(?-i:\s\p{Lu})|\s(?:club|hall|caf[eé])\b))"#
-        /// “Tomorrow - 1pm” or “friday, maybe 1pm”: nothing but a small word stands between a day and its hour.
+        /// “Tomorrow - 1pm” or “friday, maybe 1pm”: nothing but a small word stands between a day and its hour. Only for a line
+        /// that names no other day, so all it can replace is today.
+        let whenBefore = #"\b(?:\#(Self.nearDay)|\#(Self.weekday)s?|\#(Self.part))\b|\d\s?\#(Self.month)\b|\b\#(Self.month)\s\d|\d/\d|\#(Self.taskRhythm)|\#(Self.adverb)|\#(Self.otherRhythm)"#
+        let isRange = #"\d\s?[–—-]\s?\d|\s(?:to|till|until|through)\s"#
         func dayBefore(_ hour: String.Index, at i: Int) -> String.Index? {
-            guard i > 0, let range = Range(matches[i - 1].range, in: tail), matches[i - 1].range(withName: "day").location != NSNotFound,
+            guard i > 0, !has(whenBefore, in: String(title)), let range = Range(matches[i - 1].range, in: tail), !has(isRange, in: String(tail[range])),
+                  matches[i - 1].range(withName: "day").location != NSNotFound,
                   !["hour", "rhythm", "length"].contains(where: { matches[i - 1].range(withName: $0).location != NSNotFound }),
-                  has(#"^[\s,;:.(–—-]*(?:(?:and|or|about|around|approx|approximately|roughly|maybe|probably|perhaps|possibly|say|preferably|ideally|hopefully|exactly|post|starting|from|lunch|lunchtime|i\.e|ie)\b[\s,;:.(–—-]*){0,2}$"#, in: String(tail[range.upperBound..<hour])),
+                  has(#"^[\s,;:.(–—-]*(?:(?:and|or|about|around|approx|approximately|roughly|maybe|probably|perhaps|possibly|say|preferably|ideally|hopefully|exactly|post|starting|from|i\.e|ie)\b[\s,;:.(–—-]*){0,2}$"#, in: String(tail[range.upperBound..<hour])),
                   !has(name, in: String(tail[range.lowerBound...])) else { return nil }
             return range.lowerBound
         }
