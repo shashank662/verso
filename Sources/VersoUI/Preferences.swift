@@ -68,6 +68,8 @@ public final class Preferences {
     /// Pictures somebody removed whose files are still there, because Undo could bring them back.
     var leavingPictures: Set<String> { didSet { if leavingPictures != oldValue { store.set("icon.leaving", encoded(leavingPictures.sorted())) } } }
 
+    @ObservationIgnored private var damagedPersonas: String?
+
     /// Everybody the icon can be, and who it is now. There is always at least one. Everything about a character is in one place,
     /// so changing over is a single step that either happens or doesn't.
     private(set) var personas: [Persona]
@@ -88,6 +90,11 @@ public final class Preferences {
     private func savePersonas(_ list: [Persona], selected name: String, renamed: (old: String, new: String)? = nil) -> Bool {
         guard let text = encoded(list) else { return false }
         var changes: [(String, String?)] = [("icon.personas", text), ("icon.persona", name)]
+        // Keep the original in the very transaction that replaces it, also after a failed attempt.
+        if let damagedPersonas {
+            changes.append(("icon.personas.damaged", damagedPersonas))
+            changes.append(("icon.leaving", encoded(leavingPictures.sorted())))
+        }
         // A pin follows a rename. Removal releases the name before another character can take it.
         var pin = pinned
         if let pinned {
@@ -97,6 +104,7 @@ public final class Preferences {
         }
         if pin != pinned { changes.append(("look.character", pin.flatMap(encoded))) }
         guard store.setTogether(changes) else { return false }
+        damagedPersonas = nil
         if pin != pinned { pinned = pin }
         personas = list
         personaName = name
@@ -319,8 +327,18 @@ public final class Preferences {
         self.store = store
         func flag(_ key: String, _ standard: Bool) -> Bool { store.setting(key).map { $0 == "1" } ?? standard }
         func decoded<T: Decodable>(_ key: String) -> T? { store.setting(key).flatMap { try? JSONDecoder().decode(T.self, from: Data($0.utf8)) } }
-        leavingPictures = decoded("icon.leaving") ?? []
-        if let known: [Persona] = decoded("icon.personas"), !known.isEmpty { personas = known } else {
+        struct Entry: Decodable {
+            let persona: Persona?
+            init(from decoder: Decoder) { persona = try? Persona(from: decoder) }
+        }
+        let text = store.setting("icon.personas")
+        let entries = text.flatMap { try? JSONDecoder().decode([Entry].self, from: Data($0.utf8)) }
+        let known = entries?.compactMap(\.persona) ?? []
+        let damaged = text != nil && entries?.count != known.count
+        // A pending removal may belong to a character we couldn't read.
+        leavingPictures = damaged ? [] : decoded("icon.leaving") ?? []
+        if damaged { damagedPersonas = text }
+        if !known.isEmpty { personas = known } else {
             // From before there could be more than one.
             let file = store.setting("icon.file")
             personas = [Persona(name: file == nil ? Persona.spider : "Verso", file: file, poses: decoded("icon.poses") ?? [:],

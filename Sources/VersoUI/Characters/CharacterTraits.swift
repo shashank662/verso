@@ -9,6 +9,15 @@ struct CharacterTraits: Codable, Equatable, Sendable {
     var ground: UInt32?
     var accent: UInt32?
 
+    /// A newer version may have given a character a move this one doesn’t know yet.
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        farewell = try? fields.decode(Trail.self, forKey: .farewell)
+        carry = try? fields.decode(Carry.self, forKey: .carry)
+        ground = try fields.decodeIfPresent(UInt32.self, forKey: .ground)
+        accent = try fields.decodeIfPresent(UInt32.self, forKey: .accent)
+    }
+
     private init?(_ fields: [String: Any]) {
         func hex(_ key: String) -> UInt32? {
             guard let colours = fields["colours"] as? [String: Any], let value = colours[key] as? String,

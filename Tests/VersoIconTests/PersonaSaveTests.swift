@@ -1,9 +1,45 @@
+import Foundation
 import Testing
 @testable import VersoCore
 @testable import VersoUI
 
 @MainActor
 struct PersonaSaveTests {
+    @Test func unknownTraitsLeaveTheCharacterAndItsPicturesAlone() throws {
+        try inFolder { folder in
+            let store = try Store(home: Home(root: folder))
+            let text = #"[{"name":"Pip","file":"bird.png","poses":{},"isCartoon":false,"background":"keep","traits":{"carry":"glide","farewell":"snow","accent":123}}]"#
+            store.set("icon.personas", text)
+            let prefs = Preferences(store: store)
+            #expect(prefs.persona.file == "bird.png")
+            #expect(prefs.persona.traits?.accent == 123)
+            #expect(prefs.persona.traits?.carry == nil && prefs.persona.traits?.farewell == nil)
+        }
+    }
+
+    @Test func aDamagedEntryKeepsItsNeighboursAndTheOriginalText() throws {
+        try inFolder { folder in
+            let store = try Store(home: Home(root: folder))
+            let birds = [Persona(name: "Pip"), Persona(name: "Finch", file: "bird.png"), Persona(name: "Sky")]
+            let text = String(decoding: try JSONEncoder().encode(birds), as: UTF8.self).replacingOccurrences(of: #""Finch""#, with: "7")
+            store.set("icon.personas", text)
+            store.set("icon.persona", "Sky")
+            store.set("icon.leaving", #"["bird.png"]"#)
+            let prefs = Preferences(store: store)
+            #expect(prefs.personas.map(\.name) == ["Pip", "Sky"])
+            #expect(prefs.persona.name == "Sky")
+            #expect(prefs.leavingPictures.isEmpty)
+            try store.db.execute("PRAGMA query_only = ON")
+            #expect(!prefs.add(Persona(name: "Robin")))
+            #expect(store.setting("icon.personas") == text)
+            try store.db.execute("PRAGMA query_only = OFF")
+            #expect(prefs.add(Persona(name: "Robin")))
+            #expect(Preferences(store: store).personas.map(\.name) == ["Pip", "Sky", "Robin"])
+            #expect(store.setting("icon.personas.damaged") == text)
+            #expect(Preferences(store: store).leavingPictures.isEmpty)
+        }
+    }
+
     @Test func failedSelectionRollsBackTheWholeChange() throws {
         try inFolder { folder in
             let store = try Store(home: Home(root: folder)), prefs = Preferences(store: store)
