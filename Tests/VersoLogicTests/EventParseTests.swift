@@ -108,6 +108,8 @@ struct EventParseTests {
             // A date in a description takes nothing over.
             ("Meeting tomorrow at HQ to plan Jan 5-7 workshop 3pm with Jo for 30 min", "Meeting with Jo", tomorrow+"T15:00", tomorrow+"T15:30", "HQ to plan Jan 5-7 workshop"),
             ("Meet tomorrow at HQ to plan Jan 5-7 - 3pm with Jo for 30 min", "Meet with Jo", tomorrow+"T15:00", tomorrow+"T15:30", "HQ to plan Jan 5-7 -"),
+            ("Dinner on the 27th at Ruby Tuesday about 7pm with Jo", "Dinner with Jo", "2026-12-27T19:00", "2026-12-27T20:00", "Ruby Tuesday"),
+            ("Meet on 24th Dec at HQ to plan Friday-Sunday - 3pm with Jo for 30 min", "Meet with Jo", tomorrow+"T15:00", tomorrow+"T15:30", "HQ to plan Friday-Sunday -"),
             ("Dinner this evening at Ruby Tuesday about 7pm with Jo", "Dinner with Jo", today+"T19:00", today+"T20:00", "Ruby Tuesday"),
             ("Dinner tomorrow at TGI Fridays at the mall 7pm with Jo", "Dinner with Jo", tomorrow+"T19:00", tomorrow+"T20:00", "TGI Fridays at the mall"),
             ("Dinner this evening at Ruby Tuesday downtown 7pm with Jo", "Dinner with Jo", today+"T19:00", today+"T20:00", "Ruby Tuesday downtown"),

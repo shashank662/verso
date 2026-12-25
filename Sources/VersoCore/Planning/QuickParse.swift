@@ -1199,9 +1199,12 @@ extension QuickParse {
         /// “Tomorrow - 1pm” or “friday, maybe 1pm”: nothing but a small word stands between a day and its hour. Only for a line
         /// that names no other day, so all it can replace is today.
         let whenBefore = #"\b(?:\#(Self.nearDay)|\#(Self.weekday)s?|\#(Self.part))\b|\d\s?\#(Self.month)\b|\b\#(Self.month)\s\d|\d/\d|\#(Self.taskRhythm)|\#(Self.adverb)|\#(Self.otherRhythm)"#
-        let isRange = #"\d\s?[–—-]\s?\d|\s(?:to|till|until|through)\s"#
         func dayBefore(_ hour: String.Index, at i: Int) -> String.Index? {
-            guard i > 0, !has(whenBefore, in: String(title)), let range = Range(matches[i - 1].range, in: tail), !has(isRange, in: String(tail[range])),
+            var before = String(title), said = Found()
+            guard takeDays(from: &before) == nil else { return nil }
+            findDate(in: &before, &said)
+            guard i > 0, said.day == nil, said.part == nil, said.repeats == nil, said.moment == nil, !has(whenBefore, in: String(title)),
+                  let range = Range(matches[i - 1].range, in: tail), !has(#"[–—-]|\b(?:to|till|until|through)\b"#, in: String(tail[range])),
                   matches[i - 1].range(withName: "day").location != NSNotFound,
                   !["hour", "rhythm", "length"].contains(where: { matches[i - 1].range(withName: $0).location != NSNotFound }),
                   has(#"^[\s,;:.(–—-]*(?:(?:and|or|about|around|approx|approximately|roughly|maybe|probably|perhaps|possibly|say|preferably|ideally|hopefully|exactly|post|starting|from|i\.e|ie)\b[\s,;:.(–—-]*){0,2}$"#, in: String(tail[range.upperBound..<hour])),
