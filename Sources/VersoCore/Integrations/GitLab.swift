@@ -9,6 +9,9 @@ public struct News: Hashable, Sendable {
     /// It only comes into sight now but is old. From now on it is known, without a word.
     public var isLate = false
     var waitingStep: String?
+    /// An informative alert can also be about a pipeline that passed.
+    enum Outstanding { case needsYou, incomplete }
+    var outstanding: Outstanding?
 
     // GitHub starts a build id with owner/project, GitLab with a number.
     var isPipeline: Bool { id.first?.isNumber == true || id.prefix { $0 != ":" }.contains("/") }
@@ -338,24 +341,34 @@ public enum GitLab {
         var alert = AlertDraft(title: "", body: title, details: details, link: pipeline.path.map { root + $0 })
         let name = WatchJudge.clip(project, to: 60)
         let verdict = steps.map { Pin.judge($0, legacy: legacy) }, there = verdict.map { $0.place.isEmpty ? "" : " to \($0.place)" } ?? "", note = verdict?.note ?? ""
+        var outstanding: News.Outstanding?
         switch (verdict?.word, pipeline.status) {
         case ("Passed", "SUCCESS") where verdict?.mark == Pin.State.Mark.none && !note.isEmpty:
             alert.title = "\(name): \(forge.run) passed. \(note)"
-        case ("Partly deployed", _) where verdict?.mark != .bad: alert.title = "\(name): partly deployed\(there), \(note)"
+        case ("Partly deployed", _) where verdict?.mark != .bad:
+            alert.title = "\(name): partly deployed\(there), \(note)"
+            outstanding = verdict?.mark == .waiting ? .needsYou : .incomplete
         case ("Partly deployed", _): (alert.title, alert.level) = ("\(name): deployed\(there), but \(note)", .warning)
         case ("Deployed", "FAILED"): (alert.title, alert.level) = ("\(name): deployed\(there), but \(note.hasSuffix("failed") ? note : "the \(forge.run) failed")", .warning)
         case ("Deployed", "MANUAL"):
+            outstanding = .needsYou
             let next = note.hasSuffix("waits to be started") ? note : "the next step waits for you"
             alert.title = "\(name): deployed\(there), \(next)"
         case ("Deployed", _): (alert.title, alert.level) = ("\(name): deployed\(there)", .good)
         case ("Deploy failed", _): (alert.title, alert.level) = ("\(name): deploy\(there) failed", .warning)
         case ("Not deployed", _) where verdict?.mark == .bad, ("Failed", "SUCCESS"): (alert.title, alert.level) = ("\(name): \(note)", .warning)
-        case ("Not deployed", "SUCCESS"): alert.title = "\(name): not deployed. \(note)"
-        case ("Not deployed yet", _) where !note.isEmpty: alert.title = "\(name): \(note)"
+        case ("Not deployed", "SUCCESS"):
+            alert.title = "\(name): not deployed. \(note)"
+            outstanding = .incomplete
+        case ("Not deployed yet", _) where !note.isEmpty:
+            alert.title = "\(name): \(note)"
+            outstanding = steps?.jobs?.all.contains { $0.outcome == "MANUAL" } == true ? .needsYou : .incomplete
         case ("Deploying", "SUCCESS"): alert.title = "\(name): \(forge.run) passed, still deploying\(there)"
         case (_, "SUCCESS"): (alert.title, alert.level) = ("\(name): \(forge.run) passed", .good)
         case (_, "FAILED"): (alert.title, alert.level) = ("\(name): \(forge.run) failed", .warning)
-        default: alert.title = "\(name): \(forge.run) waits for you to start the next step"
+        default:
+            alert.title = "\(name): \(forge.run) waits for you to start the next step"
+            outstanding = .needsYou
         }
         if verdict?.word == "Deployed", alert.level == .good, !failed.isEmpty {
             alert.details.insert(Detail("Also failed", WatchJudge.clip(failed.joined(separator: ", "), to: 160)), at: 0)
@@ -363,6 +376,7 @@ public enum GitLab {
             alert.details.insert(Detail(failed.count == 1 ? "Failed job" : "Failed jobs", WatchJudge.clip(failed.joined(separator: ", "), to: 160)), at: 0)
         }
         var item = News(id: id(pipeline), alert: alert)
+        item.outstanding = outstanding
         // A manual child can finish without a change to the parent's status or timestamp.
         let manualChild = pipeline.status == "SUCCESS" && steps?.jobs?.all.contains { $0.kind == "BRIDGE" && $0.outcome == "MANUAL" } == true
         if manualChild { item.id += "-MANUAL" }
@@ -435,8 +449,9 @@ public enum GitLab {
             count({ $0.isPipeline && $0.alert.level == .warning }, "\(forge.run) failed", "\(forge.run)s failed"),
             count({ $0.isTalk && $0.id.hasPrefix("comments-") }, "\(forge.request) with new comments", "\(forge.request)s with new comments"),
             count({ $0.isTalk && $0.id.hasPrefix("approved-") }, "approved", "approved"),
-            count({ $0.isPipeline && $0.alert.level == .good }, "\(forge.run) passed", "\(forge.run)s passed"),
-            count({ $0.isPipeline && $0.alert.level == .info }, "waits for you", "wait for you"),
+            count({ $0.isPipeline && $0.alert.level != .warning && $0.outstanding == nil }, "\(forge.run) passed", "\(forge.run)s passed"),
+            count({ $0.outstanding == .incomplete }, "deployment incomplete", "deployments incomplete"),
+            count({ $0.outstanding == .needsYou }, "waits for you", "wait for you"),
             count({ !$0.isPipeline && $0.id.hasPrefix("todo-") }, "to-do", "to-dos"),
         ].compactMap { $0 }.joined(separator: ", ")
         let lines = sorted.map { item in item.alert.body.isEmpty ? item.alert.title : "\(item.alert.title): \(item.alert.body)" }

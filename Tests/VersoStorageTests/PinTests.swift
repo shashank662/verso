@@ -298,4 +298,30 @@ struct PinTests {
             #expect(throws: status == 500 ? Pin.Problem.away : .refused) { try result[pins[0]]?.get() }
         }
     }
+
+    @Test func summariesCountOnlyStepsThatNeedSomebody() {
+        func news(_ id: Int, _ jobs: [Pin.Job], legacy: Bool = false, status: String = "SUCCESS") -> News {
+            let pipeline = GitLab.Answer.Pipeline(id: "gid://gitlab/Ci::Pipeline/\(id)", status: status, ref: "main", duration: nil, finishedAt: nil, path: nil)
+            return GitLab.news(about: pipeline, in: "quiz", "https://git.example.com", .init(status: status, jobs: .init(nodes: jobs)), legacy: legacy)
+        }
+        let old = news(1, [step("deploy-prod")], legacy: true), passed = news(2, [step("test")])
+        let hidden = news(3, [trigger("deploy-prod")]), busy = news(4, [trigger("deploy-prod", "RUNNING")])
+        for item in [old, hidden, busy] {
+            #expect(GitLab.alert(for: [item, passed])?.title == "2 pipelines passed")
+        }
+        let manual = news(5, [trigger("deploy-prod", "MANUAL")])
+        let next = news(6, [step("deploy-qa")], status: "MANUAL")
+        let skipped = news(7, [step("deploy-prod", "SKIPPED")])
+        let partial = news(8, [step("deploy-prod-eu"), step("deploy-prod-us", "SKIPPED")])
+        let waiting = news(9, [step("deploy-prod-eu"), step("deploy-prod-us", "MANUAL")])
+        let failed = news(10, [step("deploy-prod", "FAILED")])
+        #expect(GitLab.alert(for: [manual, passed])?.title == "1 pipeline passed, 1 waits for you")
+        let mixed = [old, passed, hidden, busy, manual, next, skipped, partial, waiting, failed]
+        #expect(GitLab.alert(for: mixed)?.title == "1 pipeline failed, 4 pipelines passed, 2 deployments incomplete, 3 wait for you")
+        #expect(GitLab.alert(for: [skipped, passed], forge: .github)?.title == "1 workflow passed, 1 deployment incomplete")
+        let scheduled = trigger("deploy-prod", "SCHEDULED")
+        for jobs in [[scheduled], [step("deploy-prod-eu"), scheduled]] {
+            #expect(GitLab.alert(for: [news(11, jobs), passed])?.title.contains("wait") == false)
+        }
+    }
 }

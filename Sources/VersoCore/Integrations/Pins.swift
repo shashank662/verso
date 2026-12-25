@@ -241,8 +241,8 @@ public struct Pin: Hashable, Codable, Sendable {
                     return state("Deploying", .going, "\(missing.name) \(runs ? "is running" : "comes next")", passed, at: step.job.finishedAt)
                 }
                 let cancelled = missing.job.status.hasPrefix("CANCEL"), skipped = missing.job.status == "SKIPPED"
-                let why = cancelled ? "was cancelled" : skipped ? "was skipped" : "waits to be started"
-                return state("Partly deployed", cancelled || skipped ? .none : .waiting, "\(missing.name) \(why)", passed, at: step.job.finishedAt)
+                let why = cancelled ? "was cancelled" : skipped ? "was skipped" : missing.waits ? "waits to be started" : "comes next"
+                return state("Partly deployed", missing.waits ? .waiting : .none, "\(missing.name) \(why)", passed, at: step.job.finishedAt)
             }
             if status == "FAILED" && !steps.contains(where: { $0.failed && $0.excluded }) { return state("Failed", .bad, at: pipeline.finishedAt) }
             if status.hasPrefix("CANCEL") || status == "SKIPPED" { return state(status == "SKIPPED" ? "Skipped" : "Cancelled") }
