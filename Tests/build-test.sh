@@ -121,7 +121,7 @@ check "it is left alone" '(( code == 0 )) && [[ $calls != *kill* && -s $fake/run
 
 part="Verso does not quit"
 touch "$app/Contents/Resources/old" "$fake/stubborn"; print "13 local.verso" > "$fake/runs"; run install
-check "then nothing is changed" '(( code == 1 )) && isTidy && [[ -e $app/Contents/Resources/old && $output == *"still running"* ]]'
+check "then nothing is changed" '(( code == 1 )) && isTidy && [[ -e $app/Contents/Resources/old && $output == *"still running"* && $calls != *"open $app"* ]]'
 run uninstall
 check "and nothing removed" '(( code == 1 )) && [[ -e $app && -e $data ]]'
 
@@ -145,7 +145,11 @@ rm -rf "$home"/Applications/.verso-update*
 part="the new one can’t be put into place"
 touch "$app/Contents/Resources/old"; standIn mv '[[ $2 != */new.app ]] || exit 1; /bin/mv "$@"'; run install
 check "the old one is back" '(( code == 1 )) && isTidy && [[ -e $app/Contents/Resources/old && $output == *"Nothing was changed"* ]]'
-standIn mv '[[ $3 != */Applications/Verso.app ]] || exit 1; /bin/mv "$@"'; run install
+check "and stays closed if it was" '[[ $calls != *"open $app"* && $calls != *kickstart* ]]'
+print "14 local.verso" > "$fake/runs"; run install
+check "or runs again if it did" '(( code == 1 )) && [[ $calls == *"kill -TERM 14"*"kickstart gui/$UID/local.verso"* ]]'
+print "15 local.verso" > "$fake/runs"; standIn mv '[[ $3 != */Applications/Verso.app ]] || exit 1; /bin/mv "$@"'; run install
+check "one that is gone can’t be opened" '[[ $calls == *"kill -TERM 15"* && $calls != *"open $app"* && $calls != *kickstart* ]]'
 check "if that fails as well, the old one is kept, and how to get it back is said" '(( code == 1 )) && [[ ! -e $app && $output == *"It is safe"* ]]'
 rm "$home/stand-ins/mv"; eval "$(grep "^        mv " "$room/output.txt")"
 check "and that works" '[[ -e $app/Contents/Resources/old ]]'
@@ -314,7 +318,7 @@ drawn; run uninstall
 check "the pictures drawn ahead of time are gone, with their folders" '[[ -d $home/Library/Caches && ! -e $home/Library/Caches/local.verso ]]'
 check "the app, its start at login and the command are gone" '(( code == 0 )) && [[ ! -e $app && ! -e $agent && ! -L $home/opt/homebrew/bin/verso ]]'
 check "it was asked to quit, and macOS was told" '[[ $calls == *"kill -TERM 21"* && $calls == *"bootout gui/$UID/local.verso"* ]]'
-check "the data is still there, and that is said" '[[ -f "$data/Voice/a note.m4a" && $output == *"still in"* ]]'
+check "the data is still there, and that is said" '[[ -f "$data/Voice/a note.m4a" && $output == *"still in"*"Keychain"* ]]'
 check "and the Keychain was not touched" '[[ $calls != *security* && $(wc -l < "$fake/keychain") -eq 6 ]]'
 
 part="what belongs to others"
@@ -344,6 +348,11 @@ check "everything is gone" '(( code == 0 )) && [[ ! -e $app && ! -e $agent && ! 
 check "it says before what will go" '[[ ${output[(i)for good]} -lt ${output[(i)Removed]} && $output == *"Application Support/Verso"* && $output == *Keychain* ]]'
 check "in the Keychain only what is Verso’s" '[[ $(<"$fake/keychain") == "Verso 1a2b|Verso watch"$'"'\\n'"'"Verso|Something else"$'"'\\n'"'"Other|Verso watch" ]]'
 check "the rest of the Library is untouched" '[[ -d $home/Library/LaunchAgents && -d "$home/Library/Application Support" ]]'
+
+all "something can’t be removed"
+mkdir -p "$home/usr/local/bin"; command "$home/usr/local/bin/verso" "$app/Contents/Helpers/verso"; chmod 500 "$home/usr/local/bin"; answer delete; chmod 700 "$home/usr/local/bin"
+check "all the rest goes" '(( code == 1 )) && [[ ! -e $app && ! -e $agent && ! -e $data && ! -L $home/opt/homebrew/bin/verso && $(<"$fake/keychain") != *"Verso|Verso watch"* ]]'
+check "and it is said, with what helps" '[[ -L $home/usr/local/bin/verso && $output == *"$home/usr/local/bin/verso couldn’t be removed"*"sudo rm"* && $output == *"Removed: the app, its start at login, the verso command, your data."* ]]'
 
 fresh "the data is somewhere else"
 mkdir -p "$room/other disk" "${data:h}"; print x > "$room/other disk/verso.sqlite"; ln -s "$room/other disk" "$data"; answer delete

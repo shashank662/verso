@@ -16,10 +16,13 @@ cd -- "${self:h}"
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 
 room=    # where an update is put together, while there is one. Only ever a folder that this run has made
-# Says what is wrong and what helps. Whatever was only half done is cleared away.
+closed=    # an update has asked Verso to quit
+# Says what is wrong and what helps. Whatever was only half done is cleared away, and an update that fails leaves you with the old
+# one running, as before.
 stop() {
-    [[ -z $room ]] || rm -rf -- "$room"
+    [[ -z $room ]] || rm -rf -- "$room" || true
     print -ru2 -- $'\n'"$1"
+    if [[ -n $closed && -z $(running) ]] && isVerso "$target"; then start || true; fi
     exit 1
 }
 trap 'stop "Stopped."' INT TERM HUP
@@ -92,6 +95,9 @@ quit() {
     repeat 40; do [[ -n $(running) ]] || return 0; sleep 0.25; done
     stop "Verso is still running, so nothing was changed. Quit it with a right-click on the figure, then run this again."
 }
+
+# With "Start at login" on, macOS brings Verso back after a crash, but only if macOS has started it.
+start() { outside launchctl kickstart "gui/$UID/local.verso" 2>/dev/null || outside open "$target"; }
 
 # MARK: Building
 
@@ -183,7 +189,7 @@ replaceApp() {
         fi
         stop "The new Verso couldn’t be put into place. Nothing was changed."
     fi
-    rm -rf -- "$room"
+    rm -rf -- "$room" || true    # the new one is in place whatever happens to the old one
     room=
     trap 'stop "Stopped."' INT TERM HUP
 }
@@ -275,13 +281,14 @@ install() {
     mkdir -p -- "${target:h}"
     room=$(mktemp -d "${target:h}/.verso-update.XXXXXX" 2>/dev/null) || stop "Nothing can be written into ~/Applications. Nothing was changed."
     ditto build/Verso.app "$room/new.app" && codesign --verify --strict "$room/new.app" || stop "Verso couldn’t be copied into ~/Applications. Nothing was changed. Is the disk full?"
+    closed=$(running)
     quit
     checkTarget
     replaceApp "$room/new.app" "$target"
+    closed=
     clearLeftovers || true
 
-    # With "Start at login" on, macOS brings Verso back after a crash, but only if macOS has started it.
-    if outside launchctl kickstart "gui/$UID/local.verso" 2>/dev/null || outside open "$target"; then
+    if start; then
         print -r -- "Verso is $news and on your screen. Click the figure to open it, right-click it for everything else."
     else print -r -- "Verso is $news, but didn’t start. Open it in ~/Applications."; fi
 }
@@ -309,26 +316,32 @@ clearReady() {
     rmdir -- "$ready/Ready" "$ready" 2>/dev/null || true
 }
 
+# What can't be removed is said, with what helps, and doesn't keep the rest from going.
+remove() {
+    if rm -rf -- "$1" 2>/dev/null; then removed+=("$2"); else print -r -- "$1 couldn’t be removed. $3"; code=1; fi
+}
+
 uninstall() {
-    local link removed=()
+    local link code=0 removed=()
     [[ ${1:-} != --data ]] || confirm
     quit
-    if isVerso "$target"; then rm -rf -- "$target"; removed+=("the app")
+    if isVerso "$target"; then remove "$target" "the app" "Move it to the Trash in Finder."
     elif [[ -e $target || -L $target ]]; then print "Verso.app in ~/Applications isn’t this one, so it stays."; fi
     outside launchctl bootout "gui/$UID/local.verso" 2>/dev/null || true
-    clearReady
-    if isAgent; then rm -f -- "$agent"; removed+=("its start at login"); fi
-    for link in $links; do if isCommand "$link"; then rm -f -- "$link"; removed+=("the verso command"); fi; done
+    clearReady || true
+    if isAgent; then remove "$agent" "its start at login" "Move it to the Trash in Finder."; fi
+    for link in $links; do if isCommand "$link"; then remove "$link" "the verso command" "This does it: sudo rm ${(q-)link}"; fi; done
 
     if [[ ${1:-} == --data ]]; then
-        if isData; then rm -rf -- "$data"; removed+=("your data")
+        if isData; then remove "$data" "your data" "Move what is left of it to the Trash in Finder."
         elif [[ -e $data || -L $data ]]; then print "~/Library/Application Support/Verso isn’t a folder of this Verso, so it stays."; fi
         # They mean nothing without the data. Service and label are those of Secrets.swift, and one is removed at a time.
         repeat 1000; do outside security delete-generic-password -s Verso -l "Verso watch" >/dev/null 2>&1 || break; done
-        if outside security find-generic-password -s Verso -l "Verso watch" >/dev/null 2>&1; then print "Some tokens could not be removed. Open Keychain Access and look for “Verso watch”."; fi
+        if outside security find-generic-password -s Verso -l "Verso watch" >/dev/null 2>&1; then print "Some tokens could not be removed. Open Keychain Access and look for “Verso watch”."; code=1; fi
     fi
-    if (( $#removed )); then print -r -- "Removed: ${(j:, :)removed}."; else print "There was nothing to remove."; fi
-    if [[ ${1:-} != --data ]] && isData; then print "What you wrote down is still in ~/Library/Application Support/Verso. To remove that as well: ./build.sh uninstall --data"; fi
+    if (( $#removed )); then print -r -- "Removed: ${(j:, :)removed}."; elif (( ! code )); then print "There was nothing to remove."; fi
+    if [[ ${1:-} != --data ]] && isData; then print "What you wrote down is still in ~/Library/Application Support/Verso, and tokens you gave to Verso are still in the Keychain. To remove both: ./build.sh uninstall --data"; fi
+    return $code
 }
 
 case "$*" in
