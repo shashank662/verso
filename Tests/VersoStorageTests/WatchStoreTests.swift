@@ -173,7 +173,7 @@ final class WatchStoreTests: HomeTest {
             let watch = try #require(store.addWatch(name: "Watch \(i)", source: page, rule: .changes))
             try store.db.transaction {
                 for _ in 0..<Store.perWatch {
-                    try store.db.run("INSERT INTO alerts (watch_id, title, level, created_at) VALUES (?, 'New', 'info', ?)", watch, thisSecond)
+                    try store.db.run("INSERT INTO alerts (watch_id, title, body, created_at) VALUES (?, 'New', '', ?)", watch, thisSecond)
                 }
             }
         }
@@ -181,6 +181,7 @@ final class WatchStoreTests: HomeTest {
         let total = store.watches.count * Store.perWatch
         #expect(store.alerts.count == Store.unreadLimit && store.unreadAlerts(butOf: []) == total)
         store.markAlertsSeen()
+        #expect(store.unreadAlerts(butOf: []) == total - Store.unreadLimit, "the rest still count while the first page is open")
         store.clearAlerts()
         #expect(store.alerts.count == total - Store.unreadLimit && store.alerts.allSatisfy { !$0.seen })
     }

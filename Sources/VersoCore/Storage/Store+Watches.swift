@@ -157,7 +157,7 @@ extension Store {
     /// Only a full page needs another look. Even the number must leave out private mail during work.
     public func unreadAlerts(butOf waiting: Set<Int>) -> Int {
         let unread = alerts.filter { !$0.seen }
-        if unread.count >= Self.unreadLimit,
+        if alerts.count >= Self.unreadLimit,
            let total = try? db.first("""
                SELECT COUNT(*) FROM alerts WHERE seen = 0 AND \(Self.availableAlerts)
                AND (silent = 0 OR id IN (SELECT value FROM json_each(?)))
