@@ -30,7 +30,7 @@ final class RestTests: HomeTest {
         var counts = [String]()
         engine.welcomeBack = { _, kinds in counts.append(WorkNews.summary(kinds)) }
         engine.start()
-        engine.checkNow(id)
+        engine.checkAfterSave(id)
         #expect(!engine.isChecking(id))
         var state = WatchState()
         state.seenItems = []; state.failures = 1
@@ -52,6 +52,32 @@ final class RestTests: HomeTest {
         engine.checkNow(id)
         await eventually("the same answer changes nothing") { !engine.isChecking(id) }
         #expect(counts.count == 1 && store.alerts.count == 8)
+    }
+
+    @Test func aCheckByHandAnswersQuietly() async throws {
+        let store = try openStore(), line = Line(), secrets = MemorySecrets()
+        let engine = WatchEngine(store: store, checker: Checker(mail: line), secrets: secrets)
+        defer { engine.stop() }
+        let source = WatchSource.mail(address: "me@example.com", picks: .init(profile: .work))
+        var state = WatchState()
+        state.seenItems = []
+        let id = try #require(store.addWatch(name: "Work", source: source, rule: .everything, headerVersion: 1, state: state))
+        secrets.set(["app-password": "abcdefghijklmnop"], for: id, at: source.address ?? "")
+        engine.resting = { _ in true }
+        engine.opens = { _ in .now + 3600 }
+        engine.announce = { _ in Issue.record("A manual check during leave should stay quiet") }
+        engine.welcomeBack = { _, _ in Issue.record("Still on leave") }
+        engine.start()
+        #expect(!engine.isChecking(id))
+        engine.checkNow(id)
+        #expect(engine.isChecking(id))
+        engine.hoursChanged()
+        await line.release()
+        await eventually("the manual check finishes") { !engine.isChecking(id) }
+        #expect(await line.calls == 1)
+        #expect(store.watches.first?.checkedAt != nil && !store.alerts.isEmpty)
+        engine.hoursChanged()
+        #expect(!engine.isChecking(id))
     }
 
     @Test func meetingsComeTogether() {

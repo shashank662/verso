@@ -35,11 +35,11 @@ public final class WatchEngine {
     /// Wi-Fi needs a moment after waking.
     var wakePause: TimeInterval = 5
 
-    private struct Check { let number: Int, work: Task<CheckResult, Never> }
+    private struct Check { let number: Int, manual: Bool, work: Task<CheckResult, Never> }
     private var timer: (any DispatchSourceTimer)?
     private var running: [Int: Check] = [:]
     private var started = 0
-    private var queue: [Int] = []
+    private var queue: [(id: Int, manual: Bool)] = []
     private var found: [Alert] = []
     private var isRunning = false
     private var isAsleep = false
@@ -174,7 +174,7 @@ public final class WatchEngine {
     /// The hours that belong to work were changed, or somebody says that it is something else now.
     public func hoursChanged() {
         guard isActive else { return }
-        for watch in store.watches where running[watch.id] != nil && resting(watch) {
+        for watch in store.watches where running[watch.id]?.manual == false && resting(watch) {
             running.removeValue(forKey: watch.id)?.work.cancel()
         }
         runDue()
@@ -191,7 +191,7 @@ public final class WatchEngine {
             let slack = min(30, max(0, min(planned, watch.every)) * 0.1)
             // Further ahead than any wait gets: it was booked while the clock was wrong.
             let isNonsense = next > now.addingTimeInterval(3 * max(watch.every, 86400))
-            if next <= now.addingTimeInterval(slack) || isNonsense { queue.append(watch.id) }
+            if next <= now.addingTimeInterval(slack) || isNonsense { queue.append((watch.id, false)) }
         }
         pump()
         schedule()
@@ -213,9 +213,10 @@ public final class WatchEngine {
 
     private func pump() {
         while isActive, running.count < Self.maxAtOnce, !queue.isEmpty {
-            let id = queue.removeFirst()
+            let (id, manual) = queue.removeFirst()
             // The hours or profile may have changed while the other checks ran.
-            guard let watch = store.watches.first(where: { $0.id == id }), !watch.paused, !watch.source.isInstant, waits(watch) == nil else { continue }
+            guard let watch = store.watches.first(where: { $0.id == id }), !watch.paused, !watch.source.isInstant,
+                  waits(watch) == nil || manual && resting(watch) else { continue }
             let etag = watch.state.value == nil ? nil : watch.state.etag
             var known = watch.state
             if returning(watch) { known.catchingUp = true }
@@ -230,7 +231,7 @@ public final class WatchEngine {
                 return await checker.check(watch.source, headers: headers, etag: etag, known: known)
             }
             started += 1
-            let check = Check(number: started, work: work)
+            let check = Check(number: started, manual: manual, work: work)
             running[id] = check
             Task { [weak self] in
                 let result = await work.value
@@ -245,7 +246,8 @@ public final class WatchEngine {
         guard !found.isEmpty else { return }
         // A watch or its old mailbox may have gone while another check was still running.
         let saved = Set(store.alerts.map(\.id))
-        let alerts = found.filter { saved.contains($0.id) }
+        let restingIDs = Set(store.watches.filter(resting).map(\.id))
+        let alerts = found.filter { saved.contains($0.id) && !($0.watchID.map(restingIDs.contains) ?? false) }
         found = []
         let back = alerts.filter { caughtUp[$0.id] != nil }
         let kinds = back.compactMap { caughtUp[$0.id] }
@@ -258,11 +260,11 @@ public final class WatchEngine {
     }
 
     private func finished(_ started: Watch, _ result: CheckResult, _ number: Int) {
-        guard running[started.id]?.number == number else { return }    // dropped by `stop` or `sleep`
+        guard let check = running[started.id], check.number == number else { return }    // dropped by `stop` or `sleep`
         running[started.id] = nil
         // Edited, paused or deleted while the check was under way: the answer is to a question nobody is asking any more.
         if let watch = store.watches.first(where: { $0.id == started.id }), watch.source == started.source, watch.rule == started.rule,
-           watch.headerVersion == started.headerVersion, !watch.paused, !resting(watch) {
+           watch.headerVersion == started.headerVersion, !watch.paused, check.manual || !resting(watch) {
             apply(result, to: watch)
             if watch.source.forge != nil { checkedForge?() }
         }
@@ -299,7 +301,7 @@ public final class WatchEngine {
         // On returning, keep each link and set of to-dos in the list, even when the bubble only gives totals.
         let drafts = back && draft != nil && !fresh.isEmpty ? fresh.map(\.alert) : draft.map { [$0] } ?? []
         let saved = store.record(watch.id, state: state, drafts: drafts, sample: sample, text: text, next: now.addingTimeInterval(delay), now: now)
-        guard !saved.isEmpty, draft?.silent != true, !isMuted(watch, now) else { return }
+        guard !saved.isEmpty, draft?.silent != true, !resting(watch), !isMuted(watch, now) else { return }
         if back {
             for (index, alert) in saved.reversed().enumerated() {
                 caughtUp[alert.id] = WorkNews(watch.source, index < fresh.count ? fresh[fresh.count - 1 - index] : nil)
@@ -316,14 +318,18 @@ public final class WatchEngine {
 
     private func isMuted(_ watch: Watch, _ now: Date) -> Bool { watch.mutedUntil.map { $0 > now } ?? false }
 
-    /// The "Check now" button, and a watch that is new or was edited. Not before it is its turn: nobody would hear what it finds.
-    public func checkNow(_ id: Int) {
-        guard isActive, let watch = store.watches.first(where: { $0.id == id }), !watch.source.isInstant, !isChecking(id), waits(watch) == nil else { return }
-        queue.insert(id, at: 0)
+    /// Only an explicit request can interrupt a day off. Saving a watch still waits for its turn.
+    public func checkNow(_ id: Int) { request(id, manual: true) }
+    public func checkAfterSave(_ id: Int) { request(id, manual: false) }
+
+    private func request(_ id: Int, manual: Bool) {
+        guard isActive, let watch = store.watches.first(where: { $0.id == id }), !watch.paused, !watch.source.isInstant,
+              !isChecking(id), waits(watch) == nil || manual && resting(watch) else { return }
+        queue.insert((id, manual), at: 0)
         pump()
     }
 
-    public func isChecking(_ id: Int) -> Bool { running[id] != nil || queue.contains(id) }
+    public func isChecking(_ id: Int) -> Bool { running[id] != nil || queue.contains { $0.id == id } }
     /// Nothing under way and nothing booked, so the processor can sleep.
     var isIdle: Bool { timer == nil && pause == nil && running.isEmpty && queue.isEmpty && busyFiles.isEmpty }
 

@@ -16,6 +16,7 @@ final class PinDesk {
     private let secrets: any Secrets
     @ObservationIgnored var get: Pin.Source.Get = { try await Fetcher.shared.get($0, headers: $1) }
     @ObservationIgnored private var work: Task<Void, Never>?
+    @ObservationIgnored private var manual = false
     @ObservationIgnored private var stopped = false
     @ObservationIgnored var clock: () -> Date = { .now }
     @ObservationIgnored private var last = Date.distantPast
@@ -101,9 +102,9 @@ final class PinDesk {
         return source
     }
 
-    private var rests: Bool { prefs.calendarChoices.restsUntil(at: clock(), calendar: store.calendar) != nil }
-    func hoursChanged() { if rests { cancel(); picking = nil } }
-    var visible: [Pin] { rests ? [] : prefs.pins.filter { watch($0.server) != nil } }
+    var restsUntil: Date? { prefs.calendarChoices.restsUntil(at: clock(), calendar: store.calendar) }
+    func hoursChanged() { if restsUntil != nil && !manual { cancel() } }
+    var visible: [Pin] { prefs.pins.filter { watch($0.server) != nil } }
     private func reading(_ pin: Pin) -> Reading? {
         guard let reading = readings[pin], let watch = watch(pin.server), watch.id == reading.watch, watch.headerVersion == reading.version else { return nil }
         return reading
@@ -111,7 +112,10 @@ final class PinDesk {
     func state(_ pin: Pin) -> Pin.State? { reading(pin)?.state }
     func word(_ pin: Pin) -> String {
         let host = forge(pin.server)
-        guard let word = state(pin)?.word else { return reading(pin)?.problem == nil ? "Asking \(host.name)…" : "Unknown" }
+        guard let word = state(pin)?.word else {
+            if restsUntil != nil && !asking { return "Not checked" }
+            return reading(pin)?.problem == nil ? "Asking \(host.name)…" : "Unknown"
+        }
         return host == .github && word == "No pipeline yet" ? "No workflow yet" : word
     }
     func problem(now: Date) -> String? {
@@ -125,20 +129,21 @@ final class PinDesk {
     func wake() { if !stopped { asleep = false } }
     func stop() { stopped = true; sleep() }
 
-    func look(ifOlderThan age: TimeInterval = 0, automatically: Bool = false) {
-        guard !asking, !asleep, !prefs.pins.isEmpty else { return }
+    /// `manual` is somebody asking for it. That also counts on a day off, but never before the server allows it again.
+    func look(ifOlderThan age: TimeInterval = 0, manual: Bool = false, automatically: Bool = false) {
+        guard !asking, !asleep, !prefs.pins.isEmpty, manual || restsUntil == nil else { return }
         let pins = visible.filter { pin in
             guard let key = account(pin.server), ready(key) else { return false }
-            // “Look again” can retry an ordinary failure, but never before Retry-After.
             return !automatically && age == 0 || (reading(pin)?.retry ?? .distantPast) <= clock()
         }
         guard !pins.isEmpty, age == 0 || clock().timeIntervalSince(last) >= age || pins.contains(where: { reading($0) == nil }) else { return }
         asking = true
+        self.manual = manual
         let groups = Dictionary(grouping: pins, by: \.server)
         work = Task {
             await withTaskGroup(of: (Watch, Pin.Answers).self) { group in
                 for (server, pins) in groups {
-                    guard !rests, let watch = watch(server) else { continue }
+                    guard !Task.isCancelled, manual || restsUntil == nil, let watch = watch(server) else { continue }
                     let source = source(watch)
                     group.addTask { (watch, await source.look(pins)) }
                 }
@@ -215,7 +220,7 @@ final class PinDesk {
     func hasList(_ account: Account) -> Bool { lists.keys.contains { $0.account == account } }
 
     private func current(_ key: Account) -> Bool {
-        !Task.isCancelled && !asleep && !rests && picking == key.server && account(key.server) == key
+        !Task.isCancelled && !asleep && picking == key.server && account(key.server) == key
     }
 
     func people(_ key: Account) async {
@@ -279,7 +284,7 @@ final class PinDesk {
             guard prefs.pins == list else { return }
             // Still among the suggestions, so how it is doing can still be seen.
             if !lists.values.contains(where: { $0.pins.contains(pin) }) { readings[pin] = nil }
-            if asking { cancel(); look() }
+            if asking { cancel(); look(manual: true) }
             model.say(forge(pin.server).run.capitalized + " unpinned") { [weak self] in self?.insert(pin, at: index) }
         } else if list.count == Pin.limit { model.say("You can pin up to eight \(forge(pin.server).run)s.") }
         else { insert(pin, at: list.count) }
@@ -291,7 +296,7 @@ final class PinDesk {
         list.insert(pin, at: min(index, list.count))
         prefs.savePins(list)
         cancel()
-        look()
+        look(manual: true)
     }
 
     // MARK: The figure’s menu

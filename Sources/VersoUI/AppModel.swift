@@ -519,10 +519,6 @@ public final class AppModel {
     }
 
     func pickPipeline(_ server: String? = nil, pipelines: Bool = false) {
-        if let back = prefs.calendarChoices.restsUntil(at: .now, calendar: calendar) {
-            say("It’s a day off. Pipelines return \(Due(back, hasTime: true, calendar: calendar).label(now: .now, calendar: calendar)).")
-            return
-        }
         if pins == nil { pins = PinDesk(store, prefs, engine) }
         // Where the pins are, so that they are what can be seen afterwards.
         (watchPage, watchFilter) = (.list, Filter())
@@ -621,7 +617,7 @@ public final class AppModel {
         editingWatch = nil
         watchPage = .list
         askToNotify()
-        engine.checkNow(id)
+        engine.checkAfterSave(id)
         return true
     }
 
@@ -677,7 +673,7 @@ public final class AppModel {
         }
     }
     func value(of watch: Watch) -> String? {
-        guard opens(watch, after: max(now, .now)) == nil, watch.rule != .outage || watch.state.holds != true else { return nil }
+        guard opens(profile(of: watch), after: max(now, .now)) == nil, watch.rule != .outage || watch.state.holds != true else { return nil }
         return watch.state.value
     }
 

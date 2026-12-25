@@ -50,6 +50,18 @@ extension Drive {
         expect(await hands.click("Save day"), "saving a day by hand")
         await eventually("the day is there") { prefs.calendarChoices.daysOff.first?.title == "A long weekend" }
         expect(model.rest(.wispr) != nil && model.rest(.site(url: "https://example.invalid")) == nil, "meeting notes rest and sites carry on")
+        let git = PretendGitLab(), desk = try git.connect(controller), pin = git.pin(0)
+        prefs.savePins([pin])
+        desk.look()
+        expect(!desk.asking && desk.visible == [pin] && desk.restsUntil != nil, "pins stay put without asking on a day off")
+        model.pickPipeline(git.server)
+        expect(desk.picking == git.server, "opening the list still works")
+        desk.picking = nil
+        desk.look(manual: true)
+        await eventually("a refresh by hand gets the state") { desk.state(pin) != nil && !desk.asking }
+        let calls = git.calls
+        controller.engine.checkedForge?()
+        expect(git.calls == calls && !desk.asking && desk.state(pin) != nil, "a background check leaves the last state in place")
         expect(await hands.click("Connect greytHR"), "adding the office calendar")
         expect(await hands.click("Company address"), "only the address is asked for")
         _ = await hands.ready(with: "")

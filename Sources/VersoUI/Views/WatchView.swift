@@ -118,12 +118,7 @@ struct WatchRow: View {
     private var status: (color: Color, text: String) {
         if model.resumeAfterCrash != nil { return (Theme.ink3, "Not watching") }
         if watch.paused { return (Theme.ink3, "Paused") }
-        if let back = model.rest(watch.source) {
-            let day = model.calendar.isDate(back, inSameDayAs: model.now)
-            let style = Date.FormatStyle(calendar: model.calendar, timeZone: model.calendar.timeZone)
-            let when = day ? Due.clock(back, calendar: model.calendar) : back.formatted(style.weekday(.wide))
-            return (Theme.ink2, "Rests until \(when)")
-        }
+        if let back = model.rest(watch.source) { return (Theme.ink2, Self.rest(until: back, model: model)) }
         if watch.rule == .outage, watch.state.holds == true { return (Theme.late, "Down: \(watch.state.problem ?? "not answering")") }
         if let problem = watch.state.problem, watch.state.failures > 0 { return (Theme.warn, problem) }
         if let muted = watch.mutedUntil, muted > model.now { return (Theme.ink3, "Muted until \(Due.clock(muted, calendar: model.calendar))") }
@@ -135,6 +130,13 @@ struct WatchRow: View {
 
     /// When it goes on, if it belongs to the other part of the day. Until then it says nothing here either.
     private var turn: Date? { model.opens(watch) }
+
+    static func rest(until back: Date, model: AppModel) -> String {
+        let day = model.calendar.isDate(back, inSameDayAs: model.now)
+        let style = Date.FormatStyle(calendar: model.calendar, timeZone: model.calendar.timeZone)
+        let when = day ? Due.clock(back, calendar: model.calendar) : back.formatted(style.weekday(.wide))
+        return "Rests until \(when)"
+    }
 
     static func ago(_ date: Date, now: Date) -> String {
         let seconds = now.timeIntervalSince(date)
@@ -167,7 +169,7 @@ struct WatchRow: View {
         .onTapGesture(perform: open)
         .overlay(alignment: .bottomTrailing) {
             RowButtons(when: isHovering) {
-                if model.resumeAfterCrash == nil, !watch.source.isInstant, !watch.paused, model.engine.waits(watch) == nil { IconButton(symbol: "arrow.clockwise", name: "Check now") { model.checkNow(watch.id) } }
+                if model.resumeAfterCrash == nil, !watch.source.isInstant, !watch.paused, model.engine.waits(watch) == nil || model.rest(watch.source) != nil { IconButton(symbol: "arrow.clockwise", name: "Check now") { model.checkNow(watch.id) } }
                 if let server = watch.pinServer, let forge = watch.source.forge { IconButton(symbol: "pin", name: "\(forge.runs) of \(watch.name)…") { model.pickPipeline(server) } }
                 IconButton(symbol: watch.paused ? "play" : "pause", name: watch.paused ? "Resume" : "Pause") { var changed = watch; changed.paused.toggle(); model.store.updateWatch(changed) }
                 LabelButton(labels: watch.labels, known: model.store.allLabels) { var changed = watch; changed.labels = $0; model.store.updateWatch(changed) }

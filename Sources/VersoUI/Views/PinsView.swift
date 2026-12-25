@@ -38,6 +38,9 @@ struct PinsView: View {
         VStack(spacing: 0) {
             HStack {
                 Text(title).font(Theme.smallStrong).foregroundStyle(Theme.ink2)
+                if let back = desk.restsUntil {
+                    Text(WatchRow.rest(until: back, model: model)).font(Theme.small).foregroundStyle(Theme.ink2)
+                }
                 Spacer()
                 IconButton(symbol: "plus", name: "All \(title.lowercased())…", tint: model.accent.color, size: 22) { model.pickPipeline(pipelines: true) }
             }
@@ -96,7 +99,7 @@ private struct PinRow: View {
                     Divider()
                     Button(action) { desk.toggle(pin, model: model) }
                     if inWatch {
-                        Button("Look again") { desk.look() }
+                        Button("Look again") { desk.look(manual: true) }
                         Button("All \(forge.run)s…") { model.pickPipeline(pin.server, pipelines: true) }
                     }
                 }
@@ -221,17 +224,19 @@ struct PinPicker: View {
         var name: String? = nil, text = ""
     }
     private var active: PinDesk.ListKey? { model.isOpen && !desk.asleep && model.tab == .watch && !model.showsSettings && !model.isSearching ? key : nil }
-    private var look: Look? { active.map { Look(key: $0, tick: model.now, name: page.requests ? nil : desk.username($0)) } }
+    /// During leave only opening the picker, changing the selection or searching asks again.
+    @State private var tick = Date.distantPast
+    private var look: Look? { active.map { Look(key: $0, tick: tick, name: page.requests ? nil : desk.username($0)) } }
     private var search: Look? {
         guard !query.isEmpty, link || author == .everyone else { return nil }
-        return active.map { Look(key: $0, tick: model.now, text: query) }
+        return active.map { Look(key: $0, tick: tick, text: query) }
     }
     private struct DirectoryLook: Equatable {
         let account: PinDesk.Account, tick: Date
     }
     private var people: DirectoryLook? {
         guard let active, desk.hasList(active.account) || (!page.requests && author == .me && desk.username(active) == nil) else { return nil }
-        return DirectoryLook(account: active.account, tick: model.now)
+        return DirectoryLook(account: active.account, tick: tick)
     }
 
     private func leave(_ next: () -> Void) { desk.picking = nil; next() }
@@ -293,6 +298,7 @@ struct PinPicker: View {
         }
         .padding(.horizontal, Theme.gutter)
         .onAppear { typing = true }
+        .onChange(of: model.now) { if desk.restsUntil == nil { tick = model.now } }
         .onChange(of: desk.servers) { if !desk.servers.contains(server) { desk.picking = desk.servers.first } }
         .task(id: look) { if let look { await desk.load(look.key) } }
         .task(id: people) { if let people { await desk.people(people.account) } }
