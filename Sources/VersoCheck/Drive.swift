@@ -1343,7 +1343,8 @@ enum Drive {
 
     /// Every theme can be read, and its colours are its own however see-through the windows are.
     static func looks() async throws {
-        for palette in Palette.all {
+        let palettes = Palette.all + characterExamples.map(\.palette)
+        for palette in palettes {
             let tones = Tones(palette)
             for (side, name, published, worst) in [(tones.light, "light", palette.light, Tones.glassOverBlack), (tones.dark, "dark", palette.dark, Tones.glassOverWhite)] {
                 let place = "\(palette.title) \(name)", glass = Contrast.mix(side.ground, worst, 1 - Tones.usualOpacity)
@@ -1367,7 +1368,7 @@ enum Drive {
                 let look = Look.shared
                 look.use(palette, opacity: 1)
                 look.use(isDark: name == "dark")
-                let ink = Theme.ink(on: Theme.hex(side.accent)) == .white ? UInt32(0xFFFFFF) : 0x1B1922
+                let ink = Theme.rgb(Theme.ink(on: Theme.hex(side.accent)))
                 expect(Contrast.ratio(side.accent, ink) >= 4.5, "text on buttons reads", place)
                 expect(Contrast.ratio(side.accent, Contrast.mix(side.accent, ink, look.accent.countOpacity)) >= 4.5, "chosen counts read", place)
                 for accent in [look.accent] + [UInt32(0xFFFAEE), 0x0B0820, 0xFF0055].map({ Accent(light: Theme.hex($0), dark: Theme.hex($0)) }) {
@@ -1379,7 +1380,7 @@ enum Drive {
         // What the slider may change, and what it may not.
         let look = Look.shared
         func colors() -> [UInt32] { [look.tones.light, look.tones.dark].flatMap { [$0.ground, $0.raised, $0.hover, $0.ink, $0.ink2, $0.ink3, $0.accent, $0.late, $0.good, $0.warn] + $0.hues } }
-        for palette in Palette.all {
+        for palette in palettes {
             look.use(palette, opacity: 1)
             let solid = colors(), accent = look.accent
             for opacity in [0, 0.1, 0.2, 0.25, 0.31708204049330485, 0.5, Glass.clearest, 0.71, 0.9, 1] {
@@ -1391,6 +1392,8 @@ enum Drive {
         expect([night.ink, night.ink2, night.accent, night.late, night.good, night.warn] == [0xC0CAF5, 0xA9B1D6, 0x7AA2F7, 0xF7768E, 0x9ECE6A, 0xFF9E64], "Tokyo Night has its published colours")
         expect(Glass.opacity(systemTint: 0) == Glass.clearest && Glass.opacity(systemTint: 1) == 1, "the slider covers clear to solid")
         expect((0...1).contains(Glass.systemTint()), "the system setting is read", "\(Glass.systemTint())")
+
+        try await characterPages()
 
         // And on the way through a real window
         let controller = try await makeController(demo: false)
@@ -1415,7 +1418,7 @@ enum Drive {
         }
         let news = SpeechNote(title: "Still here", mood: .warn)
         controller.say(news)
-        for theme in [Palette.ID.catppuccin, .flexoki, .tokyoNight] {
+        for theme in [Palette.ID.catppuccin, .character, .flexoki, .tokyoNight] {
             controller.prefs.theme = theme
             await eventually("the number on the icon goes with the theme") { Look.shared.palette.id == theme && controller.iconWindow.icon.accent == Theme.hex(Look.shared.side.accent) }
             expect(controller.bubble?.balloon.accent == controller.model.accent && controller.bubble?.balloon.tint == news.tint.map { NSColor($0) }, "the same open balloon wears the new colours")

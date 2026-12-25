@@ -132,6 +132,9 @@ extension Drive {
         await click("Character Robin", controller)
         await eventually("choosing somebody changes him right away", seconds: 20) { prefs.persona.name == "Robin" && !model.isDressing && icon.icon.stance.height > 20 }
         await eventually("the chosen character is visible at rest") { !(icon.icon.art is MascotLayer) && icon.icon.art.contents != nil }
+        await eventually("the first theme previews the chosen character") {
+            Look.shared.palette.title == "Robin" && hands.find("Theme Robin", role: "AXButton") != nil
+        }
         expect(!icon.isPerforming && controller.notes.isEmpty && prefs.poses["hello"] != nil, "the greeting is available without an automatic introduction")
         expect(window.isOpen && window.home == place && page(controller) == 1 && model.remark == nil, "while the page stays as it is", "\(place) \(window.home)")
 

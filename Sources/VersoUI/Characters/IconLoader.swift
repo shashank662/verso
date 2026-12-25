@@ -201,6 +201,10 @@ public enum IconLoader {
     static func swatch(_ image: CGImage) -> [UInt32] {
         guard let small = Bitmap(width: 96, height: 96, space: Bitmap.sRGB) else { return [] }
         small.draw(image)
+        // A single dropped picture can still have a flat backdrop. Leave a solid swatch alone.
+        if !small.isCutOut, let backdrop = small.backdrop(), small.edgeShare(of: backdrop) == 1, small.clear(backdrop) == 0 {
+            small.draw(image)
+        }
         return small.copy()
     }
 

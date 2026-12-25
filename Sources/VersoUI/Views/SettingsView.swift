@@ -412,7 +412,7 @@ struct ColourMenu: View {
             .scrollBounceBehavior(.basedOnSize)
             .frame(height: min(240, CGFloat(choices.count) * 24))
         }
-        .padding(6).frame(width: 232).background(Theme.raised)
+        .padding(6).frame(width: 264).background(Theme.raised)
     }
 
     private func option(_ choice: CharacterTheme?) -> some View {

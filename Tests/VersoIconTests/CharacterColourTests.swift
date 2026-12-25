@@ -36,6 +36,8 @@ extension CharacterColourTests {
                 pen.box(rgb(detail), 0, 0, width, 96)
             })
         }
+        let onBlue = draw(96, 96, background: rgb(0x0000ff)) { $0.box(rgb(0xff0000), 30, 30, 36, 36) }
+        #expect(CharacterColours.sample(onBlue).accent == 0xff0000)
         #expect(sample(0x222222, 0xff0000, 2) == .quiet)
         #expect(sample(0x222222, 0xff0000, 3).accent == 0xff0000)
         #expect(sample(0x888888, 0xff0000, 40).ground == CharacterColours.quiet.ground)
@@ -61,6 +63,15 @@ extension CharacterColourTests {
                     }
                 }
             }
+        }
+    }
+}
+
+extension CharacterColourTests {
+    @Test func midToneAccentsHaveLegibleButtonText() {
+        for fill: UInt32 in [0xff5d5d, 0x777777, 0x767676, 0x0060ff] {
+            let ink = Theme.rgb(Theme.ink(on: Theme.hex(fill)))
+            #expect(Contrast.ratio(ink, fill) >= 4.5)
         }
     }
 }

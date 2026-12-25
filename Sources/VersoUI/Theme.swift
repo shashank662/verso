@@ -47,12 +47,11 @@ enum Theme {
         return byte(c.redComponent) << 16 | byte(c.greenComponent) << 8 | byte(c.blueComponent)
     }
 
-    /// Black or white, whichever reads better on a colour.
+    /// White on deep colours. On mid-tones even the usual dark ink may need a little more black.
     nonisolated static func ink(on color: NSColor) -> NSColor {
-        let c = color.usingColorSpace(.sRGB) ?? color
-        func linear(_ v: CGFloat) -> CGFloat { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
-        let luminance = 0.2126 * linear(c.redComponent) + 0.7152 * linear(c.greenComponent) + 0.0722 * linear(c.blueComponent)
-        return luminance > 0.30 ? hex(0x1B1922) : .white
+        let fill = rgb(color)
+        if Contrast.ratio(fill, 0xFFFFFF) >= 4.5 { return .white }
+        return hex(Contrast.legible(0x1B1922, on: [fill]))
     }
 
     /// Each label keeps its colour everywhere, worked out from its name.
