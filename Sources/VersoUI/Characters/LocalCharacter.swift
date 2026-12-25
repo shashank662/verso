@@ -33,9 +33,9 @@ struct LocalCharacter: Identifiable, Sendable {
                     return same
                 }
                 guard let image = IconLoader.thumbnail(idle, side: 640),
-                      var pixels = SpriteSheet.Pixels(image), SpriteSheet.removeBackdrop(&pixels) else { return nil }
+                      var pixels = SpriteSheet.Pixels(image), SpriteSheet.removeBackdrop(&pixels) || SpriteSheet.isCutOut(pixels) else { return nil }
                 SpriteSheet.removeLines(&pixels)
-                guard let grid = SpriteSheet.grid(of: pixels), let portrait = SpriteSheet.cut(pixels, grid).first else { return nil }
+                guard let grid = try? SpriteSheet.layout(pixels), let portrait = SpriteSheet.cut(pixels, grid).first else { return nil }
                 seen.insert(key)
                 return LocalCharacter(sheets: set, isBundled: isBundled, changed: changed, portrait: portrait)
             }

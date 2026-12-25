@@ -160,7 +160,7 @@ public final class Controller {
     }
 
     private func pickUp() {
-        Task { await model.findLocalCharacters() }
+        Task { await pictures.tidy(); await model.findLocalCharacters() }
         Task { await voice.pickUp() }
         model.ask.pickUp()
     }
@@ -1078,7 +1078,7 @@ public final class Controller {
                 let report = await pictures.install(set, for: who, revision: revision)
                 guard !Task.isCancelled else { return }
                 if let problem = report.problem {
-                    warnings.append(.init(name: set.name, problem: problem, files: report.refused))
+                    warnings.append(.init(name: set.name, problem: problem, files: report.refused, reason: report.reason))
                 }
                 if !whole, who == current, previewMove == nil { previewMove = report.learned.first { $0.rounds != nil } }
                 if let pose = report.preview { preview = (who, pose) }

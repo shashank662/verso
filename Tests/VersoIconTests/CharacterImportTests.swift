@@ -213,3 +213,109 @@ final class CharacterImportTests {
         try checkFiles()
     }
 }
+
+extension CharacterImportTests {
+    @Test func theCopyOutlivesTheLinkAndTheOriginal() async throws {
+        let link = home.root.appending(path: "link.png")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
+        let name = try await Controller.importPicture(link, pose: .done, into: home.icon, background: .keep).get()
+        try FileManager.default.removeItem(at: source)
+        _ = try IconLoader.load(home.icon.appending(path: name), size: 76, scale: 2, background: .keep)
+    }
+
+    @Test func foldersAndLargeFilesNeverReachTheDestination() async throws {
+        let huge = home.root.appending(path: "huge.png")
+        try Data().write(to: huge)
+        let handle = try FileHandle(forWritingTo: huge)
+        try handle.truncate(atOffset: UInt64(IconLoader.maxFileBytes + 1))
+        try handle.close()
+        for file in [huge, home.root] {
+            let result = await Controller.importPicture(file, pose: .idle, into: home.icon, background: .keep)
+            guard case .failure(.picture(let problem)) = result else { Testing.Issue.record("Expected a picture error"); return }
+            #expect(problem.message == (file == huge ? IconProblem.tooLarge.message : IconProblem.unreadable.message))
+            try checkFiles()
+        }
+    }
+
+    @Test func aPictureKeepsItsOrientation() throws {
+        let stored = draw(600, 400, background: rgb(0x00FF00)) { $0.box(rgb(0xAA3322), 100, 170, 400, 60) }
+        try encode([stored], as: "public.jpeg", quality: 1, orientation: 6).write(to: source)
+        let made = try #require(try SpriteSheet.convert(source, into: home.icon, pose: .idle))
+        let cut = try IconLoader.load(made, size: 100, scale: 1, background: .keep)
+        #expect(cut.pointSize.height > cut.pointSize.width)
+    }
+
+    @Test func failedWritesLeaveNoPicture() async throws {
+        for file in [source, try restingSheet("idle.png")] {
+            let result = await Controller.importPicture(file, pose: .idle, into: source, background: .keep)
+            guard case .failure(.save) = result else { Testing.Issue.record("Expected a save error"); return }
+            try checkFiles()
+        }
+    }
+}
+
+extension CharacterImportTests {
+    private func figures(on ground: Int?, missing: Int? = nil, patterned: Bool = false) throws -> URL {
+        try png(draw(800, 400, background: ground.map { rgb($0) }) { pen in
+            if patterned {
+                for x in stride(from: 0, to: 800, by: 20) { pen.box(rgb(0x999999), Double(x), 0, 10, 400) }
+            }
+            for i in 0..<7 where i != missing {
+                let x = Double(i % 4 * 200 + 100), y = Double(i / 4 * 200)
+                pen.box(rgb(0x3366cc), x - 25, y + 80, 50, 96)
+                pen.disc(rgb(0xffcc88), x, y + 64, 42)
+                pen.box(rgb(0xc04040), x + 20, y + 90 + Double(i) * 6, 35, 14)
+            }
+        }).write(to: source)
+        return source
+    }
+
+    @Test func transparentSheetsAreCutButSinglePicturesStayWhole() throws {
+        #expect(try SpriteSheet.convert(source, into: home.icon, pose: .done) == nil)
+        let file = try #require(try SpriteSheet.convert(figures(on: nil), into: home.icon, pose: .done))
+        let move = try IconLoader.load(file, size: 76, scale: 2, background: .keep)
+        #expect(move.images.count == 7)
+    }
+
+    @Test func badSheetsExplainWhyForBothKindsOfDrop() async throws {
+        for (ground, gap, pattern) in [(0xffffff, nil as Int?, false), (0x999999, nil, false), (0xffffff, nil, true), (0x00ff00, 2, false)] {
+            let file = try figures(on: ground, missing: gap, patterned: pattern)
+            let reason = gap == nil ? "The background has to be plain green" : "Frame 3 is missing"
+            let result = await Controller.importPicture(file, pose: .done, into: home.icon, background: .keep)
+            guard case .failure(let problem) = result else { Testing.Issue.record("Accepted an unusable sheet"); return }
+            #expect(problem.message.contains(reason))
+            let set = Controller.SheetSet(name: "Robin", sheets: [.idle: file])
+            let report = await pictures.install(set, for: set.name, revision: nil)
+            #expect(report.problem == .missingIdle(CheckProblem(problem.message)))
+            try checkFiles()
+        }
+    }
+
+    @Test func tooManyPixelsAreRefusedBeforeCutting() async throws {
+        try hollowPNG(width: 9000, height: 4500).write(to: source)
+        let result = await Controller.importPicture(source, pose: .done, into: home.icon, background: .keep)
+        guard case .failure(let problem) = result else { Testing.Issue.record("Expected a size error"); return }
+        #expect(problem.message.contains("40 megapixels"))
+        try checkFiles()
+    }
+}
+
+extension CharacterImportTests {
+    @Test func cleanupNeedsACompleteListAndAnHour() async throws {
+        let orphan = home.icon.appending(path: "done-0A1B2C3D.png")
+        try Data([1]).write(to: orphan)
+        pictures.replace(.idle, with: source) { _ in }
+        await pictures.finishPictures()
+        await pictures.tidy()
+        #expect(FileManager.default.fileExists(atPath: orphan.path))
+        let saved = store.setting("icon.personas")
+        for invalid in ["[", "[]"] {
+            store.set("icon.personas", invalid)
+            await pictures.tidy(now: .now.addingTimeInterval(3700))
+            #expect(FileManager.default.fileExists(atPath: orphan.path))
+        }
+        store.set("icon.personas", saved)
+        await pictures.tidy(now: .now.addingTimeInterval(3700))
+        try checkFiles()
+    }
+}

@@ -60,6 +60,24 @@ public final class Preferences {
 
     /// Everybody the icon can be, and who it is now. There is always at least one. Everything about a character is in one place,
     /// so changing over is a single step that either happens or doesn't.
+    /// Only a complete list is evidence that nobody owns a picture. This includes the
+    /// single-character format, and a first launch interrupted before saving any settings.
+    var knownPictures: Set<String>? {
+        do {
+            if let text = try store.readSetting("icon.personas") {
+                let list = try JSONDecoder().decode([Persona].self, from: Data(text.utf8))
+                guard !list.isEmpty else { return nil }
+                return Set(list.flatMap(\.files))
+            }
+            var files = Set<String>()
+            if let file = try store.readSetting("icon.file") { files.insert(file) }
+            if let text = try store.readSetting("icon.poses") {
+                files.formUnion(try JSONDecoder().decode([String: String].self, from: Data(text.utf8)).values)
+            }
+            return files
+        } catch { return nil }
+    }
+
     private(set) var personas: [Persona]
     private(set) var personaName: String
     var persona: Persona {

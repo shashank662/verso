@@ -116,3 +116,25 @@ private let kinds = ["GIF", "APNG", "HEICS", "WebP", "AVIF animation", "AVIF", "
         #expect(!IconProblem.unreadable.message.isEmpty && !IconProblem.tooLarge.message.isEmpty && IconProblem.unreadable.message != IconProblem.tooLarge.message)
     }
 }
+
+extension DamagedFileTests {
+    @Test func repeatedTIFFTablesAreRefusedBeforeReadingThem() throws {
+        func small(_ value: Int, _ count: Int) -> [UInt8] { (0..<count).map { UInt8(value >> ($0 * 8) & 255) } }
+        let size = 800_000
+        var bytes: [UInt8] = [0x49, 0x49, 42, 0] + small(8, 4) + small(80, 2)
+        for _ in 0..<80 { bytes += small(273, 2) + small(1, 2) + small(size, 4) + small(0, 4) }
+        bytes += [UInt8](repeating: 0, count: size - bytes.count)
+        let file = Data(bytes)
+        let time = ContinuousClock().measure { #expect(throws: IconProblem.unreadable) { try load(file) } }
+        #expect(time < .milliseconds(100))
+    }
+
+    @Test func aHugePortraitIsRefusedBeforeDecoding() throws {
+        try inFolder { folder in
+            let file = folder.appending(path: "idle.png")
+            try hollowPNG(width: 14000, height: 14000).write(to: file)
+            #expect(throws: IconProblem.tooLarge) { try IconLoader.read(file) }
+            #expect(IconLoader.thumbnail(file, side: 640) == nil)
+        }
+    }
+}

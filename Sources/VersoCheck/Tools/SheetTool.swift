@@ -95,16 +95,21 @@ enum SheetTool {
     }
 
     static func problems(_ url: URL, _ pose: Pose, resting: Bool = false, preview: URL? = nil) throws -> [String] {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil), image.width <= 40_000_000 / max(1, image.height), var pixels = SpriteSheet.Pixels(image) else { return ["This is not a picture that can be opened. Save it as PNG."] }
+        var pixels: SpriteSheet.Pixels
+        do {
+            guard let still = try SpriteSheet.still(IconLoader.read(url)) else { throw IconProblem.unreadable }
+            pixels = still
+        } catch let problem as CheckProblem { return [problem.message] }
+        catch { return [(error as? IconProblem ?? .unreadable).message] }
         let (w, h) = (pixels.width, pixels.height), ratio = Double(w) / Double(h)
         var problems: [String] = []
         if w < 1200 { problems.append("It is only \(w) pixels wide. Make it at least 1600 wide.") }
         if !(1.5...2.6).contains(ratio) { problems.append("It is \(w) x \(h). It has to be a wide picture, 16:9, 2:1 or 21:9.") }
-        guard SpriteSheet.removeBackdrop(&pixels) else { return problems + ["The background is not one flat strong colour. Fill it with pure green #00FF00 right up to the edges, without shadow, gradient or pattern."] }
+        guard SpriteSheet.removeBackdrop(&pixels) || SpriteSheet.isCutOut(pixels) else { return problems + [SpriteSheet.backgroundAdvice] }
         SpriteSheet.removeLines(&pixels)
-        let grid = SpriteSheet.Grid(columns: 4, rows: 2), cells = SpriteSheet.cells(w, h, grid)
+        let grid = SpriteSheet.standard, cells = SpriteSheet.cells(w, h, grid)
         let figures = cells.map { SpriteSheet.isFigure($0, pixels) }
-        for (i, isThere) in figures.enumerated() where isThere != (i < 7) { problems.append(i < 7 ? "Frame \(i + 1) is missing. 4 columns by 2 rows of equal cells, frames 1 to 4 on top, 5 to 7 below." : "The 8th cell, bottom right, has to stay empty: background only.") }
+        for (i, isThere) in figures.enumerated() where isThere != (i < 7) { problems.append(i < 7 ? SpriteSheet.missing(i + 1) : "The 8th cell, bottom right, has to stay empty: background only.") }
         // Whatever reaches the edge of its cell belongs to somebody else, or is cut off.
         func covered(_ xs: Range<Int>, _ ys: Range<Int>) -> Double { var n = 0; for y in ys { for x in xs where pixels.bytes[(y * w + x) * 4 + 3] > 40 { n += 1 } }; return Double(n) / Double(max(xs.count * ys.count, 1)) }
         for (i, cell) in cells.prefix(7).enumerated() where figures[i] {

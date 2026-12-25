@@ -3,6 +3,7 @@ import Foundation
 import ImageIO
 import simd
 import UniformTypeIdentifiers
+import VersoCore
 
 /// Turns a picture with a coloured backdrop, or a whole sheet of frames, into something that can float.
 ///
@@ -49,13 +50,37 @@ enum SpriteSheet {
     /// Imports a still picture if its backdrop is a strong plain colour. Returns the new file, or nil when the picture is
     /// something else and should be used as it is.
     static func convert(_ url: URL, into folder: URL, pose: Pose) throws -> URL? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(source) == 1,
+        try convert(IconLoader.read(url), into: folder, pose: pose)
+    }
+
+    static let maxPixels = 40_000_000
+
+    static func still(_ picture: IconLoader.Picture) throws -> Pixels? {
+        guard let source = picture.source, CGImageSourceGetCount(source) == 1,
               let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = info[kCGImagePropertyPixelWidth] as? Int, let height = info[kCGImagePropertyPixelHeight] as? Int, width > 0, height > 0, width <= 40_000_000 / height,
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil), var pixels = Pixels(image), removeBackdrop(&pixels) else { return nil }
+              let width = info[kCGImagePropertyPixelWidth] as? Int, let height = info[kCGImagePropertyPixelHeight] as? Int, height > 0 else { return nil }
+        guard width <= maxPixels / height else { throw CheckProblem("This sheet is too large. Try one up to \(maxPixels / 1_000_000) megapixels.") }
+        // Leave upright pictures on the original path, with no resampling or colour change.
+        if (info[kCGImagePropertyOrientation] as? Int ?? 1) == 1 {
+            return CGImageSourceCreateImageAtIndex(source, 0, nil).flatMap(Pixels.init)
+        }
+        let options = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: max(width, height),
+                       kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options).flatMap(Pixels.init)
+    }
+
+    static func convert(_ picture: IconLoader.Picture, into folder: URL, pose: Pose) throws -> URL? {
+        guard var pixels = try still(picture) else { return nil }
+        let keyed = removeBackdrop(&pixels)
+        if !keyed && !isCutOut(pixels) {
+            if looksLikeSheet(pixels) { throw CheckProblem(backgroundAdvice) }
+            return nil
+        }
         removeLines(&pixels)
         let frames: [CGImage]
-        if let grid = grid(of: pixels) { frames = cut(pixels, grid, stands: pose != .held) } else if let single = trimmed(pixels) { frames = [single] } else { return nil }
+        if let grid = try layout(pixels) { frames = cut(pixels, grid, stands: pose != .held) }
+        else if keyed, let single = trimmed(pixels) { frames = [single] }
+        else { return nil }
         guard !frames.isEmpty else { return nil }
         var rest = pose == .idle ? restingPoses(frames) : nil
         if let poses = rest, let blink = Blink(poses.map(\.image)), blink.closes { rest = Array(zip(blink.poses, poses.map(\.seconds))) }
@@ -63,6 +88,66 @@ enum SpriteSheet {
         let target = folder.appending(path: "\(pose.rawValue)-\(UUID().uuidString.prefix(8))" + (rest == nil ? ".png" : Resting.mark))
         try write(rest ?? sequence(frames, for: pose), to: target)
         return target
+    }
+
+    static let standard = Grid(columns: 4, rows: 2)
+    static let backgroundAdvice = "The background has to be plain green. Fill it with #00FF00 right to the edges."
+    static func missing(_ frame: Int) -> String { "Frame \(frame) is missing. Put frames 1 to 4 on top and 5 to 7 below." }
+
+    static func isCutOut(_ pixels: Pixels) -> Bool {
+        let w = pixels.width, h = pixels.height
+        return (0..<w).count { pixels.bytes[$0 * 4 + 3] < 40 && pixels.bytes[((h - 1) * w + $0) * 4 + 3] < 40 } > w * 3 / 4
+    }
+
+    /// Never try to erase a white or patterned ground. Look for the signature of the requested
+    /// sheet instead: seven figures away from the edges and an empty last cell.
+    private static func looksLikeSheet(_ pixels: Pixels) -> Bool {
+        let w = pixels.width, h = pixels.height
+        guard w >= 80, h >= 40, (1.5...2.6).contains(Double(w) / Double(h)) else { return false }
+        let boxes = cells(w, h, standard)
+        func color(_ x: Int, _ y: Int) -> Int {
+            let i = (y * w + x) * 4
+            return Int(pixels.bytes[i] >> 5) * 64 + Int(pixels.bytes[i+1] >> 5) * 8 + Int(pixels.bytes[i+2] >> 5)
+        }
+        var ground = Set<Int>()
+        for box in boxes {
+            for x in stride(from: box.x.lowerBound, to: box.x.upperBound, by: max(1, box.x.count / 100)) {
+                ground.insert(color(x, box.y.lowerBound))
+                ground.insert(color(x, box.y.upperBound - 1))
+            }
+            for y in stride(from: box.y.lowerBound, to: box.y.upperBound, by: max(1, box.y.count / 100)) {
+                ground.insert(color(box.x.lowerBound, y))
+                ground.insert(color(box.x.upperBound - 1, y))
+            }
+        }
+        for (index, box) in boxes.enumerated() {
+            var ink = 0, samples = 0
+            for y in stride(from: box.y.lowerBound, to: box.y.upperBound, by: max(1, box.y.count / 48)) {
+                for x in stride(from: box.x.lowerBound, to: box.x.upperBound, by: max(1, box.x.count / 48)) {
+                    samples += 1
+                    if !ground.contains(color(x, y)) { ink += 1 }
+                }
+            }
+            if (ink > samples / 25) != (index < 7) { return false }
+        }
+        return true
+    }
+
+    /// A hole in a seven-frame sheet can make a coarser grid look valid. Check for it
+    /// before accepting a column containing two drawings as a single picture.
+    static func layout(_ pixels: Pixels) throws -> Grid? {
+        let found = grid(of: pixels)
+        if (found.map { $0.columns * $0.rows } ?? 1) < 8 {
+            let boxes = cells(pixels.width, pixels.height, standard)
+            let filled = boxes.map { isFigure($0, pixels) }
+            if filled.last == false, filled.count(where: { $0 }) == 6, let gap = filled.firstIndex(of: false),
+               boxes.enumerated().allSatisfy({ index, cell in
+                   guard filled[index], let ink = pixels.content(in: cell) else { return true }
+                   return ink.x.lowerBound > cell.x.lowerBound && ink.x.upperBound < cell.x.upperBound
+                       && ink.y.lowerBound > cell.y.lowerBound && ink.y.upperBound < cell.y.upperBound
+               }) { throw CheckProblem(missing(gap + 1)) }
+        }
+        return found
     }
 
     // MARK: The backdrop

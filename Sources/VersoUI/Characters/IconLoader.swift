@@ -75,7 +75,7 @@ public enum IconProblem: Error, Sendable {
 public enum IconLoader {
     /// The first frame, small. Much cheaper than reading the whole animation.
     static func thumbnail(_ url: URL, side: Int) -> CGImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        guard let source = try? read(url).source else { return nil }
         return CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: side, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary)
     }
 
@@ -101,7 +101,7 @@ public enum IconLoader {
         return IconFrames(images: images, durations: durations, scale: scale.isFinite && scale > 0 ? scale : 1)
     }
 
-    private static func frames(of file: Data, side limit: Int, background: IconBackground, cartoon: Bool, keepPoses: Bool, upscaling: Bool) throws -> ([CGImage], [Double]) {
+    private static func frames(of file: Picture, side limit: Int, background: IconBackground, cartoon: Bool, keepPoses: Bool, upscaling: Bool) throws -> ([CGImage], [Double]) {
         let reel = try Reel(file, side: limit)
         let survey = try Survey(of: reel, removing: background == .remove, keepPoses: keepPoses)
         guard !survey.box.isEmpty else { throw IconProblem.unreadable }
@@ -127,14 +127,32 @@ public enum IconLoader {
         return (images, durations)
     }
 
-    private static func read(_ url: URL) throws -> Data {
-        let file = url.resolvingSymlinksInPath()
-        // Reading a pipe or a device could block forever.
-        guard let about = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), about.isRegularFile == true else { throw IconProblem.unreadable }
-        guard (about.fileSize ?? 0) <= maxFileBytes else { throw IconProblem.tooLarge }
-        // Not mapped into memory: someone shortening a mapped file while it is being read would crash the app.
-        guard let data = try? Data(contentsOf: file) else { throw IconProblem.unreadable }
-        return data
+    /// Keep the bytes we checked. A link may vanish or be redirected between checking and copying.
+    struct Picture {
+        let data: Data
+        let source: CGImageSource?
+        let delays: [Double]
+    }
+
+    static func read(_ url: URL) throws -> Picture {
+        guard url.isFileURL else { throw IconProblem.unreadable }
+        // Opening a pipe must not wait for a writer. Check the open file and bound the read even if it grows.
+        let fd = open(url.resolvingSymlinksInPath().path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { throw IconProblem.unreadable }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? handle.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw IconProblem.unreadable }
+        guard info.st_size <= maxFileBytes else { throw IconProblem.tooLarge }
+        guard let data = try? handle.read(upToCount: Int(info.st_size) + 1) else { throw IconProblem.unreadable }
+        guard data.count == info.st_size else { throw IconProblem.tooLarge }
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        if let source = CGImageSourceCreateWithData(data as CFData, options), let type = CGImageSourceGetType(source) as String?, type != "com.adobe.pdf" {
+            try FileCheck.check(data, type: type)
+            return try Picture(data: data, source: source, delays: Reel.delays(source))
+        }
+        // Vector pictures are rasterised at the requested size.
+        return Picture(data: data, source: nil, delays: [0])
     }
 
     /// Drops frames evenly. Each one that stays takes over the time of its dropped neighbours, so the length is unchanged.
@@ -151,9 +169,8 @@ public enum IconLoader {
 
     /// Check before repeated pictures are joined and long animations are thinned out.
     static func drawingSize(_ url: URL) -> Int? {
-        guard let file = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), file.isRegularFile == true, (file.fileSize ?? 0) <= maxFileBytes,
-              let source = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(source) <= 16,
-              let times = try? Reel.delays(source), times.count == 1 || times.allSatisfy({ Float($0) >= 0.06 }),
+        guard let file = try? read(url), let source = file.source, CGImageSourceGetCount(source) <= 16,
+              file.delays.count == 1 || file.delays.allSatisfy({ Float($0) >= 0.06 }),
               let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = info[kCGImagePropertyPixelWidth] as? Int, let height = info[kCGImagePropertyPixelHeight] as? Int else { return nil }
         return max(width, height)
@@ -224,11 +241,10 @@ private final class Reel {
     private var keptBytes = 0
     private static let maxKeptBytes = 64 * 1024 * 1024
 
-    init(_ data: Data, side: Int) throws {
-        let options = [kCGImageSourceShouldCache: false] as CFDictionary
-        if let source = CGImageSourceCreateWithData(data as CFData, options), let type = CGImageSourceGetType(source) as String?, type != "com.adobe.pdf" {
-            try FileCheck.check(data, type: type)
-            delays = try Self.delays(source)
+    init(_ file: IconLoader.Picture, side: Int) throws {
+        let data = file.data
+        delays = file.delays
+        if let source = file.source {
             // More detail than the screen will show, to leave room for trimmed margins and clean cut-outs.
             let detail = delays.count > 1 ? max(2 * side, 384) : max(side, 1024)
             let only = delays.count > 1 ? nil : CGImageSourceGetPrimaryImageIndex(source)
@@ -241,7 +257,6 @@ private final class Reel {
             // A PDF that was cut short lacks its end mark. NSImage would show what is there.
             guard !data.starts(with: Data("%PDF".utf8)) || data.suffix(1024).range(of: Data("%%EOF".utf8)) != nil,
                   let drawing = NSImage(data: data), drawing.isValid else { throw IconProblem.unreadable }
-            delays = [0]
             decode = { _ in Self.draw(drawing, longest: max(side, 1024)) }
         }
         guard let first = decode(0) else { throw IconProblem.unreadable }
@@ -1034,17 +1049,30 @@ private enum FileCheck {
         guard let list = read(4, 4), let count = read(list, 2) else { return false }
         /// How many bytes a value of each kind takes: numbers, text, fractions.
         let sizes = [1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 13: 4]
-        var starts: [Int] = [], lengths: [Int] = []
+        typealias Table = (first: Int, count: Int, size: Int)
+        var starts: Table?, lengths: Table?
         for entry in (0..<count).map({ list + 2 + $0 * 12 }) {
             guard let tag = read(entry, 2), let kind = read(entry + 2, 2), let amount = read(entry + 4, 4), let place = read(entry + 8, 4) else { return false }
             guard let size = sizes[kind] else { continue }
             // Values are right there if they fit into four bytes, otherwise elsewhere in the file.
             let first = amount * size > 4 ? place : entry + 8
             guard first + amount * size <= bytes.count else { return false }
-            // The picture itself lies in strips or in tiles.
-            if [273, 324].contains(tag) { starts = (0..<amount).compactMap { read(first + $0 * size, size) } }
-            if [279, 325].contains(tag) { lengths = (0..<amount).compactMap { read(first + $0 * size, size) } }
+            // Read each table once, after checking the directory. A repeated tag could point
+            // at the same very large table thousands of times.
+            if tag == 273 || tag == 324 {
+                guard starts == nil else { return false }
+                starts = (first, amount, size)
+            }
+            if tag == 279 || tag == 325 {
+                guard lengths == nil else { return false }
+                lengths = (first, amount, size)
+            }
         }
-        return !starts.isEmpty && zip(starts, lengths).allSatisfy { $0 + $1 <= bytes.count }
+        guard let starts, let lengths, starts.count > 0, starts.count == lengths.count else { return false }
+        for i in 0..<starts.count {
+            guard let offset = read(starts.first + i * starts.size, starts.size),
+                  let length = read(lengths.first + i * lengths.size, lengths.size), offset <= bytes.count - length else { return false }
+        }
+        return true
     }
 }

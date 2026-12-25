@@ -42,26 +42,32 @@ extension Controller {
     /// before anything old is replaced. Returns the name of the new file.
     nonisolated static func importPicture(_ url: URL, pose: Pose, into folder: URL, background: IconBackground) async -> Result<String, PictureFailure> {
         await Task.detached(priority: .userInitiated) {
+            let files = FileManager.default
+            let picture: IconLoader.Picture
+            do { picture = try IconLoader.read(url) }
+            catch { return .failure(.picture(CheckProblem((error as? IconProblem ?? .unreadable).message))) }
+            guard let staging = try? files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: folder, create: true) else { return .failure(.save) }
+            defer { try? files.removeItem(at: staging) }
             let target: URL
             do {
-                if let converted = try SpriteSheet.convert(url, into: folder, pose: pose) { target = converted } else {
-                    target = folder.appending(path: "\(pose.rawValue)-\(UUID().uuidString.prefix(8)).\(url.pathExtension.lowercased())")
-                    try FileManager.default.copyItem(at: url, to: target)
+                if let converted = try SpriteSheet.convert(picture, into: staging, pose: pose) { target = converted } else {
+                    target = staging.appending(path: "\(pose.rawValue)-\(UUID().uuidString.prefix(8)).\(url.pathExtension.lowercased())")
+                    try picture.data.write(to: target)
                 }
-            } catch let error as CocoaError where [.fileReadNoSuchFile, .fileNoSuchFile, .fileReadNoPermission, .fileReadUnknown].contains(error.code) {
-                return .failure(.picture(CheckProblem(error.localizedDescription)))
-            } catch { return .failure(.save) }
+            } catch let problem as CheckProblem { return .failure(.picture(problem)) }
+            catch { return .failure(.save) }
             do {
                 // One that is meant for resting must not take the place of a celebration.
                 if !Resting.applies(to: target), let (day, isForRest) = Pose.sheet(url.deletingPathExtension().lastPathComponent), day == pose, isForRest {
                     throw CheckProblem("Its first three pictures have to be the same drawing, and only the eyelids may change.")
                 }
                 _ = try IconLoader.load(target, size: 76, scale: 2, background: background)
-                return .success(target.lastPathComponent)
             } catch {
-                try? FileManager.default.removeItem(at: target)
                 return .failure(.picture(error as? CheckProblem ?? CheckProblem((error as? IconProblem)?.message ?? error.localizedDescription)))
             }
+            do { try files.moveItem(at: target, to: folder.appending(path: target.lastPathComponent)) }
+            catch { return .failure(.save) }
+            return .success(target.lastPathComponent)
         }.value
     }
 }
@@ -83,6 +89,21 @@ final class CharacterImports {
     init(_ prefs: Preferences, in home: URL) {
         self.prefs = prefs
         self.home = home
+    }
+
+    /// A crash between moving the file and saving its name can leave a complete but unclaimed picture.
+    func tidy(now: Date = .now) async {
+        guard let owned = prefs.knownPictures else { return }
+        await Task.detached(priority: .utility) { [home] in
+            let files = FileManager.default, cutoff = now.addingTimeInterval(-3600)
+            let keys: Set<URLResourceKey> = [.isRegularFileKey, .creationDateKey, .contentModificationDateKey]
+            guard let urls = try? files.contentsOfDirectory(at: home, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles) else { return }
+            for url in urls where !owned.contains(url.lastPathComponent) {
+                guard let info = try? url.resourceValues(forKeys: keys), info.isRegularFile == true,
+                      let made = info.creationDate, let changed = info.contentModificationDate, max(made, changed) < cutoff else { continue }
+                try? files.removeItem(at: url)
+            }
+        }.value
     }
 
     func discard(_ files: [String]) {
@@ -162,6 +183,7 @@ final class CharacterImports {
         let name: String
         let problem: Report.Problem
         let files: [String]
+        var reason: CheckProblem?
 
         /// However many there are, it is one bubble, with what to do next in it.
         static func note(for warnings: [Warning]) -> SpeechNote? {
@@ -176,6 +198,10 @@ final class CharacterImports {
             case _ where !isOne && !files.isEmpty: text = "Replace \(pictures), then drop the folder again."
             case .save: (title, text) = ("Nothing has changed", "The pictures couldn’t be saved. Please try again.")
             case .missingIdle(let reason): (title, text) = ("\(who) can’t move in yet", "The one picture I need is idle.png. " + WatchJudge.clip(reason.message, to: 90))
+            case _ where files.count == 1 && first.reason != nil:
+                if first.problem == .unchanged { title = "\(who) stays as before" }
+                let next = first.problem == .hops ? " I’ll hop instead." : ""
+                text = pictures + " — " + WatchJudge.clip(first.reason?.message ?? "", to: 85) + next
             case .unchanged: (title, text) = ("\(who) stays as before", "Replace \(pictures), then try again.")
             case .hops: text = "I’ll hop instead until you replace \(pictures)."
             case .skipped: text = "Replace \(pictures), then try again."
@@ -193,6 +219,7 @@ final class CharacterImports {
         var learned: [Pose] = []
         var preview: Pose?
         var refused: [String] = []
+        var reason: CheckProblem?
     }
 
     /// A newcomer only needs idle. For a refresh, mixing two versions of a drawing would make
@@ -212,17 +239,18 @@ final class CharacterImports {
             case .failure(.picture(let reason)):
                 if pose == .idle, prefs.persona(named: name) == nil { return Report(problem: .missingIdle(reason), refused: [url.lastPathComponent]) }
                 report.problem = whole ? .hops : .skipped
+                report.reason = reason
                 report.refused.append(url.lastPathComponent)
             }
         }
         guard !Task.isCancelled else { return Report() }
+        if whole, prefs.persona(named: name) != nil, !report.refused.isEmpty { report.problem = .unchanged; return report }
         guard !ready.isEmpty else { return report }
 
         // No suspension from here until publication. Merge with the current preferences, since
         // the user could have adjusted the background or direction while we were reading.
         let before = prefs.persona(named: name)
         guard whole || before != nil else { return failed }
-        if whole, before != nil, !report.refused.isEmpty { return Report(problem: .unchanged, refused: report.refused) }
         var character = before ?? Persona(name: name), moved: [String] = []
         defer { discard(moved) }
         for (pose, file) in ready {
