@@ -54,7 +54,6 @@ final class EventBook {
     var selected: String?
     @ObservationIgnored var draftChanged: () -> Void = {}
     var line = "" { didSet { draftChanged() } }
-    var capture = "" { didSet { draftChanged() } }
     var adding = false
     var edit: EventEdit?
     private var hiddenEdits: [EventEdit] = []
@@ -131,9 +130,8 @@ final class EventBook {
         changed()
     }
 
-    func add(_ parsed: QuickParse.Event, quick: Bool, saved: @escaping () -> Void) {
+    func add(_ parsed: QuickParse.Event, text: String, saved: @escaping (Date) -> Void) {
         guard !adding else { return }
-        let text = quick ? capture : line
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, store.accepts(text, as: "event") else { return }
         guard let source = desk.events, let target = destination else { return report(.missingCalendar) }
         let fields = EventFields(parsed, into: target.id, in: store.calendar)
@@ -144,10 +142,7 @@ final class EventBook {
             catch { self.report(error as? EventProblem ?? .refused); return }
             if target.id != EventCalendar.system { self.desk.lastCalendar = target.id }
             self.changed()
-            guard text == (quick ? self.capture : self.line) else { return }
-            if quick { self.capture = "" }
-            else { self.line = ""; self.day = self.store.calendar.startOfDay(for: fields.start) }
-            saved()
+            saved(self.store.calendar.startOfDay(for: fields.start))
         }
     }
 

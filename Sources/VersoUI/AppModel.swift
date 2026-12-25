@@ -205,7 +205,7 @@ public final class AppModel {
         if let text = store.setting("drafts"), let saved = try? JSONDecoder().decode(Drafts.self, from: Data(text.utf8)) {
             (ideaDraft, issueDraft, reminderDraft) = (saved.idea, saved.issue, saved.reminder)
             (captureDraft, captureKind) = (saved.capture, saved.kind)
-            (events.line, events.capture) = (saved.event ?? "", saved.eventCapture ?? "")
+            events.line = saved.event ?? ""
             (noteDrafts, stepDrafts, ask.drafts) = (saved.notes, saved.steps, saved.questions)
         }
         // What somebody put first is what they want to see first.
@@ -245,7 +245,7 @@ public final class AppModel {
     /// A watch draft can contain a token. Only the writing fields belong on disk.
     private struct Drafts: Codable {
         let idea, issue, reminder, capture: String
-        let event, eventCapture: String?
+        let event: String?
         let kind: CaptureKind
         let notes, steps, questions: [Int: String]
     }
@@ -270,7 +270,7 @@ public final class AppModel {
         draftTimer?.cancel()
         draftTimer = nil
         let notes = noteDrafts.filter { !$0.value.isEmpty }, steps = stepDrafts.filter { !$0.value.isEmpty }, questions = ask.drafts.filter { !$0.value.isEmpty }
-        if ideaDraft.isEmpty, issueDraft.isEmpty, reminderDraft.isEmpty, captureDraft.isEmpty, events.line.isEmpty, events.capture.isEmpty,
+        if ideaDraft.isEmpty, issueDraft.isEmpty, reminderDraft.isEmpty, captureDraft.isEmpty, events.line.isEmpty,
            notes.isEmpty, steps.isEmpty, questions.isEmpty {
             if store.setting("drafts") != nil { store.set("drafts", nil) }
             return
@@ -284,7 +284,7 @@ public final class AppModel {
             return text
         }
         let drafts = Drafts(idea: draft(ideaDraft), issue: draft(issueDraft), reminder: draft(reminderDraft), capture: draft(captureDraft),
-                            event: draft(events.line), eventCapture: draft(events.capture), kind: captureKind,
+                            event: draft(events.line), kind: captureKind,
                             notes: notes.mapValues(draft), steps: steps.mapValues(draft), questions: questions.mapValues(draft))
         do { store.set("drafts", String(decoding: try JSONEncoder().encode(drafts), as: UTF8.self)) }
         catch { store.problem = "I couldn’t save the unfinished text. Try closing the panel again." }

@@ -253,11 +253,16 @@ extension Drive {
             let quick = Hands(window: capture)
             let before = mac.entries.count
             await quick.type("Capture on Friday at noon")
+            for kind in [AppModel.CaptureKind.idea, .task, .reminder, .event, .ask, .event] {
+                model.captureKind = kind
+                await pause(200)
+                expect(quick.find("Capture on Friday at noon") != nil, "the words stay when switching to " + kind.title)
+            }
             book.line = "A line for tomorrow"
             model.saveDrafts()
             expect(!book.busy && !book.unfinished, "neither new line holds up quitting")
             let back = try await makeController(demo: false, at: controller.store.home, line: PretendLine())
-            expect(back.model.events.line == book.line && back.model.events.capture == "Capture on Friday at noon", "both composers reopen with their own words")
+            expect(back.model.events.line == book.line && back.model.captureDraft == "Capture on Friday at noon", "both composers reopen with their own words")
             book.line = ""
             await quick.enter()
             await eventually("Add Only works in quick capture") { !capture.isOpen && mac.entries.count == before + 1 }

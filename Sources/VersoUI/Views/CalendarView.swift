@@ -55,11 +55,11 @@ struct EventMenu: View {
 }
 
 struct EventComposer: View {
-    let model: AppModel
+    @Bindable var model: AppModel
     var close: (() -> Void)?
     var body: some View {
         @Bindable var book = model.events
-        let quick = close != nil, text = quick ? $book.capture : $book.line
+        let quick = close != nil, text = quick ? $model.captureDraft : $book.line
         let preview = text.wrappedValue
         let parsed = !text.wrappedValue.isEmpty && Store.fits(text.wrappedValue) ? QuickParse(now: model.calendars.clock(), calendar: model.calendar).event(text.wrappedValue) : nil
         VStack(alignment: .leading, spacing: 5) {
@@ -68,10 +68,11 @@ struct EventComposer: View {
                     EventMenu(model: model, selected: book.destination) { book.selected = $0 }.frame(maxWidth: 112)
                     Composer(prompt: "Lunch tomorrow 1pm at Cafe Zoe", shorter: ["Add an event…"], text: text, focusRequest: model.focusRequest) {
                         guard model.store.accepts(text.wrappedValue, as: "event"), text.wrappedValue == preview, let parsed else { return }
-                        book.add(parsed, quick: quick) {
-                            model.saveDrafts()
+                        book.add(parsed, text: preview) { day in
+                            guard text.wrappedValue == preview else { return }
+                            model.sent(text)
                             if quick { if model.captureKind == .event { close?() } }
-                            else { model.say("Event added") }
+                            else { book.day = day; model.say("Event added") }
                         }
                     } trailing: { if book.adding { ProgressView().controlSize(.small) } }
                 }

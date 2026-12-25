@@ -1475,7 +1475,7 @@ public final class Controller {
         applyLook()
         model.lookAround()
         // Starts as an idea, unless something half-written is waiting to be finished.
-        if (model.captureKind == .event ? model.events.capture : model.captureDraft).isEmpty || !model.captureKinds.contains(model.captureKind) { model.captureKind = model.captureKinds.contains(kind) ? kind : .idea }
+        if model.captureDraft.isEmpty || !model.captureKinds.contains(model.captureKind) { model.captureKind = model.captureKinds.contains(kind) ? kind : .idea }
         let window = capture ?? {
             let window = FloatingPanel(size: CGSize(width: 440, height: 130))
             window.onCancel = { [weak self] in self?.closeCapture() }
