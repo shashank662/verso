@@ -249,6 +249,9 @@ private struct TodoList: View {
 }
 
 extension Alert {
+    /// Both kinds of failure have always been saved as warnings. Only a failed check keeps the last good value.
+    var cannotCheck: Bool { level == .warning && title.hasPrefix("Can’t check ") && details.contains { $0.label == "Last good value" } }
+
     /// The to-dos of this kind that are not on the board yet, by their place in the list.
     func waiting(_ whose: Todo.Whose) -> [Int] { todos.indices.filter { todos[$0].whose == whose && todos[$0].task == nil } }
 }
@@ -257,7 +260,9 @@ struct AlertRow: View {
     let alert: Alert
     let isNew: Bool
     let model: AppModel
-    private var tint: Color { switch alert.level { case .info: model.accent.color; case .good: Theme.good; case .warning: Theme.late } }
+    var tint: Color { switch alert.level { case .info: model.accent.color; case .good: Theme.good; case .warning: alert.cannotCheck ? Theme.warn : Theme.late } }
+    /// Earlier versions saved the same reason twice.
+    var details: [Detail] { alert.details.filter { $0.label != "Reason" || !alert.body.hasPrefix($0.value) } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -269,9 +274,9 @@ struct AlertRow: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 if !alert.body.isEmpty { Text(alert.body).font(Theme.body).foregroundStyle(Theme.ink).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
-                if !alert.details.isEmpty {
+                if !details.isEmpty {
                     Grid(alignment: .topLeading, horizontalSpacing: 10, verticalSpacing: 3) {
-                        ForEach(Array(alert.details.enumerated()), id: \.offset) { _, detail in
+                        ForEach(Array(details.enumerated()), id: \.offset) { _, detail in
                             GridRow {
                                 Text(detail.label).foregroundStyle(Theme.ink3)
                                 Text(detail.value).foregroundStyle(Theme.ink2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)

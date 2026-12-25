@@ -1513,7 +1513,7 @@ public final class Controller {
         if choices.count < 2 || !mine.isEmpty { choices.append(.init(title: "Details", isMain: choices.isEmpty) { [weak self] in self?.showPanel(.watch) }) }
         let steps = mine.map { Detail("You", alert.todos[$0].text) } + (mine.isEmpty && !others.isEmpty ? [Detail("To-dos", "\(others.count), but it isn’t clear for whom")] : [])
         return SpeechNote(id: id, title: alert.title, text: alert.body, details: steps + alert.details.filter { !alert.body.contains($0.value) },
-                          mood: alert.level == .warning ? .late : alert.level == .good ? .good : nil, choices: choices,
+                          mood: alert.cannotCheck ? .warn : alert.level == .warning ? .late : alert.level == .good ? .good : nil, choices: choices,
                           lasts: lasts(alert), alerts: [alert.id], sign: alert.level == .info ? Pose.candidates(for: alert, source: store.watches.first { $0.id == alert.watchID }?.source).first?.symbol : nil)
     }
 

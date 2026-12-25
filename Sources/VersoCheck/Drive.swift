@@ -548,6 +548,20 @@ enum Drive {
         expect(model.toast == nil, "another watch puts the discard offer away")
         model.undo()
         expect(model.editingWatch?.name == "Second", "Undo cannot replace a new watch")
+
+        // Older alerts also kept the reason as a separate detail.
+        let reason = Detail("Reason", "Timed out"), last = Detail("Last good value", "12")
+        for old in [true, false] {
+            for down in [true, false] {
+                let details = down ? [] : [last]
+                let alert = Alert(id: 1, title: down ? "Site is down" : "Can’t check Site", body: down ? "Timed out" : "Timed out. You’ll hear from this watch again once it works.",
+                                  details: (old ? [reason] : []) + details, level: .warning, createdAt: .now, seen: false)
+                let row = AlertRow(alert: alert, isNew: true, model: model)
+                expect(row.details == details, "only the body gives the reason")
+                expect(row.tint == (down ? Theme.late : Theme.warn), "only an outage is red")
+                expect(controller.note(for: alert).mood == (down ? .late : .warn), "the bubble agrees with the row")
+            }
+        }
         finish(controller)
         try await comments()
     }

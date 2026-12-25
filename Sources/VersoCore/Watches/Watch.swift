@@ -430,13 +430,13 @@ public enum WatchJudge {
             guard state.failures >= failuresBeforeOutage, state.holds != true else { return nil }
             state.holds = true
             state.holdsSince = now
-            return AlertDraft(title: "\(watch.name) is down", body: reason, details: [Detail("Reason", reason)], level: .warning)
+            return AlertDraft(title: "\(watch.name) is down", body: reason, level: .warning)
         }
         guard state.failures >= failuresBeforeReport, !state.problemReported else { return nil }
         state.problemReported = true
         let sentence = reason.hasSuffix(".") ? reason : reason + "."
         return AlertDraft(title: "Can’t check \(watch.name)", body: "\(sentence) You’ll hear from this watch again once it works.",
-                          details: [Detail("Reason", reason), Detail("Last good value", clip(state.value ?? "none yet", to: 200))], level: .warning)
+                          details: [Detail("Last good value", clip(state.value ?? "none yet", to: 200))], level: .warning)
     }
 
     private static func clearProblem(_ state: inout WatchState) {
