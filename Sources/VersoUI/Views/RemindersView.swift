@@ -47,6 +47,11 @@ struct RemindersView: View {
                         scroll.scrollTo(id, anchor: .center)
                         model.findReminder = nil
                     }
+                    // Opened at the lower edge, most of its form would be out of sight.
+                    .onChange(of: model.openReminder) {
+                        guard let id = model.openReminder else { return }
+                        Task { scroll.scrollTo(id) }
+                    }
                 }
             }
         }
