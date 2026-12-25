@@ -65,9 +65,39 @@ extension Drive {
         await eventually("Settings restore the spider with no second character") { prefs.iconFile == nil && icon.art is MascotLayer }
     }
 
+    private static func choosingAfterADrop() async throws {
+        let controller = try await makeController(demo: false)
+        defer { finish(controller) }
+        let prefs = controller.prefs, model = controller.model, home = controller.store.home
+        let folder = home.characters.appending(path: "Robin"), drop = home.root.appending(path: "Robin")
+        try drawSheets(in: folder, ["idle", "hello"])
+        try drawSheets(in: drop, ["idle"])
+        let first = Task { await model.findLocalCharacters(); return model.localGuests.first?.portrait }
+        await model.findLocalCharacters()
+        let portrait = await first.value
+        expect(portrait != nil && portrait === model.localGuests.first?.portrait, "two looks share one portrait")
+        controller.pick("Robin")
+        await eventually("Robin moved in") { !model.isDressing && prefs.persona.name == "Robin" }
+        try Data(#"{"carry":"suit"}"#.utf8).write(to: folder.appending(path: "character.json"))
+        await model.findLocalCharacters()
+        controller.useIcon(drop.appending(path: "idle.png"))
+        controller.pick("Robin")
+        await eventually("the picture and the choice have settled") { !model.isDressing && !controller.iconWindow.icon.showsTarget }
+        expect(prefs.persona.importedAt == nil && prefs.persona.traits == nil, "a pending drop keeps its picture through a choice")
+
+        controller.learnMoves(in: drop)
+        await eventually("the dropped Robin moved in") { !model.isDressing }
+        let mine = prefs.persona
+        controller.pick("Robin")
+        await eventually("the choice is finished") { !model.isDressing }
+        expect(prefs.persona == mine && mine.files.allSatisfy { FileManager.default.fileExists(atPath: home.icon.appending(path: $0).path) },
+               "choosing Robin keeps the dropped version and all its files")
+    }
+
     /// Who the icon can be, and what belongs to whom.
     static func characters() async throws {
         try await changingPictures()
+        try await choosingAfterADrop()
         let controller = try await makeController(demo: false), prefs = controller.prefs, model = controller.model, home = controller.store.home
         controller.prefs.usesBubble = true
         controller.prefs.wrapsUp = false

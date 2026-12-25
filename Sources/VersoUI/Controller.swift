@@ -1019,9 +1019,9 @@ public final class Controller {
             guard prefs.persona.name == known.name else { return }
         }
         guard let pack = model.localCharacters.first(where: { $0.name.compare(name, options: .caseInsensitive) == .orderedSame }) else { return }
-        guard pack.needsImport(over: known, in: store.home.icon) else {
+        guard pack.needsImport(over: known) else {
             // Migrate the old date lazily, without redrawing anything.
-            if let known, known.sheetFingerprint == nil, let fingerprint = pack.fingerprint {
+            if let known, pack.importedDate(of: known) != nil, known.sheetFingerprint == nil, let fingerprint = pack.fingerprint {
                 prefs.change(known.name) { $0.sheetFingerprint = fingerprint }
             }
             return
@@ -1193,6 +1193,8 @@ public final class Controller {
             await pictures.finishPictures()
             let sets = await Task.detached { collect() }.value
             guard !Task.isCancelled else { return }
+            // A drop may have given this character its own picture while we waited.
+            if let pack, !pack.needsImport(over: prefs.persona(named: pack.name)) { return }
             guard !sets.isEmpty else {
                 say(SpeechNote(title: "I can’t find any moves in there", text: "The pictures have to be named after their occasion, such as speaking.png.", mood: .warn, lasts: 8))
                 return

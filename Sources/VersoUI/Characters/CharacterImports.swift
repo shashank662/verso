@@ -210,7 +210,8 @@ final class CharacterImports {
             var old: String?
             guard prefs.change(name, { character in
                 old = character.wear(file, for: pose, resting: resting)
-                if pose == .idle { character.importedAt = nil; character.sheetFingerprint = nil; character.sample = colours }
+                if pose == .idle { character.sample = colours }
+                if pose == .idle || file != nil { character.importedAt = nil; character.sheetFingerprint = nil }
             }) else { if let file { discard([file]) }; return }
             if let old { discard([old]) }
             if prefs.persona.name == name { show(.success(file)) }
@@ -313,6 +314,7 @@ final class CharacterImports {
         let failed = Report(problem: .save)
         guard let staging = try? files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: home, create: true) else { return failed }
         defer { try? files.removeItem(at: staging) }
+        let original = prefs.persona(named: name)
         var sample: CharacterColours?
         var report = Report(), ready: [(pose: Pose, file: String)] = []
         let sheets = (Array(set.sheets) + Array(set.rests)).sorted { $0.key.rawValue < $1.key.rawValue }
@@ -338,6 +340,8 @@ final class CharacterImports {
         // No suspension from here until publication. Merge with the current preferences, since
         // the user could have adjusted the background or direction while we were reading.
         let before = prefs.persona(named: name)
+        // Undo may have brought back a different copy under this name during the import.
+        guard original?.file == before?.file, original?.poses == before?.poses else { return Report() }
         guard whole || before != nil else { return failed }
         var character = before ?? Persona(name: name), moved: [String] = []
         defer { discard(moved) }
@@ -354,9 +358,10 @@ final class CharacterImports {
         if whole {
             character.sample = sample
             character.traits = set.traits
-            character.importedAt = report.refused.isEmpty ? revision : nil
-            character.sheetFingerprint = report.refused.isEmpty ? fingerprint : nil
         }
+        // A manual drop, including a folder of moves, makes this copy somebody’s own.
+        character.importedAt = report.refused.isEmpty || fingerprint != nil ? revision : nil
+        character.sheetFingerprint = fingerprint
         guard prefs.install(character, select: whole) else { return failed }
         report.arrived = whole
         if let before { discard(before.files) }

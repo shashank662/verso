@@ -14,15 +14,18 @@ struct LocalCharacter: Identifiable, Sendable {
     var name: String { sheets.name }
     var id: String { name }
 
-    /// A default can be chosen for the first time, but never replaces a saved character.
-    func needsImport(over known: Persona?, in icons: URL) -> Bool {
+    func importedDate(of character: Persona) -> Date? {
+        guard !isBundled, character.appearanceName.caseInsensitiveCompare(name) == .orderedSame else { return nil }
+        return character.importedAt
+    }
+
+    /// Only a copy taken from this folder can be refreshed. Older copies without a
+    /// recorded import date are indistinguishable from pictures somebody dropped.
+    func needsImport(over known: Persona?) -> Bool {
         guard let known else { return true }
-        guard !isBundled else { return false }
-        if sheets.traits != known.traits { return true }
+        guard let taken = importedDate(of: known) else { return !isBundled && known.files.isEmpty && known.originalName == nil }
         if let fingerprint, let previous = known.sheetFingerprint { return fingerprint != previous }
-        // Older imports only had the creation date of the idle picture.
-        let taken = known.importedAt ?? known.file.flatMap { try? icons.appending(path: $0).resourceValues(forKeys: [.creationDateKey]).creationDate }
-        return taken.map { $0 < (changed ?? .distantPast) } ?? true
+        return taken < (changed ?? .distantPast)
     }
 
     /// Sorted names make this stable across scans and restarts. No picture data is needed.
