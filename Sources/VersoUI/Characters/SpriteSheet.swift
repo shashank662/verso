@@ -99,14 +99,51 @@ enum SpriteSheet {
             default: c.y > min(c.x, c.z) * 0.15
             }
         }
-        let edge = pixels.bytes.withUnsafeBufferPointer { bytes in
-            within(max(3, w / 500), width: w, height: h) { p in excess(SIMD3(Float(bytes[p * 4]), Float(bytes[p * 4 + 1]), Float(bytes[p * 4 + 2]))) / full >= 0.86 }
+        // Light fades into the backdrop in small steps. Start inside gaps too, where even the clearest
+        // patch can have a faint tint. Dark paint must not be reachable by way of a shadow.
+        let possible: UInt8 = 1, light: UInt8 = 2, pure: UInt8 = 3
+        let (tint, edge) = pixels.bytes.withUnsafeBufferPointer { bytes in
+            var tint = [UInt8](repeating: 0, count: w * h)
+            func rgb(_ p: Int) -> SIMD3<Float> { SIMD3(Float(bytes[p * 4]), Float(bytes[p * 4 + 1]), Float(bytes[p * 4 + 2])) }
+            for p in tint.indices {
+                let c = rgb(p), amount = excess(c), share = amount / full
+                if share >= 0.86 { tint[p] = pure }
+                else if share >= 0.75 && !isPaint(c) { tint[p] = light }
+                else if share > 0.06 {
+                    // As the key fades the other colour takes its place. Their sum stays bright.
+                    let key = strong == 3 ? min(c.x, c.z) : c.max()
+                    if key + (key - amount) >= full * 0.86 { tint[p] = possible }
+                }
+            }
+            let edge = within(max(3, w / 500), width: w, height: h) { tint[$0] == pure }
+
+            // On the lamp sheet, 95% of steps in the bright green fringe were at most 47 levels
+            // per channel. Keep the outer edge below the 37 per step of skin antialiased over three pixels.
+            func spread(_ direction: Int) {
+                let forward = direction > 0, first = forward ? 0 : w - 1
+                for p in stride(from: forward ? 0 : tint.count - 1, to: forward ? tint.count : -1, by: direction) where tint[p] == possible {
+                    let x = p % w, previous = p - direction * w, c = rgb(p), limit: Float = edge[p] ? 32 : 48
+                    // Following a curved outline can hide a sharp step across it.
+                    if edge[p], x > 0, x + 1 < w, p >= w, p + w < tint.count,
+                       max(distance(rgb(p - 1), rgb(p + 1)), distance(rgb(p - w), rgb(p + w))) > 48 {
+                        tint[p] = 0
+                        continue
+                    }
+                    func from(_ q: Int) -> Bool { tint[q] >= light && distance(c, rgb(q)) <= limit }
+                    if x != first && from(p - direction) { tint[p] = light; continue }
+                    guard tint.indices.contains(previous) else { continue }
+                    if from(previous) || (x > 0 && from(previous - 1)) || (x + 1 < w && from(previous + 1)) { tint[p] = light }
+                }
+            }
+            // A second trip round catches paths that turn behind a flame. No queue the size of the sheet.
+            for _ in 0..<2 { spread(1); spread(-1) }
+            return (tint, edge)
         }
         pixels.bytes.withUnsafeMutableBufferPointer { bytes in
             for i in stride(from: 0, to: bytes.count, by: 4) {
                 var c = SIMD3(Float(bytes[i]), Float(bytes[i + 1]), Float(bytes[i + 2]))
                 let share = excess(c) / full
-                if share <= 0.06 || (!edge[i / 4] && isPaint(c)) { continue }
+                if share <= 0.06 || (!edge[i / 4] && tint[i / 4] != light && isPaint(c)) { continue }
                 let alpha = share >= 0.86 ? 0 : 1 - (share - 0.06) / 0.80
                 if alpha <= 0.02 { bytes[i] = 0; bytes[i + 1] = 0; bytes[i + 2] = 0; bytes[i + 3] = 0; continue }
                 // An edge pixel is part figure, part backdrop. Take the backdrop's part out, then any tint it left behind.
@@ -121,18 +158,24 @@ enum SpriteSheet {
 
     /// Everything that is no further than `reach` from something: first along the rows, then along the columns.
     private static func within(_ reach: Int, width w: Int, height h: Int, of isIt: (Int) -> Bool) -> [Bool] {
-        var isNear = [Bool](repeating: false, count: w * h), row = isNear
+        // Look ahead by reach so each pixel is checked once. On the way down we can write
+        // over the same mask: the most recent hit is all we need from the rows already read.
+        var isNear = [Bool](repeating: false, count: w * h)
         for y in 0..<h {
-            var last = -reach - 1
-            for x in 0..<w { if isIt(y * w + x) { last = x }; if x - last <= reach { row[y * w + x] = true } }
-            last = w + reach + 1
-            for x in stride(from: w - 1, through: 0, by: -1) { if isIt(y * w + x) { last = x }; if last - x <= reach { row[y * w + x] = true } }
+            let start = y * w
+            var last = -2 * reach - 1
+            for x in 0..<w + reach {
+                if x < w && isIt(start + x) { last = x }
+                if x >= reach { isNear[start + x - reach] = x - last <= 2 * reach }
+            }
         }
+        let vertical = min(h, reach)
         for x in 0..<w {
-            var last = -reach - 1
-            for y in 0..<h { if row[y * w + x] { last = y }; if y - last <= reach { isNear[y * w + x] = true } }
-            last = h + reach + 1
-            for y in stride(from: h - 1, through: 0, by: -1) { if row[y * w + x] { last = y }; if last - y <= reach { isNear[y * w + x] = true } }
+            var last = -2 * vertical - 1
+            for y in 0..<h + vertical {
+                if y < h && isNear[y * w + x] { last = y }
+                if y >= vertical { isNear[(y - vertical) * w + x] = y - last <= 2 * vertical }
+            }
         }
         return isNear
     }
