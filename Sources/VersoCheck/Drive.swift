@@ -229,6 +229,7 @@ enum Drive {
         await hands.click("Paint the shed", role: "AXStaticText")
         expect(await hands.ready(with: "Paint the shed"), "a click on the text starts editing, with the text in place")
         await hands.key("a", code: 0, .command)
+        expect((hands.window.firstResponder as? NSTextView)?.selectedRange().length == "Paint the shed".utf16.count, "the field respects Select All")
         await hands.type("Paint the fence")
         await hands.enter()
         await eventually("clicking the text edits it") { store.ideas.contains { $0.body == "Paint the fence" } }

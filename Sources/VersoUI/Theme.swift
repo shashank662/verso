@@ -710,9 +710,13 @@ extension View {
     /// macOS selects everything in a field that is given the keyboard, so the next key would wipe out what was there.
     /// This puts the cursor behind the last character instead. A click into the middle of the text is left alone.
     func keepsText(_ text: String, when isFocused: Bool) -> some View {
-        onChange(of: isFocused) {
+        task(id: isFocused) {
             guard isFocused, !text.isEmpty else { return }
-            Task { for wait in [0, 25, 60] { try? await Task.sleep(for: .milliseconds(wait)); Keyboard.unselect(text) } }
+            // Wait for the field editor only. Once it is there, a fresh selection belongs to the user.
+            for wait in [0, 25, 60] {
+                try? await Task.sleep(for: .milliseconds(wait))
+                if Task.isCancelled || Keyboard.unselect(text) { break }
+            }
         }
     }
 
@@ -764,12 +768,14 @@ enum Feel {
 @MainActor
 enum Keyboard {
     /// Clears the selection in the field that holds exactly this text, if all of it is selected.
-    static func unselect(_ text: String) {
+    static func unselect(_ text: String) -> Bool {
         for window in NSApp.windows where ((window as? FloatingPanel)?.isOpen ?? window.isVisible) {
             guard let field = window.firstResponder as? NSTextView, field.string == text else { continue }
             let length = (text as NSString).length
             if length > 0, field.selectedRange() == NSRange(location: 0, length: length) { field.setSelectedRange(NSRange(location: length, length: 0)) }
+            return true
         }
+        return false
     }
 
     /// Takes the keyboard away from every field, so that nothing is typed into by accident.
