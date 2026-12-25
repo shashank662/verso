@@ -288,13 +288,13 @@ extension Notion {
     private static func instant(_ text: String) throws -> Date {
         guard text.utf8.count <= 50 else { throw Problem() }
         let utc = text.contains(/[Zz]|[+-][0-9]{2}:?[0-9]{2}$/) ? text : text + "Z"
-        guard let date = GitLab.date(utc) else { throw Problem() }
+        guard let date = Forge.date(utc) else { throw Problem() }
         return date
     }
 
     private static func deadline(_ text: String) throws -> String {
         guard text.utf8.count <= 50 else { throw Problem() }
-        if text.contains("T") { return try Due(instant(text), hasTime: true, calendar: .current).text }
+        if text.contains("T") { return try Due(instant(text), hasTime: true, calendar: .current.gregorian).text }
         guard let due = Due(text: text) else { throw Problem() }
         return due.text
     }
@@ -488,6 +488,13 @@ extension Notion {
         } catch { return .down("Couldn’t reach Notion. Verso will try again later") }
     }
 
+    /// "Due 26 Dec", or "Due 26 Dec, 17:00".
+    private static func due(_ page: Page) -> String? {
+        guard let due = page.deadline else { return nil }
+        let day = due.startOfDay(calendar: .current.gregorian).formatted(.dateTime.day().month(.abbreviated))
+        return "Due " + day + (due.hasTime ? ", " + Due.clock(due.date(calendar: .current.gregorian), calendar: .current.gregorian) : "")
+    }
+
     private static func changes(_ memory: Memory, closed: [Page], old: Memory?, picks: Picks) -> [News] {
         guard let old else { return [] }
         let before = Dictionary(old.pages.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -499,7 +506,7 @@ extension Notion {
             if previous == nil || (page.mine && previous?.mine != true) {
                 guard !page.closed, !old.partial.contains(page.database) || page.edited >= (old.checked ?? .distantFuture) else { continue }
                 alert.title = (page.mine ? "New for you: " : "New in \(database): ") + page.title
-                alert.body = [page.status, page.due.map { "Due " + $0.replacingOccurrences(of: "T", with: " ") }].compactMap { $0 }.joined(separator: " · ")
+                alert.body = [page.status, due(page)].compactMap { $0 }.joined(separator: " · ")
                 if page.mine {
                     var todo = Todo(page.title, whose: .mine)
                     (todo.due, todo.link) = (page.due, page.link)
@@ -508,7 +515,7 @@ extension Notion {
             } else if let previous, page.mine {
                 var lines = [String]()
                 if previous.status != page.status { lines.append("\(previous.status ?? "No status") → \(page.status ?? "No status")") }
-                if previous.due != page.due { lines.append(page.due.map { "Due " + $0.replacingOccurrences(of: "T", with: " ") } ?? "Due date removed") }
+                if previous.due != page.due { lines.append(due(page) ?? "Due date removed") }
                 guard !lines.isEmpty else { continue }
                 alert.body = lines.joined(separator: " · ")
             } else { continue }

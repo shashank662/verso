@@ -6,6 +6,7 @@ extension WatchSource {
         switch self {
         case .gitlab, .github, .wispr: true
         case .mail(_, let picks): picks.profile == .work
+        case .notion(let picks): picks.profile == .work
         default: false
         }
     }
@@ -19,6 +20,7 @@ public enum WorkNews: String, CaseIterable, Codable, Sendable {
         switch source {
         case .wispr: self = .meeting
         case .mail: self = .mail
+        case .notion: self = .update    // It counts what has changed by itself, in one alert.
         default:
             if item?.isPipeline == true { self = source.forge == .github ? .workflow : .pipeline }
             else if item?.isTalk == true { self = item?.id.hasPrefix("comments-") == true ? .comment : .approval }
