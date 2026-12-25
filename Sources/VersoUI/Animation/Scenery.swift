@@ -141,11 +141,10 @@ struct Scenery {
 
     private func light(_ color: UInt32, _ side: CGFloat, at point: CGPoint, _ opacity: Float) -> CALayer {
         let layer = CALayer()
-        layer.contents = Self.glow
         // White pictures take on a colour through a mask of themselves.
         let mask = CALayer()
         (mask.contents, mask.frame) = (Self.glow, CGRect(x: 0, y: 0, width: side, height: side))
-        (layer.contents, layer.backgroundColor, layer.mask, layer.opacity) = (nil, Self.color(color), mask, opacity)
+        (layer.backgroundColor, layer.mask, layer.opacity) = (Self.color(color), mask, opacity)
         layer.frame = CGRect(x: point.x - side / 2, y: point.y - side / 2, width: side, height: side)
         return layer
     }

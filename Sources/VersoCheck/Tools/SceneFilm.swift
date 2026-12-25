@@ -86,8 +86,7 @@ enum SceneFilm {
         await writer.finishWriting()
     }
 
-    /// The sky in the evening, and whoever stands under it.
-    private static func backdrop(_ size: CGSize, figure: String?, at place: CGRect, isLight: Bool = false) -> CGImage? {
+    private static func backdrop(_ size: CGSize, isLight: Bool) -> CGImage? {
         let (w, h) = (Int(size.width * scale), Int(size.height * scale)), tones: [UInt32] = isLight ? [0xF4F6FA, 0xE4E9F2, 0xFFFFFF] : [0x1A2136, 0x2B3658, 0x131A2B]
         guard let page = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
               let sky = CGGradient(colorsSpace: nil, colors: tones.map { Theme.hex($0).cgColor } as CFArray, locations: [0, 0.6, 1]) else { return nil }
@@ -115,7 +114,7 @@ enum SceneFilm {
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         let outputs = try outputs(in: out, figure: figure, only: only)
         let isLight = ProcessInfo.processInfo.environment["VERSO_LIGHT"] != nil
-        guard let backdrop = backdrop(size, figure: figure, at: place, isLight: isLight) else { return }
+        guard let backdrop = backdrop(size, isLight: isLight) else { return }
         for (festival, stills, movie) in outputs {
             let begin = CACurrentMediaTime(), all = CALayer()
             all.frame = CGRect(origin: .zero, size: size)
