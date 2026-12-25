@@ -580,4 +580,55 @@ extension GitLabTests {
         let text = "\(whole?.title ?? "") \(whole?.details.map(\.value) ?? [])"
         #expect(text.contains("deploy_prod"), "nor that production waits: \(String(describing: whole))")
     }
+
+    @Test func theBiggerQuestionFails() async throws {
+        let server = try TestServer { _ in .text(GitLabTests.answer([])) }, clock = Clock(server)
+        await clock.look()
+        server.answer { request in
+            guard request.path.contains("recent") else { return .text(#"{"data":{}}"#) }
+            return request.path.removingPercentEncoding?.contains(#""latest_activity_desc", first: 100"#) == true ? .text("", status: 500) : .text(GitLabTests.answer([GitLabTests.pipeline(7, "FAILED")], more: true))
+        }
+        let before = clock.watch.state.gitlab?.askedAt
+        let look = await clock.look()
+        #expect(clock.watch.state.gitlab?.askedAt == before)
+        #expect(look.alert?.title == "quiz: pipeline failed", "what the first answer said is thrown away: \(look.result)")
+    }
+
+    @Test func oneBadNoteCostsOneRequest() {
+        let ids = ["gid://gitlab/MergeRequest/1", "gid://gitlab/MergeRequest/2"]
+        func note(_ id: Int, _ author: String) -> String { #"{"id":"gid://gitlab/Note/\#(id)","system":false,"createdAt":"2026-01-02T10:00:00Z","url":null,"body":"Hello","author":\#(author)}"# }
+        func item(_ i: Int, _ note: String) -> String { #""m\#(i)":{"id":"\#(ids[i])","notes":{"nodes":[\#(note)]}}"# }
+        let body = #"{"data":{\#(item(0, note(5, #"{"username":"ravi","name":"Ravi"}"#))),\#(item(1, note(6, "null")))}}"#
+        #expect(GitLab.comments(Data(body.utf8), for: ids, user: "sam").keys.sorted() == [ids[0]])
+    }
+
+    @Test func aProblemOnOneAlias() {
+        let good = TalkTests.notes("https://git.example.com")
+        let body = good.replacing(#"{"data":"#, with: #"{"errors":[{"path":["m1","notes",0]}],"data":"#)
+        let ids = ["gid://gitlab/MergeRequest/7", "gid://gitlab/MergeRequest/8"]
+        #expect(GitLab.comments(Data(body.utf8), for: ids, user: "sam").keys.sorted() == [ids[0]])
+    }
+
+    @Test func oneReportFillsTheBatch() async throws {
+        let body = TalkTests.answer([TalkTests.merge(), TalkTests.merge(8)])
+        let server = try TestServer { _ in .text(body, headers: ["Date": "Tue, 23 Dec 2025 12:00:00 GMT"]) }
+        let clock = Clock(server)
+        await clock.look()
+        let good = TalkTests.notes(server.url("")), large = String(repeating: "a", count: Fetcher.maxBytes + 1)
+        server.answer { request in
+            guard request.path.contains("ONLY_COMMENTS") else { return .text(body) }
+            return .text(request.path.removingPercentEncoding?.contains("MergeRequest/8") == true ? large : good)
+        }
+        #expect(await clock.look().alert?.title.contains("Ravi") == true)
+        #expect(clock.watch.state.gitlab?.waiting == ["gid://gitlab/MergeRequest/8"])
+    }
+
+    @Test func sharedDatesAndEscapedTokens() {
+        #expect(Forge.date("2026-01-05T09:00:00.123Z") != nil)
+        #expect(Forge.date("300000-01-01T00:00:00Z") == nil)
+        #expect(Forge.contains("a-secret", inJSON: ["link": ["a%2Dsecret"]]))
+        var finding = Finding(value: "")
+        finding.gitlab = GitLabMemory(account: "a%2Dsecret")
+        #expect(GitLab.gives(away: "a-secret", finding))
+    }
 }

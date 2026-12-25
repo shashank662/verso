@@ -84,7 +84,7 @@ public enum GitLab {
         recent: projects(membership: true, sort: "latest_activity_desc", first: \(size.projects)) { nodes { ...Mine } } \
         \(known.isEmpty ? "" : "known: projects(ids: [\(known)], first: 50) { nodes { ...Mine } } ")} \
         fragment Mine on Project { id name pipelines(username: "\(name)", updatedAfter: "\(after)", first: \(size.pipelines)) { pageInfo { hasNextPage } nodes { \
-        id status source ref duration finishedAt path commit { title } mergeRequest { iid } jobs(statuses: FAILED, first: 3) { nodes { name } } } } }
+        id status ref duration finishedAt path commit { title } mergeRequest { iid } jobs(statuses: FAILED, first: 3) { nodes { name } } } } }
         """
     }
 
@@ -97,7 +97,7 @@ public enum GitLab {
         struct Commit: Decodable { var title: String? }
         struct MergeRequest: Decodable { var iid: String? }
         struct Pipeline: Decodable {
-            var id: String, status: String, source: String?, ref: String?, duration: Double?, finishedAt: String?, path: String?
+            var id: String, status: String, ref: String?, duration: Double?, finishedAt: String?, path: String?
             var commit: Commit?, mergeRequest: MergeRequest?, jobs: List<Named>?
         }
         struct Project: Decodable { var id: String?, name: String?, pipelines: List<Pipeline>? }
@@ -113,6 +113,23 @@ public enum GitLab {
         struct Problem: Decodable {}
         var data: Content?
         var errors: [Problem]?
+    }
+
+    /// An error with a path belongs to just one question. Without a path no part is certain.
+    static func aliases(_ body: Data, token: String? = nil) -> [String: Data]? {
+        guard let reply = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              var data = reply["data"] as? [String: Any] else { return nil }
+        if let errors = reply["errors"] {
+            guard let errors = errors as? [[String: Any]] else { return nil }
+            for error in errors {
+                guard let key = (error["path"] as? [Any])?.first as? String else { return nil }
+                data[key] = nil
+            }
+        }
+        return data.compactMapValues { value in
+            if let token, Forge.contains(token, inJSON: value) { return nil }
+            return try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed)
+        }
     }
 
     /// Part of an answer is no reason to believe that nothing else has happened, so it says whether this is all of it.
@@ -209,7 +226,7 @@ public enum GitLab {
         var finding = Finding(value: running > 0 ? "\(running) running" : todos.isEmpty ? "All quiet" : todos.count == 1 ? "1 to-do" : "\(todos.count) to-dos", details: details, link: server)
 
         // What was not answered has to be asked again, from the same moment on.
-        let isEverything = isWhole && content.recent?.nodes != nil && content.currentUser?.todos?.nodes != nil && (memory?.projects.isEmpty != false || content.known?.nodes != nil)
+        let isEverything = isWhole && !content.isCutShort && content.recent?.nodes != nil && content.currentUser?.todos?.nodes != nil && (memory?.projects.isEmpty != false || content.known?.nodes != nil)
         var new = GitLabMemory(account: content.currentUser?.username ?? "")
         new.askedAt = isEverything && waiting.isEmpty ? served : memory?.askedAt
         new.held = held.isEmpty ? nil : held
@@ -228,7 +245,7 @@ public enum GitLab {
                 }
                 let ids = changed(content, memory)
                 // A damaged reply shouldn't keep the next five waiting forever.
-                new.waiting = Array((ids.dropFirst(5) + ids.prefix(5).filter { comments[$0] == nil }).prefix(40))
+                new.waiting = Array((ids.dropFirst(commentBatch) + ids.prefix(commentBatch).filter { comments[$0] == nil }).prefix(40))
             } else if let talks = memory?.talks {
                 // Nothing missing from half an answer can be taken for a closed request.
                 (new.talks, new.waiting, new.askedAt) = (talks, memory?.waiting, memory?.askedAt)
@@ -317,7 +334,7 @@ public enum GitLab {
     /// Whether a secret turns up anywhere in what would be saved and shown. No honest server sends a token back.
     static func gives(away secret: String, _ finding: Finding) -> Bool {
         guard !secret.isEmpty else { return false }
-        func has(_ text: String?) -> Bool { text?.contains(secret) == true }
+        func has(_ text: String?) -> Bool { text.map { Forge.contains(secret, in: $0) } == true }
         func has(_ details: [Detail]) -> Bool { details.contains { has($0.label) || has($0.value) } }
         func has(_ note: Remark) -> Bool { has(note.who) || has(note.text) || has(note.link) }
         if let talks = finding.gitlab?.talks ?? finding.github?.talks {

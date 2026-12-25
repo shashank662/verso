@@ -14,8 +14,6 @@ extension GitLab {
         }
     }
 
-    static func date(_ text: String) -> Date? { try? Date(text, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: text.contains("."))) }
-
     /// Those that didn't fit last time come first, even if their projects have gone quiet.
     static func changed(_ content: Answer.Content, _ memory: GitLabMemory?) -> [String] {
         guard let memory, memory.talks != nil, let after = memory.askedAt else { return [] }
@@ -23,13 +21,15 @@ extension GitLab {
             $0.userNotesCount > 0 && $0.id.wholeMatch(of: /gid:\/\/gitlab\/MergeRequest\/[0-9]+/) != nil
         }
         let ids = Set(requests.map(\.id)), waiting = (memory.waiting ?? []).filter(ids.contains)
-        return waiting + requests.filter { !waiting.contains($0.id) && (date($0.updatedAt) ?? .distantFuture) >= after.addingTimeInterval(-overlap) }.map(\.id)
+        return waiting + requests.filter { !waiting.contains($0.id) && (Forge.date($0.updatedAt) ?? .distantFuture) >= after.addingTimeInterval(-overlap) }.map(\.id)
     }
 
+    static let commentBatch = 5, commentLimit = 20
+
     static func comments(_ ids: [String]) -> String? {
-        let parts = ids.prefix(5).enumerated().compactMap { i, id -> String? in
+        let parts = ids.prefix(commentBatch).enumerated().compactMap { i, id -> String? in
             guard id.wholeMatch(of: /gid:\/\/gitlab\/MergeRequest\/[0-9]+/) != nil else { return nil }
-            return "m\(i): mergeRequest(id: \(Pin.quote(id))) { id notes(filter: ONLY_COMMENTS, last: 20) { nodes { id system internal createdAt url body author { username name } } } }"
+            return "m\(i): mergeRequest(id: \(Pin.quote(id))) { id notes(filter: ONLY_COMMENTS, last: \(commentLimit)) { nodes { id system createdAt url body author { username name } } } }"
         }
         return parts.isEmpty ? nil : "{ \(parts.joined(separator: " ")) }"
     }
@@ -40,19 +40,16 @@ extension GitLab {
 
     /// A missing alias, a wrong id or a broken note leaves that whole request for next time.
     static func comments(_ body: Data, for ids: [String], user: String) -> [String: [Remark]] {
-        struct Reply: Decodable {
-            struct Item: Decodable { var id: String, notes: Answer.List<Note>? }
-            var data: [String: Item?]?, errors: [Answer.Problem]?
-        }
-        guard let reply = try? JSONDecoder().decode(Reply.self, from: body), reply.errors?.isEmpty != false else { return [:] }
+        struct Item: Decodable { var id: String, notes: Answer.List<Note>? }
+        guard let data = aliases(body) else { return [:] }
         var result = [String: [Remark]]()
-        for (i, id) in ids.prefix(5).enumerated() {
-            guard let item = reply.data?["m\(i)"] ?? nil, item.id == id, let nodes = item.notes?.nodes else { continue }
+        for (i, id) in ids.prefix(commentBatch).enumerated() {
+            guard let bytes = data["m\(i)"], let item = try? JSONDecoder().decode(Item.self, from: bytes), item.id == id, let nodes = item.notes?.nodes else { continue }
             guard !nodes.contains(where: { $0 == nil }) else { continue }
             let comments = nodes.compactMap { $0 }.filter { !$0.system }
             let remarks = comments.compactMap { note -> Remark? in
                 guard let match = note.id.wholeMatch(of: /gid:\/\/gitlab\/(?:Note|DiffNote|DiscussionNote)\/([0-9]+)/),
-                      let number = Int(match.1), let when = date(note.createdAt), !note.author.username.isEmpty else { return nil }
+                      let number = Int(match.1), let when = Forge.date(note.createdAt), !note.author.username.isEmpty else { return nil }
                 return Remark(id: number, who: Pin.clean(note.author.name, 40), text: Remark.words(note.body), date: when, link: note.url ?? "", isMine: note.author.username == user)
             }
             if remarks.count == comments.count { result[id] = remarks }
@@ -74,7 +71,7 @@ extension GitLab {
                 guard !person.username.isEmpty, person.username != user.username else { return nil }
                 return .init(user: person.username, name: person.name)
             }
-            return Talk.Conversation(request: request, remarks: remarks, approvals: approvals, created: date(merge.createdAt),
+            return Talk.Conversation(request: request, remarks: remarks, approvals: approvals, created: Forge.date(merge.createdAt),
                                 since: memory?.talks == nil ? nil : memory?.askedAt, served: served)
         }
     }

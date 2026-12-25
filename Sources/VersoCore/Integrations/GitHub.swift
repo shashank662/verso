@@ -49,8 +49,6 @@ public enum GitHub {
         }
     }
 
-    static func date(_ text: String?) -> Date? { text.flatMap { try? Date($0, strategy: .iso8601) } }
-
     struct Entry<Value: Decodable & Sendable>: Decodable, Sendable {
         let value: Value?
         init(from decoder: Decoder) { value = try? Value(from: decoder) }
@@ -171,7 +169,7 @@ public enum GitHub {
 
         var root: String { server.hasSuffix("/") ? String(server.dropLast()) : server }
         private var api: String { Fetcher.isSameServer(server, "https://github.com") ? "https://api.github.com" : root + "/api/v3" }
-        private func safe(_ text: String) -> Bool { !token.isEmpty && !text.contains(token) && text.removingPercentEncoding?.contains(token) != true }
+        private func safe(_ text: String) -> Bool { !token.isEmpty && !Forge.contains(token, in: text) }
         private func valid(_ pin: Pin) -> Bool { pin.server == server && pin.isValid && pin.project.split(separator: "/").count == 2 }
         func escape(_ text: String) -> String { text.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-._~"))) ?? "" }
 
@@ -191,13 +189,7 @@ public enum GitHub {
             if reply.status == 404 && missing { return .success(Data("null".utf8)) }
             guard (200..<300).contains(reply.status), reply.status != 206, reply.body.range(of: Data(token.utf8)) == nil,
                   let json = try? JSONSerialization.jsonObject(with: reply.body) else { return .failure(.away) }
-            // Check decoded strings too. A JSON escape can hide part of the token.
-            func unsafe(_ value: Any) -> Bool {
-                if let text = value as? String { return !safe(text) }
-                if let items = value as? [Any] { return items.contains(where: unsafe) }
-                return (value as? [String: Any])?.contains { !safe($0.key) || unsafe($0.value) } == true
-            }
-            return unsafe(json) ? .failure(.away) : .success(reply.body)
+            return Forge.contains(token, inJSON: json) ? .failure(.away) : .success(reply.body)
         }
 
         func ask<T: Decodable>(_ path: String, shared: Bool = false, missing: Bool = false) async throws(Pin.Problem) -> T {
@@ -387,7 +379,7 @@ extension GitHub.Source {
         }.flatMap { $0 }
         let rows = all.map { build in
             Pin.Row(id: build.id, project: build.pin.project, pin: build.pin, author: nil, state: state(build, build.pipeline),
-                    branch: build.first.headBranch, target: "", number: nil, date: GitHub.date(build.first.createdAt ?? build.started))
+                    branch: build.first.headBranch, target: "", number: nil, date: Forge.date(build.first.createdAt ?? build.started))
         }
         let newest = Pin.Row.newest(rows, limit: 30)
         let ids = Set(newest.prefix(Pin.likely).map(\.id))
@@ -507,7 +499,7 @@ extension GitHub.Source {
         state.name = Pin.clean(pin.name, 60)
         state.title = Pin.clean(pull.title, 160)
         state.ref = Pin.clean(pull.head.ref, 80)
-        state.since = GitHub.date(pull.updatedAt)
+        state.since = Forge.date(pull.updatedAt)
         state.request = link(pull.htmlUrl, "\(project)/pull/\(pull.number)")
         state.link = checks(runs, in: project)
         return Pin.Row(id: "\(project)#\(pull.number)", project: project, pin: same && valid(pin) ? pin : nil, author: pull.user?.person,
@@ -559,7 +551,7 @@ extension GitHub.Source {
         let name = try await account(nil)
         let old = memory?.account.lowercased() == name.lowercased() ? memory : nil
         let repos: [GitHub.Entry<GitHub.Repo>] = try await ask("/user/repos?sort=pushed&per_page=30")
-        let recent = repos.compactMap(\.value).filter { (GitHub.date($0.pushedAt) ?? .distantPast) >= now.addingTimeInterval(-3 * 86400) }
+        let recent = repos.compactMap(\.value).filter { (Forge.date($0.pushedAt) ?? .distantPast) >= now.addingTimeInterval(-3 * 86400) }
         let rememberedProjects = old?.projects ?? (memory == nil ? projects : [])
         let paths = unique(recent.map(\.fullName) + rememberedProjects, limit: 8)
         let after = min(old?.askedAt ?? now, now).addingTimeInterval(-86400).formatted(.iso8601)
@@ -571,7 +563,7 @@ extension GitHub.Source {
             if case .failure(.refused) = answers[path] { throw .refused }
             guard case .success(let runs) = answers[path] else { whole = false; continue }
             // A full page only hides something if it doesn’t reach back to the last look.
-            if runs.cutShort, let last = runs.all.last.flatMap({ GitHub.date($0.createdAt) }), let before = old?.askedAt, last > before { whole = false }
+            if runs.cutShort, let last = runs.all.last.flatMap({ Forge.date($0.createdAt) }), let before = old?.askedAt, last > before { whole = false }
             all += builds(path, runs)
         }
         let query = "is:pr+is:open+archived:false+review-requested:" + escape(name)
@@ -591,9 +583,9 @@ extension GitHub.Source {
         let new = finished.indices.filter { old != nil && !finished[$0].known(seen) }
         let fresh = new + finished.indices.filter { old != nil && finished[$0].status == "MANUAL" && finished[$0].known(seen) }
         @Sendable func item(_ build: GitHub.Build, _ pipeline: Pin.Pipeline) -> News {
-            let start = GitHub.date(build.started), end = GitHub.date(build.ended)
+            let start = Forge.date(build.started), end = Forge.date(build.ended)
             let duration = start.flatMap { start in end.map { $0.timeIntervalSince(start) } }
-            let result = GitLab.Answer.Pipeline(id: build.id, status: build.status, source: nil, ref: Pin.clean(build.first.headBranch, 80),
+            let result = GitLab.Answer.Pipeline(id: build.id, status: build.status, ref: Pin.clean(build.first.headBranch, 80),
                                                 duration: duration, finishedAt: build.ended, path: nil, commit: pipeline.commit)
             var item = GitLab.news(about: result, in: build.pin.name, root, pipeline, on: .github)
             item.id = build.id

@@ -22,6 +22,7 @@ public struct FetchReply: Sendable {
 public enum FetchFailure: Error, Hashable, Sendable {
     case offline
     case failed(String)
+    static let tooLarge = FetchFailure.failed("The response is larger than 5 MB")
 }
 
 /// A bare-bones GET with a size limit. No cookies, no cache on disk, nothing kept between requests.
@@ -180,7 +181,7 @@ private final class FetchDelegate: NSObject, URLSessionDataDelegate, @unchecked 
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
         guard let entry = lock.withLock({ pending.removeValue(forKey: task.taskIdentifier) }) else { return }
-        if entry.tooLarge, !entry.cutsShort { return entry.continuation.resume(throwing: FetchFailure.failed("The response is larger than 5 MB")) }
+        if entry.tooLarge, !entry.cutsShort { return entry.continuation.resume(throwing: FetchFailure.tooLarge) }
         if let error, !entry.tooLarge { return entry.continuation.resume(throwing: Fetcher.explain(error)) }
         guard let response = entry.response else { return entry.continuation.resume(throwing: FetchFailure.failed("No response")) }
         entry.continuation.resume(returning: FetchReply(

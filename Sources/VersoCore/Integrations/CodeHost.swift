@@ -35,3 +35,24 @@ extension WatchSource {
         }
     }
 }
+
+extension Forge {
+    /// GitHub numbers comments in microseconds. Reject impossible years before multiplying.
+    static func date(_ text: String?) -> Date? {
+        guard let text, text.utf8.count <= 64, text.prefix(5).wholeMatch(of: /[0-9]{4}-/) != nil,
+              let date = try? Date(text, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: text.contains("."))),
+              abs(date.timeIntervalSince1970) < 9e12 else { return nil }
+        return date
+    }
+
+    /// A server can echo a token in a link, a JSON escape or even a key.
+    static func contains(_ token: String, in text: String) -> Bool {
+        text.contains(token) || text.contains("%") && text.removingPercentEncoding?.contains(token) == true
+    }
+
+    static func contains(_ token: String, inJSON value: Any) -> Bool {
+        if let text = value as? String { return contains(token, in: text) }
+        if let items = value as? [Any] { return items.contains { contains(token, inJSON: $0) } }
+        return (value as? [String: Any])?.contains { contains(token, in: $0.key) || contains(token, inJSON: $0.value) } == true
+    }
+}

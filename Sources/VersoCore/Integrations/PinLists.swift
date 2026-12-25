@@ -137,7 +137,7 @@ extension Pin {
             state.request = route("merge_requests/" + iid)
         }
         return Row(id: id, project: project, pin: branch(source), author: nil, state: state, branch: Pin.clean(source, 1024), target: "", number: nil,
-                   date: pipeline.createdAt.flatMap { try? Date($0, strategy: .iso8601) })
+                   date: Forge.date(pipeline.createdAt))
     }
 
     func row(_ request: Request) -> Row? {
@@ -146,7 +146,7 @@ extension Pin {
         state.name = Pin.clean(request.project?.name ?? name, 60)
         state.title = Pin.clean(title, 160)
         state.ref = Pin.clean(request.sourceBranch, 80)
-        state.since = request.updatedAt.flatMap { try? Date($0, strategy: .iso8601) }
+        state.since = Forge.date(request.updatedAt)
         state.request = destination(request.webPath) ?? route("merge_requests/" + iid)
         state.link = destination(request.headPipeline?.path)
         let pin = request.sourceProject?.fullPath == project ? branch(request.sourceBranch) : nil

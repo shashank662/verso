@@ -125,7 +125,7 @@ struct TalkTests {
         let content = try GitLab.read(Data(Self.answer(requests).utf8)).get().content
         let ids = GitLab.changed(content, old)
         #expect(ids == (1...7).map { "gid://gitlab/MergeRequest/\($0)" })
-        #expect(GitLab.comments([ids[0]]) == #"{ m0: mergeRequest(id: "gid://gitlab/MergeRequest/1") { id notes(filter: ONLY_COMMENTS, last: 20) { nodes { id system internal createdAt url body author { username name } } } } }"#)
+        #expect(GitLab.comments([ids[0]]) == #"{ m0: mergeRequest(id: "gid://gitlab/MergeRequest/1") { id notes(filter: ONLY_COMMENTS, last: 20) { nodes { id system createdAt url body author { username name } } } } }"#)
         #expect(GitLab.comments(["gid://gitlab/MergeRequest/3x", "1", "gid://gitlab/Project/1"]) == nil)
         #expect(GitLab.comments(ids)?.contains("m4:") == true && GitLab.comments(ids)?.contains("m5:") == false)
         let found = GitLab.finding(content, server: "https://git.example.com", memory: old, isWhole: true, served: now, comments: Dictionary(uniqueKeysWithValues: ids.prefix(5).map { ($0, [Remark]()) }))

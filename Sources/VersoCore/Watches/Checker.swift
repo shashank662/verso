@@ -148,11 +148,14 @@ public struct Checker: Sendable {
             }
             guard let name = user else { break }
             let memory = known.gitlab.flatMap { $0.account == name ? $0 : nil }
-            var size = GitLab.Size.fitting(memory, now: .now), answer = try await ask(GitLab.question(user: name, memory: memory, size: size, now: .now, comments: enabled))
+            let size = GitLab.Size.fitting(memory, now: .now)
+            var answer = try await ask(GitLab.question(user: name, memory: memory, size: size, now: .now, comments: enabled))
             // More has happened than fits in. That is rare, and then it is asked for in one go.
             if case .success(let short) = answer, short.content.isCutShort, short.content.currentUser?.username == name {
-                size = .most
-                answer = try await ask(GitLab.question(user: name, memory: memory, size: size, now: .now, comments: enabled))
+                // A failed second question must not erase a failure we already know about.
+                let question = GitLab.question(user: name, memory: memory, size: .most, now: .now, comments: enabled)
+                if case .success(let larger) = try? await ask(question), larger.isWhole { answer = .success(larger) }
+                else { answer = .success((short.content, false, short.date)) }
             }
             switch answer {
             case .failure(let refusal): return refusal.result
@@ -167,16 +170,35 @@ public struct Checker: Sendable {
                     for pipeline in part { steps[pipeline.id] = found[pipeline.id] }
                 }
                 let changed = enabled ? GitLab.changed(now.content, memory) : []
-                var comments = [String: [Remark]]()
-                if let address = GitLab.comments(changed).flatMap({ GitLab.address(server, $0) }), let reply = try? await fetcher.get(address, headers: headers), (200..<300).contains(reply.status) {
-                    comments = GitLab.comments(reply.body, for: changed, user: name)
-                }
+                let comments = await notes(Array(changed.prefix(GitLab.commentBatch)), server: server, user: name, headers: headers)
                 let finding = GitLab.finding(now.content, server: server, memory: memory, isWhole: now.isWhole, served: now.date ?? .now, pending: Set(pending.map(\.id)), asked: asked, steps: steps, comments: comments, enabled: enabled)
                 return GitLab.gives(away: token, finding) ? .unreadable("Its answer can’t be used") : .found(finding)
             case .success: user = nil
             }
         }
         return .unreadable("GitLab’s answers don’t fit together")
+    }
+
+    /// A single bot report can fill the response limit. Retry each request separately just once.
+    private func notes(_ ids: [String], server: String, user: String, headers: [String: String]) async -> [String: [Remark]] {
+        func read(_ batch: [String]) async throws -> [String: [Remark]] {
+            guard !Task.isCancelled, let query = GitLab.comments(batch), let address = GitLab.address(server, query) else { return [:] }
+            let reply = try await fetcher.get(address, headers: headers)
+            guard reply.status == 200 else { return [:] }
+            return GitLab.comments(reply.body, for: batch, user: user)
+        }
+        guard !ids.isEmpty else { return [:] }
+        do {
+            let answers = try await read(ids)
+            if !answers.isEmpty || ids.count == 1 { return answers }
+        } catch FetchFailure.tooLarge {
+            guard ids.count > 1 else { return [:] }
+        } catch { return [:] }
+        var answers = [String: [Remark]]()
+        for id in ids {
+            if let one = try? await read([id]) { answers[id] = one[id] }
+        }
+        return answers
     }
 
     private func mail(_ address: String, _ picks: MailPicks, _ headers: [String: String], _ known: WatchState) async -> CheckResult {

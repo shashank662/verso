@@ -55,7 +55,7 @@ extension GitHub.Source {
             let author = review.user ?? GitHub.ghost
             guard !author.login.isEmpty else { throw .away }
             if review.state == "PENDING" { drafts.insert(review.id); return }
-            guard let date = GitHub.date(review.submittedAt) else { throw .away }
+            guard let date = Forge.date(review.submittedAt) else { throw .away }
             submitted[review.id] = date
             let name = author.login, user = name.lowercased(), text = Remark.words(review.body ?? "")
             if ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].contains(review.state) {
@@ -77,14 +77,14 @@ extension GitHub.Source {
         let general = "\(repo)/issues/\(pull.number)/comments?since=\(after)"
         try await discussion(general, perPage: 100) { (comment: GitHub.Comment) throws(Pin.Problem) in
             let author = comment.user ?? GitHub.ghost
-            guard !author.login.isEmpty, let date = GitHub.date(comment.createdAt) else { throw .away }
+            guard !author.login.isEmpty, let date = Forge.date(comment.createdAt) else { throw .away }
             guard author.person != nil else { return }
             remarks.append(pull.remark(comment.id, author, Remark.words(comment.body ?? ""), date, comment.htmlUrl, me))
         }
         // A recently submitted review can contain lines drafted long before the last check.
         try await discussion(path + "/comments?sort=created&direction=desc", perPage: 50) { (line: GitHub.Comment) throws(Pin.Problem) in
             let author = line.user ?? GitHub.ghost
-            guard !author.login.isEmpty, let written = GitHub.date(line.createdAt) else { throw .away }
+            guard !author.login.isEmpty, let written = Forge.date(line.createdAt) else { throw .away }
             var date: Date? = written
             // A line written hours ago only becomes visible when its review is sent. Very old ones don’t belong to any.
             if let id = line.pullRequestReviewId {
@@ -98,7 +98,7 @@ extension GitHub.Source {
     }
 
     private func own(_ issue: GitHub.Issue) -> GitHub.Own? {
-        guard let project = project(issue), let title = issue.title, let updated = issue.updatedAt, GitHub.date(updated) != nil,
+        guard let project = project(issue), let title = issue.title, let updated = issue.updatedAt, Forge.date(updated) != nil,
               let url = URL(string: "\(root)/\(project)/pull/\(issue.number)"), let key = Store.requestKey(url) else { return nil }
         let request = Talk.Request(key: key, title: Pin.clean(title, 60), project: Pin.clean(project, 80), number: "#\(issue.number)",
                                    link: GitHub.requestLink(issue.htmlUrl, url.absoluteString))

@@ -44,7 +44,7 @@ struct DeploymentTests {
     }
     /// What the alert says about it.
     @Test func theAlertSaysTheSame() {
-        let pipeline = GitLab.Answer.Pipeline(id: "gid://gitlab/Ci::Pipeline/1", status: "SUCCESS", source: nil, ref: "main", duration: nil, finishedAt: "2026-01-05T09:00:00Z", path: nil)
+        let pipeline = GitLab.Answer.Pipeline(id: "gid://gitlab/Ci::Pipeline/1", status: "SUCCESS", ref: "main", duration: nil, finishedAt: "2026-01-05T09:00:00Z", path: nil)
         let news = GitLab.news(about: pipeline, in: "quiz", "https://git.example.com", .init(status: "SUCCESS", jobs: .init(nodes: [step("approve-prod-deploy"), step("helm-upgrade-prod", "FAILED", manual: true)])))
         #expect(news.alert.level != .good, "\(news.alert)")
     }

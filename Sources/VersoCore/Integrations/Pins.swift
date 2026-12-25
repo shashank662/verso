@@ -130,11 +130,10 @@ public struct Pin: Hashable, Codable, Sendable {
         let before = steps.filter { step in step.production == nil || deciding.isEmpty || deciding.contains { $0.production == step.production } }
         let active = ["PENDING", "RUNNING", "PREPARING", "WAITING_FOR_RESOURCE", "WAITING_FOR_CALLBACK", "CANCELING", "CANCELLING"]
         let known = active + ["SUCCESS", "FAILED", "SKIPPED", "CANCELED", "CANCELLED", "MANUAL", "CREATED", "SCHEDULED"]
-        func date(_ text: String?) -> Date? { text.flatMap { try? Date($0, strategy: .iso8601) } }
         func state(_ word: String, _ mark: State.Mark = .none, _ note: String = "", _ jobs: [Step] = [], at time: String? = nil) -> State {
             var seen = Set<String>()
             let places = jobs.compactMap(\.place).filter { seen.insert($0).inserted }.joined(separator: " and ")
-            return State(word: word, mark: mark, note: note, place: places, since: date(time) ?? date(pipeline.createdAt), ref: clean(pipeline.ref, 80), title: clean(pipeline.commit?.title, 120))
+            return State(word: word, mark: mark, note: note, place: places, since: Forge.date(time) ?? Forge.date(pipeline.createdAt), ref: clean(pipeline.ref, 80), title: clean(pipeline.commit?.title, 120))
         }
         guard known.contains(status), deciding.allSatisfy({ known.contains($0.job.status) }) else {
             let plain = clean(status, 20).lowercased().replacingOccurrences(of: "_", with: " ")
@@ -320,18 +319,11 @@ extension Pin {
 
         /// Decode each alias separately. Even an escaped copy of the token in a title disqualifies that answer.
         func ask(_ question: String) async throws(Problem) -> [String: Data] {
-            guard let token, !question.contains(token), let address = GitLab.address(server, "{ \(question) }"), !Task.isCancelled,
+            guard let token, !Forge.contains(token, in: question), let address = GitLab.address(server, "{ \(question) }"), !Task.isCancelled,
                   let reply = try? await get(address, ["PRIVATE-TOKEN": token]) else { throw .away }
             if [401, 403].contains(reply.status) { throw .refused }
-            guard (200..<300).contains(reply.status), let answer = try? JSONSerialization.jsonObject(with: reply.body) as? [String: Any],
-                  let data = answer["data"] as? [String: Any] else { throw .away }
-            let broken = (answer["errors"] as? [[String: Any]] ?? []).compactMap { ($0["path"] as? [Any])?.first as? String }
-            func unsafe(_ value: Any) -> Bool {
-                if let text = value as? String { return text.contains(token) }
-                if let items = value as? [Any] { return items.contains(where: unsafe) }
-                return (value as? [String: Any])?.values.contains(where: unsafe) == true
-            }
-            return data.filter { !broken.contains($0.key) && !unsafe($0.value) }.compactMapValues { try? JSONSerialization.data(withJSONObject: $0, options: .fragmentsAllowed) }
+            guard (200..<300).contains(reply.status), let answers = GitLab.aliases(reply.body, token: token) else { throw .away }
+            return answers
         }
 
         /// Four projects leave room under GitLab’s limit. One bad answer costs only its own pin.
@@ -413,7 +405,7 @@ extension Pin {
             if text.contains("://") {
                 let link = try Pin.link(text, server: server), pin = link.pin
                 if let ref = pin.ref {
-                    guard let token, !ref.contains(token), !pin.project.contains(token) else { throw .away }
+                    guard let token, !Forge.contains(token, in: ref), !Forge.contains(token, in: pin.project) else { throw .away }
                     return [pin]
                 }
                 let result = try await ask("project(fullPath: \(quote(pin.project))) { \(link.lookup ?? fields) }")
