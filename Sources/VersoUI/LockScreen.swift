@@ -17,7 +17,9 @@ final class SkyLight {
     private typealias Level = @convention(c) (Int32, UInt64, Int32) -> Int32
     private typealias Show = @convention(c) (Int32, CFArray) -> Int32
     private typealias Add = @convention(c) (Int32, UInt64, CFArray, Int32) -> Int32
-    private let main: Main, create: Create, level: Level, show: Show, add: Add
+    private typealias Height = @convention(c) (Int32, UInt64) -> Int32
+    private typealias Places = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
+    private let main: Main, create: Create, level: Level, show: Show, add: Add, height: Height, places: Places
     private(set) var space: UInt64 = 0
     private(set) lazy var connection = main()
 
@@ -26,19 +28,25 @@ final class SkyLight {
               let create = Self.symbol("SLSSpaceCreate", as: Create.self),
               let level = Self.symbol("SLSSpaceSetAbsoluteLevel", as: Level.self),
               let show = Self.symbol("SLSShowSpaces", as: Show.self),
-              let add = Self.symbol("SLSSpaceAddWindowsAndRemoveFromSpaces", as: Add.self) else { return nil }
-        (self.main, self.create, self.level, self.show, self.add) = (main, create, level, show, add)
+              let add = Self.symbol("SLSSpaceAddWindowsAndRemoveFromSpaces", as: Add.self),
+              let height = Self.symbol("SLSSpaceGetAbsoluteLevel", as: Height.self),
+              let places = Self.symbol("SLSCopySpacesForWindows", as: Places.self) else { return nil }
+        (self.main, self.create, self.level, self.show, self.add, self.height, self.places) = (main, create, level, show, add, height, places)
     }
 
     func lift(_ window: NSWindow) -> Bool {
         guard window.windowNumber > 0, connection != 0 else { return false }
+        let number = [window.windowNumber] as CFArray
         if space == 0 { space = create(connection, 1, nil) }
+        guard space != 0 else { return false }
         // The lock screen is at 300. Reuse one space however often the lid is opened and closed.
-        guard space != 0, level(connection, space, 400) == 0 else { return false }
-        // On macOS 27 both calls return 3 even on success (checked by reading the space back in VersoCheck sky).
-        func worked(_ result: Int32) -> Bool { result == 0 || result == 3 }
-        guard worked(show(connection, [space] as CFArray)) else { return false }
-        return worked(add(connection, space, [window.windowNumber] as CFArray, 7))
+        _ = level(connection, space, 400)
+        _ = show(connection, [space] as CFArray)
+        _ = add(connection, space, number, 7)
+        // Nobody says what these calls return, and it changes. What counts is where the window is now. 7 would leave this
+        // space out of the answer.
+        let found = places(connection, 15, number)?.takeRetainedValue() as? [NSNumber]
+        return height(connection, space) == 400 && found?.contains(NSNumber(value: space)) == true
     }
 }
 

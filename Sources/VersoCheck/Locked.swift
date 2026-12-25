@@ -5,13 +5,8 @@ import AppKit
 /// A manual check of the private calls. One invisible point, never the figure or any other app window.
 @MainActor
 func sky() throws {
-    typealias Level = @convention(c) (Int32, UInt64) -> Int32
-    typealias Spaces = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
     typealias Destroy = @convention(c) (Int32, UInt64) -> Int32
-    guard let sky = SkyLight.shared,
-          let level = SkyLight.symbol("SLSSpaceGetAbsoluteLevel", as: Level.self),
-          let spaces = SkyLight.symbol("SLSCopySpacesForWindows", as: Spaces.self),
-          let destroy = SkyLight.symbol("SLSSpaceDestroy", as: Destroy.self) else { throw CheckProblem("SkyLight unavailable") }
+    guard let sky = SkyLight.shared, let destroy = SkyLight.symbol("SLSSpaceDestroy", as: Destroy.self) else { throw CheckProblem("SkyLight unavailable") }
     let point = FloatingPanel(size: CGSize(width: 1, height: 1))
     point.takesKeys = false
     point.alphaValue = 0
@@ -22,13 +17,8 @@ func sky() throws {
         point.close()
         if sky.space != 0 { _ = destroy(sky.connection, sky.space) }
     }
-    guard sky.lift(point) else { throw CheckProblem("SkyLight couldn’t lift the window") }
-    let height = level(sky.connection, sky.space)
-    // 7 lists ordinary spaces only. Include the space above the lock screen too.
-    let list = spaces(sky.connection, 15, [point.windowNumber] as CFArray)?.takeRetainedValue() as? [NSNumber]
-    let found = list?.contains(NSNumber(value: sky.space)) == true
-    print("sky: level \(height), window in space: \(found)")
-    guard height == 400, found else { throw CheckProblem("Wrong level or missing window") }
+    guard sky.lift(point) else { throw CheckProblem("The window isn’t above the lock screen") }
+    print("sky: the window is above the lock screen")
 }
 
 extension Drive {
