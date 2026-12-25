@@ -249,6 +249,7 @@ final class PeopleStoreTests: HomeTest {
                 try db.run("INSERT INTO history (kind, item_id, title, tag, labels, origin, created_at, done_at) VALUES ('issue', ?, ?, ?, ?, '1', ?, ?)", id, title, "ME-\(number)", labels, old, done)
             }
             try task(1, "Feed the walrus", "Twice a day", "zoo"); try task(2, "Brush the walrus", "", "", done: thisSecond - days(2)); try task(3, "Weigh the walrus", "", "zoo", done: thisSecond - days(200))
+            try db.run("INSERT INTO activity (issue_id, kind, body, created_at) VALUES (3, 'comment', 'Antarctica', ?)", old)
             try task(4, "Sell the walrus", "", "", deleted: thisSecond - days(3)); try task(5, "Café @anna", "", "")
             try db.run("INSERT INTO history (kind, item_id, title, tag, created_at, done_at) VALUES ('idea', 7, 'A second walrus', '', ?, ?)", old, thisSecond - days(5))
             try db.run("INSERT INTO ideas (kind, body, created_at) VALUES ('text', 'A third walrus', ?)", old)
@@ -257,6 +258,8 @@ final class PeopleStoreTests: HomeTest {
         let store = try openStore()
         #expect(store.recoveryNote == nil && store.db.version == Schema.migrations.count && home.backupFiles().count == 1, "with a backup from before")
         #expect(!store.hasPeople && store.people == [])
+        #expect(store.search("step")?.issues == [1, 2, 3, 5], "every task has a step, but the fourth was deleted")
+        #expect(store.history(search: "step antarctica").map(\.itemID) == [3])
         #expect(store.issues.map(\.title) == ["Feed the walrus", "Brush the walrus", "Café @anna"] && store.issues.allSatisfy { $0.person == "" && $0.kind == .bug && $0.priority == .high && $0.stepsDone == 1 })
         #expect(store.issues[0].details == "Twice a day" && store.issues[0].labels == ["zoo"] && store.issues[0].due == Due(year: 2027, month: 1, day: 2) && store.issues[0].createdAt == old)
         #expect(store.history().map(\.title) == ["Brush the walrus", "A second walrus", "Weigh the walrus"] && store.history().allSatisfy { $0.person == "" } && store.history().map(\.tag) == ["ME-2", "", "ME-3"])

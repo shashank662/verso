@@ -5,6 +5,22 @@ import Testing
 /// The list of finished things. The one promise that matters: what was ticked off stays there for good.
 @MainActor @Suite("History and reminders")
 final class HistoryTests: HomeTest {
+    @Test func searchFindsEverythingWrittenDown() throws {
+        let store = try openStore(), project = store.projects[0].id
+        let trip = try #require(store.addIssue(title: "Trip", project: project))
+        store.addStep(to: trip, title: "book hotel"); store.comment(on: trip, "visa takes ten days")
+        #expect(store.search("hotel")?.issues == [trip], "a step")
+        #expect(store.search("visa")?.issues == [trip], "a note on a task")
+        store.finishIssue(trip, now: .now - days(30))
+        #expect(store.history(search: "trip hotel visa").map(\.itemID) == [trip])
+        store.deleteStep(try #require(store.steps(of: trip).first).id)
+        #expect(store.history(search: "hotel").isEmpty)
+        #expect(store.history(search: "visa").map(\.itemID) == [trip])
+        let done = try #require(store.addIssue(title: "Router", project: project, details: "password is on the fridge"))
+        store.finishIssue(done)
+        #expect(store.history(search: "fridge").count == 1, "the details of a finished task")
+    }
+
     @Test func removedForGoodIsGoneForGood() throws {
         let store = try openStore()
         try Data([1]).write(to: home.voice.appending(path: "secret.m4a"))

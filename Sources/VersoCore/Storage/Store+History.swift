@@ -89,14 +89,18 @@ extension Store {
         }
         let words = Self.words(search)
         if let query = Self.matchQuery(words: words) {
-            let isFound = "id IN (SELECT rowid / 4 FROM search WHERE search MATCH ? AND rowid % 4 = 3)"
+            // Done keeps a snapshot even after a project is deleted. While the task exists its other words count too.
+            let isFound = """
+                (id IN (SELECT rowid / 4 FROM search WHERE search MATCH ? AND rowid % 4 = 3)
+                OR (kind = 'issue' AND item_id IN (SELECT rowid / 4 FROM search WHERE search MATCH ? AND rowid % 4 = 1)))
+                """
             sql += " AND (" + isFound
-            arguments.append(query)
+            arguments += [query, query]
             // Or somebody had it, and the rest of the words are in there.
             for (person, rest) in people(in: words) {
                 sql += " OR (person = ?"
                 arguments.append(person)
-                if let query = Self.matchQuery(words: rest) { sql += " AND " + isFound; arguments.append(query) }
+                if let query = Self.matchQuery(words: rest) { sql += " AND " + isFound; arguments += [query, query] }
                 sql += ")"
             }
             sql += ")"

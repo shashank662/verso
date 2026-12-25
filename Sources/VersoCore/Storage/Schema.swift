@@ -230,6 +230,30 @@ enum Schema {
         """,
         """
         ALTER TABLE watches ADD COLUMN deleted_at REAL;
+
+        -- One search can span the title, a step and a note. Leave automatic changes and names out.
+        CREATE VIEW task_words AS
+            SELECT id, title, details || ' ' || labels || ' ' ||
+                COALESCE((SELECT group_concat(title, ' ') FROM steps WHERE issue_id = issues.id), '') || ' ' ||
+                COALESCE((SELECT group_concat(body, ' ') FROM activity WHERE issue_id = issues.id AND kind = 'comment'), '') AS body
+            FROM issues WHERE deleted_at IS NULL;
+        DROP TRIGGER issues_edited;
+        CREATE TRIGGER issues_edited AFTER UPDATE OF title, details, labels, deleted_at ON issues BEGIN
+            DELETE FROM search WHERE rowid = old.id * 4 + 1;
+            INSERT INTO search (rowid, title, body) SELECT id * 4 + 1, title, body FROM task_words WHERE id = new.id;
+        END;
+        -- Touch the task to refresh its words, including those written before this update.
+        CREATE TRIGGER steps_added AFTER INSERT ON steps BEGIN
+            UPDATE issues SET details = details WHERE id = new.issue_id;
+        END;
+        CREATE TRIGGER steps_removed AFTER DELETE ON steps BEGIN
+            UPDATE issues SET details = details WHERE id = old.issue_id;
+        END;
+        CREATE TRIGGER notes_added AFTER INSERT ON activity WHEN new.kind = 'comment' BEGIN
+            UPDATE issues SET details = details WHERE id = new.issue_id;
+        END;
+        UPDATE issues SET details = details WHERE deleted_at IS NULL AND id IN
+            (SELECT issue_id FROM steps UNION SELECT issue_id FROM activity WHERE kind = 'comment');
         """
     ]
 
