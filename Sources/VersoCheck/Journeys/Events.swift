@@ -395,10 +395,34 @@ extension Drive {
             await eventually("private changes are held off screen") { book.edit == nil && book.unfinished && model.store.problem != nil }
             expect(mac.entries.last == event && hands.find("Still here") == nil, "hidden edits are neither shown nor sent")
             model.store.problem = nil
-            book.revealed = true
+            book.day = model.calendar.date(byAdding: .month, value: 2, to: .now)
+            await pause(400)
+            expect(await hands.click("Show", role: "AXButton"), "Show reaches a held edit on another day")
+            if !book.revealed { book.revealed = true }
             await eventually("revealing the calendar restores unsaved words for review") { book.edit?.fields.notes == "Still here" && privateEdit.needsDecision }
             book.discard(privateEdit)
         } else { expect(false, "open the private event again") }
+        book.day = nil
+        for action in ["lock", "close", "sleep"] {
+            guard let latest = mac.entries.last else { break }
+            book.revealed = true
+            book.open(latest)
+            guard let edit = book.edit else { return expect(false, "an open private edit") }
+            book.update(edit) { $0.notes = action }
+            switch action {
+            case "lock": controller.lockChanged(true)
+            case "close": controller.closePanel()
+            default: controller.sleep()
+            }
+            expect(!book.revealed, "private events hide on " + action)
+            await eventually("the last words are saved before " + action, seconds: 2) { mac.entries.last?.fields.notes == action }
+            controller.lockChanged(false)
+            controller.showPanel(.calendar)
+            book.revealed = true
+            await pause(200)
+            if let open = book.edit { book.discard(open) }
+            model.store.problem = nil
+        }
         model.isSearching = true
         expect(await hands.sees("Checkup"), "search finds places after Show")
         model.isSearching = false

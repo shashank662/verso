@@ -576,7 +576,7 @@ public final class Controller {
     }
 
     func lockChanged(_ isLocked: Bool) {
-        if isLocked { model.events.revealed = false }
+        if isLocked { model.flush(); model.saveDrafts(); model.events.revealed = false }
         screenLocked = isLocked
         releaseIfNeeded()
         guard isLocked else { lockScreen.unlock(); resumeIfNeeded(); return }
@@ -662,10 +662,10 @@ public final class Controller {
     func sleep() {
         releaseIfNeeded()
         isSleeping = true
-        model.events.revealed = false
         model.flush()
         model.settleEvents()
         model.saveDrafts()
+        model.events.revealed = false
         prefs.flush()
         if voice.isRecording { voice.stop() }
         engine.sleep()

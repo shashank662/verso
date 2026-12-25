@@ -267,6 +267,10 @@ final class EventBook {
         }
     }
 
+    func canRevealEdit(_ privacy: Privacy) -> Bool {
+        hiddenEdits.contains { $0.dirty && privacy.hidden.contains($0.original.account) }
+    }
+
     var unfinished: Bool { edit?.needsDecision == true || hiddenEdits.contains { $0.dirty } }
     var busy: Bool { pending != nil || !writes.isEmpty || unfinished }
 

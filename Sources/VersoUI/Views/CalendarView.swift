@@ -159,7 +159,7 @@ struct CalendarView: View {
         let days = (0..<count).compactMap { cal.date(byAdding: .day, value: $0, to: first) }
         let grouped = Self.group(items, on: days, calendar: cal)
         return VStack(spacing: 5) {
-            if grouped.values.contains(where: { $0.contains { privacy.hidden.contains($0.account) } }) {
+            if book.canRevealEdit(privacy) || grouped.values.contains(where: { $0.contains { privacy.hidden.contains($0.account) } }) {
                 HStack {
                     Text("Private events are hidden during work.").font(Theme.small).foregroundStyle(Theme.ink2)
                     Spacer()
