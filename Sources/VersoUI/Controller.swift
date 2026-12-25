@@ -248,6 +248,7 @@ public final class Controller {
             let rest = speakingUntil.timeIntervalSinceNow
             if rest > 0.4, gesture == nil { perform([.speaking], else: nil, for: rest) }
         }
+        voice.onInterrupted = { [weak self] in self?.perform([.trouble, .news], else: .alert) }
         voice.onSaved = { [weak self] _ in
             guard let self else { return }
             perform([.idea], else: .happy)

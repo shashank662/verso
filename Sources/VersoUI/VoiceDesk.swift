@@ -21,7 +21,8 @@ public final class VoiceDesk {
     private(set) var levels = [Float](repeating: 0, count: 28)
     @ObservationIgnored private var microphone: Microphone?
     @ObservationIgnored private var writer: VoiceWriter?
-    @ObservationIgnored private var file: URL?
+    @ObservationIgnored var file: URL?
+    @ObservationIgnored private var take = 0
     @ObservationIgnored private var limit: Task<Void, Never>?
     @ObservationIgnored private var labels: [String] = []
     @ObservationIgnored private var lastLevel = Date.distantPast
@@ -29,6 +30,7 @@ public final class VoiceDesk {
     /// Tells the icon to look as if it is listening.
     @ObservationIgnored var onChange: (Bool) -> Void = { _ in }
     @ObservationIgnored var onSaved: (Int) -> Void = { _ in }
+    @ObservationIgnored var onInterrupted: () -> Void = {}
 
     /// Forgetting to stop must not fill the disk.
     static let longest: Duration = .seconds(3600)
@@ -41,6 +43,7 @@ public final class VoiceDesk {
 
     func start(labels: [String] = []) {
         guard state != .starting, !isRecording else { return }
+        take += 1
         self.labels = labels
         state = .starting
         Task {
@@ -54,7 +57,7 @@ public final class VoiceDesk {
                 levels = levels.map { _ in 0 }
                 state = .recording(since: .now)
                 onChange(true)
-                limit = Task { try? await Task.sleep(for: Self.longest); if !Task.isCancelled { stop() } }
+                limit = Task { try? await Task.sleep(for: Self.longest); if !Task.isCancelled { interrupted(.hour) } }
             } catch {
                 discard()
                 state = .failed((error as? CheckProblem)?.message ?? "Recording couldn’t start. \(error.localizedDescription)")
@@ -64,25 +67,42 @@ public final class VoiceDesk {
 
     private func open(_ url: URL) throws -> (VoiceWriter, Microphone) {
         let writer = try VoiceWriter(url: url) { [weak self] level in Task { @MainActor in self?.heard(level) } }
-        return (writer, Microphone(writer: writer) { [weak self] in Task { @MainActor in self?.stop() } })
+        return (writer, Microphone(writer: writer) { [weak self] in Task { @MainActor in if self?.file == url { self?.interrupted(.microphone) } } })
     }
 
     private func heard(_ level: Float) {
+        if writer?.error != nil { interrupted(.disk); return }
         // Ten updates a second look smooth and cost little.
         guard isRecording, Date.now.timeIntervalSince(lastLevel) > 0.09 else { return }
         lastLevel = .now
         levels.removeFirst()
         levels.append(level)
-        // A full disk ends the recording, with everything up to that point kept.
-        if writer?.error != nil { stop() }
     }
 
-    /// Stops and files the recording.
-    func stop() {
+    enum Interruption: String {
+        case microphone = "The microphone went away."
+        case disk = "The disk is full."
+        case hour = "An hour is the longest a recording can be."
+    }
+
+    func interrupted(_ reason: Interruption) { finish(reason) }
+    func stop() { finish(nil) }
+
+    private func finish(_ reason: Interruption?) {
         guard isRecording, let file else { return }
-        let labels = labels
+        let labels = labels, take = take
         end()
-        Task { await keep(file, labels: labels) }
+        Task {
+            let id = await keep(file, labels: labels)
+            if let reason {
+                // Saving can take a moment. Never cover up a new recording with news of the last one.
+                if self.take == take, state == .idle {
+                    state = .failed(reason.rawValue + (id == nil ? " Nothing of it could be saved." : " Everything up to then is saved."))
+                    onInterrupted()
+                }
+            } else if let id { onSaved(id) }
+            if let id { await transcribe(id, automatically: true) }
+        }
     }
 
     /// Stops and throws the recording away.
@@ -108,16 +128,14 @@ public final class VoiceDesk {
         if let unwanted { try? FileManager.default.removeItem(at: unwanted) }
     }
 
-    func keep(_ raw: URL, labels: [String] = [], recovered: Bool = false) async {
-        guard let done = await VoiceFiles.finish(raw) else { return }
-        guard let id = store.addVoice(file: done.file, duration: done.duration, peaks: done.peaks, labels: labels) else { return }
-        if !recovered { onSaved(id) }
-        await transcribe(id, automatically: true)
+    private func keep(_ raw: URL, labels: [String]) async -> Int? {
+        guard let done = await VoiceFiles.finish(raw) else { return nil }
+        return store.addVoice(file: done.file, duration: done.duration, peaks: done.peaks, labels: labels)
     }
 
     /// Finishes what an earlier run could not: recordings cut off by a crash, and ones still waiting for text.
     func pickUp() async {
-        for file in VoiceFiles.orphans(in: store.home.voice, known: store.knownRecordings()) { await keep(file, labels: ["recovered"], recovered: true) }
+        for file in VoiceFiles.orphans(in: store.home.voice, known: store.knownRecordings()) { _ = await keep(file, labels: ["recovered"]) }
         for idea in store.ideas where idea.transcript == .pending { await transcribe(idea.id, automatically: true) }
     }
 

@@ -850,11 +850,46 @@ enum Drive {
         await pause(300)
         expect(controller.panel?.isOpen == true, "and can be opened again")
 
+        let voice = controller.voice
+        var saved = 0
+        voice.onSaved = { _ in saved += 1 }
+        for reason in [VoiceDesk.Interruption.microphone, .disk, .hour] {
+            voice.state = .recording(since: .now)
+            voice.file = VoiceFiles.newURL(in: home.voice)
+            voice.interrupted(reason)
+            await eventually("an empty recording explains why it stopped", seconds: 1) {
+                voice.state == .failed(reason.rawValue + " Nothing of it could be saved.")
+            }
+        }
+
         // A recording that a crash cut short
         if let speech = Shell2.say("This was cut off by a crash") {
             try FileManager.default.copyItem(at: speech, to: home.voice.appending(path: "recording-2026-01-01 10.00.00-abcd.aac"))
             await controller.voice.pickUp()
             expect(store.ideas.contains { $0.kind == .voice && $0.labels == ["recovered"] }, "a cut-off recording is recovered as a voice note")
+            let raw = VoiceFiles.newURL(in: home.voice)
+            try FileManager.default.copyItem(at: speech, to: raw)
+            voice.file = raw
+            voice.state = .recording(since: .now)
+            controller.prefs.transcribes = true
+            voice.read = { _, _ in
+                expect(voice.state == .failed("The microphone went away. Everything up to then is saved."), "the warning is there before transcription")
+                return "Kept"
+            }
+            voice.interrupted(.microphone)
+            await eventually("what was heard is kept") { store.ideas.contains { $0.body == "Kept" } }
+            expect(saved == 0, "an interruption never announces an ordinary save")
+
+            let another = VoiceFiles.newURL(in: home.voice)
+            try FileManager.default.copyItem(at: speech, to: another)
+            voice.file = another
+            voice.state = .recording(since: .now)
+            voice.read = { _, _ in "Also kept" }
+            voice.interrupted(.disk)
+            voice.state = .recording(since: .now)
+            await eventually("an interrupted recording survives starting another") { store.ideas.contains { $0.body == "Also kept" } }
+            expect(voice.isRecording && saved == 0, "the earlier warning leaves the new recording alone")
+            voice.cancel()
         }
         finish(controller)
     }
