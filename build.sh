@@ -107,7 +107,7 @@ start() {
     outside open "$target"
 }
 mentionOther() {
-    if isVerso "$other"; then print "There is another Verso in /Applications, from a disk image. Move it to the Trash in Finder, so that nobody opens it by mistake."; fi
+    if isVerso "$other" && [[ ! $other -ef $target ]]; then print "There is another Verso in /Applications, from a disk image. Move it to the Trash in Finder, so that nobody opens it by mistake."; fi
 }
 
 # MARK: Building

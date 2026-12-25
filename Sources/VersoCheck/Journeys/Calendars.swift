@@ -400,7 +400,7 @@ extension Drive {
         await pause(300)
         guard let again = controller.panel.map(Hands.init) else { return expect(false, "the panel opens again") }
         await change { mac.accounts = [office]; mac.events = [] }
-        expect(titles.isEmpty, "without its account there is nothing to say")
+        await eventually("without its account there is nothing to say") { titles.isEmpty }
         expect(await again.sees("“Google” (sam@example.com) is no longer on this Mac. Add it again, or forget it."), "an account that is gone is explained, with whose it was")
         await again.click("Forget “Google”", role: "AXButton")
         await eventually("and can be forgotten") { controller.prefs.calendarChoices.accounts.keys.sorted() == ["g2"] && desk.goneAccounts.isEmpty }

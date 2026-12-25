@@ -122,6 +122,9 @@ other=$home/shared/Applications/Verso.app; mkdir -p "${other:h}"; cp -R "$app" "
 check "the new one is started, not that one" '(( code == 0 )) && [[ $calls == *"open $app"* && $calls != *kickstart* ]]'
 check "which stays and is mentioned" '[[ -e $other && $output == *"another Verso in /Applications"* ]]'
 rm -rf "$home/shared"; print -r -- "$app" > "$fake/loaded"
+mkdir "$home/shared"; ln -s ../Applications "$home/shared/Applications"; run install
+check "one folder with two names has only one" '(( code == 0 )) && isInstalled && [[ $output != *another* ]]'
+rm "$home/shared/Applications"; rmdir "$home/shared"
 
 part="another program called Verso runs"
 print "12 com.example.verso" > "$fake/runs"; run install
