@@ -171,6 +171,7 @@ extension Store {
                 todos[pick].task = task
                 added.insert(task, at: 0)
             }
+            try loadIssues(now: now)
             try db.run("UPDATE alerts SET todos = ? WHERE id = ?", Self.json(todos), alert)
             try loadAlerts()
             return added
@@ -221,7 +222,7 @@ extension Store {
     /// Files an event once, however many times it arrives. `stored` is false when saving failed and it should be tried
     /// again later. `alert` is set when there is something to announce.
     public func receive(_ event: InboxEvent, now: Date = .now) -> (stored: Bool, alert: Alert?) {
-        switch fileEvent(event, connected: true, now: now) {
+        switch fileEvents([event], connected: [event.id], now: now)?.first {
         case .filed(let alert): (true, alert)
         case .duplicate: (true, nil)
         case .needsConnection, nil: (false, nil)
@@ -230,70 +231,83 @@ extension Store {
 
     enum Filing { case duplicate, needsConnection, filed(Alert?) }
 
-    /// For a connection, the file itself is the pending request. Don't record a receipt until the app handles it.
-    func fileEvent(_ event: InboxEvent, connected: Bool, now: Date = .now) -> Filing? {
+    /// Every receipt goes in with its event. Only after the whole portion commits may any of the files go.
+    func fileEvents(_ events: [InboxEvent], connected: Set<String>, now: Date = .now) -> [Filing]? {
         let known = watches.count
-        let result: Filing? = write {
-            if event.type == .connect, !connected {
-                let seen = try db.first("SELECT 1 FROM received WHERE event_id = ?", event.id) { $0.int(0) }
-                return seen == nil ? .needsConnection : .duplicate
+        var changed = Set<InboxEvent.Kind>()
+        let result: [Filing]? = write {
+            var filed: [Filing] = []
+            var names = hasPeople ? people : nil
+            for event in events {
+                if event.type == .connect, !connected.contains(event.id) {
+                    let seen = try db.first("SELECT 1 FROM received WHERE event_id = ?", event.id) { $0.int(0) }
+                    filed.append(seen == nil ? .needsConnection : .duplicate)
+                    continue
+                }
+                guard try db.run("INSERT OR IGNORE INTO received (event_id, at) VALUES (?, ?)", event.id, now) == 1 else {
+                    filed.append(.duplicate)
+                    continue
+                }
+                changed.insert(event.type)
+                filed.append(.filed(try fileEvent(event, names: &names, now: now)))
             }
-            guard try db.run("INSERT OR IGNORE INTO received (event_id, at) VALUES (?, ?)", event.id, now) == 1 else { return .duplicate }
-            // Scripts make mistakes. A time that is still to come, or from before there was a Verso, means now.
-            let when = event.at.flatMap { $0 <= now && $0 > Self.longAgo ? $0 : nil } ?? now
-            // It may have waited for days until the app was opened, and "tomorrow" is the day after it was said.
-            let parse = QuickParse(now: when, calendar: calendar, people: hasPeople ? people : nil)
-            switch event.type {
-            // Nothing to file. The app does this.
-            case .connect: break
-            case .idea:
-                let parsed = parse.idea(event.title)
-                // With nothing but labels in it, the text itself is all there is to show.
-                _ = try insertIdea(parsed.title.isEmpty ? event.title : parsed.title, labels: parsed.labels, now: when)
-            case .task:
-                let parsed = parse.issue(event.title)
-                guard let project = projects.first, let column = firstOpenColumn(of: project.id) else { throw CheckProblem("There is no project to add it to") }
-                _ = try insertIssue(title: parsed.title, project: project.id, column: column, kind: parsed.kind, priority: parsed.priority, labels: parsed.labels,
-                                    due: parsed.due, details: event.body, person: parsed.person, now: when)
-                try loadIssues(now: now)
-            case .remind:
-                let parsed = parse.reminder(event.title)
-                let id = try insertReminder(title: parsed.title, due: parsed.due, repeats: parsed.repeats, notes: event.body, labels: parsed.labels, issue: nil, now: when,
-                                            firstRing: parsed.due.flatMap { ReminderPlan.lateStart(of: $0, now: now, calendar: calendar) })
-                if let due = parsed.due, due.date(calendar: calendar) <= now, reminders.first(where: { $0.id == id })?.snoozedUntil == nil {
-                    // Its moment passed before the app could book it, so it rings right away instead of never.
-                    try db.run("UPDATE reminders SET snoozed_until = ? WHERE id = ?", now.addingTimeInterval(10), id)
-                    try loadReminders()
-                }
-            case .notify:
-                var watch: Watch?
-                if let hook = event.hook {
-                    if hookWatch(hook) == nil {
-                        // First time this hook is used: list it, so it can be renamed, muted or paused.
-                        try db.run("INSERT INTO watches (name, source, rule, every) VALUES (?, ?, ?, 0)", hook, Self.json(WatchSource.hook(key: hook)), Self.json(WatchRule.everything))
-                        try loadWatches()
-                    }
-                    watch = hookWatch(hook)
-                }
-                if let watch, watch.paused { return .filed(nil) }
-                var draft = AlertDraft(title: event.title, body: event.body, details: event.details, link: event.link, level: event.level)
-                if let watch {
-                    var state = watch.state
-                    state.value = event.title
-                    draft = WatchJudge.limit(draft, &state, now)
-                    try db.run("UPDATE watches SET state = ?, checked_at = ? WHERE id = ?", Self.json(state), when, watch.id)
-                    try loadWatches()
-                }
-                let id = try insertAlert(draft, watch: watch?.id, when)
-                try loadAlerts()
-                return .filed(draft.silent ? nil : alerts.first { $0.id == id })
-            }
-            return .filed(nil)
+            if changed.contains(.idea) { try loadIdeas() }
+            if changed.contains(.task) { try loadIssues(now: now) }
+            if changed.contains(.remind) { try loadReminders() }
+            if changed.contains(.notify) { try loadAlerts() }
+            return filed
         }
-        guard case .filed = result else { return result }
+        guard let result else { return nil }
         if watches.count != known { watchesChanged() }
-        if event.type == .remind { remindersChanged() }
+        if changed.contains(.remind) { remindersChanged() }
         return result
+    }
+
+    private func fileEvent(_ event: InboxEvent, names: inout [String]?, now: Date) throws -> Alert? {
+        // "Tomorrow" is the day after it was said, even if the file waited for days.
+        let when = event.at.flatMap { $0 <= now && $0 > Self.longAgo ? $0 : nil } ?? now
+        let parse = QuickParse(now: when, calendar: calendar, people: names)
+        switch event.type {
+        case .connect: break
+        case .idea:
+            let parsed = parse.idea(event.title)
+            _ = try insertIdea(parsed.title.isEmpty ? event.title : parsed.title, labels: parsed.labels, now: when)
+        case .task:
+            let parsed = parse.issue(event.title)
+            guard let project = projects.first, let column = firstOpenColumn(of: project.id) else { throw CheckProblem("There is no project to add it to") }
+            _ = try insertIssue(title: parsed.title, project: project.id, column: column, kind: parsed.kind, priority: parsed.priority, labels: parsed.labels,
+                                due: parsed.due, details: event.body, person: parsed.person, now: when)
+            if !parsed.person.isEmpty, names?.contains(parsed.person) == false { names?.append(parsed.person) }
+        case .remind:
+            let parsed = parse.reminder(event.title)
+            let ring = parsed.due.flatMap { due in
+                ReminderPlan.lateStart(of: due, now: now, calendar: calendar) ?? (due.date(calendar: calendar) <= now ? now + 10 : nil)
+            }
+            _ = try insertReminder(title: parsed.title, due: parsed.due, repeats: parsed.repeats, notes: event.body, labels: parsed.labels, issue: nil, now: when, firstRing: ring)
+        case .notify:
+            var watch = event.hook.flatMap { hookWatch($0) }
+            if let hook = event.hook, watch == nil {
+                let source = WatchSource.hook(key: hook)
+                let id = try db.insert("INSERT INTO watches (name, source, rule, every) VALUES (?, ?, ?, 0)", hook, Self.json(source), Self.json(WatchRule.everything))
+                watch = Watch(id: id, name: hook, source: source, rule: .everything, every: 0)
+                if let watch { watches.append(watch) }
+            }
+            if watch?.paused == true { return nil }
+            var draft = AlertDraft(title: event.title, body: event.body, details: event.details, link: event.link, level: event.level)
+            if var watch, let index = watches.firstIndex(where: { $0.id == watch.id }) {
+                watch.state.value = event.title
+                draft = WatchJudge.limit(draft, &watch.state, now)
+                try db.run("UPDATE watches SET state = ?, checked_at = ? WHERE id = ?", Self.json(watch.state), when, watch.id)
+                watch.checkedAt = when
+                watches[index] = watch
+            }
+            let id = try insertAlert(draft, watch: watch?.id, when)
+            if !draft.silent {
+                return Alert(id: id, watchID: watch?.id, title: draft.title, body: draft.body, details: draft.details, link: draft.link,
+                             level: draft.level, createdAt: when, seen: false)
+            }
+        }
+        return nil
     }
 }
 

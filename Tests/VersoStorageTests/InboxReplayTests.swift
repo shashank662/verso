@@ -5,6 +5,54 @@ import Testing
 
 @MainActor @Suite("Watch scheduling and script replay")
 final class InboxReplayTests: HomeTest {
+    @Test func aLongWeekendDoesNotHoldUpStartupOrLoseEventsOnRestart() async throws {
+        let store = try openStore()
+        let engine = WatchEngine(store: store, secrets: MemorySecrets())
+        defer { engine.stop() }
+        let start = thisSecond - 3000
+        let names = (0..<2000).map { "Event \($0)" }
+        for (i, name) in names.enumerated() {
+            try Inbox.drop(InboxEvent(type: i.isMultiple(of: 2) ? .idea : .task, title: name), into: home.inbox, now: start + Double(i))
+        }
+        var filed: [String] = []
+        engine.added = { filed += $0.map(\.title) }
+        let duration = ContinuousClock().measure { engine.start() }
+        #expect(duration < .milliseconds(100))
+        await eventually("the first portion arrives") { !filed.isEmpty }
+        engine.stop()
+        #expect(filed.count < names.count)
+        engine.start()
+        try await eventually("every waiting file is committed", within: 60) { try self.pending() == 0 }
+        #expect(filed == names)
+        #expect(store.ideas.count == 1000 && store.issues.count == 1000)
+        try expectScreenMatchesDisk(store)
+    }
+
+    @Test func aBurstOfScriptsIsAnnouncedOnce() async throws {
+        let store = try openStore(), engine = WatchEngine(store: store, secrets: MemorySecrets())
+        defer { engine.stop() }
+        for i in 0..<400 { try Inbox.drop(InboxEvent(type: .notify, title: "Event \(i)"), into: home.inbox) }
+        var counts: [Int] = []
+        engine.announce = { counts.append($0.count) }
+        engine.start()
+        try await eventually("the last alert arrives") { try pending() == 0 && !counts.isEmpty }
+        #expect(counts == [400])
+    }
+
+    @Test func aFailedPortionLeavesEveryFileForTheRetry() async throws {
+        let store = try openStore(), engine = WatchEngine(store: store, secrets: MemorySecrets())
+        defer { engine.stop() }
+        for i in 0..<20 { try Inbox.drop(InboxEvent(type: .idea, title: "Event \(i)"), into: home.inbox) }
+        try store.db.execute("CREATE TRIGGER fail BEFORE INSERT ON ideas WHEN new.body = 'Event 10' BEGIN SELECT RAISE(ABORT, 'full'); END")
+        engine.retryDelay = 0.1
+        engine.start()
+        await eventually("the transaction rolls back") { store.problem != nil }
+        #expect(try pending() == 20 && store.ideas.isEmpty)
+        try store.db.execute("DROP TRIGGER fail")
+        try await eventually("the same files are retried") { try pending() == 0 }
+        #expect(store.ideas.count == 20)
+    }
+
     private func pending() throws -> Int {
         try FileManager.default.contentsOfDirectory(atPath: home.inbox.path).count { $0.hasSuffix(".json") }
     }
@@ -91,7 +139,7 @@ final class InboxReplayTests: HomeTest {
         engine.stop()
         try Inbox.drop(event, into: home.inbox)
         engine.start()
-        #expect(try pending() == 0)
+        try await eventually("the duplicate receipt is cleared") { try pending() == 0 }
         #expect(handled == [event.id] && added == [event.id])
     }
 
@@ -108,6 +156,7 @@ final class InboxReplayTests: HomeTest {
         defer { chmod(home.inbox.path, 0o700) }
         engine.start()
         engine.drainInbox()
+        await eventually("the write succeeds before the unlink") { !store.ideas.isEmpty }
         #expect(try pending() == 1)
         try #require(chmod(home.inbox.path, 0o700) == 0)
         try await eventually("cleanup retries") { try pending() == 0 }

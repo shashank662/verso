@@ -226,16 +226,18 @@ public final class Store {
     }
 
     func insertIdea(_ body: String, labels: [String], now: Date) throws -> Int {
-        let id = try db.insert("INSERT INTO ideas (kind, body, labels, created_at) VALUES ('text', ?, ?, ?)", body, Self.packed(labels), now)
-        try loadIdeas()
-        return id
+        try db.insert("INSERT INTO ideas (kind, body, labels, created_at) VALUES ('text', ?, ?, ?)", body, Self.packed(labels), now)
     }
 
     @discardableResult
     public func addIdea(_ text: String, labels: [String] = [], now: Date = .now) -> Int? {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { return nil }
-        return write { try insertIdea(body, labels: labels, now: now) }
+        return write {
+            let id = try insertIdea(body, labels: labels, now: now)
+            try loadIdeas()
+            return id
+        }
     }
 
     @discardableResult

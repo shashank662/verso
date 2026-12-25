@@ -774,7 +774,7 @@ final class WatchEngineTests: HomeTest {
         func verso(_ arguments: String...) throws { #expect(try launch(tool, arguments, environment: ["VERSO_HOME": home.root.path]).status == 0) }
         try verso("notify", "sent while closed", "--hook", "Deploy"); try verso("idea", "also while closed")
         rig.engine.start()
-        #expect(rig.said.all == [["sent while closed"]])
+        await eventually("the first pass finishes") { rig.said.all == [["sent while closed"]] }
         #expect(rig.store.watches.map(\.name) == ["Deploy"] && rig.store.ideas.map(\.body) == ["also while closed"])
         try verso("notify", "sent while open", "--hook", "deploy")
         await eventually("it arrives by itself: \(rig.sofar)") { rig.said.all.last == ["sent while open"] }

@@ -76,30 +76,65 @@ public enum Inbox {
     /// Returns false when something could not be read right now and has to be looked at again.
     @discardableResult
     public static func drain(_ folder: URL, handle: (InboxEvent) -> Bool) -> Bool {
-        guard let everything = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return !FileManager.default.fileExists(atPath: folder.path) }
-        let names = everything.filter { $0.hasSuffix(".json") && !$0.hasPrefix(".") }.sorted()
-        var isComplete = true
+        guard let names = waiting(in: folder) else { return false }
+        var complete = true
+        for start in stride(from: 0, to: names.count, by: portion) {
+            let batch = read(names[start...].prefix(portion), in: folder)
+            if !batch.complete { complete = false }
+            for file in batch.files where handle(file.event) {
+                if !file.remove() { complete = false }
+            }
+        }
+        return complete
+    }
+
+    static let portion = 50
+
+    struct File: Sendable {
+        let path: String
+        let stamp: String
+        let event: InboxEvent
+
+        /// A script may have replaced a file of the same name while this event was being saved.
+        func remove() -> Bool {
+            var info = stat()
+            guard lstat(path, &info) == 0 else { return errno == ENOENT }
+            guard Inbox.stamp(info) == stamp else { return false }
+            return unlink(path) == 0 || errno == ENOENT
+        }
+    }
+
+    static func waiting(in folder: URL) -> [String]? {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else {
+            return FileManager.default.fileExists(atPath: folder.path) ? nil : []
+        }
+        return names.filter { $0.hasSuffix(".json") && !$0.hasPrefix(".") }.sorted()
+    }
+
+    static func read(_ names: ArraySlice<String>, in folder: URL) -> (files: [File], complete: Bool) {
+        var files: [File] = [], complete = true
         for name in names {
             let path = folder.appending(path: name).path
             let content = read(path)
-            // Out of file handles, for example. That says nothing about the event, so it waits for the next time.
             if case .notNow = content {
-                // Unless another reader was faster and it is gone.
-                if access(path, F_OK) == 0 { isComplete = false }
+                if access(path, F_OK) == 0 { complete = false }
                 continue
             }
             guard case .file(let data, let id) = content, let event = parse(data, id: id) else {
-                // Set aside rather than deleted, so a script that writes bad events can be debugged.
                 let rejected = folder.appending(path: "Rejected", directoryHint: .isDirectory)
                 try? FileManager.default.createDirectory(at: rejected, withIntermediateDirectories: true)
-                if rename(path, rejected.appending(path: name).path) != 0 { unlink(path) }
+                if rename(path, rejected.appending(path: name).path) != 0 { complete = false; continue }
                 let old = ((try? FileManager.default.contentsOfDirectory(atPath: rejected.path)) ?? []).sorted().dropLast(20)
                 for name in old { try? FileManager.default.removeItem(at: rejected.appending(path: name)) }
                 continue
             }
-            if handle(event), unlink(path) != 0, errno != ENOENT { isComplete = false }
+            files.append(File(path: path, stamp: id, event: event))
         }
-        return isComplete
+        return (files, complete)
+    }
+
+    private static func stamp(_ info: stat) -> String {
+        "\(info.st_ino)-\(info.st_mtimespec.tv_sec).\(info.st_mtimespec.tv_nsec)"
     }
 
     enum Content: Equatable { case file(Data, id: String), refused, notNow }
@@ -112,8 +147,8 @@ public enum Inbox {
         var info = stat()
         guard fstat(fd, &info) == 0 else { return .notNow }
         guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid(), info.st_size <= maxBytes else { return .refused }
-        guard let data = try? FileHandle(fileDescriptor: fd, closeOnDealloc: false).readToEnd() ?? Data() else { return .notNow }
+        guard let data = try? FileHandle(fileDescriptor: fd, closeOnDealloc: false).read(upToCount: maxBytes + 1) ?? Data(), data.count == info.st_size else { return .notNow }
         // The same for as long as the file stays as it is, so an event read twice because of a crash is recognised.
-        return .file(data, id: "\(info.st_ino)-\(info.st_mtimespec.tv_sec).\(info.st_mtimespec.tv_nsec)")
+        return .file(data, id: stamp(info))
     }
 }

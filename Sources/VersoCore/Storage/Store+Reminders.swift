@@ -35,10 +35,8 @@ extension Store {
     }
 
     func insertReminder(title: String, due: Due?, repeats: Repeat, notes: String, labels: [String], issue: Int?, now: Date, firstRing: Date?) throws -> Int {
-        let id = try db.insert("INSERT INTO reminders (title, notes, due, repeats, labels, snoozed_until, issue_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                               title, notes, due?.text, (due == nil ? .never : repeats).text, Self.packed(labels), firstRing, issue, now)
-        try loadReminders()
-        return id
+        try db.insert("INSERT INTO reminders (title, notes, due, repeats, labels, snoozed_until, issue_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                      title, notes, due?.text, (due == nil ? .never : repeats).text, Self.packed(labels), firstRing, issue, now)
     }
 
     @discardableResult
@@ -48,6 +46,7 @@ extension Store {
         let id = write {
             let id = try insertReminder(title: title, due: due, repeats: repeats, notes: notes, labels: labels, issue: issue, now: now,
                                         firstRing: due.flatMap { ReminderPlan.lateStart(of: $0, now: now, calendar: calendar, forTask: issue != nil) })
+            try loadReminders()
             if let fromIdea { try archiveIdea(fromIdea, becoming: "a reminder", destination: .reminder(id), now: now) }
             return id
         }

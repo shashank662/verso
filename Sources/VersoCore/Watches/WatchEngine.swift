@@ -40,6 +40,8 @@ public final class WatchEngine {
     private var pause: Task<Void, Never>?
     private var patience: Task<Void, Never>?
     private var retry: Task<Void, Never>?
+    private var draining: Task<Void, Never>?
+    private var inboxChanged = false
 
     private var files: FileWatcher?
     private var watchedPaths: Set<String> = []
@@ -94,6 +96,7 @@ public final class WatchEngine {
         network?.cancel(); network = nil
         inbox?.cancel(); inbox = nil
         retry?.cancel(); retry = nil
+        draining?.cancel(); draining = nil
     }
 
     /// The Mac is about to sleep. From here until `wake` nothing runs, not even in the short moments when macOS wakes up
@@ -102,6 +105,7 @@ public final class WatchEngine {
     public func sleep() {
         guard isRunning else { return }
         isAsleep = true
+        draining?.cancel(); draining = nil
         dropChecks()
     }
 
@@ -401,39 +405,73 @@ public final class WatchEngine {
 
     public func drainInbox() {
         guard isActive else { return }
-        var alerts: [Alert] = [], items: [InboxEvent] = [], isStuck = false
-        let isComplete = Inbox.drain(store.home.inbox) { event in
-            guard connections[event.id] != .running else { return false }
-            switch store.fileEvent(event, connected: connections[event.id] == .handled) {
-            case nil:
-                isStuck = true
-                return false
-            case .needsConnection:
-                guard connect != nil else { return false }
-                connections[event.id] = .running
-                Task { [weak self] in
-                    guard let self else { return }
-                    guard isActive, let connect else { connections[event.id] = nil; return }
-                    await connect(event)
-                    // A failed receipt must retry only the save.
-                    connections[event.id] = .handled
-                    drainInbox()
-                }
-                return false
-            case .duplicate: break
-            case .filed(let alert):
-                if event.type != .notify { items.append(event) }
-                if let alert {
-                    let watch = alert.watchID.flatMap { id in store.watches.first { $0.id == id } }
-                    if watch.map({ !isMuted($0, .now) }) ?? true { alerts.append(alert) }
+        guard draining == nil else { inboxChanged = true; return }
+        inboxChanged = false
+        draining = Task { [weak self, folder = store.home.inbox] in
+            let names = await Task.detached(priority: .utility) { Inbox.waiting(in: folder) }.value
+            guard !Task.isCancelled, let self, isActive else { return }
+            var alerts: [Alert] = [], retryNeeded = names == nil
+            defer {
+                if !Task.isCancelled {
+                    draining = nil
+                    if retryNeeded { retryLater() }
+                    else if inboxChanged { drainInbox() }
+                    let active = Set(store.watches.filter { !isMuted($0, .now) }.map(\.id))
+                    alerts.removeAll { $0.watchID.map { !active.contains($0) } ?? false }
+                    if !alerts.isEmpty { announce(alerts) }
                 }
             }
-            connections[event.id] = nil
-            return true
+            guard let names else { return }
+            for start in stride(from: 0, to: names.count, by: Inbox.portion) {
+                let batch = await Task.detached(priority: .utility) {
+                    Inbox.read(names[start...].prefix(Inbox.portion), in: folder)
+                }.value
+                guard !Task.isCancelled, isActive else { return }
+                if !batch.complete { retryNeeded = true }
+                let files = batch.files.filter { connections[$0.event.id] != .running }
+                guard !files.isEmpty else { continue }
+                let connected = Set(files.compactMap { connections[$0.event.id] == .handled ? $0.event.id : nil })
+                guard let results = store.fileEvents(files.map(\.event), connected: connected) else { retryNeeded = true; return }
+                var items: [InboxEvent] = [], saved: [Inbox.File] = []
+                for (file, result) in zip(files, results) {
+                    let event = file.event
+                    switch result {
+                    case .needsConnection:
+                        requestConnection(event)
+                        continue
+                    case .duplicate: break
+                    case .filed(let alert):
+                        if event.type != .notify { items.append(event) }
+                        if let alert { alerts.append(alert) }
+                    }
+                    connections[event.id] = nil
+                    saved.append(file)
+                }
+                if !items.isEmpty { added(items) }
+                // Even a stop before removal is safe: the next pass will recognise the receipts.
+                guard !Task.isCancelled else { return }
+                let removed = await Task.detached(priority: .utility) { [saved] in
+                    var complete = true
+                    for file in saved where !file.remove() { complete = false }
+                    return complete
+                }.value
+                guard !Task.isCancelled else { return }
+                if !removed { retryNeeded = true }
+            }
         }
-        if isStuck || !isComplete { retryLater() }
-        if !alerts.isEmpty { announce(alerts) }
-        if !items.isEmpty { added(items) }
+    }
+
+    private func requestConnection(_ event: InboxEvent) {
+        guard connect != nil, connections[event.id] == nil else { return }
+        connections[event.id] = .running
+        Task { [weak self] in
+            guard let self else { return }
+            guard isActive, let connect else { connections[event.id] = nil; return }
+            await connect(event)
+            // A failed receipt must retry only the save.
+            connections[event.id] = .handled
+            drainInbox()
+        }
     }
 
     /// Nothing else may happen for hours that would make it look at the inbox again.

@@ -162,11 +162,6 @@ extension Store {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, project, number, title, details, kind.rawValue, priority.rawValue, column.id, top, Self.packed(labels), due?.text, People.clean(person), now, column.isDone ? now : Date?.none)
         try log(id, .change, "Created", now)
-        try loadIssues(now: now)
-        if column.isDone, let issue = issue(id) {
-            try addHistory(for: issue, from: nil, now)
-            try loadReminders()
-        }
         return id
     }
 
@@ -177,6 +172,11 @@ extension Store {
         guard !title.isEmpty, let column = columns(of: project).first(where: { $0.id == column }) ?? firstOpenColumn(of: project) else { return nil }
         let id = write {
             let id = try insertIssue(title: title, project: project, column: column, kind: kind, priority: priority, labels: labels, due: due, details: details, person: person, now: now)
+            try loadIssues(now: now)
+            if column.isDone, let issue = try readIssue(id) {
+                try addHistory(for: issue, from: nil, now)
+                try loadReminders()
+            }
             if let fromIdea {
                 guard let task = issue(id) else { throw CheckProblem("The new task couldn’t be found.") }
                 try archiveIdea(fromIdea, becoming: task.key, destination: .issue(id), now: now)
