@@ -992,9 +992,12 @@ extension QuickParse {
 
     private func readEvent(_ text: String) -> Event {
         let line = Self.singleSpaced(text.filter { !Self.isMark($0) }).trimmingCharacters(in: .whitespacesAndNewlines)
-        let (before, found, after) = findPlace(in: line)
-        // In “at Cafe Zoe about 1pm” the “about” goes with the hour.
-        let place = after.isEmpty ? found : found.replacing(/\sabout$/.ignoresCase(), with: "")
+        var (before, place, after) = findPlace(in: line)
+        // In “at Cafe Zoe tomorrow about 1pm” the “about” goes with the hour.
+        if !after.isEmpty {
+            place = Self.replace(#"\sabout$"#, in: place, with: "")
+            after = Self.replace(#"\sabout(?=\s\#(Self.clearTime)\#(Self.endOfHours))"#, in: after, with: "")
+        }
         func read(_ words: String, at place: String) -> Event {
             var event = readSchedule(of: words)
             event.place = place
@@ -1191,8 +1194,18 @@ extension QuickParse {
         let outsideName = #"(?<!\bthe\s)(?!\#(Self.timeName)|\#(Self.weekday)\s(?:on\s)?\#(Self.weekday)\b)"#
         let pattern = #"(?:(?:^|[,;]?\s)\#(outsideName)(?>\#(phrases.joined(separator: "|")))\#(Self.to))+"#
         let matches = Self.regex(pattern)?.matches(in: tail, range: NSRange(tail.startIndex..., in: tail)) ?? []
+        // “Sat” without a time may be a word, and “Monday Club” a name.
+        let name = #"^(?:[,;]?\s)?(?:(?!\#(Self.fullWeekday)\b)\#(Self.weekday)\b|\#(Self.weekday)\b(?:(?-i:\s\p{Lu})|\s(?:club|hall|caf[eé])\b))"#
+        /// “Tomorrow - 1pm” or “friday, maybe 1pm”: nothing but a small word stands between a day and its hour.
+        func dayBefore(_ hour: String.Index, at i: Int) -> String.Index? {
+            guard i > 0, let range = Range(matches[i - 1].range, in: tail), matches[i - 1].range(withName: "day").location != NSNotFound,
+                  !["hour", "rhythm", "length"].contains(where: { matches[i - 1].range(withName: $0).location != NSNotFound }),
+                  has(#"^[\s,;:.(–—-]*(?:(?:and|or|about|around|approx|approximately|roughly|maybe|probably|perhaps|possibly|say|preferably|ideally|hopefully|exactly|post|starting|from|lunch|lunchtime|i\.e|ie)\b[\s,;:.(–—-]*){0,2}$"#, in: String(tail[range.upperBound..<hour])),
+                  !has(name, in: String(tail[range.lowerBound...])) else { return nil }
+            return range.lowerBound
+        }
         var end = tail.endIndex, hasDay = false, hasHour = false
-        for match in matches.reversed() {
+        for (i, match) in matches.enumerated().reversed() {
             guard let range = Range(match.range, in: tail) else { continue }
             let hour = Range(match.range(withName: "hour"), in: tail)
             let date = match.range(withName: "day").location != NSNotFound
@@ -1205,21 +1218,14 @@ extension QuickParse {
                 }
             }
             if !hasHour, let hour, !has(#"^\#(Self.part)$"#, in: String(tail[hour])) {
-                (end, hasHour) = (range.lowerBound, true)
-                // “Tomorrow - 1pm” or “friday, maybe 1pm”: the day can stand a little further in front.
-                if date || hasDay { return end }
-                continue
+                return !date && !hasDay ? dayBefore(range.lowerBound, at: i) ?? range.lowerBound : range.lowerBound
             }
             if match.range(withName: "rhythm").location != NSNotFound || match.range(withName: "length").location != NSNotFound {
                 return range.lowerBound
             }
-            if date && !hasDay {
-                // “Sat” without a time may be a word, and “Monday Club” a name.
-                let name = #"^(?:[,;]?\s)?(?:(?!\#(Self.fullWeekday)\b)\#(Self.weekday)\b|\#(Self.weekday)\b(?:(?-i:\s\p{Lu})|\s(?:club|hall|caf[eé])\b))"#
-                if !has(name, in: String(tail[range.lowerBound...])) {
-                    end = range.lowerBound
-                    hasDay = true
-                }
+            if date && !hasDay, !has(name, in: String(tail[range.lowerBound...])) {
+                end = range.lowerBound
+                hasDay = true
             }
         }
         return end

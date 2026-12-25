@@ -104,6 +104,14 @@ struct EventParseTests {
             ("Lunch at Cafe Zoe tomorrow - 1pm with Anna", "Lunch with Anna", tomorrow+"T13:00", tomorrow+"T14:00", "Cafe Zoe"),
             ("Lunch at Cafe Zoe friday, maybe 1pm with Anna", "Lunch, maybe with Anna", "2026-12-25T13:00", "2026-12-25T14:00", "Cafe Zoe"),
             ("Lunch at Cafe Zoe on 27 dec: 1pm with Anna", "Lunch with Anna", "2026-12-27T13:00", "2026-12-27T14:00", "Cafe Zoe"),
+            ("Lunch at Cafe Zoe tomorrow about 1pm with Anna", "Lunch with Anna", tomorrow+"T13:00", tomorrow+"T14:00", "Cafe Zoe"),
+            // A date in a description takes nothing over.
+            ("Meeting tomorrow at HQ to plan Jan 5-7 workshop 3pm with Jo for 30 min", "Meeting with Jo", tomorrow+"T15:00", tomorrow+"T15:30", "HQ to plan Jan 5-7 workshop"),
+            ("Dinner tomorrow at TGI Fridays at the mall 7pm with Jo", "Dinner with Jo", tomorrow+"T19:00", tomorrow+"T20:00", "TGI Fridays at the mall"),
+            ("Dinner this evening at Ruby Tuesday downtown 7pm with Jo", "Dinner with Jo", today+"T19:00", today+"T20:00", "Ruby Tuesday downtown"),
+            ("Meet Friday at Cafe by May 1 Park 1pm with Jo", "Meet with Jo", "2026-12-25T13:00", "2026-12-25T14:00", "Cafe by May 1 Park"),
+            ("Meeting tomorrow at HQ about leave for 2 weeks - 3pm with HR for 15 min", "Meeting with HR", tomorrow+"T15:00", tomorrow+"T15:15", "HQ about leave for 2 weeks -"),
+            ("Meet tomorrow at HQ about Friday 2-4pm workshop at 1pm with Jo", "Meet with Jo", tomorrow+"T13:00", tomorrow+"T14:00", "HQ about Friday 2-4pm workshop"),
             ("Meet at Office friday (2pm) with Raj", "Meet with Raj", "2026-12-25T14:00", "2026-12-25T15:00", "Office"),
             ("Lunch at Blue Monday Club 1pm with Rishi", "Lunch with Rishi", today+"T13:00", today+"T14:00", "Blue Monday Club"),
             ("Lunch at Cafe Zoe about 1pm tomorrow with Anna", "Lunch with Anna", tomorrow+"T13:00", tomorrow+"T14:00", "Cafe Zoe"),
@@ -216,6 +224,7 @@ struct EventParseTests {
             ("Workshop weekly at Library about coding for 4 weeks", "Workshop for 4 weeks", today, today, "Library about coding", .weekly),
             ("Meet at JFK every friday at Terminal 4 at 7pm", "Meet at Terminal 4", "2026-12-25T19:00", "2026-12-25T20:00", "JFK", .weekly),
             ("Swim at Lake every morning Starting tomorrow at 7am for 2 weeks", "Swim for 2 weeks", tomorrow+"T07:00", tomorrow+"T08:00", "Lake", .daily),
+            ("Sync every Friday at HQ about Dec 27 launch 1pm with Sam", "Sync about Dec 27 launch with Sam", "2026-12-25T13:00", "2026-12-25T14:00", "HQ", .weekly),
             ("Standup daily for 15 min at 10:30am", "Standup", today+"T10:30", today+"T10:45", "", .daily)
         ]
         let untouched = ["Office", "Look at houses", "Good at chess", "Meet at least twice", "Laugh at jokes", "Not at all", "Write to a@b.com", "Talk about Monday.com",
