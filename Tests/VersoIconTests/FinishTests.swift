@@ -224,10 +224,28 @@ extension CartoonTests {
                 let act = try Act.load(move, pose: .done, size: 90, scale: 2, takingOverFrom: IconView.stance(of: rest, at: 90), like: idle, cartoon: cartoon)
                 if cartoon {
                     #expect(rough(act.frames.images[0]) < rough(rest.images[0]) * 2)
-                    let rim = Pixels(act.frames.images[0]).all.count { $0.a > 240 && $0.r > 235 && $0.g > 230 && $0.b > 215 }
-                    #expect(rim > 0)
                 }
             }
+        }
+    }
+
+    @Test func aCartoonStaysACartoonInAMove() throws {
+        try inFolder { folder in
+            let figure = draw(300, 400) { pen in
+                pen.box(rgb(0x3355AA), 90, 180, 120, 200); pen.disc(rgb(0xE8A070), 150, 110, 80)
+                for x in [120.0, 180] { pen.disc(rgb(0x201020), x, 100, 9) }
+            }
+            let idle = folder.appending(path: "idle.rest.png"), move = folder.appending(path: "done.png")
+            try SpriteSheet.write([(figure, 1)], to: idle)
+            try SpriteSheet.write((0..<7).map { _ in (figure, 0.14) }, to: move)
+            let rest = try Resting.load(idle, size: 90, scale: 2, cartoon: true, drawingsOnly: true)
+            let act = try Act.load(move, pose: .done, size: 90, scale: 2, takingOverFrom: IconView.stance(of: rest, at: 90), like: idle, cartoon: true)
+            func brightRim(_ image: CGImage) -> Int {
+                // The cream line around a cartoon.
+                Pixels(image).all.count { $0.a > 240 && $0.r > 235 && $0.g > 230 && $0.b > 215 }
+            }
+            let (a, b) = (brightRim(rest.images[0]), brightRim(act.frames.images[0]))
+            #expect(b > a / 3, "the finish is gone as soon as he moves: \(a) → \(b)")
         }
     }
 }
