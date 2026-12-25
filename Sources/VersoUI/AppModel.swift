@@ -320,6 +320,10 @@ public final class AppModel {
 
     // MARK: Adding
 
+    private func labels<G: Grouping>(from tab: Tab, _ filter: Filter<G>) -> [String] {
+        isOpen && self.tab == tab && !isSearching && !showsSettings ? filter.labels.sorted() : []
+    }
+
     /// A new item takes on the labels the list is filtered by. If it still would not show, the filter gives way, so
     /// nothing ever seems to vanish on saving.
     private func reveal<G: Grouping>(_ filter: inout Filter<G>, _ item: G.Item?, labels: [String], person: String = "") {
@@ -331,7 +335,7 @@ public final class AppModel {
     func addIdea(_ text: String) -> Bool {
         guard store.accepts(text) else { return false }
         let parsed = QuickParse(calendar: calendar).idea(text)
-        guard let id = store.addIdea(parsed.title, labels: parsed.labels + (isOpen && tab == .ideas ? ideaFilter.labels.sorted() : [])) else { return false }
+        guard let id = store.addIdea(parsed.title, labels: parsed.labels + labels(from: .ideas, ideaFilter)) else { return false }
         let idea = store.ideas.first { $0.id == id }
         reveal(&ideaFilter, idea, labels: idea?.labels ?? [])
         happy([.idea])
@@ -341,7 +345,7 @@ public final class AppModel {
     @discardableResult
     func addReminder(_ parsed: QuickParse.Parsed) -> Bool {
         now = .now
-        guard let id = store.addReminder(title: parsed.title, due: parsed.due, repeats: parsed.repeats, labels: parsed.labels + (isOpen && tab == .reminders ? reminderFilter.labels.sorted() : [])) else { return false }
+        guard let id = store.addReminder(title: parsed.title, due: parsed.due, repeats: parsed.repeats, labels: parsed.labels + labels(from: .reminders, reminderFilter)) else { return false }
         let reminder = store.reminders.first { $0.id == id }
         reveal(&reminderFilter, reminder, labels: reminder?.labels ?? [])
         if parsed.due != nil { askToNotify() }
@@ -362,7 +366,7 @@ public final class AppModel {
         // The one the board is narrowed to gets what is added there. Written down anywhere else, nobody would see whom it goes to.
         let person = parsed.person.isEmpty && isOpen && tab == .tasks ? issueFilter.person ?? "" : parsed.person
         guard let project, let id = store.addIssue(title: parsed.title, project: project.id, column: column, kind: parsed.kind, priority: parsed.priority,
-                                                   labels: parsed.labels + (isOpen && tab == .tasks ? issueFilter.labels.sorted() : []), due: parsed.due, details: details, person: person, fromIdea: fromIdea) else { return nil }
+                                                   labels: parsed.labels + labels(from: .tasks, issueFilter), due: parsed.due, details: details, person: person, fromIdea: fromIdea) else { return nil }
         let issue = store.issue(id)
         reveal(&issueFilter, issue, labels: issue?.labels ?? [], person: issue?.person ?? "")
         happy(Pose.candidates(adding: parsed.kind, parsed.priority))
@@ -654,7 +658,7 @@ public final class AppModel {
             id = watch.id
         } else {
             // Paused until its headers are stored, so the first check never goes out without them.
-            guard let added = store.addWatch(name: name, source: source, rule: rule, every: draft.every, labels: draft.labels + watchFilter.labels.sorted(),
+            guard let added = store.addWatch(name: name, source: source, rule: rule, every: draft.every, labels: draft.labels + labels(from: .watch, watchFilter),
                                              paused: !new.isEmpty, headerVersion: new.isEmpty ? 0 : 1) else { return false }
             id = added
             guard let watch = store.watches.first(where: { $0.id == id }) else { return false }

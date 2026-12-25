@@ -43,6 +43,13 @@ struct ControllerObservationTests {
             model.reminderFilter.labels = ["list"]
             #expect(model.addReminder(model.parser.reminder("note #given")))
             #expect(store.reminders.last?.labels == labels)
+            model.tab = .watch
+            model.watchFilter.labels = ["list"]
+            var draft = WatchDraft(kind: .hook)
+            draft.target = open ? "open" : "closed"
+            draft.labels = ["given"]
+            #expect(model.save(draft))
+            #expect(store.watches.last?.labels == labels)
         }
         model.ideaFilter.labels = ["list"]
         #expect(model.addIdea("elsewhere"))
