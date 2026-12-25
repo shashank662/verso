@@ -2056,6 +2056,7 @@ public final class Controller {
         guard !isStopped else { return }
         let desk = model.calendars, (kept, new) = desk.update(notes.map(\.mentions)), before = notes
         notes = zip(notes, kept).compactMap { note, left in
+            if note.warning == .calendars, desk.access == .full { return nil }
             guard left != note.mentions else { return note }    // also everything that isn't from a calendar
             guard !left.isEmpty else { return nil }
             // Still the same note, only in other words. It is not said all over again.

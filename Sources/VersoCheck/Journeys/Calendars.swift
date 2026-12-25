@@ -437,11 +437,11 @@ extension Drive {
         expect(await again.sees("Verso isn’t allowed to see your calendars."), "the settings say so")
         var complaints: Int { controller.notes.count { $0.title == "I can’t see your calendars any more" } }
         expect(complaints == 1, "and so does Verso, or birthdays would simply stop")
-        answerAll()
         await change { mac.allowed = .addOnly }
         await desk.look()
-        expect(complaints == 0, "once")
+        expect(complaints == 1, "once")
         await change { mac.allowed = .full }
+        expect(complaints == 0 && !controller.prefs.unanswered.contains { $0.warning == .calendars }, "restoring access takes back the warning")
         expect(desk.accounts.count == 3 && desk.newAccounts.isEmpty && titles == ["In a week: Vik’s birthday"], "given again, everything is as it was", "\(titles)")
         expect(mac.asked == 4, "and in all this time macOS only asked when the button was pressed", "\(mac.asked)")
 

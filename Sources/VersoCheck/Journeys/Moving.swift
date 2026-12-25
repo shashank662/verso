@@ -1290,6 +1290,11 @@ extension Drive {
         controller.start(); await pause(200)
         expect(controller.notes.contains { $0.title == "Your data was repaired" }, "nobody has read it yet, so it is still said after a restart", "\(controller.notes.map(\.title))")
         expect(controller.notes.contains { $0.title == "I can’t see your calendars any more" && $0.choices.first?.title == "Settings" }, "the calendar warning comes back with its button")
+        let mac = PretendCalendars()
+        mac.allowed = .full
+        controller.model.calendars.source = mac
+        await controller.model.calendars.look()
+        expect(controller.notes.map(\.title) == ["Your data was repaired"], "access restored during a restart clears only the calendar warning")
         controller.dismissAll()
         expect(Preferences(store: controller.store).unanswered.isEmpty, "clearing the warnings settles them")
         finish(controller)
