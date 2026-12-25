@@ -326,8 +326,18 @@ public struct QuickParse {
             }
         }
         if task {
-            // A task has no repeat menu. Don't turn the time of a repeat into a one-off deadline.
-            guard !has(Self.recurrence, in: words), let due = findDeadline(in: &words) else { return (nil, .never) }
+            // A task has no repeat menu, so the time or start of a repeat is no deadline. One that is only mentioned, as in
+            // "check that every day adds up by friday", takes nothing away from it.
+            let repeating: Character = "\u{E000}"
+            var phrases = [String]()
+            while let (range, _) = look(for: Self.recurrence, in: words, { $0[0] }) {
+                phrases.append(String(words[range]))
+                words.replaceSubrange(range, with: String(repeating))
+            }
+            guard let due = findDeadline(in: &words) else { return (nil, .never) }
+            let link = #"(?:\#(Self.gap)(?:and|or|&|to|through|from|till|until|starting|on|at|of|the|\#(Self.weekdayName))\b){0,4}"#
+            guard phrases.isEmpty || !has(#"\#(repeating)(?:\#(Self.gap)\#(Self.anyTime))?\#(link)[\s,\x02]*\x03|\x03[\s,\x02]*(?:of\s)?\#(repeating)|\#(repeating)\s(?:from|starting|until|till|through|ending)\b"#, in: words) else { return (nil, .never) }
+            for phrase in phrases { if let place = words.firstIndex(of: repeating) { words.replaceSubrange(place...place, with: phrase) } }
             text = words
             return (due, .never)
         }

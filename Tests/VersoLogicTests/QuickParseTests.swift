@@ -472,6 +472,21 @@ private func parser(at now: String = "2026-12-23 10:00", zone: String = "Asia/Ko
         #expect(parser().reminder("try #swift here tomorrow").title == "Try swift here")
     }
 
+    /// A task has no repeat. Its schedule stays in the title, but one that is only mentioned doesn't cost it its deadline.
+    @Test func aRepeatInATask() {
+        for text in ["standup every weekday at 10:30am", "pay rent every month on the 1st", "rent on the 1st of every month at 9am", "gym every monday to friday at 7", "gym every monday and thursday at 7",
+                     "gym every alternate monday", "every day at 8 till friday drink water", "class every monday from 4 jan at 10am", "water plants every 2 days at 6", "take vitamin every day till 5 jan",
+                     "visit first monday of every month at 7", "rent every year on 18 January"] {
+            let task = parser().issue(text)
+            #expect(task.due == nil && task.title == text, "\(text) → \(task.title), \(task.due?.text ?? "never")")
+        }
+        for (text, title) in [("check that every day adds up by friday", "Check that every day adds up"), ("Fix every week view and each month page by friday", "Fix every week view and each month page"),
+                              ("each morning report looks wrong, due friday", "Each morning report looks wrong")] {
+            let task = parser().issue(text)
+            #expect(task.due == due("2026-12-25") && task.title == title, "\(text) → \(task.title), \(task.due?.text ?? "never")")
+        }
+    }
+
     @Test(arguments: ["C# is nice", "issue #123", "colour #ff8800 is wrong", "colour #fff", "#FF880080", "see https://x.com/a#section", "a#b", "(#work)", "# heading", "#", "##", "#-", "#_x"])
     func areNotJustAnyHash(_ text: String) {
         #expect(parser().idea(text) == QuickParse.Parsed(title: text))
