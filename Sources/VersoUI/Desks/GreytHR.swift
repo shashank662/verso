@@ -27,11 +27,11 @@ enum PortalProblem: Error {
     case expired, cancelled, unavailable, changed(String)
 }
 
-@MainActor final class GreyHR: NSObject, DayOffSource, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
+@MainActor final class GreytHR: NSObject, DayOffSource, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
     nonisolated private static let login = "/uas/portal/auth/login", portal = "/v3/portal/ess/"
     enum Page: String, CaseIterable {
         case holidays = "leave/holiday-calendar", leave = "leave/leave-workflow/history"
-        var path: String { GreyHR.portal + rawValue }
+        var path: String { GreytHR.portal + rawValue }
     }
 
     func address(_ input: String) -> URL? {
@@ -299,7 +299,7 @@ enum PortalProblem: Error {
     }
 }
 
-extension GreyHR {
+extension GreytHR {
     /// Read in a separate script world. No form value, card text or leave description crosses into Swift.
     private static let inspect = #"""
     (() => {

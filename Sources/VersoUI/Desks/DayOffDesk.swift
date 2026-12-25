@@ -28,6 +28,14 @@ import VersoCore
     var editing = false
     var connected: Bool { connection != nil }
     var expired: Bool { connection?.expired == true }
+    func status(at now: Date) -> String {
+        if !message.isEmpty { return message }
+        if expired { return "Sign in again" }
+        guard let last = connection?.last else { return "Holidays and approved leave" }
+        if store.calendar.isDate(last, inSameDayAs: now) { return "Connected, looked today" }
+        let format = Date.FormatStyle(calendar: store.calendar, timeZone: store.calendar.timeZone).day().month(.abbreviated)
+        return "Connected, looked \(last.formatted(format))"
+    }
     var valid: Bool { source?.address(input) != nil }
 
     init(_ store: Store, _ prefs: Preferences, _ secrets: any Secrets) {

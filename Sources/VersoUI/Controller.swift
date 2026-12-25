@@ -114,7 +114,7 @@ public final class Controller {
         if !isTest {
             announceToVoiceOver = SpeechWindow.announce
             model.calendars.source = SystemCalendars()
-            model.daysOff.source = GreyHR()
+            model.daysOff.source = GreytHR()
             lockScreen.lift = { SkyLight.shared?.lift($0) == true }
         }
     }

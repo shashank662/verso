@@ -3,6 +3,8 @@ import VersoCore
 
 struct DaysOffRows: View {
     let model: AppModel
+    private enum Input { case title, company }
+    @FocusState private var focused: Input?
     @State private var adding = false
     @State private var first = Date.now
     @State private var last = Date.now
@@ -14,9 +16,10 @@ struct DaysOffRows: View {
         @Bindable var prefs = model.prefs
         let today = Due(model.now, hasTime: false, calendar: model.calendar)
         let days = prefs.calendarChoices.daysOff.filter { $0.last >= today }.sorted { ($0.first, $0.title) < ($1.first, $1.title) }
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 5) {
             SettingRow(title: "Days off") {
-                if count > 2 { Button("Show less") { count = 2 } }
+                if days.count > count { Button("Show more") { count += 8 }.accessibilityLabel("Show more days") }
+                else if count > 2 { Button("Show less") { count = 2 } }
                 if !adding {
                     Button("Add…") { first = .now; last = first; adding = true }.accessibilityLabel("Add a day off")
                 }
@@ -34,9 +37,8 @@ struct DaysOffRows: View {
                     }
                 }
             }
-            if days.count > count { Button("Show more days") { count += 8 } }
             portal
-            let label = "On days off, leave GitLab, GitHub and meeting notes alone"
+            let label = "Pause work watches on days off"
             SettingRow(title: label) {
                 Toggle(label, isOn: $prefs.calendarChoices.restsOnDaysOff).labelsHidden().toggleStyle(SwitchStyle())
             }
@@ -47,8 +49,7 @@ struct DaysOffRows: View {
     @ViewBuilder private var portal: some View {
         @Bindable var desk = model.daysOff
         if desk.editing && !desk.connected {
-            TextField("yourcompany", text: $desk.input).textFieldStyle(.roundedBorder)
-                .accessibilityLabel("Company address").disabled(desk.busy)
+            field("Company address", text: $desk.input, input: .company).disabled(desk.busy)
             HStack {
                 Text("Company name or full URL").font(Theme.small).foregroundStyle(Theme.ink2)
                 Spacer()
@@ -61,17 +62,25 @@ struct DaysOffRows: View {
                 Text("Enter the company name or https://yourcompany.greythr.com.").font(Theme.small).foregroundStyle(Theme.late)
             }
         } else {
-            SettingRow(title: "greytHR") {
+            SettingRow(title: "greytHR", note: desk.status(at: model.now)) {
                 if desk.connected {
-                    Button(desk.expired ? "Sign in again" : "Reconnect…") { connect() }.disabled(desk.busy)
+                    Button(desk.expired ? "Sign in" : "Reconnect…") { connect() }.disabled(desk.busy)
                     Button("Disconnect") { desk.disconnect() }.disabled(desk.busy)
                 } else {
                     Button("Connect…") { desk.editing = true }.accessibilityLabel("Connect greytHR")
                 }
             }
         }
-        if !desk.message.isEmpty { Text(desk.message).font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true) }
+        if desk.editing && !desk.connected && !desk.message.isEmpty { Text(desk.message).font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true) }
         if !desk.shape.isEmpty { Button("Copy what I saw") { model.copy(desk.shape) } }
+    }
+
+    private func field(_ prompt: String, text: Binding<String>, input: Input) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 9)
+        return Field(prompt, text: text).textFieldStyle(.plain).focused($focused, equals: input)
+            .padding(.horizontal, 11).padding(.vertical, 8)
+            .background(Theme.raised, in: shape)
+            .overlay(Outline(shape: shape, color: focused == input ? model.accent.color : Theme.line, width: focused == input ? 1.5 : 1))
     }
 
     private func connect() {
@@ -94,7 +103,7 @@ struct DaysOffRows: View {
         let start = Due(first, hasTime: false, calendar: model.calendar), end = Due(last, hasTime: false, calendar: model.calendar)
         let day = DayOff(start, through: end, title: title, part: start == end ? part : .whole)
         return VStack(alignment: .leading, spacing: 8) {
-            TextField("Name of the day off", text: $title).textFieldStyle(.roundedBorder)
+            field("Name of the day off", text: $title, input: .title)
             HStack {
                 DatePicker("First day", selection: $first, displayedComponents: .date)
                     .onChange(of: first) { if last < first { last = first } }

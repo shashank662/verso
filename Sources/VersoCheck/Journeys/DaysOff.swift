@@ -3,10 +3,11 @@ import AppKit
 @testable import VersoUI
 
 @MainActor private final class PretendPortal: DayOffSource {
-    var reads = 0
-    func address(_ input: String) -> URL? { GreyHR().address(input) }
+    var reads = 0, expired = false
+    func address(_ input: String) -> URL? { GreytHR().address(input) }
     func read(_ company: URL, session: [String: String]?) async throws -> DayOffReport {
         reads += 1
+        if expired { throw PortalProblem.expired }
         let day = Due(.now, hasTime: false, calendar: .current).adding(days: 3, calendar: .current)
         return DayOffReport(days: [DayOff(day, through: day, title: "Founders Day", source: .greytHR)!], session: ["test": "simulation"])
     }
@@ -29,9 +30,11 @@ extension Drive {
         func pictures(_ name: String) async {
             guard let folder = ProcessInfo.processInfo.environment["VERSO_SNAPS"],
                   let list = hands.lists.max(by: { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }) else { return }
-            for _ in 0..<2 {
+            if name == "connected" { await eventually("the sign-in confirmation goes away") { model.toast == nil } }
+            let inset: CGFloat = ["empty", "connected", "expired"].contains(name) ? 118 : 8
+            for _ in 0..<3 {
                 if let title = await hands.waitFor("Days off", role: "AXStaticText") {
-                    let y = list.contentView.bounds.minY + panel.convertToScreen(list.convert(list.bounds, to: nil)).maxY - title.frame.maxY - 8
+                    let y = list.contentView.bounds.minY + panel.convertToScreen(list.convert(list.bounds, to: nil)).maxY - title.frame.maxY - inset
                     list.contentView.scroll(to: CGPoint(x: 0, y: y)); list.reflectScrolledClipView(list.contentView)
                     await pause(120)
                 }
@@ -69,11 +72,18 @@ extension Drive {
         await pictures("connect")
         expect(await hands.click("Sign in", role: "AXButton"), "signing in through the stand-in")
         await eventually("one complete look") { portal.reads == 1 && model.daysOff.connected && prefs.calendarChoices.daysOff.count == 2 }
+        expect(await hands.sees("Connected, looked today"), "the time of the last visit")
         await pictures("connected")
+        portal.expired = true
+        expect(await hands.click("Reconnect…", role: "AXButton"), "a sign-in that expired")
+        await eventually("expiry keeps both dates") { model.daysOff.expired && prefs.calendarChoices.daysOff.count == 2 }
+        expect(await hands.sees("Sign in again"), "the way back into greytHR")
+        await pictures("expired")
         expect(await hands.click("Disconnect", role: "AXButton"), "disconnecting")
         await eventually("the day by hand stays") { !model.daysOff.connected && prefs.calendarChoices.daysOff.map(\.source) == [.typed] }
         expect(await hands.click("Remove A long weekend"), "removing a day")
         await eventually("meeting notes start again") { prefs.calendarChoices.daysOff.isEmpty && model.rest(.wispr) == nil }
+        await pictures("empty")
         expect(Preferences(store: controller.store).calendarChoices.daysOff.isEmpty, "nothing comes back after a restart")
 
         // A single first look can bring many pipelines. Their links still belong in the list.

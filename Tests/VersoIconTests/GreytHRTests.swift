@@ -8,7 +8,7 @@ import WebKit
     var answer = [DayOff]()
     var fails: PortalProblem?
     var reads = 0
-    func address(_ input: String) -> URL? { GreyHR().address(input) }
+    func address(_ input: String) -> URL? { GreytHR().address(input) }
     func read(_ company: URL, session: [String: String]?) async throws -> DayOffReport {
         reads += 1
         if let fails { throw fails }
@@ -18,11 +18,11 @@ import WebKit
 }
 
 @Suite("The leave calendar", .serialized) @MainActor
-struct GreyHRTests {
+struct GreytHRTests {
     private let company = URL(string: "https://example.invalid")!
 
     @Test func addressesAndCookies() throws {
-        let source = GreyHR()
+        let source = GreytHR()
         let url = try #require(source.address("acme"))
         #expect(url.absoluteString == "https://acme.greythr.com")
         #expect(source.address("https://Acme.greythr.com/") == url)
@@ -34,22 +34,22 @@ struct GreyHRTests {
         let cookies = hosts.enumerated().compactMap { i, host in
             HTTPCookie(properties: [.domain: host, .name: "example\(i)", .path: "/", .value: "simulation", .secure: "TRUE", .init("HttpOnly"): "TRUE"])
         }
-        let saved = try GreyHR.session(cookies, for: url)
-        let accepted = try GreyHR.cookies(saved, for: url)
+        let saved = try GreytHR.session(cookies, for: url)
+        let accepted = try GreytHR.cookies(saved, for: url)
         let scoped = accepted.count == 2 && accepted.allSatisfy { $0.domain == url.host() && $0.isSecure && $0.isHTTPOnly }
         #expect(scoped)
         let wrong = URL(string: "https://other.greythr.com")!
-        let rejected = (try? GreyHR.cookies(saved, for: wrong)) == nil
+        let rejected = (try? GreytHR.cookies(saved, for: wrong)) == nil
         #expect(rejected)
         // A successful first visit can stand on its own, even with no reusable cookies.
-        let none = try GreyHR.session([], for: url)
-        do { _ = try GreyHR.cookies(none, for: url); Testing.Issue.record("An empty session must ask for sign-in") }
+        let none = try GreytHR.session([], for: url)
+        do { _ = try GreytHR.cookies(none, for: url); Testing.Issue.record("An empty session must ask for sign-in") }
         catch PortalProblem.expired {}
     }
 
     @Test func assetsAndSignIn() async throws {
-        let rules = try GreyHR.contentRules(for: company)
-        _ = try await GreyHR.rules(for: company)
+        let rules = try GreytHR.contentRules(for: company)
+        _ = try await GreytHR.rules(for: company)
         let list = try #require(JSONSerialization.jsonObject(with: Data(rules.utf8)) as? [[String: [String: Any]]])
         func allowed(_ url: String, _ type: String) -> Bool {
             var allowed = true
@@ -70,12 +70,12 @@ struct GreyHRTests {
             }
         }
         #expect(!allowed("https://analytics.invalid/a", "image"))
-        #expect(GreyHR.configuration().applicationNameForUserAgent == "Version/26.0 Safari/605.1.15")
-        let login = GreyHR.signIn(company)
-        #expect(URLComponents(url: login, resolvingAgainstBaseURL: false)?.queryItems?.first?.value == GreyHR.Page.holidays.path)
+        #expect(GreytHR.configuration().applicationNameForUserAgent == "Version/26.0 Safari/605.1.15")
+        let login = GreytHR.signIn(company)
+        #expect(URLComponents(url: login, resolvingAgainstBaseURL: false)?.queryItems?.first?.value == GreytHR.Page.holidays.path)
         let redirected = try #require(URL(string: login.absoluteString.replacingOccurrences(of: "https:", with: "http:")))
-        #expect(GreyHR.secure(redirected, for: company) == login)
-        #expect(GreyHR.secure(redirected, for: URL(string: "https://else.invalid")!) == nil)
+        #expect(GreytHR.secure(redirected, for: company) == login)
+        #expect(GreytHR.secure(redirected, for: URL(string: "https://else.invalid")!) == nil)
     }
 
     @Test func failedSaveKeepsTheAddress() async throws {
@@ -137,15 +137,15 @@ struct GreyHRTests {
     }
 
     /// Even the initial navigation is simulated. Never send a request or show a window.
-    private func read(_ page: GreyHR.Page, _ html: String, path: String? = nil, fast: Bool = false) async throws -> GreyHR.PageRead {
-        let config = GreyHR.configuration()
-        config.userContentController.add(try await GreyHR.rules(for: company))
+    private func read(_ page: GreytHR.Page, _ html: String, path: String? = nil, fast: Bool = false) async throws -> GreytHR.PageRead {
+        let config = GreytHR.configuration()
+        config.userContentController.add(try await GreytHR.rules(for: company))
         let view = WKWebView(frame: .zero, configuration: config)
         defer { view.stopLoading() }
         view.loadSimulatedRequest(URLRequest(url: company.appending(path: path ?? page.path)), responseHTML: html)
         let end = ContinuousClock.now + .seconds(6)
         while (view.url == nil || view.isLoading) && ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(25)) }
-        return try await GreyHR.readPage(page, in: view, company: company, patience: fast ? .milliseconds(250) : .seconds(3))
+        return try await GreytHR.readPage(page, in: view, company: company, patience: fast ? .milliseconds(250) : .seconds(3))
     }
 
     @Test func pages() async throws {
@@ -182,7 +182,7 @@ struct GreyHRTests {
         #expect(try JSONDecoder().decode([DayOff].self, from: JSONEncoder().encode(old)) == old)
         let empty = try await read(.leave, "<div class=leave-workflow-empty></div>")
         #expect(empty.days.isEmpty)
-        for (page, html) in [(GreyHR.Page.holidays, "<div>Sensitive reason</div>"), (.holidays, month("Not 2026")), (.holidays, month("Oct 2026") + "<div class=holiday-date>2</div>"),
+        for (page, html) in [(GreytHR.Page.holidays, "<div>Sensitive reason</div>"), (.holidays, month("Not 2026")), (.holidays, month("Oct 2026") + "<div class=holiday-date>2</div>"),
                             (.leave, card("APPROVED") + "<gt-leave-range></gt-leave-range>"), (.leave, card("APPROVED", "half day")),
                             (.leave, "<progress></progress>" + card("APPROVED")), (.leave, String(repeating: "<div></div>", count: 21000) + card("APPROVED"))] {
             do { _ = try await read(page, html, fast: true); Testing.Issue.record("Incomplete page accepted") }
