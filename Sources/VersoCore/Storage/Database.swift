@@ -55,6 +55,14 @@ public struct DatabaseError: Error, CustomStringConvertible {
     public var description: String { "SQLite error \(code): \(message)" }
     /// The file itself is damaged, as opposed to a query going wrong.
     public var isCorruption: Bool { code & 0xff == SQLITE_CORRUPT || code & 0xff == SQLITE_NOTADB }
+
+    /// Restoring a backup on the same disk won't help with any of these.
+    var isStorageFailure: Bool {
+        switch code & 0xff {
+        case SQLITE_FULL, SQLITE_BUSY, SQLITE_LOCKED, SQLITE_IOERR, SQLITE_READONLY, SQLITE_CANTOPEN, SQLITE_PERM: true
+        default: false
+        }
+    }
 }
 
 /// One result row. Only valid inside the `map` closure it is handed to.
@@ -241,6 +249,35 @@ public final class Database {
     func checkHealth() throws {
         let verdict = try first("PRAGMA quick_check(1)") { $0.text(0) }
         guard verdict == "ok" else { throw DatabaseError(code: SQLITE_CORRUPT, message: verdict ?? "failed its health check") }
+    }
+
+    /// SQLite can copy bad UTF-8 and even text in a number column without complaint. Reading
+    /// them back as replacement characters or zero would make a damaged copy look good.
+    func checkCopiedRows(in table: String) throws {
+        let statement = try prepare("SELECT * FROM main.\(table) NOT INDEXED", [])
+        defer { finish(statement) }
+        let types = (0..<sqlite3_column_count(statement)).map { sqlite3_column_decltype(statement, $0).map { String(cString: $0) } }
+        let invalid = DatabaseError(code: SQLITE_CORRUPT, message: "A copied value could not be read.")
+        while true {
+            let code = sqlite3_step(statement)
+            if code == SQLITE_DONE { return }
+            guard code == SQLITE_ROW else { throw lastError(code) }
+            for i in types.indices {
+                let column = Int32(i), type = sqlite3_column_type(statement, column)
+                if type == SQLITE_NULL { continue }
+                switch types[i] {
+                case "INTEGER": guard type == SQLITE_INTEGER else { throw invalid }
+                case "REAL": guard type == SQLITE_FLOAT || type == SQLITE_INTEGER else { throw invalid }
+                case "TEXT": guard type == SQLITE_TEXT else { throw invalid }
+                case "BLOB": guard type == SQLITE_BLOB else { throw invalid }
+                default: break
+                }
+                if type == SQLITE_TEXT {
+                    guard let bytes = sqlite3_column_text(statement, column),
+                          String(validating: UnsafeBufferPointer(start: bytes, count: Int(sqlite3_column_bytes(statement, column))), as: UTF8.self) != nil else { throw invalid }
+                }
+            }
+        }
     }
 
     /// Writes a compact, consistent copy, including anything still in the write-ahead log.

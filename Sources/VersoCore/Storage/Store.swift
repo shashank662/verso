@@ -107,7 +107,9 @@ public final class Store {
             let version = try Schema.version(original)
             original.close()
             guard version > 0, version <= Schema.migrations.count else { return nil }
-            try Schema.rebuild(version, from: home.database.path, to: copy.path)
+            do { try Schema.rebuild(version, from: home.database.path, to: copy.path) }
+            catch let error as DatabaseError where error.isStorageFailure { throw error }
+            catch { return nil }
         } catch let error as DatabaseError where error.isCorruption {
             return nil
         }

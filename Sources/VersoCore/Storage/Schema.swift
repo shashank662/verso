@@ -308,6 +308,7 @@ enum Schema {
                 );
                 """)
             for table in expected {
+                try db.checkCopiedRows(in: table)
                 let equal = try db.first("""
                     SELECT (SELECT count(*) FROM main.\(table)) = (SELECT count(*) FROM damaged.\(table) NOT INDEXED)
                     AND NOT EXISTS (SELECT * FROM damaged.\(table) NOT INDEXED EXCEPT SELECT * FROM main.\(table))

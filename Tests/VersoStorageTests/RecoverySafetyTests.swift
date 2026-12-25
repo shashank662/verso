@@ -5,6 +5,47 @@ import Testing
 
 @MainActor @Suite("Recovery safety")
 final class RecoverySafetyTests: HomeTest {
+    @Test(arguments: ["null", "duplicate", "invalid text", "text instead of a number"])
+    func aRowThatCannotBeCopiedUsesTheBackup(_ damage: String) throws {
+        let store = try openStore()
+        try store.db.transaction {
+            for i in 0..<200 { _ = try store.insertIdea("before the backup \(i)", labels: [], now: thisSecond) }
+        }
+        try home.backUp()
+        store.addIdea("later")
+        let pages = try store.db.query("SELECT pageno, pgsize FROM dbstat WHERE name = 'ideas' AND pagetype = 'leaf' ORDER BY pageno") { ($0.int(0), $0.int(1)) }
+        try store.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        store.db.close()
+
+        func change(_ sql: String) throws {
+            let result = try launch(URL(filePath: "/usr/bin/sqlite3"), ["-init", "/dev/null", home.database.path, ".dbconfig defensive off", sql])
+            try #require(result.status == 0, "\(result.err)")
+        }
+        switch damage {
+        case "null":
+            try change("PRAGMA writable_schema=ON; UPDATE sqlite_schema SET sql=replace(sql,'kind TEXT NOT NULL','kind TEXT') WHERE name='ideas'")
+            try change("UPDATE ideas SET kind=NULL WHERE id=7")
+            try change("PRAGMA writable_schema=ON; UPDATE sqlite_schema SET sql=replace(sql,'kind TEXT,','kind TEXT NOT NULL,') WHERE name='ideas'")
+        case "duplicate":
+            // Two leaves now have the same row ids.
+            try #require(pages.count > 1)
+            let handle = try FileHandle(forUpdating: home.database)
+            defer { try? handle.close() }
+            try handle.seek(toOffset: UInt64((pages[0].0 - 1) * pages[0].1))
+            let copy = try #require(try handle.read(upToCount: pages[0].1))
+            try handle.seek(toOffset: UInt64((pages[1].0 - 1) * pages[1].1))
+            try handle.write(contentsOf: copy)
+        default:
+            // SQLite accepts both values. A broken search index makes it try a repair.
+            try change(damage == "invalid text" ? "UPDATE ideas SET body=CAST(x'FF' AS TEXT) WHERE id=7" : "UPDATE ideas SET duration='unknown' WHERE id=7")
+            try change("DELETE FROM search_docsize")
+        }
+        let again = try openStore()
+        #expect(again.recoveryNote?.contains("was restored") == true)
+        #expect(Set(again.ideas.map(\.body)) == Set((0..<200).map { "before the backup \($0)" }))
+        try again.db.checkHealth()
+    }
+
     /// Damages one page that only belongs to the search index, which can be built again from the words themselves.
     @Test(arguments: ["search_data", "search_idx", "ideas_by_date"])
     func aDamagedIndexCostsNoData(_ table: String) throws {
