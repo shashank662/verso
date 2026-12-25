@@ -200,7 +200,7 @@ struct SettingsView: View {
                     row("Your data", note: dataNote) {
                         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.store.home.database]) }.buttonStyle(QuietButtonStyle())
                     }
-                    HStack { Spacer(); Button("Quit Verso") { NSApp.terminate(nil) }.buttonStyle(QuietButtonStyle()) }
+                    HStack { Spacer(); Button("Quit Verso", action: model.quitByHand).buttonStyle(QuietButtonStyle()) }
                 }
             }
             .padding(.horizontal, Theme.gutter).padding(.top, 2).padding(.bottom, 40)

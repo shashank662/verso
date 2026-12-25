@@ -88,10 +88,11 @@ public final class AppModel {
     @ObservationIgnored var returnKeyboard: () -> Void = {
         if NSApp.isActive, NSApp.keyWindow == nil, NSApp.modalWindow == nil { NSApp.deactivate() }
     }
+    static let abovePanel = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
     @ObservationIgnored var presentPicker: (NSOpenPanel, @escaping (NSApplication.ModalResponse) -> Void) -> Void = { picker, completion in
         NSApp.activate()
         picker.begin(completionHandler: completion)
-        picker.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+        picker.level = AppModel.abovePanel
     }
 
     var focusRequest = 0
@@ -139,6 +140,7 @@ public final class AppModel {
     @ObservationIgnored var onActivity: () -> Void = {}
     func checkNow(_ id: Int) { onActivity(); engine.checkNow(id) }
     @ObservationIgnored var tabChanged: () -> Void = {}
+    @ObservationIgnored var quitByHand: @MainActor () -> Void = {}
     @ObservationIgnored var closePanel: () -> Void = {}
     @ObservationIgnored var askToNotify: () -> Void = {}
     /// Whether anybody is at the Mac. What is on the screen has not been read by itself.

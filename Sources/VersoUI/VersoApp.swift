@@ -99,16 +99,23 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
                 sender.reply(toApplicationShouldTerminate: true)
                 return
             }
-            let alert = NSAlert()
-            alert.messageText = "Keep editing your event?"
-            alert.informativeText = "Quitting will discard your unsaved changes."
-            alert.addButton(withTitle: "Keep editing")
-            alert.addButton(withTitle: "Discard changes and quit")
+            NSApp.activate()
+            let alert = Self.quitQuestion()
             let quit = alert.runModal() == .alertSecondButtonReturn
             if !quit { controller.showPanel(.calendar) }
             sender.reply(toApplicationShouldTerminate: quit)
         }
         return .terminateLater
+    }
+
+    static func quitQuestion() -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = "Keep editing your event?"
+        alert.informativeText = "Quitting will discard your unsaved changes."
+        alert.addButton(withTitle: "Keep editing")
+        alert.addButton(withTitle: "Discard changes and quit")
+        alert.window.level = AppModel.abovePanel
+        return alert
     }
 
     public func applicationWillTerminate(_ notification: Notification) { controller?.stop() }

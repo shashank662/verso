@@ -259,6 +259,7 @@ public final class Controller {
         // Only automatic retries should be quiet. A second press deserves a fresh answer.
         model.willAnswer = { [weak self] in self?.lastProblem = nil }
         model.onActivity = { [weak self] in self?.resumeIfNeeded() }
+        model.quitByHand = { (NSApp.delegate as? VersoApp)?.quitByHand(nil) }
         model.closePanel = { [weak self] in self?.closePanel() }
         // The window stays exactly as it is, whichever tab is open.
         model.tabChanged = { [weak self] in if self?.panel?.isOpen == true { self?.showNote() } }
@@ -1284,7 +1285,7 @@ public final class Controller {
         add("Hide for an hour") { [weak self] in self?.hide(for: .seconds(3600)) }
         add("Settings…") { [weak self] in self?.showPanel(settings: true) }
         menu.addItem(.separator())
-        add("Quit Verso") { (NSApp.delegate as? VersoApp)?.quitByHand(nil) }
+        add("Quit Verso", nil, model.quitByHand)
         return menu
     }
 
