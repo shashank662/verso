@@ -46,12 +46,10 @@ public struct QuickParse {
         var words = Self.singleSpaced(text.filter { !Self.isMark($0) })
         let labels = takeLabels(from: &words)
         let wasAsked = cut(#"^[\s\#(Self.marks)]*(?:please\s)?(?:remind\sme|reminder|remember)\b[:,]?"#, from: &words) { _ in true } != nil
-        var found = Found()
-        findDate(in: &words, &found)
+        let (due, repeats) = schedule(in: &words)
         // "remind me tomorrow to call", or just "tomorrow to call". Otherwise a leading "that" or "about" belongs to the title.
         cut(wasAsked ? #"^[\s\#(Self.marks)]*(?:to|that|about|of|for)(?=\s|$)"# : #"^[\s\x02]*\x03[\s\#(Self.marks)]*to(?=\s|$)"#, from: &words) { _ in true }
         putBack(labels.map(Taken.label), in: &words)
-        let (due, repeats) = settle(found)
         return Parsed(title: tidy(words, or: text), due: due, repeats: repeats, labels: Store.cleanLabels(labels))
     }
 
@@ -62,7 +60,7 @@ public struct QuickParse {
         result.person = takePerson(from: &words, &taken)
         if let kind = cut(#"^[\s\#(Self.marks)]*(bug|story|task)\s?:"#, from: &words, { IssueKind(rawValue: $0[1] ?? "") }) { result.kind = kind }
         if let priority = cut(Self.from + "(!(?:urgent|high|medium|med|low)|!{2,3})" + Self.to, from: &words, { Self.priority($0[1]) }) { result.priority = priority }
-        result.due = findDeadline(in: &words)
+        result.due = schedule(in: &words, task: true).0
         putBack(taken, in: &words)
         result.title = tidy(words, or: text)
         return result
@@ -237,7 +235,8 @@ public struct QuickParse {
     private static let month = #"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may(?!\s(?:be|not|have|need|come|also|still|get|go|take|want)\b)"#
         + #"|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"#
     private static let fullWeekday = "(sunday|monday|tuesday|wednesday|thursday|friday|saturday)"
-    private static let weekday = "(sun(?:day)?|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs?(?:day)?)?|fri(?:day)?|sat(?:urday)?)"
+    private static let weekdayName = "sun(?:day)?|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:rs?(?:day)?)?|fri(?:day)?|sat(?:urday)?"
+    private static let weekday = "(\(weekdayName))"
     private static let part = "(morning|afternoon|evening|night)"
     private static let nearDay = #"((?:the\s)?day\safter\stomorrow|tom+or+ow|tmrw|tmr|tomo|tonight|today)"#
     /// "5th", but not in "5th floor" or "2nd saturday".
@@ -310,6 +309,24 @@ public struct QuickParse {
     }
 
     private var today: Due { Due(now, hasTime: false, calendar: calendar) }
+
+    /// Work on a copy. If two parts disagree, even a perfectly clear time could ring on the wrong day.
+    private func schedule(in text: inout String, task: Bool = false) -> (Due?, Repeat) {
+        var words = text, found = Found()
+        if let (prefix, weekday) = look(for: Self.from + Self.weekday + #",?\s(?=\d|\#(Self.month)\b|the\s\d)"#, in: words, { $0[1] }) {
+            let rest = String(words[prefix.upperBound...])
+            for rule in dates {
+                guard let (_, groups) = look(for: "^" + rule.pattern + Self.to, in: rest, { $0 }) else { continue }
+                guard let date = rule.read(groups), isWeekday(weekday, on: date) else { return (nil, .never) }
+                break
+            }
+        }
+        if task { found.day = findDeadline(in: &words) }
+        else { findDate(in: &words, &found) }
+        let result = task ? (found.day, Repeat.never) : settle(found)
+        if result.0 != nil { text = words }
+        return result
+    }
 
     private func findDate(in text: inout String, _ found: inout Found) {
         if findHeadStart(in: &text, &found) { return }
@@ -403,7 +420,8 @@ public struct QuickParse {
     // MARK: Which day
 
     /// The ways to name a day, clearest first. `alone` is what has to follow when no "on" or "by" introduces it.
-    private var dayRules: [(pattern: String, alone: String, read: ([String?]) -> Due?)] {
+    private typealias DayRule = (pattern: String, alone: String, read: ([String?]) -> Due?)
+    private var dates: [DayRule] {
         let isWhere = #"(?<!\b(?:page|chapter|part|step|episode|ep|lesson|phase|round|score|rated|version)\s)"#
         let isHowMuch = #"(?!\s?(?:kgs?|kilos?|g|gms?|grams?|mg|l|lt|ltrs?|lit(?:re|er)s?|ml|cups?|tsp|tbsp|spoons?|plates?|dozen|inch(?:es)?|cm|mm|km|miles?"#
             + #"|lbs?|oz|pounds?|hours?|hrs?|days?|price|off|of|marks|stars?|points?|done)\b)"#
@@ -414,6 +432,11 @@ public struct QuickParse {
             (#"\#(Self.month)[\s-](\d{1,2})(?:st|nd|rd|th)?(?:,?\s(20\d\d))?\#(isHowMuch)"#, "", { named($0[2], $0[1], $0[3]) }),
             // Support that is there "24/7" is not a date.
             (#"\#(isWhere)(?!24/7(?!/\d))(\d{1,2})/(\d{1,2})(?:/(\d{4}|\d{2}))?\#(isHowMuch)"#, "", { inOrder($0[1], $0[2], year: $0[3]) }),
+        ]
+    }
+
+    private var dayRules: [DayRule] {
+        dates.map { (#"(?:(?:\#(Self.weekdayName)),?\s)?"# + $0.pattern, $0.alone, $0.read) } + [
             (#"(?:the\s)?\#(Self.nth)(?:\sof)?\s(this|next|the)\smonth"#, "", { groups in
                 let month = groups[2] == "next" ? today.adding(months: 1, calendar: calendar) : today
                 return groups[2] == "next" ? valid(String(month.year), String(month.month), groups[1]) : upcoming(day: groups[1], month: nil)
@@ -636,8 +659,14 @@ public struct QuickParse {
 
     // MARK: Days
 
+    private static let weekdays = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+
+    private func isWeekday(_ name: String, on date: Due) -> Bool {
+        Self.weekdays.firstIndex(of: String(name.prefix(3))) == calendar.component(.weekday, from: date.startOfDay(calendar: calendar)) - 1
+    }
+
     private func next(weekday name: String?, skippingThisWeek: Bool = false, orToday: Bool = false) -> Due? {
-        guard let name, let target = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"].firstIndex(of: String(name.prefix(3))) else { return nil }
+        guard let name, let target = Self.weekdays.firstIndex(of: String(name.prefix(3))) else { return nil }
         let current = calendar.component(.weekday, from: now) - 1
         var days = (target - current + 7) % 7
         if days == 0, !orToday { days = 7 }

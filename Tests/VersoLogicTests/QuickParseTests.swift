@@ -10,6 +10,27 @@ private func parser(at now: String = "2026-12-23 10:00", zone: String = "Asia/Ko
 
 @Suite struct Reminders {
     @Test(arguments: [
+        ("meeting on monday 4 jan at 10am", "Meeting", "2027-01-04T10:00"),
+        ("Exam on Monday, 18 January at 10am", "Exam", "2027-01-18T10:00"),
+        ("submit report by friday 8 jan", "Submit report", "2027-01-08"),
+        ("Your appointment is on Tuesday, January 5, 2027 at 3:30 PM", "Your appointment is", "2027-01-05T15:30"),
+        ("webinar on wed 6 jan 5pm", "Webinar", "2027-01-06T17:00"),
+        ("party fri 25/12/26", "Party", "2026-12-25"),
+    ])
+    func weekdayAndDate(_ text: String, _ title: String, _ date: String) {
+        for parsed in [parser().reminder(text), parser().issue(text)] {
+            #expect(parsed.title == title)
+            #expect(parsed.due?.text == date)
+        }
+    }
+
+    @Test(arguments: ["exam on Tuesday, 18 January at 10am", "file by friday 9 jan", "trip Monday 31 Feb at 6"])
+    func conflictingDates(_ text: String) {
+        #expect(parser().reminder(text) == QuickParse.Parsed(title: text))
+        #expect(parser().issue(text) == QuickParse.Parsed(title: text))
+    }
+
+    @Test(arguments: [
         ("call mom tomorrow at 6", "Call mom", "2026-12-24T18:00"),
         ("remind me tomorrow to call the bank", "Call the bank", "2026-12-24"),
         ("remind me to call mom in 5 minutes", "Call mom", "2026-12-23T10:05"),
@@ -85,6 +106,7 @@ private func parser(at now: String = "2026-12-23 10:00", zone: String = "Asia/Ko
         ("tomorrow 5pm discuss meeting at 3", "Discuss meeting at 3", "2026-12-24T17:00"),
         ("discuss sunday plan on friday", "Discuss sunday plan", "2026-12-25"),
         ("buy tickets for 25/12 on 24/12", "Buy tickets for 25/12", "2026-12-24"),
+        ("today plan Friday 8 Jan", "Plan Friday 8 Jan", "2026-12-23"),
         ("today get slides ready for friday", "Get slides ready for friday", "2026-12-23"),
         ("deploy v2.3.1 on monday 8pm", "Deploy v2.3.1", "2026-12-28T20:00"),
         ("review PR #123 tomorrow", "Review PR #123", "2026-12-24"),
