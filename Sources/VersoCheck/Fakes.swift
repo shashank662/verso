@@ -40,7 +40,8 @@ extension Store {
     func happen(_ title: String, _ level: Alert.Level = .info) -> Alert {
         var event = InboxEvent(type: .notify, title: title)
         event.level = level
-        return receive(event).alert ?? Alert(id: 0, title: "", body: "", details: [], level: level, createdAt: .now, seen: true)
+        if case .filed(let alert?) = fileEvents([event], connected: [])?.first { return alert }
+        return Alert(id: 0, title: "", body: "", details: [], level: level, createdAt: .now, seen: true)
     }
 }
 

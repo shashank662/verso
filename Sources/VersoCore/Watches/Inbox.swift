@@ -74,22 +74,6 @@ public enum Inbox {
         return event
     }
 
-    /// Reads waiting events in order. `handle` returns true once an event is safely stored, and only then is its file removed.
-    /// Returns false when something could not be read right now and has to be looked at again.
-    @discardableResult
-    public static func drain(_ folder: URL, handle: (InboxEvent) -> Bool) -> Bool {
-        guard let names = waiting(in: folder) else { return false }
-        var complete = true
-        for start in stride(from: 0, to: names.count, by: portion) {
-            let batch = read(names[start...].prefix(portion), in: folder)
-            if !batch.complete { complete = false }
-            for file in batch.files where handle(file.event) {
-                if !file.remove() { complete = false }
-            }
-        }
-        return complete
-    }
-
     static let portion = 50
 
     struct File: Sendable {

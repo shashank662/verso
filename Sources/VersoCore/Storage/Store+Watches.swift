@@ -277,16 +277,6 @@ extension Store {
         watches.first { if case .hook(let key) = $0.source { key.caseInsensitiveCompare(name) == .orderedSame } else { false } }
     }
 
-    /// Files an event once, however many times it arrives. `stored` is false when saving failed and it should be tried
-    /// again later. `alert` is set when there is something to announce.
-    public func receive(_ event: InboxEvent, now: Date = .now) -> (stored: Bool, alert: Alert?) {
-        switch fileEvents([event], connected: [event.id], now: now)?.first {
-        case .filed(let alert): (true, alert)
-        case .duplicate: (true, nil)
-        case .needsConnection, nil: (false, nil)
-        }
-    }
-
     enum Filing { case duplicate, needsConnection, filed(Alert?) }
 
     /// Every receipt goes in with its event. Only after the whole portion commits may any of the files go.

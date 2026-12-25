@@ -30,6 +30,28 @@ class HomeTest {
     func file(_ name: String) -> URL { home.root.appending(path: name) }
 }
 
+extension Store {
+    /// Tests that set up one event directly don't need an inbox on disk.
+    func receive(_ event: InboxEvent, now: Date = .now) -> (stored: Bool, alert: Alert?) {
+        switch fileEvents([event], connected: [event.id], now: now)?.first {
+        case .filed(let alert): (true, alert)
+        case .duplicate: (true, nil)
+        case .needsConnection, nil: (false, nil)
+        }
+    }
+}
+
+extension Inbox {
+    /// For inspecting small fixtures, including what the command wrote, without starting the app.
+    @discardableResult
+    static func drain(_ folder: URL, handle: (InboxEvent) -> Bool) -> Bool {
+        guard let names = waiting(in: folder) else { return false }
+        let batch = read(names[...], in: folder)
+        for file in batch.files where handle(file.event) { _ = file.remove() }
+        return batch.complete
+    }
+}
+
 /// The current time in whole seconds, which is what survives a trip through the database unchanged.
 let thisSecond = Date(timeIntervalSince1970: Date.now.timeIntervalSince1970.rounded(.down))
 

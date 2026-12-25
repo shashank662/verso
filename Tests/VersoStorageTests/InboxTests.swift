@@ -26,9 +26,9 @@ final class InboxTests: HomeTest {
         #expect(!FileManager.default.fileExists(atPath: partial.path))
     }
 
-    private func drain(_ handle: (InboxEvent) -> Bool = { _ in true }) -> [InboxEvent] {
+    private func drain() -> [InboxEvent] {
         var events: [InboxEvent] = []
-        Inbox.drain(home.inbox) { events.append($0); return handle($0) }
+        Inbox.drain(home.inbox) { events.append($0); return true }
         return events
     }
     private func put(_ text: String, as name: String) throws { try Data(text.utf8).write(to: home.inbox.appending(path: name)) }
@@ -124,12 +124,18 @@ final class InboxTests: HomeTest {
         #expect(rejected == (130..<150).map { "\($0).json" })
     }
 
-    @Test func aFailedSaveLeavesTheFileForLater() throws {
-        for i in 0..<3 { try Inbox.drop(InboxEvent(id: "\(i)", type: .idea, title: "\(i)"), into: home.inbox, now: thisSecond + Double(i)) }
-        #expect(drain { $0.id != "1" }.count == 3)
-        #expect(waiting.count == 1)
-        #expect(drain().map(\.id) == ["1"])
-        #expect(waiting == [])
+    @Test func aFailedSaveLeavesTheFileForLater() async throws {
+        let store = try openStore(), engine = WatchEngine(store: store, secrets: MemorySecrets())
+        defer { engine.stop() }
+        try Inbox.drop(InboxEvent(type: .idea, title: "Keep me"), into: home.inbox)
+        try store.db.execute("PRAGMA query_only = ON")
+        engine.start()
+        await eventually("the save failed") { store.problem != nil }
+        #expect(waiting.count == 1 && store.ideas.isEmpty)
+        try store.db.execute("PRAGMA query_only = OFF")
+        engine.drainInbox()
+        await eventually("the file is removed after the next save") { waiting.isEmpty }
+        #expect(store.ideas.map(\.body) == ["Keep me"])
     }
 
     /// Running out of file handles says nothing about the event, so it must not be thrown out as a bad one.
@@ -158,12 +164,17 @@ final class InboxTests: HomeTest {
             }
         }
         // Read by two at the same time as well, as when an old copy of the app is still quitting.
-        let seen = Collector<String>()
-        await withTaskGroup(of: Void.self) { group in
-            for _ in 0..<2 { group.addTask { Inbox.drain(inbox) { seen.add($0.id); return true } } }
-        }
-        #expect(Set(seen.all).count == 400)
-        #expect(waiting == [])
+        let first = WatchEngine(store: try openStore(), secrets: MemorySecrets())
+        let second = WatchEngine(store: try openStore(), secrets: MemorySecrets())
+        defer { first.stop(); second.stop() }
+        var seen = [String]()
+        first.added = { seen += $0.map(\.id) }
+        second.added = first.added
+        first.start()
+        second.start()
+        await eventually("both readers finish") { waiting.isEmpty }
+        #expect(seen.count == 400 && Set(seen).count == 400)
+        #expect(try openStore().ideas.count == 400)
         #expect(rejected == [])
     }
 
@@ -184,15 +195,28 @@ final class InboxTests: HomeTest {
     }
 
     /// The app may stop between saving an event and removing its file.
-    @Test func anEventReadAgainAfterACrashIsNotFiledTwice() throws {
-        let store = try openStore()
+    @Test func anEventReadAgainAfterACrashIsNotFiledTwice() async throws {
         try put("{\"title\": \"no id\", \"type\": \"idea\"}", as: "1.json"); try put("{\"id\": \"mine\", \"title\": \"with id\", \"type\": \"idea\"}", as: "2.json")
-        Inbox.drain(home.inbox) { _ = store.receive($0); return false }    // saved, but the files stay
-        Inbox.drain(home.inbox) { store.receive($0).stored }
+        let first = WatchEngine(store: try openStore(), secrets: MemorySecrets())
+        var added = [String]()
+        first.added = { [weak first] events in
+            added += events.map(\.title)
+            first?.stop()    // after the commit, before removal
+        }
+        first.start()
+        await eventually("both ideas are filed") { added.count == 2 }
+        #expect(waiting == ["1.json", "2.json"])
+        let store = try openStore(), next = WatchEngine(store: store, secrets: MemorySecrets())
+        defer { next.stop() }
+        next.added = { added += $0.map(\.title) }
+        next.start()
+        await eventually("the receipts allow cleanup") { waiting.isEmpty }
+        #expect(added == ["no id", "with id"])
         #expect(store.ideas.map(\.body).sorted() == ["no id", "with id"])
         // A script that reuses its file name still sends a new event each time.
-        try put("{\"title\": \"no id\", \"type\": \"idea\"}", as: "1.json")
-        Inbox.drain(home.inbox) { store.receive($0).stored }
+        try put(#"{"title": "no id", "type": "idea"}"#, as: "1.json")
+        next.drainInbox()
+        await eventually("a new file has a new receipt") { waiting.isEmpty }
         #expect(store.ideas.count == 3)
     }
 
