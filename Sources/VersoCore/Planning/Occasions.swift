@@ -244,7 +244,10 @@ enum Wording {
 
     static func read(_ event: CalendarEvent, saysAge: Bool) -> Reading {
         let title = WatchJudge.clip(event.title.split(whereSeparator: \.isWhitespace).joined(separator: " "), to: 90)
-        func asWritten(_ kind: Occasion.Kind) -> Reading { (kind, title.isEmpty ? "Something without a title" : title, false, folded(title).isEmpty ? title : folded(title)) }
+        func asWritten(_ kind: Occasion.Kind) -> Reading {
+            let who = People.words(title).joined(separator: " ")
+            return (kind, title.isEmpty ? "Something without a title" : title, false, who.isEmpty ? title : who)
+        }
 
         let topics = topics(of: event.calendar)
         // “King’s Birthday” is a day off, and nobody the user knows.
@@ -407,17 +410,12 @@ enum Wording {
         let noun = kind == .birthday ? "birthday" : kind == .workAnniversary ? "work anniversary" : "anniversary"
         let whose = name == "your" ? name : name + (name.lowercased().hasSuffix("s") ? "’" : "’s")
         let ordinal = number.flatMap { (1...130).contains($0) ? "\($0)\(ending($0)) " : nil } ?? ""
-        return (kind, "\(whose.replacing("'", with: "’")) \(ordinal)\(noun)", true, folded(name))
+        return (kind, "\(whose.replacing("'", with: "’")) \(ordinal)\(noun)", true, People.words(name).joined(separator: " "))
     }
 
     private static func ending(_ number: Int) -> String {
         if (11...13).contains(number % 100) { return "th" }
         return switch number % 10 { case 1: "st"; case 2: "nd"; case 3: "rd"; default: "th" }
-    }
-
-    /// In small letters, without accents and signs.
-    private static func folded(_ text: String) -> String {
-        text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil).split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
     }
 }
 
