@@ -151,9 +151,7 @@ struct SettingsView: View {
                 }
                 section("Shortcuts that work in every app") {
                     ForEach(Shortcut.Action.allCases.filter { $0 != .ask || model.ask.isAvailable }, id: \.self) { action in
-                        row(action.title) {
-                            ShortcutField(shortcut: prefs.shortcuts[action.rawValue], isRefused: model.refusedShortcuts.contains(action), recording: model.recordShortcut) { prefs.shortcuts[action.rawValue] = $0 }
-                        }
+                        row(action.title, note: model.shortcutNote(for: action)) { ShortcutField(model: model, action: action) }
                     }
                 }
                 section("Alerts and reminders") {

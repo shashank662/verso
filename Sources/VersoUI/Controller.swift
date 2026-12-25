@@ -505,7 +505,10 @@ public final class Controller {
         return keys
     }
 
-    private func registerShortcuts() { model.refusedShortcuts = hotkeys.register(activeShortcuts) }
+    private func registerShortcuts() {
+        guard !isStopped, model.recordingShortcut == nil else { return }
+        model.refusedShortcuts = hotkeys.register(activeShortcuts)
+    }
 
     private func startMotion() {
         let policy = MotionPolicy { [weak self] in self?.iconWindow.icon.setMoving($0) }
@@ -1142,7 +1145,7 @@ public final class Controller {
         let menu = NSMenu()
         func add(_ title: String, _ shortcut: Shortcut.Action? = nil, _ action: @escaping @MainActor () -> Void) {
             // The key is shown as a reminder only. The shortcut itself is registered with the system.
-            let keys = shortcut.flatMap { prefs.shortcuts[$0.rawValue]?.label }
+            let keys = shortcut.flatMap { model.refusedShortcuts.contains($0) ? nil : prefs.shortcuts[$0.rawValue]?.label }
             menu.addItem(MenuAction.item(title, keys: keys, action))
         }
         if let showing, canRead(showing) {

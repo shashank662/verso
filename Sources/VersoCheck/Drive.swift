@@ -783,10 +783,36 @@ enum Drive {
             await pause(150)
             await hands.key("k", code: 40)    // no modifier: must be refused
             expect(prefs.shortcuts["capture"]?.keyCode == 45, "a plain letter can’t become a shortcut")
+            await hands.key("k", code: 40, .option)
+            expect(await hands.sees("Include Control") && prefs.shortcuts["capture"]?.keyCode == 45, "Option alone is for typing")
             await hands.key("k", code: 40, [.control, .option])
             await eventually("a new combination is saved") { prefs.shortcuts["capture"]?.keyCode == 40 }
             expect(prefs.shortcuts["capture"]?.label == "⌃⌥K", "and shown properly", prefs.shortcuts["capture"]?.label ?? "nil")
         } else { expect(false, "shortcuts are listed", hands.things().map(\.label).filter { !$0.isEmpty }.joined(separator: ", ")) }
+
+        var listening = false
+        model.recordShortcut = { listening = $0 }
+        await hands.click("⌃⌥K", role: "AXButton")
+        await hands.click("⌃⌥⌘V", role: "AXButton")
+        expect(listening && hands.things().count { $0.label == "Press keys…" } == 1, "only the last field listens")
+        await hands.key("k", code: 40, [.control, .option])
+        expect(await hands.sees("Already used for “Write something down”") && prefs.shortcuts["voice"]?.keyCode == 9, "a clash names the action and leaves both choices alone")
+        await hands.key("j", code: 38, .control)
+        expect(!listening && prefs.shortcuts["voice"]?.keyCode == 38 && prefs.shortcuts["capture"]?.keyCode == 40, "the last field gets the keys")
+        model.refusedShortcuts = [.capture]
+        let menu = controller.iconWindow.icon.makeMenu()
+        let item = menu.items.first { $0.title == Shortcut.Action.capture.title }
+        expect(item != nil && item?.attributedTitle == nil, "the menu leaves refused keys out")
+        await hands.click("⌃⌥K", role: "AXButton")
+        expect(listening, "clicking again starts listening")
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: controller.panel)
+        expect(!listening, "leaving the window gives the shortcuts back")
+        await pause()
+        await hands.click("⌃⌥K", role: "AXButton")
+        expect(listening, "a new recording starts")
+        controller.closePanel()
+        expect(!listening, "closing the panel frees the keyboard at once")
+        controller.showPanel(settings: true)
 
         // A picture of the user's own
         let gif = controller.store.home.root.appending(path: "mine.gif")
@@ -814,6 +840,9 @@ enum Drive {
 
         let again = Preferences(store: controller.store)
         expect(again.motion == .never && again.usesBubble && again.shortcuts["capture"]?.keyCode == 40, "settings are remembered")
+        let legacy = Shortcut(keyCode: 45, modifiers: NSEvent.ModifierFlags.option.rawValue)
+        prefs.shortcuts["capture"] = legacy
+        expect(Preferences(store: controller.store).shortcuts["capture"] == legacy && controller.activeShortcuts["capture"] == legacy, "an old Option shortcut still works")
         finish(controller)
     }
 

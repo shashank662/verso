@@ -31,10 +31,10 @@ struct Shortcut: Codable, Hashable {
 
     init(keyCode: UInt32, modifiers: UInt) { (self.keyCode, self.modifiers) = (keyCode, modifiers) }
 
-    /// nil unless the combination includes Control, Option or Command, so ordinary typing can never be taken over.
+    /// Option types characters on many keyboards. Only new choices have to follow this rule.
     init?(_ event: NSEvent) {
         let flags = event.modifierFlags.intersection([.control, .option, .command, .shift])
-        guard !flags.isDisjoint(with: [.control, .option, .command]) else { return nil }
+        guard !flags.isDisjoint(with: [.control, .command]) else { return nil }
         self.init(keyCode: UInt32(event.keyCode), modifiers: flags.rawValue)
     }
 
@@ -79,7 +79,7 @@ final class Hotkeys {
     private var actions: [UInt32: Shortcut.Action] = [:]
     var onPress: (Shortcut.Action) -> Void = { _ in }
 
-    /// Replaces all shortcuts. Returns the ones the system refused, usually because another app has them.
+    /// Replaces all shortcuts. Returns the ones the system refused.
     func register(_ shortcuts: [String: Shortcut]) -> Set<Shortcut.Action> {
         clear()
         if handler == nil {
@@ -114,41 +114,62 @@ final class Hotkeys {
     }
 }
 
-/// Click, press a combination, done.
-struct ShortcutField: View {
-    let shortcut: Shortcut?
-    let isRefused: Bool
-    /// While recording, the global shortcuts are switched off so they can be pressed again here.
-    let recording: (Bool) -> Void
-    let save: (Shortcut?) -> Void
-    @State private var isRecording = false
-    @State private var monitor: Any?
-
-    var body: some View {
-        HStack(spacing: 6) {
-            if isRefused { Text("In use by another app").font(Theme.small).foregroundStyle(Theme.late) }
-            Button { isRecording ? stop() : start() } label: {
-                Text(isRecording ? "Press keys…" : shortcut?.label ?? "None").font(isRecording ? Theme.small : .system(size: 13, weight: .medium)).frame(minWidth: 74)
-            }
-            .buttonStyle(QuietButtonStyle())
-            IconButton(symbol: "xmark", name: "Remove shortcut", size: 22) { stop(); save(nil) }.opacity(shortcut == nil ? 0 : 1).disabled(shortcut == nil)
-        }
-        .onDisappear(perform: stop)
+extension AppModel {
+    private func clash(_ shortcut: Shortcut, for action: Shortcut.Action) -> String? {
+        guard let other = Shortcut.Action.allCases.first(where: { $0 != action && ($0 != .ask || ask.isAvailable) && prefs.shortcuts[$0.rawValue] == shortcut }) else { return nil }
+        return "Already used for “\(other.title)”. Choose other keys."
     }
 
-    private func start() {
-        isRecording = true
-        recording(true)
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            if event.keyCode == UInt16(kVK_Escape) { stop(); return nil }
-            if let pressed = Shortcut(event) { stop(); save(pressed) } else { NSSound.beep() }
+    func shortcutNote(for action: Shortcut.Action) -> String? {
+        if recordingShortcut == action { return shortcutHint }
+        guard refusedShortcuts.contains(action), let shortcut = prefs.shortcuts[action.rawValue] else { return nil }
+        return clash(shortcut, for: action) ?? "Unavailable. Try another shortcut."
+    }
+
+    /// One monitor for the whole panel. Switching fields changes only where the next key goes.
+    func listen(for action: Shortcut.Action) {
+        if recordingShortcut == action { stopRecordingShortcut(); return }
+        recordingShortcut = action
+        shortcutHint = nil
+        guard shortcutMonitor == nil else { return }
+        recordShortcut(true)
+        shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, let action = recordingShortcut else { return event }
+            if event.keyCode == UInt16(kVK_Escape) { stopRecordingShortcut(); return nil }
+            guard let pressed = Shortcut(event) else { shortcutHint = "Include Control (⌃) or Command (⌘)."; return nil }
+            if let conflict = clash(pressed, for: action) { shortcutHint = conflict; return nil }
+            prefs.shortcuts[action.rawValue] = pressed
+            stopRecordingShortcut()
             return nil
         }
     }
 
-    private func stop() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
-        if isRecording { isRecording = false; recording(false) }
+    func stopRecordingShortcut() {
+        guard recordingShortcut != nil else { return }
+        if let shortcutMonitor { NSEvent.removeMonitor(shortcutMonitor) }
+        shortcutMonitor = nil
+        recordingShortcut = nil
+        shortcutHint = nil
+        recordShortcut(false)
+    }
+}
+
+struct ShortcutField: View {
+    let model: AppModel
+    let action: Shortcut.Action
+
+    var body: some View {
+        let shortcut = model.prefs.shortcuts[action.rawValue], isRecording = model.recordingShortcut == action
+        HStack(spacing: 6) {
+            Button { model.listen(for: action) } label: {
+                Text(isRecording ? "Press keys…" : shortcut?.label ?? "None").font(isRecording ? Theme.small : .system(size: 13, weight: .medium)).frame(minWidth: 74)
+            }
+            .buttonStyle(QuietButtonStyle())
+            IconButton(symbol: "xmark", name: "Remove shortcut", size: 22) {
+                model.stopRecordingShortcut()
+                model.prefs.shortcuts[action.rawValue] = nil
+            }.opacity(shortcut == nil ? 0 : 1).disabled(shortcut == nil)
+        }
+        .onDisappear { if model.recordingShortcut == action { model.stopRecordingShortcut() } }
     }
 }

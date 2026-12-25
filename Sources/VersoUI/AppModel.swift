@@ -48,7 +48,7 @@ public final class AppModel {
         if names != prefs.tabs { prefs.tabs = names == Tab.allCases.map(\.rawValue) ? [] : names }
     }
     /// The panel can be seen. Its views also exist shortly before it opens and for a while after it was closed.
-    var isOpen = false { didSet { if !isOpen { clearNotice() } } }
+    var isOpen = false { didSet { if !isOpen { stopRecordingShortcut(); clearNotice() } } }
     /// How many more things there are to say after the one in the speech bubble.
     var notesWaiting = 0
     var watchPage = WatchPage.list { didSet { if watchPage != oldValue { clearNotice() } } }
@@ -99,6 +99,9 @@ public final class AppModel {
     var canNotify = true
     var resumeAfterCrash: SpeechNote.Choice?
     var refusedShortcuts: Set<Shortcut.Action> = []
+    var recordingShortcut: Shortcut.Action?
+    var shortcutHint: String?
+    @ObservationIgnored var shortcutMonitor: Any?
 
     // Things only the app itself can do.
     @ObservationIgnored var onActivity: () -> Void = {}

@@ -44,7 +44,7 @@ struct PanelRoot: View {
             if note.object as? NSWindow === window { model.ask.checkSignIns(signIns) }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in
-            if note.object as? NSWindow === window { model.ask.checkSignIns([]) }
+            if note.object as? NSWindow === window { model.stopRecordingShortcut(); model.ask.checkSignIns([]) }
         }
     }
 

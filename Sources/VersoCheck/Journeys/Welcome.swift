@@ -112,7 +112,7 @@ extension Drive {
         controller.prefs.shortcuts["capture"] = Shortcut(keyCode: 40, modifiers: NSEvent.ModifierFlags([.control, .option]).rawValue)
         expect(await hands.sees("⌃⌥K writes something down from any app."), "also when it is another one")
         controller.model.refusedShortcuts = [.capture]
-        expect(await hands.sees("⌃⌥K is in use by another app."), "or one that another app has")
+        expect(await hands.sees("⌃⌥K isn’t available."), "or one macOS refused")
         controller.prefs.shortcuts["capture"] = nil
         expect(await hands.sees("With a shortcut from Settings"), "or none")
         await click("Start", controller)

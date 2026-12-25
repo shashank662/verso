@@ -232,7 +232,7 @@ private struct TipsPage: View {
     /// With the shortcut as it is right now. Another app may have it already.
     private var capture: String {
         guard let keys = model.prefs.shortcuts[Shortcut.Action.capture.rawValue]?.label else { return "With a shortcut from Settings you can write something down in any app." }
-        return model.refusedShortcuts.contains(.capture) ? "\(keys) is in use by another app. With one of your own from Settings you can write something down anywhere." : "\(keys) writes something down from any app."
+        return model.refusedShortcuts.contains(.capture) ? "\(keys) isn’t available. Choose another shortcut in Settings." : "\(keys) writes something down from any app."
     }
 
     private func tip(_ symbol: String, @ViewBuilder _ content: () -> some View) -> some View {
