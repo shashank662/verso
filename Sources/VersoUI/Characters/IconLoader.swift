@@ -108,7 +108,7 @@ public enum IconLoader {
 
         let requested = upscaling ? limit : min(limit, max(survey.box.width, survey.box.height))
         func stamp(at side: Int) -> Stamp {
-            Stamp(survey.box, side: side, circle: background == .circle, rim: cartoon && survey.isCutOut ? Cartoon.rim(at: side) : 0, space: reel.space)
+            Stamp(survey.box, side: side, circle: background == .circle, rim: cartoon && background != .circle && survey.isCutOut ? Cartoon.rim(at: side) : 0, space: reel.space)
         }
         var side = requested
         // Short sequences have a script. Keep every beat and the same size in points,
@@ -395,7 +395,9 @@ private struct Survey {
             reel.replace(0, with: image)
             (self.shots, self.box, isCutOut) = ([IconShot(index: 0, duration: 0)], box, true)
         } else {
-            (self.shots, box, isCutOut) = (shots.map { IconShot(index: $0.index, duration: $0.duration) }, whole, removing && wasCutOut)
+            // A sheet has already lost its backdrop. The cartoon rim belongs on it even
+            // when there is nothing left to remove.
+            (self.shots, box, isCutOut) = (shots.map { IconShot(index: $0.index, duration: $0.duration) }, whole, wasCutOut)
         }
     }
 
