@@ -5,8 +5,17 @@ struct WatchView: View {
     @Bindable var model: AppModel
 
     var body: some View {
-        content.onChange(of: model.pins != nil && model.isOpen ? model.now : nil, initial: true) {
-            if model.isOpen { model.pins?.look(ifOlderThan: 30) }
+        VStack(spacing: 0) {
+            if let resume = model.resumeAfterCrash {
+                HStack {
+                    Text("Watching is turned off after a few crashes.").font(Theme.small).foregroundStyle(Theme.ink2)
+                    Spacer()
+                    Button(resume.title, action: resume.action).buttonStyle(QuietButtonStyle()).fixedSize()
+                }.padding(.horizontal, Theme.gutter).padding(.bottom, 10)
+            }
+            content
+        }.onChange(of: model.pins != nil && model.isOpen ? model.now : nil, initial: true) {
+            if model.isOpen, model.resumeAfterCrash == nil { model.pins?.look(ifOlderThan: 30) }
         }
     }
 
@@ -105,6 +114,7 @@ struct WatchRow: View {
     @State private var samples: [Double] = []
 
     private var status: (color: Color, text: String) {
+        if model.resumeAfterCrash != nil { return (Theme.ink3, "Not watching") }
         if watch.paused { return (Theme.ink3, "Paused") }
         if watch.rule == .outage, watch.state.holds == true { return (Theme.late, "Down: \(watch.state.problem ?? "not answering")") }
         if let problem = watch.state.problem, watch.state.failures > 0 { return (Theme.warn, problem) }
@@ -149,7 +159,7 @@ struct WatchRow: View {
         .onTapGesture(perform: open)
         .overlay(alignment: .bottomTrailing) {
             RowButtons(when: isHovering) {
-                if !watch.source.isInstant, !watch.paused, model.engine.waits(watch) == nil { IconButton(symbol: "arrow.clockwise", name: "Check now") { model.engine.checkNow(watch.id) } }
+                if model.resumeAfterCrash == nil, !watch.source.isInstant, !watch.paused, model.engine.waits(watch) == nil { IconButton(symbol: "arrow.clockwise", name: "Check now") { model.engine.checkNow(watch.id) } }
                 if let server = watch.pinServer, let forge = watch.source.forge { IconButton(symbol: "pin", name: "\(forge.runs) of \(watch.name)…") { model.pickPipeline(server) } }
                 IconButton(symbol: watch.paused ? "play" : "pause", name: watch.paused ? "Resume" : "Pause") { var changed = watch; changed.paused.toggle(); model.store.updateWatch(changed) }
                 LabelButton(labels: watch.labels, known: model.store.allLabels) { var changed = watch; changed.labels = $0; model.store.updateWatch(changed) }

@@ -165,7 +165,7 @@ public final class Preferences {
     var celebrates: Bool { didSet { store.set("days.on", celebrates ? "1" : "0") } }
     var dressesUp: Bool { didSet { store.set("days.dress", dressesUp ? "1" : "0") } }
     var celebratedDay: String { didSet { store.set("days.last", celebratedDay) } }
-    /// Those that somebody has nothing to do with. Eid is there for whoever celebrates it, and off until then.
+    /// All special days are on until somebody chooses which ones to skip.
     var skippedDays: Set<String> { didSet { save("days.skipped", skippedDays.sorted()) } }
 
     /// Whose calendar is whose, when work is, and what to hear about.

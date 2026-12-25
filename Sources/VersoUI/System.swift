@@ -74,7 +74,7 @@ enum CommandTool {
 }
 
 /// Notices when the app keeps crashing right after it starts, which could otherwise go on forever now that it is
-/// restarted automatically. The next start then leaves out the two things that come from outside: the custom icon and the watchlist.
+/// restarted automatically. Start with outside files and unfinished work put aside in case one of them caused it.
 struct LaunchGuard {
     let file: URL
 

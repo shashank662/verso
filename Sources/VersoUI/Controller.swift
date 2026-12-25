@@ -33,8 +33,8 @@ public final class Controller {
     private var motion: MotionPolicy?
     private var reducedMotion = Motion.isReduced
     private let launchGuard: LaunchGuard
-    /// Set after repeated crashes: starts without the custom icon and the watchlist.
-    private var isCareful: Bool
+    /// After repeated crashes, leave outside files and unfinished work alone until asked.
+    private var isCareful: Bool { model.resumeAfterCrash != nil }
     /// Tests drive the windows themselves and must not register shortcuts or watch the whole Mac.
     private let isTest: Bool
 
@@ -94,7 +94,6 @@ public final class Controller {
         self.isTest = isTest
         if !isTest { smoothing = Smoothing() }
         launchGuard = LaunchGuard(file: home.root.appending(path: "starts"))
-        isCareful = isTest ? false : launchGuard.isCrashLooping()
         prefs = Preferences(store: store)
         pictures = CharacterImports(prefs, in: home.icon)
         // A test must never look into the notes or the mail of whoever runs it.
@@ -104,6 +103,10 @@ public final class Controller {
         // A test must never ask anybody anything either.
         model = AppModel(store: store, engine: engine, prefs: prefs, voice: voice, ask: AskDesk(store: store, prefs: prefs, line: line ?? (isTest ? DeadLine() : AssistantTools(home: home))), phone: phone)
         iconWindow = IconWindow(size: prefs.iconSize)
+        if isTest ? ProcessInfo.processInfo.environment["VERSO_CAREFUL"] == "1" : launchGuard.isCrashLooping() {
+            model.pins?.sleep()
+            model.resumeAfterCrash = .init(title: "Turn them back on", isMain: true) { [weak self] in self?.resumeAfterCrash() }
+        }
         if !isTest {
             model.calendars.source = SystemCalendars()
             lockScreen.lift = { SkyLight.shared?.lift($0) == true }
@@ -127,7 +130,6 @@ public final class Controller {
         loadIcon()
         iconWindow.orderFrontRegardless()
         observePreferences()
-        if !isCareful { Task { await model.findLocalCharacters() } }
         // The first alerts have to know whether macOS shows them. Should it not answer, the watchlist starts all the same.
         Task { await refreshPermission(); startWatching() }
         Task { try? await Task.sleep(for: .seconds(3)); startWatching() }
@@ -142,11 +144,26 @@ public final class Controller {
             Task { try? await Task.sleep(for: .seconds(60)); launchGuard.isFine() }
         }
         tidyOncePerDay()
-        Task { await voice.pickUp() }
-        model.ask.pickUp()
+        if !isCareful { pickUp() }
         greet()
         // Not in the first moment, when everything else starts as well.
         if !isTest { Task { try? await Task.sleep(for: .seconds(4)); celebrate() } }
+    }
+
+    private func pickUp() {
+        Task { await model.findLocalCharacters() }
+        Task { await voice.pickUp() }
+        model.ask.pickUp()
+    }
+
+    private func resumeAfterCrash() {
+        guard let resume = model.resumeAfterCrash, !isStopped else { return }
+        model.resumeAfterCrash = nil
+        if let note = notes.first(where: { $0.choices.contains(resume) }) { dismiss(note) }
+        loadIcon()
+        model.pins?.wake()
+        startWatching()
+        pickUp()
     }
 
     private func startWatching() {
@@ -308,10 +325,8 @@ public final class Controller {
 
     private func greet() {
         if let note = store.recoveryNote { say(SpeechNote(title: "Your data was repaired", text: note, mood: .warn)) }
-        if isCareful {
-            say(SpeechNote(title: "Starting carefully", text: "Verso closed unexpectedly a few times in a row, so this time it left out your custom icon, the watchlist and your calendars.", mood: .warn, choices: [
-                .init(title: "Turn them back on", isMain: true) { [weak self] in self?.isCareful = false; self?.loadIcon(); self?.startWatching() },
-            ]))
+        if let resume = model.resumeAfterCrash {
+            say(SpeechNote(title: "Starting carefully", text: "After a few crashes I left the watchlist, calendars and custom icon off. Unfinished recordings and questions are waiting too.", mood: .warn, choices: [resume]))
         }
         // After a crash there are other worries. It can wait for the next start.
         guard !prefs.hasMet, !isCareful else { return }

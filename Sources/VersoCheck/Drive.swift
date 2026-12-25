@@ -1265,6 +1265,7 @@ enum Drive {
     }
 
     static func careful() async throws {
+        try await watchingAgain()
         let file = FileManager.default.temporaryDirectory.appending(path: "verso-starts-\(UUID().uuidString)")
         let guardian = LaunchGuard(file: file), start = Date.now
         expect(!guardian.isCrashLooping(now: start) && !guardian.isCrashLooping(now: start.addingTimeInterval(31)) && !guardian.isCrashLooping(now: start.addingTimeInterval(62)), "a few quick restarts are fine")
@@ -1341,6 +1342,34 @@ enum Drive {
             expect(Hands(window: controller.panel!).find("The export failed") != nil, "\(name) was left open: a click opens it where something is waiting to be read", "page \(model.watchPage), tab \(model.tab), settings \(model.showsSettings), search \(model.isSearching)")
             finish(controller)
         }
+    }
+
+    private static func watchingAgain() async throws {
+        setenv("VERSO_CAREFUL", "1", 1); defer { unsetenv("VERSO_CAREFUL") }
+        let controller = try await makeController(demo: false), store = controller.store
+        defer { finish(controller) }
+        (controller.prefs.usesBubble, controller.prefs.wrapsUp, controller.prefs.panelSize) = (true, false, Preferences.smallestPanel)
+        guard let id = store.addWatch(name: "Status page", source: .command(line: "echo 5", pick: ""), rule: .above(10)) else { return expect(false, "a watch is saved") }
+        let before = Date.now.addingTimeInterval(-9 * 3600)
+        store.record(id, state: WatchState(), draft: nil, next: .now, now: before)
+        _ = store.ask("Still there?", in: nil, begins: (.claude, ""))
+        let raw = store.home.voice.appending(path: "unfinished.aac")
+        try Data().write(to: raw)
+        controller.start()
+        expect(controller.notes.map(\.title) == ["Starting carefully"], "it starts carefully")
+        controller.dismissAll()
+        controller.engine.checkNow(id)
+        controller.showPanel(.watch)
+        guard let panel = controller.panel else { return expect(false, "Watch opens") }
+        let hands = Hands(window: panel)
+        await eventually("Watch still offers a way back after Clear all") { hands.find("Turn them back on") != nil && !panel.isTravelling }
+        expect(hands.find("Checked") == nil && hands.find("Check now") == nil && store.watches.first?.state.value == nil, "no check or green status while off")
+        expect(store.unfinishedAnswers().count == 1 && FileManager.default.fileExists(atPath: raw.path), "questions and recordings are left alone")
+        await hands.click("Turn them back on")
+        await eventually("one click resumes checks and unfinished work") {
+            store.watches.first?.state.value == "5" && store.unfinishedAnswers().isEmpty && !FileManager.default.fileExists(atPath: raw.path)
+        }
+        expect(hands.find("Turn them back on") == nil, "the offer goes away once watching")
     }
 
 }

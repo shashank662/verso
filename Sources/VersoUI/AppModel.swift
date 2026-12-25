@@ -95,6 +95,7 @@ public final class AppModel {
     var now = Date.now
     var accent = Accent()
     var canNotify = true
+    var resumeAfterCrash: SpeechNote.Choice?
     var refusedShortcuts: Set<Shortcut.Action> = []
 
     // Things only the app itself can do.
