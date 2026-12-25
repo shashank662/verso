@@ -48,7 +48,7 @@ enum Drive {
     static func run(only: String?) async throws {
         watchKeyboard()
         let all: [(String, () async throws -> Void)] = [
-            ("icon", icon), ("placement", placement), ("ideas", ideas), ("tasks", tasks), ("people", people), ("reminders", reminders), ("watch", watch), ("pins", pins), ("scripts", scripts), ("meetings", meetings), ("mail", mail),
+            ("icon", icon), ("locked", locked), ("placement", placement), ("ideas", ideas), ("tasks", tasks), ("people", people), ("reminders", reminders), ("watch", watch), ("pins", pins), ("scripts", scripts), ("meetings", meetings), ("mail", mail),
             ("capture", capture), ("search", search), ("settings", settings), ("sliders", sliders), ("done", done), ("keeping", keeping), ("careful", careful), ("leaving", leaving), ("looks", looks), ("heavy", heavy), ("sheets", sheets), ("mending", mending), ("slips", slips), ("unheard", unheard), ("acts", acts), ("smooth", smooth), ("endurance", endurance), ("flight", flight), ("facing", facing), ("sliding", sliding), ("talking", talking), ("flicking", flicking), ("lasting", lasting), ("days", days), ("parties", parties), ("characters", characters), ("welcome", welcome), ("calendars", calendars), ("phone", phone), ("asking", asking), ("threads", threads), ("arranging", arranging), ("fluid", fluid), ("again", again),
         ]
         for (name, journey) in all where only.map({ $0.split(separator: ",").contains(Substring(name)) }) ?? true {

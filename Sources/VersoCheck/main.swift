@@ -13,6 +13,7 @@ import AppKit
 //   VersoCheck gitlab                                asks the real GitLab once, with glab's sign-in, and prints how much came back
 //   VersoCheck ask claude|chatgpt|antigravity <question> [session]   really asks, with your sign-in, and prints what comes back
 //   VersoCheck threads <project> [thread]            how many threads T3 Code has there, and how much was said in one of them
+//   VersoCheck sky                                  checks the lock screen space with a transparent window
 //   VersoCheck drive [names]     clicks, drags and types through the main journeys, and checks the results
 
 SmoothJob.runIfAsked()
@@ -186,6 +187,7 @@ Task { @MainActor in
         case "ask" where arguments.count >= 3: await Asking.ask(arguments[1], arguments[2], session: arguments.count > 3 ? arguments[3] : "")
         case "threads" where arguments.count >= 2: await Asking.threads(arguments[1], arguments.dropFirst(2).first)
         case "wispr": await wispr()
+        case "sky": try sky()
         case "drive": try await Drive.run(only: arguments.dropFirst().first)
         default: print("usage: VersoCheck shots <folder> dark|light [names] | drive")
         }
