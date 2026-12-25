@@ -51,14 +51,46 @@ import Testing
         #expect(voice.state == .idle && store.problem == nil)
     }
 
-    @Test func playbackThatCannotStartStopsRightAway() throws {
-        final class Mute: AVAudioPlayer { override func play() -> Bool { false } }
+    @Test func savingDuringRecoveryKeepsOnlyOneCopy() async throws {
+        try FileManager.default.createDirectory(at: home.voice, withIntermediateDirectories: true)
+        prefs.transcribes = false
+        let old = VoiceFiles.newURL(in: home.voice, now: .now - 300)
+        let current = VoiceFiles.newURL(in: home.voice)
+        for url in [old, current] {
+            let writer = try VoiceWriter(url: url)
+            try record(writer, seconds: 2)
+            writer.close()
+        }
+        (voice.file, voice.state) = (current, .recording(since: .now - 2))
+        let finish = Task { voice.stop() }
+        await voice.pickUp()
+        await finish.value
+        await voice.pickUp()
+        #expect(store.ideas.count == 2)
+        #expect(store.ideas.count { $0.labels.contains("recovered") } == 1)
+        #expect(Set(store.ideas.compactMap(\.audioFile)).count == 2)
+    }
+
+    @Test(arguments: [true, false])
+    func playbackThatCannotStartOrResumeStopsRightAway(_ resuming: Bool) throws {
+        final class Mute: AVAudioPlayer {
+            var starts = false
+            override var isPlaying: Bool { starts }
+            override func play() -> Bool { starts }
+            override func pause() { starts = false }
+        }
         try FileManager.default.createDirectory(at: home.voice, withIntermediateDirectories: true)
         let file = VoiceFiles.newURL(in: home.voice), writer = try VoiceWriter(url: file)
         try record(writer, seconds: 1)
         writer.close()
         let player = Player(), mute = try Mute(contentsOf: file)
         player.open = { _ in mute }
+        if resuming {
+            mute.starts = true
+            #expect(player.toggle(1, file))
+            player.seek(1, to: 0.5)
+            #expect(player.toggle(1, file) && player.isPaused)
+        }
         #expect(!player.toggle(1, file))
         #expect(player.playing == nil && !player.isPaused && player.progress == 0)
     }
