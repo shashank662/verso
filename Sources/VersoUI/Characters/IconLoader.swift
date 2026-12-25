@@ -91,17 +91,22 @@ public enum IconLoader {
     /// Longest side becomes `size` points. Safe to call off the main thread: SVG and PDF go through `NSImage`, which any one
     /// thread may create and draw, and it never leaves this function. `cartoon` gives the picture a hand-drawn finish.
     public static func load(_ url: URL, size: CGFloat, scale: CGFloat, background: IconBackground, cartoon: Bool = false) throws -> IconFrames {
+        try load(url, size: size, scale: scale, background: background, cartoon: cartoon, upscaling: true)
+    }
+
+    static func load(_ url: URL, size: CGFloat, scale: CGFloat, background: IconBackground, cartoon: Bool, upscaling: Bool) throws -> IconFrames {
         let longest = Double(size * scale), side = longest.isFinite ? Int(min(max(longest.rounded(), 1), maxSide)) : 1
         // Everything but the result is gone when this returns, even on threads that don't clean up after themselves.
-        let (images, durations) = try autoreleasepool { try frames(of: read(url), side: side, background: background, cartoon: cartoon, keepPoses: Resting.applies(to: url)) }
+        let (images, durations) = try autoreleasepool { try frames(of: read(url), side: side, background: background, cartoon: cartoon, keepPoses: Resting.applies(to: url), upscaling: upscaling) }
         return IconFrames(images: images, durations: durations, scale: scale.isFinite && scale > 0 ? scale : 1)
     }
 
-    private static func frames(of file: Data, side: Int, background: IconBackground, cartoon: Bool, keepPoses: Bool) throws -> ([CGImage], [Double]) {
-        let reel = try Reel(file, side: side)
+    private static func frames(of file: Data, side limit: Int, background: IconBackground, cartoon: Bool, keepPoses: Bool, upscaling: Bool) throws -> ([CGImage], [Double]) {
+        let reel = try Reel(file, side: limit)
         let survey = try Survey(of: reel, removing: background == .remove, keepPoses: keepPoses)
         guard !survey.box.isEmpty else { throw IconProblem.unreadable }
 
+        let side = upscaling ? limit : min(limit, max(survey.box.width, survey.box.height))
         let artist = cartoon ? Cartoon(space: reel.space, side: side) : nil
         let stamp = Stamp(survey.box, side: side, circle: background == .circle, rim: survey.isCutOut ? artist?.rim ?? 0 : 0, space: reel.space)
         let shots = thin(survey.shots, to: min(maxFrames, max(1, maxDecodedBytes / stamp.bytes)))

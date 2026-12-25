@@ -294,7 +294,7 @@ final class IconView: NSView {
         let layer = CALayer()
         layer.contents = picture?.images.first
         layer.contentsGravity = .resizeAspect
-        layer.contentsScale = scale
+        layer.contentsScale = picture?.scale ?? scale
         replaceArt(layer)
     }
 
@@ -329,10 +329,10 @@ final class IconView: NSView {
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        // On a screen with other pixels he is as sharp as it gets at once, not after a while.
+        // Text follows the screen. A decoded image keeps its own pixels per point across displays.
         CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
         badgeText.contentsScale = scale
-        art.contentsScale = scale
+        art.contentsScale = picture?.scale ?? max(2, scale)
     }
 
     // MARK: Movement. All of it is handed to the window server once; this process sleeps while it plays.

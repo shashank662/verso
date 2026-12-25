@@ -16,8 +16,10 @@ enum Resting {
     private static let levels = (0...12).map { 0.85 * Double($0) / 12 } + [0.90, 0.95, 1, 1.05, 1.10]
 
     static func load(_ file: URL, size: CGFloat, scale: CGFloat, cartoon: Bool, drawingsOnly: Bool = false) throws -> IconFrames {
-        // Twice as large as needed, so that moving things by parts of a pixel does not blur them.
-        let poses = try IconLoader.load(file, size: size * 2, scale: scale, background: .keep, cartoon: cartoon)
+        // Keep the original strokes for the breath. Enlarging a pose just to shrink it again softens every line.
+        let side = size * scale
+        let limit = cartoon ? 2 * side : max(2 * side, min(4 * side, 384))
+        let poses = try IconLoader.load(file, size: limit / scale, scale: scale, background: .keep, cartoon: cartoon, upscaling: cartoon)
         return loop(poses, side: size * scale, scale: scale, drawingsOnly: drawingsOnly) ?? poses
     }
 
@@ -72,7 +74,7 @@ enum Resting {
             let feet = first.content(in: (area.x, area.y.upperBound - max(1, area.y.count / 10)..<area.y.upperBound)) ?? area
             let shrink = side / CGFloat(max(first.width, first.height))
             width = max(1, Int((CGFloat(first.width) * shrink).rounded())); height = max(1, Int((CGFloat(first.height) * shrink).rounded()))
-            let ratio = Double(first.width) / Double(width), foot = CGPoint(x: Double(feet.x.lowerBound + feet.x.upperBound) / 2, y: Double(area.y.upperBound))
+            let ratio = Double(max(first.width, first.height)) / Double(max(width, height)), foot = CGPoint(x: Double(feet.x.lowerBound + feet.x.upperBound) / 2, y: Double(area.y.upperBound))
             let bottom = Double(first.height) - (Double(first.height) - foot.y) / (1 + headroom)
             place = Fit(foot: foot, at: CGPoint(x: foot.x / ratio, y: bottom / ratio), height: Double(area.y.count), ratio: ratio * (1 + headroom))
         }
@@ -122,36 +124,45 @@ enum Resting {
         source.bytes.withUnsafeBufferPointer { from in
             result.bytes.withUnsafeMutableBufferPointer { to in
                 for y in 0..<height {
-                    // Four samples for each pixel keep the outlines clean.
-                    var rows: [(y: Double, push: Double, stretch: Double)] = []
-                    for part in [0.25, 0.75] {
-                        let above = (place.at.y - Double(y) - part) * place.ratio
-                        let out = above / tall
-                        // Even above the shoulders the slope stays below 0.08, so five passes are plenty.
+                    // How much of the drawing falls inside this row of screen pixels?
+                    func level(_ edge: Int) -> Double {
+                        let out = (place.at.y - Double(edge)) * place.ratio / tall
                         var u = out
                         for _ in 0..<5 { u = out - rise(u) }
-                        let p = push(u)
-                        rows.append((floor - u * tall, p, 1 + p / halfChest))
+                        return u
                     }
+                    let top = level(y), bottom = level(y + 1)
+                    let u = (top + bottom) * 0.5, p = push(u), stretch = 1 + p / halfChest
+                    let center = floor - u * tall, span = max(1, (top - bottom) * tall)
+                    let y0 = center - span / 2, y1 = center + span / 2
+                    let start = max(0, Int(y0.rounded(.down))), end = min(sh, Int(y1.rounded(.up)))
+                    guard start < end else { continue }
+                    // The chest widens, but the arms only move along with it.
+                    func column(_ edge: Int) -> Double {
+                        let out = (Double(edge) - place.at.x) * place.ratio
+                        return middle + (abs(out) <= halfChest + p ? out / stretch : out - copysign(p, out))
+                    }
+                    var left = column(0)
                     for x in 0..<width {
+                        let right = column(x + 1)
+                        // A minimum footprint of one source pixel gives bilinear interpolation when enlarging.
+                        let length = max(1, right - left), x0 = (left + right - length) / 2, x1 = x0 + length
+                        left = right
+                        let first = max(0, Int(x0.rounded(.down))), last = min(sw, Int(x1.rounded(.up)))
+                        guard first < last else { continue }
                         var sum = (0.0, 0.0, 0.0, 0.0)
-                        for row in rows {
-                            for part in [0.25, 0.75] {
-                                // The chest widens, but the arms only move along with it.
-                                let out = (Double(x) + part - place.at.x) * place.ratio
-                                let offset = abs(out) <= halfChest + row.push ? out / row.stretch : out - copysign(row.push, out)
-                                let sx = middle + offset - 0.5, sy = row.y - 0.5
-                                let x0 = Int(sx.rounded(.down)), y0 = Int(sy.rounded(.down)), fx = sx - Double(x0), fy = sy - Double(y0)
-                                for (dx, dy, weight) in [(0, 0, (1 - fx) * (1 - fy)), (1, 0, fx * (1 - fy)), (0, 1, (1 - fx) * fy), (1, 1, fx * fy)] {
-                                    let px = x0 + dx, py = y0 + dy
-                                    guard px >= 0, px < sw, py >= 0, py < sh, weight > 0 else { continue }
-                                    let i = (py * sw + px) * 4
-                                    sum.0 += Double(from[i]) * weight; sum.1 += Double(from[i + 1]) * weight; sum.2 += Double(from[i + 2]) * weight; sum.3 += Double(from[i + 3]) * weight
-                                }
+                        for py in start..<end {
+                            let dy = min(y1, Double(py + 1)) - max(y0, Double(py))
+                            for px in first..<last {
+                                let weight = dy * (min(x1, Double(px + 1)) - max(x0, Double(px)))
+                                let i = (py * sw + px) * 4
+                                sum.0 += Double(from[i]) * weight; sum.1 += Double(from[i + 1]) * weight
+                                sum.2 += Double(from[i + 2]) * weight; sum.3 += Double(from[i + 3]) * weight
                             }
                         }
-                        let i = (y * width + x) * 4
-                        to[i] = UInt8(min(255, sum.0 / 4 + 0.5)); to[i + 1] = UInt8(min(255, sum.1 / 4 + 0.5)); to[i + 2] = UInt8(min(255, sum.2 / 4 + 0.5)); to[i + 3] = UInt8(min(255, sum.3 / 4 + 0.5))
+                        let i = (y * width + x) * 4, area = span * length
+                        to[i] = UInt8(min(255, sum.0 / area + 0.5)); to[i + 1] = UInt8(min(255, sum.1 / area + 0.5))
+                        to[i + 2] = UInt8(min(255, sum.2 / area + 0.5)); to[i + 3] = UInt8(min(255, sum.3 / area + 0.5))
                     }
                 }
             }

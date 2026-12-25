@@ -87,7 +87,8 @@ struct SmoothJob: Codable, Hashable, Sendable {
     var home: Home { Home(root: root) }
     var name: String {
         var parts = [String(Self.version), idle, outfit ?? "", move ?? "", pose ?? "", String(size), String(cartoon), background]
-        // Older flight pictures were fitted to the exhaust. Other cached animations are still good.
+        // Refit transitions made from the older, softer resting pictures.
+        if idle.hasSuffix(Resting.mark) { parts.append("rest-2") }
         if pose == Pose.held.rawValue { parts.append("face-fit-1") }
         return SHA256.hash(data: Data(parts.joined(separator: "\0").utf8)).map { String(format: "%02x", $0) }.joined()
     }

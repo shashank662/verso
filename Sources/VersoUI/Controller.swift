@@ -737,6 +737,15 @@ public final class Controller {
         }
     }
 
+    /// One picture travels between displays. Keep Retina detail and measure the feet at the motion helper's scale.
+    nonisolated static func standby(_ url: URL, size: CGFloat, background: IconBackground, cartoon: Bool) throws -> (frames: IconFrames, isResting: Bool, accent: Accent?) {
+        let isResting = Resting.applies(to: url) && background != .circle
+        let frames = try isResting ? Resting.load(url, size: size, scale: 2, cartoon: cartoon)
+            : IconLoader.load(url, size: size, scale: 2, background: background, cartoon: cartoon)
+        let accent = IconLoader.accent(of: frames).map { Accent(light: NSColor(cgColor: $0.light) ?? Theme.accentLight, dark: NSColor(cgColor: $0.dark) ?? Theme.accentDark) }
+        return (frames, isResting, accent)
+    }
+
     private func loadIcon() {
         guard !isStopped else { return }
         smoothing?.stop()
@@ -756,29 +765,24 @@ public final class Controller {
             return
         }
         let url = store.home.icon.appending(path: name), size = prefs.iconSize, background = prefs.iconBackground, isCartoon = prefs.isCartoon
-        let scale = iconWindow.screen?.backingScaleFactor ?? 2, isResting = Resting.applies(to: url) && background != .circle
         if let pose = outfitPose, let file = prefs.persona.outfit(pose) {
             let festive = store.home.icon.appending(path: file)
             if fitting?.idle != url || fitting?.festive != festive { fitting = Outfit.Fitting(idle: url, festive: festive) }
         } else { fitting = nil }
         let fitting = fitting
-        // Measure the feet at 2× like the helper, even on a 1× display.
-        let referenceScale = fitting?.festive.lastPathComponent.hasSuffix(Resting.mark) == true ? 2 : scale
         iconLoad?.cancel()
         iconLoad = Task { [weak self] in
             // Dragging the size slider asks many times a second. Only the last one is worth decoding.
             try? await Task.sleep(for: .milliseconds(120))
             guard !Task.isCancelled else { return }
-            let loaded = await Task.detached(priority: .userInitiated) { () -> (IconFrames, Accent?)? in
-                guard let frames = try? isResting ? Resting.load(url, size: size, scale: referenceScale, cartoon: isCartoon)
-                    : IconLoader.load(url, size: size, scale: referenceScale, background: background, cartoon: isCartoon) else { return nil }
-                return (frames, IconLoader.accent(of: frames).map { Accent(light: NSColor(cgColor: $0.light) ?? Theme.accentLight, dark: NSColor(cgColor: $0.dark) ?? Theme.accentDark) })
+            let loaded = await Task.detached(priority: .userInitiated) {
+                try? Controller.standby(url, size: size, background: background, cartoon: isCartoon)
             }.value
             guard !Task.isCancelled else { return }
             var dressed: Outfit.Dressed?
             if let fitting, let loaded {
-                let stance = IconView.stance(of: loaded.0, at: size)
-                dressed = try? await fitting.dress(stance, size: size, scale: scale, margin: IconWindow.margin, cartoon: isCartoon)
+                let stance = IconView.stance(of: loaded.frames, at: size)
+                dressed = try? await fitting.dress(stance, size: size, scale: loaded.frames.scale, margin: IconWindow.margin, cartoon: isCartoon)
             }
             guard let self, !Task.isCancelled else { return }
             guard let loaded else {
@@ -790,13 +794,13 @@ public final class Controller {
                 say(SpeechNote(title: "Your icon couldn’t be opened", text: "Its file may be damaged, so I’m standing in for it.", lasts: 6))
                 return
             }
-            iconWindow.icon.show(loaded.0, isResting: isResting, outfit: dressed)
+            iconWindow.icon.show(loaded.frames, isResting: loaded.isResting, outfit: dressed)
             shownFile = name
             restingJob = SmoothJob(root: store.home.root, idle: name, outfit: dressed == nil ? nil : fitting?.festive.lastPathComponent, size: size, cartoon: isCartoon, background: background.rawValue)
             planMoves()
             faceIcon(animated: false)
             fitBubble()
-            iconAccent = loaded.1
+            iconAccent = loaded.accent
             applyLook()
             if voice.isRecording, !iconWindow.isPerforming { perform([.listening], else: nil) }
         }
