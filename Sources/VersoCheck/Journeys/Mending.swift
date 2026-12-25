@@ -185,10 +185,10 @@ extension Drive {
         secrets.isLocked = false
         // GitLab's new token can't be saved
         let server = "https://git.example"
-        expect(model.watchGitLab(server, token: "glpat-one"), "GitLab is watched")
+        expect(model.watch(.gitlab, server: server, token: "glpat-one"), "GitLab is watched")
         secrets.refuses = true
         store.problem = nil
-        expect(!model.watchGitLab(server, token: "glpat-two") && store.problem != nil, "a token that could not be saved is not called connected")
+        expect(!model.watch(.gitlab, server: server, token: "glpat-two") && store.problem != nil, "a token that could not be saved is not called connected")
         secrets.refuses = false
         if let gitlab = store.watches.last {
             expect(model.headers(of: gitlab) == ["PRIVATE-TOKEN": "glpat-one"] && gitlab.headerVersion == 1, "and the old one stays")

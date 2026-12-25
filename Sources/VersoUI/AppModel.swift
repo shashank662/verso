@@ -657,8 +657,6 @@ public final class AppModel {
         return save(WatchDraft(kind: .wispr))
     }
 
-    func watchGitLab(_ server: String, token: String) -> Bool { watch(.gitlab, server: server, token: token) }
-
     /// A server that is watched already only gets the new token.
     func watch(_ forge: Forge, server: String, token: String) -> Bool {
         func connected() -> Watch? { store.watches.first { $0.source.forge == forge && Fetcher.isSameServer($0.source.address ?? "", server) } }
