@@ -222,7 +222,9 @@ extension Drive {
         expect(store.watches[0].summary == "All new mail · every 2 minutes" && line.looks.last?.isFirst == true, "(at any time)", store.watches[0].summary)
         expect(!controller.iconWindow.icon.makeMenu().items.contains { $0.title == "Profile" }, "nobody cares about the profile any more")
         if let watch = store.watches.first { model.delete(watch) }
-        expect(store.watches.map(\.id) == [scripts] && controller.engine.secrets.headers(for: id, at: "https://imap.gmail.com") == [:], "without the watch, its password is gone as well")
+        expect(store.watches.map(\.id) == [scripts], "the watch is gone")
+        model.say("Next")
+        await eventually("when Undo goes away, so does the password") { controller.engine.secrets.headers(for: id, at: "https://imap.gmail.com") == [:] }
         await eventually("and so is what it had to say") { controller.notes.isEmpty && controller.bubble?.isVisible != true }
         finish(controller)
         try await mailWhileQuitting()

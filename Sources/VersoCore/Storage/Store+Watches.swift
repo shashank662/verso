@@ -91,7 +91,17 @@ extension Store {
         setWatchDeleted(id, at: .now)
     }
 
-    /// Undo brings the same watch back paused, so its token can be put back before it runs.
+    /// A positive version on a deleted row is also the receipt for unfinished Keychain cleanup.
+    package func deletedWatchTokens(after id: Int) -> [Int] {
+        do { return try db.query("SELECT id FROM watches WHERE id > ? AND deleted_at IS NOT NULL AND header_version > 0 ORDER BY id LIMIT 50", id) { $0.int(0) } }
+        catch { problem = "I couldn’t check for old tokens. I’ll try again tomorrow."; return [] }
+    }
+
+    package func removedWatchToken(_ id: Int) {
+        write { try db.run("UPDATE watches SET header_version = 0 WHERE id = ? AND deleted_at IS NOT NULL", id) }
+    }
+
+    /// Undo is available only while the original token is still in place.
     public func restoreWatch(_ id: Int) -> Watch? {
         guard !watches.contains(where: { $0.id == id }) else { return nil }
         setWatchDeleted(id, at: nil)
@@ -101,7 +111,7 @@ extension Store {
     private func setWatchDeleted(_ id: Int, at date: Date?) {
         guard write({ () -> Void in
             if let date { try db.run("UPDATE watches SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL", date, id) }
-            else { try db.run("UPDATE watches SET deleted_at = NULL, paused = 1 WHERE id = ? AND deleted_at IS NOT NULL", id) }
+            else { try db.run("UPDATE watches SET deleted_at = NULL WHERE id = ? AND deleted_at IS NOT NULL", id) }
             try loadWatches()
             try loadAlerts()
         }) != nil else { return }

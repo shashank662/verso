@@ -162,7 +162,7 @@ extension Drive {
             expect(store.watches.contains { $0.id == first.id } && model.headers(of: first) == ["Authorization": "Bearer two"], "a watch that could not be deleted keeps its token")
             try store.db.run("PRAGMA query_only = 0")
             model.delete(first)
-            expect(secrets.headers(for: first.id, at: "https://new.example") == [:], "one that is gone leaves none behind")
+            expect(secrets.headers(for: first.id, at: "https://new.example") == ["Authorization": "Bearer two"], "the token stays until Undo goes away")
             model.undo()
             expect(store.watches.first(where: { $0.id == first.id }).map { model.headers(of: $0) == ["Authorization": "Bearer two"] && !$0.paused } ?? false, "and Undo brings both back")
         }
@@ -173,7 +173,9 @@ extension Drive {
             expect(model.editingWatch == nil && store.problem != nil, "with a locked Keychain the editor doesn’t open as if there were no token")
             store.problem = nil
             model.delete(own)
-            expect(store.watches.contains { $0.id == own.id } && store.problem?.contains("so this watch stays") == true, "nor is a watch deleted whose token would be left behind", store.problem ?? "no problem")
+            expect(!store.watches.contains { $0.id == own.id } && store.problem == nil, "deleting a watch needs no Keychain")
+            model.undo()
+            expect(store.watches.contains { $0.id == own.id && !$0.paused }, "neither does Undo")
         }
         store.problem = nil
         if let plain = store.watches.first(where: { !$0.hasHeaders }) {

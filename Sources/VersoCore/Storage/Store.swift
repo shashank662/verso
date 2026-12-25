@@ -427,7 +427,9 @@ public final class Store {
             try db.run("INSERT OR IGNORE INTO discarded_recordings (file) SELECT audio_file FROM ideas WHERE deleted_at < ? AND audio_file IS NOT NULL", cutoff)
             // A reminder that was brought back on its own, or deleted later on, outlives the task it came with.
             try db.run("UPDATE reminders SET issue_id = NULL WHERE (deleted_at IS NULL OR deleted_at >= ?) AND issue_id IN (SELECT id FROM issues WHERE deleted_at < ?)", cutoff, cutoff)
-            for table in ["ideas", "reminders", "issues", "chats", "watches"] { try db.run("DELETE FROM \(table) WHERE deleted_at < ?", cutoff) }
+            // A locked Keychain can outlast the month. Keep the id until its token is gone.
+            try db.run("DELETE FROM watches WHERE deleted_at < ? AND header_version = 0", cutoff)
+            for table in ["ideas", "reminders", "issues", "chats"] { try db.run("DELETE FROM \(table) WHERE deleted_at < ?", cutoff) }
             try db.run("DELETE FROM alerts WHERE (seen = 1 OR silent = 1) AND id NOT IN (SELECT id FROM alerts ORDER BY created_at DESC, id DESC LIMIT ?)", Self.unreadLimit)
             try db.run("DELETE FROM samples WHERE at < ?", now.addingTimeInterval(-90 * 86400))
             try db.run("DELETE FROM received WHERE at < ?", cutoff)

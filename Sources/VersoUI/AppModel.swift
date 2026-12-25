@@ -12,6 +12,7 @@ struct Toast: Equatable, Identifiable {
     let id = UUID()
     var text: String
     var undo: (@MainActor () -> Void)?
+    var deletedWatch: Int?
     static func == (a: Toast, b: Toast) -> Bool { a.id == b.id }
 }
 
@@ -100,7 +101,15 @@ public final class AppModel {
     var captureKind = CaptureKind.idea { didSet { saveDraftsSoon() } }
     var captureKinds: [CaptureKind] { ask.isAvailable ? CaptureKind.allCases : CaptureKind.allCases.filter { $0 != .ask } }
 
-    private(set) var toast: Toast?
+    private(set) var toast: Toast? {
+        didSet {
+            guard let id = oldValue?.deletedWatch else { return }
+            // The line can time out, be replaced, or leave because Undo just restored the watch.
+            if !store.watches.contains(where: { $0.id == id }) {
+                Task { await removeToken(id) }
+            }
+        }
+    }
     /// A reply field or buttons sit at the bottom of the page. What is said there stands above them.
     var hasBar: Bool { !showsSettings && !isSearching && (tab == .ask ? ask.open != nil : tab == .watch && editingWatch != nil) }
     /// Used for every "in 5 minutes" and "late by 2 days" on screen. Moves only while something is showing.
@@ -273,8 +282,8 @@ public final class AppModel {
         return false
     }
 
-    func say(_ text: String, undo: (@MainActor () -> Void)? = nil) {
-        toast = Toast(text: text, undo: undo)
+    func say(_ text: String, deletedWatch: Int? = nil, undo: (@MainActor () -> Void)? = nil) {
+        toast = Toast(text: text, undo: undo, deletedWatch: deletedWatch)
         toastTimer?.cancel()
         toastTimer = Task {
             try? await Task.sleep(for: undo == nil ? .seconds(3) : Toast.undoTime)
@@ -825,23 +834,36 @@ public final class AppModel {
 
     func delete(_ watch: Watch) {
         guard let watch = store.watches.first(where: { $0.id == watch.id }) else { return }
-        guard let headers = headers(of: watch) else { store.problem = "The Keychain can’t be read, so this watch stays. Try again in a moment."; return }
-        // The token first: a watch without its token says so, but a token without its watch would stay in the Keychain for good.
-        if watch.hasHeaders, !saveHeaders([:], of: watch, else: "so this watch stays") { return }
         store.deleteWatch(watch.id)
-        // Still there, because that could not be saved. Then it gets its token back.
-        guard !store.watches.contains(where: { $0.id == watch.id }) else {
-            if !headers.isEmpty { saveHeaders(headers, of: watch, else: "and its token has to be entered again") }
-            return
-        }
+        guard !store.watches.contains(where: { $0.id == watch.id }) else { return }
         if notionList == watch.id { notionList = nil }
         if editingWatch?.id == watch.id { editingWatch = nil }
-        say("Stopped watching \(watch.name)") { [self] in
-            // Comes back with what it knew, so it does not alert about old news.
-            guard let back = store.restoreWatch(watch.id) else { return }
-            guard restoreHeaders(headers, of: back, else: "so this watch is paused") else { return }
-            if !watch.paused { resume(back.id) }
+        say("Stopped watching \(watch.name)", deletedWatch: watch.hasHeaders ? watch.id : nil) { [store] in
+            _ = store.restoreWatch(watch.id)
         }
+    }
+
+    /// A quit or a locked Keychain may have interrupted yesterday’s cleanup.
+    func tidyWatchTokens() async {
+        var last = 0
+        while true {
+            let ids = store.deletedWatchTokens(after: last)
+            guard let end = ids.last else { return }
+            for id in ids { await removeToken(id) }
+            last = end
+        }
+    }
+
+    @ObservationIgnored private var removingTokens = Set<Int>()
+
+    private func removeToken(_ id: Int) async {
+        guard toast?.deletedWatch != id, !store.watches.contains(where: { $0.id == id }), removingTokens.insert(id).inserted else { return }
+        defer { removingTokens.remove(id) }
+        let removed = await Task.detached(priority: .utility) { [secrets = engine.secrets] in
+            secrets.set([:], for: id, at: "")
+        }.value
+        if removed { store.removedWatchToken(id) }
+        else { store.problem = "I couldn’t remove a watch token from the Keychain. I’ll try again tomorrow." }
     }
 }
 

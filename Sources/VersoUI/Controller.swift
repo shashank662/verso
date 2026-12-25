@@ -684,6 +684,7 @@ public final class Controller {
         lastTidyDay = day
         prefs.calendarChoices.forgetOldDays(at: now, calendar: calendar)
         store.tidy()
+        Task { await model.tidyWatchTokens() }
         let home = store.home
         backup = Task.detached(priority: .background) { [weak self] in
             do { try home.backUp(now: now, calendar: calendar) } catch { await self?.backupFailed(error) }

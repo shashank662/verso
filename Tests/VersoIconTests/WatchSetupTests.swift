@@ -37,11 +37,29 @@ final class WatchSetupTests {
         let id = watch.id, draft = AlertDraft(title: "Notes", body: "", todos: [Todo("send the offer", whose: .mine)])
         let alert = try #require(store.record(id, state: WatchState(), draft: draft, sample: 42, text: "compare this"))
         model.delete(watch)
-        #expect(store.watches.isEmpty && store.alerts.isEmpty && model.headers(of: watch) == [:])
+        #expect(store.watches.isEmpty && store.alerts.isEmpty && model.headers(of: watch) == ["PRIVATE-TOKEN": "sample"])
         model.undo()
         #expect(store.watches.first?.id == id && store.watches.first?.mutedUntil == watch.mutedUntil)
         #expect(model.headers(of: watch) == ["PRIVATE-TOKEN": "sample"])
         #expect(store.alerts == [alert] && store.samples(of: id) == [42] && store.fullText(of: id) == "compare this")
+    }
+
+    @Test func tidySkipsUndoAndFinishesAnInterruptedDeletion() async throws {
+        let address = "https://example.test"
+        let id = try #require(store.addWatch(name: "Test", source: .site(url: address), rule: .outage, headerVersion: 1))
+        let watch = try #require(store.watches.first)
+        secrets.set(["Key": "sample"], for: id, at: address)
+        model.delete(watch)
+        await model.tidyWatchTokens()
+        #expect(secrets.headers(for: id, at: address) == ["Key": "sample"])
+        model.undo()
+        #expect(store.watches == [watch])
+        // No Undo survived the restart, even if the Mac was away for over a month.
+        store.deleteWatch(id)
+        store.tidy(now: .now.addingTimeInterval(31 * 86400))
+        await model.tidyWatchTokens()
+        #expect(secrets.headers(for: id, at: address) == [:])
+        #expect(store.deletedWatchTokens(after: 0).isEmpty)
     }
 
     /// The initial insert succeeds. Only the final change from paused to active fails.
