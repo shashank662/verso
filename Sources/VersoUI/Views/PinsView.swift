@@ -85,7 +85,7 @@ private struct PinRow: View {
                             .frame(width: 30, height: 34).contentShape(.rect)
                     }
                     .buttonStyle(.plain).accessibilityLabel("\(action) \(pin.project), \(pin.ref ?? "Any branch")")
-                    .accessibilityValue(row.word).help(pinned ? "Unpin" : "Pin it to the top of Watch")
+                    .accessibilityValue(row.lastSeen == nil ? row.word : row.subtitle).help(pinned ? "Unpin" : "Pin it to the top of Watch")
                 }
             }
             .onHover { hovering = $0 }
@@ -131,13 +131,19 @@ private struct PinLine: View {
                     Text(row.name).font(Theme.strong).layoutPriority(1)
                     if !row.ref.isEmpty { Text(row.ref).foregroundStyle(Theme.ink2) }
                     Spacer(minLength: 0)
-                    Text(row.word).font(Theme.smallStrong).foregroundStyle(color).fixedSize()
+                    Text(row.lastSeen == nil ? row.word : "Last known").font(Theme.smallStrong).foregroundStyle(color).fixedSize()
                 }
                 HStack(spacing: 6) {
-                    Text(row.detail)
-                    TalkCount(talk: talk, model: model)
-                    Spacer(minLength: 0)
-                    Text([row.place, age].filter { !$0.isEmpty }.joined(separator: ", ")).layoutPriority(1)
+                    if let lastSeen = row.lastSeen {
+                        Text(row.verdict + ",")
+                        Text(lastSeen).fixedSize()
+                        Spacer(minLength: 0)
+                    } else {
+                        Text(row.detail)
+                        TalkCount(talk: talk, model: model)
+                        Spacer(minLength: 0)
+                        Text([row.place, age].filter { !$0.isEmpty }.joined(separator: ", ")).layoutPriority(1)
+                    }
                 }.foregroundStyle(Theme.ink2)
             }.font(Theme.small).lineLimit(1)
         }

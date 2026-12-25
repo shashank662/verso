@@ -78,11 +78,11 @@ final class PinDesk {
         waits[key] = max(waits[key] ?? .distantPast, clock() + min(seconds, 86400))
     }
 
-    private func source(_ watch: Watch) -> any PinSource {
+    private func source(_ watch: Watch) async -> (any PinSource)? {
         let key = Account(server: watch.pinServer ?? "", id: watch.id, version: watch.headerVersion), start = clock()
         // The picker and pins borrow the same sign-in. A wait applies to both.
         let fetch: Pin.Source.Get = { [weak self, get] address, headers in
-            guard await self?.ready(key) == true else { throw FetchFailure.offline }
+            guard !Task.isCancelled, await self?.ready(key) == true else { throw FetchFailure.offline }
             let reply = try await get(address, headers)
             if let seconds = reply.retryAfter { await self?.wait(seconds, for: key) }
             return reply
@@ -90,7 +90,14 @@ final class PinDesk {
         guard case .github(let server, _) = watch.source else { return Pin.Source(watch, secrets: secrets, get: fetch) }
         let login = watch.pinLogin(directories[key]?.people?.me)
         if let recent = sources[key], recent.login == login, start.timeIntervalSince(recent.start) < 5 { return recent.source }
-        let token = GitHub.token(in: secrets.headers(for: watch.id, at: server)) ?? "", memory = watch.state.github
+        let token = await Task.detached(priority: .utility) { [secrets] in
+            GitHub.token(in: secrets.headers(for: key.id, at: server)) ?? ""
+        }.value
+        guard !Task.isCancelled, !asleep, account(server) == key, let current = self.watch(server),
+              current.pinLogin(directories[key]?.people?.me) == login else { return nil }
+        // Another picker may already have finished reading the same sign-in.
+        if let recent = sources[key], recent.login == login, clock().timeIntervalSince(recent.start) < 5 { return recent.source }
+        let memory = current.state.github
         let source = GitHub.Source(server: server, token: token, login: login, projects: memory?.projects ?? []) { [questions = Questions()] in
             try await questions.ask($0, $1, with: fetch)
         }
@@ -110,6 +117,13 @@ final class PinDesk {
         return reading
     }
     func state(_ pin: Pin) -> Pin.State? { reading(pin)?.state }
+    func lastSeen(_ pin: Pin) -> String? {
+        guard let reading = reading(pin), reading.problem != nil, let date = reading.read else { return nil }
+        let calendar = store.calendar
+        let time = Due.clock(date, calendar: calendar)
+        if calendar.isDate(date, inSameDayAs: clock()) { return "seen at " + time }
+        return "seen " + date.formatted(date: .abbreviated, time: .shortened)
+    }
     func word(_ pin: Pin) -> String {
         let host = forge(pin.server)
         guard let word = state(pin)?.word else {
@@ -144,8 +158,10 @@ final class PinDesk {
             await withTaskGroup(of: (Watch, Pin.Answers).self) { group in
                 for (server, pins) in groups {
                     guard !Task.isCancelled, manual || restsUntil == nil, let watch = watch(server) else { continue }
-                    let source = source(watch)
-                    group.addTask { (watch, await source.look(pins)) }
+                    group.addTask {
+                        guard let source = await self.source(watch) else { return (watch, [:]) }
+                        return (watch, await source.look(pins))
+                    }
                 }
                 for await (started, answers) in group {
                     // A cancelled request can still answer, even after a new one has finished.
@@ -164,7 +180,7 @@ final class PinDesk {
             var result = reading(pin) ?? Reading(watch: current.id, version: current.headerVersion)
             switch answer {
             case .success(let state):
-                (result.state, result.read, result.problem) = (state, .now, nil)
+                (result.state, result.read, result.problem) = (state, clock(), nil)
                 (result.failures, result.retry) = (0, .distantPast)
             case .failure(let error):
                 result.problem = error
@@ -227,7 +243,8 @@ final class PinDesk {
         var directory = directories[key] ?? Directory()
         guard current(key), let watch = watch(key.server), clock().timeIntervalSince(directory.read) >= 300 else { return }
         do throws(Pin.Problem) {
-            directory.people = try await source(watch).people()
+            guard let source = await source(watch), current(key) else { return }
+            directory.people = try await source.people()
             directory.problem = directory.people?.me?.username.isEmpty == false ? nil : .away
         } catch { directory.problem = error }
         guard current(key) else { return }
@@ -241,7 +258,7 @@ final class PinDesk {
         guard clock().timeIntervalSince(list?.read ?? .distantPast) >= 60 else { return }
         if !text.isEmpty { try? await Task.sleep(for: .milliseconds(400)) }
         guard current(account), let watch = watch(account.server) else { return }
-        let source = source(watch)
+        guard let source = await source(watch), current(account) else { return }
         var next = list ?? List()
         next.problem = nil
         do throws(Pin.Problem) {
@@ -333,9 +350,13 @@ final class PinDesk {
 @MainActor
 struct PinLabel {
     let state: Pin.State?, name: String, ref: String, word: String, place: String, detail: String
+    var lastSeen: String?
     /// Something that isn't pinned has nothing to say about itself until it has been looked at.
     init(_ pin: Pin, _ desk: PinDesk, isPinned: Bool = true) {
-        state = desk.state(pin)
+        lastSeen = desk.lastSeen(pin)
+        var verdict = desk.state(pin)
+        if lastSeen != nil { verdict?.mark = .none }
+        state = verdict
         name = state.flatMap { $0.name.isEmpty ? nil : $0.name } ?? WatchJudge.clip(pin.name, to: 60)
         ref = state.flatMap { $0.ref.isEmpty ? nil : $0.ref } ?? WatchJudge.clip(pin.ref ?? "Any branch", to: 80)
         word = isPinned || state != nil ? desk.word(pin) : ""
@@ -360,12 +381,16 @@ struct PinLabel {
         }
     }
     var symbol: String {
-        switch state?.mark ?? .none { case .good: "checkmark.circle.fill"; case .going: "circle.dotted"; case .waiting: "pause.circle"; case .bad: "xmark.circle.fill"; case .none: "circle" }
+        if lastSeen != nil { return "clock" }
+        return switch state?.mark ?? .none { case .good: "checkmark.circle.fill"; case .going: "circle.dotted"; case .waiting: "pause.circle"; case .bad: "xmark.circle.fill"; case .none: "circle" }
     }
-    private var verdict: String { word + (place.isEmpty ? "" : (word == "Deployed" ? " to " : " · ") + place) }
-    var subtitle: String { verdict + (state?.since.map { ", " + WatchRow.ago($0, now: .now) } ?? "") }
+    var verdict: String { word + (place.isEmpty ? "" : (word == "Deployed" ? " to " : " · ") + place) }
+    var subtitle: String {
+        if let lastSeen { return verdict + ", " + lastSeen }
+        return verdict + (state?.since.map { ", " + WatchRow.ago($0, now: .now) } ?? "")
+    }
     var spoken: String {
-        let age = state?.since.map { ", " + $0.formatted(.relative(presentation: .numeric, unitsStyle: .wide)) } ?? ""
+        let age = lastSeen.map { ", " + $0 } ?? state?.since.map { ", " + $0.formatted(.relative(presentation: .numeric, unitsStyle: .wide)) } ?? ""
         return name + (ref.isEmpty ? "" : ", " + ref) + ": \(verdict)\(age)" + (detail.isEmpty ? "" : ". " + detail)
     }
 }
