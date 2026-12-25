@@ -122,7 +122,8 @@ struct GitLabTests {
         #expect(await clock.look().alert == nil && clock.watch.state.value == "1 to-do")
         server.answer { _ in .text(Self.answer([], todos: [Self.todo(0, "assigned"), Self.todo(1, "assigned")])) }
         #expect(await clock.look().alert == nil, "an old one that comes back is not new")
-        for (id, action, title, level) in [(2, "review_requested", "Asha asks for your review", Alert.Level.info), (3, "mentioned", "Asha mentioned you", .info), (4, "unmergeable", "Your merge request can’t be merged", .warning), (5, "something_new", "GitLab has something for you", .info)] {
+        for (id, action, title, level) in [(2, "review_requested", "Asha asks for your review", Alert.Level.info), (3, "mentioned", "Asha mentioned you", .info), (4, "unmergeable", "Your merge request can’t be merged", .warning), (5, "something_new", "GitLab has something for you", .info),
+                                           (6, "review_changes_requested", "Asha asks for changes", .info), (7, "review_approved", "Asha approved your merge request", .good)] {
             server.answer { _ in .text(Self.answer([], todos: [Self.todo(id, action), Self.todo(1, "assigned")])) }
             let alert = try #require(await clock.look().alert)
             #expect(alert.title == title && alert.level == level && alert.body == "Please look at this" && alert.link == "https://git.example.com/web/quiz/-/merge_requests/7" && alert.details == [Detail("Project", "quiz")])
@@ -659,5 +660,45 @@ extension GitLabTests {
         }
         #expect(await clock.look().alert == nil)
         #expect(clock.watch.state.waitingSteps?.count == 1)
+    }
+
+    @Test func knownManualJobsDoNotHoldBackTheNextLook() throws {
+        let start = Date(timeIntervalSince1970: 1_766_484_000)
+        let list = (1...21).map { GitLabTests.pipeline($0, "MANUAL") }
+        let content = try GitLab.read(Data(GitLabTests.answer(list).utf8)).get().content
+        let known = (1...21).map { "\($0)-MANUAL-2026-12-23T10:00:00Z" }
+        var memory = GitLabMemory(account: "sam", askedAt: start)
+        for look in 1...30 {
+            let pending = GitLab.pending(content, known: known, server: "https://git.example.com"), asked = pending.prefix(GitLab.perLook).map(\.id)
+            let steps = Dictionary(uniqueKeysWithValues: asked.map { ($0, Pin.Pipeline(id: $0, status: "MANUAL", jobs: .init(nodes: []))) })
+            let finding = GitLab.finding(content, server: "https://git.example.com", memory: memory, isWhole: true, served: start + Double(look) * 300, pending: Set(pending.filter { !$0.known }.map(\.id)), asked: Set(asked), steps: steps)
+            memory = try #require(finding.gitlab)
+        }
+        #expect(memory.askedAt == start + 30 * 300 && memory.held == nil)
+    }
+
+    @Test func approvalAndRequestedChangesArriveOnce() throws {
+        let root = "https://git.example.com", start = Date(timeIntervalSince1970: 1_766_484_000)
+        var watch = Watch(id: 1, name: "GitLab", source: .gitlab(server: root), rule: .everything)
+        watch.state.seenItems = []
+        watch.state.gitlab = GitLabMemory(account: "sam", askedAt: start, talks: ["https://git.example.com:443/web/quiz/-/merge_requests/7": Talk(seenThrough: start)])
+        let approval = #"{"username":"asha","name":"Asha"}"#
+        func look(_ approvals: String, _ todos: [String]) throws -> String? {
+            let text = TalkTests.answer([TalkTests.merge(approvals: approvals)], todos: todos)
+            let content = try GitLab.read(Data(text.utf8)).get().content
+            let finding = GitLab.finding(content, server: root, memory: watch.state.gitlab, isWhole: true, served: start + 60)
+            let (state, alert) = WatchJudge.judge(watch, .found(finding), now: start + 60)
+            watch.state = state
+            return alert?.title
+        }
+        let todo = Self.todo(9, "review_approved"), changes = Self.todo(10, "review_changes_requested")
+        #expect(try look(approval, [todo]) == "Asha approved “Keep the timer”")
+        #expect(try look(approval, [todo, changes]) == "Asha asks for changes")
+        #expect(try look(approval, [todo, changes]) == nil)
+        #expect(try look("", []) == nil)
+        let early = Self.todo(11, "review_approved").replacingOccurrences(of: #""name":"Asha""#, with: approval.dropFirst().dropLast().description)
+        #expect(try look("", [early]) == "Asha approved “Keep the timer”")
+        #expect(try look(approval, []) == nil)
+        #expect(try look(approval, [Self.todo(12, "review_approved")]) == nil)
     }
 }

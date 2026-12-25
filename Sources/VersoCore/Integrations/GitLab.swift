@@ -80,7 +80,7 @@ public enum GitLab {
         let after = (memory?.askedAt.map { min($0, now).addingTimeInterval(-overlap) } ?? now.addingTimeInterval(-7 * 86400)).formatted(.iso8601)
         let known = (memory?.projects ?? []).filter { $0.wholeMatch(of: /gid:\/\/gitlab\/Project\/\d+/) != nil }.map { "\"\($0)\"" }.joined(separator: ", ")
         return """
-        { currentUser { username todos(state: pending, first: 100) { nodes { id action body targetType targetUrl author { name } project { name } } }\(comments ? " " + authored : "") } \
+        { currentUser { username todos(state: pending, first: 100) { nodes { id action body targetType targetUrl author { name username } project { name } } }\(comments ? " " + authored : "") } \
         recent: projects(membership: true, sort: "latest_activity_desc", first: \(size.projects)) { nodes { ...Mine } } \
         \(known.isEmpty ? "" : "known: projects(ids: [\(known)], first: 50) { nodes { ...Mine } } ")} \
         fragment Mine on Project { id name pipelines(username: "\(name)", updatedAfter: "\(after)", first: \(size.pipelines)) { pageInfo { hasNextPage } nodes { \
@@ -93,7 +93,7 @@ public enum GitLab {
     struct Answer: Decodable {
         struct Page: Decodable { var hasNextPage: Bool? }
         struct List<Item: Decodable>: Decodable { var nodes: [Item?]?, pageInfo: Page?; var all: [Item] { (nodes ?? []).compactMap { $0 } } }
-        struct Named: Decodable { var name: String? }
+        struct Named: Decodable { var name: String?, username: String? }
         struct Commit: Decodable { var title: String? }
         struct MergeRequest: Decodable { var iid: String? }
         struct Pipeline: Decodable {
@@ -154,17 +154,23 @@ public enum GitLab {
     private static func id(_ pipeline: Answer.Pipeline) -> String { "\(number(pipeline.id))-\(pipeline.status)-\(pipeline.finishedAt ?? "")" }
     private static func root(_ server: String) -> String { Fetcher.webURL(server).map { "\($0.scheme ?? "https")://\($0.host() ?? "")\($0.port.map { ":\($0)" } ?? "")" } ?? server }
 
+    typealias Pending = (id: String, project: String, known: Bool)
+
     /// Only pipelines we can ask about should wait for a reply.
-    static func pending(_ content: Answer.Content, known: [String]?, server: String) -> [(id: String, project: String)] {
+    static func pending(_ content: Answer.Content, known: [String]?, server: String) -> [Pending] {
         let seen = Set(known ?? []), root = root(server)
         // Learn even the first waiting step, so that we recognise the second one.
         let list = finished(content).filter { known != nil || $0.1.status == "MANUAL" }
         // Never let a long-standing approval crowd out a new finish.
         let pending = list.filter { !seen.contains(id($0.1)) } + list.filter { $0.1.status == "MANUAL" && seen.contains(id($0.1)) }
+        var count = 0
         return pending.compactMap { _, pipeline in
+            let known = seen.contains(id(pipeline))
+            guard !known || count < perLook else { return nil }
             guard let path = pipeline.path, let link = try? Pin.link(root + path, server: server),
                   link.lookup != nil, pipeline.id.wholeMatch(of: /gid:\/\/gitlab\/Ci::Pipeline\/\d+/) != nil else { return nil }
-            return (pipeline.id, link.pin.project)
+            count += 1
+            return (pipeline.id, link.pin.project, known)
         }
     }
 
@@ -181,7 +187,7 @@ public enum GitLab {
     }
 
     /// A green pipeline can hide a failed deployment. Ask separately, five at a time, or the question gets too large.
-    static func steps(_ pending: [(id: String, project: String)]) -> String? {
+    static func steps(_ pending: [Pending]) -> String? {
         let parts = pending.prefix(5).enumerated().map { i, pipeline in
             "p\(i): project(fullPath: \(Pin.quote(pipeline.project))) { pipeline(id: \(Pin.quote(pipeline.id))) { \(Pin.fields) } }"
         }
@@ -205,11 +211,22 @@ public enum GitLab {
         let todos = content.currentUser?.todos?.all ?? [], running = all(content).count { active.contains($0.1.status) }
         let failed = finished.filter { $0.1.status == "FAILED" }.map(\.1)
         let last = memory?.lastTodo ?? .max
-        let conversations = enabled ? conversations(content, server: server, memory: memory, served: served, comments: comments) : []
+        var conversations = enabled ? conversations(content, server: server, memory: memory, served: served, comments: comments) : []
         let mine = Set(conversations.map { $0.request.key })
         func doubles(_ todo: Answer.Todo) -> Bool {
-            guard ["mentioned", "directly_addressed", "review_submitted"].contains(todo.action), let key = todo.targetUrl.flatMap(Fetcher.webURL).flatMap(Store.requestKey) else { return false }
-            return mine.contains(key)
+            guard let key = todo.targetUrl.flatMap(Fetcher.webURL).flatMap(Store.requestKey), mine.contains(key) else { return false }
+            guard todo.action == "review_approved" else { return ["mentioned", "directly_addressed", "review_submitted"].contains(todo.action) }
+            // A submitted review and its to-do may arrive in either order.
+            guard isWhole, let index = conversations.firstIndex(where: { $0.request.key == key }) else { return false }
+            let author = todo.author
+            if conversations[index].approvals?.contains(where: { approval in
+                author?.username.map { $0 == approval.user } ?? (approval.name == author?.name)
+            }) == true { return true }
+            guard let user = author?.username, !user.isEmpty, memory?.talks?[key] != nil else { return false }
+            var approvals = conversations[index].approvals ?? []
+            approvals.append(.init(user: user, name: Pin.clean(author?.name ?? user, 40)))
+            conversations[index].approvals = approvals
+            return true
         }
         // Without its steps, one that failed to deploy would pass for a good one. So it comes with one of the next looks. What is red
         // already is told at once.
@@ -318,6 +335,8 @@ public enum GitLab {
         switch todo.action {
         case "build_failed": (title, level) = ("The pipeline of your merge request failed", .warning)
         case "review_requested": title = "\(who) asks for your review"
+        case "review_approved": (title, level) = ("\(who) approved your merge request", .good)
+        case "review_changes_requested": title = "\(who) asks for changes"
         case "review_submitted": title = "\(who) has reviewed your merge request"
         case "assigned": title = "\(who) assigned you \(what)"
         case "mentioned", "directly_addressed": title = "\(who) mentioned you"
