@@ -195,15 +195,16 @@ public final class AppModel {
     @ObservationIgnored private var shownScan = 0
     private(set) var localCharacters: [LocalCharacter] = []
     var localGuests: [LocalCharacter] {
-        localCharacters.filter { prefs.persona(named: $0.name) == nil }
+        localCharacters.filter { $0.portrait != nil && prefs.persona(named: $0.name) == nil }
     }
 
     func findLocalCharacters() async {
         // Launch, the menu and Settings may ask at once. An older scan must not hide a newer pack.
         characterScan += 1
         let scan = characterScan, folder = store.home.characters, known = localCharacters
+        let saved = Set(prefs.personas.map { $0.name.lowercased() })
         let bundled = Bundle.main.bundleURL.pathExtension == "app" ? Bundle.main.resourceURL?.appending(path: "Characters", directoryHint: .isDirectory) : nil
-        let found = await Task.detached(priority: .utility) { LocalCharacter.inFolder(folder, bundled: bundled, known: known) }.value
+        let found = await Task.detached(priority: .utility) { LocalCharacter.inFolder(folder, bundled: bundled, known: known, saved: saved) }.value
         guard scan > shownScan else { return }
         shownScan = scan
         localCharacters = found

@@ -51,6 +51,7 @@ public final class Controller {
     private var hiding: Task<Void, Never>?
     private var iconLoad: Task<Void, Never>?
     private let pictures: CharacterImports
+    private var refusedSheets: [String: String] = [:]
     private var folderImport: Task<Void, Never>?
     private var outfitDate = Date.now
     private var outfitPose: Pose?
@@ -944,9 +945,20 @@ public final class Controller {
     func pick(_ name: String) {
         guard !model.isDressing, !isStopped else { return }
         let known = prefs.persona(named: name)
-        guard let pack = model.localCharacters.first(where: { $0.name.compare(name, options: .caseInsensitive) == .orderedSame }),
-              pack.needsImport(over: known, in: store.home.icon) else { become(known?.name ?? name); return }
-        learnMoves(revision: pack.changed) { [pack.sheets] }
+        if let known {
+            become(known.name)
+            guard prefs.persona.name == known.name else { return }
+        }
+        guard let pack = model.localCharacters.first(where: { $0.name.compare(name, options: .caseInsensitive) == .orderedSame }) else { return }
+        guard pack.needsImport(over: known, in: store.home.icon) else {
+            // Migrate the old date lazily, without redrawing anything.
+            if let known, known.sheetFingerprint == nil, let fingerprint = pack.fingerprint {
+                prefs.change(known.name) { $0.sheetFingerprint = fingerprint }
+            }
+            return
+        }
+        if let fingerprint = pack.fingerprint, known != nil, refusedSheets[pack.name] == fingerprint { return }
+        learnMoves(pack: pack) { [pack.sheets] }
     }
 
     /// Changes over to another one, with everything that belongs to it.
@@ -1071,7 +1083,7 @@ public final class Controller {
         learnMoves { Self.sheetSets(in: folder) }
     }
 
-    private func learnMoves(revision: Date? = nil, _ collect: @escaping @Sendable () -> [SheetSet]) {
+    private func learnMoves(pack: LocalCharacter? = nil, _ collect: @escaping @Sendable () -> [SheetSet]) {
         guard !model.isDressing, !isStopped else { return }
         let current = prefs.persona.name
         model.isDressing = true
@@ -1089,8 +1101,9 @@ public final class Controller {
             for set in sets {
                 let whole = set.sheets[.idle] != nil
                 let who = prefs.persona(named: set.name)?.name ?? (whole ? set.name : current)
-                let report = await pictures.install(set, for: who, revision: revision)
+                let report = await pictures.install(set, for: who, revision: pack?.changed, fingerprint: pack?.fingerprint)
                 guard !Task.isCancelled else { return }
+                if let pack { refusedSheets[pack.name] = report.refused.isEmpty ? nil : pack.fingerprint }
                 if let problem = report.problem {
                     warnings.append(.init(name: set.name, problem: problem, files: report.refused, reason: report.reason))
                 }

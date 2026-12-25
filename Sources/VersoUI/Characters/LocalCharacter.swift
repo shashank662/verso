@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import CryptoKit
 
 /// Sheets that stay on this Mac. Choosing one imports a copy, so removing a character leaves the originals alone.
 struct LocalCharacter: Identifiable, Sendable {
@@ -7,7 +8,8 @@ struct LocalCharacter: Identifiable, Sendable {
     /// The app's own sheets are read-only. Their build dates aren't local edits.
     let isBundled: Bool
     let changed: Date?
-    let portrait: CGImage
+    let fingerprint: String?
+    let portrait: CGImage?
     var name: String { sheets.name }
     var id: String { name }
 
@@ -15,29 +17,47 @@ struct LocalCharacter: Identifiable, Sendable {
     func needsImport(over known: Persona?, in icons: URL) -> Bool {
         guard let known else { return true }
         guard !isBundled else { return false }
+        if let fingerprint, let previous = known.sheetFingerprint { return fingerprint != previous }
         // Older imports only had the creation date of the idle picture.
         let taken = known.importedAt ?? known.file.flatMap { try? icons.appending(path: $0).resourceValues(forKeys: [.creationDateKey]).creationDate }
         return taken.map { $0 < (changed ?? .distantPast) } ?? true
     }
 
+    /// Sorted names make this stable across scans and restarts. No picture data is needed.
+    private static func revision(of set: Controller.SheetSet) -> (Date?, String) {
+        var newest: Date?, hash = SHA256()
+        let files = Array(set.sheets.values) + Array(set.rests.values)
+        for file in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            let info = try? file.resolvingSymlinksInPath().resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+            let date = info?.contentModificationDate ?? .distantPast
+            newest = max(newest ?? .distantPast, date)
+            hash.update(data: Data("\(file.lastPathComponent)\0\(info?.fileSize ?? -1)\0\(date.timeIntervalSinceReferenceDate.bitPattern)\0".utf8))
+        }
+        return (newest, Data(hash.finalize()).base64EncodedString())
+    }
+
+    private static func portrait(_ idle: URL) -> CGImage? {
+        guard let image = IconLoader.thumbnail(idle, side: 640), var pixels = SpriteSheet.Pixels(image),
+              SpriteSheet.removeBackdrop(&pixels) || SpriteSheet.isCutOut(pixels) else { return nil }
+        SpriteSheet.removeLines(&pixels)
+        guard let grid = try? SpriteSheet.layout(pixels) else { return nil }
+        return SpriteSheet.cut(pixels, grid).first
+    }
+
     /// A usable personal folder takes precedence over a default with the same name.
-    static func inFolder(_ folder: URL, bundled: URL? = nil, known: [LocalCharacter] = []) -> [LocalCharacter] {
+    static func inFolder(_ folder: URL, bundled: URL? = nil, known: [LocalCharacter] = [], saved: Set<String> = []) -> [LocalCharacter] {
         var seen: Set<String> = [Persona.spider.lowercased()]
         func read(_ directory: URL, isBundled: Bool) -> [LocalCharacter] {
             Controller.sheetSets(in: directory, childrenOnly: true).compactMap { set in
                 let key = set.name.lowercased()
                 guard !seen.contains(key), let idle = set.sheets[.idle] else { return nil }
-                let changed = isBundled ? nil : (Array(set.sheets.values) + Array(set.rests.values)).compactMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }.max()
-                if let same = known.first(where: { $0.sheets == set && $0.changed == changed && $0.isBundled == isBundled }) {
-                    seen.insert(key)
-                    return same
-                }
-                guard let image = IconLoader.thumbnail(idle, side: 640),
-                      var pixels = SpriteSheet.Pixels(image), SpriteSheet.removeBackdrop(&pixels) || SpriteSheet.isCutOut(pixels) else { return nil }
-                SpriteSheet.removeLines(&pixels)
-                guard let grid = try? SpriteSheet.layout(pixels), let portrait = SpriteSheet.cut(pixels, grid).first else { return nil }
+                let (changed, fingerprint): (Date?, String?) = isBundled ? (nil, nil) : revision(of: set)
+                let same = known.first { $0.sheets == set && $0.fingerprint == fingerprint && $0.isBundled == isBundled }
+                let image = same?.portrait ?? portrait(idle)
+                // A damaged idle is worth reporting to someone who already has this character.
+                guard image != nil || (!isBundled && saved.contains(key)) else { return nil }
                 seen.insert(key)
-                return LocalCharacter(sheets: set, isBundled: isBundled, changed: changed, portrait: portrait)
+                return LocalCharacter(sheets: set, isBundled: isBundled, changed: changed, fingerprint: fingerprint, portrait: image)
             }
         }
         var characters = read(folder, isBundled: false)

@@ -23,6 +23,8 @@ struct Persona: Codable, Equatable, Identifiable {
     var isReversed: Bool?
     /// Latest modification time of the local pack at the last successful import.
     var importedAt: Date?
+    /// Finder keeps the original dates when adding more pictures to an existing folder.
+    var sheetFingerprint: String?
     /// Preserve the original look when somebody gives the character a nickname.
     var originalName: String?
     var appearanceName: String { originalName ?? name }

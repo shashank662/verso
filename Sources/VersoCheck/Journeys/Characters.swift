@@ -184,6 +184,17 @@ extension Drive {
                 await eventually("\(pose.title) preview ends by itself") { !controller.iconWindow.isPerforming }
             }
 
+            // Finder preserves the date of a drawing made before the others.
+            let robinFolder = home.characters.appending(path: "Robin/sheets")
+            let previousDate = model.localCharacters.first?.changed
+            try drawSheets(in: robinFolder, ["hello"])
+            try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-86400)], ofItemAtPath: robinFolder.appending(path: "hello.png").path)
+            await model.findLocalCharacters()
+            expect(model.localCharacters.first?.changed == previousDate, "the latest date stayed the same")
+            model.become("Robin")
+            await eventually("the new older sheet is taken over", seconds: 15) { !model.isDressing && prefs.poses["hello"] != nil }
+            expect(Preferences(store: controller.store).persona.sheetFingerprint != nil, "the list of sheets survives a restart")
+
             // His folder gets a new picture
             let taken = prefs.persona, sheet = home.characters.appending(path: "Robin/sheets/done.png")
             model.become("Bolder"); model.become("Pip"); model.become("Robin")
@@ -194,21 +205,28 @@ extension Drive {
             try Data("broken".utf8).write(to: lastSheet)
             try FileManager.default.setAttributes([.modificationDate: changed], ofItemAtPath: lastSheet.path)
             await model.findLocalCharacters()
+            model.become("Pip")
             model.become("Robin")
-            expect(model.isDressing, "newer sheets start a refresh")
+            expect(prefs.persona == taken && model.isDressing, "the saved Robin is here before the refresh finishes")
             await eventually("a broken pack is refused") { !model.isDressing }
             expect(controller.notes.contains { $0.mood == .warn && $0.text.contains("listening.png") && $0.title == "Robin stays as before" }, "an unreadable move is still reported")
             expect(prefs.persona == taken && Preferences(store: controller.store).persona == taken && isTidy(), "no part of a broken pack is published")
 
-            // Repair the same revision, but fail the database commit after copying all the pictures.
+            controller.dismissAll()
+            model.become("Pip")
+            model.become("Robin")
+            expect(prefs.persona == taken && !model.isDressing && controller.notes.isEmpty, "a bad sheet is reported only once")
+
+            // Repair it without changing the date, but fail the database commit after copying all the pictures.
             try original.write(to: lastSheet)
             try FileManager.default.setAttributes([.modificationDate: changed], ofItemAtPath: lastSheet.path)
+            await model.findLocalCharacters()
             try controller.store.db.execute("""
                 CREATE TRIGGER no_pictures BEFORE INSERT ON settings WHEN NEW.key = 'icon.personas'
                 BEGIN SELECT RAISE(ABORT, 'disk full'); END
                 """)
             model.become("Robin")
-            expect(model.isDressing, "the same revision can be tried again")
+            expect(model.isDressing, "a changed size is enough for another try")
             await eventually("a failed write leaves the previous version in place") { !model.isDressing }
             expect(controller.store.problem == nil && controller.notes.first?.text.contains("save") == true && controller.notes.first?.text.contains("again") == true, "a failed save says what to do")
             controller.usePose(.done, nil)

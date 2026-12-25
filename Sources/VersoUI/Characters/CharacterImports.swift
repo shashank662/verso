@@ -141,7 +141,7 @@ final class CharacterImports {
             var old: String?
             guard prefs.change(name, { character in
                 old = character.wear(file, for: pose, resting: resting)
-                if pose == .idle { character.importedAt = nil }
+                if pose == .idle { character.importedAt = nil; character.sheetFingerprint = nil }
             }) else { if let file { discard([file]) }; return }
             if let old { discard([old]) }
             if prefs.persona.name == name { show(.success(file)) }
@@ -224,7 +224,7 @@ final class CharacterImports {
 
     /// A newcomer only needs idle. For a refresh, mixing two versions of a drawing would make
     /// the character change appearance halfway through a move.
-    func install(_ set: Controller.SheetSet, for name: String, revision: Date?) async -> Report {
+    func install(_ set: Controller.SheetSet, for name: String, revision: Date?, fingerprint: String? = nil) async -> Report {
         let files = FileManager.default, whole = set.sheets[.idle] != nil
         let failed = Report(problem: .save)
         guard let staging = try? files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: home, create: true) else { return failed }
@@ -263,7 +263,10 @@ final class CharacterImports {
                 if file.hasSuffix(Resting.mark) { report.preview = pose }
             }
         }
-        if whole { character.importedAt = report.refused.isEmpty ? revision : nil }
+        if whole {
+            character.importedAt = report.refused.isEmpty ? revision : nil
+            character.sheetFingerprint = report.refused.isEmpty ? fingerprint : nil
+        }
         guard prefs.install(character, select: whole) else { return failed }
         report.arrived = whole
         if let before { discard(before.files) }

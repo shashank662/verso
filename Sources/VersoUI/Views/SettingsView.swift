@@ -266,7 +266,7 @@ struct CharacterPicker: View {
                     }
             }
             ForEach(model.localGuests) { guest in
-                CharacterFace(name: guest.name, isHere: false, revision: guest.changed.map { String($0.timeIntervalSinceReferenceDate) }, load: { guest.portrait }) { model.become(guest.name) }
+                CharacterFace(name: guest.name, isHere: false, revision: guest.fingerprint, load: { guest.portrait }) { model.become(guest.name) }
             }
             if prefs.persona(named: Persona.spider) == nil { CharacterFace(name: Persona.spider, isHere: false, load: { nil }) { model.chooseSpider() } }
         }
