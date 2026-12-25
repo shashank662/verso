@@ -388,7 +388,15 @@ final class IconView: NSView {
     }
 
     /// Whether it may jump up when something happens.
-    var mayHop = true
+    var mayHop = true {
+        didSet {
+            if !mayHop {
+                ring.removeAnimation(forKey: "pulse")
+                (art as? MascotLayer)?.stopMoving()
+                stopReacting()
+            }
+        }
+    }
 
     /// Where the feet are, measured from the middle of the picture.
     private var foot: CGPoint { CGPoint(x: stance.middle - size / 2, y: stance.bottom - size / 2) }
@@ -407,7 +415,6 @@ final class IconView: NSView {
     var isTalking: Bool { bob.animation(forKey: "talk") != nil }
 
     func stopReacting() {
-        if !mayHop { (art as? MascotLayer)?.stopMoving() }
         bob.removeAnimation(forKey: "hop")
         bob.removeAnimation(forKey: "talk")
     }
@@ -417,7 +424,7 @@ final class IconView: NSView {
         isListening = listening
         ring.isHidden = !listening
         ring.removeAllAnimations()
-        // He leans in and straightens up again in any case. Only the endless pulse is movement.
+        // With movement off the ring alone shows that the microphone is on.
         react(listening ? .listening : .idle)
         guard listening, mayHop, !Motion.isReduced else { return }
         let pulse = CABasicAnimation(keyPath: "opacity")
