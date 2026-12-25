@@ -87,6 +87,8 @@ extension Drive {
         icon.setListening(false)
 
         func breathes() -> Bool { other.art.animation(forKey: "frames") != nil && other.art.animation(forKey: "weight") != nil }
+        // The real display may be off by now.
+        workspace.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
         expect(breathes(), "Always breathes, even in an invisible test window")
         for choice in [Preferences.Motion.never, .hover] {
             prefs.motion = choice
