@@ -5,6 +5,66 @@ import Testing
 /// The list of finished things. The one promise that matters: what was ticked off stays there for good.
 @MainActor @Suite("History and reminders")
 final class HistoryTests: HomeTest {
+    @Test func removedForGoodIsGoneForGood() throws {
+        let store = try openStore()
+        try Data([1]).write(to: home.voice.appending(path: "secret.m4a"))
+        let id = try #require(store.addVoice(file: "secret.m4a", duration: 3, peaks: []))
+        store.setTranscript(id, .done, text: "something private")
+        store.finishIdea(id)
+        store.removeFromHistory(try #require(store.history().first).id)
+        store.tidy(now: .now + days(4000))
+        #expect(!FileManager.default.fileExists(atPath: home.voice.appending(path: "secret.m4a").path), "the recording")
+        #expect(try store.db.first("SELECT COUNT(*) FROM ideas") { $0.int(0) } == 0, "its words")
+        #expect(try store.db.first("SELECT COUNT(*) FROM search WHERE search MATCH 'private'") { $0.int(0) } == 0, "its place in the index")
+    }
+
+    @Test func removingAFinishedReminderRetiresItsNotes() throws {
+        let store = try openStore()
+        let r = try #require(store.addReminder(title: "doctor", notes: "about the test results"))
+        store.completeReminder(r)
+        store.removeFromHistory(try #require(store.history().first).id)
+        store.tidy(now: .now + days(4000))
+        #expect(try store.db.first("SELECT COUNT(*) FROM reminders") { $0.int(0) } == 0)
+    }
+
+    @Test func removingOneDayLeavesTheNextReminderAlone() throws {
+        let store = try openStore()
+        let id = try #require(store.addReminder(title: "daily", due: Due(.now, hasTime: false, calendar: store.calendar), repeats: .daily))
+        store.completeReminder(id)
+        store.removeFromHistory(try #require(store.history().first).id)
+        #expect(store.reminders.map(\.id) == [id])
+    }
+
+    @Test func removalLeavesACardUntilItFallsOffTheBoard() throws {
+        let store = try openStore()
+        let id = try #require(store.addIssue(title: "task", project: store.projects[0].id))
+        store.finishIssue(id)
+        store.removeFromHistory(try #require(store.history().first).id)
+        store.tidy()
+        #expect(store.issues.map(\.id) == [id])
+        store.tidy(now: .now + days(40))
+        #expect(store.issue(id) == nil)
+    }
+
+    @Test func tidyFindsOriginalsLeftBehindByOlderVersions() throws {
+        let store = try openStore()
+        store.finishIdea(try #require(store.addIdea("removed")))
+        store.completeReminder(try #require(store.addReminder(title: "removed")))
+        try store.db.run("DELETE FROM history")
+        store.tidy(now: .now + days(40))
+        #expect(store.search("removed") == Store.Hits())
+    }
+
+    @Test func failedRemovalKeepsBothCopies() throws {
+        let store = try openStore()
+        let id = try #require(store.addIdea("still here"))
+        store.finishIdea(id)
+        try store.db.execute("CREATE TRIGGER fail BEFORE UPDATE OF deleted_at ON ideas BEGIN SELECT RAISE(ABORT, 'busy'); END")
+        store.removeFromHistory(try #require(store.history().first).id)
+        #expect(store.problem != nil && store.history().first?.itemID == id)
+        #expect(store.search("here")?.ideas == [id])
+    }
+
     private let calendar = Calendar(identifier: .gregorian)
 
     private func day(_ offset: Int, minutes: Int? = 9 * 60) -> Due { Due(.now + days(Double(offset)), hasTime: false, calendar: calendar).at(minutes) }

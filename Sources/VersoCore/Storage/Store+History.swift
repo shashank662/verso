@@ -158,7 +158,49 @@ extension Store {
 
     /// The only way an entry ever leaves the history.
     public func removeFromHistory(_ id: Int) {
-        write { try db.run("DELETE FROM history WHERE id = ?", id); historyVersion += 1; try loadPeople() }
+        write {
+            guard let entry = try db.first("DELETE FROM history WHERE id = ? RETURNING kind, item_id, origin", id, map: { ($0.text(0), $0.int(1), $0.text(2)) }),
+                  let kind = HistoryEntry.Kind(rawValue: entry.0) else { return }
+            let now = Date.now
+            switch kind {
+            case .idea:
+                try db.run("UPDATE ideas SET deleted_at = ? WHERE id = ? AND done_at IS NOT NULL AND deleted_at IS NULL", now, entry.1)
+            case .reminder:
+                if entry.2 != "repeating" {
+                    try db.run("UPDATE reminders SET deleted_at = ? WHERE id = ? AND completed_at IS NOT NULL AND repeats = 'never' AND deleted_at IS NULL", now, entry.1)
+                }
+            case .issue:
+                // A card stays on the board for a week. Tidy will retire it once it falls off.
+                if try db.first("SELECT 1 FROM issues WHERE id = ? AND completed_at <= ? AND deleted_at IS NULL", entry.1, now - Self.doneStaysOnBoard, map: { $0.int(0) }) != nil {
+                    try markDeletion(.issue(entry.1), at: now)
+                }
+            }
+            historyVersion += 1
+            try loadPeople()
+        }
+    }
+
+    /// Older versions removed only the entry. Use the finish date for originals already left behind.
+    func retireOrphans(now: Date) throws {
+        try db.run("""
+            UPDATE ideas SET deleted_at = done_at WHERE deleted_at IS NULL AND done_at IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM history WHERE kind = 'idea' AND item_id = ideas.id)
+            """)
+        try db.run("""
+            UPDATE reminders SET deleted_at = completed_at WHERE deleted_at IS NULL AND completed_at IS NOT NULL AND repeats = 'never'
+            AND NOT EXISTS (SELECT 1 FROM history WHERE kind = 'reminder' AND item_id = reminders.id AND origin <> 'repeating')
+            """)
+        // Retire attached reminders too, or removing the task would make them ring again.
+        let orphan = """
+            issues.deleted_at IS NULL AND issues.completed_at <= ?
+            AND NOT EXISTS (SELECT 1 FROM history WHERE kind = 'issue' AND item_id = issues.id)
+            """
+        let cutoff = now - Self.doneStaysOnBoard
+        try db.run("""
+            UPDATE reminders SET deleted_at = issues.completed_at FROM issues
+            WHERE reminders.issue_id = issues.id AND reminders.deleted_at IS NULL AND \(orphan)
+            """, cutoff)
+        try db.run("UPDATE issues SET deleted_at = completed_at WHERE \(orphan)", cutoff)
     }
 }
 

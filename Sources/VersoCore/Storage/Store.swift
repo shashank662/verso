@@ -331,10 +331,11 @@ public final class Store {
         try db.run("UPDATE \(item.table) SET deleted_at = ? WHERE id = ? AND (deleted_at IS NULL OR ? IS NULL)", when, item.id, when)
     }
 
-    /// Clears out what was deleted over 30 days ago, along with old alerts and measurements. Never touches finished items.
+    /// Clears out what was deleted over 30 days ago, along with old alerts and measurements. Finished items stay for as long as they are in Done.
     public func tidy(now: Date = .now) {
         let cutoff = now.addingTimeInterval(-30 * 86400)
         let done: Void? = write {
+            try retireOrphans(now: now)
             // Retire the recording with the row, even if the app exits before it can remove the file.
             try db.run("INSERT OR IGNORE INTO discarded_recordings (file) SELECT audio_file FROM ideas WHERE deleted_at < ? AND audio_file IS NOT NULL", cutoff)
             // A reminder that was brought back on its own, or deleted later on, outlives the task it came with.
