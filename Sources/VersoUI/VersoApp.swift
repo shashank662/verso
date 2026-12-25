@@ -7,18 +7,13 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
     private var controller: Controller?
     private var signals: [any DispatchSourceSignal] = []
 
-    /// Two copies still launching can see each other. They must agree on which one stays. One that only asks to be moved never does.
-    static func yields(to other: pid_t, launched: Bool, needsMoving: Bool = false, own: pid_t) -> Bool {
-        other != own && !needsMoving && (launched || other < own)
-    }
-
     /// On a disk image, or in the place where macOS runs a fresh download, start at login would point to something that is gone
     /// tomorrow.
     static func needsMoving(path: String, readOnly: Bool) -> Bool { readOnly || path.contains("/AppTranslocation/") }
-    private static func needsMoving(_ app: URL) -> Bool {
-        let volume = try? app.resourceValues(forKeys: [.volumeIsReadOnlyKey])
-        return needsMoving(path: app.path, readOnly: volume?.volumeIsReadOnly == true)
-    }
+
+    /// Said whenever somebody opens a Verso that can stay where it is, for the notice below.
+    private static let opened = Notification.Name("local.verso.opened")
+    private static func sayOpened() { DistributedNotificationCenter.default().postNotificationName(opened, object: nil, userInfo: nil, deliverImmediately: true) }
 
     /// Before anything is opened, and even if an installed copy is running. Without a place in the Dock this is above all other
     /// windows. With one, macOS shows it only once Verso is in front.
@@ -27,28 +22,26 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
         alert.messageText = "Move Verso to your Applications folder first"
         alert.informativeText = "Then open it from there. It couldn’t start with your Mac from here."
         alert.addButton(withTitle: "Quit")
+        DistributedNotificationCenter.default().addObserver(forName: opened, object: nil, queue: .main) { _ in exit(0) }
         app.activate()
         alert.runModal()
         exit(0)
     }
 
     public static func main() {
-        let isTrial = ProcessInfo.processInfo.environment["VERSO_HOME"] != nil
-        if !isTrial, needsMoving(Bundle.main.bundleURL) { askToBeMoved() }
+        let bundle = Bundle.main.bundleURL, volume = try? bundle.resourceValues(forKeys: [.volumeIsReadOnlyKey])
+        if !Home.isTrial, needsMoving(path: bundle.path, readOnly: volume?.volumeIsReadOnly == true) { askToBeMoved() }
         SmoothJob.runIfAsked()
         let app = NSApplication.shared
         keepItSimple()
+        sayOpened()
         // A second copy would fight over the same data. The first one is brought forward instead. With its own data folder
         // it can do no harm, which is how a new build is tried out next to the installed one.
-        if !isTrial, let id = Bundle.main.bundleIdentifier {
-            let others = NSRunningApplication.runningApplications(withBundleIdentifier: id).filter { !$0.isTerminated }
-            func isAsking(_ other: NSRunningApplication) -> Bool { other.bundleURL.map(needsMoving) == true }
-            // It has nothing open, and while it asks it doesn’t listen to anything more polite.
-            others.filter(isAsking).forEach { $0.forceTerminate() }
-            if let other = others.first(where: { yields(to: $0.processIdentifier, launched: $0.isFinishedLaunching, needsMoving: isAsking($0), own: getpid()) }) {
-                other.activate()
-                exit(0)
-            }
+        let others = (Bundle.main.bundleIdentifier.map(NSRunningApplication.runningApplications(withBundleIdentifier:)) ?? []).filter { $0.processIdentifier != getpid() }
+        if !(Home.standard.claim() ?? others.allSatisfy { !$0.isFinishedLaunching && getpid() < $0.processIdentifier }) {
+            for other in others { other.activate() }
+            // It may be on its way out and still saving something.
+            guard Home.standard.claim(within: EventBook.patience + 3) == true else { exit(0) }
         }
         let delegate = VersoApp()
         app.delegate = delegate
@@ -102,6 +95,7 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
     }
 
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        Self.sayOpened()
         controller?.unhide()
         controller?.showPanel()
         return false

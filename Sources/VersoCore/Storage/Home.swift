@@ -12,13 +12,10 @@ public struct Home: Sendable {
     public var inbox: URL { root.appending(path: "Inbox", directoryHint: .isDirectory) }
     public var backups: URL { root.appending(path: "Backups", directoryHint: .isDirectory) }
 
-    /// `VERSO_HOME` points tests and demos at a throwaway folder.
-    public static var standard: Home {
-        if let custom = ProcessInfo.processInfo.environment["VERSO_HOME"], !custom.isEmpty {
-            return Home(root: URL(filePath: custom, directoryHint: .isDirectory))
-        }
-        return usual
-    }
+    /// `VERSO_HOME` points tests and demos at a throwaway folder. An empty one counts as none.
+    private static var custom: String? { ProcessInfo.processInfo.environment["VERSO_HOME"].flatMap { $0.isEmpty ? nil : $0 } }
+    public static var isTrial: Bool { custom != nil }
+    public static var standard: Home { custom.map { Home(root: URL(filePath: $0, directoryHint: .isDirectory)) } ?? usual }
 
     private static var usual: Home { Home(root: URL.applicationSupportDirectory.appending(path: "Verso", directoryHint: .isDirectory)) }
     /// The one the installed app uses.
@@ -32,6 +29,20 @@ public struct Home: Sendable {
             // It may have been there already, made by someone less careful.
             try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
         }
+    }
+
+    /// One Verso at a time works with this folder. The claim ends with the process, however it ends, and no helper inherits it.
+    /// Nil if that can’t be told, for example on a disk that knows no locks.
+    public func claim(within seconds: Double = 0) -> Bool? {
+        // Without the right to read it, which a restored folder may lack, there would be no lock either.
+        try? prepare()
+        let end = ContinuousClock.now + .seconds(seconds)
+        while open(root.path, O_RDONLY | O_NONBLOCK | O_EXLOCK | O_CLOEXEC) < 0 {
+            guard errno == EWOULDBLOCK else { return nil }
+            guard ContinuousClock.now < end else { return false }
+            usleep(100_000)
+        }
+        return true
     }
 
     /// The writer holds the lock through the rename. A crash releases it, even if the clock has moved.

@@ -27,6 +27,37 @@ private func writeUntilKilled(_ home: Home, after microseconds: UInt32) throws {
 
 @MainActor @Suite("Crashes, damage and backups")
 final class CrashTests: HomeTest {
+    @Test func oneVersoAtATimeHasTheFolder() async throws {
+        await #expect(processExitsWith: .signal(SIGKILL)) { [root = home.root.path as String] in
+            guard Home(root: URL(filePath: root, directoryHint: .isDirectory)).claim() == true else { exit(1) }
+            dieNow()
+        }
+        // Nor does it matter if a restored folder can't be read.
+        chmod(home.root.path, 0o300)
+        #expect(home.claim() == true, "one that was killed doesn't keep the next one out")
+        #expect(home.claim() == false, "each claim opens the folder anew, so this stands for a second Verso")
+        #expect(Home(root: home.root.appending(path: "Other")).claim() == true, "one with a folder of its own")
+        #expect(Home(root: URL(filePath: "/dev/null/none")).claim() == nil, "no lock, no answer")
+
+        var folder = stat(), found = 0
+        #expect(stat(home.root.path, &folder) == 0)
+        for file in 0..<getdtablesize() {
+            var info = stat()
+            guard fstat(file, &info) == 0, info.st_ino == folder.st_ino, info.st_dev == folder.st_dev else { continue }
+            found += 1
+            #expect(fcntl(file, F_GETFD) & FD_CLOEXEC != 0, "a helper that outlives Verso would keep the next one out")
+        }
+        #expect(found > 0)
+    }
+
+    @Test func theNextVersoWaitsForOneThatIsQuitting() async throws {
+        let first = open(home.root.path, O_RDONLY | O_EXLOCK | O_CLOEXEC)
+        try #require(first >= 0)
+        #expect(home.claim(within: 0.2) == false)
+        Thread.detachNewThread { usleep(300_000); close(first) }
+        #expect(home.claim(within: 30) == true)
+    }
+
     @Test func cleanupWaitsForTheBackupWriter() throws {
         let partial = home.backups.appending(path: "verso-2026-01-01.sqlite.partial")
         let fd = open(home.backups.path, O_RDONLY | O_EXLOCK | O_NONBLOCK)

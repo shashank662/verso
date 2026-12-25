@@ -293,8 +293,11 @@ final class EventBook {
         return !current.dirty
     }
 
+    /// How many seconds quitting waits for a calendar.
+    nonisolated static let patience = 5.0
+
     /// Wait only for writes already requested. A stalled calendar must not block a restart or an update.
-    func finish(byHand: Bool, limit: Duration = .seconds(5)) async -> Bool {
+    func finish(byHand: Bool, limit: Duration = .seconds(patience)) async -> Bool {
         flush()
         finishDeletion()
         if !writes.isEmpty {
