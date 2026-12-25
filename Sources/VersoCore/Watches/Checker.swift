@@ -120,14 +120,13 @@ public struct Checker: Sendable {
                 throw error
             }
         }
-        let result: CheckResult
-        do { result = .found(try await source.look(known.github, now: .now, known: known.seenItems, comments: enabled).finding) }
+        do { return .found(try await source.look(known.github, now: .now, known: known.seenItems, comments: enabled).finding) }
         catch {
             if error == .refused { return .unreadable("GitHub doesn’t accept its token any more") }
-            result = .down("GitHub didn’t answer", retryAfter: await source.retryAfter)
+            // Discussions have their own retry queue. A failed transfer matters here only if the look itself failed.
+            if let reason = failure.withLock({ $0 }) { throw reason }
+            return .down("GitHub didn’t answer", retryAfter: await source.retryAfter)
         }
-        if let reason = failure.withLock({ $0 }) { throw reason }
-        return result
     }
 
     private func gitlab(_ server: String, _ headers: [String: String], _ known: WatchState, _ enabled: Bool) async throws -> CheckResult {

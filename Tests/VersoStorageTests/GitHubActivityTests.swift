@@ -157,4 +157,75 @@ struct GitHubActivityTests {
         #expect(next.memory.remaining == nil && next.memory.following == memory.following)
         #expect(asked.paths.withLock { $0.contains { $0.contains("team/p8") } })
     }
+
+    /// CI at 10:00, the deployment that follows it at 10:05. The day after, only the second is still in the window of 24 hours.
+    @Test func deploymentDoesNotRepeatWhenCIFallsOffThePage() async throws {
+        let ci = "2026-01-05T10:00:00Z", deploy = "2026-01-05T10:05:00Z"
+        let a = run(1, "completed", "success", created: ci), b = run(2, "completed", "success", created: deploy).replacingOccurrences(of: "Release", with: "Deploy")
+        let api = source { path in
+            if path.hasPrefix("/user/repos") { return #"[{"full_name":"team/book","pushed_at":"2026-01-05T10:00:00Z"}]"# }
+            if path.contains("/runs/2/jobs") { return #"{"jobs":[{"name":"deploy-prod","status":"completed","conclusion":"success"}]}"# }
+            guard path.hasPrefix("/repos/team/book/actions/runs?"), let since = path.firstMatch(of: /created=%3E%3D([0-9TZ:\-]+)/) else { return nil }
+            return #"{"workflow_runs":[\#([(deploy, b), (ci, a)].filter { $0.0 >= String(since.1) }.map(\.1).joined(separator: ","))]}"#
+        }
+        var watch = Watch(id: 1, name: "GitHub", source: .github(server: "https://github.com"), rule: .everything), said = [String]()
+        for text in ["2026-01-05T09:58:00Z", "2026-01-05T10:07:00Z", "2026-01-05T10:12:00Z", "2026-01-06T10:02:00Z", "2026-01-06T10:07:00Z", "2026-01-06T10:12:00Z"] {
+            let now = try Date(text, strategy: .iso8601)
+            // Before 10:05 nothing had been started.
+            let empty = source { _ in nil }
+            let found = try await (text < ci ? empty : api).look(watch.state.github, now: now, known: watch.state.seenItems, comments: false)
+            let (state, alert) = WatchJudge.judge(watch, .found(found.finding), now: now)
+            watch.state = state
+            if let alert { said.append(text + " " + alert.title) }
+        }
+        #expect(said.count == 1, "\(said)")
+    }
+
+    /// One discussion is larger than 5 MB. The failed build next to it is never said.
+    @Test func oneHugeDiscussionLeavesOtherNewsIntact() async throws {
+        let huge = "[" + String(repeating: " ", count: Fetcher.maxBytes + 1) + "]"
+        let holder = Mutex("")
+        let server = try TestServer { request in
+            let path = String(request.path.dropFirst("/api/v3".count)), root = holder.withLock { $0 }
+            if path == "/user" { return .text(#"{"login":"sam"}"#) }
+            if path.hasPrefix("/user/repos") { return .text(#"[{"full_name":"team/book","pushed_at":"2099-01-05T08:59:00Z"}]"#) }
+            if path.contains("author:sam") { return .text(#"{"items":[{"number":1,"title":"Big","repository_url":"\#(root)/api/v3/repos/team/book","updated_at":"2026-01-05T08:00:00Z"}]}"#) }
+            if path.hasPrefix("/search") { return .text(#"{"items":[]}"#) }
+            if path.contains("/reviews") || path.contains("/issues/") { return .text("[]") }
+            if path.contains("/pulls/1/comments") { return .text(huge) }
+            if path.contains("/jobs") { return .text(#"{"jobs":[]}"#) }
+            if path.contains("/actions/runs?") { return .text(#"{"workflow_runs":[{"id":5,"head_branch":"main","head_sha":"abc","status":"completed","conclusion":"failure","event":"push"}]}"#) }
+            return .text("Success")
+        }
+        let root = server.url("").trimmingCharacters(in: ["/"])
+        holder.withLock { $0 = root }
+        var watch = Watch(id: 1, name: "GitHub", source: .github(server: root), rule: .everything)
+        watch.state.seenItems = []
+        watch.state.github = GitHubMemory(account: "sam", askedAt: .now - 300, projects: ["team/book"], reviews: [], talks: [:])
+        let result = await Checker(onlineProbe: server.url("/probe")).check(watch.source, headers: GitHub.headers("a-secret"), known: watch.state)
+        guard case .found(let finding) = result else { Issue.record("Nothing found: \(result)"); return }
+        #expect(finding.news?.first?.alert.level == .warning && finding.github?.waiting?.count == 1)
+    }
+
+    /// The clock of this Mac is ten minutes ahead. A request is opened and commented on between two looks.
+    @Test(arguments: [0.0, 600]) func commentsFollowTheServerClock(_ ahead: Double) async throws {
+        let first = try Date("2026-01-05T12:00:00Z", strategy: .iso8601)
+        var watch = Watch(id: 1, name: "GitHub", source: .github(server: "https://github.com"), rule: .everything), said = [String]()
+        for look in 0...3 {
+            let real = first + Double(look) * 300, now = real + ahead
+            let api = GitHub.Source(server: "https://github.com", token: "a-secret") { address, _ in
+                let path = String(address.dropFirst("https://api.github.com".count))
+                let pull = look == 0 ? "" : #"{"number":1,"title":"New page","repository_url":"https://api.github.com/repos/team/book","updated_at":"2026-01-05T12:03:00Z"}"#
+                let text = path == "/user" ? #"{"login":"sam"}"# : path.contains("author:sam") ? #"{"items":[\#(pull)]}"# : path.hasPrefix("/search") ? #"{"items":[]}"#
+                    : path.contains("/issues/1/comments") ? #"[{"id":1,"user":{"login":"Ravi"},"body":"Hi","created_at":"2026-01-05T12:03:00Z"}]"# : "[]"
+                var reply = FetchReply(status: 200, body: Data(text.utf8))
+                reply.date = real
+                return reply
+            }
+            let (state, alert) = WatchJudge.judge(watch, .found(try await api.look(watch.state.github, now: now, known: watch.state.seenItems).finding), now: now)
+            watch.state = state
+            if let alert { said.append(alert.title) }
+        }
+        #expect(said == ["Ravi commented on “New page”"], "\(said)")
+    }
 }

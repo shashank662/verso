@@ -116,7 +116,19 @@ public enum GitHub {
     fileprivate struct Build: Sendable {
         let pin: Pin
         var runs: [Run], previousID: String? = nil
-        func known(_ seen: Set<String>) -> Bool { seen.contains(id) || previousID.map(seen.contains) == true }
+        func known(_ seen: Set<String>) -> Bool {
+            if seen.contains(id) || previousID.map(seen.contains) == true { return true }
+            // Earlier workflows can leave the 24-hour window while a later deployment is still in it.
+            // A manual run can finish without changing its attempt number.
+            let prefix = "\(pin.project):\(first.headSha):"
+            let current = Set(attempts)
+            return seen.contains { key in
+                guard key.hasPrefix(prefix) else { return false }
+                let parts = key.dropFirst(prefix.count).split(separator: ":")
+                guard parts.count == 2, parts[1] == "SUCCESS" || parts[1] == "FAILED" else { return false }
+                return current.isStrictSubset(of: parts[0].split(separator: ",").map(String.init))
+            }
+        }
         var first: Run { runs[0] }
         var number: Int? { runs.compactMap(\.number).first }
         var started: String? { runs.compactMap(\.runStartedAt).min() ?? first.createdAt }
@@ -130,10 +142,8 @@ public enum GitHub {
             if words.contains("CANCELED") { return "CANCELED" }
             return "SUCCESS"
         }
-        var id: String {
-            let attempts = runs.map { "\($0.id).\($0.runAttempt ?? 1)" }.sorted().joined(separator: ",")
-            return "\(pin.project):\(first.headSha):\(attempts):\(status)"
-        }
+        var attempts: [String] { runs.map { "\($0.id).\($0.runAttempt ?? 1)" } }
+        var id: String { "\(pin.project):\(first.headSha):\(attempts.sorted().joined(separator: ",")):\(status)" }
         var pipeline: Pin.Pipeline {
             Pin.Pipeline(id: id, ref: first.headBranch, status: status, createdAt: started, finishedAt: ended, commit: .init(title: first.title))
         }
@@ -642,8 +652,9 @@ extension GitHub.Source {
 
         let finished = all.filter { ["SUCCESS", "FAILED", "MANUAL"].contains($0.status) }.sorted { ($0.ended ?? "") > ($1.ended ?? "") }
         let seen = Set(known ?? [])
-        let new = finished.indices.filter { old != nil && !finished[$0].known(seen) }
-        let fresh = new + finished.indices.filter { finished[$0].status == "MANUAL" && (old == nil || finished[$0].known(seen)) }
+        let familiar = finished.map { old == nil || $0.known(seen) }
+        let new = finished.indices.filter { !familiar[$0] }
+        let fresh = new + finished.indices.filter { finished[$0].status == "MANUAL" && familiar[$0] }
         @Sendable func item(_ build: GitHub.Build, _ pipeline: Pin.Pipeline) -> News {
             let start = Forge.date(build.started), end = Forge.date(build.ended)
             let duration = start.flatMap { start in end.map { $0.timeIntervalSince(start) } }
@@ -667,7 +678,7 @@ extension GitHub.Source {
         var news = [News](), held = [String: Date](), isHeld = false
         for (i, build) in finished.enumerated() {
             if case .failure(.refused) = jobs[i] { throw .refused }
-            let known = old == nil || build.known(seen)
+            let known = familiar[i]
             var result: News
             if case .success(let answer) = jobs[i] { result = answer }
             else if !known, build.status != "FAILED", GitLab.waits(build.id, since: old?.held?[build.id], asked: jobs[i] != nil, served: served, held: &held) {
@@ -691,7 +702,7 @@ extension GitHub.Source {
         }
         let active = following.map(\.project) + all.sorted { ($0.ended ?? "") > ($1.ended ?? "") }.map(\.pin.project)
         let remembered = unique(active + (old?.projects ?? []), limit: 20)
-        var next = GitHubMemory(account: name, askedAt: whole && !isHeld ? now : old?.askedAt, projects: remembered,
+        var next = GitHubMemory(account: name, askedAt: whole && !isHeld ? served : old?.askedAt, projects: remembered,
                                reviews: old?.reviews)
         if heardReviews {
             let keep = completeReviews && ids.count == reviews.count ? [] : (old?.reviews ?? []).filter { !ids.contains($0) }

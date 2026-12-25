@@ -333,7 +333,7 @@ struct GitHubTests {
             }
             let (found, saved) = try await api.look(memory, now: when + 120, comments: false)
             #expect(found.news?.count == (age > 900 ? 1 : 0))
-            #expect(saved.askedAt == (age > 900 ? when + 120 : when) && saved.held == (age > 900 ? nil : ["team/book:abc:1.1:SUCCESS": first]))
+            #expect(saved.askedAt == (age > 900 ? served : when) && saved.held == (age > 900 ? nil : ["team/book:abc:1.1:SUCCESS": first]))
             memory = saved
         }
     }
