@@ -39,17 +39,17 @@ final class InboxReplayTests: HomeTest {
         #expect(counts == [400])
     }
 
-    @Test func aFailedPortionLeavesEveryFileForTheRetry() async throws {
+    @Test func oneThatCannotBeFiledWaitsWithoutHoldingUpTheOthers() async throws {
         let store = try openStore(), engine = WatchEngine(store: store, secrets: MemorySecrets())
         defer { engine.stop() }
         for i in 0..<20 { try Inbox.drop(InboxEvent(type: .idea, title: "Event \(i)"), into: home.inbox) }
         try store.db.execute("CREATE TRIGGER fail BEFORE INSERT ON ideas WHEN new.body = 'Event 10' BEGIN SELECT RAISE(ABORT, 'full'); END")
         engine.retryDelay = 0.1
         engine.start()
-        await eventually("the transaction rolls back") { store.problem != nil }
-        #expect(try pending() == 20 && store.ideas.isEmpty)
+        try await eventually("all but one of them are filed") { try pending() == 1 }
+        #expect(store.problem != nil && store.ideas.count == 19)
         try store.db.execute("DROP TRIGGER fail")
-        try await eventually("the same files are retried") { try pending() == 0 }
+        try await eventually("the last one is tried again") { try pending() == 0 }
         #expect(store.ideas.count == 20)
     }
 

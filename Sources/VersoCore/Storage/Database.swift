@@ -253,9 +253,11 @@ public final class Database {
         // Written under a temporary name and renamed, so a half-written backup never looks like a good one.
         let partial = destination + ".partial"
         // SQLite must create the file itself. Lock its folder against cleanup until it is in place.
-        let folder = Darwin.open(URL(filePath: destination).deletingLastPathComponent().path, O_RDONLY | O_EXLOCK | O_NONBLOCK)
+        let folder = Darwin.open(URL(filePath: destination).deletingLastPathComponent().path, O_RDONLY)
         guard folder >= 0 else { throw DatabaseError(code: SQLITE_IOERR, message: "could not start the backup") }
         defer { Darwin.close(folder) }
+        // A disk that has no locks still gets its backups.
+        guard flock(folder, LOCK_EX | LOCK_NB) == 0 || errno != EWOULDBLOCK else { throw DatabaseError(code: SQLITE_BUSY, message: "a backup is already in progress") }
         guard access(partial, F_OK) != 0 else { throw DatabaseError(code: SQLITE_BUSY, message: "a backup is already in progress") }
         defer { unlink(partial) }
         code = sqlite3_exec(source, "VACUUM INTO '\(partial.replacingOccurrences(of: "'", with: "''"))'", nil, nil, nil)

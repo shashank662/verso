@@ -431,11 +431,15 @@ public final class WatchEngine {
                 let files = batch.files.filter { connections[$0.event.id] != .running }
                 guard !files.isEmpty else { continue }
                 let connected = Set(files.compactMap { connections[$0.event.id] == .handled ? $0.event.id : nil })
-                guard let results = store.fileEvents(files.map(\.event), connected: connected) else { retryNeeded = true; return }
+                // One that can’t be filed must not hold up the others.
+                let results = store.fileEvents(files.map(\.event), connected: connected) ?? files.map { store.fileEvents([$0.event], connected: connected)?.first }
                 var items: [InboxEvent] = [], saved: [Inbox.File] = []
                 for (file, result) in zip(files, results) {
                     let event = file.event
                     switch result {
+                    case nil:
+                        retryNeeded = true
+                        continue
                     case .needsConnection:
                         requestConnection(event)
                         continue
