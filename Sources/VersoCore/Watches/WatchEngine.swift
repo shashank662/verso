@@ -48,6 +48,7 @@ public final class WatchEngine {
     private var retry: Task<Void, Never>?
     private var draining: Task<Void, Never>?
     private var inboxChanged = false
+    private var filedAlerts: [Alert] = []
 
     private var files: FileWatcher?
     private var watchedPaths: Set<String> = []
@@ -106,7 +107,6 @@ public final class WatchEngine {
         network?.cancel(); network = nil
         inbox?.cancel(); inbox = nil
         retry?.cancel(); retry = nil
-        draining?.cancel(); draining = nil
     }
 
     /// The Mac is about to sleep. From here until `wake` nothing runs, not even in the short moments when macOS wakes up
@@ -115,7 +115,6 @@ public final class WatchEngine {
     public func sleep() {
         guard isRunning else { return }
         isAsleep = true
-        draining?.cancel(); draining = nil
         dropChecks()
     }
 
@@ -133,6 +132,8 @@ public final class WatchEngine {
         queue = []
         running.values.forEach { $0.work.cancel() }
         running = [:]
+        draining?.cancel(); draining = nil
+        announceFiled()
         announceFound()    // already saved, so it would never be announced later
     }
 
@@ -507,6 +508,16 @@ public final class WatchEngine {
         openInbox()
     }
 
+    /// A receipt survives sleep and a restart. There won't be a second chance to announce its alert.
+    private func announceFiled() {
+        guard !filedAlerts.isEmpty else { return }
+        let now = Date.now
+        let active = Set(store.watches.filter { !$0.paused && !isMuted($0, now) }.map(\.id))
+        let alerts = filedAlerts.filter { $0.watchID.map(active.contains) ?? true }
+        filedAlerts = []
+        if !alerts.isEmpty { announce(alerts) }
+    }
+
     public func drainInbox() {
         guard isActive else { return }
         guard draining == nil else { inboxChanged = true; return }
@@ -514,15 +525,13 @@ public final class WatchEngine {
         draining = Task { [weak self, folder = store.home.inbox] in
             let names = await Task.detached(priority: .utility) { Inbox.waiting(in: folder) }.value
             guard !Task.isCancelled, let self, isActive else { return }
-            var alerts: [Alert] = [], retryNeeded = names == nil
+            var retryNeeded = names == nil
             defer {
                 if !Task.isCancelled {
                     draining = nil
                     if retryNeeded { retryLater() }
                     else if inboxChanged { drainInbox() }
-                    let active = Set(store.watches.filter { !isMuted($0, .now) }.map(\.id))
-                    alerts.removeAll { $0.watchID.map { !active.contains($0) } ?? false }
-                    if !alerts.isEmpty { announce(alerts) }
+                    announceFiled()
                 }
             }
             guard let names else { return }
@@ -551,7 +560,7 @@ public final class WatchEngine {
                     case .duplicate: break
                     case .filed(let alert):
                         if event.type != .notify { items.append(event) }
-                        if let alert { alerts.append(alert) }
+                        if let alert { filedAlerts.append(alert) }
                     }
                     connections[event.id] = nil
                     saved.append(file)

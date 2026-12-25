@@ -39,6 +39,44 @@ final class InboxReplayTests: HomeTest {
         #expect(counts == [400])
     }
 
+    @Test(arguments: [true, false])
+    func everyFiledAlertIsAnnouncedOnceAcrossAnInterruption(_ sleeps: Bool) async throws {
+        let store = try openStore(), engine = WatchEngine(store: store, secrets: MemorySecrets())
+        defer { engine.stop() }
+        engine.wakePause = 0
+        var said = [String](), interrupted = false
+        engine.announce = { said += $0.map(\.title) }
+        // Stop after the first commit, before its files can be removed.
+        try Inbox.drop(InboxEvent(type: .idea, title: "Pause here"), into: home.inbox, now: thisSecond - 200)
+        for key in ["muted", "paused", "deleted"] {
+            var event = InboxEvent(type: .notify, title: key)
+            event.hook = key
+            try Inbox.drop(event, into: home.inbox, now: thisSecond - 180)
+        }
+        let titles = (0..<120).map { "Event \($0)" }
+        for (i, title) in titles.enumerated() {
+            try Inbox.drop(InboxEvent(type: .notify, title: title), into: home.inbox, now: thisSecond - 120 + Double(i))
+        }
+        engine.added = { [weak engine] _ in
+            for var watch in store.watches {
+                switch watch.name {
+                case "muted": watch.mutedUntil = .now + 60
+                case "paused": watch.paused = true
+                default: store.deleteWatch(watch.id); continue
+                }
+                store.updateWatch(watch)
+            }
+            interrupted = true
+            if sleeps { engine?.sleep() } else { engine?.stop() }
+        }
+        engine.start()
+        await eventually("the first portion is committed") { interrupted }
+        #expect(said.count == Inbox.portion - 4)
+        if sleeps { engine.wake() } else { engine.start() }
+        try await eventually("the rest is announced") { try self.pending() == 0 && said.count >= titles.count }
+        #expect(said == titles)
+    }
+
     @Test func oneThatCannotBeFiledWaitsWithoutHoldingUpTheOthers() async throws {
         let store = try openStore(), engine = WatchEngine(store: store, secrets: MemorySecrets())
         defer { engine.stop() }
