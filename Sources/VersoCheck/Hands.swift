@@ -34,7 +34,7 @@ struct Hands {
             return visit(thing) || children.contains { visitAll($0, depth + 1) }
         }
         // Behind a locked screen macOS tells nobody about windows. The same tree can be read from the inside.
-        guard Presence.isHere() else { return walkInside(visit) }
+        guard Presence.isHere() else { walkInside { thing, _ in visit(thing) }; return }
         var windows: CFTypeRef?
         AXUIElementCopyAttributeValue(AXUIElementCreateApplication(getpid()), kAXWindowsAttribute as CFString, &windows)
         for candidate in windows as? [AXUIElement] ?? [] {
@@ -43,7 +43,15 @@ struct Hands {
         }
     }
 
-    private func walkInside(_ visit: (Thing) -> Bool) {
+    /// Press through the window’s own accessibility tree without posting another mouse event.
+    func accessibilityPress(_ matches: (Thing) -> Bool) -> Bool {
+        walkInside { thing, node in
+            matches(thing) && (node as AnyObject).accessibilityPerformPress?() == true
+        }
+    }
+
+    @discardableResult
+    private func walkInside(_ visit: (Thing, NSObject) -> Bool) -> Bool {
         // SwiftUI only describes its views once somebody seems to be listening.
         if !Self.isListening {
             Self.isListening = true
@@ -58,9 +66,9 @@ struct Hands {
             guard depth < 60, visited < 6000, let node = element as? NSObject else { return false }
             let label = ["accessibilityLabel", "accessibilityTitle", "accessibilityPlaceholderValue"].map { text(ask(node, $0)) }.first { !$0.isEmpty } ?? ""
             let thing = Thing(label: label, role: text(ask(node, "accessibilityRole")), value: text(ask(node, "accessibilityValue")), frame: (ask(node, "accessibilityFrame") as? NSValue)?.rectValue ?? .zero)
-            return visit(thing) || (ask(node, "accessibilityChildren") as? [Any] ?? []).contains { visitAll($0, depth + 1) }
+            return visit(thing, node) || (ask(node, "accessibilityChildren") as? [Any] ?? []).contains { visitAll($0, depth + 1) }
         }
-        _ = visitAll(window, 0)
+        return visitAll(window, 0)
     }
     private static var isListening = false
 

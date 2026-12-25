@@ -106,16 +106,25 @@ extension EnvironmentValues {
 
 /// After a row moves, the same spot may already belong to somebody else. Some pointing
 /// devices send separate single clicks, so remember the spot even when the count resets.
-@MainActor enum RowClick {
-    private static var last: (window: Int, point: CGPoint, time: TimeInterval)?
+@MainActor struct RowClick {
+    private static var clicks = RowClick()
+    private var seen: TimeInterval?
+    private var last: (window: Int, point: CGPoint, time: TimeInterval)?
 
     static func accepts() -> Bool {
         guard let event = NSApp.currentEvent, event.type == .leftMouseUp || event.type == .leftMouseDown else { return true }
-        let point = event.locationInWindow
-        defer { last = (event.windowNumber, point, event.timestamp) }
-        if event.clickCount > 1 { return false }
-        guard let last, last.window == event.windowNumber, event.timestamp - last.time < NSEvent.doubleClickInterval else { return true }
-        return hypot(point.x - last.point.x, point.y - last.point.y) > 3
+        return clicks.accepts(window: event.windowNumber, point: event.locationInWindow, time: event.timestamp,
+                              count: event.clickCount, now: ProcessInfo.processInfo.systemUptime, interval: NSEvent.doubleClickInterval)
+    }
+
+    mutating func accepts(window: Int, point: CGPoint, time: TimeInterval, count: Int, now: TimeInterval, interval: TimeInterval) -> Bool {
+        // Accessibility presses have no event. AppKit may still be holding the last mouse-up.
+        guard (0...0.1).contains(now - time), time != seen else { return true }
+        seen = time
+        if let last, last.window == window, time - last.time < interval,
+           count > 1 || hypot(point.x - last.point.x, point.y - last.point.y) <= 3 { return false }
+        last = (window, point, time)
+        return true
     }
 }
 

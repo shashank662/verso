@@ -56,7 +56,28 @@ extension Drive {
         }
     }
 
+    private static func pressingAfterAClick() async throws {
+        let (controller, hands) = try await open(.reminders)
+        defer { finish(controller) }
+        let store = controller.store
+        for name in ["One", "Two", "Three", "Four"] { store.addReminder(title: name, due: nil) }
+        func tick(_ thing: Hands.Thing) -> Bool {
+            thing.role == "AXButton" && thing.label == "Done" && thing.frame.width < 40 && thing.frame.minX < hands.window.frame.minX + 60
+        }
+        await eventually("the ticks are ready") { hands.things().contains(where: tick) }
+        expect(hands.accessibilityPress(tick), "a tick answers an accessibility press")
+        await eventually("the press completes one reminder") { store.reminders.count == 3 }
+        await pause(500)
+        guard let button = hands.things().first(where: tick) else { return expect(false, "another tick") }
+        await hands.click(button.frame)
+        await eventually("the mouse completes the next one") { store.reminders.count == 2 }
+        await pause(1500)
+        expect(hands.accessibilityPress(tick), "the next tick accepts a press without another click")
+        await eventually("the old mouse event does not swallow the press") { store.reminders.count == 1 }
+    }
+
     static func foldedReminder() async throws {
+        try await pressingAfterAClick()
         let (controller, hands) = try await open(.reminders)
         defer { finish(controller) }
         let store = controller.store
