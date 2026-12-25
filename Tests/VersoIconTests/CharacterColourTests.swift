@@ -3,6 +3,20 @@ import Testing
 @testable import VersoUI
 
 struct CharacterColourTests {
+    @Test func privateDefaultsAreOptionalAndTakePriority() throws {
+        try inFolder { folder in
+            let shared = #"{"Finch":{"farewell":"web"},"Robin":{"carry":"swing"}}"#
+            try Data(shared.utf8).write(to: folder.appending(path: "Characters.json"))
+            #expect(CharacterTraits.defaults(in: folder)["Robin"]?.carry == .swing)
+            let extra = folder.appending(path: "Characters.private.json")
+            try Data(#"{"Robin":{"carry":"suit"}}"#.utf8).write(to: extra)
+            let both = CharacterTraits.defaults(in: folder)
+            #expect(both["Robin"]?.carry == .suit && both["Finch"]?.farewell == .web)
+            try Data(repeating: 0, count: 65_537).write(to: extra)
+            #expect(CharacterTraits.defaults(in: folder)["Robin"]?.carry == .swing)
+        }
+    }
+
     @Test func onlyRecognisedFieldsSurvive() throws {
         try inFolder { folder in
             let url = folder.appending(path: "character.json")
@@ -67,7 +81,11 @@ extension CharacterColourTests {
             guard let ground = traits.ground, let accent = traits.accent else { return nil }
             return .init(ground: ground, accent: accent)
         }
-        #expect(pairs.count == 13)
+        let extra = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../Support/Characters.private.json")
+        let hasPack = FileManager.default.fileExists(atPath: extra.path)
+        #expect(pairs.count == (hasPack ? 13 : 0))
+        #expect(CharacterTraits.defaults.values.filter { $0.carry == .suit }.count == (hasPack ? 1 : 0))
+        #expect(CharacterTraits.named("Spider")?.farewell == .web)
         for pair in pairs + [0, 0xffffff, 0xff0000, 0x00ff00, 0x0000ff, 0x808080].map({ CharacterColours(ground: $0, accent: $0) }) {
             for dark in [false, true] {
                 let side = pair.side(dark: dark)

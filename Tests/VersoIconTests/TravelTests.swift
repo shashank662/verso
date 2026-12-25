@@ -68,14 +68,20 @@ struct TravelTests {
         stage.clear()
     }
 
-    @Test func bankFollowsTravelAndOnlyAppliesToTheSuit() {
-        let style = CarryStyle(character: "Iron Man")
+    @Test func bankFollowsTravelAndOnlyAppliesToTheSuit() throws {
+        let looks = CharacterTraits.defaults
+        let pilot = try JSONDecoder().decode(CharacterTraits.self, from: Data(#"{"carry":"suit"}"#.utf8))
+        let style = CarryStyle(character: "Pilot", traits: pilot)
         #expect(style == .powered)
         #expect(style.angle(dx: 650) == -.pi / 4)
         #expect(style.angle(dx: -2200) == .pi / 4)
         #expect(style.angle(dx: 7) == 0)
         #expect(style.angle(dx: -100) > 0 && style.angle(dx: -100) < .pi / 4)
-        for name in ["Hulk", "Spider-Man", "Thor", "Batman", "Doctor Strange", "Own picture"] {
+        for name in Array(looks.keys) + ["Own picture"] {
+            if looks[name]?.carry == .suit {
+                #expect(CarryStyle(character: name) == .powered)
+                continue
+            }
             let regular = CarryStyle(character: name)
             #expect(regular == .swing)
             #expect(regular.angle(dx: 4000) == -IconView.mostSwing)

@@ -128,8 +128,9 @@ struct BalloonTests {
     }
 
     @Test func eachLookLeavesItsOwnTrace() throws {
-        let names = ["Iron Man", "Spider-Man", "Miles Morales", "Miles Morales - hood down", "Venom", "Hulk", "Thor",
-                     "Batman", "Doctor Strange", "Wolverine", "Thanos", "Captain America", "Wonder Woman", "Verso"]
+        // Spider shares its trace with one of the optional looks.
+        let extra = CharacterTraits.defaults.keys.filter { $0 != Persona.spider }
+        let names = (extra.isEmpty ? [Persona.spider] : extra) + ["Verso"]
         var seen = [Farewell]()
         for name in names {
             let style = Farewell(character: name)
@@ -142,6 +143,6 @@ struct BalloonTests {
             #expect(flakes.allSatisfy { $0.opacity == 0 && ($0.animation(forKey: "drift")?.duration ?? 10) < 1 })
         }
         #expect(Farewell(character: "Other") == .leaves)
-        #expect(Farewell(character: " iron MAN ") == Farewell(character: "Iron Man"))
+        #expect(Farewell(character: " spiDER ") == Farewell(character: Persona.spider))
     }
 }

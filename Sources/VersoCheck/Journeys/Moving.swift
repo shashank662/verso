@@ -168,9 +168,10 @@ extension Drive {
         again.start()
         await eventually("after a restart the direction and both choices are remembered") { again.iconWindow.icon.isTurned && !again.prefs.looksInward && again.prefs.persona.isReversed == true && again.prefs.persona(named: "Dot")?.isReversed == nil }
         let suit = again.iconWindow
-        again.prefs.add(Persona(name: "Iron Man", file: "blue.rest.png", poses: ["held": "reach.png"]))
-        again.become("Iron Man")
-        again.prefs.change("Iron Man") { $0.name = "Nicknamed suit" }
+        let pilot = try JSONDecoder().decode(CharacterTraits.self, from: Data(#"{"carry":"suit"}"#.utf8))
+        again.prefs.add(Persona(name: "Pilot", file: "blue.rest.png", poses: ["held": "reach.png"], traits: pilot))
+        again.become("Pilot")
+        again.prefs.change("Pilot") { $0.name = "Nicknamed suit" }
         await eventually("the suit is ready") { suit.icon.art.contents != nil && !suit.icon.isTurned }
         again.prefs.place = nil
         suit.setFrameOrigin(CGPoint(x: screen.midX, y: screen.midY))

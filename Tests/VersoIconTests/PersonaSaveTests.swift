@@ -121,7 +121,7 @@ extension PersonaSaveTests {
             }
             store.set("look.theme", "future")
             #expect(Preferences(store: store).theme == .tokyoNight)
-            let name = try #require(CharacterTraits.defaults.keys.first { CharacterTraits.named($0)?.carry == .suit })
+            let name = CharacterTraits.defaults.first { $0.value.carry == .suit }?.key ?? "Robin"
             let first = Persona(name: name)
             try #require(prefs.add(first))
             prefs.chooseColours(first.characterTheme)

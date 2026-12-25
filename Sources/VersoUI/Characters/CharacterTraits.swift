@@ -37,22 +37,27 @@ struct CharacterTraits: Codable, Equatable, Sendable {
         return CharacterTraits(fields)
     }
 
-    /// The signed resource in the app, the same source file for SwiftPM tools and tests.
+    /// Signed resources for the app, the same files in the checkout for SwiftPM tools and tests.
     static let defaults: [String: CharacterTraits] = {
-        let file: URL?
         if Bundle.main.bundleURL.pathExtension == "app" {
-            file = Bundle.main.url(forResource: "Characters", withExtension: "json")
-        } else {
-            #if DEBUG
-            file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../Support/Characters.json").standardizedFileURL
-            #else
-            file = URL(filePath: "Support/Characters.json")
-            #endif
+            guard let folder = Bundle.main.resourceURL else { return [:] }
+            return defaults(in: folder)
         }
-        guard let file, let data = try? IconLoader.bytes(file, limit: 64 * 1024),
-              let entries = try? JSONSerialization.jsonObject(with: data) as? [String: [String: Any]] else { return [:] }
-        return entries.compactMapValues(CharacterTraits.init)
+        #if DEBUG
+        return defaults(in: URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../Support").standardizedFileURL)
+        #else
+        return defaults(in: URL(filePath: "Support"))
+        #endif
     }()
+
+    static func defaults(in folder: URL) -> [String: CharacterTraits] {
+        func read(_ name: String) -> [String: CharacterTraits] {
+            guard let data = try? IconLoader.bytes(folder.appending(path: name), limit: 64 * 1024),
+                  let entries = try? JSONSerialization.jsonObject(with: data) as? [String: [String: Any]] else { return [:] }
+            return entries.compactMapValues(CharacterTraits.init)
+        }
+        return read("Characters.json").merging(read("Characters.private.json")) { _, extra in extra }
+    }
 
     static func named(_ name: String) -> CharacterTraits? {
         let key = name.trimmingCharacters(in: .whitespacesAndNewlines)

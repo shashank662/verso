@@ -243,6 +243,7 @@ build() {
     cp Support/Info.plist $app/Contents/Info.plist
     cp Support/AppIcon.icns $app/Contents/Resources/AppIcon.icns
     cp Support/Characters.json $app/Contents/Resources/Characters.json
+    if [[ -f Support/Characters.private.json ]]; then cp Support/Characters.private.json $app/Contents/Resources/; fi
     includeCharacters "$app" "${1:-}"
     # Notes that Finder, iCloud or a browser left on the files. codesign refuses to work with some of them.
     xattr -cr $app
