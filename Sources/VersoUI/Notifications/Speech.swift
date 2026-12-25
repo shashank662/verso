@@ -180,11 +180,16 @@ final class SpeechWindow: FloatingPanel {
     let balloon = Balloon()
     private var offset: CGSize?
     private var prefersSide = false
-    private var stage: CGRect?
+    private var noteID: UUID?
+    private var room = CGRect.null
+    private var picture = CGRect.zero, stage: CGRect?
     private(set) var farewell = Farewell.leaves
 
-    func configure(_ prefs: Preferences, stage: CGRect?) {
-        self.stage = stage
+    func configure(_ prefs: Preferences, note: UUID?, icon: IconWindow) {
+        if note != noteID || offset != prefs.bubbleOffset { room = .null }
+        noteID = note
+        picture = icon.anchor
+        stage = icon.stage?.frame
         offset = prefs.bubbleOffset
         prefersSide = !prefs.poses.isEmpty
         farewell = Farewell(character: prefs.persona.appearanceName)
@@ -216,7 +221,16 @@ final class SpeechWindow: FloatingPanel {
         // Not while a hand has hold of it.
         guard let content = balloon.content, grip == nil else { return }
         content.layoutSubtreeIfNeeded()
-        let spot = Placement.speech(size: content.fittingSize, speaker: speaker, in: screen, avoiding: busy, offset: offset, prefersSide: prefersSide, stage: stage)
+        // Keep the room this message needed, in units of the icon. The stage already allows for both directions.
+        let scale = CGAffineTransform(translationX: picture.minX, y: picture.minY).scaledBy(x: picture.width, y: picture.height)
+        func place() -> Placement.Spot {
+            Placement.speech(size: content.fittingSize, speaker: speaker, in: screen, avoiding: busy, offset: offset, prefersSide: prefersSide, stage: room.isNull ? nil : room.applying(scale))
+        }
+        var spot = place()
+        if let stage, stage.insetBy(dx: -6, dy: -6).intersects(spot.box) {
+            room = room.union(stage.applying(scale.inverted()))
+            spot = place()
+        }
         let place = spot.box.insetBy(dx: -Balloon.room, dy: -Balloon.room)
         setFrame(place, display: false)
         balloon.point(at: CGPoint(x: spot.tip.x - place.minX, y: spot.tip.y - place.minY), side: spot.side)

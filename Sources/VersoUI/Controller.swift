@@ -262,8 +262,8 @@ public final class Controller {
             if isRecording { self?.perform([.listening], else: nil) } else { self?.iconWindow.endPerformance() }
             self?.updatePill()
         }
-        // An alert in the middle of a recording interrupts the listening only for a moment.
         iconWindow.onStageChanged = { [weak self] in self?.fitBubble() }
+        // An alert in the middle of a recording interrupts the listening only for a moment.
         iconWindow.onPerformed = { [weak self] in
             guard let self else { return }
             if voice.isRecording { perform([.listening], else: nil); return }
@@ -1375,7 +1375,7 @@ public final class Controller {
         // The next one pops up while the last one is still on its way out.
         if isAnother, !Motion.isReduced { window.part(thrown: push) }
         push = nil
-        window.configure(prefs, stage: iconWindow.stage?.frame)
+        window.configure(prefs, note: showing?.id, icon: iconWindow)
         window.say(host, accent: model.accent, tint: note.tint.map { NSColor($0) }, symbol: note.symbol, isNew: isSpoken, speaker: iconWindow.figure, in: area(for: iconWindow), avoiding: isCovered ? panel?.home : nil)
         if isSpoken { speak(for: note.speakingTime) }
         // Somebody who dresses up for the day needs no scenery.
@@ -1434,7 +1434,7 @@ public final class Controller {
 
     private func fitBubble() {
         guard let bubble, bubble.isVisible else { return }
-        bubble.configure(prefs, stage: iconWindow.stage?.frame)
+        bubble.configure(prefs, note: showing?.id, icon: iconWindow)
         bubble.fit(speaker: iconWindow.figure, in: area(for: iconWindow), avoiding: panel?.isOpen == true ? panel?.home : nil)
     }
 
