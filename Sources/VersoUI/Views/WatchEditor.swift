@@ -362,7 +362,7 @@ struct WatchEditor: View {
                 let hit = await Task.detached(priority: .userInitiated) { WatchJudge.judge(watch, .found(seen), now: .now).1 != nil }.value
                 if !Task.isCancelled { matches = hit }
             }
-            .padding(11).frame(maxWidth: .infinity, alignment: .leading).background(Theme.good.opacity(0.12), in: .rect(cornerRadius: 9))
+            .padding(11).frame(maxWidth: .infinity, alignment: .leading).background(Theme.good.opacity(Contrast.labelTint), in: .rect(cornerRadius: 9))
         case .same: EmptyView()
         case .offline: note("This Mac is offline, so it can’t be tested right now.")
         case .down(let reason, _), .unreadable(let reason): note(reason + ".")

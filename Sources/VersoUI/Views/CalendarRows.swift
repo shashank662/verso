@@ -88,7 +88,7 @@ private struct CalendarAccounts: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(account.title).font(Theme.strong).lineLimit(1)
-                if choice == nil { Text("New").font(Theme.smallStrong).foregroundStyle(model.accent.color).padding(.horizontal, 6).background(model.accent.color.opacity(0.13), in: .rect(cornerRadius: 5)) }
+                if choice == nil { Text("New").font(Theme.smallStrong).foregroundStyle(model.accent.color).padding(.horizontal, 6).background(model.accent.color.opacity(Contrast.labelTint), in: .rect(cornerRadius: 5)) }
                 Spacer(minLength: 8)
                 ForEach([("Personal", Profile.personal), ("Work", .work), ("Off", nil)] as [(String, Profile?)], id: \.0) { title, profile in
                     FilterChip(title: title, isOn: choice.map { $0.profile == profile } ?? false) { desk.claim([account], profile) }.accessibilityLabel("\(title), \(account.title), \(inside)")

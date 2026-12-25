@@ -246,7 +246,7 @@ struct CalendarView: View {
                         Circle().fill(filled[day] == nil ? .clear : model.accent.color).frame(width: 4, height: 4)
                     }
                     .foregroundStyle(day == selected ? model.accent.color : Theme.ink)
-                    .frame(maxWidth: .infinity).padding(.vertical, 3).background(day == selected ? model.accent.color.opacity(0.13) : .clear, in: .rect(cornerRadius: 8))
+                    .frame(maxWidth: .infinity).padding(.vertical, 3).background(day == selected ? model.accent.color.opacity(Contrast.labelTint) : .clear, in: .rect(cornerRadius: 8))
                 }
                 .buttonStyle(.plain).accessibilityLabel(heading(day, today) + (filled[day] == nil ? "" : ", has events"))
                 .accessibilityAddTraits(day == selected ? .isSelected : [])
