@@ -306,7 +306,8 @@ extension Drive {
             model.become("Robin")
             expect(model.isDressing, "a changed size is enough for another try")
             await eventually("a failed write leaves the previous version in place") { !model.isDressing }
-            expect(controller.store.problem == nil && controller.notes.first?.text.contains("save") == true && controller.notes.first?.text.contains("again") == true, "a failed save says what to do")
+            expect(controller.store.problem == nil && controller.notes.count == 1 && controller.notes.first?.title == "I couldn’t save Robin"
+                   && controller.notes.first?.text.contains("again") == true, "a failed save names the character and says what to do")
             controller.usePose(.done, nil)
             remove("Robin")
             expect(prefs.persona == taken && Preferences(store: controller.store).persona == taken && isTidy(), "failed refresh, clear and removal keep every file")
