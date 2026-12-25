@@ -242,7 +242,8 @@ final class CharacterImports {
 
         /// However many there are, it is one bubble, with what to do next in it.
         static func note(for warnings: [Warning]) -> SpeechNote? {
-            guard let first = warnings.first else { return nil }
+            let unsaved = warnings.filter { $0.problem == .save }
+            guard let first = unsaved.first ?? warnings.first else { return nil }
             let isOne = warnings.count == 1, who = WatchJudge.clip(first.name, to: 20)
             let files = warnings.flatMap { warning in warning.files.map { isOne ? $0 : "\(warning.name)/\($0)" } }
             let named = files.prefix(isOne ? 2 : 3).map { WatchJudge.clip($0, to: 30) }.joined(separator: ", ")
@@ -250,8 +251,14 @@ final class CharacterImports {
             var title = files.count == 1 ? "One picture can’t be used" : "\(files.count) pictures can’t be used"
             let text: String
             switch first.problem {
+            case .save:
+                let more = unsaved.count > 1 ? " + \(unsaved.count - 1)" : ""
+                title = "I couldn’t save \(WatchJudge.clip(who, to: more.isEmpty ? 17 : 12))\(more)"
+                if let file = files.first {
+                    let extra = files.count > 1 ? " + \(files.count - 1)" : ""
+                    text = "Replace \(WatchJudge.clip(file, to: 22))\(extra), then drop the folder again."
+                } else { text = "Please drop the folder again." }
             case _ where !isOne && !files.isEmpty: text = "Replace \(pictures), then drop the folder again."
-            case .save: (title, text) = ("Nothing has changed", "The pictures couldn’t be saved. Please try again.")
             case .missingIdle(let reason): (title, text) = ("\(who) can’t move in yet", pictures + " — " + WatchJudge.clip(reason.message, to: 90))
             case _ where files.count == 1 && first.reason != nil:
                 if first.problem == .unchanged { title = "\(who) stays as before" }

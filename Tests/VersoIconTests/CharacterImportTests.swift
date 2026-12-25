@@ -432,3 +432,16 @@ extension CharacterImportTests {
         #expect(try Set(files.contentsOfDirectory(atPath: home.icon.path)) == before)
     }
 }
+
+extension CharacterImportTests {
+    @Test func aFailedSaveIsNamedEvenWithOtherBadPictures() throws {
+        let failed = CharacterImports.Warning(name: "Sky", problem: .save, files: [])
+        let bad = CharacterImports.Warning(name: "Pip", problem: .hops, files: ["done.png"])
+        for warnings in [[failed], [failed, bad], [bad, failed]] {
+            let note = try #require(CharacterImports.Warning.note(for: warnings))
+            #expect(note.title.contains("Sky") && note.title.contains("save"))
+            #expect(note.text.contains("drop the folder again"))
+            if warnings.count > 1 { #expect(note.text.contains("Pip/done.png")) }
+        }
+    }
+}
