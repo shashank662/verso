@@ -207,7 +207,8 @@ struct DeploymentTests {
 
     @Test func separateActionsAndServiceNames() {
         for name in ["Setup, Build, Publish, and Deploy", "setup-and-deploy", "deploy-config-service", "config-service-deploy", "no-cache-deploy",
-                     "lock-and-deploy", "deploy-lock-service", "Build and Deploy", "Setup, Deploy", "Setup & Deploy", "cancel old runs + deploy", "deploy, config"] {
+                     "lock-and-deploy", "deploy-lock-service", "Build and Deploy", "Setup, Deploy", "Setup & Deploy", "cancel old runs + deploy", "deploy, config",
+                     "Setup Node, then deploy", "setup-ssh-then-deploy", "setup_then_deploy", "Setup env. Deploy", "Setup env | Deploy", "Cancel previous; deploy", "Setup → Deploy"] {
             var job = step(name)
             job.workflow = "Build and Deploy to GKE"
             #expect(judge("SUCCESS", [job]).word == "Deployed", "\(name)")
