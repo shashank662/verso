@@ -4,6 +4,16 @@ import Testing
 
 @MainActor @Suite("Store: projects, columns and tasks")
 final class BoardTests: HomeTest {
+    @Test func aFailedReadIsNotASavedEdit() throws {
+        let store = try openStore()
+        let id = try #require(store.addIssue(title: "old", project: store.projects[0].id))
+        store.finishIssue(id, now: .now - days(20)); try store.reloadAll()
+        var issue = try #require(store.issue(id))
+        issue.title = "typed just now"
+        try store.db.execute("ALTER TABLE steps RENAME TO elsewhere")
+        #expect(!store.updateIssue(issue) && store.problem != nil)
+    }
+
     private func titles(_ store: Store, _ column: Int) -> [String] { store.issues.filter { $0.columnID == column }.map(\.title) }
 
     // MARK: Projects

@@ -142,7 +142,12 @@ extension Store {
 
     /// Any task, however long ago it was finished.
     public func issue(_ id: Int) -> Issue? {
-        issues.first { $0.id == id } ?? (try? db.first(Self.issueFields + " AND i.id = ?", id, map: Self.issue)) ?? nil
+        do { return try readIssue(id) }
+        catch { problem = "That task couldn’t be read. Try again in a moment."; return nil }
+    }
+
+    private func readIssue(_ id: Int) throws -> Issue? {
+        try issues.first { $0.id == id } ?? db.first(Self.issueFields + " AND i.id = ?", id, map: Self.issue)
     }
 
     func insertIssue(title: String, project: Int, column: BoardColumn, kind: IssueKind, priority: Priority, labels: [String], due: Due?, details: String, person: String = "", now: Date) throws -> Int {
@@ -185,11 +190,11 @@ extension Store {
     /// Saves edits to a task's fields. Moving between columns is `moveIssue`.
     @discardableResult
     public func updateIssue(_ issue: Issue, now: Date = .now) -> Bool {
-        guard let old = self.issue(issue.id), old != issue else { return true }
-        let trimmed = issue.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let title = trimmed.isEmpty ? old.title : trimmed
-        let labels = Self.packed(issue.labels), person = People.clean(issue.person)
         let changed = write {
+            guard let old = try readIssue(issue.id), old != issue else { return false }
+            let trimmed = issue.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = trimmed.isEmpty ? old.title : trimmed
+            let labels = Self.packed(issue.labels), person = People.clean(issue.person)
             try db.run("UPDATE issues SET title = ?, details = ?, kind = ?, priority = ?, labels = ?, due = ?, person = ? WHERE id = ?",
                        title, issue.details, issue.kind.rawValue, issue.priority.rawValue, labels, issue.due?.text, person, issue.id)
             if old.priority != issue.priority { try log(issue.id, .change, "Priority: \(old.priority.label) → \(issue.priority.label)", now) }
