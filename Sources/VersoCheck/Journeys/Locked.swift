@@ -23,6 +23,7 @@ func sky() throws {
 
 extension Drive {
     static func locked() async throws {
+        try await interruptedDrags()
         let controller = try await makeController(demo: false), prefs = controller.prefs, home = controller.store.home
         let original = controller.iconWindow, icon = original.icon, screen = NSScreen.screens[0]
         let lock = controller.lockScreen, workspace = NotificationCenter()
@@ -186,4 +187,24 @@ extension Drive {
         expect(again.prefs.staysWhenLocked && again.store.setting("icon.locked") == "1", "the switch stays on across a restart")
         again.stop()
     }
+    private static func interruptedDrags() async throws {
+        let controller = try await makeController(demo: false), icon = controller.iconWindow.icon
+        defer { finish(controller) }
+        controller.prefs.wrapsUp = false
+        controller.start()
+        let start = CGPoint(x: controller.iconWindow.pictureFrame.midX, y: controller.iconWindow.pictureFrame.midY)
+        icon.press(at: start)
+        icon.drag(to: CGPoint(x: start.x - 120, y: start.y + 60), at: ProcessInfo.processInfo.systemUptime)
+        controller.lockChanged(true); controller.lockChanged(false)
+        controller.sleep(); controller.welcomeBack()
+        controller.say(SpeechNote(title: "Saved to Ideas", lasts: 1))
+        guard let bubble = controller.bubble, let note = controller.notes.first else { return expect(false, "he can speak again") }
+        expect(!icon.isHeld && bubble.isVisible, "losing a mouse-up doesn’t silence the figure")
+        controller.bubbleDragged(note, isOver: false, hand: start)
+        controller.bubbleDragged(note, isOver: false, hand: CGPoint(x: start.x - 100, y: start.y))
+        controller.lockChanged(true); controller.lockChanged(false)
+        expect(!bubble.isDragging && !controller.notes.isEmpty, "a lost mouse-up lets go without a flick")
+        await eventually("the timer still takes the message away") { controller.notes.isEmpty }
+    }
+
 }

@@ -466,6 +466,7 @@ enum Drive {
     // MARK: Watching
 
     static func watch() async throws {
+        try await sleepThatNeverCame()
         try await detailsOfAlert()
         try await clickingWithNews()
         let (controller, hands) = try await open(.watch)
@@ -1370,6 +1371,30 @@ enum Drive {
             store.watches.first?.state.value == "5" && store.unfinishedAnswers().isEmpty && !FileManager.default.fileExists(atPath: raw.path)
         }
         expect(hands.find("Turn them back on") == nil, "the offer goes away once watching")
+    }
+
+    private static func sleepThatNeverCame() async throws {
+        let controller = try await makeController(demo: false), store = controller.store
+        defer { finish(controller) }
+        (controller.prefs.usesBubble, controller.prefs.wrapsUp) = (true, false)
+        controller.start()
+        let id = store.addWatch(name: "Number", source: .command(line: "echo 5", pick: ""), rule: .above(10)) ?? 0
+        await eventually("watching") { store.watches.first?.state.value == "5" }
+        let soon = Date.now.addingTimeInterval(2)
+        if let reminder = store.addReminder(title: "Turn off the stove", due: nil) { store.snooze(reminder, until: soon) }
+        controller.sleep()
+        controller.iconWindow.icon.point(at: true); controller.iconWindow.icon.point(at: false)
+        expect(controller.ringTimer != nil, "hovering brings back the timer after a cancelled sleep")
+        await eventually("the reminder still rings") { controller.notes.contains { $0.title == "Turn off the stove" } }
+        controller.sleep()
+        controller.showPanel(.watch)
+        let before = store.watches.first?.checkedAt
+        controller.engine.checkNow(id)
+        await eventually("opening Watch wakes the engine") { store.watches.first?.checkedAt != before }
+        controller.sleep()
+        let last = store.watches.first?.checkedAt
+        controller.model.checkNow(id)
+        await eventually("Check now wakes it even if Watch stayed open") { store.watches.first?.checkedAt != last }
     }
 
 }

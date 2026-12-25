@@ -269,7 +269,7 @@ final class SpeechWindow: FloatingPanel {
     var isDragging: Bool { grip != nil }
     private var speed = HandSpeed()
 
-    private func letGoOfIt() { grip = nil }
+    func letGoOfIt() { grip = nil }
 
     /// Follows the hand exactly.
     func drag(to hand: CGPoint, at time: TimeInterval) {

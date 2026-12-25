@@ -159,7 +159,7 @@ struct WatchRow: View {
         .onTapGesture(perform: open)
         .overlay(alignment: .bottomTrailing) {
             RowButtons(when: isHovering) {
-                if model.resumeAfterCrash == nil, !watch.source.isInstant, !watch.paused, model.engine.waits(watch) == nil { IconButton(symbol: "arrow.clockwise", name: "Check now") { model.engine.checkNow(watch.id) } }
+                if model.resumeAfterCrash == nil, !watch.source.isInstant, !watch.paused, model.engine.waits(watch) == nil { IconButton(symbol: "arrow.clockwise", name: "Check now") { model.checkNow(watch.id) } }
                 if let server = watch.pinServer, let forge = watch.source.forge { IconButton(symbol: "pin", name: "\(forge.runs) of \(watch.name)…") { model.pickPipeline(server) } }
                 IconButton(symbol: watch.paused ? "play" : "pause", name: watch.paused ? "Resume" : "Pause") { var changed = watch; changed.paused.toggle(); model.store.updateWatch(changed) }
                 LabelButton(labels: watch.labels, known: model.store.allLabels) { var changed = watch; changed.labels = $0; model.store.updateWatch(changed) }

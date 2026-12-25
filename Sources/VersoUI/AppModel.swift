@@ -99,6 +99,8 @@ public final class AppModel {
     var refusedShortcuts: Set<Shortcut.Action> = []
 
     // Things only the app itself can do.
+    @ObservationIgnored var onActivity: () -> Void = {}
+    func checkNow(_ id: Int) { onActivity(); engine.checkNow(id) }
     @ObservationIgnored var tabChanged: () -> Void = {}
     @ObservationIgnored var closePanel: () -> Void = {}
     @ObservationIgnored var askToNotify: () -> Void = {}

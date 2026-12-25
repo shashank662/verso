@@ -548,6 +548,14 @@ final class IconView: NSView {
 
     // MARK: Moving by itself
 
+    /// The system took the release. Set it down without throwing it or treating the press as a click.
+    func cancelPress() {
+        guard pressedAt != nil else { return }
+        let moved = isDragging || wasFlying
+        (pressedAt, isDragging, isStretched) = (nil, false, false)
+        if moved { halt(); onMoved() }
+    }
+
     /// In a hand, or on its way after it was let go.
     var isHeld: Bool { isDragging || flight != nil }
     /// How fast it is moving by itself, in points a second.

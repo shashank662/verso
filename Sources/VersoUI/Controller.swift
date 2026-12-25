@@ -167,7 +167,7 @@ public final class Controller {
     }
 
     private func startWatching() {
-        guard !isCareful, !isWatching, !isStopped else { return }
+        guard !isCareful, !isWatching, !isStopped, !isSleeping else { return }
         isWatching = true
         engine.start()
         model.calendars.start()
@@ -208,9 +208,10 @@ public final class Controller {
 
     private func connect() {
         let icon = iconWindow.icon
-        icon.onClick = { [weak self] in self?.lockScreen.check(); self?.togglePanel() }
+        icon.onClick = { [weak self] in self?.resumeIfNeeded(); self?.lockScreen.check(); self?.togglePanel() }
         icon.onDragStart = { [weak self] in
             guard let self else { return }
+            resumeIfNeeded()
             lockScreen.check()
             closePanel(); makeWay(briefly: true); putWindowsAway(); clearScenery()
             isCarried = true
@@ -219,7 +220,7 @@ public final class Controller {
         icon.onMoved = { [weak self] in self?.iconMoved() }
         // Past the middle he turns at once, and not only when he has landed.
         icon.onTravel = { [weak self] in self?.faceIcon() }
-        icon.onHover = { [weak self] isHovering in self?.motion?.isHovering = isHovering; self?.prepare(isHovering); if isHovering { self?.lockScreen.check(); self?.wakeUp() } }
+        icon.onHover = { [weak self] isHovering in self?.motion?.isHovering = isHovering; self?.prepare(isHovering); if isHovering { self?.resumeIfNeeded(); self?.lockScreen.check(); self?.wakeUp() } }
         icon.onPicture = { [weak self] in self?.useIcon($0) }
         icon.onFolder = { [weak self] in self?.learnMoves(in: $0) }
         icon.onText = { [weak self] text in
@@ -227,8 +228,9 @@ public final class Controller {
             lastProblem = nil    // A new drop deserves an answer even during a run of failed background saves.
             if model.addIdea(text) { say(SpeechNote(title: "Saved to Ideas", text: WatchJudge.clip(text, to: 120), lasts: 3, sign: Pose.idea.symbol)) }
         }
-        icon.makeMenu = { [weak self] in self?.lockScreen.check(); return self?.menu() ?? NSMenu() }
+        icon.makeMenu = { [weak self] in self?.resumeIfNeeded(); self?.lockScreen.check(); return self?.menu() ?? NSMenu() }
 
+        model.onActivity = { [weak self] in self?.resumeIfNeeded() }
         model.closePanel = { [weak self] in self?.closePanel() }
         // The window stays exactly as it is, whichever tab is open.
         model.tabChanged = { [weak self] in if self?.panel?.isOpen == true { self?.showNote() } }
@@ -518,8 +520,15 @@ public final class Controller {
         }
     }
 
+    private func releaseIfNeeded() {
+        guard isTest || NSEvent.pressedMouseButtons == 0 else { return }
+        iconWindow.icon.cancelPress()
+        if bubble?.isDragging == true { bubble?.letGoOfIt(); fitBubble() }
+    }
+
     func lockChanged(_ isLocked: Bool) {
-        guard isLocked else { lockScreen.unlock(); return }
+        releaseIfNeeded()
+        guard isLocked else { lockScreen.unlock(); resumeIfNeeded(); return }
         guard prefs.staysWhenLocked, iconWindow.isVisible, !isStopped else { lockScreen.hide(); return }
         lockScreen.show(iconWindow, movement: prefs.motion)
     }
@@ -531,6 +540,7 @@ public final class Controller {
             }
         }
         on(.default, [NSApplication.didChangeScreenParametersNotification]) { controller in
+            controller.releaseIfNeeded()
             controller.clearScenery()
             controller.placeIcon()
             controller.closePanel()
@@ -550,11 +560,10 @@ public final class Controller {
         }
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.willSleepNotification]) { $0.sleep() }
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.didWakeNotification]) { controller in
-            controller.model.pins?.wake()
-            controller.phone.wake()    // before anything that came due in the meantime
-            controller.lookAtClock(); controller.engine.wake(); controller.tidyOncePerDay(); controller.celebrate()
-            if controller.panel?.isOpen == true { controller.startClock() }
-            Task { await controller.refreshPermission() }
+            controller.releaseIfNeeded()
+            controller.resumeIfNeeded()
+            controller.tidyOncePerDay()
+            controller.celebrate()
         }
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.accessibilityDisplayOptionsDidChangeNotification]) { $0.displayOptionsChanged() }
         on(.default, [.NSProcessInfoPowerStateDidChange]) { $0.planMoves() }
@@ -570,9 +579,25 @@ public final class Controller {
         stepBack()
     }
 
+    private var isSleeping = false
+
+    /// A cancelled sleep has no matching wake notification. One sign of life is enough.
+    private func resumeIfNeeded() {
+        guard isSleeping, !isStopped else { return }
+        isSleeping = false
+        if !isCareful { model.pins?.wake() }
+        phone.wake()    // before anything that came due in the meantime
+        lookAtClock()
+        if isWatching { engine.wake() } else { startWatching() }
+        if panel?.isOpen == true { startClock() }
+        Task { await refreshPermission() }
+    }
+
     /// Nothing runs while the lid is closed, not even in the short moments macOS wakes up by itself. Reminders are
     /// already with macOS, which shows them on waking.
     func sleep() {
+        releaseIfNeeded()
+        isSleeping = true
         model.flush()
         prefs.flush()
         if voice.isRecording { voice.stop() }
@@ -1157,6 +1182,7 @@ public final class Controller {
     func togglePanel() { panel?.isOpen == true ? closePanel() : showPanel() }
 
     func showPanel(_ tab: AppModel.Tab? = nil, settings: Bool = false, alerts: Bool = false) {
+        resumeIfNeeded()
         model.now = .now
         if settings { model.isSearching = false; model.showsSettings = true }
         else if alerts || ((tab == nil || tab == .watch) && model.alerts.contains(where: { !$0.seen })) { model.showAlerts() }
@@ -1296,6 +1322,7 @@ public final class Controller {
     }
 
     func showCapture(_ kind: AppModel.CaptureKind = .idea) {
+        resumeIfNeeded()
         closePanel()
         makeWay(briefly: true)
         model.now = .now
@@ -1324,6 +1351,7 @@ public final class Controller {
     }
 
     func toggleVoice() {
+        resumeIfNeeded()
         voice.toggle()
         updatePill()
     }
@@ -1901,6 +1929,7 @@ public final class Controller {
 
     /// Glad to see somebody again after a while. Only with an animation for it, and when there is nothing more important to say.
     func welcomeBack(now: Date = .now) {
+        resumeIfNeeded()
         defer { leftAt = nil }
         guard let leftAt, now.timeIntervalSince(leftAt) > 30 * 60, open.isEmpty, panel?.isOpen != true, !voice.isRecording else { return }
         perform([.hello], else: nil)
