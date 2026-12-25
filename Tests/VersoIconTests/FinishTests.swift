@@ -198,3 +198,36 @@ private func brightestFringe(_ image: CGImage) -> Int {
         #expect(try #require(icon).images.count == 90 && time < .seconds(30))
     }
 }
+
+extension CartoonTests {
+    @Test func theFinishStaysInAMove() throws {
+        try inFolder { folder in
+            func figure(_ arm: Double) -> CGImage {
+                draw(300, 400) { pen in
+                    pen.box(rgb(0x3355AA), 90, 180, 120, 200); pen.disc(rgb(0xE8A070), 150, 110, 80)
+                    for x in [120.0, 180] { pen.disc(rgb(0x201020), x, 100, 9) }
+                    pen.box(rgb(0xD04040), 200, 200 + arm, 60, 24)
+                    pen.setBlendMode(.sourceAtop); pen.noise(300, 400, strength: 0.35, step: 3)
+                }
+            }
+            let idle = folder.appending(path: "idle.rest.png"), move = folder.appending(path: "done.png")
+            try SpriteSheet.write([(figure(0), 1)], to: idle)
+            try SpriteSheet.write((0..<7).map { (figure(Double($0) * 8), 0.14) }, to: move)
+            func rough(_ image: CGImage) -> Double {
+                // Texture on the body: a cartoon has next to none.
+                let p = Pixels(image); var sum = 0.0, n = 0.0
+                for y in p.height * 55 / 100..<p.height * 85 / 100 { for x in p.width * 38 / 100..<p.width * 58 / 100 { sum += abs(Double(p[x, y].brightness - p[x + 1, y].brightness)); n += 1 } }
+                return sum / n
+            }
+            for cartoon in [false, true] {
+                let rest = try Resting.load(idle, size: 90, scale: 2, cartoon: cartoon, drawingsOnly: true)
+                let act = try Act.load(move, pose: .done, size: 90, scale: 2, takingOverFrom: IconView.stance(of: rest, at: 90), like: idle, cartoon: cartoon)
+                if cartoon {
+                    #expect(rough(act.frames.images[0]) < rough(rest.images[0]) * 2)
+                    let rim = Pixels(act.frames.images[0]).all.count { $0.a > 240 && $0.r > 235 && $0.g > 230 && $0.b > 215 }
+                    #expect(rim > 0)
+                }
+            }
+        }
+    }
+}

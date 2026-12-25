@@ -118,6 +118,11 @@ struct SmoothTests {
 
     @Test func names() {
         let first = job(URL(filePath: "/tmp"))
+        // Existing films survive the update, except for moves drawn without their cartoon finish.
+        #expect(first.name == "d1e73977c1f19b50c4d7db9edc8af14798d773ddf49b3276ff1236ca19ecbb87")
+        var cartoon = first
+        cartoon.cartoon = true
+        #expect(cartoon.name != "cc3f211cb52675aaf50e8c5c88e2c55de6c1b9e5b8fff6228178b2785516cb73")
         var names = Set([first.name])
         var a = first; a.idle = "new.png"; names.insert(a.name)
         a = first; a.outfit = "hat.png"; names.insert(a.name)

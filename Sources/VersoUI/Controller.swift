@@ -748,7 +748,7 @@ public final class Controller {
     private func applyLook() {
         let wasSolid = Look.shared.isSolid
         Look.shared.use(prefs.theme, opacity: Glass.opacity(chosen: prefs.opacity))
-        let accent = (prefs.accentFromIcon ? iconAccent : nil) ?? Look.shared.accent
+        let accent = (prefs.accentFromIcon ? iconAccent?.checked(on: Look.shared.tones) : nil) ?? Look.shared.accent
         if model.accent != accent { model.accent = accent }
         let appearance: NSAppearance? = switch prefs.appearance {
         case .system: nil
@@ -1010,7 +1010,7 @@ public final class Controller {
                     return Act.gesture(drawings.frames, stance: stance)
                 }
                 guard let name else { return nil }
-                return try? Act.load(folder.appending(path: name), pose: pose, size: size, scale: scale, takingOverFrom: stance, like: idle)
+                return try? Act.load(folder.appending(path: name), pose: pose, size: size, scale: scale, takingOverFrom: stance, like: idle, cartoon: cartoon)
             }.value
             guard let self, !Task.isCancelled else { return }
             actLoad = nil

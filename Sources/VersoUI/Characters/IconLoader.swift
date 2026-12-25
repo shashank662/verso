@@ -97,18 +97,33 @@ public enum IconLoader {
     static func load(_ url: URL, size: CGFloat, scale: CGFloat, background: IconBackground, cartoon: Bool, upscaling: Bool) throws -> IconFrames {
         let longest = Double(size * scale), side = longest.isFinite ? Int(min(max(longest.rounded(), 1), maxSide)) : 1
         // Everything but the result is gone when this returns, even on threads that don't clean up after themselves.
-        let (images, durations) = try autoreleasepool { try frames(of: read(url), side: side, background: background, cartoon: cartoon, keepPoses: Resting.applies(to: url), upscaling: upscaling) }
-        return IconFrames(images: images, durations: durations, scale: scale.isFinite && scale > 0 ? scale : 1)
+        let (images, durations, density) = try autoreleasepool { try frames(of: read(url), side: side, background: background, cartoon: cartoon, keepPoses: Resting.applies(to: url), upscaling: upscaling) }
+        return IconFrames(images: images, durations: durations, scale: (scale.isFinite && scale > 0 ? scale : 1) * density)
     }
 
-    private static func frames(of file: Picture, side limit: Int, background: IconBackground, cartoon: Bool, keepPoses: Bool, upscaling: Bool) throws -> ([CGImage], [Double]) {
+    private static func frames(of file: Picture, side limit: Int, background: IconBackground, cartoon: Bool, keepPoses: Bool, upscaling: Bool) throws -> ([CGImage], [Double], CGFloat) {
         let reel = try Reel(file, side: limit)
         let survey = try Survey(of: reel, removing: background == .remove, keepPoses: keepPoses)
         guard !survey.box.isEmpty else { throw IconProblem.unreadable }
 
-        let side = upscaling ? limit : min(limit, max(survey.box.width, survey.box.height))
+        let requested = upscaling ? limit : min(limit, max(survey.box.width, survey.box.height))
+        func stamp(at side: Int) -> Stamp {
+            Stamp(survey.box, side: side, circle: background == .circle, rim: cartoon && survey.isCutOut ? Cartoon.rim(at: side) : 0, space: reel.space)
+        }
+        var side = requested
+        // Short sequences have a script. Keep every beat and the same size in points,
+        // reducing only the pixel density when even the padded rows would be too large.
+        if survey.shots.count <= 16, stamp(at: requested).bytes * survey.shots.count > maxDecodedBytes {
+            let budget = maxDecodedBytes / max(1, survey.shots.count)
+            var low = 1, high = requested
+            while low < high {
+                let candidate = (low + high + 1) / 2
+                if stamp(at: candidate).bytes <= budget { low = candidate } else { high = candidate - 1 }
+            }
+            side = low
+        }
         let artist = cartoon ? Cartoon(space: reel.space, side: side) : nil
-        let stamp = Stamp(survey.box, side: side, circle: background == .circle, rim: survey.isCutOut ? artist?.rim ?? 0 : 0, space: reel.space)
+        let stamp = stamp(at: side)
         let shots = thin(survey.shots, to: min(maxFrames, max(1, maxDecodedBytes / stamp.bytes)))
         var images: [CGImage] = [], durations: [Double] = []
         var last: Data?
@@ -124,7 +139,7 @@ public enum IconLoader {
                 durations.append(shot.duration)
             }
         }
-        return (images, durations)
+        return (images, durations, CGFloat(side) / CGFloat(requested))
     }
 
     /// Keep the bytes we checked. A link may vanish or be redirected between checking and copying.
@@ -719,13 +734,13 @@ private final class Cartoon {
     /// The width of a thin line, in pixels of the icon. Grows with it, so a picture looks the same at every size.
     private let line: Double
     /// A dark line and a light one around it.
-    var rim: Double { line * 3 }
+    static func rim(at side: Int) -> Double { max(Double(side) / 144, 0.85) * 3 }
 
     init(space: CGColorSpace, side: Int) {
         self.space = space
         // Beyond this size the graphics memory needed would get out of hand, and enlarged paint still looks like paint.
         zoom = min(3, 1200 / Double(side))
-        line = max(Double(side) / 144, 0.85)
+        line = Self.rim(at: side) / 3
         // Brightness steps and lines are judged the way eyes do, so the numbers must not be converted to linear light.
         context = CIContext(options: [.workingColorSpace: space, .cacheIntermediates: false, .memoryTarget: 64])
     }
@@ -1074,5 +1089,14 @@ private enum FileCheck {
                   let length = read(lengths.first + i * lengths.size, lengths.size), offset <= bytes.count - length else { return false }
         }
         return true
+    }
+}
+
+extension Accent {
+    /// Keep the colour sampled from the picture so changing the theme can start afresh.
+    func checked(on tones: Tones) -> Accent {
+        let side = tones.light
+        let value = Contrast.legibleOnOwnTint(Theme.rgb(light), on: [side.ground, side.raised], hover: side.hover)
+        return Accent(light: Theme.hex(value), dark: dark)
     }
 }

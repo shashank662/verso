@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import QuartzCore
@@ -250,5 +251,49 @@ private func plain(_ colour: Int, _ width: Int = 80, _ height: Int = 60) -> CGIm
         let icon = try load(gif([plain(0xFFFFFF), plain(0xFFFFFE), plain(blue), plain(blue - 1)], [0.1, 0.1, 0.1, 0.1]))
         let accent = try #require(IconLoader.accent(of: icon)?.light.components)
         #expect(accent[2] > accent[0] && accent[2] > accent[1])
+    }
+}
+
+extension TimingTests {
+    @Test func sevenDrawingsStaySeven() throws {
+        try inFolder { folder in
+            for share in [0.6, 0.45, 0.35, 0.28] {
+                // A figure that takes up this much of the height, with something high above it in one of the drawings.
+                let frames = (0..<7).map { i in
+                    draw(512, 512) { pen in
+                        pen.box(rgb(0x3355AA), 206 + Double(i) * 3, 500 - 480 * share, 100, 480 * share)
+                        if i == 3 { pen.box(rgb(0xE84040), 10, 12, 480, 10) }
+                    }
+                }
+                let move = folder.appending(path: "rocket.png")
+                try SpriteSheet.write(SpriteSheet.sequence(frames, for: .christmas), to: move)
+                for size in [76.0, 120, 160] {
+                    let act = try Act.load(move, pose: .christmas, size: size, scale: 2, takingOverFrom: Stance(height: size * 0.95, bottom: 2, middle: size / 2))
+                    #expect(act.frames.images.reduce(0) { $0 + $1.bytesPerRow * $1.height } <= IconLoader.maxDecodedBytes)
+                    #expect(act.body != nil)
+                    #expect(act.frames.images.count == 7, "size \(size), share \(share)")
+                }
+            }
+        }
+    }
+}
+
+extension AccentTests {
+    @Test func aColourFromTheIconReadsOnEveryTheme() throws {
+        for step in 0..<36 {
+            let color = NSColor(hue: Double(step) / 36, saturation: 0.85, brightness: 0.9, alpha: 1)
+            let frames = IconFrames(images: [draw(40, 40) { $0.disc(color.cgColor, 20, 20, 18) }], durations: [0], scale: 1)
+            let pair = try #require(IconLoader.accent(of: frames))
+            let accent = try Accent(light: #require(NSColor(cgColor: pair.light)), dark: #require(NSColor(cgColor: pair.dark)))
+            for palette in Palette.all {
+                let tones = Tones(palette), checked = accent.checked(on: tones)
+                #expect(checked.dark == accent.dark)
+                for ground in [tones.light.ground, tones.light.raised] {
+                    let text = Theme.rgb(checked.light)
+                    #expect(Contrast.ratio(text, Contrast.mix(ground, text, Contrast.labelTint)) >= 4.5)
+                }
+                #expect(Contrast.ratio(Theme.rgb(checked.light), tones.light.hover) >= 4.5)
+            }
+        }
     }
 }

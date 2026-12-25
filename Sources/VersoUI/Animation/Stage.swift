@@ -56,8 +56,8 @@ struct Act: Sendable {
 
     /// Makes the figure as tall as the one it takes over from and puts it on the same spot. Fitted into the icon's square
     /// like any other picture, it would shrink whenever there is a sword or a jump in one of the frames.
-    static func load(_ url: URL, pose: Pose? = nil, size: CGFloat, scale: CGFloat, takingOverFrom usual: Stance, like idle: URL? = nil) throws -> Act {
-        var frames = try IconLoader.load(url, size: size, scale: scale, background: .keep)
+    static func load(_ url: URL, pose: Pose? = nil, size: CGFloat, scale: CGFloat, takingOverFrom usual: Stance, like idle: URL? = nil, cartoon: Bool = false) throws -> Act {
+        var frames = try IconLoader.load(url, size: size, scale: scale, background: .keep, cartoon: cartoon)
         // One that somebody brought along can be any length.
         let limit = pose?.rounds.map { Pose.longest / Double($0) } ?? .infinity
         frames = frames.hurried(within: limit)
@@ -69,7 +69,7 @@ struct Act: Sendable {
         if let idle, let pose, Pose.festive.contains(pose), Resting.applies(to: idle), let first = try? Outfit.pictures(url).first, let face = try? Outfit.pictures(idle) { body = Outfit.body(in: first, like: face) ?? 1 }
         let factor = min(max(usual.height / (own.height * body), 0.4), 4)
         if abs(factor - 1) > (carry == nil ? 0.02 : 0.005) {
-            frames = try IconLoader.load(url, size: size * factor, scale: scale, background: .keep).hurried(within: limit)
+            frames = try IconLoader.load(url, size: size * factor, scale: scale, background: .keep, cartoon: cartoon).hurried(within: limit)
             own = Stance(of: frames, carry: carry) ?? own
         }
         // The moves are written for the seven pictures of a sheet. An animation from somewhere else has its own.

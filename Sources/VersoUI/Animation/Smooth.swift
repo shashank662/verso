@@ -90,6 +90,7 @@ struct SmoothJob: Codable, Hashable, Sendable {
         // Refit transitions made from the older, softer resting pictures.
         if idle.hasSuffix(Resting.mark) { parts.append("rest-2") }
         if pose == Pose.held.rawValue { parts.append("face-fit-1") }
+        if cartoon, move != nil { parts.append("cartoon-1") }
         return SHA256.hash(data: Data(parts.joined(separator: "\0").utf8)).map { String(format: "%02x", $0) }.joined()
     }
     var file: URL { home.ready.appending(path: name + ".plist") }

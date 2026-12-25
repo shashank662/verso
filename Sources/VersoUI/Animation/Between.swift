@@ -132,7 +132,7 @@ extension SmoothJob {
         if let move, let occasion = pose.flatMap(Pose.init) {
             let source = home.icon.appending(path: move)
             guard let limit = IconLoader.drawingSize(source) else { throw IconProblem.unreadable }
-            let act = try Act.load(source, pose: occasion, size: size, scale: 2, takingOverFrom: stance, like: url)
+            let act = try Act.load(source, pose: occasion, size: size, scale: 2, takingOverFrom: stance, like: url, cartoon: cartoon)
             let originals = act.frames.images
             let beats = originals.count == 1 ? [2.5 / Double(occasion.rounds ?? 1)] : act.frames.durations
             guard beats.count <= 16, beats.allSatisfy({ $0 > 0 && $0 <= 3600 }) else { throw IconProblem.unreadable }
@@ -149,7 +149,7 @@ extension SmoothJob {
             for (i, image) in originals.enumerated() { drawings[i+1] = try Self.draw(image, in: box, on: frame.size) }
             let factor = min(2, CGFloat(limit) / max(box.width, box.height))
             if factor != 1 {
-                let big = try IconLoader.load(source, size: max(box.width, box.height) * factor, scale: 1, background: .keep)
+                let big = try IconLoader.load(source, size: max(box.width, box.height) * factor, scale: 1, background: .keep, cartoon: cartoon)
                 if big.images.count == originals.count {
                     let zoom = CGAffineTransform(scaleX: factor, y: factor), canvas = frame.size.applying(zoom)
                     large[0] = try Self.draw(still, in: idleBox.applying(zoom), on: canvas)
