@@ -108,6 +108,7 @@ extension EnvironmentValues {
 /// devices send separate single clicks, so remember the spot even when the count resets.
 @MainActor struct RowClick {
     private static var clicks = RowClick()
+    private static let latest: TimeInterval = 1
     private var seen: TimeInterval?
     private var last: (window: Int, point: CGPoint, time: TimeInterval)?
 
@@ -119,7 +120,8 @@ extension EnvironmentValues {
 
     mutating func accepts(window: Int, point: CGPoint, time: TimeInterval, count: Int, now: TimeInterval, interval: TimeInterval) -> Bool {
         // Accessibility presses have no event. AppKit may still be holding the last mouse-up.
-        guard (0...0.1).contains(now - time), time != seen else { return true }
+        // A busy Mac hands over a real click late, and then it still has to count.
+        guard (0...Self.latest).contains(now - time), time != seen else { return true }
         seen = time
         if let last, last.window == window, time - last.time < interval,
            count > 1 || hypot(point.x - last.point.x, point.y - last.point.y) <= 3 { return false }

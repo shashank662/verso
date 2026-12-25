@@ -15,6 +15,9 @@ struct RowClickTests {
         #expect(press(1.1, 2, now: 1.12))
         #expect(press(1.2, 3, now: 3))
         #expect(press(1.2, 3, now: 4))
+        // Deleting took a moment, so the second click of the pair is only handled half a second later.
+        #expect(press(5, 1, now: 5.4))
+        #expect(!press(5.2, 2, now: 5.7))
     }
 
     @Test func onlyAcceptedClicksStartTheInterval() {
