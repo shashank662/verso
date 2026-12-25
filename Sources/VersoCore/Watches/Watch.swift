@@ -111,6 +111,13 @@ public struct Watch: Identifiable, Hashable, Sendable {
     }
 
     public var hasHeaders: Bool { headerVersion > 0 }
+
+    /// Whether nobody has changed it since. What a check finds meanwhile makes no difference.
+    public func isSetUp(like other: Watch) -> Bool {
+        var same = other
+        (same.state, same.checkedAt, same.nextCheckAt) = (state, checkedAt, nextCheckAt)
+        return same == self
+    }
 }
 
 /// What a watch remembers between checks. Saved together with the alert it causes, so a crash can neither

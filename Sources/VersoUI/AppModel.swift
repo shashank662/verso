@@ -670,11 +670,7 @@ public final class AppModel {
     private(set) var changingWatches = Set<Int>()
 
     /// Checks can finish during a Keychain command. Only an edit invalidates the request.
-    private func unchanged(_ watch: Watch) -> Bool {
-        guard let now = store.watches.first(where: { $0.id == watch.id }) else { return false }
-        return now.name == watch.name && now.source == watch.source && now.rule == watch.rule && now.every == watch.every
-            && now.labels == watch.labels && now.paused == watch.paused && now.mutedUntil == watch.mutedUntil && now.headerVersion == watch.headerVersion
-    }
+    private func unchanged(_ watch: Watch) -> Bool { store.watches.contains { $0.isSetUp(like: watch) } }
 
     /// The same tab can be showing a different draft, or a list behind Settings.
     private func watchPageStillHere() -> () -> Bool {
