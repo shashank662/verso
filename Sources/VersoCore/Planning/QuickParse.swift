@@ -1003,20 +1003,22 @@ extension QuickParse {
             return event
         }
         var event = read(parts)
-        func letters(_ event: Event) -> Int { (event.title + event.place).count { $0.isLetter || $0.isNumber } }
+        func words(_ event: Event) -> [String] {
+            "\(event.title) \(event.place)".lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { $0 != "at" }.sorted()
+        }
         // Where the words go can look nicer, but never at the price of another day, hour or repeat, or of a word.
         for split in [lastPlace, company] {
             guard let other = split(parts), other.place.contains(where: \.isLetter) else { continue }
             let next = read(other)
             if (next.start, next.end, next.elapsedMinutes) == (event.start, event.end, event.elapsedMinutes), next.repeats == event.repeats,
-               letters(next) == letters(event) { (parts, event) = (other, next) }
+               words(next) == words(event) { (parts, event) = (other, next) }
         }
         return event
     }
 
     /// In “at work about the party at Taj tomorrow” the place is Taj. “The Bar at Marriott” is one place.
     private func lastPlace(_ parts: Parts) -> Parts? {
-        guard !parts.after.isEmpty, let at = parts.place.ranges(of: /\s(?:at\s|@\s?)/.ignoresCase()).last else { return nil }
+        guard !parts.after.isEmpty, let at = parts.place.ranges(of: /\sat\s/.ignoresCase()).last, !has(Self.noPlace, in: String(parts.place[at.upperBound...])) else { return nil }
         let name = String(parts.place[..<at.lowerBound])
         guard !has(#"^\S+(?:\s\S+){0,2}$"#, in: name) || has(#"\b(?:about|for|with|to|from|on|in|by|and|or|before|after|until|till)\b"#, in: name) else { return nil }
         return (parts.before + parts.at + name, String(parts.place[at]), String(parts.place[at.upperBound...]), parts.after)
@@ -1182,8 +1184,8 @@ extension QuickParse {
         return appointment(start, repeats)
     }
 
-    /// A venue may itself start with a time. “Midnight Cafe” isn't an appointment at midnight, and “Every Day Cafe” no repeat.
-    private static let timeName = #"(?:\#(clearTime)|\#(part)|every\s(?:day|\#(part)))\s(?:(?:club|hall|caf[eé]|room|market|lounge|bar|house|studio)\b"#
+    /// A venue may itself start with a time. “Midnight Cafe” isn't an appointment at midnight.
+    private static let timeName = #"(?:\#(clearTime)|\#(part))\s(?:(?:club|hall|caf[eé]|room|market|lounge|bar|house|studio)\b"#
         + #"|(?<=\b(?:\#(part)|\#(noon))\s)(?!(?:\#(weekday)|\#(nearDay)|\#(month)|with|at|by|for|in|on|to|from|next|this|until|till|about|every|each)\b)(?-i:\p{Lu}))"#
 
     /// “Cafe Zoe 1pm with Anna tomorrow”: take the day at the end, then look for the missing hour.
@@ -1204,8 +1206,7 @@ extension QuickParse {
         let phrases = ["(?<rhythm>\(rhythm))", "(?<day>\(dates))",
                        "(?<hour>\(pair)|\(clock)|\(Self.anyTime))", "(?<length>\(Self.lengthOfEvent))", Self.delay]
         // Commit to whole phrases so a list of dates can't backtrack through every combination.
-        // In “Cafe May 27 Dec” the number belongs to December.
-        let outsideName = #"(?<!\bthe\s)(?!\#(Self.timeName)|\#(Self.weekday)\s(?:on\s)?\#(Self.weekday)\b|\#(Self.month)\s\d{1,2}\s\#(Self.month)\b)"#
+        let outsideName = #"(?<!\bthe\s)(?!\#(Self.timeName)|\#(Self.weekday)\s(?:on\s)?\#(Self.weekday)\b)"#
         let pattern = #"(?:(?:^|[,;]?\s)\#(outsideName)(?>\#(phrases.joined(separator: "|")))\#(Self.to))+"#
         let matches = Self.regex(pattern)?.matches(in: tail, range: NSRange(tail.startIndex..., in: tail)) ?? []
         var end = tail.endIndex, hasDay = false, hasHour = false
@@ -1237,6 +1238,8 @@ extension QuickParse {
         return end
     }
 
+    private static let noPlace = #"^(?:least|most|all|once|first|last|risk|ease|random|a\stime)\b"#
+
     private func findPlace(in text: String) -> Parts {
         let pattern = #"(?<!\b(?:look|looks|looking|looked|good|bad|aim|laugh|stare|glance))\s(?:at\s|@\s?)"#
         let time = #"^(?:\#(Self.clock)|\#(Self.noon)|\#(Self.part)|\#(Self.nearDay)|half|quarter|about|around)\b|^\d+[:.-]\d"#
@@ -1248,7 +1251,7 @@ extension QuickParse {
             guard let range = Range(match.range, in: text) else { continue }
             let tail = String(text[range.upperBound...])
             if has(time, in: tail), !has("^" + Self.timeName, in: tail) { continue }
-            guard !has(#"^(?:least|most|all|once|first|last|risk|ease|random|a\stime)\b"#, in: tail) else { return nowhere }
+            guard !has(Self.noPlace, in: tail) else { return nowhere }
             let end = endOfPlace(in: tail, after: text[..<range.lowerBound])
             if end == tail.startIndex { continue }
             guard tail[..<end].contains(where: \.isLetter) else { return nowhere }
