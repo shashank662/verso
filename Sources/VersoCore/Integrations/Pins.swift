@@ -119,7 +119,16 @@ public struct Pin: Hashable, Codable, Sendable {
         /// “Setup and deploy” does both. “Setup deploy” only gets it ready, and “can I deploy” only asks.
         static func qualifiesDeployment(_ action: String, bridge: Bool) -> Bool {
             func qualifies(_ word: String) -> Bool { qualifiers.contains(word) && !(bridge && word == "trigger") }
-            return action.replacing(/[&+]/, with: " and ").replacing(". ", with: ",").split { ",;|→".contains($0) }.contains { part in
+            func holds(_ i: Int, _ words: [String]) -> Bool {
+                let word = words[i], next = i + 1 < words.count ? words[i + 1] : ""
+                guard qualifies(word) else { return false }
+                // “Should build and deploy” asks about both.
+                if ["should", "can"].contains(word) || ["determine", "decide"].contains(word) && ["if", "whether"].contains(next) { return true }
+                // “No cache” and “config service” say something about the next word only.
+                if ["no", "config", "configs"].contains(word) { return next.isEmpty }
+                return !words[i...].contains { ["and", "then"].contains($0) }
+            }
+            return action.replacing(#/[&+;|→]|\. /#, with: " and ").split(separator: ",").contains { part in
                 let tokens = words(String(part))
                 let terms = tokens.indices.compactMap { i -> String? in
                     let word = tokens[i]
@@ -128,10 +137,7 @@ public struct Pin: Hashable, Codable, Sendable {
                 }
                 for i in terms.indices where deployments.contains(terms[i]) || releases.contains(terms[i]) {
                     let before = terms[..<i].filter { !["we", "to", "the"].contains($0) }
-                    // “No cache” and “config service” say something about the next word only.
-                    if before.indices.contains(where: { word in
-                        qualifies(before[word]) && !before[word...].contains { ["and", "then"].contains($0) } && (word == before.count - 1 || !["no", "config", "configs"].contains(before[word]))
-                    }) { return true }
+                    if before.indices.contains(where: { holds($0, before) }) { return true }
                     if i + 2 == terms.count, qualifies(terms[i + 1]) { return true }
                 }
                 return false

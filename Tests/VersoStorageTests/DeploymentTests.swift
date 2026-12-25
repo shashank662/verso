@@ -208,13 +208,15 @@ struct DeploymentTests {
     @Test func separateActionsAndServiceNames() {
         for name in ["Setup, Build, Publish, and Deploy", "setup-and-deploy", "deploy-config-service", "config-service-deploy", "no-cache-deploy",
                      "lock-and-deploy", "deploy-lock-service", "Build and Deploy", "Setup, Deploy", "Setup & Deploy", "cancel old runs + deploy", "deploy, config",
-                     "Setup Node, then deploy", "setup-ssh-then-deploy", "setup_then_deploy", "Setup env. Deploy", "Setup env | Deploy", "Cancel previous; deploy", "Setup → Deploy"] {
+                     "Setup Node, then deploy", "setup-ssh-then-deploy", "setup_then_deploy", "Setup env. Deploy", "Setup env | Deploy", "Cancel previous; deploy", "Setup → Deploy",
+                     "Deploy configs; restart pods", "Deploy config | us-east", "Determine version and deploy"] {
             var job = step(name)
             job.workflow = "Build and Deploy to GKE"
             #expect(judge("SUCCESS", [job]).word == "Deployed", "\(name)")
         }
         for name in ["setup-prod-deploy", "deploy-config-prod", "setup-pre-prod-deploy", "deploy-config-non-prod", "deploy-post-service", "can we deploy", "skip the deployment", "trigger-deploy-prod",
                      "can-i-deploy", "Can I deploy to production?", "should-run-deploy", "determine if deploy needed", "decide whether to deploy", "determine-what-to-deploy",
+                     "should-build-and-deploy", "should build then deploy", "Should run | deploy", "Can I build and deploy?", "Determine if we build and deploy",
                      "cancel-previous-deploy", "trigger-api-deploy", "setup-kubectl-for-deploy", "build and setup deploy", "skip-no-cache-deploy", "config the deployment"] {
             #expect(judge("SUCCESS", [step(name)]).word == "Passed", "\(name)")
         }
