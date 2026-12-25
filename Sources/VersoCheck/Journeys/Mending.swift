@@ -508,7 +508,9 @@ extension Drive {
     }
     private static func repeatedFailures() async throws {
         let controller = try await makeController(demo: false), store = controller.store
+        controller.prefs.wrapsUp = false
         controller.start()
+        await controller.backup?.value
         try store.db.run("PRAGMA query_only = 1")
         for attempt in 1...2 {
             expect(!controller.model.addIdea("Another one"), "save \(attempt) is refused")
@@ -520,6 +522,22 @@ extension Drive {
         let first = controller.notes.first
         for _ in 0..<3 { _ = store.addIdea("Same failure"); await pause(60) }
         expect(controller.notes.count == 1 && controller.notes.first == first, "one continuing failure doesn’t keep replacing its own bubble")
+        try store.db.run("PRAGMA query_only = 0")
+        controller.dismissAll()
+        controller.prefs.usesBubble = true
+        guard let id = store.addReminder(title: "Call back") else { return expect(false, "added a reminder") }
+        store.snooze(id, until: .now.addingTimeInterval(1))
+        await eventually("the reminder rings") { controller.notes.first?.title == "Call back" }
+        guard let done = controller.notes.first?.choices.first, let item = controller.model.openToday(at: .now).first else { return expect(false, "there is a tick and a Done button") }
+        try store.db.run("PRAGMA query_only = 1")
+        done.press {}
+        await eventually("the failure is said") { controller.notes.first?.title == "That didn’t work" }
+        await eventually("it leaves by itself", seconds: 15) { controller.notes.first?.title == "Call back" }
+        done.press {}
+        await eventually("a second press of Done gets an answer") { controller.notes.first?.title == "That didn’t work" }
+        let second = controller.notes.first
+        controller.model.finish(item)
+        await eventually("a tick in the evening list gets an answer too") { controller.notes.first?.title == "That didn’t work" && controller.notes.first != second }
         try store.db.run("PRAGMA query_only = 0")
         finish(controller)
     }

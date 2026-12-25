@@ -252,6 +252,8 @@ public final class Controller {
         }
         icon.makeMenu = { [weak self] in self?.resumeIfNeeded(); self?.lockScreen.check(); return self?.menu() ?? NSMenu() }
 
+        // Only automatic retries should be quiet. A second press deserves a fresh answer.
+        model.willAnswer = { [weak self] in self?.lastProblem = nil }
         model.onActivity = { [weak self] in self?.resumeIfNeeded() }
         model.closePanel = { [weak self] in self?.closePanel() }
         // The window stays exactly as it is, whichever tab is open.
@@ -1716,7 +1718,7 @@ public final class Controller {
         let id = UUID(), mine = alert.waiting(.mine), others = alert.waiting(.unclear)
         if !mine.isEmpty { choices.append(.init(title: mine.count == 1 ? "Add my to-do" : "Add my \(mine.count) to-dos", isMain: true, closes: false) { [weak self] in self?.takeOn(mine, from: alert, id) }) }
         else if !others.isEmpty { choices.append(.init(title: "Pick to-dos", isMain: true) { [weak self] in self?.showPanel(alerts: true) }) }
-        if let place = model.destination(for: alert) { choices.append(.init(title: place.isFileURL ? "Show in Finder" : "Open", isMain: choices.isEmpty) { [weak self] in self?.model.open(alert); self?.store.markAlertSeen(alert.id) }) }
+        if let place = model.destination(for: alert) { choices.append(.init(title: place.isFileURL ? "Show in Finder" : "Open", isMain: choices.isEmpty) { [weak self] in self?.lastProblem = nil; self?.model.open(alert); self?.store.markAlertSeen(alert.id) }) }
         if choices.count < 2 || !mine.isEmpty { choices.append(.init(title: "Details", isMain: choices.isEmpty) { [weak self] in self?.showPanel(alerts: true) }) }
         let steps = mine.map { Detail("You", alert.todos[$0].text) } + (mine.isEmpty && !others.isEmpty ? [Detail("To-dos", "\(others.count), but it isn’t clear for whom")] : [])
         return SpeechNote(id: id, title: alert.title, text: alert.body, details: steps + alert.details.filter { !alert.body.contains($0.value) },
@@ -1731,7 +1733,7 @@ public final class Controller {
         notes.removeAll { $0.id == note }
         guard !tasks.isEmpty else { return showNote() }    // they are there already
         say(SpeechNote(title: tasks.count == 1 ? "It’s on your board" : "They’re on your board", text: model.project?.name ?? "", mood: .good,
-                       choices: [.init(title: "Undo") { [store] in store.takeBack(tasks, from: alert.id) }], lasts: 6))
+                       choices: [.init(title: "Undo") { [weak self] in self?.lastProblem = nil; self?.store.takeBack(tasks, from: alert.id) }], lasts: 6))
     }
 
     // MARK: What is still to be said
@@ -2074,6 +2076,7 @@ public final class Controller {
     }
 
     func respond(to response: NotificationResponse) {
+        lastProblem = nil
         switch response {
         case .openReminder(let id):
             phone.settle { $0.reminder == id }

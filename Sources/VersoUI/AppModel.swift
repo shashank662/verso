@@ -114,6 +114,7 @@ public final class AppModel {
     @ObservationIgnored var shortcutMonitor: Any?
 
     // Things only the app itself can do.
+    @ObservationIgnored var willAnswer: () -> Void = {}
     @ObservationIgnored var onActivity: () -> Void = {}
     func checkNow(_ id: Int) { onActivity(); engine.checkNow(id) }
     @ObservationIgnored var tabChanged: () -> Void = {}
@@ -371,6 +372,7 @@ public final class AppModel {
     /// Puts to-dos from an alert on the board that is on screen. Returns the new tasks, or nil when that could not be saved.
     @discardableResult
     func addTasks(from alert: Alert, _ picks: [Int]) -> [Int]? {
+        willAnswer()
         let notion = store.watches.contains { $0.id == alert.watchID && $0.source.isNotion }
         guard let project, let tasks = store.addTasks(from: alert.id, picks, project: project.id, labels: [notion ? "notion" : "meeting"]) else { return nil }
         guard !tasks.isEmpty else { return [] }
@@ -393,6 +395,7 @@ public final class AppModel {
     }
 
     func finish(_ issue: Issue) {
+        willAnswer()
         finishing(issue.id) { store.finishIssue(issue.id) }
     }
 
@@ -418,6 +421,7 @@ public final class AppModel {
     }
 
     func finish(_ reminder: Reminder) {
+        willAnswer()
         flush()
         guard let current = same(reminder) else { return }
         let hadPlans = !openToday(at: .now).isEmpty
@@ -505,6 +509,7 @@ public final class AppModel {
     }
 
     func snooze(_ reminder: Reminder, _ choice: Snooze) {
+        willAnswer()
         flush()
         guard let current = same(reminder) else { return }
         let until = choice.date(from: .now, calendar: calendar)
