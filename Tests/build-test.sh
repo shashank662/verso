@@ -61,7 +61,9 @@ prepare() {
     standIn kill '[[ -e $FAKE/stubborn ]] || for number in "${@:2}"; do sed -i "" "/^$number /d" "$FAKE/runs"; done'
     standIn sleep ''
     standIn open ''
-    standIn launchctl '[[ $1 != kickstart || -e $FAKE/loaded ]]'
+    # The file "loaded" names the copy that macOS starts at login.
+    standIn launchctl '[[ $1 == bootout || -e $FAKE/loaded ]] || exit 1
+        [[ $1 != print ]] || print -r -- "program = $(<"$FAKE/loaded")/Contents/MacOS/Verso"'
     # The file "keychain" has a line for each entry: service, then label.
     standIn security 'touch "$FAKE/keychain"; line=$(grep -n -m 1 "^$3|$5\$" "$FAKE/keychain" | cut -d : -f 1)
         [[ -n $line ]] || exit 44; [[ $1 != delete-generic-password ]] || sed -i "" "${line}d" "$FAKE/keychain"'
@@ -112,8 +114,14 @@ run install
 check "the new one takes the place of the old one" '(( code == 0 )) && isInstalled && isTidy && [[ ! -e $app/Contents/Resources/old && $output == *"up to date"* ]]'
 check "which was asked to quit" '[[ $calls == *"kill -TERM 11"* && ! -s $fake/runs ]]'
 check "the data is as it was" '[[ -f "$data/Voice/a note.m4a" && -f $data/verso.sqlite ]]'
-touch "$fake/loaded"; run install
-check "macOS starts it when it starts at login" '[[ $calls == *"kickstart gui/$UID/local.verso"* && $calls != *"open $app"* ]]'
+print -r -- "$app" > "$fake/loaded"; run install
+check "macOS starts it when it starts at login" '[[ $calls == *"kickstart gui/$UID/local.verso"* && $calls != *"open $app"* && $output != *another* ]]'
+
+part="one from a disk image as well"
+other=$home/shared/Applications/Verso.app; mkdir -p "${other:h}"; cp -R "$app" "$other"; print -r -- "$other" > "$fake/loaded"; run install
+check "the new one is started, not that one" '(( code == 0 )) && [[ $calls == *"open $app"* && $calls != *kickstart* ]]'
+check "which stays and is mentioned" '[[ -e $other && $output == *"another Verso in /Applications"* ]]'
+rm -rf "$home/shared"; print -r -- "$app" > "$fake/loaded"
 
 part="another program called Verso runs"
 print "12 com.example.verso" > "$fake/runs"; run install
@@ -355,7 +363,7 @@ check "with the data as well" '(( code == 0 )) && [[ $output == *"nothing to rem
 
 all() {
     fresh "$1"
-    run install; someData; startAtLogin local.verso; touch "$fake/loaded"; print "21 local.verso" > "$fake/runs"
+    run install; someData; startAtLogin local.verso; print -r -- "$app" > "$fake/loaded"; print "21 local.verso" > "$fake/runs"
     command "$home/opt/homebrew/bin/verso" "$app/Contents/Helpers/verso"
     print -l "Verso|Verso watch" "Verso 1a2b|Verso watch" "Verso|Verso watch" "Verso|Something else" "Other|Verso watch" "Verso|Verso watch" > "$fake/keychain"
 }
@@ -373,6 +381,9 @@ check "the app, its start at login and the command are gone" '(( code == 0 )) &&
 check "it was asked to quit, and macOS was told" '[[ $calls == *"kill -TERM 21"* && $calls == *"bootout gui/$UID/local.verso"* ]]'
 check "the data is still there, and that is said" '[[ -f "$data/Voice/a note.m4a" && $output == *"still in"*"Keychain"* ]]'
 check "and the Keychain was not touched" '[[ $calls != *security* && $(wc -l < "$fake/keychain") -eq 6 ]]'
+other=$home/shared/Applications/Verso.app; mkdir -p "${other:h}"; cp -R "$source/build/Verso.app" "$other"; run uninstall
+check "one in the Applications of everybody stays and is mentioned" '(( code == 0 )) && [[ -e $other && $output == *"another Verso in /Applications"* ]]'
+rm -rf "$home/shared"
 
 part="what belongs to others"
 startAtLogin com.example.verso; drawn thesis.plist

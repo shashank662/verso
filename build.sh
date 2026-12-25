@@ -40,14 +40,16 @@ if (( ${+VERSO_HOME_FOR_TESTS} )); then
     [[ ! $trial -ef / && ! $trial -ef $HOME ]] || stop "VERSO_HOME_FOR_TESTS has to be a folder of its own, not the real one."
     home=$trial
     links=("$trial/opt/homebrew/bin/verso" "$trial/usr/local/bin/verso" "$trial/.local/bin/verso")
+    other=$trial/shared/Applications/Verso.app
     PATH=$trial/stand-ins:$PATH
 else
     trial=
     [[ ${HOME:-} == /?* && -d $HOME ]] || stop "Your home folder can’t be found."
     home=$HOME
     links=(/opt/homebrew/bin/verso /usr/local/bin/verso "$HOME/.local/bin/verso")    # as in CommandTool, System.swift
+    other=/Applications/Verso.app    # where the one from a disk image goes
 fi
-readonly trial home links
+readonly trial home links other
 readonly target=${home:?}/Applications/Verso.app
 readonly agent=${home:?}/Library/LaunchAgents/local.verso.plist
 readonly data="${home:?}/Library/Application Support/Verso"
@@ -97,8 +99,16 @@ quit() {
     stop "Verso is still running, so nothing was changed. Quit it with a right-click on the figure, then run this again."
 }
 
-# With "Start at login" on, macOS brings Verso back after a crash, but only if macOS has started it.
-start() { outside launchctl kickstart "gui/$UID/local.verso" 2>/dev/null || outside open "$target"; }
+# With "Start at login" on, macOS brings Verso back after a crash, but only if macOS has started it. What it would start may be
+# the other copy, if that one was in use.
+start() {
+    if [[ $(outside launchctl print "gui/$UID/local.verso" 2>/dev/null) == *"program = $target/"* ]] &&
+       outside launchctl kickstart "gui/$UID/local.verso" 2>/dev/null; then return 0; fi
+    outside open "$target"
+}
+mentionOther() {
+    if isVerso "$other"; then print "There is another Verso in /Applications, from a disk image. Move it to the Trash in Finder, so that nobody opens it by mistake."; fi
+}
 
 # MARK: Building
 
@@ -321,6 +331,7 @@ install() {
     if start; then
         print -r -- "Verso is $news and on your screen. Click the figure to open it, right-click it for everything else."
     else print -r -- "Verso is $news, but didn’t start. Open it in ~/Applications."; fi
+    mentionOther
 }
 
 # MARK: Removing
@@ -371,6 +382,7 @@ uninstall() {
     fi
     if (( $#removed )); then print -r -- "Removed: ${(j:, :)removed}."; elif (( ! code )); then print "There was nothing to remove."; fi
     if [[ ${1:-} != --data ]] && isData; then print "What you wrote down is still in ~/Library/Application Support/Verso, and tokens you gave to Verso are still in the Keychain. To remove both: ./build.sh uninstall --data"; fi
+    mentionOther
     return $code
 }
 
