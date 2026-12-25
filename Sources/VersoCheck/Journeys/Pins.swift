@@ -126,9 +126,41 @@ extension Drive {
         expect(model.toast?.undo != nil, "the original form still knows it has changes")
     }
 
+    private static func visiblePins() async throws {
+        let (controller, hands) = try await open(.watch)
+        defer { finish(controller) }
+        let model = controller.model, git = PretendGitLab(), desk = try git.connect(controller)
+        controller.engine.stop()
+        let pin = git.pin(0)
+        model.prefs.savePins([pin])
+        desk.look()
+        await eventually("a first look") { desk.state(pin) != nil && !desk.asking }
+        func hidden(_ page: String) async {
+            await pause()
+            let before = git.calls
+            for _ in 0..<4 { git.time += 31; model.now += 31; await pause(100) }
+            expect(git.calls == before && hands.find("Unpin") == nil, "no pin requests on " + page)
+        }
+        model.watchPage = .alerts
+        await hidden("Alerts")
+        model.watchPage = .list
+        model.edit(WatchDraft(kind: .price))
+        await hidden("a form")
+        model.editingWatch = nil
+        model.isSearching = true
+        await hidden("Search")
+        let before = git.calls
+        model.isSearching = false
+        await eventually("the pins are checked on return") { git.calls > before && !desk.asking }
+        let seen = git.calls
+        git.time += 31
+        model.now += 31
+        await eventually("the list stays current") { git.calls > seen }
+    }
+
     static func pins() async throws {
         let only = ProcessInfo.processInfo.environment["VERSO_PART"]
-        if only == nil || only == "gitlab" { try await interruptedConnection(); try await gitLabPins() }
+        if only == nil || only == "gitlab" { try await visiblePins(); try await interruptedConnection(); try await gitLabPins() }
         if only == nil || only == "github" { try await gitHubPins() }
     }
 

@@ -14,9 +14,17 @@ struct WatchView: View {
                 }.padding(.horizontal, Theme.gutter).padding(.bottom, 10)
             }
             content
-        }.onChange(of: model.pins != nil && model.isOpen ? model.now : nil, initial: true) {
-            if model.isOpen, model.resumeAfterCrash == nil { model.pins?.look(ifOlderThan: 30) }
         }
+        .onChange(of: pinClock, initial: true) { _, time in
+            if time != nil { model.pins?.look(ifOlderThan: 30) }
+        }
+    }
+
+    /// A return to the list should refresh stale pins even before the clock ticks again.
+    private var pinClock: Date? {
+        guard let desk = model.pins, model.isOpen, model.resumeAfterCrash == nil else { return nil }
+        let list = model.watchPage == .list && !model.watchFilter.isActive && model.editingWatch == nil && model.notionList == nil
+        return desk.picking != nil || list ? model.now : nil
     }
 
     @ViewBuilder private var content: some View {
