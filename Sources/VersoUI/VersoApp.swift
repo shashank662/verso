@@ -23,6 +23,8 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
         // Explain even if an installed copy is running, before handing over to it or opening any data.
         if needsMoving(path: bundle.path, readOnly: readOnly == true, customHome: customHome) {
             let app = NSApplication.shared
+            // With a place in the Dock it can be found again when another window covers it.
+            app.setActivationPolicy(.regular)
             let alert = NSAlert()
             alert.messageText = "Move Verso to your Applications folder first"
             alert.informativeText = "Then open it from there. It couldn’t start with your Mac from here."

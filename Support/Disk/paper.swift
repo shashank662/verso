@@ -40,8 +40,8 @@ func paper(_ pen: CGContext, label: NSColor?) {
     pen.fill(CGRect(origin: .zero, size: size))
 
     let hill = CGMutablePath()
-    hill.move(to: point(0, 287))
-    hill.addCurve(to: point(640, 296), control1: point(230, 344), control2: point(450, 260))
+    hill.move(to: point(0, 304))
+    hill.addCurve(to: point(640, 306), control1: point(220, 316), control2: point(420, 294))
     hill.addLine(to: point(640, size.height))
     hill.addLine(to: point(0, size.height))
     paint(hill, colour(0xEBE8FA))
@@ -105,12 +105,12 @@ func paper(_ pen: CGContext, label: NSColor?) {
         pen.strokeLineSegments(between: [a, b])
     }
     for (x, name) in [(CGFloat(160), "Verso"), (480, "Applications")] {
-        let tag = CGRect(x: x - 67, y: 253, width: 134, height: 35)
-        paint(CGPath(roundedRect: tag, cornerWidth: 17.5, cornerHeight: 17.5, transform: nil), colour(0x757391))
+        let tag = CGRect(x: x - 67, y: 259, width: 134, height: 26)
+        paint(CGPath(roundedRect: tag, cornerWidth: 13, cornerHeight: 13, transform: nil), colour(0x757391))
         if let label { words(name, 13, .regular, label, x, 271) }
     }
-    words("The first time, macOS stops me. Click Done, then allow me in", 15, .medium, ink, 320, 336)
-    words("System Settings → Privacy & Security → Open Anyway", 16, .bold, purple, 320, 361)
+    words("Then open me from Applications. If macOS stops me, click Done and allow me in", 15, .medium, ink, 320, 340)
+    words("System Settings → Privacy & Security → Open Anyway", 16, .bold, purple, 320, 365)
 }
 
 func draw(_ scale: Int, label: NSColor? = nil) -> NSBitmapImageRep {
