@@ -41,14 +41,17 @@ public final class VoiceDesk {
 
     func toggle(labels: [String] = []) { isRecording ? stop() : start(labels: labels) }
 
+    @ObservationIgnored var askForAccess: () async -> Bool = { await AVCaptureDevice.requestAccess(for: .audio) }
+
     func start(labels: [String] = []) {
         guard !store.isReadOnly, state != .starting, !isRecording else { return }
         take += 1
         self.labels = labels
         state = .starting
-        Task {
-            guard await AVCaptureDevice.requestAccess(for: .audio) else { state = .blocked; return }
-            guard state == .starting else { return }    // cancelled while the question was on screen
+        Task { [take] in
+            let allowed = await askForAccess()
+            guard self.take == take, state == .starting else { return }    // cancelled or started over while the question was on screen
+            guard allowed else { state = .blocked; return }
             do {
                 let url = VoiceFiles.newURL(in: store.home.voice)
                 let (writer, microphone) = try open(url)
@@ -163,6 +166,8 @@ final class Player: NSObject, AVAudioPlayerDelegate {
     @ObservationIgnored private var player: AVAudioPlayer?
     @ObservationIgnored private var ticker: Task<Void, Never>?
 
+    @ObservationIgnored var open: (URL) throws -> AVAudioPlayer = { try AVAudioPlayer(contentsOf: $0) }
+
     /// Returns false when the file can't be played.
     func toggle(_ id: Int, _ file: URL) -> Bool {
         if playing == id {
@@ -170,7 +175,7 @@ final class Player: NSObject, AVAudioPlayerDelegate {
             return true
         }
         stop()
-        guard let player = try? AVAudioPlayer(contentsOf: file) else { return false }
+        guard let player = try? open(file) else { return false }
         player.delegate = self
         self.player = player
         playing = id
@@ -204,6 +209,8 @@ final class Player: NSObject, AVAudioPlayerDelegate {
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        Task { @MainActor in stop() }
+        Task { @MainActor [weak player] in
+            if let player, self.player === player { stop() }
+        }
     }
 }

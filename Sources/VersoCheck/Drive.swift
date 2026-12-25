@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 @testable import VersoCore
 @testable import VersoUI
 
@@ -956,6 +957,15 @@ enum Drive {
         expect(controller.panel?.isOpen == true, "and can be opened again")
 
         let voice = controller.voice
+        var answer: CheckedContinuation<Bool, Never>?
+        voice.askForAccess = { await withCheckedContinuation { answer = $0 } }
+        voice.start()
+        await eventually("the microphone question is waiting") { answer != nil }
+        voice.cancel()
+        answer?.resume(returning: false)
+        await pause()
+        expect(voice.state == .idle, "Don’t Allow after Cancel leaves the recorder closed")
+
         var saved = 0
         voice.onSaved = { _ in saved += 1 }
         for reason in [VoiceDesk.Interruption.microphone, .disk, .hour] {
@@ -969,6 +979,22 @@ enum Drive {
 
         // A recording that a crash cut short
         if let speech = Shell2.say("This was cut off by a crash") {
+            final class SilentPlayer: AVAudioPlayer { override func play() -> Bool { true } }
+            let player = model.player
+            var latest: SilentPlayer?
+            player.open = { file in
+                let audio = try SilentPlayer(contentsOf: file)
+                latest = audio
+                return audio
+            }
+            expect(player.toggle(1, speech), "the first voice note opens")
+            if let first = latest { player.audioPlayerDidFinishPlaying(first, successfully: true) }
+            expect(player.toggle(2, speech), "a second starts before the first finish is handled")
+            await pause()
+            expect(player.playing == 2, "the end of the first leaves the second alone")
+            if let second = latest { player.audioPlayerDidFinishPlaying(second, successfully: true) }
+            await eventually("the end of the second stops playback") { player.playing == nil }
+
             try FileManager.default.copyItem(at: speech, to: home.voice.appending(path: "recording-2026-01-01 10.00.00-abcd.aac"))
             await controller.voice.pickUp()
             expect(store.ideas.contains { $0.kind == .voice && $0.labels == ["recovered"] }, "a cut-off recording is recovered as a voice note")
