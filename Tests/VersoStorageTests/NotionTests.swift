@@ -146,7 +146,7 @@ struct NotionTests {
         var watch = initial
         Board.serve(server, (0...Notion.commentPages).map { Board.page(String(format: "%032d", $0)) }.joined(separator: ","))
         _ = await Board.look(Board.client(server), &watch)
-        #expect(watch.state.notion?.warnings.first?.contains("15") == true)
+        #expect(watch.state.notion?.warnings.first?.contains("15") == true && watch.state.value == "16 open", "\(watch.state.value ?? "")")
         #expect(server.requests.count { $0.path.contains("comments") } == Notion.commentPages)
     }
 

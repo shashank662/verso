@@ -487,8 +487,9 @@ extension Notion {
                 return a.title.localizedStandardCompare(b.title) == .orderedAscending
             }
             memory.checked = now
-            let count = memory.pages.count
-            let summary = memory.warnings.isEmpty ? "\(count) open" : count == 0 ? "See details" : "\(count) shown · See details"
+            // The limit on comments is a fact, not something to look into.
+            let count = memory.pages.count, isFine = memory.warnings.allSatisfy { $0 == Self.commentLimit }
+            let summary = isFine ? "\(count) open" : count == 0 ? "See details" : "\(count) shown · See details"
             var finding = Finding(value: summary)
             finding.notion = memory
             finding.news = Self.changes(memory, closed: closed, old: old, picks: picks)
