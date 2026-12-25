@@ -49,7 +49,7 @@ struct IssueDetail: View {
                         priorityMenu
                         DueButton(due: issue.due, model: model, prompt: "Due date") { due in change { $0.due = due } }
                         if model.hasPeople { PersonButton(issue: issue, model: model) }
-                        if issue.due != nil { remindButton }
+                        if issue.completedAt == nil, issue.due != nil { remindButton }
                         Button { isEditingLabels = true } label: { HStack(spacing: 5) { Image(systemName: "number"); Text(issue.labels.isEmpty ? "Labels" : issue.labels.joined(separator: ", ")) } }
                             .buttonStyle(QuietButtonStyle(tint: issue.labels.isEmpty ? Theme.ink2 : Theme.ink))
                             .popover(isPresented: $isEditingLabels, arrowEdge: .bottom) { LabelEditor(labels: issue.labels, known: store.allLabels) { labels in change { $0.labels = labels } } }

@@ -158,7 +158,10 @@ extension Store {
             """, project, number, title, details, kind.rawValue, priority.rawValue, column.id, top, Self.packed(labels), due?.text, People.clean(person), now, column.isDone ? now : Date?.none)
         try log(id, .change, "Created", now)
         try loadIssues(now: now)
-        if column.isDone, let issue = issue(id) { try addHistory(for: issue, from: nil, now) }
+        if column.isDone, let issue = issue(id) {
+            try addHistory(for: issue, from: nil, now)
+            try loadReminders()
+        }
         return id
     }
 
@@ -167,18 +170,21 @@ extension Store {
                          due: Due? = nil, details: String = "", person: String = "", now: Date = .now) -> Int? {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, let column = columns(of: project).first(where: { $0.id == column }) ?? firstOpenColumn(of: project) else { return nil }
-        return write { try insertIssue(title: title, project: project, column: column, kind: kind, priority: priority, labels: labels, due: due, details: details, person: person, now: now) }
+        let id = write { try insertIssue(title: title, project: project, column: column, kind: kind, priority: priority, labels: labels, due: due, details: details, person: person, now: now) }
+        if id != nil, column.isDone { remindersChanged() }
+        return id
     }
 
     /// Saves edits to a task's fields. Moving between columns is `moveIssue`.
     @discardableResult
     public func updateIssue(_ issue: Issue, now: Date = .now) -> Bool {
         guard let old = self.issue(issue.id), old != issue else { return true }
-        let title = issue.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = issue.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = trimmed.isEmpty ? old.title : trimmed
         let labels = Self.packed(issue.labels), person = People.clean(issue.person)
-        return write {
+        let changed = write {
             try db.run("UPDATE issues SET title = ?, details = ?, kind = ?, priority = ?, labels = ?, due = ?, person = ? WHERE id = ?",
-                       title.isEmpty ? old.title : title, issue.details, issue.kind.rawValue, issue.priority.rawValue, labels, issue.due?.text, person, issue.id)
+                       title, issue.details, issue.kind.rawValue, issue.priority.rawValue, labels, issue.due?.text, person, issue.id)
             if old.priority != issue.priority { try log(issue.id, .change, "Priority: \(old.priority.label) → \(issue.priority.label)", now) }
             if old.due != issue.due { try log(issue.id, .change, issue.due.map { "Due \($0.text.replacing("T", with: " "))" } ?? "Due date removed", now) }
             if old.person != person {
@@ -191,23 +197,31 @@ extension Store {
                 }
             }
             if old.completedAt != nil {
-                try db.run("UPDATE history SET title = ?, labels = ?, person = ? WHERE kind = 'issue' AND item_id = ?", title.isEmpty ? old.title : title, labels, person, issue.id)
+                try db.run("UPDATE history SET title = ?, labels = ?, person = ? WHERE kind = 'issue' AND item_id = ?", title, labels, person, issue.id)
                 historyVersion += 1
             }
             try loadIssues(now: now)
-            return true
-        } ?? false
+            return try updateReminders(for: old, title: title, due: issue.due, now: now)
+        }
+        if changed == true { remindersChanged() }
+        return changed != nil
     }
 
     /// Moves a task to a column, in front of `before`, or to the end when that is nil.
     public func moveIssue(_ id: Int, to columnID: Int, before: Int? = nil, now: Date = .now) {
-        write { try move(id, to: columnID, before: before, now) }
+        let changed = write {
+            guard try move(id, to: columnID, before: before, now) else { return false }
+            try loadReminders()
+            return true
+        }
+        if changed == true { remindersChanged() }
     }
 
-    /// The move itself, so that it can be one part of something bigger that succeeds or fails as a whole.
-    func move(_ id: Int, to columnID: Int, before: Int?, _ now: Date) throws {
+    /// Returns whether the task was finished or reopened, so its reminders can follow it after the transaction.
+    @discardableResult
+    func move(_ id: Int, to columnID: Int, before: Int?, _ now: Date) throws -> Bool {
         // A column of another project would leave the task on neither board.
-        guard let issue = issue(id), let column = columns(of: issue.projectID).first(where: { $0.id == columnID }), before != id else { return }
+        guard let issue = issue(id), let column = columns(of: issue.projectID).first(where: { $0.id == columnID }), before != id else { return false }
         let others = issues.filter { $0.columnID == columnID && $0.id != id }
         let index = before.flatMap { target in others.firstIndex { $0.id == target } } ?? others.count
         let lower = index > 0 ? others[index - 1].position : nil, upper = index < others.count ? others[index].position : nil
@@ -232,6 +246,7 @@ extension Store {
             else if from?.isDone == true { try removeHistory(.issue, id) }
         }
         try loadIssues(now: now)
+        return column.isDone != (issue.completedAt != nil)
     }
 
     /// The tick on a card: moves it to the top of the finished column and into the history.
@@ -242,7 +257,7 @@ extension Store {
 
     /// Puts a card back exactly where it was, for Undo.
     public func unfinishIssue(_ old: Issue, now: Date = .now) {
-        write {
+        let saved: Void? = write {
             // Its column may have been deleted since.
             guard let column = columns(of: old.projectID).first(where: { $0.id == old.columnID }) ?? firstOpenColumn(of: old.projectID) else { throw CheckProblem("That task no longer exists") }
             let completed = column.isDone ? old.completedAt : nil
@@ -252,8 +267,9 @@ extension Store {
             try log(old.id, .change, "Put back", now)
             // Undoing a move out of the finished column makes it finished again, and what is finished is in the history.
             if let completed { try addHistory(for: old, from: nil, completed) } else { try removeHistory(.issue, old.id) }
-            try loadIssues(now: now)
+            try loadIssues(now: now); try loadReminders()
         }
+        if saved != nil { remindersChanged() }
     }
 
     // MARK: Checklist and activity

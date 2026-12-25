@@ -321,6 +321,7 @@ enum Drive {
 
         await hands.click("Mark ME-1 as done")
         await eventually("the tick finishes a task") { store.issue(issue.id)?.completedAt != nil && store.history(kind: .issue).count == 1 }
+        expect(!store.reminders.contains { $0.issueID == issue.id }, "the finished task is quiet")
         await hands.click("Undo")
         await eventually("undo puts it back in the same column") { store.issue(issue.id)?.columnID == columns[2].id && store.history().isEmpty }
         model.finish(issue)
@@ -337,6 +338,8 @@ enum Drive {
             if let entry = store.history(kind: .issue).first {
                 HistoryRow(entry: entry, model: model).open()
                 expect(model.openIssue == issue.id && model.project?.id == issue.projectID, "Done opens the finished task on its board")
+                await eventually("the finished task is on screen") { hands.find("Finished") != nil }
+                expect(hands.find("Remind me") == nil && hands.find("Reminder on") == nil, "a finished task offers no reminder")
                 let added = model.addIssue(model.parser.issue("New here"))
                 expect(model.issueFilter.labels.isEmpty && added?.labels == [], "changing boards from Done leaves the old labels behind")
             } else { expect(false, "the finished task is in Done") }
@@ -416,6 +419,15 @@ enum Drive {
             await eventually("and the bubble goes away") { controller.bubble?.isVisible != true }
             controller.lookAtClock(now: soon.addingTimeInterval(5))
             expect(controller.notes.isEmpty, "it never rings twice")
+        }
+
+        let later = soon.addingTimeInterval(180), due = Due(later, hasTime: true, calendar: store.calendar)
+        if let task = store.addIssue(title: "Pack", project: store.projects[0].id, due: due) {
+            store.addReminder(title: "Pack", due: due, issue: task)
+            controller.lookAtClock(now: later.addingTimeInterval(1))
+            expect(controller.notes.contains { $0.title == "Pack" }, "the task reminder rings")
+            store.finishIssue(task)
+            expect(controller.notes.isEmpty && controller.bubble?.isVisible != true, "finishing the task takes its dialog away")
         }
 
         // Answers from a notification

@@ -102,6 +102,53 @@ final class BoardTests: HomeTest {
         try expectScreenMatchesDisk(store)
     }
 
+    @Test func aReminderWaitsWhileItsTaskIsFinished() throws {
+        let store = try openStore(), project = store.projects[0].id, done = try #require(store.columns.last)
+        let id = try #require(store.addIssue(title: "Pack", project: project))
+        let open = try #require(store.issue(id))
+        let ring = try #require(store.addReminder(title: "Pack", issue: id))
+        var calls: [[Int]] = []
+        store.remindersChanged = { [unowned store] in calls.append(store.reminders.map(\.id)) }
+        store.finishIssue(id)
+        #expect(store.reminders.isEmpty && calls == [[]])
+        try expectScreenMatchesDisk(store)
+        store.unfinishIssue(open)
+        store.moveIssue(id, to: done.id)
+        store.moveIssue(id, to: open.columnID)
+        store.finishIssue(id)
+        #expect(store.putBack(try #require(store.history().first)))
+        #expect(calls == [[], [ring], [], [ring], [], [ring]])
+        store.addIssue(title: "Packed", project: project, column: done.id)
+        #expect(calls.count == 7 && store.reminders.map(\.id) == [ring])
+        try expectScreenMatchesDisk(store)
+    }
+
+    @Test func aTaskTakesItsReminderAlongUnlessEditedByHand() throws {
+        let store = try openStore()
+        let now = try #require(store.calendar.date(bySettingHour: 12, minute: 0, second: 0, of: thisSecond))
+        let due = Due(now + days(1), hasTime: true, calendar: store.calendar)
+        let id = try #require(store.addIssue(title: "Pack", project: store.projects[0].id, due: due))
+        var task = try #require(store.issue(id))
+        let ring = try #require(store.addReminder(title: "ME-1 Pack", due: due, issue: id))
+        store.snooze(ring, until: now + 600)
+        store.addReminder(title: "By hand", due: Due(now + days(2), hasTime: true, calendar: store.calendar), issue: id)
+        let other = try #require(store.reminders.first { $0.id != ring })
+        var calls = 0
+        store.remindersChanged = { calls += 1 }
+        task.title = " Unpack "
+        task.due = Due(now, hasTime: false, calendar: store.calendar)
+        #expect(store.updateIssue(task, now: now))
+        let moved = try #require(store.reminders.first { $0.id == ring })
+        #expect(moved.title == "ME-1 Unpack" && moved.due == task.due && moved.snoozedUntil == now + 6 * 3600)
+        #expect(calls == 1)
+        store.finishIssue(id)
+        task.due = nil
+        store.updateIssue(task)
+        store.unfinishIssue(task)
+        #expect(store.reminders == [other])
+        try expectScreenMatchesDisk(store)
+    }
+
     @Test func newTasksAreNeverBornFinished() throws {
         let store = try openStore()
         let project = store.projects[0].id, done = try #require(store.columns(of: project).last)

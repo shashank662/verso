@@ -122,7 +122,7 @@ extension Store {
             try loadIdeas(); try loadReminders(); try loadIssues(now: now)
             return true
         }
-        remindersChanged()
+        if done == true { remindersChanged() }
         return done ?? false
     }
 
