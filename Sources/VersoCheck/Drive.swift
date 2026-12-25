@@ -838,6 +838,8 @@ enum Drive {
         expect(!outside.closesPanel(.rightMouseDown) && outside.closesPanel(.rightMouseUp), "a right click closes as well")
         expect(!outside.closesPanel(.leftMouseUp), "a press before the panel opened doesn’t close it")
 
+        expect(await hands.sees("From your next login"), "Settings says when crash recovery starts")
+
         // A picture of the user's own
         let gif = controller.store.home.root.appending(path: "mine.gif")
         try Pictures.gif(at: gif)

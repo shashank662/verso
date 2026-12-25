@@ -193,7 +193,7 @@ struct SettingsView: View {
                     }
                 }
                 section("Verso") {
-                    row("Start at login", note: "Also brings Verso back by itself if it ever crashes.") {
+                    row("Start at login", note: "From your next login, macOS restarts Verso if it crashes.") {
                         Toggle("Start at login", isOn: Binding { model.startsAtLogin } set: { on in
                             do { try model.startAtLogin(on) } catch { model.say("That didn’t work. \(error.localizedDescription)") }
                         })

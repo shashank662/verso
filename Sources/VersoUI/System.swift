@@ -1,7 +1,7 @@
 import AppKit
 import VersoCore
 
-/// Starts Verso at login, and brings it back if it ever crashes.
+/// The agent supervises the copy it starts at login. It can’t take over a running copy.
 ///
 /// A plain launch agent is used because it works for an app built on this Mac without a paid developer certificate.
 enum LoginItem {
