@@ -765,6 +765,7 @@ extension Drive {
 
     /// A dialog can be thrown away, and nothing of it stays behind.
     static func flicking() async throws {
+        try await quietFarewell()
         let controller = try await makeController(demo: false)
         (controller.prefs.wrapsUp, controller.prefs.usesBubble) = (false, true)
         controller.start()
@@ -821,6 +822,8 @@ extension Drive {
     }
 
     static func talking() async throws {
+        try await oneClickPerMessage()
+        try await longReminderTitles()
         let home = Home(root: FileManager.default.temporaryDirectory.appending(path: "verso-check-\(UUID().uuidString)", directoryHint: .isDirectory))
         expect(Preferences(store: try Store(home: home)).usesBubble, "Verso says things itself unless told otherwise")
         let controller = try await makeController(demo: false, at: home)
@@ -868,6 +871,7 @@ extension Drive {
         await hands.click("Dismiss")
         await eventually("the next one is said") { controller.notes.count == 2 && window.icon.isTalking && window.talkingUntil > .now }
         expect(await hands.sees("Second"), "in the same bubble")
+        try await Task.sleep(for: .seconds(NSEvent.doubleClickInterval))
         await hands.click("Details")
         await eventually("Details opens the watchlist") { controller.panel?.isOpen == true && model.tab == .watch }
         expect(!bubble.isVisible && controller.notes.map(\.title) == ["Third"], "what was waiting does not cover it", "\(controller.notes.map(\.title))")
@@ -965,11 +969,109 @@ extension Drive {
         finish(last)
         expect(Motion.running == 0, "nothing is left running")
     }
+
+    private static func oneClickPerMessage() async throws {
+        let controller = try await makeController(demo: false), store = controller.store
+        (controller.prefs.usesBubble, controller.prefs.wrapsUp) = (true, false)
+        controller.start(); await pause(200)
+        /// The second press comes a sixth of a second after the first, at the same spot on the screen.
+        func doubleClick(_ title: String) async {
+            guard let bubble = controller.bubble, let button = await Hands(window: bubble).waitFor(title, role: "AXButton") else { return expect(false, "(there is a button “\(title)”)") }
+            let spot = CGPoint(x: button.frame.midX, y: button.frame.midY)
+            for _ in 0..<2 {
+                let hands = Hands(window: bubble), place = hands.window.convertPoint(fromScreen: spot)
+                hands.mouse(.leftMouseDown, place); await pause(50); hands.mouse(.leftMouseUp, place); await pause(110)
+            }
+            await pause(500)
+        }
+        let due = Date.now.addingTimeInterval(-60)
+        for title in ["Take the pill", "Lock the back door"] { store.addReminder(title: title, due: Due(due, hasTime: true, calendar: store.calendar)) }
+        controller.lookAtClock(now: due.addingTimeInterval(-120)); controller.lookAtClock()
+        await pause(2800)
+        expect(controller.notes.map(\.title) == ["Take the pill", "Lock the back door"], "(both are waiting)", "\(controller.notes.map(\.title))")
+        await doubleClick("Done")
+        expect(store.reminders.map(\.title) == ["Lock the back door"], "a double click on Done ticks off one reminder, and not one that nobody has read", "left: \(store.reminders.map(\.title)), done: \(store.history().map(\.title))")
+        controller.notes.forEach(controller.dismiss); await pause(1500)
+
+        let id = store.addWatch(name: "Notes", source: .hook(key: "notes"), rule: .everything) ?? 0
+        guard let alert = store.record(id, state: WatchState(), draft: AlertDraft(title: "Notes are ready: Planning", body: "What it was about", todos: [Todo("Send the plan", whose: .mine)])) else { return finish(controller) }
+        // Once, to be sure that the button does what it says
+        controller.announce([alert]); await pause(2800)
+        if let bubble = controller.bubble { await Hands(window: bubble).click("Add my to-do", role: "AXButton") }
+        expect(store.issues.map(\.title) == ["Send the plan"], "(a single click puts it on the board)", "\(store.issues.map(\.title))")
+        controller.notes.first?.choices.first { $0.title == "Undo" }?.action(); controller.notes.forEach(controller.dismiss); await pause(1500)
+        expect(store.issues.isEmpty, "(and Undo takes it off)")
+        controller.announce(store.alerts.filter { $0.id == alert.id }); await pause(2800)
+        await doubleClick("Add my to-do")
+        expect(store.issues.contains { $0.title == "Send the plan" }, "a double click on “Add my to-do” leaves it on the board", "board: \(store.issues.map(\.title)), said: \(controller.notes.map(\.title))")
+        finish(controller)
+    }
+
+    private static func longReminderTitles() async throws {
+        let controller = try await makeController(demo: false), store = controller.store, screen = NSScreen.screens[0].visibleFrame
+        (controller.prefs.usesBubble, controller.prefs.wrapsUp) = (true, false)
+        controller.start(); await pause(200)
+        for letters in [300, 900, 1800] {
+            let due = Date.now.addingTimeInterval(-60), words = String(String(repeating: "and then ask the landlord about the heating ", count: 60).prefix(letters))
+            store.reminders.forEach { store.delete(.reminder($0.id)) }
+            store.addReminder(title: words, due: Due(due, hasTime: true, calendar: store.calendar))
+            controller.lookAtClock(now: due.addingTimeInterval(-120)); controller.lookAtClock(); await pause(600)
+            guard let bubble = controller.bubble, bubble.isVisible, let content = bubble.balloon.content else { expect(false, "(it is said)"); continue }
+            let box = bubble.frame.insetBy(dx: Balloon.room, dy: Balloon.room), hands = Hands(window: bubble)
+            let done = hands.find("Done", role: "AXButton")?.frame, cross = hands.find("Dismiss", role: "AXButton")?.frame
+            print("    \(letters) letters: needs \(Int(content.fittingSize.height)) points, the balloon has \(Int(box.height)), the screen \(Int(screen.height))")
+            expect(done.map(box.insetBy(dx: -1, dy: -1).contains) == true && cross.map(box.insetBy(dx: -1, dy: -1).contains) == true, "\(letters) letters: its buttons are inside the balloon", "balloon \(box), Done \(String(describing: done)), cross \(String(describing: cross))")
+            controller.notes.forEach(controller.dismiss)
+        }
+        finish(controller)
+    }
+
+    private static func goodNewsOnReturn() async throws {
+        let controller = try await makeController(demo: false)
+        (controller.prefs.usesBubble, controller.prefs.wrapsUp) = (true, false)
+        var flying: Int { NSApp.windows.count { $0 is Parting && $0.isVisible } }
+        var idle = 400.0
+        controller.idleTime = { idle }; controller.patience = .milliseconds(200)
+        Motion.reducedForTests = false
+        defer { Motion.reducedForTests = nil }
+        controller.start(); await pause(200)
+        let good = try await alert(controller, "Passed", level: .good)
+        controller.say(SpeechNote(title: good.title, lasts: 1.2, alerts: [good.id]))
+        await pause(3500)
+        expect(controller.notes.count == 1 && controller.bubble?.isVisible == true && flying == 0, "(it waits)", "\(controller.notes.count) \(flying)")
+        idle = 0
+        var dissolves = 0
+        for _ in 0..<90 { if controller.notes.count == 1 { dissolves = max(dissolves, flying) }; await pause(10) }
+        expect(dissolves == 0, "a note that stays on the screen doesn’t fall apart when somebody comes back", "\(dissolves) at once, while the note is still up")
+        await eventually("(and goes)") { controller.notes.isEmpty }
+        await pause(2500)
+        expect(!NSApp.windows.contains { $0 is Parting }, "nothing is left of it", "\(NSApp.windows.count { $0 is Parting })")
+        finish(controller)
+    }
+
+    private static func quietFarewell() async throws {
+        let controller = try await makeController(demo: false)
+        (controller.prefs.usesBubble, controller.prefs.wrapsUp) = (true, false)
+        Motion.reducedForTests = false
+        defer { Motion.reducedForTests = nil }
+        controller.start(); await pause(200)
+        controller.prefs.motion = .never
+        await eventually("(he is told not to move)") { !controller.iconWindow.icon.mayHop }
+        controller.say(SpeechNote(title: "Read me", text: "And close me"))
+        await pause(700)
+        controller.notes.forEach(controller.dismiss)
+        let flying = NSApp.windows.count { $0 is Parting && $0.isVisible }
+        let shapes = NSApp.windows.filter { $0 is Parting && $0.isVisible }.flatMap { $0.contentView?.layer?.sublayers ?? [] }.count { $0 is CAShapeLayer }
+        expect(flying == 0, "with Movement set to Never nothing flies about", "\(flying) window with \(shapes) moving shapes")
+        finish(controller)
+    }
+
 }
 
 /// What is said must arrive, whatever happens in between.
 extension Drive {
     static func lasting() async throws {
+        try await goodNewsOnReturn()
         let home = Home(root: FileManager.default.temporaryDirectory.appending(path: "verso-check-\(UUID().uuidString)", directoryHint: .isDirectory))
         func open() async throws -> Controller {
             let controller = try await makeController(demo: false, at: home)
@@ -1033,7 +1135,7 @@ extension Drive {
             try store.db.execute("DROP TRIGGER broken"); try store.db.execute("DROP TRIGGER broken2")
             store.problem = nil
             controller.notes.filter { $0 != note }.forEach(controller.dismiss)
-            await pause(150)
+            try await Task.sleep(for: .seconds(NSEvent.doubleClickInterval))
             await hands.click("Done", role: "AXButton")
             await eventually("and goes once it could") { !controller.notes.contains(note) && !store.reminders.contains { $0.title == "Right now" } }
         } else { expect(false, "it is in the bubble") }

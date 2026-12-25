@@ -136,7 +136,7 @@ struct SpeechBubble: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
-                Text(note.title).font(.system(size: 14, weight: .bold, design: .rounded)).textRenderer(words(0)).fixedSize(horizontal: false, vertical: true).padding(.leading, note.symbol == nil ? 0 : 13)
+                Text(note.title).font(.system(size: 14, weight: .bold, design: .rounded)).textRenderer(words(0)).lineLimit(6).fixedSize(horizontal: false, vertical: true).padding(.leading, note.symbol == nil ? 0 : 13)
                     .onTapGesture(count: 2, perform: resetPosition)
                     .help("Drag to move. Double-click the title for automatic placement.")
                     .accessibilityAction(named: "Reset position", resetPosition)
@@ -181,11 +181,25 @@ final class SpeechWindow: FloatingPanel {
     private var offset: CGSize?
     private var prefersSide = false
     private var noteID: UUID?
+    private var pressedNote: UUID?
+    private var acceptsPressAfter = 0.0
+
+    /// A button can land under the pointer just as the previous message goes away. A double click
+    /// on the same title still resets its position.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown {
+            guard event.timestamp >= acceptsPressAfter, event.clickCount == 1 || pressedNote == noteID else { return }
+            pressedNote = noteID
+        }
+        super.sendEvent(event)
+    }
+
     private var room = CGRect.null
     private var picture = CGRect.zero, stage: CGRect?
     private(set) var farewell = Farewell.leaves
 
     func configure(_ prefs: Preferences, note: UUID?, icon: IconWindow) {
+        if note != noteID, isVisible { acceptsPressAfter = ProcessInfo.processInfo.systemUptime + NSEvent.doubleClickInterval }
         if note != noteID || offset != prefs.bubbleOffset { room = .null }
         noteID = note
         picture = icon.anchor
@@ -242,7 +256,6 @@ final class SpeechWindow: FloatingPanel {
     /// Makes room at once, and only its picture takes a moment longer: it shrinks back into his mouth, or flies the way it was thrown.
     func part(thrown push: CGVector? = nil) {
         guard isVisible else { return }
-        guard !Motion.isReduced else { leave(); return }
         let place = frame, tip = balloon.tip
         Parting(balloon.detach(), at: place, tip: tip, thrown: push, style: farewell).go()
         letGoOfIt()

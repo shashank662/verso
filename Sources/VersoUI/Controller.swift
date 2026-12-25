@@ -807,7 +807,7 @@ public final class Controller {
     }
 
     private var canSmooth: Bool {
-        smoothing != nil && !isStopped && prefs.motion != .never && !Motion.isReduced && !ProcessInfo.processInfo.isLowPowerModeEnabled
+        smoothing != nil && !isStopped && mayDecorate
     }
 
     private var gesture: Outfit.Fitting? {
@@ -1373,15 +1373,21 @@ public final class Controller {
                                                            showAll: { [weak self] in self?.dismiss(note); self?.showPanel(.tasks) },
                                                            resized: { [weak self] in self?.fitBubble() }))
         // The next one pops up while the last one is still on its way out.
-        if isAnother, !Motion.isReduced { window.part(thrown: push) }
+        window.configure(prefs, note: note.id, icon: iconWindow)
+        if isAnother, mayDecorate { window.part(thrown: push) }
         push = nil
-        window.configure(prefs, note: showing?.id, icon: iconWindow)
         window.say(host, accent: model.accent, tint: note.tint.map { NSColor($0) }, symbol: note.symbol, isNew: isSpoken, speaker: iconWindow.figure, in: area(for: iconWindow), avoiding: isCovered ? panel?.home : nil)
         if isSpoken { speak(for: note.speakingTime) }
         // Somebody who dresses up for the day needs no scenery.
         if let festival = note.festival, prefs.poses[festival.pose.rawValue] == nil { decorate(festival) }
-        if let lasts = note.lasts {
-            noteTimer = Task { [weak self] in try? await Task.sleep(for: .seconds(lasts + (isSpoken ? note.speakingTime : 0))); if !Task.isCancelled { self?.pass(note) } }
+        timeNote(note, after: isSpoken ? note.speakingTime : 0)
+    }
+
+    private func timeNote(_ note: SpeechNote, after delay: Double = 0) {
+        guard let lasts = note.lasts else { return }
+        noteTimer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(lasts + delay))
+            if !Task.isCancelled { self?.pass(note) }
         }
     }
 
@@ -1426,10 +1432,7 @@ public final class Controller {
 
     private func somebodyIsBack() {
         returnWatch = nil
-        guard showing?.lasts != nil else { return }
-        // Its time starts again.
-        showing = nil
-        showNote()
+        if let showing { timeNote(showing) }
     }
 
     private func fitBubble() {
@@ -1450,7 +1453,7 @@ public final class Controller {
         let isOver = !notes.contains { $0.id == showing?.id }, push = push
         (showing, self.push) = (nil, nil)
         guard let bubble, bubble.isVisible else { return }
-        if isOver { bubble.part(thrown: push) } else { bubble.leave() }
+        if isOver, mayDecorate { bubble.part(thrown: push) } else { bubble.leave() }
         // Its picture is still fading away. After that, what it takes up is given back.
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(600))
@@ -1901,8 +1904,12 @@ public final class Controller {
         say(SpeechNote(title: title, text: text, lasts: 3, festival: festival))
     }
 
+    private var mayDecorate: Bool {
+        prefs.motion != .never && !Motion.isReduced && !ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+
     private func decorate(_ festival: Festival) {
-        guard prefs.motion != .never, !Motion.isReduced, iconWindow.isVisible, !iconWindow.icon.isHeld else { return }
+        guard mayDecorate, iconWindow.isVisible, !iconWindow.icon.isHeld else { return }
         clearScenery()
         let window = SceneryWindow(festival, around: iconWindow.figure, in: (iconWindow.screen ?? NSScreen.main)?.frame ?? iconWindow.frame)
         scenery = window
