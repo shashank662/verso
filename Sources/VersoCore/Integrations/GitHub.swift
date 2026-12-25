@@ -5,6 +5,9 @@ public struct GitHubMemory: Hashable, Codable, Sendable {
     public var askedAt: Date?
     public var projects: [String]?
     public var reviews: [Int]?
+    struct Run: Hashable, Codable, Sendable { let project: String, id: Int }
+    var following: [Run]?
+    var remaining: [String]?
     /// What is said on the user's own pull requests. nil until the first complete look at them.
     public var talks: [String: Talk]?
     var waiting: [String]?
@@ -184,7 +187,7 @@ public enum GitHub {
             if reply.status == 401 { return .failure(.refused) }
             if reply.status == 403 {
                 let limited = reply.rateLimited || reply.retryAfter != nil || reply.text.localizedCaseInsensitiveContains("rate limit")
-                return .failure(limited ? .away : .refused)
+                return .failure(limited || path.hasPrefix("/repos/") ? .away : .refused)
             }
             if reply.status == 404 && missing { return .success(Data("null".utf8)) }
             guard (200..<300).contains(reply.status), reply.status != 206, reply.body.range(of: Data(token.utf8)) == nil,
@@ -546,32 +549,80 @@ extension GitHub.Source {
 // MARK: The user's own runs and reviews
 
 extension GitHub.Source {
+    /// The list is ordered by creation, not completion. An approval can come days later.
+    private func ownRuns(_ project: String, actor: String, after: String, since: Date?) async throws(Pin.Problem) -> GitHub.Runs {
+        let path = "/repos/\(project)/actions/runs?actor=\(escape(actor))&created=%3E%3D\(after)&per_page=30&exclude_pull_requests=true"
+        let first = try await runs(path)
+        guard first.cutShort else { return first }
+        var all = first.all, seen = Set(all.map(\.id))
+        // Don't page through a project's entire history on a busy day.
+        for number in 2...4 {
+            if let since, let last = Forge.date(all.last?.createdAt), last <= since { return .init(all: all, cutShort: false) }
+            let page: GitHub.Page
+            do { page = try await ask(path + "&page=\(number)") }
+            catch { if error == .refused { throw error }; break }
+            let extra = page.all.filter { seen.insert($0.id).inserted }
+            guard !extra.isEmpty else { break }
+            all += extra
+            if let total = page.totalCount, seen.count >= total { return .init(all: all, cutShort: false) }
+            if page.workflowRuns.count < 30 { break }
+        }
+        return .init(all: all, cutShort: true)
+    }
+
+    private func activity(_ old: GitHubMemory?, name: String, repos: [GitHub.Entry<GitHub.Repo>], now: Date) async throws(Pin.Problem)
+        -> (builds: [GitHub.Build], remaining: [String], following: [GitHubMemory.Run], whole: Bool) {
+        let recent = repos.compactMap(\.value).filter { (Forge.date($0.pushedAt) ?? .distantPast) >= now.addingTimeInterval(-3 * 86400) }
+        let following = (old?.following ?? []).filter { $0.id > 0 && valid(Pin(server: server, project: $0.project)) && safe($0.project) }
+        // Complete a round before starting another. The busiest eight mustn't hide the ninth forever.
+        let known = old?.projects ?? (old == nil ? projects : [])
+        let queue = old?.remaining ?? (known + recent.map(\.fullName))
+        let active = unique(following.map(\.project), limit: 20)
+        let paths = unique(Array(active.prefix(old?.remaining == nil ? 8 : 7)) + queue + active, limit: 50)
+        let first = Array(paths.prefix(8)), remaining = Array(paths.dropFirst(8))
+        let after = min(old?.askedAt ?? now, now).addingTimeInterval(-86400).formatted(.iso8601)
+        let answers = await many(first) { path in try await ownRuns(path, actor: name, after: after, since: old?.askedAt) }
+        var whole = remaining.isEmpty && !repos.contains { $0.value == nil }
+        var groups = [String: [GitHub.Run]]()
+        for path in first {
+            if case .failure(.refused) = answers[path] { throw .refused }
+            guard case .success(let runs) = answers[path] else { whole = false; continue }
+            if runs.cutShort { whole = false }
+            groups[path] = runs.all
+        }
+        let missing = following.filter { run in groups[run.project]?.contains { $0.id == run.id } != true }
+        let extra = await many(Array(missing.filter { groups[$0.project] != nil }.prefix(30))) { key -> GitHub.Run? in
+            try await ask("/repos/\(key.project)/actions/runs/\(key.id)", missing: true)
+        }
+        var later = [GitHubMemory.Run]()
+        for key in missing {
+            switch extra[key] {
+            case .failure(.refused): throw .refused
+            case .success(nil): break  // deleted
+            case .success(let run?) where run.id == key.id && run.headSha.wholeMatch(of: /[0-9a-fA-F]{1,64}/) != nil:
+                groups[key.project, default: []].append(run)
+            default: later.append(key); whole = false
+            }
+        }
+        let all = first.flatMap { builds($0, .init(all: groups[$0] ?? [], cutShort: false)) }
+        return (all, remaining, later, whole)
+    }
+
     /// Pass the watch's seenItems so only a new finish needs a second trip for its jobs.
     @concurrent public func look(_ memory: GitHubMemory?, now: Date, known: [String]? = nil, comments: Bool = true) async throws(Pin.Problem) -> (finding: Finding, memory: GitHubMemory) {
         let name = try await account(nil)
         let old = memory?.account.lowercased() == name.lowercased() ? memory : nil
         let repos: [GitHub.Entry<GitHub.Repo>] = try await ask("/user/repos?sort=pushed&per_page=30")
-        let recent = repos.compactMap(\.value).filter { (Forge.date($0.pushedAt) ?? .distantPast) >= now.addingTimeInterval(-3 * 86400) }
-        let rememberedProjects = old?.projects ?? (memory == nil ? projects : [])
-        let paths = unique(recent.map(\.fullName) + rememberedProjects, limit: 8)
-        let after = min(old?.askedAt ?? now, now).addingTimeInterval(-86400).formatted(.iso8601)
-        let answers = await many(paths) { path -> GitHub.Runs in
-            try await runs("/repos/\(path)/actions/runs?actor=\(escape(name))&created=%3E%3D\(after)&per_page=30&exclude_pull_requests=true")
-        }
-        var all = [GitHub.Build](), whole = !repos.contains { $0.value == nil }
-        for path in paths {
-            if case .failure(.refused) = answers[path] { throw .refused }
-            guard case .success(let runs) = answers[path] else { whole = false; continue }
-            // A full page only hides something if it doesn’t reach back to the last look.
-            if runs.cutShort, let last = runs.all.last.flatMap({ Forge.date($0.createdAt) }), let before = old?.askedAt, last > before { whole = false }
-            all += builds(path, runs)
-        }
+        let activity = try await activity(old, name: name, repos: repos, now: now)
+        let all = activity.builds
+        var whole = activity.whole
         let query = "is:pr+is:open+archived:false+review-requested:" + escape(name)
-        var reviews = [GitHub.Issue](), heardReviews = false
+        var reviews = [GitHub.Issue](), heardReviews = false, completeReviews = false
         do {
             let answer: GitHub.Search = try await ask("/search/issues?q=\(query)&sort=updated&per_page=20")
             reviews = answer.items.compactMap(\.value)
             heardReviews = true
+            completeReviews = !answer.cutShort
             if answer.incompleteResults == true { whole = false }
         } catch {
             if error == .refused || (all.isEmpty && !whole) { throw error }
@@ -597,6 +648,11 @@ extension GitHub.Source {
         }
         let jobs = await many(Array(fresh.prefix(30))) { i in try await item(finished[i], steps(finished[i])) }
         let served = await desk.served ?? now
+        var following = activity.following
+        func follow(_ build: GitHub.Build) {
+            following += build.runs.map { GitHubMemory.Run(project: build.pin.project, id: $0.id) }
+        }
+        for build in all where build.status == "RUNNING" || build.status == "MANUAL" { follow(build) }
         var news = [News](), held = [String: Date](), isHeld = false
         for (i, build) in finished.enumerated() {
             if case .failure(.refused) = jobs[i] { throw .refused }
@@ -605,6 +661,7 @@ extension GitHub.Source {
             if case .success(let answer) = jobs[i] { result = answer }
             else if !known, build.status != "FAILED", GitLab.waits(build.id, since: old?.held?[build.id], asked: jobs[i] != nil, served: served, held: &held) {
                 isHeld = true
+                if build.status != "MANUAL" { follow(build) }
                 continue
             } else { result = item(build, build.pipeline) }
             result.isLate = known
@@ -621,10 +678,17 @@ extension GitHub.Source {
                                    link: GitHub.requestLink(review.htmlUrl, "\(root)/\(project)/pull/\(review.number)"))
             news.append(News(id: "todo-review-\(id)", alert: alert))
         }
-        let active = all.sorted { ($0.ended ?? "") > ($1.ended ?? "") }.map(\.pin.project)
+        let active = following.map(\.project) + all.sorted { ($0.ended ?? "") > ($1.ended ?? "") }.map(\.pin.project)
         let remembered = unique(active + (old?.projects ?? []), limit: 20)
         var next = GitHubMemory(account: name, askedAt: whole && !isHeld ? now : old?.askedAt, projects: remembered,
-                               reviews: heardReviews ? ids + (old?.reviews ?? []).filter { !ids.contains($0) }.prefix(100) : old?.reviews)
+                               reviews: old?.reviews)
+        if heardReviews {
+            let keep = completeReviews && ids.count == reviews.count ? [] : (old?.reviews ?? []).filter { !ids.contains($0) }
+            next.reviews = Array((ids + keep).prefix(120))
+        }
+        next.remaining = activity.remaining.isEmpty ? nil : activity.remaining
+        next.following = following.isEmpty ? nil : Array(following.prefix(120))
+        if following.count > 120 { next.askedAt = old?.askedAt }
         next.held = held.isEmpty ? nil : held
         var finding = GitHub.finding(server: server, running: all.count { $0.status == "RUNNING" }, reviews: ids.count, news: news)
         if comments {

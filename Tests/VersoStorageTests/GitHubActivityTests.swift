@@ -1,0 +1,129 @@
+import Foundation
+import Synchronization
+import Testing
+@testable import VersoCore
+
+@Suite("Following GitHub activity")
+struct GitHubActivityTests {
+    private let now = Date(timeIntervalSince1970: 1767603600)
+    private final class Asked: Sendable { let paths = Mutex<[String]>([]) }
+    /// `answer` gives the body for a path, a status, or nil for nothing in it.
+    private func source(_ asked: Asked? = nil, _ answer: @escaping @Sendable (String) -> String?) -> GitHub.Source {
+        GitHub.Source(server: "https://github.com", token: "a-secret") { address, _ in
+            let path = String(address.dropFirst("https://api.github.com".count))
+            asked?.paths.withLock { $0.append(path) }
+            let text = answer(path) ?? (path == "/user" ? #"{"login":"sam"}"# : path.hasPrefix("/user/repos") ? "[]" : path.hasPrefix("/search") ? #"{"items":[]}"# : path.contains("/jobs?") ? #"{"jobs":[]}"# : #"{"workflow_runs":[]}"#)
+            return FetchReply(status: Int(text) ?? 200, body: Data(text.utf8))
+        }
+    }
+    private func run(_ id: Int, _ status: String, _ conclusion: String?, created: String = "2026-01-05T08:00:00Z", attempt: Int = 1) -> String {
+        """
+        {"id":\(id),"head_branch":"main","head_sha":"abc","name":"Release","status":"\(status)","conclusion":\(conclusion.map { "\"\($0)\"" } ?? "null"),"event":"push","run_attempt":\(attempt),
+        "created_at":"\(created)","run_started_at":"2026-01-05T08:00:00Z","updated_at":"2026-01-05T08:50:00Z","display_title":"Fix"}
+        """
+    }
+
+    /// Eight others were pushed to since. The workflow somebody waits for is in the ninth.
+    @Test func theOwnProjectComesFirst() async throws {
+        let asked = Asked(), others = (1...8).map { #"{"full_name":"team/p\#($0)","pushed_at":"2026-01-05T08:59:00Z"}"# }.joined(separator: ","), mine = run(1, "completed", "failure")
+        let api = source(asked) { path in path.hasPrefix("/user/repos") ? "[\(others)]" : path.hasPrefix("/repos/team/mine/actions/runs?") ? #"{"workflow_runs":[\#(mine)]}"# : nil }
+        let found = try await api.look(GitHubMemory(account: "sam", askedAt: now - 120, projects: ["team/mine"], reviews: []), now: now, known: [], comments: false)
+        #expect(asked.paths.withLock { $0.contains { $0.hasPrefix("/repos/team/mine/") } }, "it isn’t even asked about")
+        #expect(found.finding.news?.isEmpty == false && found.memory.askedAt != now, "and nothing says that something is missing: \(String(describing: found.memory.askedAt))")
+    }
+
+    @Test func aReviewIsAskedForAgain() async throws {
+        var watch = Watch(id: 1, name: "GitHub", source: .github(server: "https://github.com"), rule: .everything), time = now
+        func look(asked: Bool) async throws -> String? {
+            let issue = #"{"id":42,"number":2,"title":"The ending","user":{"login":"Anna"},"repository_url":"https://api.github.com/repos/team/book","html_url":"https://github.com/team/book/pull/2"}"#
+            let api = source { $0.contains("review-requested") && asked ? #"{"items":[\#(issue)]}"# : nil }
+            let (state, alert) = WatchJudge.judge(watch, .found(try await api.look(watch.state.github, now: time, known: watch.state.seenItems).finding), now: time)
+            (watch.state, time) = (state, time + 120)
+            return alert?.title
+        }
+        #expect(try await look(asked: false) == nil)
+        #expect(try await look(asked: true) == "Anna asks for your review")
+        #expect(try await look(asked: false) == nil, "(reviewed)")
+        #expect(try await look(asked: true) == "Anna asks for your review", "asked once more")
+    }
+
+    /// Its organisation wants a new sign-in, or the project isn't open to this token any more. All the others are fine.
+    @Test func oneClosedProjectCostsOnlyItself() async throws {
+        let good = run(1, "completed", "failure")
+        let api = source { path in
+            path.hasPrefix("/user/repos") ? #"[{"full_name":"team/book","pushed_at":"2026-01-05T08:59:00Z"}]"# : path.hasPrefix("/repos/corp/closed/") ? "403" : path.hasPrefix("/repos/team/book/actions/runs?") ? #"{"workflow_runs":[\#(good)]}"# : nil
+        }
+        let found = try? await api.look(GitHubMemory(account: "sam", askedAt: now - 120, projects: ["corp/closed", "team/book"], reviews: []), now: now, known: [], comments: false)
+        #expect(found?.finding.news?.count == 1)
+    }
+
+    /// Started on Friday, waited for its approval over the weekend, approved on Monday, and failed.
+    @Test func approvedAfterTheWeekend() async throws {
+        let friday = "2026-01-02T16:00:00Z"
+        func look(_ memory: GitHubMemory, _ run: String, _ known: [String]) async throws -> (finding: Finding, memory: GitHubMemory) {
+            // The way GitHub does it: only runs created since then.
+            try await source { path in
+                if path == "/repos/team/book/actions/runs/1" { return run }
+                guard path.hasPrefix("/repos/team/book/actions/runs?"), let since = path.firstMatch(of: /created=%3E%3D([0-9TZ:\-]+)/) else { return nil }
+                return friday >= String(since.1) ? #"{"workflow_runs":[\#(run)]}"# : nil
+            }.look(memory, now: now, known: known, comments: false)
+        }
+        let waiting = try await look(GitHubMemory(account: "sam", askedAt: try Date("2026-01-02T16:05:00Z", strategy: .iso8601), projects: ["team/book"], reviews: []), run(1, "waiting", nil, created: friday), [])
+        #expect(waiting.finding.news?.count == 1, "(told on Friday that it waits)")
+        let saved = try JSONDecoder().decode(GitHubMemory.self, from: JSONEncoder().encode(waiting.memory))
+        #expect(saved.following?.map(\.id) == [1])
+        let done = try await look(saved, run(1, "completed", "failure", created: friday), waiting.finding.news?.map(\.id) ?? [])
+        #expect(done.memory.following == nil)
+        #expect(done.finding.news?.contains { !$0.isLate } == true, "that it failed on Monday is never said")
+    }
+
+    @Test func theSecondApproval() async throws {
+        var watch = Watch(id: 1, name: "GitHub", source: .github(server: "https://github.com"), rule: .everything), time = now
+        func look(_ status: String?, _ jobs: String = "") async throws -> String? {
+            let list = status.map { run(1, $0, nil) } ?? ""
+            let api = source { path in
+                path.hasPrefix("/user/repos") ? #"[{"full_name":"team/book","pushed_at":"2026-01-05T08:59:00Z"}]"# : path.contains("/jobs?") ? #"{"jobs":[\#(jobs)]}"# : path.hasPrefix("/repos/team/book/actions/runs?") ? #"{"workflow_runs":[\#(list)]}"# : nil
+            }
+            let (state, alert) = WatchJudge.judge(watch, .found(try await api.look(watch.state.github, now: time, known: watch.state.seenItems, comments: false).finding), now: time)
+            (watch.state, time) = (state, time + 120)
+            return alert?.title
+        }
+        func job(_ name: String, _ status: String, _ conclusion: String? = nil) -> String { #"{"name":"\#(name)","status":"\#(status)","conclusion":\#(conclusion.map { "\"\($0)\"" } ?? "null")}"# }
+        #expect(try await look(nil) == nil)
+        #expect(try await look("waiting", job("deploy-staging", "waiting")) == "book: deploy-staging waits to be started")
+        #expect(try await look("in_progress") == nil)
+        let second = try await look("waiting", job("deploy-staging", "completed", "success") + "," + job("deploy-production", "waiting"))
+        #expect(second == "book: deployed to staging, deploy-production waits to be started")
+    }
+
+    @Test func yearsThatDontFit() {
+        for text in ["300000-01-01T00:00:00Z", "+300000-01-01T00:00:00Z", "99999-01-01T00:00:00Z", "9999-12-31T23:59:59Z", "-300000-01-01T00:00:00Z"] {
+            let date = Forge.date(text)
+            #expect(date.map { abs($0.timeIntervalSince1970) < 9e12 } ?? true, "\(text) would overflow: \(date?.timeIntervalSince1970 ?? 0)")
+        }
+    }
+
+    /// More of the user's own runs since the last look than fit on one page.
+    @Test func moreRunsThanOnePage() async throws {
+        let start = try Date("2026-01-05T08:00:00Z", strategy: .iso8601)
+        @Sendable func run(_ i: Int) -> String {
+            #"{"id":\#(i),"head_branch":"main","head_sha":"a\#(i)","name":"Release","status":"completed","conclusion":"failure","event":"push","created_at":"\#((start + Double(i * 60)).formatted(.iso8601))","updated_at":"\#((start + Double(i * 60 + 30)).formatted(.iso8601))"}"#
+        }
+        let asked = Mutex(0)
+        let source = GitHub.Source(server: "https://github.com", token: "a-secret") { address, _ in
+            let path = String(address.dropFirst("https://api.github.com".count))
+            if path.contains("&page=2") { asked.withLock { $0 += 1 } }
+            let page = (path.contains("&page=2") ? 1...10 : 11...40).reversed().map(run).joined(separator: ",")
+            let text = path == "/user" ? #"{"login":"sam"}"# : path.hasPrefix("/user/repos") ? #"[{"full_name":"team/book","pushed_at":"2026-01-05T08:59:00Z"}]"# : path.hasPrefix("/search") ? #"{"items":[]}"#
+                : path.contains("/jobs?") ? #"{"jobs":[]}"# : #"{"total_count":40,"workflow_runs":[\#(page)]}"#
+            return FetchReply(status: 200, body: Data(text.utf8))
+        }
+        var memory = GitHubMemory(account: "sam", askedAt: start, projects: ["team/book"], reviews: []), known = [String]()
+        for look in 1...3 {
+            let found = try await source.look(memory, now: start + 3000 + Double(look * 120), known: known, comments: false)
+            (memory, known) = (found.memory, known + (found.finding.news?.map(\.id) ?? []))
+        }
+        #expect(asked.withLock { $0 } > 0)
+        #expect(known.contains { $0.contains(":a1:") } && memory.askedAt != start, "the first ten are never said, and it goes on asking since \(String(describing: memory.askedAt)): \(Set(known).count) of 40")
+    }
+}

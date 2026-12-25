@@ -301,14 +301,15 @@ struct GitHubTests {
         }
     }
 
-    @Test func refusedJobsLeaveAllBuildsForTheNextLook() async throws {
+    @Test func onlyAnInvalidTokenStopsAllBuilds() async throws {
         let when = try now, memory = GitHubMemory(account: "sam", askedAt: when)
         var replies = ["/user": user, repos: book, mine: runs([run(1), run(2, sha: "def")]), reviews: #"{"items":[]}"#, jobs(1): job("test")]
-        for status in ["401", "403"] {
-            replies[jobs(2)] = status
-            let api = source(replies)
-            await #expect(throws: Pin.Problem.refused) { try await api.look(memory, now: when, comments: false) }
-        }
+        replies[jobs(2)] = "403"
+        let partial = try await source(replies).look(memory, now: when, comments: false)
+        #expect(partial.finding.news?.map(\.alert.title) == ["book: workflow passed"])
+        #expect(partial.memory.held?.count == 1)
+        replies[jobs(2)] = "401"
+        await #expect(throws: Pin.Problem.refused) { try await source(replies).look(memory, now: when, comments: false) }
         var together = replies
         together[mine] = runs([run(1), run(2)])
         together[jobs(1)] = "503"
@@ -383,7 +384,7 @@ struct GitHubTests {
 
     @Test func trouble() async throws {
         let pin = Pin(server: server, project: repo, ref: "main")
-        for (status, text, limited, problem) in [(401, "rate limit", false, Pin.Problem.refused), (403, "No", false, .refused),
+        for (status, text, limited, problem) in [(401, "rate limit", false, Pin.Problem.refused), (403, "No", false, .away),
                                                 (403, "API rate limit exceeded", false, .away), (403, "", true, .away), (429, "", false, .away),
                                                 (200, #"{"workflow_runs":[],"message":"a-\u0073ecret"}"#, false, .away)] {
             let api = GitHub.Source(server: server, token: "a-secret") { _, _ in
@@ -426,8 +427,8 @@ struct GitHubTests {
         let reposList = names.map { #"{"full_name":"\#($0)","pushed_at":"2026-01-01T12:00:00Z"}"# }
         let old = #"{"full_name":"team/old","pushed_at":"2025-01-01T12:00:00Z"}"#
         var answers = ["/user": user, authored: #"{"items":[]}"#, repos: "[" + (reposList + [old]).joined(separator: ",") + "]", reviews: #"{"items":[]}"#]
-        for name in names + [repo] { answers[mine.replacingOccurrences(of: repo, with: name)] = runs([]) }
         let paths = [repo] + (1...25).map { "old/p\($0)" }
+        for name in paths.prefix(8) { answers[mine.replacingOccurrences(of: repo, with: name)] = runs([]) }
         let memory = GitHubMemory(account: "sam", askedAt: when, projects: paths)
         let (found, next) = try await source(answers, calls: calls).look(memory, now: when)
         #expect(found.value == "All quiet" && calls.all.count == 12 && next.projects?.count == 20)

@@ -407,7 +407,11 @@ public enum WatchJudge {
         }
         // The first look only learns what is already there.
         guard old.seenItems != nil else { return nil }
-        let fresh = all.filter { advances.contains($0.id) || !known.contains($0.id) && !$0.isLate }
+        // GitHub compares the current review requests with the last complete list. The same
+        // person can be asked again, even while the old alert is still in the history.
+        let fresh = all.filter { item in
+            advances.contains(item.id) || !item.isLate && (!known.contains(item.id) || forge == .github && item.id.hasPrefix("todo-review-"))
+        }
         if case .mail = watch.source { return Mail.alert(for: fresh, inbox: seen.link) }
         guard let forge else { return fresh.first?.alert }
         // The same goes for somebody else's token.
