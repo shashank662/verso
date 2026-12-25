@@ -188,10 +188,13 @@ Task { @MainActor in
         case "threads" where arguments.count >= 2: await Asking.threads(arguments[1], arguments.dropFirst(2).first)
         case "wispr": await wispr()
         case "sky": try sky()
-        case "drive": try await Drive.run(only: arguments.dropFirst().first)
-        default: print("usage: VersoCheck shots <folder> dark|light [names] | drive")
+        case "drive": try await Drive.run(only: Array(arguments.dropFirst()))
+        default:
+            print("usage: VersoCheck shots <folder> dark|light [names] | drive [names] | check <preview folder> <sheets…>")
+            if let command = arguments.first, !["help", "-h", "--help"].contains(command) { exit(EX_USAGE) }
         }
         exit(Drive.failures == 0 ? 0 : 1)
-    } catch { print("failed: \(error)"); exit(1) }
+    } catch let problem as CheckProblem { print("failed: \(problem.message)"); exit(1) }
+    catch { print("failed: \(error)"); exit(1) }
 }
 app.run()

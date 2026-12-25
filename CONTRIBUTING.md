@@ -38,6 +38,14 @@ Verso runs a second copy of itself with `--draw-between` to let VideoToolbox dra
 | `Sources/verso-cli` | The `verso` command |
 | `Sources/VersoCheck` | Walks through the app, takes pictures, checks sheets |
 
+Within each target, start with the feature you’re changing.
+
+- In `VersoCore`, `Storage` owns migrations and transactions. `Watches` handles scheduling, checking and incoming events. `Integrations` contains adapters for individual services. `Planning` covers dates, reminders and text entry.
+- In `VersoUI`, start at `Controller` for window coordination or `AppModel` for commands from the views. `Characters` handles imports and the floating figure. `Animation` handles stance, motion and playback. `Notifications` contains the speech bubble, placement and dismissal effects. The service desks live in `Desks`.
+- In `VersoCheck`, `Drive.swift` lists the journeys. The longer ones are in `Journeys`. The command-line tools for sheets and visual checks are in `Tools`.
+
+The source folders belong to existing SwiftPM targets. No separate file list is needed.
+
 ## Add a character
 
 It takes no code. [Here’s how to make your own](docs/characters.md). Keep the pictures in Verso’s data folder and out of this repository.

@@ -8,6 +8,21 @@ struct FetcherTests {
         do { _ = try await body(); return nil } catch { return error as? FetchFailure }
     }
 
+    @Test func sessionReleasesFetcher() async throws {
+        var fetcher: Fetcher? = Fetcher()
+        weak var reference = fetcher
+        fetcher = nil
+        #expect(reference == nil, "an unused session must release its owner")
+
+        let server = try TestServer { _ in .text("done") }
+        fetcher = Fetcher()
+        reference = fetcher
+        let reply = try await fetcher?.get(server.url())
+        #expect(reply?.status == 200)
+        fetcher = nil
+        #expect(reference == nil, "a completed request must release its owner")
+    }
+
     @Test func plainPages() async throws {
         let server = try TestServer { request in
             switch request.path {

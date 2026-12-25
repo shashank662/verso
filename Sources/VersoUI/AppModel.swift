@@ -124,6 +124,7 @@ public final class AppModel {
     @ObservationIgnored var become: (String) -> Void = { _ in }
     @ObservationIgnored var chooseSpider: () -> Void = {}
     @ObservationIgnored var forget: (String) -> Void = { _ in }
+    @ObservationIgnored var renameCharacter: (String, String) -> Bool = { _, _ in false }
     /// Opens Settings where the iPhone is.
     @ObservationIgnored var setUpPhone: () -> Void = {}
     /// Asks the questions of the first start again.
@@ -168,14 +169,21 @@ public final class AppModel {
 
     var calendar: Calendar { store.calendar }
 
+    @ObservationIgnored private var characterScan = 0
+    @ObservationIgnored private var shownScan = 0
     private(set) var localCharacters: [LocalCharacter] = []
     var localGuests: [LocalCharacter] {
         localCharacters.filter { prefs.persona(named: $0.name) == nil }
     }
 
     func findLocalCharacters() async {
-        let folder = store.home.characters, known = localCharacters
-        localCharacters = await Task.detached(priority: .utility) { LocalCharacter.inFolder(folder, known: known) }.value
+        // Launch, the menu and Settings may ask at once. An older scan must not hide a newer pack.
+        characterScan += 1
+        let scan = characterScan, folder = store.home.characters, known = localCharacters
+        let found = await Task.detached(priority: .utility) { LocalCharacter.inFolder(folder, known: known) }.value
+        guard scan > shownScan else { return }
+        shownScan = scan
+        localCharacters = found
     }
 
     /// A watch draft can contain a token. Only the writing fields belong on disk.
@@ -289,11 +297,11 @@ public final class AppModel {
     }
 
     @discardableResult
-    func addIssue(_ parsed: QuickParse.Parsed, details: String = "", column: Int? = nil) -> Issue? {
+    func addIssue(_ parsed: QuickParse.Parsed, details: String = "", column: Int? = nil, fromIdea: Int? = nil) -> Issue? {
         // The one the board is narrowed to gets what is added there. Written down anywhere else, nobody would see whom it goes to.
         let person = parsed.person.isEmpty && isOpen && tab == .tasks ? issueFilter.person ?? "" : parsed.person
         guard let project, let id = store.addIssue(title: parsed.title, project: project.id, column: column, kind: parsed.kind, priority: parsed.priority,
-                                                   labels: parsed.labels + issueFilter.labels.sorted(), due: parsed.due, details: details, person: person) else { return nil }
+                                                   labels: parsed.labels + issueFilter.labels.sorted(), due: parsed.due, details: details, person: person, fromIdea: fromIdea) else { return nil }
         let issue = store.issue(id)
         reveal(&issueFilter, issue, labels: issue?.labels ?? [], person: issue?.person ?? "")
         happy(Pose.candidates(adding: parsed.kind, parsed.priority))
@@ -367,6 +375,8 @@ public final class AppModel {
 
     /// Turns an idea into a task or a reminder. The idea is ticked off, since it lives on as something else.
     func turn(_ idea: Idea, into tab: Tab) {
+        // A context menu can outlive the edit or the idea it was opened for.
+        guard commit("idea-\(idea.id)"), let idea = store.ideas.first(where: { $0.id == idea.id }) else { return }
         guard !idea.body.isEmpty else { say("There are no words in this one yet"); return }
         let firstLine = String(idea.body.split(separator: "\n").first ?? "")
         let rest = idea.body.dropFirst(firstLine.count).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -377,19 +387,17 @@ public final class AppModel {
         if tab == .tasks {
             var parsed = parser.issue(head)
             parsed.labels += idea.labels
-            guard let issue = addIssue(parsed, details: notes) else { return }
-            store.finishIdea(idea.id, becoming: issue.key)
-            say("Became \(issue.key)") { [store] in store.delete(.issue(issue.id)); store.unfinishIdea(idea.id) }
+            guard let issue = addIssue(parsed, details: notes, fromIdea: idea.id) else { return }
+            say("Became \(issue.key)") { [store] in store.undoConversion(of: idea.id, into: .issue(issue.id)) }
         } else {
             // The date may be anywhere in what was said, but the title stays short.
             var parsed = QuickParse(calendar: calendar).reminder(firstLine)
             if isLong { parsed.title = head }
-            guard let id = store.addReminder(title: parsed.title, due: parsed.due, repeats: parsed.repeats, notes: notes, labels: parsed.labels + idea.labels) else { return }
-            store.finishIdea(idea.id, becoming: "a reminder")
+            guard let id = store.addReminder(title: parsed.title, due: parsed.due, repeats: parsed.repeats, notes: notes, labels: parsed.labels + idea.labels, fromIdea: idea.id) else { return }
             happy([.noted])
             if parsed.due != nil { askToNotify() }
             say(parsed.due.map { "Reminder set: \($0.label(now: .now, calendar: calendar))" } ?? "Became a reminder without a date") { [store] in
-                store.delete(.reminder(id)); store.unfinishIdea(idea.id)
+                store.undoConversion(of: idea.id, into: .reminder(id))
             }
         }
     }
@@ -519,14 +527,22 @@ public final class AppModel {
 
     /// Returns false when something could not be saved. What that was is in `store.problem`.
     @discardableResult
-    func save(_ draft: WatchDraft) -> Bool {
+    func save(_ draft: WatchDraft, activate: Bool = false) -> Bool {
         guard let source = draft.source, let rule = draft.rule else { return false }
         let name = draft.finalName, new = draft.headers
         let id: Int
-        if draft.id > 0, let old = store.watches.first(where: { $0.id == draft.id }) {
+        let pendingID = draft.pendingID ?? (editingWatch?.session == draft.session ? editingWatch?.pendingID : nil)
+        let previous = pendingID ?? draft.id
+        if previous > 0 {
+            guard let old = store.watches.first(where: { $0.id == previous }) else {
+                store.problem = "That watch is no longer there. Open a new one to start watching."
+                return false
+            }
             let before = headers(of: old)
             var watch = old
             (watch.name, watch.source, watch.rule, watch.every, watch.labels) = (name, source, rule, draft.every, draft.labels)
+            // Apply any changes made since the failed start and unpause in the same transaction.
+            if activate || pendingID != nil { watch.paused = false }
             // The token first: with the new address but the old token, the next check would fail. A new name alone needs no Keychain.
             let isKept = before == new && (new.isEmpty ? !old.hasHeaders : Fetcher.isSameServer(old.source.address ?? "", source.address ?? ""))
             if !isKept {
@@ -543,10 +559,19 @@ public final class AppModel {
             guard let added = store.addWatch(name: name, source: source, rule: rule, every: draft.every, labels: draft.labels + watchFilter.labels.sorted(),
                                              paused: !new.isEmpty, headerVersion: new.isEmpty ? 0 : 1) else { return false }
             id = added
-            if let watch = store.watches.first(where: { $0.id == id }) {
-                guard restoreHeaders(new, of: watch, else: "so the watch wasn’t added") else { store.deleteWatch(id); return false }
-                if !new.isEmpty { resume(id) }
+            guard let watch = store.watches.first(where: { $0.id == id }) else { return false }
+            let saved = restoreHeaders(new, of: watch, else: "so the watch wasn’t added")
+            if !saved { store.deleteWatch(id) }
+            guard saved, new.isEmpty || resume(id) else {
+                // A failed start (or failed rollback) leaves a paused row. The next click must edit it.
+                if !activate, store.watches.contains(where: { $0.id == id }), editingWatch == nil || editingWatch?.session == draft.session {
+                    if editingWatch == nil { editingWatch = draft }
+                    editingWatch?.retryStarting(watch)
+                }
+                return false
             }
+        }
+        if draft.id <= 0 {
             if case .github(let server, _) = source { prefs.gitLabPages[server] = .init(requests: true, author: .me) }
             let watch = store.watches.first { $0.id == id }
             reveal(&watchFilter, watch, labels: watch?.labels ?? [])
@@ -564,7 +589,7 @@ public final class AppModel {
 
     /// Watches the user's meeting notes. Returns false when that could not be saved.
     func watchMeetings() -> Bool {
-        if let watch = store.watches.first(where: { $0.source == .wispr }) { resume(watch.id); return true }
+        if let watch = store.watches.first(where: { $0.source == .wispr }) { return resume(watch.id) }
         let isEditing = editingWatch
         defer { editingWatch = isEditing }
         return save(WatchDraft(kind: .wispr))
@@ -583,9 +608,7 @@ public final class AppModel {
         draft.use(token: token, for: server)
         let isEditing = editingWatch
         defer { editingWatch = isEditing }
-        guard draft.missing == nil, save(draft), let watch = connected() else { return false }
-        if watch.paused { resume(watch.id) }
-        return true
+        return draft.missing == nil && save(draft, activate: true) && connected()?.paused == false
     }
 
     // MARK: Whose time it is
@@ -636,10 +659,11 @@ public final class AppModel {
         return "\(when), \(clock(choices.from)) to \(clock(choices.until))"
     }
 
-    private func resume(_ id: Int) {
-        guard var watch = store.watches.first(where: { $0.id == id }) else { return }
+    @discardableResult
+    private func resume(_ id: Int) -> Bool {
+        guard var watch = store.watches.first(where: { $0.id == id }) else { return false }
         watch.paused = false
-        store.updateWatch(watch)
+        return store.updateWatch(watch)
     }
 
     /// The request headers of a watch. nil when the Keychain can't be read right now.

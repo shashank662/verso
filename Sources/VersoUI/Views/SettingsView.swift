@@ -13,7 +13,7 @@ struct SettingsView: View {
     init(model: AppModel) { (_model, _isAboutPhone) = (Bindable(model), State(initialValue: model.phone.isLookedFor)) }
 
     func dropIcon(_ urls: [URL]) -> Bool {
-        guard let url = urls.first(where: \.isFileURL) else { return false }
+        guard !model.isDressing, let url = urls.first(where: \.isFileURL) else { return false }
         if url.hasDirectoryPath || (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true { model.learnMoves(url) }
         else { model.useIcon(url) }
         return true
@@ -40,6 +40,7 @@ struct SettingsView: View {
                     .padding(12).background(isDropping ? model.accent.color.opacity(0.14) : Theme.raised, in: .rect(cornerRadius: 12))
                     .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(isDropping ? model.accent.color : Theme.line, style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
                     .dropDestination(for: URL.self) { urls, _ in dropIcon(urls) } isTargeted: { isDropping = $0 }
+                    .disabled(model.isDressing)
                     if prefs.iconFile != nil {
                         row("Background") {
                             FilterChip(title: "Keep", isOn: prefs.iconBackground == .keep) { prefs.iconBackground = .keep }
@@ -79,7 +80,7 @@ struct SettingsView: View {
                             Button("Remove all") {
                                 for pose in Pose.allCases where prefs.poses[pose.rawValue] != nil { model.usePose(pose, nil) }
                                 for pose in Pose.festive where prefs.poses[pose.restKey] != nil { model.removeResting(pose) }
-                            }.buttonStyle(QuietButtonStyle(tint: Theme.late))
+                            }.buttonStyle(QuietButtonStyle(tint: Theme.late)).disabled(model.isDressing)
                         }
                     }
                     ForEach([("Big moments", Pose.moves), ("Everyday", Pose.everyday), ("Any alert", Pose.alerts), ("By kind of watch", Pose.watches)], id: \.0) { group in
@@ -151,7 +152,7 @@ struct SettingsView: View {
                     }
                 }
                 section("Alerts and reminders") {
-                    row("Who tells you", note: prefs.usesBubble ? "Next to him, until you answer. You can also flick it away." : model.canNotify ? "In the top right corner, also while Verso isn’t running." : nil) {
+                    row("Who tells you", note: prefs.usesBubble ? "Drag a bubble to move it. Double-click its title to reset. Flick to dismiss." : model.canNotify ? "In the top right corner, also while Verso isn’t running." : nil) {
                         FilterChip(title: "Verso", isOn: prefs.usesBubble) { prefs.usesBubble = true }
                         FilterChip(title: "macOS notifications", isOn: !prefs.usesBubble) { prefs.usesBubble = false; model.askToNotify() }
                     }
@@ -245,14 +246,14 @@ struct CharacterPicker: View {
         let prefs = model.prefs, here = prefs.persona.name
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 62, maximum: 80), spacing: 6, alignment: .leading)], spacing: 8) {
             ForEach(prefs.personas) { persona in
-                CharacterFace(name: persona.name, isHere: persona.name == here, load: { [home = model.store.home.icon] in persona.file.flatMap { IconLoader.thumbnail(home.appending(path: $0), side: 88) } }) { model.become(persona.name) }
+                CharacterFace(name: persona.name, isHere: persona.name == here, revision: persona.file, load: { [home = model.store.home.icon] in persona.file.flatMap { IconLoader.thumbnail(home.appending(path: $0), side: 88) } }) { model.become(persona.name) }
                     .contextMenu {
                         if !isShort { Button("Rename…") { (renaming, newName) = (persona.name, persona.name) } }
                         if !isShort, prefs.personas.count > 1 { Button("Remove", role: .destructive) { model.forget(persona.name) } }
                     }
             }
             ForEach(model.localGuests) { guest in
-                CharacterFace(name: guest.name, isHere: false, load: { guest.portrait }) { model.become(guest.name) }
+                CharacterFace(name: guest.name, isHere: false, revision: guest.changed.map { String($0.timeIntervalSinceReferenceDate) }, load: { guest.portrait }) { model.become(guest.name) }
             }
             if prefs.persona(named: Persona.spider) == nil { CharacterFace(name: Persona.spider, isHere: false, load: { nil }) { model.chooseSpider() } }
         }
@@ -264,7 +265,7 @@ struct CharacterPicker: View {
                 Field("Name", text: $newName).textFieldStyle(.plain).font(Theme.body).padding(.horizontal, 10).frame(height: 30).background(Theme.raised, in: .rect(cornerRadius: 8)).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line)).onSubmit { rename(old) }
                 Button("Save") { rename(old) }.buttonStyle(QuietButtonStyle())
                 Button("Cancel") { renaming = nil }.buttonStyle(QuietButtonStyle())
-            }
+            }.disabled(model.isDressing)
         }
         Text(isShort ? "Somebody of your own? docs/characters.md shows how." : "For somebody new, drop a folder of sheets onto the icon. It has the name of the character and at least an “idle” in it.").font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
     }
@@ -273,13 +274,13 @@ struct CharacterPicker: View {
         let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name.count <= 24 else { model.say("A name has 1 to 24 letters"); return }
         if name != old, let other = model.prefs.persona(named: name), other.name != old { model.say("There is a \(other.name) already"); return }
-        model.prefs.change(old) { $0.name = name }
-        renaming = nil
+        if model.renameCharacter(old, name) { renaming = nil }
     }
 }
 
 private struct CharacterFace: View {
     let name: String, isHere: Bool
+    var revision: String?
     let load: @Sendable () -> CGImage?
     let choose: () -> Void
     @State private var picture: NSImage?
@@ -302,7 +303,12 @@ private struct CharacterFace: View {
         .buttonStyle(.plain).onHover { isHovering = $0 }
         .accessibilityLabel("Character \(name)").accessibilityAddTraits(isHere ? .isSelected : [])
         // Without a picture of their own, everybody is the spider.
-        .task(id: name) { let load = load; picture = await Task.detached(priority: .utility) { load() }.value.map { NSImage(cgImage: $0, size: .zero) } ?? MascotLayer.portrait }
+        .task(id: revision) {
+            let load = load
+            let image = await Task.detached(priority: .utility) { load() }.value
+            guard !Task.isCancelled else { return }
+            picture = image.map { NSImage(cgImage: $0, size: .zero) } ?? MascotLayer.portrait
+        }
     }
 }
 
@@ -462,7 +468,7 @@ struct PoseSlot: View {
         }
         .onHover { isHovering = $0 }
         .dropDestination(for: URL.self) { urls, _ in
-            guard let url = urls.first(where: \.isFileURL) else { return false }
+            guard !model.isDressing, let url = urls.first(where: \.isFileURL) else { return false }
             model.usePose(pose, url)
             return true
         } isTargeted: { isTargeted = $0 }
@@ -476,10 +482,13 @@ struct PoseSlot: View {
             if celebration != nil { Button(remove, role: .destructive) { model.usePose(pose, nil) } }
             if rest != nil { Button("Remove resting state", role: .destructive) { model.removeResting(pose) } }
         }
+        .disabled(model.isDressing)
         .task(id: file) {
             guard let file else { picture = nil; return }
             let url = model.store.home.icon.appending(path: file)
-            picture = await Task.detached(priority: .utility) { IconLoader.thumbnail(url, side: 68) }.value.map { NSImage(cgImage: $0, size: .zero) }
+            let image = await Task.detached(priority: .utility) { IconLoader.thumbnail(url, side: 68) }.value
+            guard !Task.isCancelled else { return }
+            picture = image.map { NSImage(cgImage: $0, size: .zero) }
         }
     }
 }

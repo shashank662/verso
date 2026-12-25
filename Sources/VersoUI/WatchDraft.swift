@@ -92,7 +92,11 @@ struct WatchDraft: Identifiable, Equatable {
         var needsWords: Bool { [.contains, .lacks].contains(self) }
     }
 
+    /// Two visits to the same watch can have different requests in flight.
+    let session = UUID()
     var id: Int
+    /// Starting this watch failed after its paused row had already been saved.
+    private(set) var pendingID: Int?
     var kind: Kind
     var name = ""
     /// The ticker, web address, mail address, file path or hook name, depending on the kind.
@@ -203,6 +207,19 @@ struct WatchDraft: Identifiable, Equatable {
     private var secret: String {
         get { kind.forge != nil || kind == .mail ? token : headerText }
         set { if kind.forge != nil || kind == .mail { token = newValue } else { headerText = newValue } }
+    }
+
+    /// A token or list of JSON values belongs only to the connection that requested it.
+    func sameConnection(as other: WatchDraft) -> Bool {
+        session == other.session && kind == other.kind && target == other.target && secret == other.secret && headers == other.headers
+    }
+
+    func acceptsTest(of other: WatchDraft) -> Bool { sameConnection(as: other) && source == other.source }
+
+    mutating func retryStarting(_ watch: Watch) {
+        pendingID = watch.id
+        labels = watch.labels
+        if kind != .mail, !headers.isEmpty { origin = watch.source.address; aside = nil }
     }
 
     /// To be called when the address was changed. What came with one server is taken out for any other. It is back as soon as

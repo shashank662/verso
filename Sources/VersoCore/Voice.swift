@@ -1,5 +1,6 @@
 import Accelerate
 @preconcurrency import AVFoundation
+import Darwin
 import Foundation
 import Speech
 
@@ -142,6 +143,17 @@ public enum VoiceFiles {
     private static let nothing = 1000
     private static let unfinished = "recording-"
 
+    /// A crash during export can leave both copies. A retry may find either one already gone.
+    static func remove(_ name: String, in folder: URL, keeping needed: Set<String>) -> Bool {
+        guard !name.isEmpty, !name.contains("/"), !name.contains("\0") else { return false }
+        func removeFile(_ file: String) -> Bool {
+            needed.contains(file) || unlink(folder.appending(path: file).path) == 0 || errno == ENOENT
+        }
+        if needed.contains(name) { return true }
+        if name.hasSuffix(".m4a"), !removeFile(unfinished + name.dropLast(4) + ".aac") { return false }
+        return removeFile(name)
+    }
+
     /// "recording-…" marks one that is still being made.
     public static func newURL(in folder: URL, now: Date = .now) -> URL {
         let stamp = now.formatted(.verbatim("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)).\(minute: .twoDigits).\(second: .twoDigits)", timeZone: .current, calendar: .current))
@@ -153,8 +165,7 @@ public enum VoiceFiles {
     /// and turns up again as an orphan at the next start.
     public static func finish(_ raw: URL) async -> Finished? {
         guard let (duration, peaks) = measure(raw) else {
-            let size = (try? FileManager.default.attributesOfItem(atPath: raw.path)[.size] as? Int) ?? 0
-            if size < nothing { try? FileManager.default.removeItem(at: raw) }
+            if let size = try? FileManager.default.attributesOfItem(atPath: raw.path)[.size] as? Int, size < nothing { unlink(raw.path) }
             return nil
         }
         guard duration >= shortest else {

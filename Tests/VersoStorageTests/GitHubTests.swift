@@ -79,6 +79,31 @@ struct GitHubTests {
         }
     }
 
+    @Test func incompleteJobsCannotClaimADeployment() async throws {
+        let pin = Pin(server: server, project: repo, ref: "main")
+        let passed = #"{"name":"deploy_qa","status":"completed","conclusion":"success"}"#
+        for other in ["null", "{}", #"{"name":"deploy_prod","status":"completed"}"#, #"{"name":"","status":"completed","conclusion":"failure"}"#] {
+            let body = #"{"total_count":2,"jobs":[\#(passed),\#(other)]}"#
+            let answer = await source([branch: runs([run(1, "failure")]), jobs(1): body]).look([pin])
+            #expect(throws: Pin.Problem.away) { try answer[pin]?.get() }
+        }
+        for count in [0, 2] {
+            let answer = await source([branch: runs([run(1)]), jobs(1): job("deploy_qa", count: count)]).look([pin])
+            #expect(throws: Pin.Problem.away) { try answer[pin]?.get() }
+        }
+    }
+
+    @Test func malformedJobsAreTriedAgainBeforeAnnouncing() async throws {
+        let when = try now, memory = GitHubMemory(account: "sam", askedAt: when)
+        let incomplete = #"{"jobs":[{"name":"deploy_qa","status":"completed","conclusion":"success"},null]}"#
+        var replies = ["/user": user, repos: book, mine: runs([run(1)]), reviews: #"{"items":[]}"#, jobs(1): incomplete]
+        let first = try await source(replies).look(memory, now: when + 10, comments: false)
+        #expect(first.finding.news == [] && first.memory.held != nil && first.memory.askedAt == when)
+        replies[jobs(1)] = job("deploy_prod", "failure")
+        let retry = try await source(replies).look(first.memory, now: when + 20, comments: false)
+        #expect(retry.memory.held == nil && retry.finding.news?.map(\.alert.title) == ["book: deploy to production failed"])
+    }
+
     @Test func limitsAndPatterns() async throws {
         let path = "/repos/team/book/actions/runs?per_page=50&exclude_pull_requests=true"
         let pattern = Pin(server: server, project: repo, ref: "release-*"), any = Pin(server: server, project: repo)

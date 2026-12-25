@@ -1,0 +1,113 @@
+import Foundation
+import Testing
+@testable import VersoCore
+@testable import VersoUI
+
+/// T3 can have sent its snapshot before Verso cancels the read. Deliver it even to a cancelled task.
+@MainActor
+private final class DelayedHistory: AssistantLine {
+    var reads: [CheckedContinuation<[AssistantThread.Said]?, Never>] = []
+    func said(in session: String) async -> [AssistantThread.Said]? {
+        await withCheckedContinuation { reads.append($0) }
+    }
+
+    nonisolated func isHere(_ assistant: Assistant) -> Bool { assistant == .t3code }
+    func isSignedIn(_ assistant: Assistant) async -> Bool? { nil }
+    func threads(in place: String) async -> Result<[AssistantThread], CheckProblem> { .success([]) }
+    func find(_ question: AssistantQuestion, since: Date, known: Set<String>) async -> AssistantFind { .nowhere }
+    func ask(_ question: AssistantQuestion, heard: @escaping Heard) async {
+        heard(.began(session: question.session, run: "new"))
+        heard(.text("Answered"))
+        heard(.done)
+    }
+    func follow(_ session: String, run: String, heard: @escaping Heard) async {
+        heard(.text("Recovered"))
+        heard(.done)
+    }
+}
+
+@MainActor
+final class AskDeskTests {
+    private let home = Home(root: FileManager.default.temporaryDirectory.appending(path: "verso-history-\(UUID())", directoryHint: .isDirectory))
+    private let line = DelayedHistory()
+    private let store: Store, desk: AskDesk, chat: Int
+
+    init() throws {
+        store = try Store(home: home)
+        desk = AskDesk(store: store, prefs: Preferences(store: store), line: line)
+        chat = try #require(store.addChat(.t3code, title: "Work", session: "thread", place: "/project"))
+    }
+
+    deinit { try? FileManager.default.removeItem(at: home.root) }
+
+    private func waitFor(_ ready: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !ready() && ContinuousClock.now < deadline { await Task.yield() }
+        try #require(ready())
+    }
+
+    private func open() async throws -> Task<Void, Never> {
+        let count = line.reads.count
+        desk.show(chat)
+        try await waitFor { self.line.reads.count > count }
+        return try #require(desk.reading)
+    }
+
+    private func deliver(_ text: String, to task: Task<Void, Never>, at index: Int = 0) async {
+        line.reads.remove(at: index).resume(returning: [.init(isMine: false, run: "earlier", text: text)])
+        await task.value
+    }
+
+    @Test func replyCanFinishBeforeHistoryArrives() async throws {
+        let read = try await open()
+        #expect(desk.isReading)
+        #expect(desk.reply("New question"))
+        #expect(!desk.isReading)
+        try await waitFor { !self.desk.isBusy(self.chat) }
+        await deliver("Old answer", to: read)
+        #expect(desk.messages.map(\.body) == ["New question", "Answered"])
+        #expect(store.messages(of: chat).map(\.body) == desk.messages.map(\.body))
+    }
+
+    @Test func retryCanFinishBeforeARefresh() async throws {
+        let first = try #require(store.ask("First", in: chat))
+        try #require(store.setAnswer(first.answer, in: chat, "", .failed, run: "known", isUnread: false))
+        let last = try #require(store.ask("Second", in: chat))
+        try #require(store.setAnswer(last.answer, in: chat, "Next", .done, isUnread: false))
+        let read = try await open()
+        #expect(!desk.isReading, "a refresh keeps the saved messages on screen")
+        desk.retry(try #require(desk.messages.first { $0.id == first.answer }))
+        try await waitFor { !self.desk.isBusy(self.chat) }
+        await deliver("Earlier version", to: read)
+        #expect(desk.messages.map(\.body) == ["First", "Recovered", "Second", "Next"])
+    }
+
+    @Test func lastOpenWinsEvenForTheSameChat() async throws {
+        let first = try await open()
+        desk.show(nil)
+        let second = try await open()
+        await deliver("First visit", to: first)
+        #expect(desk.isReading && desk.messages.isEmpty)
+        let third = try await open()
+        await deliver("Current", to: third, at: 1)
+        await deliver("Second visit", to: second)
+        #expect(!desk.isReading && desk.messages.map(\.body) == ["Current"])
+        #expect(store.messages(of: chat).isEmpty)
+    }
+
+    @Test func leavingDiscardsAnOutstandingRead() async throws {
+        let read = try await open()
+        desk.leave()
+        await deliver("Too late", to: read)
+        #expect(!desk.isReading && desk.messages.isEmpty)
+    }
+
+    @Test func failedSubmissionPreservesTheCurrentRead() async throws {
+        let read = try await open()
+        try store.db.execute("PRAGMA query_only = ON")
+        #expect(!desk.reply("Can't save"))
+        #expect(desk.isReading)
+        await deliver("Still current", to: read)
+        #expect(!desk.isReading && desk.messages.map(\.body) == ["Still current"])
+    }
+}

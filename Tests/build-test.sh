@@ -175,6 +175,21 @@ check "the next build works" '(( code == 0 )) && /usr/bin/codesign --verify --st
 touch "$source/build/Verso.app/old"; standIn xattr 'exit 1'; run
 check "a failed build leaves the last good one in place" '(( code != 0 )) && [[ -e $source/build/Verso.app/old && $(ls -A "$source/build" | wc -l) -eq 2 ]]'
 
+part="a failed swap in the build folder"
+rm "$home/stand-ins/xattr"
+standIn mv '[[ $2 != build/Verso.app ]] || exit 1; /bin/mv "$@"'; run
+check "the previous build stays when it cannot be moved" '(( code == 1 )) && [[ -e $source/build/Verso.app/old && $(ls -A "$source/build" | wc -l) -eq 2 ]]'
+standIn mv '[[ $2 != build/.verso-build.*/Verso.app ]] || { /bin/kill -TERM $PPID; exit 1 }; /bin/mv "$@"'; run
+check "a failed replacement puts it back even after an interruption" '(( code == 1 )) && [[ -e $source/build/Verso.app/old && $(ls -A "$source/build" | wc -l) -eq 2 ]]'
+standIn mv '[[ $3 != build/Verso.app ]] || exit 1; /bin/mv "$@"'; run
+kept=("$source"/build/.verso-build.??????/old.app(N/))
+check "if both moves fail, cleanup spares the last good build and explains how to restore it" '(( code == 1 && $#kept == 1 )) && [[ ! -e $source/build/Verso.app && -e $kept[1]/old && $output == *"It is safe"* ]]'
+rm "$home/stand-ins/mv"
+if (( $#kept == 1 )); then
+    eval "$(grep "^        mv " "$room/output.txt")"
+    check "the recovery command works from outside the project" '[[ -e $source/build/Verso.app/old ]]'
+fi
+
 for kind in app link file folder Contents Contents/Info.plist; do
     fresh "something else is at that place: $kind"
     mkdir -p "$home/Applications" "$home/built/Verso.app/Contents"; cp "$source/Support/Info.plist" "$home/built/Verso.app/Contents/"

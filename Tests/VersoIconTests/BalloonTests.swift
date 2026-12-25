@@ -87,14 +87,61 @@ struct BalloonTests {
         window.drag(to: CGPoint(x: 620, y: 590), at: 1.1)
         #expect(window.frame.origin == CGPoint(x: 520, y: 490), "it follows exactly")
         window.drag(to: CGPoint(x: 620, y: 590), at: 1.5)
-        #expect(window.letGo(at: 1.6) == nil && window.frame.origin == CGPoint(x: 500, y: 500), "put down nearby, it goes back")
+        #expect(window.letGo(at: 1.6) == nil && window.frame.origin == CGPoint(x: 520, y: 490), "a slow drag puts the note down here")
         window.drag(to: CGPoint(x: 600, y: 600), at: 2)
         for i in 1...6 { window.drag(to: CGPoint(x: 600 + CGFloat(i) * 14, y: 600 + CGFloat(i) * 6), at: 2 + Double(i) * 0.012) }
         let push = try #require(window.letGo(at: 2.075))
         #expect(push.dx > 420 && push.dy > 100, "a flick is a flick, however short")
         window.setFrameOrigin(CGPoint(x: 500, y: 500))
         window.drag(to: .zero, at: 3); window.drag(to: CGPoint(x: -200, y: 0), at: 3.5); window.drag(to: CGPoint(x: -200, y: 0), at: 4)
-        #expect(try #require(window.letGo(at: 4.2)).dx < 0, "far away is gone too")
+        #expect(window.letGo(at: 4.2) == nil && window.frame.minX == 300, "distance alone never dismisses a note")
         #expect(window.letGo(at: 5) == nil, "nothing is held any more")
+    }
+
+    @Test func aBubbleKeepsItsDistanceAcrossDisplaysAndRestarts() throws {
+        let speaker = CGRect(x: 500, y: 320, width: 76, height: 100), screen = CGRect(x: 0, y: 0, width: 1200, height: 800)
+        let size = CGSize(width: 258, height: 60), offset = CGSize(width: 300, height: 42)
+        let beside = Placement.speech(size: size, speaker: speaker, in: screen, prefersSide: true)
+        #expect(beside.box.minX > speaker.maxX && beside.side == .left)
+        let placed = Placement.speech(size: size, speaker: speaker, in: screen, offset: offset)
+        #expect(placed.box.midX == speaker.midX + 300 && placed.box.midY == speaker.midY + 42)
+        let shifted = Placement.speech(size: size, speaker: speaker.offsetBy(dx: -1200, dy: 0), in: screen.offsetBy(dx: -1200, dy: 0), offset: offset)
+        #expect(placed.box.offsetBy(dx: -1200, dy: 0) == shifted.box)
+        let taller = Placement.speech(size: CGSize(width: 306, height: 340), speaker: speaker, in: screen, avoiding: placed.box, offset: offset)
+        #expect(!taller.box.intersects(placed.box) && !taller.box.intersects(speaker))
+        let jump = speaker.insetBy(dx: -52, dy: -105)
+        let raised = Placement.speech(size: size, speaker: speaker, in: screen, offset: CGSize(width: 0, height: 112), stage: jump)
+        #expect(!raised.box.intersects(jump))
+        #expect(Placement.speech(size: size, speaker: speaker, in: screen, offset: offset, stage: jump) == placed)
+        for far in [-10_000.0, 0, 10_000.0] {
+            let spot = Placement.speech(size: size, speaker: speaker, in: screen, offset: CGSize(width: far, height: -far))
+            #expect(screen.contains(spot.box) && !speaker.intersects(spot.box))
+            #expect(spot.box.insetBy(dx: -Balloon.room, dy: -Balloon.room).contains(spot.tip))
+        }
+        try inFolder { folder in
+            let store = try Store(home: Home(root: folder)), prefs = Preferences(store: store)
+            prefs.bubbleOffset = offset
+            #expect(Preferences(store: store).bubbleOffset == offset)
+            prefs.bubbleOffset = nil
+            #expect(Preferences(store: store).bubbleOffset == nil)
+        }
+    }
+
+    @Test func eachLookLeavesItsOwnTrace() throws {
+        let names = ["Iron Man", "Spider-Man", "Miles Morales", "Miles Morales - hood down", "Venom", "Hulk", "Thor",
+                     "Batman", "Doctor Strange", "Wolverine", "Thanos", "Captain America", "Wonder Woman", "Verso"]
+        var seen = [Farewell]()
+        for name in names {
+            let style = Farewell(character: name)
+            #expect(!seen.contains(style) && !style.path.isEmpty, "\(name)")
+            seen.append(style)
+            let surface = CALayer()
+            style.scatter(on: surface, in: CGRect(x: 50, y: 50, width: 240, height: 180), wind: CGVector(dx: 76, dy: 40))
+            let flakes = try #require(surface.sublayers)
+            #expect((12...25).contains(flakes.count))
+            #expect(flakes.allSatisfy { $0.opacity == 0 && ($0.animation(forKey: "drift")?.duration ?? 10) < 1 })
+        }
+        #expect(Farewell(character: "Other") == .leaves)
+        #expect(Farewell(character: " iron MAN ") == Farewell(character: "Iron Man"))
     }
 }

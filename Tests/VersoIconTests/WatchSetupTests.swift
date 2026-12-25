@@ -1,0 +1,146 @@
+import Foundation
+import Testing
+@testable import VersoCore
+@testable import VersoUI
+
+@MainActor
+final class WatchSetupTests {
+    private let home = Home(root: FileManager.default.temporaryDirectory.appending(path: "verso-watch-\(UUID().uuidString)", directoryHint: .isDirectory))
+    private let store: Store, model: AppModel
+    private let secrets = MemorySecrets()
+
+    private struct NoPhone: PhoneLine {
+        func send(_ message: PhoneMessage, with access: PhoneAccess) async -> PhoneOutcome {
+            Testing.Issue.record("Unexpected phone message")
+            return .delivered
+        }
+    }
+
+    init() throws {
+        store = try Store(home: home)
+        let prefs = Preferences(store: store)
+        let engine = WatchEngine(store: store, checker: Checker(wispr: home.root, mail: NoMail()), secrets: secrets)
+        let phone = PhoneDesk(line: NoPhone(), secrets: secrets, saved: store.setting, save: store.set)
+        model = AppModel(store: store, engine: engine, prefs: prefs, voice: VoiceDesk(store: store, prefs: prefs),
+                         ask: AskDesk(store: store, prefs: prefs, line: DeadLine()), phone: phone)
+    }
+
+    deinit { try? FileManager.default.removeItem(at: home.root) }
+
+    /// The initial insert succeeds. Only the final change from paused to active fails.
+    private func blockStart() throws {
+        try store.db.execute("""
+            CREATE TEMP TRIGGER prevent_start BEFORE UPDATE OF paused ON watches
+            WHEN OLD.paused = 1 AND NEW.paused = 0
+            BEGIN SELECT RAISE(ABORT, 'Could not start'); END
+            """)
+    }
+
+    @Test func retryUsesTheSameRowAndKeepsNewInput() throws {
+        var draft = WatchDraft(kind: .site)
+        draft.target = "https://old.example"
+        draft.headerText = "Authorization: original"
+        model.edit(draft)
+        var started = 0, notified = 0
+        model.happy = { _ in started += 1 }
+        model.askToNotify = { notified += 1 }
+        try blockStart()
+        #expect(!model.save(draft))
+        let paused = try #require(store.watches.first)
+        #expect(paused.paused && store.problem != nil)
+        var retry = try #require(model.editingWatch)
+        #expect(retry.pendingID == paused.id)
+        retry.target = "https://new.example"
+        retry.addressChanged()
+        #expect(retry.headers.isEmpty)
+        retry.name = "Updated"
+        retry.headerText = "Authorization: replacement"
+        model.editingWatch = retry
+        #expect(!model.save(retry))
+        #expect(started == 0 && notified == 0 && model.editingWatch == retry)
+        #expect(store.watches == [paused])
+        #expect(model.headers(of: paused) == ["Authorization": "original"])
+
+        try store.db.execute("DROP TRIGGER prevent_start")
+        #expect(model.save(retry))
+        #expect(started == 1 && notified == 1 && model.editingWatch == nil)
+        #expect(store.watches.map(\.id) == [paused.id])
+        let active = try #require(store.watches.first)
+        #expect(!active.paused && active.name == "Updated" && active.source == retry.source)
+        #expect(model.headers(of: active) == ["Authorization": "replacement"])
+    }
+
+    @Test func setupReportsFailedStartsForNewAndExistingWatches() throws {
+        let server = "https://git.example"
+        let existing = try #require(store.addWatch(name: "Meetings", source: .wispr, rule: .everything, paused: true))
+        try blockStart()
+        #expect(!model.watchMeetings())
+        #expect(!model.watchGitLab(server, token: "original"))
+        let forge = try #require(store.watches.last)
+        #expect(!model.watchGitLab(server, token: "replacement"))
+        #expect(store.watches.map(\.paused) == [true, true])
+        #expect(model.headers(of: forge) == ["PRIVATE-TOKEN": "original"])
+        try store.db.execute("DROP TRIGGER prevent_start")
+        #expect(model.watchMeetings())
+        #expect(model.watchGitLab(server, token: "replacement"))
+        #expect(store.watches.map(\.id) == [existing, forge.id])
+        #expect(store.watches.map(\.paused) == [false, false])
+        #expect(model.headers(of: forge) == ["PRIVATE-TOKEN": "replacement"])
+    }
+
+    @Test func retryingTheOriginalDraftDoesNotInsertAnotherWatch() throws {
+        var draft = WatchDraft(kind: .github)
+        draft.token = "original"
+        try blockStart()
+        #expect(!model.save(draft))
+        let id = try #require(store.watches.first?.id)
+        try store.db.execute("DROP TRIGGER prevent_start")
+        draft.token = "replacement"
+        #expect(model.save(draft))
+        #expect(store.watches.map(\.id) == [id])
+        let watch = try #require(store.watches.first)
+        #expect(!watch.paused && model.headers(of: watch) == GitHub.headers("replacement"))
+    }
+
+    @Test func aNormalEditKeepsAnIntentionalPause() throws {
+        _ = try #require(store.addWatch(name: "Paused", source: .wispr, rule: .everything, paused: true))
+        let paused = try #require(store.watches.first)
+        var edit = WatchDraft(paused, headers: [:])
+        edit.name = "Renamed"
+        #expect(model.save(edit))
+        #expect(store.watches.first?.paused == true)
+        #expect(store.watches.first?.name == "Renamed")
+    }
+
+    @Test func aLateTokenCannotReplaceNewTypingOrAnotherEditor() {
+        let request = WatchDraft(kind: .github)
+        var editing = request
+        editing.name = "Renamed"
+        #expect(editing.sameConnection(as: request))
+        editing.token = "typed while waiting"
+        #expect(!editing.sameConnection(as: request))
+        #expect(!editing.acceptsTest(of: request))
+        let reopened = WatchDraft(kind: .github)
+        #expect(!reopened.sameConnection(as: request))
+        #expect(!reopened.acceptsTest(of: request))
+    }
+
+    @Test func jsonValuesAndTestResultsBelongToTheirInputs() {
+        var request = WatchDraft(kind: .json)
+        request.target = "https://data.example"
+        request.headerText = "Authorization: initial"
+        request.path = "first"
+        var editing = request
+        editing.path = "second"
+        #expect(editing.sameConnection(as: request))
+        #expect(!editing.acceptsTest(of: request))
+        editing.path = request.path
+        editing.headerText = "Authorization: changed"
+        #expect(!editing.sameConnection(as: request))
+        #expect(!editing.acceptsTest(of: request))
+        editing = request
+        editing.target = "https://another.example"
+        #expect(!editing.sameConnection(as: request))
+        #expect(!editing.acceptsTest(of: request))
+    }
+}

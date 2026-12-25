@@ -5,14 +5,16 @@ import SwiftUI
 struct WatchEditor: View {
     @Binding var draft: WatchDraft
     let model: AppModel
-    @State private var isTesting = false
+    @State private var testing: Task<Void, Never>?
+    private var isTesting: Bool { testing != nil }
     @State private var result: CheckResult?
     @State private var leaves: [Extract.Leaf] = []
     @State private var leafFilter = ""
     @State private var showsHeaders = false
     /// Servers that the command line tool is signed in to.
     @State private var signIns: [String] = []
-    @State private var isAsking = false
+    @State private var asking: Task<Void, Never>?
+    private var isAsking: Bool { asking != nil }
     /// Somebody wants to enter another token or password. Until then the one in the Keychain stays, and is not asked for again.
     @State private var replaces = false
     private var isKept: Bool { draft.id > 0 && !replaces && !draft.token.isEmpty && draft.whereItWent == nil }
@@ -53,8 +55,13 @@ struct WatchEditor: View {
             .padding(.horizontal, Theme.gutter).frame(height: 54)
             .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
         }
-        .onChange(of: draft.source) { result = nil }
-        .onChange(of: draft.target) { leaves = []; draft.addressChanged() }
+        .onChange(of: draft) { before, now in
+            if !now.acceptsTest(of: before) { testing?.cancel(); testing = nil; result = nil }
+            if !now.sameConnection(as: before) { asking?.cancel(); asking = nil; leaves = [] }
+            if before.session != now.session { replaces = false; signIns = [] }
+            if before.target != now.target { draft.addressChanged() }
+        }
+        .onDisappear { testing?.cancel(); testing = nil; asking?.cancel(); asking = nil }
         .onAppear { showsHeaders = !draft.headerText.isEmpty || draft.whereItWent != nil }
     }
 
@@ -179,10 +186,13 @@ struct WatchEditor: View {
                 }
             }
         }
-        .task {
+        .task(id: draft.session) {
+            let requested = draft
             let servers = github ? model.gh.servers : model.glab.servers
-            signIns = await Task.detached { servers() }.value
-            if !github, draft.target.isEmpty, let host = signIns.first(where: { $0 != "gitlab.com" }) ?? signIns.first { draft.target = "https://\(host)" }
+            let found = await Task.detached { servers() }.value
+            guard !Task.isCancelled, draft.session == requested.session else { return }
+            signIns = found
+            if !github, draft.target.isEmpty, draft.sameConnection(as: requested), let host = found.first(where: { $0 != "gitlab.com" }) ?? found.first { draft.target = "https://\(host)" }
         }
         SettingRow(title: "Comments and approvals", note: "On \(forge.request)s of yours. After three comments I stay quiet about that one until you open it from here, or until the next day.") {
             Toggle("Comments and approvals", isOn: $draft.comments).labelsHidden().toggleStyle(SwitchStyle())
@@ -196,12 +206,11 @@ struct WatchEditor: View {
             result = .unreadable("\(forge.tool) isn’t signed in to that server, only to \(signIns.joined(separator: " and "))")
             return
         }
-        isAsking = true
-        Task {
-            defer { isAsking = false }
+        let requested = draft
+        asking = Task {
+            defer { if !Task.isCancelled { asking = nil } }
             let token = forge == .github ? await model.ghToken(host) : await GitLabTool.token(for: host)
-            // The address may have been changed in the meantime.
-            guard draft.kind.forge == forge, draft.target.trimmingCharacters(in: .whitespacesAndNewlines) == typed else { return }
+            guard !Task.isCancelled, draft.sameConnection(as: requested) else { return }
             guard let token else { result = .unreadable("\(forge.tool) isn’t signed in to \(host). Run: \(forge.tool) auth login"); return }
             draft.use(token: token, for: typed.isEmpty ? "https://\(host)" : typed)
         }
@@ -305,23 +314,25 @@ struct WatchEditor: View {
 
     private func runTest() {
         guard canTest else { return }
-        isTesting = true
         result = nil
         let draft = draft, checker = model.engine.checker
-        Task {
-            defer { isTesting = false }
+        testing = Task {
+            defer { if !Task.isCancelled { testing = nil } }
+            @MainActor func current() -> Bool { !Task.isCancelled && self.draft.acceptsTest(of: draft) }
+            guard current() else { return }
             if draft.kind == .json {
                 do {
                     let reply = try await Fetcher.shared.get(draft.target, headers: draft.headers)
+                    guard current() else { return }
                     let found = Extract.leaves(in: reply.body)
-                    guard self.draft.target == draft.target else { return }    // the address was edited meanwhile
                     leaves = found
                     if found.isEmpty { result = (200..<300).contains(reply.status) ? .unreadable("The response isn’t JSON") : .down("It answered HTTP \(reply.status)"); return }
-                } catch FetchFailure.failed(let reason) { result = .down(reason); return } catch { result = .offline; return }
+                } catch FetchFailure.failed(let reason) { if current() { result = .down(reason) }; return }
+                catch { if current() { result = .offline }; return }
             }
             guard let source = draft.source else { return }
-            let checked = await Task.detached(priority: .userInitiated) { await checker.check(source, headers: draft.headers) }.value
-            if self.draft.source == source { result = checked }
+            let checked = await checker.check(source, headers: draft.headers)
+            if current() { result = checked }
         }
     }
 

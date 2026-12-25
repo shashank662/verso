@@ -1,0 +1,269 @@
+import Darwin
+import Foundation
+import SQLite3
+
+/// Anything that can be bound to a `?` in a statement.
+public protocol SQLBindable {
+    func bind(to statement: OpaquePointer, at index: Int32)
+}
+
+// SQLite copies the bytes before the call returns, so Swift is free to move or release them afterwards.
+private let sqliteCopies = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+
+extension Int: SQLBindable {
+    public func bind(to s: OpaquePointer, at i: Int32) { sqlite3_bind_int64(s, i, Int64(self)) }
+}
+extension Bool: SQLBindable {
+    public func bind(to s: OpaquePointer, at i: Int32) { sqlite3_bind_int64(s, i, self ? 1 : 0) }
+}
+extension Double: SQLBindable {
+    public func bind(to s: OpaquePointer, at i: Int32) { sqlite3_bind_double(s, i, self) }
+}
+extension Date: SQLBindable {
+    public func bind(to s: OpaquePointer, at i: Int32) { sqlite3_bind_double(s, i, timeIntervalSince1970) }
+}
+extension String: SQLBindable {
+    public func bind(to s: OpaquePointer, at i: Int32) {
+        var copy = self
+        copy.withUTF8 { bytes in
+            // An empty string must bind as '' rather than NULL, so never pass a nil base address.
+            if let base = bytes.baseAddress {
+                base.withMemoryRebound(to: CChar.self, capacity: bytes.count) {
+                    _ = sqlite3_bind_text64(s, i, $0, sqlite3_uint64(bytes.count), sqliteCopies, UInt8(SQLITE_UTF8))
+                }
+            } else {
+                sqlite3_bind_text(s, i, "", 0, sqliteCopies)
+            }
+        }
+    }
+}
+extension Data: SQLBindable {
+    public func bind(to s: OpaquePointer, at i: Int32) {
+        if isEmpty { sqlite3_bind_zeroblob(s, i, 0); return }
+        withUnsafeBytes { _ = sqlite3_bind_blob64(s, i, $0.baseAddress, sqlite3_uint64($0.count), sqliteCopies) }
+    }
+}
+extension Optional: SQLBindable where Wrapped: SQLBindable {
+    public func bind(to s: OpaquePointer, at i: Int32) {
+        if let value = self { value.bind(to: s, at: i) } else { sqlite3_bind_null(s, i) }
+    }
+}
+
+public struct DatabaseError: Error, CustomStringConvertible {
+    public let code: Int32
+    public let message: String
+    public var description: String { "SQLite error \(code): \(message)" }
+    /// The file itself is damaged, as opposed to a query going wrong.
+    public var isCorruption: Bool { code & 0xff == SQLITE_CORRUPT || code & 0xff == SQLITE_NOTADB }
+}
+
+/// One result row. Only valid inside the `map` closure it is handed to.
+public struct Row {
+    let statement: OpaquePointer
+
+    private func isNull(_ i: Int32) -> Bool { sqlite3_column_type(statement, i) == SQLITE_NULL }
+
+    public func int(_ i: Int32) -> Int { Int(sqlite3_column_int64(statement, i)) }
+    public func bool(_ i: Int32) -> Bool { sqlite3_column_int64(statement, i) != 0 }
+    public func double(_ i: Int32) -> Double { sqlite3_column_double(statement, i) }
+    public func date(_ i: Int32) -> Date { Date(timeIntervalSince1970: double(i)) }
+    public func text(_ i: Int32) -> String {
+        guard let bytes = sqlite3_column_text(statement, i) else { return "" }
+        return String(decoding: UnsafeBufferPointer(start: bytes, count: Int(sqlite3_column_bytes(statement, i))), as: UTF8.self)
+    }
+    public func data(_ i: Int32) -> Data {
+        guard let bytes = sqlite3_column_blob(statement, i) else { return Data() }
+        return Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, i)))
+    }
+    public func optionalInt(_ i: Int32) -> Int? { isNull(i) ? nil : int(i) }
+    public func optionalDate(_ i: Int32) -> Date? { isNull(i) ? nil : date(i) }
+    public func optionalText(_ i: Int32) -> String? { isNull(i) ? nil : text(i) }
+}
+
+/// A small wrapper over the SQLite that ships with macOS. Not thread-safe by design: `Store` keeps it on the main actor.
+public final class Database {
+    private var handle: OpaquePointer?
+    private var statements: [String: OpaquePointer] = [:]
+    public let path: String
+
+    private init(_ path: String, _ flags: Int32, patience: Int32) throws {
+        self.path = path
+        let code = sqlite3_open_v2(path, &handle, flags | SQLITE_OPEN_NOMUTEX | SQLITE_OPEN_EXRESCODE, nil)
+        guard code == SQLITE_OK else {
+            let error = lastError(code)
+            sqlite3_close_v2(handle)
+            handle = nil
+            throw error
+        }
+        sqlite3_busy_timeout(handle, patience)
+    }
+
+    /// Another app's database, only to read from it. It can't be changed this way, not even by mistake, and its owner is never
+    /// kept waiting for more than the moment a question takes.
+    public convenience init(reading path: String) throws {
+        try self.init(path, SQLITE_OPEN_READONLY, patience: 500)
+        try execute("PRAGMA query_only = ON; PRAGMA cache_size = -1024;")
+    }
+
+    public convenience init(path: String) throws {
+        try self.init(opening: path)
+        try prepareForWriting()
+    }
+
+    /// Inspect the schema before changing the journal mode. Opening a WAL without sidecars
+    /// can require a writable handle even for the initial version query.
+    convenience init(opening path: String) throws {
+        try self.init(path, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, patience: 3000)
+    }
+
+    func prepareForWriting() throws {
+        // WAL keeps commits to one small append. FULL makes each of them survive a power cut, and at a few
+        // writes a minute that costs nothing noticeable. On macOS that also takes fullfsync, because an ordinary sync
+        // stops at the drive's own cache. The 1 MB page cache keeps the resting footprint small.
+        try execute("""
+            PRAGMA journal_mode = WAL;
+            PRAGMA synchronous = FULL;
+            PRAGMA fullfsync = ON;
+            PRAGMA foreign_keys = ON;
+            PRAGMA temp_store = MEMORY;
+            PRAGMA cache_size = -1024;
+            """)
+    }
+
+    deinit { close() }
+
+    public func close() {
+        statements.values.forEach { sqlite3_finalize($0) }
+        statements.removeAll()
+        sqlite3_close_v2(handle)
+        handle = nil
+    }
+
+    private func lastError(_ code: Int32) -> DatabaseError {
+        DatabaseError(code: code, message: handle.map { String(cString: sqlite3_errmsg($0)) } ?? "could not open \(path)")
+    }
+
+    /// Runs one or more statements that take no arguments.
+    public func execute(_ sql: String) throws {
+        let code = sqlite3_exec(handle, sql, nil, nil, nil)
+        guard code == SQLITE_OK else { throw lastError(code) }
+    }
+
+    private func prepare(_ sql: String, _ arguments: [any SQLBindable]) throws -> OpaquePointer {
+        let statement: OpaquePointer
+        if let cached = statements[sql] {
+            statement = cached
+        } else {
+            var fresh: OpaquePointer?
+            let code = sqlite3_prepare_v3(handle, sql, -1, UInt32(SQLITE_PREPARE_PERSISTENT), &fresh, nil)
+            guard code == SQLITE_OK, let fresh else { throw lastError(code) }
+            statements[sql] = fresh
+            statement = fresh
+        }
+        guard Int(sqlite3_bind_parameter_count(statement)) == arguments.count else {
+            throw DatabaseError(code: SQLITE_MISUSE, message: "wrong number of arguments for: \(sql)")
+        }
+        for (i, argument) in arguments.enumerated() { argument.bind(to: statement, at: Int32(i + 1)) }
+        return statement
+    }
+
+    private func finish(_ statement: OpaquePointer) {
+        sqlite3_reset(statement)
+        sqlite3_clear_bindings(statement)
+    }
+
+    /// Runs a statement and returns how many rows it changed.
+    @discardableResult
+    public func run(_ sql: String, _ arguments: any SQLBindable...) throws -> Int {
+        let statement = try prepare(sql, arguments)
+        defer { finish(statement) }
+        let code = sqlite3_step(statement)
+        guard code == SQLITE_DONE || code == SQLITE_ROW else { throw lastError(code) }
+        return Int(sqlite3_changes(handle))
+    }
+
+    /// Runs an INSERT and returns the new row's id.
+    @discardableResult
+    public func insert(_ sql: String, _ arguments: any SQLBindable...) throws -> Int {
+        let statement = try prepare(sql, arguments)
+        defer { finish(statement) }
+        let code = sqlite3_step(statement)
+        guard code == SQLITE_DONE else { throw lastError(code) }
+        return Int(sqlite3_last_insert_rowid(handle))
+    }
+
+    public func query<T>(_ sql: String, _ arguments: any SQLBindable..., map: (Row) throws -> T) throws -> [T] {
+        try query(sql, with: arguments, map: map)
+    }
+
+    public func query<T>(_ sql: String, with arguments: [any SQLBindable], map: (Row) throws -> T) throws -> [T] {
+        let statement = try prepare(sql, arguments)
+        defer { finish(statement) }
+        var result: [T] = []
+        while true {
+            let code = sqlite3_step(statement)
+            if code == SQLITE_DONE { return result }
+            guard code == SQLITE_ROW else { throw lastError(code) }
+            result.append(try map(Row(statement: statement)))
+        }
+    }
+
+    public func first<T>(_ sql: String, _ arguments: any SQLBindable..., map: (Row) throws -> T) throws -> T? {
+        let statement = try prepare(sql, arguments)
+        defer { finish(statement) }
+        let code = sqlite3_step(statement)
+        if code == SQLITE_DONE { return nil }
+        guard code == SQLITE_ROW else { throw lastError(code) }
+        return try map(Row(statement: statement))
+    }
+
+    /// All or nothing. A call inside another one takes back only its own part when it fails, and goes down with the outer one.
+    public func transaction<T>(_ body: () throws -> T) throws -> T {
+        let isNested = sqlite3_get_autocommit(handle) == 0
+        try execute(isNested ? "SAVEPOINT nested" : "BEGIN IMMEDIATE")
+        do {
+            let result = try body()
+            try execute(isNested ? "RELEASE nested" : "COMMIT")
+            return result
+        } catch {
+            try? execute(isNested ? "ROLLBACK TO nested; RELEASE nested" : "ROLLBACK")
+            throw error
+        }
+    }
+
+    public var version: Int {
+        get { (try? first("PRAGMA user_version") { $0.int(0) }) ?? 0 }
+        set { try? execute("PRAGMA user_version = \(newValue)") }
+    }
+
+    /// True when the file passes SQLite's own structural check.
+    public func isHealthy() -> Bool { (try? checkHealth()) != nil }
+
+    /// Throws a corruption error when the file is damaged. Trouble such as a full disk or a lock is thrown as what it is,
+    /// because it says nothing about the file.
+    func checkHealth() throws {
+        let verdict = try first("PRAGMA quick_check(1)") { $0.text(0) }
+        guard verdict == "ok" else { throw DatabaseError(code: SQLITE_CORRUPT, message: verdict ?? "failed its health check") }
+    }
+
+    /// Writes a compact, consistent copy, including anything still in the write-ahead log.
+    public static func snapshot(of path: String, to destination: String) throws {
+        var source: OpaquePointer?
+        var code = sqlite3_open_v2(path, &source, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil)
+        defer { sqlite3_close_v2(source) }
+        guard code == SQLITE_OK else { throw DatabaseError(code: code, message: "could not open \(path)") }
+        sqlite3_busy_timeout(source, 3000)
+        // Written under a temporary name and renamed, so a half-written backup never looks like a good one.
+        let partial = destination + ".partial"
+        unlink(partial)
+        defer { unlink(partial) }    // still there only when something went wrong
+        code = sqlite3_exec(source, "VACUUM INTO '\(partial.replacingOccurrences(of: "'", with: "''"))'", nil, nil, nil)
+        guard code == SQLITE_OK else { throw DatabaseError(code: code, message: String(cString: sqlite3_errmsg(source))) }
+        // The contents have to reach the disk before the name does, or a power cut could leave an empty backup in place of a good one.
+        let file = Darwin.open(partial, O_RDONLY)
+        defer { Darwin.close(file) }
+        guard file >= 0, fcntl(file, F_FULLFSYNC) == 0 || fsync(file) == 0, rename(partial, destination) == 0 else {
+            throw DatabaseError(code: SQLITE_IOERR, message: "could not move the backup into place")
+        }
+    }
+}

@@ -44,6 +44,10 @@ struct GitHubWatchTests {
             server.answer { request in
                 let route = String(request.path.dropFirst("/api/v3".count))
                 if let fail, route.contains(fail) { return .text("", status: 500) }
+                func page(_ rows: [String], size: Int) -> TestServer.Reply {
+                    let number = Int(route.components(separatedBy: "&page=").last ?? "") ?? 1
+                    return .text("[" + rows.dropFirst((number - 1) * size).prefix(size).joined(separator: ",") + "]")
+                }
                 switch route {
                 case "/user": return .text(#"{"login":"\#(login)"}"#)
                 case "/user/repos?sort=pushed&per_page=30":
@@ -56,12 +60,9 @@ struct GitHubWatchTests {
                 case let p where p.contains("/actions/runs?actor="):
                     return .text(#"{"workflow_runs":[{"id":52,"head_branch":"main","head_sha":"abc","status":"completed","conclusion":"failure"}]}"#)
                 case "/repos/team/book/actions/runs/52/jobs?per_page=100": return .text(#"{"jobs":[]}"#)
-                case let p where p.contains("/reviews?per_page=100"):
-                    let page = Int(p.components(separatedBy: "&page=").last ?? "") ?? 1
-                    return .text("[" + reviews.dropFirst((page - 1) * 100).prefix(100).joined(separator: ",") + "]")
-                case let p where p.contains("/issues/") && p.contains("/comments?since=") && p.hasSuffix("&per_page=100"):
-                    return .text("[" + comments.joined(separator: ",") + "]")
-                case let p where p.hasSuffix("/comments?sort=created&direction=desc&per_page=50"): return .text("[" + lines.joined(separator: ",") + "]")
+                case let p where p.contains("/reviews?per_page=100"): return page(reviews, size: 100)
+                case let p where p.contains("/issues/") && p.contains("/comments?since=") && p.contains("&per_page=100"): return page(comments, size: 100)
+                case let p where p.contains("/comments?sort=created&direction=desc&per_page=50"): return page(lines, size: 50)
                 default: Issue.record("Unexpected request \(route)"); return .text("", status: 404)
                 }
             }
@@ -103,6 +104,41 @@ struct GitHubWatchTests {
         #expect(c.server.requests.allSatisfy { $0.method == "GET" && $0.headers["authorization"] == "Bearer fake-token" && !$0.path.contains("fake-token") })
     }
 
+    @Test func allCommentPagesCountIncludingADraftSubmittedLater() async throws {
+        let c = try Clock()
+        await c.look(0)
+        let checked = try #require(c.talk?.checkedAt)
+        let comments = (1...101).map { c.comment($0) }
+        let lines = (102...151).reversed().map { c.comment($0) } + [c.comment(152, at: -7200, review: 900)]
+        let reviews = [c.review(900, "COMMENTED", at: 200)]
+        let result = await c.look(1, reviews: reviews, comments: comments, lines: lines)
+        #expect(result?.body.contains("Line 152") == true && c.talk?.unread == 152)
+        let since = (checked - GitLab.overlap).formatted(.iso8601)
+        #expect(c.server.requests.contains { $0.path.hasSuffix("issues/1/comments?since=\(since)&per_page=100&page=2") })
+        #expect(c.server.requests.contains { $0.path.hasSuffix("pulls/1/comments?sort=created&direction=desc&per_page=50&page=2") })
+        #expect(await c.look(2, reviews: reviews, comments: comments, lines: lines) == nil)
+        #expect(c.talk?.unread == 152 && c.watch.state.github?.waiting == [])
+    }
+
+    @Test func incompletePagesLeaveTheDiscussionPending() async throws {
+        let c = try Clock()
+        await c.look(0)
+        let before = c.talk
+        let comments = (1...100).map { c.comment($0) }
+        let lines = (101...150).reversed().map { c.comment($0) }
+        for (general, inline) in [(comments, []), ([], lines)] {
+            #expect(await c.look(1, comments: general, lines: inline, fail: "&page=2") == nil)
+            #expect(c.talk == before && c.watch.state.github?.waiting == [c.request])
+        }
+        // A server ignoring the page parameter must neither spin nor claim a complete answer.
+        let count = c.server.requests.count
+        #expect(await c.look(1, lines: lines + lines) == nil)
+        #expect(c.server.requests.dropFirst(count).count { $0.path.contains("/comments?sort") } == 2)
+        #expect(c.talk == before && c.watch.state.github?.waiting == [c.request])
+        await c.look(1, comments: comments, lines: lines)
+        #expect(c.talk?.unread == 150 && c.watch.state.github?.waiting == [])
+    }
+
     @Test func laterReviewsHaveTheLastWord() async throws {
         let c = try Clock()
         await c.look(0)
@@ -111,9 +147,31 @@ struct GitHubWatchTests {
         #expect(c.talk?.updatedAt == c.date(0) && c.watch.state.github?.waiting == [c.request])
         #expect(await c.look(1, reviews: reviews)?.title == "Anna approved “New page”")
         #expect(c.server.requests.count { $0.path.contains("/reviews?") } == 5)
-        let many = (1...1001).map { c.review($0, "COMMENTED") }
-        await c.look(2, reviews: many)
-        #expect(c.server.requests.count { $0.path.contains("/reviews?") } == 15)
+        let many = [c.review(1, "APPROVED")] + (2...1000).map { c.review($0, "COMMENTED") }
+        let lines = (1...500).reversed().map { c.comment($0, at: -7200) }
+        await c.look(2, reviews: many, lines: lines)
+        #expect(c.talk?.isApproved == true && c.talk?.updatedAt == c.date(2))
+        #expect(c.server.requests.count { $0.path.contains("/reviews?") } == 16)
+        #expect(c.server.requests.contains { $0.path.hasSuffix("per_page=50&page=11") })
+        let more = many + [c.review(1001, "DISMISSED")]
+        let line = c.comment(501, at: -18000, review: 1001)
+        let published = await c.look(3, reviews: more, lines: lines + [line])
+        #expect(published?.body == "Line 501" && c.talk?.isApproved == false)
+        #expect(c.talk?.updatedAt == c.date(3) && c.watch.state.github?.waiting == [])
+    }
+
+    @Test func aFullLastPageNeedsAnEmptyProbe() async throws {
+        let c = try Clock()
+        await c.look(0)
+        let many = (1...10000).map { #"{"id":\#($0),"state":"PENDING"}"# }
+        let before = c.talk
+        let count = c.server.requests.count
+        await c.look(1, reviews: many + [c.review(10001, "APPROVED")])
+        #expect(c.server.requests.dropFirst(count).count { $0.path.contains("/reviews?") } == 101)
+        #expect(c.talk == before && c.watch.state.github?.waiting == [c.request])
+        await c.look(1, reviews: many)
+        #expect(c.talk?.updatedAt == c.date(1) && c.watch.state.github?.waiting == [])
+        #expect(c.server.requests.filter { $0.path.contains("/reviews?") }.last?.path.hasSuffix("&page=101") == true)
     }
 
     @Test func reviewsAndDrafts() async throws {

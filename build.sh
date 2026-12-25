@@ -165,6 +165,28 @@ checkBuild() {
 Rename it or move it away, then run this again."
 }
 
+# Both the build and the installed app are replaced only after the new one has been signed and checked.
+replaceApp() {
+    local new=$1 destination=$2 old=$room/old.app replacing=0
+    trap '' INT TERM HUP    # do not let cleanup run between the moves
+    if [[ -e $destination ]]; then
+        mv -- "$destination" "$old" || stop "The old Verso can’t be replaced. Nothing was changed."
+        replacing=1
+    fi
+    if ! mv -- "$new" "$destination"; then
+        if (( replacing )) && ! mv -- "$old" "$destination"; then
+            room=    # neither stop nor the EXIT trap may remove the only good copy
+            stop "The new Verso couldn’t be put into place, and the old one couldn’t be put back. It is safe, though. Move it back like this:
+
+        mv ${(q-)old:a} ${(q-)destination:a}"
+        fi
+        stop "The new Verso couldn’t be put into place. Nothing was changed."
+    fi
+    rm -rf -- "$room"
+    room=
+    trap 'stop "Stopped."' INT TERM HUP
+}
+
 build() {
     checkBuild
     findTools
@@ -196,11 +218,7 @@ build() {
     quietly codesign --force --sign - --identifier local.verso -r='designated => identifier "local.verso"' $app
     quietly codesign --verify --strict $app
     checkBuild
-    # The old one goes out of the way first. Half removed, it would be taken for something else the next time.
-    [[ ! -e build/Verso.app ]] || mv -- build/Verso.app "$room/old.app"
-    mv -- "$app" build/Verso.app
-    rm -rf -- "$room"
-    room=
+    replaceApp "$app" build/Verso.app
     print -r -- "Built build/Verso.app ($(du -sh build/Verso.app | cut -f 1 | tr -d ' '))."
 }
 
@@ -234,19 +252,7 @@ install() {
     ditto build/Verso.app "$room/new.app" && codesign --verify --strict "$room/new.app" || stop "Verso couldn’t be copied into ~/Applications. Nothing was changed. Is the disk full?"
     quit
     checkTarget
-    trap '' INT TERM HUP    # not between these two
-    [[ ! -e $target ]] || mv -- "$target" "$room/old.app" || stop "The old Verso can’t be replaced. Nothing was changed."
-    if ! mv -- "$room/new.app" "$target"; then
-        [[ -e $room/old.app ]] && ! mv -- "$room/old.app" "$target" || stop "The new Verso couldn’t be put into place. Nothing was changed."
-        local kept=$room
-        room=    # not to be cleared away, it has the only one there is
-        stop "The new Verso couldn’t be put into place, and the old one couldn’t be put back. It is safe, though. Move it back like this:
-
-        mv ${(q-)kept}/old.app ${(q-)target}"
-    fi
-    rm -rf -- "$room"
-    room=
-    trap 'stop "Stopped."' INT TERM HUP
+    replaceApp "$room/new.app" "$target"
     clearLeftovers || true
 
     # With "Start at login" on, macOS brings Verso back after a crash, but only if macOS has started it.

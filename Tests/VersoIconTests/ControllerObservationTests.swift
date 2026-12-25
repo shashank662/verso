@@ -1,0 +1,58 @@
+import AppKit
+import Testing
+@testable import VersoCore
+@testable import VersoUI
+
+@MainActor
+struct ControllerObservationTests {
+    private final class QuietNotifier: Notifier {
+        var onResponse: (NotificationResponse) -> Void = { _ in }
+        func isAllowed() async -> Bool? { false }
+        func ask() async -> Bool { false }
+        func hasBooked(_ ring: PlannedRing) -> Bool { false }
+        func plan(_ rings: [PlannedRing], sound: Bool, replacing: Bool) {}
+        func post(_ alert: Alert, sound: Bool, refused: @escaping @MainActor () -> Void) {}
+        func post(summary: String, body: String, sound: Bool, refused: @escaping @MainActor () -> Void) {}
+        func clearReminders(where isOver: @escaping @MainActor (Int, String) -> Bool) {}
+    }
+
+    private struct NoPhone: PhoneLine {
+        func send(_ message: PhoneMessage, with access: PhoneAccess) async -> PhoneOutcome {
+            Testing.Issue.record("Unexpected phone message")
+            return .delivered
+        }
+    }
+
+    @Test func observationRearmsAndReleasesItsSourcesOnShutdown() async throws {
+        let home = Home(root: FileManager.default.temporaryDirectory.appending(path: "verso-observe-\(UUID())", directoryHint: .isDirectory))
+        defer { try? FileManager.default.removeItem(at: home.root) }
+        weak var prefs: Preferences?, model: AppModel?, store: Store?, engine: WatchEngine?
+
+        // Install the actual observers without opening windows or starting the watchlist.
+        func exercise() async throws {
+            let controller = try Controller(home: home, notifier: QuietNotifier(), secrets: MemorySecrets(), pushover: NoPhone(), isTest: true)
+            prefs = controller.prefs
+            model = controller.model
+            store = controller.store
+            engine = controller.engine
+            controller.observePreferences()
+            for opacity in [0.6, 0.8] {
+                controller.prefs.iconOpacity = opacity
+                let end = ContinuousClock.now + .seconds(2)
+                while controller.iconWindow.icon.opacity != opacity && ContinuousClock.now < end { await Task.yield() }
+                #expect(controller.iconWindow.icon.opacity == opacity)
+            }
+            controller.stop()
+        }
+
+        try await exercise()
+        let end = ContinuousClock.now + .seconds(2)
+        while (prefs != nil || model != nil || store != nil || engine != nil) && ContinuousClock.now < end {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(prefs == nil)
+        #expect(model == nil)
+        #expect(store == nil)
+        #expect(engine == nil)
+    }
+}

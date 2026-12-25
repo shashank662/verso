@@ -1,0 +1,209 @@
+@preconcurrency import AVFoundation
+import AppKit
+import VersoCore
+import Observation
+
+/// Records voice notes and turns them into text.
+@MainActor @Observable
+public final class VoiceDesk {
+    enum State: Hashable {
+        case idle, starting
+        case recording(since: Date)
+        case blocked    // the user said no to the microphone
+        case failed(String)
+    }
+
+    @ObservationIgnored private let store: Store
+    @ObservationIgnored private let prefs: Preferences
+    /// Only set from outside by tests, which must not ask for the microphone.
+    var state = State.idle
+    /// The last few seconds of loudness, for the moving bars.
+    private(set) var levels = [Float](repeating: 0, count: 28)
+    @ObservationIgnored private var microphone: Microphone?
+    @ObservationIgnored private var writer: VoiceWriter?
+    @ObservationIgnored var file: URL?
+    @ObservationIgnored private var take = 0
+    @ObservationIgnored private var limit: Task<Void, Never>?
+    @ObservationIgnored private var labels: [String] = []
+    @ObservationIgnored private var lastLevel = Date.distantPast
+    @ObservationIgnored private var transcribing: Set<Int> = []
+    /// Tells the icon to look as if it is listening.
+    @ObservationIgnored var onChange: (Bool) -> Void = { _ in }
+    @ObservationIgnored var onSaved: (Int) -> Void = { _ in }
+    @ObservationIgnored var onInterrupted: () -> Void = {}
+
+    /// Forgetting to stop must not fill the disk.
+    static let longest: Duration = .seconds(3600)
+
+    public init(store: Store, prefs: Preferences) { (self.store, self.prefs) = (store, prefs) }
+
+    var isRecording: Bool { if case .recording = state { true } else { false } }
+
+    func toggle(labels: [String] = []) { isRecording ? stop() : start(labels: labels) }
+
+    func start(labels: [String] = []) {
+        guard !store.isReadOnly, state != .starting, !isRecording else { return }
+        take += 1
+        self.labels = labels
+        state = .starting
+        Task {
+            guard await AVCaptureDevice.requestAccess(for: .audio) else { state = .blocked; return }
+            guard state == .starting else { return }    // cancelled while the question was on screen
+            do {
+                let url = VoiceFiles.newURL(in: store.home.voice)
+                let (writer, microphone) = try open(url)
+                (self.file, self.writer, self.microphone) = (url, writer, microphone)
+                try microphone.start()
+                levels = levels.map { _ in 0 }
+                state = .recording(since: .now)
+                onChange(true)
+                limit = Task { try? await Task.sleep(for: Self.longest); if !Task.isCancelled { interrupted(.hour) } }
+            } catch {
+                discard()
+                state = .failed((error as? CheckProblem)?.message ?? "Recording couldn’t start. \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func open(_ url: URL) throws -> (VoiceWriter, Microphone) {
+        let writer = try VoiceWriter(url: url) { [weak self] level in Task { @MainActor in self?.heard(level) } }
+        return (writer, Microphone(writer: writer) { [weak self] in Task { @MainActor in if self?.file == url { self?.interrupted(.microphone) } } })
+    }
+
+    private func heard(_ level: Float) {
+        if writer?.error != nil { interrupted(.disk); return }
+        // Ten updates a second look smooth and cost little.
+        guard isRecording, Date.now.timeIntervalSince(lastLevel) > 0.09 else { return }
+        lastLevel = .now
+        levels.removeFirst()
+        levels.append(level)
+    }
+
+    enum Interruption: String {
+        case microphone = "The microphone went away."
+        case disk = "The disk is full."
+        case hour = "An hour is the longest a recording can be."
+    }
+
+    func interrupted(_ reason: Interruption) { finish(reason) }
+    func stop() { finish(nil) }
+
+    private func finish(_ reason: Interruption?) {
+        guard isRecording, let file else { return }
+        let labels = labels, take = take
+        end()
+        Task {
+            let id = await keep(file, labels: labels)
+            if let reason {
+                // Saving can take a moment. Never cover up a new recording with news of the last one.
+                if self.take == take, state == .idle {
+                    state = .failed(reason.rawValue + (id == nil ? " Nothing of it could be saved." : " Everything up to then is saved."))
+                    onInterrupted()
+                }
+            } else if let id { onSaved(id) }
+            if let id { await transcribe(id, automatically: true) }
+        }
+    }
+
+    /// Stops and throws the recording away.
+    func cancel() {
+        if state == .starting { state = .idle; return }
+        guard isRecording else { return }
+        discard()
+    }
+
+    func dismissProblem() { if !isRecording { state = .idle } }
+
+    private func end() {
+        limit?.cancel()
+        microphone?.stop()
+        (microphone, writer, file, limit) = (nil, nil, nil, nil)
+        state = .idle
+        onChange(false)
+    }
+
+    private func discard() {
+        let unwanted = file
+        end()
+        if let unwanted { store.discardRecording(unwanted.lastPathComponent) }
+    }
+
+    private func keep(_ raw: URL, labels: [String]) async -> Int? {
+        guard let done = await VoiceFiles.finish(raw) else { return nil }
+        return store.addVoice(file: done.file, duration: done.duration, peaks: done.peaks, labels: labels)
+    }
+
+    /// Finishes what an earlier run could not: recordings cut off by a crash, and ones still waiting for text.
+    func pickUp() async {
+        guard let known = store.knownRecordings() else { return }
+        for file in VoiceFiles.orphans(in: store.home.voice, known: known) { _ = await keep(file, labels: ["recovered"]) }
+        for idea in store.ideas where idea.transcript == .pending { await transcribe(idea.id, automatically: true) }
+    }
+
+    @ObservationIgnored var read: (URL, Locale) async throws -> String = { try await Transcriber.transcribe($0, language: $1) }
+
+    func transcribe(_ id: Int, automatically: Bool = false) async {
+        guard !store.isReadOnly, let idea = store.ideas.first(where: { $0.id == id }), let name = idea.audioFile, transcribing.insert(id).inserted else { return }
+        defer { transcribing.remove(id) }
+        guard !automatically || prefs.transcribes else { store.setTranscript(id, .none); return }
+        store.setTranscript(id, .pending)
+        do {
+            let text = try await read(store.home.voice.appending(path: name), Locale(identifier: prefs.language))
+            store.setTranscript(id, .done, text: text)
+        } catch { store.setTranscript(id, .failed) }
+    }
+}
+
+/// Plays voice notes, one at a time.
+@MainActor @Observable
+final class Player: NSObject, AVAudioPlayerDelegate {
+    private(set) var playing: Int?
+    private(set) var isPaused = false
+    private(set) var progress = 0.0
+    @ObservationIgnored private var player: AVAudioPlayer?
+    @ObservationIgnored private var ticker: Task<Void, Never>?
+
+    /// Returns false when the file can't be played.
+    func toggle(_ id: Int, _ file: URL) -> Bool {
+        if playing == id {
+            if player?.isPlaying == true { player?.pause(); ticker?.cancel(); isPaused = true } else { resume() }
+            return true
+        }
+        stop()
+        guard let player = try? AVAudioPlayer(contentsOf: file) else { return false }
+        player.delegate = self
+        self.player = player
+        playing = id
+        resume()
+        return true
+    }
+
+    private func resume() {
+        player?.play()
+        isPaused = false
+        ticker?.cancel()
+        ticker = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, let player = self.player else { return }
+                progress = player.duration > 0 ? player.currentTime / player.duration : 0
+                try? await Task.sleep(for: .milliseconds(66))
+            }
+        }
+    }
+
+    func seek(_ id: Int, to fraction: Double) {
+        guard playing == id, let player else { return }
+        player.currentTime = min(max(fraction, 0), 0.999) * player.duration
+        progress = fraction
+    }
+
+    func stop() {
+        ticker?.cancel()
+        player?.stop()
+        (player, playing, progress, isPaused) = (nil, nil, 0, false)
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor in stop() }
+    }
+}

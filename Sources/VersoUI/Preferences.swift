@@ -21,6 +21,11 @@ struct Persona: Codable, Equatable, Identifiable {
     /// Gives a picture a hand-drawn finish.
     var isCartoon = false
     var isReversed: Bool?
+    /// Latest modification time of the local pack at the last successful import.
+    var importedAt: Date?
+    /// Preserve the original look when somebody gives the character a nickname.
+    var originalName: String?
+    var appearanceName: String { originalName ?? name }
     var fromSheet: Bool { file.map { Resting.applies(to: URL(filePath: $0)) } ?? false }
 
     func turned(onRight: Bool, inward: Bool) -> Bool {
@@ -55,8 +60,8 @@ public final class Preferences {
 
     /// Everybody the icon can be, and who it is now. There is always at least one. Everything about a character is in one place,
     /// so changing over is a single step that either happens or doesn't.
-    private(set) var personas: [Persona] { didSet { save("icon.personas", personas) } }
-    private(set) var personaName: String { didSet { store.set("icon.persona", personaName) } }
+    private(set) var personas: [Persona]
+    private(set) var personaName: String
     var persona: Persona {
         get { personas.first { $0.name == personaName } ?? personas[0] }
         set { change(persona.name) { $0 = newValue } }
@@ -68,23 +73,45 @@ public final class Preferences {
     var isCartoon: Bool { get { persona.isCartoon } set { persona.isCartoon = newValue } }
 
     func persona(named name: String) -> Persona? { personas.first { $0.name.compare(name, options: .caseInsensitive) == .orderedSame } }
-    /// Does nothing when that one has gone meanwhile.
-    func change(_ name: String, _ change: (inout Persona) -> Void) {
-        guard let i = personas.firstIndex(where: { $0.name == name }) else { return }
-        var new = personas[i]
-        change(&new)
-        guard new != personas[i] else { return }
-        let isCurrent = persona.name == name
-        personas[i] = new
-        if isCurrent, new.name != personaName { personaName = new.name }
+
+    /// A caller can discard the old pictures only after both the list and the selection are safe on disk.
+    private func savePersonas(_ list: [Persona], selected name: String) -> Bool {
+        guard let text = encoded(list), store.setTogether([("icon.personas", text), ("icon.persona", name)]) else { return false }
+        personas = list
+        personaName = name
+        return true
     }
-    func add(_ persona: Persona) { if self.persona(named: persona.name) == nil { personas.append(persona) } }
-    func become(_ name: String) { if personas.contains(where: { $0.name == name }) { personaName = name } }
+
+    /// Does nothing when that one has gone meanwhile.
+    @discardableResult
+    func change(_ name: String, _ change: (inout Persona) -> Void) -> Bool {
+        guard let i = personas.firstIndex(where: { $0.name == name }) else { return false }
+        var list = personas
+        change(&list[i])
+        if list[i].name != name, list[i].originalName == nil { list[i].originalName = name }
+        guard list[i] != personas[i] else { return true }
+        if let other = persona(named: list[i].name), other.name != name { return false }
+        return savePersonas(list, selected: persona.name == name ? list[i].name : persona.name)
+    }
+
+    @discardableResult
+    func add(_ persona: Persona) -> Bool {
+        guard self.persona(named: persona.name) == nil else { return false }
+        return savePersonas(personas + [persona], selected: self.persona.name)
+    }
+
+    @discardableResult
+    func become(_ name: String) -> Bool {
+        guard personas.contains(where: { $0.name == name }) else { return false }
+        return persona.name == name || savePersonas(personas, selected: name)
+    }
+
     /// The last one can't go.
-    func forget(_ name: String) {
-        guard personas.count > 1, personas.contains(where: { $0.name == name }) else { return }
-        if persona.name == name, let next = personas.first(where: { $0.name != name }) { personaName = next.name }
-        personas.removeAll { $0.name == name }
+    @discardableResult
+    func forget(_ name: String) -> Bool {
+        let list = personas.filter { $0.name != name }
+        guard let first = list.first, list.count < personas.count else { return false }
+        return savePersonas(list, selected: persona.name == name ? first.name : persona.name)
     }
     /// How solid the icon is while nobody points at it.
     var iconOpacity: Double { didSet { saveSoon("icon.opacity", String(iconOpacity)) } }
@@ -104,7 +131,8 @@ public final class Preferences {
 
     /// Verso says alerts and reminders itself, in a speech bubble. Otherwise they are macOS notifications.
     var usesBubble: Bool { didSet { store.set("alerts.bubble", usesBubble ? "1" : "0") } }
-    /// He paints what he has to say into the air. Otherwise it is in a speech bubble.
+    /// Distance between the centres, in screen points. A new display or character can use the same spot.
+    var bubbleOffset: CGSize? { didSet { if bubbleOffset != oldValue { save("alerts.offset", bubbleOffset) } } }
     /// Every reminder that was due before this has been announced. Kept, so that one that came due while Verso was not running
     /// is still said afterwards.
     var announcedUntil: Date? { didSet { store.set("alerts.until", announcedUntil.map { String($0.timeIntervalSince1970) }) } }
@@ -198,6 +226,7 @@ public final class Preferences {
         opacity = store.setting("look.opacity").flatMap(Double.init).map { min(max($0, 0), 1) }
         accentFromIcon = flag("look.accentFromIcon", false)
         usesBubble = flag("alerts.bubble", true)
+        bubbleOffset = decoded("alerts.offset")
         announcedUntil = store.setting("alerts.until").flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
         unanswered = decoded("alerts.unanswered") ?? []
         hasSound = flag("alerts.sound", true)

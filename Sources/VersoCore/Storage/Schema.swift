@@ -1,0 +1,254 @@
+import Foundation
+
+/// Every change to the database layout, in order. Append to the list; never edit an entry that has shipped.
+enum Schema {
+    static let migrations: [String] = [
+        """
+        -- AUTOINCREMENT, because an id must never come back: the history, notifications and access tokens refer to
+        -- items by id and outlive them.
+        CREATE TABLE ideas (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL,
+            body TEXT NOT NULL DEFAULT '',
+            audio_file TEXT,
+            duration REAL NOT NULL DEFAULT 0,
+            peaks BLOB NOT NULL DEFAULT x'',
+            transcript TEXT NOT NULL DEFAULT 'none',
+            pinned INTEGER NOT NULL DEFAULT 0,
+            labels TEXT NOT NULL DEFAULT '',
+            created_at REAL NOT NULL,
+            done_at REAL,
+            deleted_at REAL
+        );
+        CREATE INDEX ideas_by_date ON ideas (pinned DESC, created_at DESC) WHERE deleted_at IS NULL AND done_at IS NULL;
+
+        CREATE TABLE projects (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            key TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            name TEXT NOT NULL,
+            next_number INTEGER NOT NULL DEFAULT 1,
+            position REAL NOT NULL DEFAULT 0
+        );
+        CREATE TABLE columns (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            project_id INTEGER NOT NULL REFERENCES projects ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            position REAL NOT NULL,
+            is_done INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE issues (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            project_id INTEGER NOT NULL REFERENCES projects ON DELETE CASCADE,
+            number INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            details TEXT NOT NULL DEFAULT '',
+            kind TEXT NOT NULL DEFAULT 'task',
+            priority INTEGER NOT NULL DEFAULT 1,
+            column_id INTEGER NOT NULL REFERENCES columns,
+            position REAL NOT NULL,
+            labels TEXT NOT NULL DEFAULT '',
+            due TEXT,
+            created_at REAL NOT NULL,
+            completed_at REAL,
+            deleted_at REAL,
+            UNIQUE (project_id, number)
+        );
+        CREATE INDEX issues_on_board ON issues (project_id, column_id, position) WHERE deleted_at IS NULL;
+        CREATE TABLE steps (
+            id INTEGER PRIMARY KEY,
+            issue_id INTEGER NOT NULL REFERENCES issues ON DELETE CASCADE,
+            title TEXT NOT NULL,
+            done INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX steps_by_issue ON steps (issue_id);
+        CREATE TABLE activity (
+            id INTEGER PRIMARY KEY,
+            issue_id INTEGER NOT NULL REFERENCES issues ON DELETE CASCADE,
+            kind TEXT NOT NULL,
+            body TEXT NOT NULL,
+            created_at REAL NOT NULL
+        );
+        CREATE INDEX activity_by_issue ON activity (issue_id, created_at);
+
+        CREATE TABLE reminders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            notes TEXT NOT NULL DEFAULT '',
+            due TEXT,
+            repeats TEXT NOT NULL DEFAULT 'never',
+            labels TEXT NOT NULL DEFAULT '',
+            snoozed_until REAL,
+            issue_id INTEGER REFERENCES issues ON DELETE CASCADE,
+            created_at REAL NOT NULL,
+            completed_at REAL,
+            deleted_at REAL
+        );
+
+        CREATE TABLE watches (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            source TEXT NOT NULL,
+            rule TEXT NOT NULL,
+            every REAL NOT NULL,
+            labels TEXT NOT NULL DEFAULT '',
+            paused INTEGER NOT NULL DEFAULT 0,
+            muted_until REAL,
+            state TEXT NOT NULL DEFAULT '{}',
+            checked_at REAL,
+            next_check_at REAL
+        );
+        -- The full text last seen, kept apart so that saving an ordinary check stays tiny.
+        CREATE TABLE watch_texts (watch_id INTEGER PRIMARY KEY REFERENCES watches ON DELETE CASCADE, body TEXT NOT NULL);
+        CREATE TABLE samples (
+            watch_id INTEGER NOT NULL REFERENCES watches ON DELETE CASCADE,
+            at REAL NOT NULL,
+            value REAL NOT NULL,
+            PRIMARY KEY (watch_id, at)
+        ) WITHOUT ROWID;
+        CREATE TABLE alerts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            watch_id INTEGER REFERENCES watches ON DELETE CASCADE,
+            title TEXT NOT NULL,
+            body TEXT NOT NULL,
+            details TEXT NOT NULL DEFAULT '[]',
+            link TEXT,
+            level TEXT NOT NULL DEFAULT 'info',
+            created_at REAL NOT NULL,
+            seen INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX alerts_by_date ON alerts (created_at DESC);
+
+        -- Everything ever ticked off. Holds its own copy of the wording, so an entry outlives whatever it came from.
+        -- Nothing in the app removes rows from here except the user.
+        CREATE TABLE history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL,
+            item_id INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            tag TEXT NOT NULL DEFAULT '',
+            labels TEXT NOT NULL DEFAULT '',
+            origin TEXT NOT NULL DEFAULT '',
+            created_at REAL NOT NULL,
+            done_at REAL NOT NULL
+        );
+        CREATE INDEX history_by_date ON history (done_at DESC, id DESC);
+        CREATE INDEX history_by_item ON history (kind, item_id);
+
+        CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+        CREATE TABLE received (event_id TEXT PRIMARY KEY, at REAL NOT NULL) WITHOUT ROWID;
+
+        -- Full-text index over everything written down. The row id is id * 4 + type, so each entry is found directly.
+        CREATE VIRTUAL TABLE search USING fts5(title, body, tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3');
+
+        CREATE TRIGGER ideas_added AFTER INSERT ON ideas BEGIN
+            INSERT INTO search (rowid, title, body) VALUES (new.id * 4, new.body, new.labels);
+        END;
+        CREATE TRIGGER ideas_edited AFTER UPDATE OF body, labels, deleted_at ON ideas BEGIN
+            DELETE FROM search WHERE rowid = old.id * 4;
+            INSERT INTO search (rowid, title, body) SELECT new.id * 4, new.body, new.labels WHERE new.deleted_at IS NULL;
+        END;
+        CREATE TRIGGER ideas_removed AFTER DELETE ON ideas BEGIN DELETE FROM search WHERE rowid = old.id * 4; END;
+
+        CREATE TRIGGER issues_added AFTER INSERT ON issues BEGIN
+            INSERT INTO search (rowid, title, body) VALUES (new.id * 4 + 1, new.title, new.details || ' ' || new.labels);
+        END;
+        CREATE TRIGGER issues_edited AFTER UPDATE OF title, details, labels, deleted_at ON issues BEGIN
+            DELETE FROM search WHERE rowid = old.id * 4 + 1;
+            INSERT INTO search (rowid, title, body) SELECT new.id * 4 + 1, new.title, new.details || ' ' || new.labels WHERE new.deleted_at IS NULL;
+        END;
+        CREATE TRIGGER issues_removed AFTER DELETE ON issues BEGIN DELETE FROM search WHERE rowid = old.id * 4 + 1; END;
+
+        CREATE TRIGGER reminders_added AFTER INSERT ON reminders BEGIN
+            INSERT INTO search (rowid, title, body) VALUES (new.id * 4 + 2, new.title, new.notes || ' ' || new.labels);
+        END;
+        CREATE TRIGGER reminders_edited AFTER UPDATE OF title, notes, labels, deleted_at ON reminders BEGIN
+            DELETE FROM search WHERE rowid = old.id * 4 + 2;
+            INSERT INTO search (rowid, title, body) SELECT new.id * 4 + 2, new.title, new.notes || ' ' || new.labels WHERE new.deleted_at IS NULL;
+        END;
+        CREATE TRIGGER reminders_removed AFTER DELETE ON reminders BEGIN DELETE FROM search WHERE rowid = old.id * 4 + 2; END;
+
+        CREATE TRIGGER history_added AFTER INSERT ON history BEGIN
+            INSERT INTO search (rowid, title, body) VALUES (new.id * 4 + 3, new.title, new.tag || ' ' || new.labels);
+        END;
+        CREATE TRIGGER history_edited AFTER UPDATE OF title, labels ON history BEGIN
+            DELETE FROM search WHERE rowid = old.id * 4 + 3;
+            INSERT INTO search (rowid, title, body) VALUES (new.id * 4 + 3, new.title, new.tag || ' ' || new.labels);
+        END;
+        CREATE TRIGGER history_removed AFTER DELETE ON history BEGIN DELETE FROM search WHERE rowid = old.id * 4 + 3; END;
+        """,
+        """
+        -- Which request headers it needs. They are in the Keychain, and this number goes up with every change. 0 means none.
+        ALTER TABLE watches ADD COLUMN header_version INTEGER NOT NULL DEFAULT 0;
+        UPDATE watches SET header_version = 1 WHERE source LIKE '{"gitlab"%';
+        """,
+        """
+        -- What it leaves to do, such as the next steps of a meeting, and which task each of them became.
+        ALTER TABLE alerts ADD COLUMN todos TEXT NOT NULL DEFAULT '[]';
+        """,
+        """
+        -- What was asked, and what came back. A chat also lives on in the tool it belongs to, under `session`.
+        CREATE TABLE chats (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            assistant TEXT NOT NULL,
+            session TEXT NOT NULL DEFAULT '',
+            place TEXT NOT NULL DEFAULT '',
+            link TEXT NOT NULL DEFAULT '',
+            title TEXT NOT NULL,
+            unread INTEGER NOT NULL DEFAULT 0,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL,
+            deleted_at REAL
+        );
+        CREATE TABLE messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            chat_id INTEGER NOT NULL REFERENCES chats (id) ON DELETE CASCADE,
+            is_mine INTEGER NOT NULL,
+            body TEXT NOT NULL,
+            state TEXT NOT NULL DEFAULT 'done',
+            problem TEXT NOT NULL DEFAULT '',
+            run TEXT NOT NULL DEFAULT '',
+            created_at REAL NOT NULL
+        );
+        CREATE INDEX messages_by_chat ON messages (chat_id, id);
+        """,
+        """
+        -- At first, Eid was only celebrated by whoever added it. Now everybody starts with all days, and whoever was here before
+        -- keeps it as it was.
+        INSERT OR IGNORE INTO settings (key, value) SELECT 'days.skipped', '["eid"]' WHERE EXISTS (SELECT 1 FROM settings WHERE key = 'welcomed');
+        """,
+        """
+        -- Who is on a task: a plain name, or nothing. The history keeps its own copy, as it does of the wording.
+        ALTER TABLE issues ADD COLUMN person TEXT NOT NULL DEFAULT '';
+        ALTER TABLE history ADD COLUMN person TEXT NOT NULL DEFAULT '';
+        -- To list everybody without reading all tasks. Empty for as long as nobody uses it.
+        CREATE INDEX issues_by_person ON issues (person, deleted_at) WHERE person <> '';
+        CREATE INDEX history_by_person ON history (person) WHERE person <> '';
+        """,
+        """
+        -- Kept until the file is gone, so recovery never brings a discarded recording back.
+        CREATE TABLE discarded_recordings (file TEXT PRIMARY KEY) WITHOUT ROWID;
+        """
+    ]
+
+    static func version(_ db: Database) throws -> Int {
+        // Not `db.version`, which takes a read that failed for a new database.
+        guard let current = try db.first("PRAGMA user_version", map: { $0.int(0) }), current >= 0 else {
+            throw DatabaseError(code: 1, message: "The database version is invalid.")
+        }
+        if current == 0, try db.first("SELECT 1 FROM sqlite_schema LIMIT 1", map: { $0.int(0) }) != nil {
+            throw DatabaseError(code: 1, message: "The database has no version. It was left in place.")
+        }
+        return current
+    }
+
+    static func migrate(_ db: Database) throws {
+        let current = try version(db)
+        guard current <= migrations.count else { try db.execute("PRAGMA query_only = ON"); return }
+        for step in current..<migrations.count {
+            try db.transaction {
+                try db.execute(migrations[step])
+                try db.execute("PRAGMA user_version = \(step + 1)")
+            }
+        }
+    }
+}

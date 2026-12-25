@@ -1,0 +1,301 @@
+import Foundation
+
+extension Store {
+    // JSON has no infinity, and a single one would otherwise make the whole value unreadable.
+    private static let odd = (infinity: "inf", minus: "-inf", nan: "nan")
+    private static func json(_ value: some Encodable) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        encoder.nonConformingFloatEncodingStrategy = .convertToString(positiveInfinity: odd.infinity, negativeInfinity: odd.minus, nan: odd.nan)
+        return (try? encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+    }
+    private static func decode<T: Decodable>(_ type: T.Type, _ text: String) -> T? {
+        let decoder = JSONDecoder()
+        decoder.nonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: odd.infinity, negativeInfinity: odd.minus, nan: odd.nan)
+        return try? decoder.decode(type, from: Data(text.utf8))
+    }
+
+    func loadWatches() throws {
+        watches = try db.query("SELECT id, name, source, rule, every, labels, paused, muted_until, state, checked_at, next_check_at, header_version FROM watches ORDER BY id") { row -> Watch? in
+            guard let source = Self.decode(WatchSource.self, row.text(2)), let rule = Self.decode(WatchRule.self, row.text(3)) else { return nil }
+            let waits = postponed[row.int(0)]
+            return Watch(id: row.int(0), name: row.text(1), source: source, rule: rule, every: row.double(4), labels: Self.unpacked(row.text(5)), paused: row.bool(6),
+                         headerVersion: row.int(11), mutedUntil: row.optionalDate(7), state: Self.decode(WatchState.self, row.text(8)) ?? WatchState(),
+                         checkedAt: waits?.checked ?? row.optionalDate(9), nextCheckAt: waits?.next ?? row.optionalDate(10))
+        }.compactMap { $0 }
+    }
+
+    /// Start it `paused` to finish setting it up, such as storing its request headers, before the first check goes out.
+    @discardableResult
+    public func addWatch(name: String, source: WatchSource, rule: WatchRule, every: Double = 300, labels: [String] = [], paused: Bool = false,
+                         headerVersion: Int = 0, state: WatchState = WatchState()) -> Int? {
+        let id = write {
+            let id = try db.insert("INSERT INTO watches (name, source, rule, every, labels, paused, header_version, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                                   name, Self.json(source), Self.json(rule), every, Self.packed(labels), paused, headerVersion, Self.json(state))
+            try loadWatches()
+            return id
+        }
+        watchesChanged()
+        return id
+    }
+
+    /// Saves edits. Watching something else, or watching it differently, starts from a clean slate. What it remembers
+    /// is never taken from `watch`: an editor that was open for a while holds an old copy, and going back to that would
+    /// repeat an alert. Returns false when it could not be saved.
+    @discardableResult
+    public func updateWatch(_ watch: Watch) -> Bool {
+        guard let old = watches.first(where: { $0.id == watch.id }), old != watch else { return true }
+        let fresh = old.source != watch.source || old.rule != watch.rule
+        // Only a change that affects checking makes it check right away. Renaming should not.
+        let recheck = fresh || old.every != watch.every || old.headerVersion != watch.headerVersion || (old.paused && !watch.paused)
+        if recheck { postponed[watch.id] = nil }
+        var state = fresh ? WatchState() : old.state
+        // Changing the switch leaves pipelines and to-dos alone.
+        if fresh, let forge = old.source.forge, forge == watch.source.forge, old.source.address == watch.source.address, old.rule == watch.rule {
+            state = old.state
+            state.talks = nil
+        }
+        let done: Bool? = write {
+            try db.run("UPDATE watches SET name = ?, source = ?, rule = ?, every = ?, labels = ?, paused = ?, header_version = ?, muted_until = ?, state = ?, next_check_at = ? WHERE id = ?",
+                       watch.name, Self.json(watch.source), Self.json(watch.rule), watch.every, Self.packed(watch.labels), watch.paused, watch.headerVersion, watch.mutedUntil,
+                       Self.json(state), recheck ? Date?.none : old.nextCheckAt, watch.id)
+            if fresh { try db.run("DELETE FROM watch_texts WHERE watch_id = ?", watch.id) }
+            if old.source != watch.source { try db.run("DELETE FROM samples WHERE watch_id = ?", watch.id) }
+            if case .mail(let before, _) = old.source, case .mail(let after, _) = watch.source, before.lowercased() != after.lowercased() {
+                try db.run("DELETE FROM alerts WHERE watch_id = ?", watch.id)
+                try loadAlerts()
+            }
+            try loadWatches()
+            return true
+        }
+        watchesChanged()
+        return done ?? false
+    }
+
+    public func deleteWatch(_ id: Int) {
+        write { try db.run("DELETE FROM watches WHERE id = ?", id); try loadWatches(); try loadAlerts() }
+        watchesChanged()
+    }
+
+    public func fullText(of watch: Int) -> String? {
+        (try? db.first("SELECT body FROM watch_texts WHERE watch_id = ?", watch) { $0.text(0) }) ?? nil
+    }
+
+    /// Saves the outcome of a check. State and alert go in together or not at all, so a crash can neither repeat an
+    /// alert nor lose one. `text` is the full page text, passed only when it changed.
+    @discardableResult
+    public func record(_ id: Int, state: WatchState, draft: AlertDraft?, sample: Double? = nil, text: String? = nil, next: Date? = nil, now: Date = .now) -> Alert? {
+        guard let index = watches.firstIndex(where: { $0.id == id }) else { return nil }    // deleted while it was being checked
+        let saved: Int?? = write {
+            try db.run("UPDATE watches SET state = ?, checked_at = ?, next_check_at = ? WHERE id = ?", Self.json(state), now, next, id)
+            if let sample, sample.isFinite { try db.run("INSERT OR REPLACE INTO samples (watch_id, at, value) VALUES (?, ?, ?)", id, now, sample) }
+            if let text { try db.run("INSERT OR REPLACE INTO watch_texts (watch_id, body) VALUES (?, ?)", id, text) }
+            return try draft.map { try insertAlert($0, watch: id, now) }
+        }
+        guard let saved else {
+            if let next, let index = watches.firstIndex(where: { $0.id == id }) {
+                postponed[id] = (now, next)
+                (watches[index].checkedAt, watches[index].nextCheckAt) = (now, next)
+            }
+            return nil
+        }
+        postponed[id] = nil
+        watches[index].state = state
+        watches[index].checkedAt = now
+        watches[index].nextCheckAt = next
+        guard let alertID = saved else { return nil }
+        try? loadAlerts()
+        return alerts.first { $0.id == alertID }
+    }
+
+    public func samples(of watch: Int, limit: Int = 60) -> [Double] {
+        ((try? db.query("SELECT value FROM samples WHERE watch_id = ? ORDER BY at DESC LIMIT ?", watch, limit) { $0.double(0) }) ?? []).reversed()
+    }
+
+    // MARK: Alerts
+
+    func loadAlerts() throws {
+        alerts = try db.query("SELECT id, watch_id, title, body, details, link, level, created_at, seen, todos FROM alerts WHERE \(Self.availableAlerts) ORDER BY created_at DESC, id DESC LIMIT 200", availableWatchIDs()) {
+            Alert(id: $0.int(0), watchID: $0.optionalInt(1), title: $0.text(2), body: $0.text(3), details: Self.decode([Detail].self, $0.text(4)) ?? [],
+                  link: $0.optionalText(5), level: Alert.Level(rawValue: $0.text(6)) ?? .info, createdAt: $0.date(7), seen: $0.bool(8),
+                  todos: Self.decode([Todo].self, $0.text(9)) ?? [])
+        }
+    }
+
+    private func insertAlert(_ draft: AlertDraft, watch: Int?, _ now: Date) throws -> Int {
+        try db.insert("INSERT INTO alerts (watch_id, title, body, details, link, level, created_at, todos) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                      watch, draft.title, draft.body, Self.json(draft.details), draft.link, draft.level.rawValue, now, Self.json(draft.todos))
+    }
+
+    /// Puts to-dos from an alert on the board. What became a task before is left alone, however often it is asked for.
+    /// Returns the new tasks, or nil when that could not be saved.
+    @discardableResult
+    public func addTasks(from alert: Int, _ picks: [Int], project: Int, labels: [String] = [], now: Date = .now) -> [Int]? {
+        guard let column = firstOpenColumn(of: project) else { return nil }
+        return write {
+            guard let (title, date, saved) = try db.first("SELECT title, created_at, todos FROM alerts WHERE id = ?", alert, map: { ($0.text(0), $0.date(1), $0.text(2)) }),
+                  var todos = Self.decode([Todo].self, saved) else { throw CheckProblem("That alert is no longer there") }
+            var added: [Int] = []
+            // The last one first, because new tasks go to the top. So they end up in their own order.
+            for pick in Set(picks).sorted(by: >) where todos.indices.contains(pick) && todos[pick].task == nil {
+                let todo = todos[pick], short = WatchJudge.clip(todo.text, to: 160)
+                let details = [short == todo.text ? nil : todo.text, todo.whose == .mine ? nil : todo.who.map { "For \($0)." },
+                               "From “\(title.trimmingPrefix("Notes are ready: "))”, \(date.formatted(.dateTime.day().month(.wide).year()))."].compactMap { $0 }
+                // A task has one person. With two names on it, or none that is certain, whoever reads it has to decide.
+                let who = hasPeople && todo.whose == .others ? todo.who.flatMap { $0.contains(" and ") ? nil : $0 } ?? "" : ""
+                let task = try insertIssue(title: short, project: project, column: column, kind: .task, priority: .medium, labels: labels, due: nil, details: details.joined(separator: "\n\n"),
+                                           person: People.meant(by: who, among: people) ?? who, now: now)
+                todos[pick].task = task
+                added.insert(task, at: 0)
+            }
+            try db.run("UPDATE alerts SET todos = ? WHERE id = ?", Self.json(todos), alert)
+            try loadAlerts()
+            return added
+        }
+    }
+
+    /// For Undo: takes them off the board again, so they can be added once more.
+    public func takeBack(_ tasks: [Int], from alert: Int, now: Date = .now) {
+        let done: Void? = write {
+            for task in tasks { try markDeletion(.issue(task), at: now) }
+            if let saved = try db.first("SELECT todos FROM alerts WHERE id = ?", alert, map: { $0.text(0) }), var todos = Self.decode([Todo].self, saved) {
+                for i in todos.indices where todos[i].task.map(tasks.contains) == true { todos[i].task = nil }
+                try db.run("UPDATE alerts SET todos = ? WHERE id = ?", Self.json(todos), alert)
+            }
+            try loadIssues(); try loadReminders(); try loadAlerts()
+        }
+        if done != nil { remindersChanged() }
+    }
+
+    /// `waiting` are the watches whose turn it isn't. What they have found hasn't been shown to anybody, so it stays as it is.
+    public func markAlertsSeen(butOf waiting: Set<Int> = []) {
+        guard alerts.contains(where: { !$0.seen && !($0.watchID.map(waiting.contains) ?? false) }) else { return }
+        write { try db.run("UPDATE alerts SET seen = 1 WHERE seen = 0 AND \(Self.availableAlerts)", availableWatchIDs(except: waiting)); try loadAlerts() }
+    }
+
+    public func markAlertSeen(_ id: Int) {
+        guard alerts.contains(where: { $0.id == id && !$0.seen }) else { return }
+        write { try db.run("UPDATE alerts SET seen = 1 WHERE id = ?", id); try loadAlerts() }
+    }
+
+    public func clearAlerts(butOf waiting: Set<Int> = []) { write { try db.run("DELETE FROM alerts WHERE \(Self.availableAlerts)", availableWatchIDs(except: waiting)); try loadAlerts() } }
+
+    /// If a watch could not be read, neither could its privacy rules. Leave its alerts untouched until it can be read again.
+    private static let availableAlerts = "(watch_id IS NULL OR watch_id IN (SELECT value FROM json_each(?)))"
+    private func availableWatchIDs(except waiting: Set<Int> = []) -> String {
+        Self.json(watches.compactMap { waiting.contains($0.id) ? nil : $0.id })
+    }
+
+    // MARK: Events from scripts
+
+    private static let longAgo = Date(timeIntervalSince1970: 1_577_836_800)    // 2020
+
+    /// The watch that collects events sent with `--hook key`.
+    public func hookWatch(_ name: String) -> Watch? {
+        watches.first { if case .hook(let key) = $0.source { key.caseInsensitiveCompare(name) == .orderedSame } else { false } }
+    }
+
+    /// Files an event once, however many times it arrives. `stored` is false when saving failed and it should be tried
+    /// again later. `alert` is set when there is something to announce.
+    public func receive(_ event: InboxEvent, now: Date = .now) -> (stored: Bool, alert: Alert?) {
+        switch fileEvent(event, connected: true, now: now) {
+        case .filed(let alert): (true, alert)
+        case .duplicate: (true, nil)
+        case .needsConnection, nil: (false, nil)
+        }
+    }
+
+    enum Filing { case duplicate, needsConnection, filed(Alert?) }
+
+    /// For a connection, the file itself is the pending request. Don't record a receipt until the app handles it.
+    func fileEvent(_ event: InboxEvent, connected: Bool, now: Date = .now) -> Filing? {
+        let known = watches.count
+        let result: Filing? = write {
+            if event.type == .connect, !connected {
+                let seen = try db.first("SELECT 1 FROM received WHERE event_id = ?", event.id) { $0.int(0) }
+                return seen == nil ? .needsConnection : .duplicate
+            }
+            guard try db.run("INSERT OR IGNORE INTO received (event_id, at) VALUES (?, ?)", event.id, now) == 1 else { return .duplicate }
+            // Scripts make mistakes. A time that is still to come, or from before there was a Verso, means now.
+            let when = event.at.flatMap { $0 <= now && $0 > Self.longAgo ? $0 : nil } ?? now
+            // It may have waited for days until the app was opened, and "tomorrow" is the day after it was said.
+            let parse = QuickParse(now: when, calendar: calendar, people: hasPeople ? people : nil)
+            switch event.type {
+            // Nothing to file. The app does this.
+            case .connect: break
+            case .idea:
+                let parsed = parse.idea(event.title)
+                // With nothing but labels in it, the text itself is all there is to show.
+                _ = try insertIdea(parsed.title.isEmpty ? event.title : parsed.title, labels: parsed.labels, now: when)
+            case .task:
+                let parsed = parse.issue(event.title)
+                guard let project = projects.first, let column = firstOpenColumn(of: project.id) else { throw CheckProblem("There is no project to add it to") }
+                _ = try insertIssue(title: parsed.title, project: project.id, column: column, kind: parsed.kind, priority: parsed.priority, labels: parsed.labels,
+                                    due: parsed.due, details: event.body, person: parsed.person, now: when)
+                try loadIssues(now: now)
+            case .remind:
+                let parsed = parse.reminder(event.title)
+                let id = try insertReminder(title: parsed.title, due: parsed.due, repeats: parsed.repeats, notes: event.body, labels: parsed.labels, issue: nil, now: when,
+                                            firstRing: parsed.due.flatMap { ReminderPlan.lateStart(of: $0, now: now, calendar: calendar) })
+                if let due = parsed.due, due.date(calendar: calendar) <= now, reminders.first(where: { $0.id == id })?.snoozedUntil == nil {
+                    // Its moment passed before the app could book it, so it rings right away instead of never.
+                    try db.run("UPDATE reminders SET snoozed_until = ? WHERE id = ?", now.addingTimeInterval(10), id)
+                    try loadReminders()
+                }
+            case .notify:
+                var watch: Watch?
+                if let hook = event.hook {
+                    if hookWatch(hook) == nil {
+                        // First time this hook is used: list it, so it can be renamed, muted or paused.
+                        try db.run("INSERT INTO watches (name, source, rule, every) VALUES (?, ?, ?, 0)", hook, Self.json(WatchSource.hook(key: hook)), Self.json(WatchRule.everything))
+                        try loadWatches()
+                    }
+                    watch = hookWatch(hook)
+                }
+                if let watch, watch.paused { return .filed(nil) }
+                var draft = AlertDraft(title: event.title, body: event.body, details: event.details, link: event.link, level: event.level)
+                if let watch {
+                    var state = watch.state
+                    state.value = event.title
+                    draft = WatchJudge.limit(draft, &state, now)
+                    try db.run("UPDATE watches SET state = ?, checked_at = ? WHERE id = ?", Self.json(state), when, watch.id)
+                    try loadWatches()
+                }
+                let id = try insertAlert(draft, watch: watch?.id, when)
+                try loadAlerts()
+                return .filed(draft.silent ? nil : alerts.first { $0.id == id })
+            }
+            return .filed(nil)
+        }
+        guard case .filed = result else { return result }
+        if watches.count != known { watchesChanged() }
+        if event.type == .remind { remindersChanged() }
+        return result
+    }
+}
+
+extension Store {
+    /// A link can lead straight to a comment or a change. Both open the same request.
+    public nonisolated static func requestKey(_ url: URL) -> String? {
+        guard let server = Fetcher.server(of: url.absoluteString), url.user == nil, url.password == nil else { return nil }
+        let path = url.path()
+        guard path.utf8.count <= 2048, let match = path.prefixMatch(of: /\/(?:[^\/]+\/){2,}-\/merge_requests\/[0-9]+(?=\/|$)|\/[^\/]+\/[^\/]+\/pull\/[0-9]+(?=\/|$)/) else { return nil }
+        return server + match.output
+    }
+
+    var openedRequests: [String: Date] { Self.decode([String: Date].self, setting("openedRequests") ?? "{}") ?? [:] }
+
+    public func visited(_ url: URL, now: Date = .now) {
+        guard let key = Self.requestKey(url) else { return }
+        var opened = openedRequests
+        opened[key] = now
+        if opened.count > 50, let oldest = opened.min(by: { $0.value < $1.value }) { opened[oldest.key] = nil }
+        write {
+            try db.run("INSERT OR REPLACE INTO settings (key, value) VALUES ('openedRequests', ?)", Self.json(opened))
+            for i in watches.indices where watches[i].state.talks?[key] != nil {
+                watches[i].state.talks?[key]?.opened(now)
+                try db.run("UPDATE watches SET state = ? WHERE id = ?", Self.json(watches[i].state), watches[i].id)
+            }
+        }
+    }
+}

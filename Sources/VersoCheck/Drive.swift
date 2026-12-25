@@ -45,18 +45,25 @@ enum Drive {
 
     static func pause(_ milliseconds: Int = 250) async { try? await Task.sleep(for: .milliseconds(milliseconds)) }
 
-    static func run(only: String?) async throws {
-        watchKeyboard()
+    static func run(only arguments: [String]) async throws {
         let all: [(String, () async throws -> Void)] = [
             ("icon", icon), ("locked", locked), ("placement", placement), ("ideas", ideas), ("tasks", tasks), ("people", people), ("reminders", reminders), ("watch", watch), ("pins", pins), ("scripts", scripts), ("meetings", meetings), ("mail", mail),
             ("capture", capture), ("search", search), ("settings", settings), ("sliders", sliders), ("done", done), ("keeping", keeping), ("careful", careful), ("leaving", leaving), ("looks", looks), ("heavy", heavy), ("sheets", sheets), ("mending", mending), ("slips", slips), ("unheard", unheard), ("acts", acts), ("smooth", smooth), ("endurance", endurance), ("flight", flight), ("facing", facing), ("sliding", sliding), ("talking", talking), ("flicking", flicking), ("lasting", lasting), ("days", days), ("parties", parties), ("characters", characters), ("welcome", welcome), ("calendars", calendars), ("phone", phone), ("asking", asking), ("threads", threads), ("arranging", arranging), ("fluid", fluid), ("again", again),
         ]
-        for (name, journey) in all where only.map({ $0.split(separator: ",").contains(Substring(name)) }) ?? true {
+        let names = arguments.flatMap { $0.components(separatedBy: ",") }.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let known = Set(all.map(\.0))
+        for name in names where !known.contains(name) {
+            let problem = name.isEmpty ? "An empty journey name." : "Unknown journey “\(name)”."
+            throw CheckProblem("\(problem) Choose from \(all.map(\.0).joined(separator: ", ")).")
+        }
+        // Validate the entire selection before opening a single window.
+        watchKeyboard()
+        for (name, journey) in all where names.isEmpty || names.contains(name) {
             part = name
             try await journey()
             expect(!tookKeyboard, "the test never takes the real keyboard")
         }
-        print("\(only ?? "all"): \(checks) checks, \(failures) failed")
+        print("\(names.isEmpty ? "all" : names.joined(separator: ",")): \(checks) checks, \(failures) failed")
     }
 
     /// Opens a fresh Verso on the given tab, ready to use.
@@ -940,6 +947,8 @@ enum Drive {
 
         // Not sheets
         let single = try save(Sheets.draw(1, 1, count: 1, size: CGSize(width: 800, height: 800)), "single.png")
+        try await checkWear(single, in: folder)
+        try checkPreviews(single, in: folder)
         if let result = try SpriteSheet.convert(single, into: folder, pose: .idle) { expect(frames(result).count == 1, "one figure on green becomes one cut-out") } else { expect(false, "one figure on green is cut out") }
         expect(try SpriteSheet.convert(try save(Sheets.draw(4, 2, count: 8, size: CGSize(width: 800, height: 400), backdrop: CGColor(gray: 1, alpha: 1)), "white.png"), into: folder, pose: .idle) == nil, "a white backdrop is left alone, since the figure may be white too")
         expect(try SpriteSheet.convert(try save(Sheets.draw(1, 1, count: 0, size: CGSize(width: 400, height: 400)), "empty.png"), into: folder, pose: .idle) == nil, "plain green with nothing on it is not an icon")
@@ -996,6 +1005,47 @@ enum Drive {
         expect(Set(eyes) == [0, 1, 2] && zip([0] + eyes, eyes).count(where: { $0 != 2 && $1 == 2 }) == 4, "it blinks four times")
         expect(Resting.moments.first?.air == 0 && Resting.moments.last?.air == 0 && zip(Resting.moments, Resting.moments.dropFirst()).allSatisfy { abs($0.air - $1.air) <= 2 }, "the breath has no jumps, also where it starts over")
         expect(SpriteSheet.restingPoses(Array(repeating: Sheets.draw(1, 1, count: 1, size: CGSize(width: 20, height: 20)), count: 5)) == nil, "a sheet with a script of its own is played as it is")
+    }
+
+    /// If the copy succeeds and saving its name fails, the previous picture must still be there after a restart.
+    private static func checkWear(_ file: URL, in folder: URL) async throws {
+        let store = try Store(home: Home(root: folder.appending(path: "wear", directoryHint: .isDirectory)))
+        let original = try await SheetTool.wear(file, for: .idle, in: store)
+        try store.db.execute("PRAGMA query_only = ON")
+        do {
+            _ = try await SheetTool.wear(file, for: .idle, in: store)
+            expect(false, "wear reports a failed save")
+        } catch let failure as CheckProblem {
+            expect(failure.message == store.problem, "wear explains why the save failed")
+        }
+        let contents = try FileManager.default.contentsOfDirectory(atPath: store.home.icon.path)
+        expect(contents == [original], "wear keeps the old picture and discards the staged one")
+        expect(Preferences(store: store).iconFile == original, "wear leaves the original setting intact")
+    }
+
+    /// Exercise the paths without taking any screenshots or making a movie.
+    private static func checkPreviews(_ file: URL, in folder: URL) throws {
+        let fm = FileManager.default
+        func protects(_ name: String, _ check: () throws -> Void) throws {
+            let target = folder.appending(path: name)
+            try fm.linkItem(at: file, to: target)
+            defer { try? fm.removeItem(at: target) }
+            do {
+                try check()
+                expect(false, "\(name) cannot replace the source")
+            } catch let failure as CheckProblem {
+                expect(failure.message.contains(name), "the colliding preview is named")
+            }
+        }
+        let shots = { _ = try GlassTest.speechShots(in: folder, icon: file.path) }
+        let scenes = { _ = try SceneFilm.outputs(in: folder, figure: file.path, only: "christmas") }
+        try protects("5.png", shots)
+        try protects("christmas-01.0.png", scenes)
+        try protects("christmas.mp4", scenes)
+        try fm.copyItem(at: file, to: folder.appending(path: "5.png"))
+        try fm.copyItem(at: file, to: folder.appending(path: "christmas.mp4"))
+        try shots()
+        try scenes()
     }
 
     /// Years of use: does it still open and react at once?
