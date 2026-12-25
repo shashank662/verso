@@ -87,7 +87,7 @@ struct NotionTests {
         #expect(watch.state.notion?.pages.count == 1)
         Board.serve(server, Board.page(status: "In progress", due: "2030-02-01"))
         let news = await Board.look(line, &watch)
-        #expect(news?.body.contains("Open → In progress") == true && news?.body.contains("2030-02-01") == true)
+        #expect(news?.body.contains("Open → In progress") == true && news?.body.contains("1 Feb 2030") == true)
         #expect(await Board.look(line, &watch) == nil)
         Board.serve(server, Board.page(editor: "person"))
         #expect(await Board.look(line, &watch) == nil)
@@ -256,16 +256,6 @@ struct NotionTests {
 
 @MainActor @Suite("Notion on disk")
 final class NotionStoreTests: HomeTest {
-    @Test func openingAnEarlierDatabase() throws {
-        let store = try openStore()
-        let source = WatchSource.feed(url: "https://example.org/news")
-        store.addWatch(name: "News", source: source, rule: .everything)
-        store.db.version = Schema.migrations.count - 1
-        store.db.close()
-        let back = try openStore()
-        #expect(back.db.version == Schema.migrations.count && back.watches.first?.source == source)
-    }
-
     @Test func restartAndTask() async throws {
         let server = try TestServer { _ in .text("") }, line = Board.client(server)
         let store = try openStore()

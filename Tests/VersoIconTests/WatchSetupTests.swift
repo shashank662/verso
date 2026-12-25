@@ -30,7 +30,7 @@ final class WatchSetupTests {
 
     @Test func undoRestoresTheWatchWithItsMuteAndEverythingItCollected() throws {
         let address = "https://example.test"
-        #expect(model.watchGitLab(address, token: "sample"))
+        #expect(model.watch(.gitlab, server: address, token: "sample"))
         var watch = try #require(store.watches.first)
         watch.mutedUntil = Date(timeIntervalSince1970: 2_000_000_000)
         #expect(store.updateWatch(watch))
@@ -183,7 +183,7 @@ final class WatchSetupTests {
         desk.toggle(pin, model: model)
         #expect(desk.visible == [pin])
 
-        #expect(model.watchGitLab("https://git.example.com", token: "new"))
+        #expect(model.watch(.gitlab, server: "https://git.example.com", token: "new"))
         #expect(store.watches.count == 1 && store.watches[0].headerVersion == 2)
         #expect(store.watches[0].source == watch.source, "it was \(watch.source), and is \(store.watches[0].source)")
         #expect(store.watches[0].state.seenItems != nil, "all that it knew is gone, so what finished meanwhile is learned without a word")
@@ -215,7 +215,7 @@ final class WatchSetupTests {
         let server = "https://git.example.com/code/"
         let id = try #require(store.addWatch(name: "GitLab", source: .gitlab(server: server), rule: .everything, headerVersion: 1))
         secrets.set(["PRIVATE-TOKEN": "before"], for: id, at: server)
-        #expect(model.watchGitLab("https://git.example.com", token: "after"))
+        #expect(model.watch(.gitlab, server: "https://git.example.com", token: "after"))
         #expect(store.watches.first?.pinServer == server)
         #expect(secrets.headers(for: id, at: server)?["PRIVATE-TOKEN"] == "after")
     }
