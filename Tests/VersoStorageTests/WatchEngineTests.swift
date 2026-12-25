@@ -95,6 +95,25 @@ final class WatchEngineTests: HomeTest {
         #expect(again.said.all == [["Moved changed"]])
     }
 
+    @Test func anOlderPageFingerprintLearnsTheRestQuietly() async throws {
+        let rig = try rig()
+        defer { rig.engine.stop() }
+        let first = String(repeating: "word ", count: 40_000)
+        pages["/p"] = .text(first + "blue")
+        let id = try watch(rig, "Page", .page(url: rig.server.url("/p")))
+        var state = WatchState()
+        state.digest = WatchJudge.fingerprint(first)
+        rig.store.record(id, state: state, draft: nil, text: first)
+        rig.engine.start()
+        await eventually("the first full comparison") { !rig.engine.isChecking(id) }
+        #expect(rig.said.all.isEmpty)
+        pages["/p"] = .text(first + "red")
+        await check(rig, id)
+        await check(rig, id)
+        #expect(rig.said.all == [["Page changed"]])
+        #expect(rig.store.fullText(of: id)?.count == first.count)
+    }
+
     @Test func bookedWithAWrongClock() async throws {
         let store = try openStore(), server = try TestServer { _ in .text(#"{"v":1}"#) }
         let engine = WatchEngine(store: store, checker: Checker(onlineProbe: server.url("/probe")), secrets: MemorySecrets())
@@ -291,7 +310,8 @@ final class WatchEngineTests: HomeTest {
         for value in ["1", "2"] {
             for id in [gone, kept] {
                 let watch = try #require(rig.store.watches.first { $0.id == id })
-                rig.engine.apply(.found(Finding(value: value)), to: watch)
+                let snapshot = WatchEngine.Snapshot(watch: watch, previous: nil, opened: [:], calendar: rig.store.calendar)
+                rig.engine.apply(WatchEngine.compare(.found(Finding(value: value)), snapshot), to: watch)
             }
         }
         #expect(rig.store.alerts.count == 2 && rig.said.all.isEmpty)
@@ -308,7 +328,7 @@ final class WatchEngineTests: HomeTest {
         rig.engine.start()
         #expect(rig.engine.isIdle)
         _ = try watch(rig, "File", .file(path: file("x").path, matching: ""), .everything); _ = try watch(rig, "Hook", .hook(key: "h"), .everything)
-        #expect(rig.engine.isIdle, "files and scripts report by themselves")
+        await eventually("files and scripts report by themselves") { rig.engine.isIdle }
         pages["/v"] = .text(#"{"v": 1}"#)
         let id = try watch(rig, "Value", .json(url: rig.server.url("/v"), path: "v"))
         await eventually("the first check: \(rig.sofar)") { value(rig, id) == "1" }
@@ -673,7 +693,8 @@ final class WatchEngineTests: HomeTest {
         let log = try watch(rig, "Log", .file(path: file("app.log").path, matching: "error"), .everything)
         _ = try watch(rig, "Plain", .file(path: file("app.log").path, matching: ""), .everything); _ = try watch(rig, "Folder", .file(path: file("folder").path, matching: ""), .everything)
         rig.engine.start()
-        #expect(rig.store.watches[0].state.fileOffset != nil, "a new watch starts from how the file looks now")
+        #expect(rig.store.watches[0].state.fileOffset == nil, "starting doesn’t wait on the disk")
+        await eventually("a new watch starts from how the file looks now") { rig.engine.isIdle && rig.store.watches[0].state.fileOffset != nil }
         func write(_ text: String) throws { let f = try FileHandle(forWritingTo: file("app.log")); try f.seekToEnd(); try f.write(contentsOf: Data(text.utf8)); try f.close() }
 
         try write("all fine\n")
@@ -695,6 +716,7 @@ final class WatchEngineTests: HomeTest {
         try Data("ERROR old\n".utf8).write(to: file("app.log"))
         _ = try watch(rig, "Log", .file(path: file("app.log").path, matching: "error"), .everything); _ = try watch(rig, "Later", .file(path: file("later.log").path, matching: "error"), .everything)
         rig.engine.start()
+        await eventually("the first look is over") { rig.engine.isIdle }
         try FileManager.default.removeItem(at: file("app.log"))
         await eventually("it is gone: \(rig.sofar)") { rig.said.all.joined().contains("Log is gone") }
         #expect(rig.said.count == 1, "a file that never existed is not gone")
@@ -711,6 +733,7 @@ final class WatchEngineTests: HomeTest {
         try Data("build 1 started\nbuild 1 fine\n".utf8).write(to: file("build.log"))
         _ = try watch(rig, "Build", .file(path: file("build.log").path, matching: "error"), .everything)
         rig.engine.start()
+        await eventually("the first look is over") { rig.engine.isIdle }
         try Data(("error in build 2\n" + String(repeating: "more output\n", count: 50)).utf8).write(to: file("build.log"))
         await eventually("the error at the top is seen: \(rig.sofar)") { rig.said.all.joined().contains("“error” in Build") }
         #expect(rig.said.count == 1)
@@ -722,7 +745,9 @@ final class WatchEngineTests: HomeTest {
             let rig = try rig()
             for name in ["changed.txt", "same.txt", "gone.txt", "missing.txt"] { _ = try watch(rig, name, .file(path: file(name).path, matching: ""), .everything) }
             _ = try watch(rig, "Log", .file(path: file("app.log").path, matching: "error"), .everything)
-            rig.engine.start(); rig.engine.stop()
+            rig.engine.start()
+            await eventually("the file positions are saved") { rig.engine.isIdle }
+            rig.engine.stop()
         }
         try Data("start\nmore\n".utf8).write(to: file("changed.txt"))
         try Data("start\nerror overnight\n".utf8).write(to: file("app.log"))
@@ -746,6 +771,7 @@ final class WatchEngineTests: HomeTest {
         pause(true)
         for i in 0..<5 { try write("error \(i)\n") }
         pause(false)
+        await eventually("it knows where to resume") { rig.engine.isIdle }
         try write("error after the pause\n")
         await eventually("the new one rings: \(rig.sofar)") { !rig.said.all.isEmpty }
         #expect(rig.said.all == [["“error” in Log"]])
@@ -758,6 +784,7 @@ final class WatchEngineTests: HomeTest {
         try FileManager.default.createDirectory(at: file("folder"), withIntermediateDirectories: true)
         _ = try watch(rig, "Folder", .file(path: file("folder").path, matching: ""), .everything)
         rig.engine.start()
+        await eventually("the first look is over") { rig.engine.isIdle }
         try FileManager.default.removeItem(at: file("folder"))
         await eventually("it is gone: \(rig.sofar)") { rig.said.all.joined().contains("Folder is gone") }
         try FileManager.default.createDirectory(at: file("folder"), withIntermediateDirectories: true); try Data("x".utf8).write(to: file("folder/new.txt"))
@@ -770,6 +797,7 @@ final class WatchEngineTests: HomeTest {
         defer { rig.engine.stop() }
         for name in ["tagged.txt", "other.txt"] { try Data("x".utf8).write(to: file(name)); _ = try watch(rig, name, .file(path: file(name).path, matching: ""), .everything) }
         rig.engine.start()
+        await eventually("the first look is over") { rig.engine.isIdle }
         setxattr(file("tagged.txt").path, "com.apple.metadata:_kMDItemUserTags", "x", 1, 0, 0)
         try Data("y".utf8).write(to: file("other.txt"))
         await eventually("the real change rings: \(rig.sofar)") { rig.said.all.joined().contains("other.txt changed") }

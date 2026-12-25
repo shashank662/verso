@@ -50,7 +50,7 @@ public struct Checker: Sendable {
             case .site(let url): return try await site(url, headers)
             case .page(let url):
                 let reply = try await fetcher.get(url, headers: headers, etag: etag)
-                return answer(reply) { .found(Finding(value: String(Extract.readableText(html: $0.text).prefix(200_000)), link: url, etag: $0.etag)) }
+                return answer(reply) { .found(Finding(value: Extract.readableText(html: $0.text), link: url, etag: $0.etag)) }
             case .json(let url, let path):
                 let reply = try await fetcher.get(url, headers: headers, etag: etag)
                 return answer(reply) { reply in

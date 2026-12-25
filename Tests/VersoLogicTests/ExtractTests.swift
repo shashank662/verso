@@ -59,6 +59,17 @@ import Testing
         #expect(Extract.value(at: "a", in: Data([0xFF, 0xFE, 0x00])) == .failure(CheckProblem("The response isn’t JSON")))
     }
 
+    @Test func aWideObjectStopsAfterTheFirstChoices() {
+        let data = Data(("{" + (1...110_000).map { "\"name\($0)\":\($0)" }.joined(separator: ",") + "}").utf8)
+        let elapsed = ContinuousClock().measure {
+            let leaves = Extract.leaves(in: data)
+            #expect(leaves.count == 400 && Set(leaves.map(\.path)).count == 400)
+        }
+        // Leave room for simultaneous tests on a busy Mac.
+        #expect(elapsed < .seconds(1), "\(elapsed)")
+        if ProcessInfo.processInfo.environment["SHOW_TIMES"] != nil { print("Wide object", elapsed) }
+    }
+
     @Test func everyLeafLeadsBack() {
         let leaves = Extract.leaves(in: document)
         #expect(leaves.count == 31)

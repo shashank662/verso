@@ -8,6 +8,7 @@ struct WatchEditor: View {
     @State private var testing: Task<Void, Never>?
     private var isTesting: Bool { testing != nil }
     @State private var result: CheckResult?
+    @State private var matches: Bool?
     @State private var leaves: [Extract.Leaf] = []
     @State private var leafFilter = ""
     @State private var showsHeaders = false
@@ -347,6 +348,13 @@ struct WatchEditor: View {
                 if !isPrivate { ForEach(seen.details, id: \.self) { detail in Text("\(detail.label): \(detail.value)").font(Theme.small).foregroundStyle(Theme.ink2) } }
                 if let verdict = verdict(seen) { Text(verdict).font(Theme.smallStrong).foregroundStyle(model.accent.color) }
             }
+            .task(id: draft.rule) {
+                matches = nil
+                guard let source = draft.source, let rule = draft.rule, rule != .everything else { return }
+                let watch = Watch(id: 0, name: draft.finalName, source: source, rule: rule)
+                let hit = await Task.detached(priority: .userInitiated) { WatchJudge.judge(watch, .found(seen), now: .now).1 != nil }.value
+                if !Task.isCancelled { matches = hit }
+            }
             .padding(11).frame(maxWidth: .infinity, alignment: .leading).background(Theme.good.opacity(0.12), in: .rect(cornerRadius: 9))
         case .same: EmptyView()
         case .offline: note("This Mac is offline, so it can’t be tested right now.")
@@ -360,16 +368,17 @@ struct WatchEditor: View {
 
     /// Says what the rule makes of the current value, by asking the same code that will decide later.
     private func verdict(_ seen: Finding) -> String? {
-        guard let source = draft.source, let rule = draft.rule else { return nil }
+        guard draft.source != nil, draft.rule != nil else { return nil }
         if draft.ruleKind.needsNumber, seen.number == nil { return "This isn’t a number, so pick another value or rule." }
         if draft.ruleKind == .everything { return "You’ll hear about the next one." }
-        let (_, alert) = WatchJudge.judge(Watch(id: 0, name: draft.finalName, source: source, rule: rule), .found(seen), now: .now)
-        return alert == nil ? "Nothing to report yet. You’ll hear when it \(draft.ruleKind.title)\(draft.ruleKind.needsNumber ? " \(draft.amount)\(draft.ruleKind == .moves ? "%" : "")" : draft.ruleKind.needsWords ? " “\(draft.words)”" : "")." : "This is already the case, so you’d hear about it right away."
+        guard let matches else { return nil }
+        return !matches ? "Nothing to report yet. You’ll hear when it \(draft.ruleKind.title)\(draft.ruleKind.needsNumber ? " \(draft.amount)\(draft.ruleKind == .moves ? "%" : "")" : draft.ruleKind.needsWords ? " “\(draft.words)”" : "")." : "This is already the case, so you’d hear about it right away."
     }
 
     private func runTest() {
         guard canTest else { return }
         result = nil
+        matches = nil
         let draft = draft, checker = model.engine.checker
         testing = Task {
             defer { if !Task.isCancelled { testing = nil } }
@@ -392,7 +401,8 @@ struct WatchEditor: View {
                 do {
                     let reply = try await Fetcher.shared.get(draft.target, headers: draft.headers)
                     guard current() else { return }
-                    let found = Extract.leaves(in: reply.body)
+                    let found = await Task.detached(priority: .userInitiated) { Extract.leaves(in: reply.body) }.value
+                    guard current() else { return }
                     leaves = found
                     if found.isEmpty { result = (200..<300).contains(reply.status) ? .unreadable("The response isn’t JSON") : .down("It answered HTTP \(reply.status)"); return }
                 } catch FetchFailure.failed(let reason) { if current() { result = .down(reason) }; return }

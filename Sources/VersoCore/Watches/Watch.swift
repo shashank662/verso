@@ -31,6 +31,8 @@ public enum WatchSource: Hashable, Codable, Sendable {
     case hook(key: String)
 
     public var isNotion: Bool { if case .notion = self { true } else { false } }
+    /// Whether somebody can comment there, so that it matters what has been opened from here.
+    var hasTalks: Bool { forge != nil || isNotion }
 
     /// Told by the system the moment something happens, so there is nothing to poll.
     public var isInstant: Bool {
@@ -119,6 +121,8 @@ public struct WatchState: Hashable, Codable, Sendable {
     public var number: Double?
     /// Fingerprint of the full value, which may be much longer than what is kept in `value`.
     public var digest: String?
+    /// Older versions fingerprinted only the start of a long page.
+    var readWholePage: Bool?
     /// The number that "moves by 5%" is measured from: the first one seen, then the last one alerted on.
     public var baseline: Double?
     /// Whether the rule currently holds. nil until the first good check.
@@ -219,6 +223,9 @@ public enum CheckResult: Hashable, Sendable {
 
 /// Decides what a check result means. Pure: state in, state and maybe an alert out.
 public enum WatchJudge {
+    /// Only the comparison copy on disk is shortened. The digest and rules cover the full answer.
+    static let keptText = 200_000
+
     /// A watch that fails this many times in a row says so once.
     static let failuresBeforeReport = 3
     /// An outage needs a second failed check, so one dropped packet at 3 am wakes nobody.
@@ -228,7 +235,7 @@ public enum WatchJudge {
     /// Pipelines were started by the user, who wants to hear about each of them.
     static let ownAlertsPerHour = 40
 
-    /// `previousText` is the full text seen last time, used to point out what changed on a long page.
+    /// `previousText` is the saved text from last time, used to point out what changed on a long page.
     public static func judge(_ watch: Watch, _ result: CheckResult, previousText: String? = nil, now: Date, opened: [String: Date] = [:], calendar: Calendar = .current) -> (WatchState, AlertDraft?) {
         var fresh = [News]()
         return judge(watch, result, previousText: previousText, now: now, opened: opened, calendar: calendar, fresh: &fresh)
@@ -321,6 +328,13 @@ public enum WatchJudge {
         state.number = measured
         state.digest = digest
         state.etag = seen.etag
+        var learningTail = false
+        if case .page = watch.source {
+            state.readWholePage = true
+            if old.readWholePage != true, let before = old.digest, before != digest, seen.value.count > keptText {
+                learningTail = before == fingerprint(String(seen.value.prefix(keptText)))
+            }
+        }
 
         /// Flips the rule on or off, and reports whether it just came on.
         func turnedOn(_ holds: Bool) -> Bool {
@@ -338,9 +352,12 @@ public enum WatchJudge {
 
         switch watch.rule {
         case .changes:
-            guard let before = old.digest, before != digest else { return nil }
+            guard let before = old.digest, before != digest, !learningTail else { return nil }
             // An empty previous text means it was lost, unless the value itself was empty.
             let was = previousText.flatMap { $0.isEmpty ? nil : $0 } ?? old.value ?? ""
+            if case .page = watch.source, was.count == keptText, seen.value.hasPrefix(was) {
+                return alert("\(watch.name) changed", "The change is after the first \(keptText.formatted()) characters.")
+            }
             let excerpt = change(from: was, to: seen.value)
             let short = seen.value.count <= 80 && (old.value?.count ?? 0) <= 80
             var draft = alert("\(watch.name) changed", short ? movement() : "“\(excerpt.old)” → “\(excerpt.new)”")
@@ -372,7 +389,7 @@ public enum WatchJudge {
 
         case .contains(let text):
             let range = find(text, in: seen.value)
-            guard turnedOn(range != nil), let range else { return nil }
+            guard turnedOn(range != nil), !learningTail, let range else { return nil }
             return alert("\(watch.name) now says “\(text)”", around(range, in: seen.value))
 
         case .lacks(let text):
@@ -544,7 +561,9 @@ public enum WatchJudge {
     }
 
     public static func clip(_ text: String, to limit: Int) -> String {
-        text.count <= limit ? text : text.prefix(max(0, limit - 1)).trimmingCharacters(in: .whitespacesAndNewlines) + "…"
+        guard limit > 0 else { return text.isEmpty ? "" : "…" }
+        guard let end = text.index(text.startIndex, offsetBy: limit, limitedBy: text.endIndex), end != text.endIndex else { return text }
+        return text[..<end].dropLast().trimmingCharacters(in: .whitespacesAndNewlines) + "…"
     }
 
     private static func shown(_ text: String, to limit: Int) -> String { text.isEmpty ? "nothing" : clip(text, to: limit) }

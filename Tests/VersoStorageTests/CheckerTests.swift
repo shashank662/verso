@@ -31,6 +31,22 @@ struct CheckerTests {
         #expect(!reason.contains("sk-live-1234567890abcdef"), "\(reason)")
     }
 
+    @Test func aLongPageIsCutWithoutAWord() async throws {
+        let page = "<p>" + String(repeating: "word ", count: 45_000) + "</p><p>In stock</p>"
+        let server = try TestServer { _ in .text(page, headers: ["Content-Type": "text/html"]) }
+        let watch = Watch(id: 1, name: "Shop", source: .page(url: server.url("/")), rule: .lacks("In stock"))
+        let result = await Checker(onlineProbe: server.url("/probe")).check(watch.source)
+        guard case .found(let seen) = result else { Issue.record("The page didn’t load"); return }
+        #expect(seen.value.hasSuffix("In stock"))
+        #expect(WatchJudge.judge(watch, result, now: .now).1 == nil)
+        var earlier = watch
+        earlier.rule = .contains("In stock")
+        earlier.state.digest = WatchJudge.fingerprint(String(seen.value.prefix(WatchJudge.keptText)))
+        earlier.state.holds = false
+        let (state, news) = WatchJudge.judge(earlier, result, now: .now)
+        #expect(state.holds == true && news == nil, "the rest of an old page isn’t news")
+    }
+
     @Test func aFeedLinksToTheWeb() throws {
         let items = try #require(FeedParser.parse(Data("<rss><channel><item><title>A</title><guid>1</guid><link>file:///Applications/Calculator.app</link></item></channel></rss>".utf8)))
         var watch = Watch(id: 1, name: "Blog", source: .feed(url: "https://example.com"), rule: .everything)

@@ -123,21 +123,26 @@ public enum Extract {
         var result: [Leaf] = []
         func walk(_ node: Any, _ path: String) {
             guard result.count < limit else { return }
-            if let object = node as? [String: Any] {
-                for (key, value) in object.sorted(by: { $0.key < $1.key }) {
+            if let object = node as? NSDictionary {
+                // Don't bridge and sort every key of a huge response just to offer the first few choices.
+                let keys = object.keyEnumerator()
+                while result.count < limit, let key = keys.nextObject() as? String, let value = object[key] {
                     if key.wholeMatch(of: /[A-Za-z_][A-Za-z0-9_\-]*/) != nil { walk(value, path.isEmpty ? key : path + "." + key); continue }
                     let escaped = key.replacing("\\", with: "\\\\").replacing("\"", with: "\\\"")
                     walk(value, path + "[\"" + escaped + "\"]")
                 }
             } else if let list = node as? [Any] {
                 if !path.isEmpty { result.append(Leaf(path: path + ".length", value: String(list.count))) }
-                for (i, item) in list.enumerated().prefix(20) { walk(item, "\(path)[\(i)]") }
+                for (i, item) in list.enumerated().prefix(20) {
+                    guard result.count < limit else { break }
+                    walk(item, "\(path)[\(i)]")
+                }
             } else {
                 result.append(Leaf(path: path, value: WatchJudge.clip(text(of: node), to: 120)))
             }
         }
         walk(root, "")
-        return result
+        return result.sorted { $0.path < $1.path }
     }
 
     // MARK: Web pages

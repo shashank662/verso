@@ -35,7 +35,7 @@ public final class WatchEngine {
     /// Wi-Fi needs a moment after waking.
     var wakePause: TimeInterval = 5
 
-    private struct Check { let number: Int, manual: Bool, work: Task<CheckResult, Never> }
+    private struct Check { let number: Int, manual: Bool, work: Task<Void, Never> }
     private var timer: (any DispatchSourceTimer)?
     private var running: [Int: Check] = [:]
     private var started = 0
@@ -51,10 +51,12 @@ public final class WatchEngine {
 
     private var files: FileWatcher?
     private var watchedPaths: Set<String> = []
-    private var watchedFiles: Set<Int> = []
+    /// Stream changes and initial snapshots must happen in order, even when a disk takes seconds to wake.
+    private let fileSetup = DispatchQueue(label: "verso.fileSetup", qos: .utility)
+    private var watchedFiles: [Int: WatchSource] = [:]
     /// Changes that arrived while the same file was still being looked at, or while the Mac was asleep.
     private var changedFiles: [Int: [String]] = [:]
-    private var busyFiles: Set<Int> = []
+    private var busyFiles: [Int: Int] = [:]
     /// How often a file that could not be read has been tried again.
     private var fileTries: [Int: Int] = [:]
     /// Counts the starts, to recognise what still comes in from before the last stop.
@@ -78,7 +80,9 @@ public final class WatchEngine {
         (isRunning, isAsleep, isOnline, hasHeardFromNetwork) = (true, false, true, false)
         round += 1
         store.watchesChanged = { [weak self] in self?.refresh() }
-        files = FileWatcher(ignoring: store.home.root.path) { [weak self] paths in Task { @MainActor in self?.filesChanged(paths) } }
+        files = FileWatcher(ignoring: store.home.root.path) { [weak self, round] paths in
+            Task { @MainActor in if self?.round == round { self?.filesChanged(paths) } }
+        }
         // A new one every time, because a monitor that was cancelled cannot be started again.
         let network = NWPathMonitor()
         network.pathUpdateHandler = { [weak self] path in
@@ -88,17 +92,17 @@ public final class WatchEngine {
         network.start(queue: DispatchQueue(label: "verso.network", qos: .utility))
         self.network = network
         openInbox()
-        watchedFiles = Set(fileWatches().map(\.watch.id))
-        refresh()
-        catchUpOnFiles()
+        refreshFiles(catchingUp: true)
+        runDue()
         drainInbox()
     }
 
     public func stop() {
         isRunning = false
         dropChecks()
-        files?.stop(); files = nil
-        (watchedPaths, watchedFiles, changedFiles, busyFiles, fileTries) = ([], [], [:], [], [:])
+        if let files { fileSetup.async { files.stop() } }
+        files = nil
+        (watchedPaths, watchedFiles, changedFiles, busyFiles, fileTries) = ([], [:], [:], [:], [:])
         network?.cancel(); network = nil
         inbox?.cancel(); inbox = nil
         retry?.cancel(); retry = nil
@@ -146,7 +150,7 @@ public final class WatchEngine {
             guard !Task.isCancelled, let self, isActive else { return }
             pause = nil
             refresh()
-            for (id, changed) in changedFiles where !busyFiles.contains(id) {
+            for (id, changed) in changedFiles where busyFiles[id] == nil {
                 changedFiles[id] = nil
                 look(at: id, changed: changed)
             }
@@ -217,26 +221,31 @@ public final class WatchEngine {
             // The hours or profile may have changed while the other checks ran.
             guard let watch = store.watches.first(where: { $0.id == id }), !watch.paused, !watch.source.isInstant,
                   waits(watch) == nil || manual && resting(watch) else { continue }
-            let etag = watch.state.value == nil ? nil : watch.state.etag
             var known = watch.state
             if returning(watch) { known.catchingUp = true }
-            let work = Task.detached(priority: .utility) { [checker, secrets, known] in
-                // Read here, because the Keychain can take a moment. Without what belongs to it, a check would only find out what
-                // strangers get to see, and report that as news.
-                guard let headers = watch.hasHeaders ? secrets.headers(for: id, at: watch.source.address ?? "") : [:] else {
-                    return CheckResult.unreadable("Its token can’t be read from the Keychain right now")
-                }
-                if watch.hasHeaders, headers.isEmpty { return .unreadable("Its token is missing from the Keychain. Open this watch to enter it again") }
-                guard !Task.isCancelled else { return .offline }
-                return await checker.check(watch.source, headers: headers, etag: etag, known: known)
-            }
             started += 1
-            let check = Check(number: started, manual: manual, work: work)
-            running[id] = check
-            Task { [weak self] in
-                let result = await work.value
-                self?.finished(watch, result, check.number)
+            let number = started
+            let work = Task.detached(priority: .utility) { [weak self, checker, secrets, known] in
+                let result: CheckResult
+                // Reading the Keychain can take a moment. Without the token we might report a stranger’s view as news.
+                if let headers = watch.hasHeaders ? secrets.headers(for: id, at: watch.source.address ?? "") : [:] {
+                    guard !Task.isCancelled else { return }
+                    if watch.hasHeaders, headers.isEmpty {
+                        result = .unreadable("Its token is missing from the Keychain. Open this watch to enter it again")
+                    } else {
+                        var etag = watch.state.value == nil ? nil : watch.state.etag
+                        if case .page = watch.source, watch.state.readWholePage != true { etag = nil }
+                        result = await checker.check(watch.source, headers: headers, etag: etag, known: known)
+                    }
+                } else { result = .unreadable("Its token can’t be read from the Keychain right now") }
+                guard !Task.isCancelled else { return }
+                // Take a fresh snapshot after the fetch. A request can have been opened in the meantime.
+                while let snapshot = await self?.snapshot(watch, number, result) {
+                    let verdict = Self.compare(result, snapshot)
+                    if await self?.finished(snapshot, verdict, number) != false { return }
+                }
             }
+            running[id] = Check(number: number, manual: manual, work: work)
         }
         if running.isEmpty, queue.isEmpty { announceFound() }
     }
@@ -259,50 +268,76 @@ public final class WatchEngine {
         } else if !alerts.isEmpty { announce(alerts) }
     }
 
-    private func finished(_ started: Watch, _ result: CheckResult, _ number: Int) {
-        guard let check = running[started.id], check.number == number else { return }    // dropped by `stop` or `sleep`
-        running[started.id] = nil
-        // Edited, paused or deleted while the check was under way: the answer is to a question nobody is asking any more.
-        if let watch = store.watches.first(where: { $0.id == started.id }), watch.source == started.source, watch.rule == started.rule,
-           watch.headerVersion == started.headerVersion, !watch.paused, check.manual || !resting(watch) {
-            apply(result, to: watch)
-            if watch.source.forge != nil { checkedForge?() }
-        }
-        // Not just the next in line: an edited watch still needs a check of its own.
-        runDue()
+    struct Snapshot: Sendable {
+        let watch: Watch, previous: String?, opened: [String: Date], calendar: Calendar
+        /// The first look after days off.
+        let isBack: Bool
     }
 
-    func apply(_ result: CheckResult, to watch: Watch) {
-        let now = Date.now
-        var previous: String?, text: String?, sample: Double?
-        if case .found(let seen) = result {
-            sample = seen.number
-            if watch.rule == .changes, watch.state.digest != WatchJudge.fingerprint(seen.value) {
-                previous = store.fullText(of: watch.id)
-                text = seen.value
-            }
+    private func snapshot(_ started: Watch, _ number: Int, _ result: CheckResult) -> Snapshot? {
+        guard let check = running[started.id], check.number == number else { return nil }    // dropped by `stop` or `sleep`
+        // Edited, paused or deleted while the check was under way: the answer is to a question nobody is asking any more.
+        guard let watch = store.watches.first(where: { $0.id == started.id }), watch.source == started.source, watch.rule == started.rule,
+              watch.headerVersion == started.headerVersion, !watch.paused, check.manual || !resting(watch) else {
+            running[started.id] = nil
+            // Not just the next in line: an edited watch still needs a check of its own.
+            runDue()
+            return nil
         }
-        let opened = watch.source.forge != nil || watch.source.isNotion ? store.openedRequests : [:]
+        var previous: String?
+        if case .found = result, watch.rule == .changes, watch.state.digest != nil { previous = store.fullText(of: watch.id) }
+        return Snapshot(watch: watch, previous: previous, opened: watch.source.hasTalks ? store.openedRequests : [:], calendar: store.calendar,
+                        isBack: returning(watch) || watch.state.catchingUp == true)
+    }
+
+    struct Verdict: Sendable {
+        let state: WatchState, draft: AlertDraft?, fresh: [News], sample: Double?, text: String?, delay: TimeInterval, isBack: Bool, now: Date
+    }
+
+    nonisolated static func compare(_ result: CheckResult, _ snapshot: Snapshot) -> Verdict {
+        let watch = snapshot.watch, now = Date.now
         var fresh = [News]()
-        let (judged, draft) = WatchJudge.judge(watch, result, previousText: previous, now: now, opened: opened, calendar: store.calendar, fresh: &fresh)
-        var state = judged
-        let back = returning(watch) || watch.state.catchingUp == true
-        if back {
+        var (state, draft) = WatchJudge.judge(watch, result, previousText: snapshot.previous, now: now, opened: snapshot.opened, calendar: snapshot.calendar, fresh: &fresh)
+        if snapshot.isBack {
             switch result {
             case .same, .found: state.catchingUp = nil
             default: state.catchingUp = true
             }
         }
-        // An answer that was judged to be no answer, such as an empty page, must not replace the text to compare with.
-        if state.digest == watch.state.digest { text = nil }
+        var text: String?, sample: Double?
+        if case .found(let seen) = result {
+            sample = seen.number
+            if watch.rule == .changes, state.digest != watch.state.digest {
+                text = if case .page = watch.source { String(seen.value.prefix(WatchJudge.keptText)) } else { seen.value }
+            }
+        }
+        return Verdict(state: state, draft: draft, fresh: fresh, sample: sample, text: text, delay: WatchJudge.delay(after: result, for: watch, state: state), isBack: snapshot.isBack, now: now)
+    }
+
+    /// Another edit or a request opened while comparing needs a fresh verdict, without fetching anything twice.
+    private func finished(_ snapshot: Snapshot, _ verdict: Verdict, _ number: Int) -> Bool {
+        let started = snapshot.watch
+        guard running[started.id]?.number == number else { return true }
+        if let watch = store.watches.first(where: { $0.id == started.id }) {
+            guard watch == started, !watch.source.hasTalks || store.openedRequests == snapshot.opened else { return false }
+            apply(verdict, to: watch)
+            if watch.source.forge != nil { checkedForge?() }
+        }
+        running[started.id] = nil
+        runDue()
+        return true
+    }
+
+    func apply(_ verdict: Verdict, to watch: Watch) {
+        let now = verdict.now, draft = verdict.draft, fresh = verdict.fresh
         // Never right away again, whatever interval was asked for.
-        var delay = max(1, WatchJudge.delay(after: result, for: watch, state: state))
+        var delay = max(1, verdict.delay)
         if ProcessInfo.processInfo.isLowPowerModeEnabled { delay *= 2 }
         // On returning, keep each link and set of to-dos in the list, even when the bubble only gives totals.
-        let drafts = back && draft != nil && !fresh.isEmpty ? fresh.map(\.alert) : draft.map { [$0] } ?? []
-        let saved = store.record(watch.id, state: state, drafts: drafts, sample: sample, text: text, next: now.addingTimeInterval(delay), now: now)
+        let drafts = verdict.isBack && draft != nil && !fresh.isEmpty ? fresh.map(\.alert) : draft.map { [$0] } ?? []
+        let saved = store.record(watch.id, state: verdict.state, drafts: drafts, sample: verdict.sample, text: verdict.text, next: now.addingTimeInterval(delay), now: now)
         guard !saved.isEmpty, draft?.silent != true, !resting(watch), !isMuted(watch, now) else { return }
-        if back {
+        if verdict.isBack {
             for (index, alert) in saved.reversed().enumerated() {
                 caughtUp[alert.id] = WorkNews(watch.source, index < fresh.count ? fresh[fresh.count - 1 - index] : nil)
             }
@@ -341,55 +376,68 @@ public final class WatchEngine {
         }
     }
 
-    private func refreshFiles() {
-        let active = fileWatches()
-        let paths = Set(active.map(\.path))
-        if paths != watchedPaths {
+    private func refreshFiles(catchingUp: Bool = false) {
+        let active = fileWatches(), paths = Set(active.map(\.path))
+        if paths != watchedPaths, let files {
             watchedPaths = paths
-            files?.watch(Array(paths))
+            fileSetup.async { files.watch(Array(paths)) }
         }
-        // A new watch starts from how the file looks now, so only later changes count. The same goes for one that was
-        // paused: like the events of a paused script, what happened in the meantime was not wanted.
-        let known = watchedFiles
-        watchedFiles = Set(active.map(\.watch.id))
-        for entry in active where entry.watch.state.fileOffset == nil || !known.contains(entry.watch.id) {
-            store.record(entry.watch.id, state: FileCheck.remember(entry.path, entry.matching, entry.watch.state), draft: nil)
+        let before = watchedFiles
+        watchedFiles = Dictionary(uniqueKeysWithValues: active.map { ($0.watch.id, $0.watch.source) })
+        for (id, source) in before where watchedFiles[id] != source {
+            busyFiles[id] = nil; changedFiles[id] = nil; fileTries[id] = nil
         }
-    }
-
-    /// Notices files that changed while the app was not running. Folders are skipped: Finder touches them all the time.
-    private func catchUpOnFiles() {
-        for entry in fileWatches() {
-            var isFolder: ObjCBool = false
-            let real = FileWatcher.realPath(entry.path)
-            if FileManager.default.fileExists(atPath: real, isDirectory: &isFolder), isFolder.boolValue { continue }
-            look(at: entry.watch.id, changed: [real])
+        for (watch, path, matching) in active where before[watch.id] != watch.source {
+            started += 1
+            let number = started
+            busyFiles[watch.id] = number
+            fileSetup.async { [weak self] in
+                // A new or resumed watch starts from today. A restart has to catch up on missed changes.
+                let seen: WatchState?, paths: [String]
+                if catchingUp, watch.state.fileOffset != nil {
+                    var folder: ObjCBool = false
+                    let real = FileWatcher.realPath(path)
+                    let skip = FileManager.default.fileExists(atPath: real, isDirectory: &folder) && folder.boolValue
+                    (seen, paths) = (nil, skip ? [] : [real])
+                } else {
+                    (seen, paths) = (FileCheck.remember(path, matching, watch.state), [])
+                }
+                Task { @MainActor in
+                    guard let self, self.busyFiles[watch.id] == number else { return }
+                    self.busyFiles[watch.id] = nil
+                    guard self.store.watches.contains(where: { $0.id == watch.id && $0.source == watch.source && !$0.paused }) else { return }
+                    if let seen { self.store.record(watch.id, state: seen, draft: nil) }
+                    let waiting = paths + (self.changedFiles.removeValue(forKey: watch.id) ?? [])
+                    if !waiting.isEmpty { self.look(at: watch.id, changed: waiting) }
+                }
+            }
         }
     }
 
     private func filesChanged(_ paths: [String]) {
         guard isRunning else { return }
-        for entry in fileWatches() {
-            let relevant = FileCheck.relevant(paths, to: entry.path)
-            if !relevant.isEmpty { look(at: entry.watch.id, changed: relevant) }
-        }
+        for entry in fileWatches() { look(at: entry.watch.id, changed: paths) }
     }
 
     private func look(at id: Int, changed: [String]) {
-        guard isActive, !busyFiles.contains(id) else {
+        guard isActive, busyFiles[id] == nil else {
             let waiting = changedFiles[id] ?? []
             changedFiles[id] = waiting + changed.filter { !waiting.contains($0) }
             return
         }
         guard let watch = store.watches.first(where: { $0.id == id }), case .file(let path, let matching) = watch.source else { return }
-        busyFiles.insert(id)
-        let round = round
+        started += 1
+        let number = started, round = round
+        busyFiles[id] = number
         Task { [weak self] in
             // Off the main thread, because a file can sit on a slow or sleeping disk.
             let (seen, isUnread) = await Task.detached(priority: .utility) {
-                let seen = FileCheck.look(at: path, name: watch.name, matching: matching, changed: changed, known: watch.state)
+                let relevant = FileCheck.relevant(changed, to: path)
+                guard !relevant.isEmpty else { return ((draft: AlertDraft?.none, state: watch.state), false) }
+                let seen = FileCheck.look(at: path, name: watch.name, matching: matching, changed: relevant, known: watch.state)
                 return (seen, !matching.isEmpty && seen.draft == nil && seen.state == watch.state && FileCheck.isBehind(path, watch.state))
             }.value
+            guard self?.busyFiles[id] == number else { return }
             self?.looked(watch, seen.draft, seen.state, round)
             if isUnread { self?.lookAgain(at: id, changed: changed, round) } else { self?.fileTries[id] = nil }
         }
@@ -407,7 +455,7 @@ public final class WatchEngine {
 
     private func looked(_ started: Watch, _ draft: AlertDraft?, _ seen: WatchState, _ round: Int) {
         guard isRunning, round == self.round else { return }    // stopped in the meantime
-        busyFiles.remove(started.id)
+        busyFiles[started.id] = nil
         if let watch = store.watches.first(where: { $0.id == started.id }), watch.source == started.source, !watch.paused {
             let now = Date.now
             var state = watch.state
