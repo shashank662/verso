@@ -69,7 +69,7 @@ final class CrashTests: HomeTest {
             }
             let store = try openStore()
             #expect(store.recoveryNote == nil, "round \(round)")
-            #expect(store.db.isHealthy())
+            try store.db.checkHealth()
             #expect(try store.db.query("PRAGMA foreign_key_check") { $0.text(0) } == [])
 
             let ideas = Dictionary(uniqueKeysWithValues: store.ideas.map { ($0.id, $0.body) }), reminders = Dictionary(uniqueKeysWithValues: store.reminders.map { ($0.id, $0.title) })
@@ -89,7 +89,7 @@ final class CrashTests: HomeTest {
             #expect(Set(tasks.values.filter { $0.completedAt != nil }.map(\.id)) == Set(history))
             #expect(Set(history).count == history.count)
             #expect(Set(tasks.values.map(\.key)).count == tasks.count)
-            for backup in home.backupFiles() { #expect(try Database(path: backup.path).isHealthy()) }
+            for backup in home.backupFiles() { try Database(path: backup.path).checkHealth() }
         }
         #expect(total > 100, "the test itself has to have written something")
     }
@@ -138,7 +138,7 @@ final class CrashTests: HomeTest {
         let note = try #require(store.recoveryNote)
         let day = (Date.now - days(1)).formatted(.iso8601.year().month().day())
         #expect(note.contains(day), "\(note)")
-        #expect(store.db.isHealthy())
+        try store.db.checkHealth()
         #expect(store.problem == nil)
         if kind != .removed {
             let kept = try #require(names("damaged-").first { $0.hasSuffix(".sqlite") }, "the damaged file has to be kept")
@@ -298,7 +298,7 @@ final class CrashTests: HomeTest {
         #expect(files.map(\.lastPathComponent) == files.map(\.lastPathComponent).sorted(by: >), "newest first")
         for (i, backup) in files.enumerated() {
             let db = try Database(path: backup.path)
-            #expect(db.isHealthy())
+            try db.checkHealth()
             #expect(try db.query("SELECT body FROM ideas ORDER BY id") { $0.text(0) } == (i..<10).reversed().map { "written \($0) days ago" })
         }
         #expect(try Database(path: files[0].path).first("SELECT seq FROM sqlite_sequence WHERE name = 'ideas'") { $0.int(0) } == 10, "ids stay used up after a restore")

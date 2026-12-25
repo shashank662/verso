@@ -183,11 +183,7 @@ public final class Store {
 
     /// Every label in use, most used first.
     public var allLabels: [String] {
-        var counts: [String: Int] = [:]
-        for list in [ideas.map(\.labels), issues.map(\.labels), reminders.map(\.labels), watches.map(\.labels)] {
-            for label in list.joined() { counts[label, default: 0] += 1 }
-        }
-        return counts.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map(\.key)
+        mostUsed([ideas.map(\.labels), issues.map(\.labels), reminders.map(\.labels), watches.map(\.labels)].joined().joined()).map(\.0)
     }
 
     // MARK: Ideas

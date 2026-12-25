@@ -363,7 +363,8 @@ final class StoreTests: HomeTest {
         let after = try openStore()
         #expect(Set(after.issues.map(\.key)) == Set((1...40).map { "ME-\($0)" }))
         #expect(after.ideas.count == 20, "each event once, whoever gets it")
-        #expect(one.problem == nil && two.problem == nil && after.db.isHealthy())
+        #expect(one.problem == nil && two.problem == nil)
+        try after.db.checkHealth()
     }
 
     @Test func theFolderIsLockedOrDeletedWhileRunning() throws {

@@ -109,6 +109,15 @@ public enum WatchGroup: Grouping {
     }
 }
 
+/// Most used first, then alphabetically. A selected person stays visible even with no tasks.
+func mostUsed(_ names: some Sequence<String>, keeping selected: String? = nil, total: Int? = nil) -> [(String, Int)] {
+    var counts: [String: Int] = [:]
+    for name in names where !name.isEmpty { counts[name, default: 0] += 1 }
+    if let total, counts.count == 1, counts.values.first == total, counts.keys.first != selected { counts.removeAll() }
+    if let selected, counts[selected] == nil { counts[selected] = 0 }
+    return counts.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map { ($0.key, $0.value) }
+}
+
 /// What a list is currently narrowed to. Everything chosen has to match.
 public struct Filter<Group: Grouping>: Hashable, Sendable {
     public var group: Group?
@@ -131,18 +140,12 @@ public struct Filter<Group: Grouping>: Hashable, Sendable {
 
     /// Labels in use with how often, most used first.
     public static func labels(in lists: [[String]]) -> [(label: String, count: Int)] {
-        var counts: [String: Int] = [:]
-        for label in lists.joined() { counts[label, default: 0] += 1 }
-        return counts.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map { ($0.key, $0.value) }
+        mostUsed(lists.joined())
     }
 
     /// Who has something to do and how much, most first. `names` are those on each item, empty ones included. One who has all of it
     /// is left out, since that narrows nothing. Whoever is chosen always stays.
     public func people(in names: [String]) -> [(person: String, count: Int)] {
-        var counts: [String: Int] = [:]
-        for name in names where !name.isEmpty { counts[name, default: 0] += 1 }
-        if counts.count == 1, counts.values.first == names.count { counts = [:] }
-        if let person { counts[person] = names.count { $0 == person } }
-        return counts.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map { ($0.key, $0.value) }
+        mostUsed(names, keeping: person, total: names.count)
     }
 }

@@ -110,9 +110,10 @@ final class HistoryTests: HomeTest {
 
     @Test func ideasSayWhatTheyBecame() throws {
         let store = try openStore()
-        store.finishIdea(try #require(store.addIdea("one")), becoming: "ME-13", now: thisSecond)
+        let idea = try #require(store.addIdea("one"))
+        store.addIssue(title: "one", project: store.projects[0].id, fromIdea: idea, now: thisSecond)
         store.finishIdea(try #require(store.addVoice(file: "a.m4a", duration: 1, peaks: [])), now: thisSecond + 1)
-        #expect(store.history().map(\.tag) == ["Voice note", "Became ME-13"])
+        #expect(store.history().map(\.tag) == ["Voice note", "Became ME-1"])
         #expect(store.history().map(\.title) == ["Voice note without words", "one"])
     }
 

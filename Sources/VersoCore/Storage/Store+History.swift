@@ -24,12 +24,12 @@ extension Store {
         if try db.run("DELETE FROM history WHERE kind = ? AND item_id = ?", kind.rawValue, item) > 0 { historyVersion += 1 }
     }
 
-    /// Ticks an idea off. `becoming` notes what it was turned into, such as "ME-13". Returns false when that could not be saved.
+    /// Ticks an idea off. Returns false when that could not be saved.
     @discardableResult
-    public func finishIdea(_ id: Int, becoming: String? = nil, now: Date = .now) -> Bool {
+    public func finishIdea(_ id: Int, now: Date = .now) -> Bool {
         guard ideas.contains(where: { $0.id == id }) else { return false }
         return write {
-            try archiveIdea(id, becoming: becoming, now: now)
+            try archiveIdea(id, becoming: nil, now: now)
             return true
         } ?? false
     }
@@ -123,11 +123,8 @@ extension Store {
 
     /// Labels that appear in the history, most used first.
     public func historyLabels() -> [(label: String, count: Int)] {
-        var counts: [String: Int] = [:]
-        for packed in (try? db.query("SELECT labels FROM history WHERE labels <> ''") { $0.text(0) }) ?? [] {
-            for label in Self.unpacked(packed) { counts[label, default: 0] += 1 }
-        }
-        return counts.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map { ($0.key, $0.value) }
+        let lists = (try? db.query("SELECT labels FROM history WHERE labels <> ''") { Self.unpacked($0.text(0)) }) ?? []
+        return mostUsed(lists.joined())
     }
 
     /// A repeat belongs to that day. Putting it back would undo a later tick if the reminder has since stopped repeating.

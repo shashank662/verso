@@ -170,7 +170,7 @@ final class DatabaseTests: HomeTest {
         #expect(throws: DatabaseError.self) { try db.run("INSERT INTO t (a) VALUES ('x')") }
         #expect(throws: DatabaseError.self) { try db.execute("SELECT 1") }
         #expect(throws: DatabaseError.self) { try db.transaction { } }
-        #expect(!db.isHealthy())
+        #expect(throws: DatabaseError.self) { try db.checkHealth() }
     }
 
     @Test func aSnapshotIncludesWhatIsStillInTheLog() throws {

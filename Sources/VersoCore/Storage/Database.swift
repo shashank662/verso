@@ -236,9 +236,6 @@ public final class Database {
         set { try? execute("PRAGMA user_version = \(newValue)") }
     }
 
-    /// True when the file passes SQLite's own structural check.
-    public func isHealthy() -> Bool { (try? checkHealth()) != nil }
-
     /// Throws a corruption error when the file is damaged. Trouble such as a full disk or a lock is thrown as what it is,
     /// because it says nothing about the file.
     func checkHealth() throws {

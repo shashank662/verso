@@ -277,7 +277,8 @@ final class PeopleStoreTests: HomeTest {
         store.restore(.issue(4))
         #expect(store.issue(4)?.person == "" && titles("sell", in: store) == ["Sell the walrus"])
         #expect(store.putBack(try #require(store.history(search: "weigh").first)) && store.issue(3)?.person == "Anna")
-        #expect(store.problem == nil && store.db.isHealthy())
+        #expect(store.problem == nil)
+        try store.db.checkHealth()
         try expectScreenMatchesDisk(store)
         #expect(home.backupFiles().count == 1, "that was only once")
     }
