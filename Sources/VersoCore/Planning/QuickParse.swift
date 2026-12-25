@@ -1000,8 +1000,8 @@ extension QuickParse {
             return event
         }
         let event = read(before + after, at: place)
-        // “Lunch at Cafe Zoe with Anna” is lunch with Anna, at Cafe Zoe. “Taj near” is what is left in front of a “Sunday market”.
-        guard let company = place.firstRange(of: /\s(?:(?:with|about|at\s(?:least|most))(?=\s|$)|(?:near|by|in|on|of|for|from|to|and|behind)$)/.ignoresCase()) else { return event }
+        // “Lunch at Cafe Zoe with Anna” is lunch with Anna, at Cafe Zoe.
+        guard let company = place.firstRange(of: /\s(?:with|about|at\s(?:least|most))(?=\s|$)/.ignoresCase()) else { return event }
         let nicer = read(before + place[company.lowerBound...] + after, at: String(place[..<company.lowerBound]))
         func words(_ event: Event) -> [String] {
             "\(event.title) \(event.place)".lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init).sorted()

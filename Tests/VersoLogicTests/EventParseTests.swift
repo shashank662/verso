@@ -100,7 +100,8 @@ struct EventParseTests {
             ("Meet at HQ with Sam to look at slides tomorrow 3pm", "Meet with Sam to look at slides", tomorrow+"T15:00", tomorrow+"T16:00", "HQ"),
             ("Arrive at Office at least 10 min early tomorrow", "Arrive at least 10 min early", tomorrow, tomorrow, "Office"),
             ("Dinner friday at Taj with Monday team", "Dinner with Monday team", "2026-12-25", "2026-12-25", "Taj"),
-            ("Workshop friday for 3 days at Coorg near Monday market", "Workshop near Monday market", "2026-12-25", "2026-12-27", "Coorg"),
+            ("Pickup tomorrow 3pm at London, ON", "Pickup", tomorrow+"T15:00", tomorrow+"T16:00", "London, ON"),
+            ("Meet at Terminal 2 check in tomorrow 5pm", "Meet", tomorrow+"T17:00", tomorrow+"T18:00", "Terminal 2 check in"),
             ("Monday sync at HQ tomorrow with Anna", "Monday sync with Anna", tomorrow, tomorrow, "HQ"),
             // Where the words go never changes when it is, and no word is lost.
             ("Workshop at HQ by @ravi Friday at 2pm", "Workshop", "2026-12-25T14:00", "2026-12-25T15:00", "HQ by @ravi"),
