@@ -103,12 +103,12 @@ final class AssistantToolsTests: HomeTest {
     private var room: URL { file("Chats") }
 
     /// A tool that writes down how it was called and then does what the test says.
-    private func pretend(_ script: String, signInLimit: TimeInterval = 10) throws -> AssistantTools {
+    private func pretend(_ script: String, signInLimit: TimeInterval = 10, restartWait: Duration = .seconds(300)) throws -> AssistantTools {
         let tool = file("tool")
         try Data("#!/bin/sh\nhere='\(home.root.path)'\nn=$(($(cat \"$here/count\" 2>/dev/null || echo 0) + 1)); echo $n > \"$here/count\"\nprintf '%s\\n' \"$@\" > \"$here/arguments-$n\"\nenv > \"$here/env\"; pwd > \"$here/folder\"\n\(script)\n".utf8).write(to: tool)
         chmod(tool.path, 0o700)
         let path = tool.path
-        return AssistantTools(room: room, pauses: [0.02], home: home.root.path, signInLimit: signInLimit) { _ in path }
+        return AssistantTools(room: room, pauses: [0.02], home: home.root.path, signInLimit: signInLimit, restartWait: restartWait) { _ in path }
     }
     private func written(_ name: String) -> String { ((try? String(contentsOf: file(name), encoding: .utf8)) ?? "").trimmingCharacters(in: .newlines) }
     private func ask(_ tools: AssistantTools, _ question: AssistantQuestion) async -> [AssistantEvent] {
@@ -493,14 +493,29 @@ final class AssistantToolsTests: HomeTest {
     }
 
     @Test func t3CodeIsNotRunning() async throws {
-        let tools = try pretend("echo 'No running T3 Code server uses /x/.t3. Start T3 Code, then retry.' >&2; exit 1")
+        let tools = try pretend("echo 'No running T3 Code server uses /x/.t3. Start T3 Code, then retry.' >&2; exit 1", restartWait: .milliseconds(150))
         #expect(await ask(tools, .init(.t3code, "x", place: "/p")) == [.failed("T3 Code isn’t running. Open it and try again.")])
         #expect(written("count") == "1", "the question is not sent twice")
         #expect(await tools.threads(in: "/p").failure == "T3 Code isn’t running. Open it and try again.")
         #expect(await tools.said(in: "t1") == nil)
         heard.removeAll()
+        let began = ContinuousClock.now
         await tools.follow("t1", run: "r1") { [heard] in heard.add($0) }
-        #expect(heard.all == [.failed("T3 Code isn’t running. Open it and try again.")] && written("count") == "9", "while waiting for an answer it is given some time to come back")
+        #expect(heard.all == [.failed("T3 Code isn’t running. Open it and try again.")] && ContinuousClock.now - began >= .milliseconds(150), "while waiting for an answer it is given some time to come back")
+    }
+
+    @Test func aThreadCanComeBackAfterSixMisses() async throws {
+        let tools = try thread(started, Array(repeating: "", count: 7) + [show("completed", said("Back"))])
+        #expect(await ask(tools, .init(.t3code, "Hello", place: "/p")).suffix(2) == [.text("Back"), .done])
+    }
+
+    @Test func anOversizedThreadIsNoAnswer() async throws {
+        // Even a complete-looking report at the end must not be accepted.
+        let tools = try pretend("""
+            /usr/bin/head -c 22000000 /dev/zero | /usr/bin/tr '\\000' ' '
+            echo '\(show("completed", said("Only the end")))'
+            """)
+        #expect(await tools.said(in: "t1") == nil)
     }
 
     @Test func listsAndLongThreads() async throws {

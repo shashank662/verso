@@ -47,6 +47,20 @@ public enum Shell {
         spawn(tool, arguments, input: input, timeout: timeout, QOS_CLASS_USER_INITIATED, Leash())
     }
 
+    /// A thread report is one document. Count bytes at the pipe, including newlines, before decoding any of it.
+    static func report(_ tool: String, _ arguments: [String], input: String, environment: [String: String], isUrgent: Bool, limit: Int) async -> Output {
+        let leash = Leash()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                Thread.detachNewThread {
+                    let output = spawn(tool, arguments, input: input, timeout: 60, isUrgent ? QOS_CLASS_USER_INITIATED : QOS_CLASS_UTILITY,
+                                       leash, environment: environment, reportLimit: limit)
+                    continuation.resume(returning: output)
+                }
+            }
+        } onCancel: { leash.pull() }
+    }
+
     /// Runs a tool that talks while it works, and hands over every line as it comes. Cancelling the task ends the tool, and so does
     /// `heard` when it returns false. Without a listener, both streams go straight to /dev/null.
     static func talk(_ tool: String, _ arguments: [String], input: String, in folder: String, environment: [String: String], timeout: TimeInterval, isUrgent: Bool = true, heard: (@Sendable (String) -> Bool)? = nil) async -> Output {
@@ -74,7 +88,7 @@ public enum Shell {
     }
 
     private static func spawn(_ program: String, _ words: [String], input: String?, timeout: TimeInterval, _ priority: qos_class_t, _ leash: Leash,
-                              folder: String = NSHomeDirectory(), environment own: [String: String]? = nil, discardOutput: Bool = false, heard: ((ArraySlice<UInt8>) -> Bool)? = nil) -> Output {
+                              folder: String = NSHomeDirectory(), environment own: [String: String]? = nil, discardOutput: Bool = false, reportLimit: Int? = nil, heard: ((ArraySlice<UInt8>) -> Bool)? = nil) -> Output {
         var inPipe: [Int32] = [-1, -1]
         defer { for fd in inPipe where fd >= 0 { close(fd) } }
         var outPipe: [Int32] = [-1, -1], errPipe: [Int32] = [-1, -1]
@@ -162,8 +176,11 @@ public enum Shell {
                 let count = read(entry.fd, &buffer, buffer.count)
                 if count > 0 {
                     // Past the limit, keep reading and throw it away, so the command is not left blocked on a full pipe.
-                    if entry.fd == outPipe[0] { if heard?(buffer[..<count]) == false { isEnough = true }; if out.count < maxBytes { out.append(contentsOf: buffer[..<count]) } }
-                    else if err.count < maxBytes { err.append(contentsOf: buffer[..<count]) }
+                    if entry.fd == outPipe[0] {
+                        if let reportLimit, count > reportLimit - out.count { isEnough = true; break }
+                        if heard?(buffer[..<count]) == false { isEnough = true }
+                        if out.count < (reportLimit ?? maxBytes) { out.append(contentsOf: buffer[..<count]) }
+                    } else if err.count < maxBytes { err.append(contentsOf: buffer[..<count]) }
                 } else if count == 0 || errno != EINTR {
                     open.removeAll { $0 == entry.fd }
                 }
@@ -182,7 +199,9 @@ public enum Shell {
         }
         if leash.isCalledOff { timedOut = true }    // even when it went quietly
         let code = status & 0x7f == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
-        return Output(status: timedOut ? -1 : code, out: text(out), err: text(err), timedOut: timedOut)
+        if reportLimit != nil, isEnough { return failure("The thread is too large to read. Open it in T3 Code.") }
+        let words = reportLimit == nil ? text(out) : timedOut ? "" : String(decoding: out, as: UTF8.self)
+        return Output(status: timedOut ? -1 : code, out: words, err: text(err), timedOut: timedOut)
     }
 
     private static func failure(_ message: String) -> Output { Output(status: -1, out: "", err: message, timedOut: false) }

@@ -375,10 +375,12 @@ public final class AssistantTools: AssistantLine {
     /// Where the tools keep what the user has set up for them.
     private let home: String
     private let signInLimit: TimeInterval
+    private let restartWait: Duration
 
     public convenience init(home: Home) { self.init(room: home.root.appending(path: "Chats", directoryHint: .isDirectory)) }
 
-    init(room: URL, pauses: [Double] = [1.5, 2, 3, 4, 6, 8, 12, 20, 30, 45, 60], home: String = NSHomeDirectory(), signInLimit: TimeInterval = 10, tool: @escaping @Sendable (Assistant) -> String? = \.tool) {
+    init(room: URL, pauses: [Double] = [1.5, 2, 3, 4, 6, 8, 12, 20, 30, 45, 60], home: String = NSHomeDirectory(), signInLimit: TimeInterval = 10, restartWait: Duration = .seconds(300), tool: @escaping @Sendable (Assistant) -> String? = \.tool) {
+        self.restartWait = restartWait
         (self.room, self.pauses, self.home, self.signInLimit, self.tool) = (room, pauses, home, signInLimit, tool)
     }
 
@@ -599,10 +601,8 @@ public final class AssistantTools: AssistantLine {
     // MARK: T3 Code
 
     /// Everything it prints. A long thread can be more than what is kept of other commands.
-    private func call(_ tool: String, _ arguments: [String], input: String = "", isUrgent: Bool = true) async -> (all: String, output: Shell.Output) {
-        let lines = Mutex<[String]>([])
-        let output = await Shell.talk(tool, arguments, input: input, in: NSHomeDirectory(), environment: Self.environment(), timeout: 60, isUrgent: isUrgent) { line in lines.withLock { $0.append(line) }; return true }
-        return (lines.withLock { $0.joined(separator: "\n") }, output)
+    private func call(_ tool: String, _ arguments: [String], input: String = "", isUrgent: Bool = true) async -> Shell.Output {
+        await Shell.report(tool, arguments, input: input, environment: Self.environment(), isUrgent: isUrgent, limit: 20 * 1024 * 1024)
     }
 
     /// The tool explains itself in its last line.
@@ -615,17 +615,17 @@ public final class AssistantTools: AssistantLine {
         // It may be waiting for an answer to something that was asked over there. Then this is the answer, and goes on with the run
         // that asked, without a name of its own. Afterwards nobody could tell for certain which one that was.
         var asker = question.answers?.run
-        if asker == nil, !question.session.isEmpty, let before = ThreadReport(await call(tool, ["thread", "show", question.session, "--json", "--messages", "1"]).all), before.questions ?? 0 > 0 {
+        if asker == nil, !question.session.isEmpty, let before = ThreadReport(await call(tool, ["thread", "show", question.session, "--json", "--messages", "1"]).out), before.questions ?? 0 > 0 {
             asker = before.activeRun ?? before.latestRun
         }
         guard !Task.isCancelled else { return }
         let answer = await call(tool, Self.arguments(for: question, room: ""), input: question.text)
         // Even if nobody waits for the answer any more, the thread is there now.
-        guard let report = ThreadReport(answer.all) else {
+        guard let report = ThreadReport(answer.out) else {
             guard !Task.isCancelled else { return }
             // These are said before anything has been sent. After any other trouble the question may be there all the same.
-            let isRefused = answer.output.status > 0 && ["no running t3 code server", "no t3 code project matches", "is not a thread id", "is waiting on", "the message is empty", "the title is empty", "has moved or been removed"].contains { answer.output.err.localizedCaseInsensitiveContains($0) }
-            return heard(isRefused ? .failed(Self.problem(answer.output)) : .lost(Self.problem(answer.output)))
+            let isRefused = answer.status > 0 && ["no running t3 code server", "no t3 code project matches", "is not a thread id", "is waiting on", "the message is empty", "the title is empty", "has moved or been removed"].contains { answer.err.localizedCaseInsensitiveContains($0) }
+            return heard(isRefused ? .failed(Self.problem(answer)) : .lost(Self.problem(answer)))
         }
         var run = report.run.isEmpty ? asker ?? "" : report.run
         heard(.began(session: report.id, run: run, link: report.link))
@@ -648,7 +648,8 @@ public final class AssistantTools: AssistantLine {
     public func follow(_ session: String, run: String, heard: @escaping Heard) async {
         guard !run.isEmpty else { return heard(.failed(Self.unnamed)) }
         guard let tool = tool(.t3code) else { return heard(.failed("T3 Code isn’t on this Mac any more.")) }
-        var told: String?, looks = 0, misses = 0, silences = 0, before = ""
+        var told: String?, looks = 0, silences = 0, before = ""
+        var missingSince: ContinuousClock.Instant?
         // Whatever takes longer than half a day is better looked at over there.
         let end = ContinuousClock.now + .seconds(43_200)
         while ContinuousClock.now < end {
@@ -658,13 +659,14 @@ public final class AssistantTools: AssistantLine {
             guard !Task.isCancelled else { return }
             let answer = await call(tool, ["thread", "show", session, "--json", "--messages", "6"], isUrgent: false)
             guard !Task.isCancelled else { return }
-            guard let report = ThreadReport(answer.all) else {
-                misses += 1
-                // It may be starting again, for an update for example.
-                if misses > 5 { return heard(.failed(Self.problem(answer.output))) }
+            guard let report = ThreadReport(answer.out) else {
+                // A restart can outlast several of the short pauses at the beginning.
+                let since = missingSince ?? .now
+                missingSince = since
+                if ContinuousClock.now - since >= restartWait { return heard(.failed(Self.problem(answer))) }
                 continue
             }
-            misses = 0
+            missingSince = nil
             if told != report.link { told = report.link; heard(.began(session: session, run: run, link: report.link)) }
             let words = report.words(of: run)
             if !words.isEmpty, words != before { before = words; heard(.text(words)) }
@@ -684,7 +686,7 @@ public final class AssistantTools: AssistantLine {
     private func threads(in place: String, withSettled: Bool) async -> Result<[AssistantThread], CheckProblem> {
         guard let tool = tool(.t3code) else { return .failure(CheckProblem("T3 Code isn’t on this Mac.")) }
         let answer = await call(tool, ["thread", "list", "--project", place, "--json"])
-        return ThreadReport.list(answer.all, withSettled: withSettled).map { .success($0) } ?? .failure(CheckProblem(Self.problem(answer.output)))
+        return ThreadReport.list(answer.out, withSettled: withSettled).map { .success($0) } ?? .failure(CheckProblem(Self.problem(answer)))
     }
 
     /// How many messages are looked through. With fewer in it, a thread has been read from its beginning.
@@ -705,7 +707,7 @@ public final class AssistantTools: AssistantLine {
         var isCertain = sessions.count <= 20
         for session in sessions.prefix(20) {
             let answer = await call(tool, ["thread", "show", session, "--json", "--messages", "\(Self.depth)"])
-            guard let report = ThreadReport(answer.all), report.id == session, report.hasMessages else { return .unknown(Self.problem(answer.output)) }
+            guard let report = ThreadReport(answer.out), report.id == session, report.hasMessages else { return .unknown(Self.problem(answer)) }
             if let mine = report.said.last(where: { $0.isMine && !known.contains($0.run) && plain($0.text) == text }) { return .there(session: report.id, run: mine.run, link: report.link) }
             // An answer to its own question often leaves no message. Nothing ever rules out that it has arrived: what is waiting now
             // can be the same thing, asked once more.
@@ -727,6 +729,6 @@ public final class AssistantTools: AssistantLine {
 
     public func said(in session: String) async -> [AssistantThread.Said]? {
         guard let tool = tool(.t3code) else { return nil }
-        return ThreadReport(await call(tool, ["thread", "show", session, "--json", "--messages", "12"]).all)?.said
+        return ThreadReport(await call(tool, ["thread", "show", session, "--json", "--messages", "12"]).out)?.said
     }
 }
