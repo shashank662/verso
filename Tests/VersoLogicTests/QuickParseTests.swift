@@ -31,6 +31,8 @@ private func parser(at now: String = "2026-12-23 10:00", zone: String = "Asia/Ko
     }
 
     @Test(arguments: [
+        ("meeting 24th at 5pm", "Meeting", "2026-12-24T17:00"),
+        ("dentist 28th at 11", "Dentist", "2026-12-28T11:00"),
         ("take 1/2 tablet at 9pm", "Take 1/2 tablet", "2026-12-23T21:00"),
         ("mix 1/3 water on 25/12", "Mix 1/3 water", "2026-12-25"),
         ("on 4/3 collect keys", "Collect keys", "2027-03-04"),
@@ -178,6 +180,7 @@ private func parser(at now: String = "2026-12-23 10:00", zone: String = "Asia/Ko
 
     /// Numbers and words that look a bit like dates. Nothing may be found, and nothing may be missing from the title.
     @Test(arguments: [
+        "Exams start jan 2nd week", "exams start jan 2nd week at 5pm", "visit 1st week of jan at 7",
         "give 10/10 rating to plumber", "visit 12/3 residency road", "mix 1/3 water", "take 1/2 tablet", "28/12 call mom",
         "pay rent every month end", "meeting first monday of every month", "take vitamin every day till 5 jan", "gym every alternate monday",
         "gym every second monday at 9", "meeting every week on monday and thursday at 9",
@@ -369,6 +372,7 @@ private func parser(at now: String = "2026-12-23 10:00", zone: String = "Asia/Ko
         ("Ship it friday", "Ship it", "2026-12-25"),
         ("Ship it friday 5pm", "Ship it", "2026-12-25T17:00"),
         ("Ship it friday at 5pm", "Ship it", "2026-12-25T17:00"),
+        ("Ship it 24th at 5pm", "Ship it", "2026-12-24T17:00"),
         ("Ship it tomorrow morning 10", "Ship it", "2026-12-24T10:00"),
         ("Ship it by tonight 9", "Ship it", "2026-12-23T21:00"),
         ("Ship it at half past 5pm", "Ship it", "2026-12-23T17:30"),

@@ -315,6 +315,8 @@ public struct QuickParse {
     /// Work on a copy. If two parts disagree, even a perfectly clear time could ring on the wrong day.
     private func schedule(in text: inout String, task: Bool = false) -> (Due?, Repeat) {
         var words = text, found = Found()
+        // An ordinal counting weeks is not a date, even when it follows a month or comes with a time.
+        if has(Self.from + #"(?:\#(Self.month)\s\#(Self.nth)\sweek|\#(Self.nth)\sweek\sof\s\#(Self.month))\b"#, in: words) { return (nil, .never) }
         if let (prefix, weekday) = look(for: Self.from + Self.weekday + #",?\s(?=\d|\#(Self.month)\b|the\s\d)"#, in: words, { $0[1] }) {
             let rest = String(words[prefix.upperBound...])
             for rule in dates {
@@ -495,7 +497,7 @@ public struct QuickParse {
             (#"\#(Self.fullWeekday)(?!\stimes\b)"#, "", { next(weekday: $0[1]) }),
             // "sat" and "sun" are words too, so they need a time next to them or the last word.
             (#"(sun|mon|tues?|wed|thurs?|thu|fri|sat)"#, Self.timeOrEnd, { next(weekday: $0[1]) }),
-            (#"(?:the\s)?\#(Self.nth)\#(Self.notCounting)"#, Self.end, { upcoming(day: $0[1], month: nil) }),
+            (#"(?:the\s)?\#(Self.nth)\#(Self.notCounting)"#, Self.timeOrEnd, { upcoming(day: $0[1], month: nil) }),
         ]
     }
 
