@@ -990,45 +990,25 @@ extension QuickParse {
         return (first, last)
     }
 
-    /// The words before the place, its “at”, the place, and the words behind it.
-    private typealias Parts = (before: String, at: String, place: String, after: String)
-
     private func readEvent(_ text: String) -> Event {
         let line = Self.singleSpaced(text.filter { !Self.isMark($0) }).trimmingCharacters(in: .whitespacesAndNewlines)
-        var parts = findPlace(in: line)
-        func read(_ parts: Parts) -> Event {
-            var event = readSchedule(of: parts.before + parts.after)
-            event.place = parts.place
+        let (before, place, after) = findPlace(in: line)
+        func read(_ words: String, at place: String) -> Event {
+            var event = readSchedule(of: words)
+            event.place = place
             event.title = tidy(event.title, or: text)
             return event
         }
-        var event = read(parts)
+        let event = read(before + after, at: place)
+        // “Lunch at Cafe Zoe with Anna” is lunch with Anna, at Cafe Zoe. “Taj near” is what is left in front of a “Sunday market”.
+        guard let company = place.firstRange(of: /\s(?:(?:with|about|at\s(?:least|most))(?=\s|$)|(?:near|by|in|on|of|for|from|to|and|behind)$)/.ignoresCase()) else { return event }
+        let nicer = read(before + place[company.lowerBound...] + after, at: String(place[..<company.lowerBound]))
         func words(_ event: Event) -> [String] {
-            "\(event.title) \(event.place)".lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { $0 != "at" }.sorted()
+            "\(event.title) \(event.place)".lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init).sorted()
         }
-        // Where the words go can look nicer, but never at the price of another day, hour or repeat, or of a word.
-        for split in [lastPlace, company] {
-            guard let other = split(parts), other.place.contains(where: \.isLetter) else { continue }
-            let next = read(other)
-            if (next.start, next.end, next.elapsedMinutes) == (event.start, event.end, event.elapsedMinutes), next.repeats == event.repeats,
-               words(next) == words(event) { (parts, event) = (other, next) }
-        }
-        return event
-    }
-
-    /// In “at work about the party at Taj tomorrow” the place is Taj. “The Bar at Marriott” is one place.
-    private func lastPlace(_ parts: Parts) -> Parts? {
-        guard !parts.after.isEmpty, let at = parts.place.ranges(of: /\sat\s/.ignoresCase()).last, !has(Self.noPlace, in: String(parts.place[at.upperBound...])) else { return nil }
-        let name = String(parts.place[..<at.lowerBound])
-        guard !has(#"^\S+(?:\s\S+){0,2}$"#, in: name) || has(#"\b(?:about|for|with|to|from|on|in|by|and|or|before|after|until|till)\b"#, in: name) else { return nil }
-        return (parts.before + parts.at + name, String(parts.place[at]), String(parts.place[at.upperBound...]), parts.after)
-    }
-
-    /// “Lunch at Cafe Zoe with Anna” is lunch with Anna, at Cafe Zoe.
-    private func company(_ parts: Parts) -> Parts? {
-        // “Taj near” is what is left in front of a “Sunday market”.
-        guard let with = parts.place.firstRange(of: /\s(?:(?:with|about|at\s(?:least|most))(?=\s|$)|(?:near|by|in|on|of|for|from|to|and|behind)$)/.ignoresCase()) else { return nil }
-        return (parts.before + parts.place[with.lowerBound...], parts.at, String(parts.place[..<with.lowerBound]), parts.after)
+        // It may look nicer, but never at the price of another day, hour, length or repeat, or of a word.
+        let isSame = (nicer.start, nicer.end, nicer.elapsedMinutes) == (event.start, event.end, event.elapsedMinutes) && nicer.repeats == event.repeats && words(nicer) == words(event)
+        return isSame && nicer.place.contains(where: \.isLetter) ? nicer : event
     }
 
     private func readSchedule(of line: String) -> Event {
@@ -1238,24 +1218,23 @@ extension QuickParse {
         return end
     }
 
-    private static let noPlace = #"^(?:least|most|all|once|first|last|risk|ease|random|a\stime)\b"#
-
-    private func findPlace(in text: String) -> Parts {
+    /// The words before the place, the place, and the words behind it.
+    private func findPlace(in text: String) -> (before: String, place: String, after: String) {
         let pattern = #"(?<!\b(?:look|looks|looking|looked|good|bad|aim|laugh|stare|glance))\s(?:at\s|@\s?)"#
         let time = #"^(?:\#(Self.clock)|\#(Self.noon)|\#(Self.part)|\#(Self.nearDay)|half|quarter|about|around)\b|^\d+[:.-]\d"#
         // Only the last part of a long paste can hold a place. Never cross the omitted middle.
         let start = text.range(of: Self.pasteMark, options: .backwards)?.upperBound ?? text.startIndex
         let matches = Self.regex(pattern)?.matches(in: text, options: .withTransparentBounds, range: NSRange(start..., in: text)) ?? []
-        let nowhere = (text, "", "", "")
+        let nowhere = (text, "", "")
         for match in matches {
             guard let range = Range(match.range, in: text) else { continue }
             let tail = String(text[range.upperBound...])
             if has(time, in: tail), !has("^" + Self.timeName, in: tail) { continue }
-            guard !has(Self.noPlace, in: tail) else { return nowhere }
+            guard !has(#"^(?:least|most|all|once|first|last|risk|ease|random|a\stime)\b"#, in: tail) else { return nowhere }
             let end = endOfPlace(in: tail, after: text[..<range.lowerBound])
             if end == tail.startIndex { continue }
             guard tail[..<end].contains(where: \.isLetter) else { return nowhere }
-            return (String(text[..<range.lowerBound]), String(text[range]), String(tail[..<end]), String(tail[end...]))
+            return (String(text[..<range.lowerBound]), String(tail[..<end]), String(tail[end...]))
         }
         return nowhere
     }

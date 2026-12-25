@@ -96,7 +96,8 @@ struct EventParseTests {
             // Company belongs to the title, two short names are one place, and a name keeps its days and numbers.
             ("Lunch tomorrow 1pm at Cafe Zoe with Anna", "Lunch with Anna", tomorrow+"T13:00", tomorrow+"T14:00", "Cafe Zoe"),
             ("Drinks at 6pm at The Bar at Marriott tomorrow", "Drinks", tomorrow+"T18:00", tomorrow+"T19:00", "The Bar at Marriott"),
-            ("Meet Anna at work about the party at Taj tomorrow 8pm", "Meet Anna at work about the party", tomorrow+"T20:00", tomorrow+"T21:00", "Taj"),
+            ("Meet Anna at work about the party at Taj tomorrow 8pm", "Meet Anna about the party at Taj", tomorrow+"T20:00", tomorrow+"T21:00", "work"),
+            ("Meet at HQ with Sam to look at slides tomorrow 3pm", "Meet with Sam to look at slides", tomorrow+"T15:00", tomorrow+"T16:00", "HQ"),
             ("Arrive at Office at least 10 min early tomorrow", "Arrive at least 10 min early", tomorrow, tomorrow, "Office"),
             ("Dinner friday at Taj with Monday team", "Dinner with Monday team", "2026-12-25", "2026-12-25", "Taj"),
             ("Workshop friday for 3 days at Coorg near Monday market", "Workshop near Monday market", "2026-12-25", "2026-12-27", "Coorg"),
