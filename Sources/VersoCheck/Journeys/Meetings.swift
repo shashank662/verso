@@ -10,7 +10,7 @@ final class PretendWispr {
         let folder = controller.engine.checker.wispr
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         db = try Database(path: folder.appending(path: "flow.sqlite").path)
-        try db.execute("CREATE TABLE Meetings (id TEXT, title TEXT, createdAt DATETIME, isDeleted INT DEFAULT 0, summary TEXT, summaryReady INT DEFAULT 1, recordedMs INT, shareSlug TEXT, speakerMap TEXT)")
+        try db.execute("CREATE TABLE IF NOT EXISTS Meetings (id TEXT, title TEXT, createdAt DATETIME, isDeleted INT DEFAULT 0, summary TEXT, summaryReady INT DEFAULT 1, recordedMs INT, shareSlug TEXT, speakerMap TEXT)")
     }
 
     func meet(_ id: String, _ title: String, ago minutes: Double, _ notes: String) throws {
