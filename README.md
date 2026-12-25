@@ -150,6 +150,8 @@ Your codes for Pushover and the key are kept in the login Keychain, like the tok
 
 **Picture.** Any picture or animation works too: GIF, WebP, APNG, HEIC, PNG, JPEG, SVG or PDF. In Settings you can take its background away, cut it to a circle, or give it a cartoon finish.
 
+**On the lock screen.** Switch it on in Settings, under Icon, and he stays where you put him when you lock your Mac. Only the figure shows. Nothing you wrote down or heard about goes with him. macOS has no official way to do this, so a later version may take it away again. Then he simply isn’t there.
+
 **Animations.** Every occasion can have its own: a bug fixed, a reminder ringing, each kind of watch, and so on. Settings, Animations has a slot for each. It takes an animation, a still picture, or a sprite sheet on plain green, blue or magenta. Verso finds the grid, removes the backdrop, evens out small wobbles, and keeps the figure the same size in all of them. An idle sheet becomes a figure that takes three quiet breaths in fifteen seconds. The chest fills, the shoulders follow and the head barely moves. On Macs that support it, seven drawings are enough for a smooth move. Your Mac draws the pictures in between for next time. "Copy one prompt for all of them" gives you the text for an image generator, which is also in [Support/animation-prompts.md](Support/animation-prompts.md). Without an animation, the figure makes a small hop.
 
 **Theme.** Tokyo Night to start with, or Catppuccin, Rosé Pine, Flexoki, Kanagawa, Everforest and Verso's own, each light and dark. Windows follow the Liquid Glass slider in System Settings, Appearance, also while they are open. Or set your own opacity, down to clear glass. It changes what is behind the words, never the colours of the theme.

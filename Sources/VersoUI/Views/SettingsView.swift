@@ -64,6 +64,11 @@ struct SettingsView: View {
                         FilterChip(title: "When I point at it", isOn: prefs.motion == .hover) { prefs.motion = .hover }
                         FilterChip(title: "Never", isOn: prefs.motion == .never) { prefs.motion = .never }
                     }
+                    if SkyLight.shared != nil {
+                        row("On the lock screen", note: "Only the figure. Nothing you wrote down, and nothing that came in.") {
+                            Toggle("On the lock screen", isOn: $prefs.staysWhenLocked).labelsHidden().toggleStyle(SwitchStyle())
+                        }
+                    }
                 }
                 section("Animations") {
                     Text("Give each occasion its own. Drop a sprite sheet on plain green, a GIF or a picture on a slot. An image generator such as Gemini can draw the sheets: each slot has a button that copies its prompt.")
