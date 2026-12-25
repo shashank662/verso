@@ -105,8 +105,9 @@ final class MotionPolicy {
 
     init(onChange: @escaping (Bool) -> Void) { self.onChange = onChange }
 
-    func start(window: NSWindow) {
-        let workspace = NSWorkspace.shared.notificationCenter, center = NotificationCenter.default
+    func start(window: NSWindow?, workspace: NotificationCenter = NSWorkspace.shared.notificationCenter) {
+        isScreenOn = CGDisplayIsAsleep(CGMainDisplayID()) == 0
+        let center = NotificationCenter.default
         on(workspace, NSWorkspace.screensDidSleepNotification) { $0.isScreenOn = false }
         on(workspace, NSWorkspace.screensDidWakeNotification) { $0.isScreenOn = true }
         on(workspace, NSWorkspace.sessionDidResignActiveNotification) { $0.isSessionActive = false }
@@ -114,7 +115,10 @@ final class MotionPolicy {
         on(workspace, NSWorkspace.accessibilityDisplayOptionsDidChangeNotification) { _ in }
         on(center, .NSProcessInfoPowerStateDidChange) { _ in }
         on(center, ProcessInfo.thermalStateDidChangeNotification) { _ in }
-        on(center, NSWindow.didChangeOcclusionStateNotification, window) { [weak window] in $0.isVisible = window?.occlusionState.contains(.visible) ?? true }
+        // Occlusion only means something on the desktop.
+        if let window {
+            on(center, NSWindow.didChangeOcclusionStateNotification, window) { [weak window] in $0.isVisible = window?.occlusionState.contains(.visible) ?? true }
+        }
         update()
     }
 

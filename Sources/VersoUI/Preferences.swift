@@ -91,6 +91,7 @@ public final class Preferences {
     var looksInward: Bool { didSet { store.set("icon.inward", looksInward ? "1" : "0") } }
     var iconSize: Double { didSet { saveSoon("icon.size", String(iconSize)) } }
     var motion: Motion { didSet { store.set("icon.motion", motion.rawValue) } }
+    var staysWhenLocked: Bool { didSet { store.set("icon.locked", staysWhenLocked ? "1" : "0") } }
     var place: IconPlace? { didSet { if place != oldValue { saveSoon("icon.place", encoded(place)) } } }
 
     var theme: Palette.ID { didSet { store.set("look.theme", theme.rawValue) } }
@@ -190,6 +191,7 @@ public final class Preferences {
         let solid = store.setting("icon.opacity").flatMap(Double.init) ?? 1
         iconOpacity = min(max(solid.isFinite ? solid : 1, Self.opacities.lowerBound), Self.opacities.upperBound)
         motion = store.setting("icon.motion").flatMap(Motion.init) ?? .always
+        staysWhenLocked = flag("icon.locked", false)
         place = decoded("icon.place")
         theme = store.setting("look.theme").flatMap(Palette.ID.init) ?? .tokyoNight
         appearance = store.setting("look.appearance").flatMap(Appearance.init) ?? .system

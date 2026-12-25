@@ -19,6 +19,7 @@ public final class Controller {
     let model: AppModel
     let notifier: any Notifier
     let iconWindow: IconWindow
+    let lockScreen = LockScreen()
     private(set) var panel: FloatingPanel?
     private(set) var bubble: SpeechWindow?
     private(set) var capture: FloatingPanel?
@@ -96,7 +97,10 @@ public final class Controller {
         // A test must never ask anybody anything either.
         model = AppModel(store: store, engine: engine, prefs: prefs, voice: voice, ask: AskDesk(store: store, prefs: prefs, line: line ?? (isTest ? DeadLine() : AssistantTools(home: home))), phone: phone)
         iconWindow = IconWindow(size: prefs.iconSize)
-        if !isTest { model.calendars.source = SystemCalendars() }
+        if !isTest {
+            model.calendars.source = SystemCalendars()
+            lockScreen.lift = { SkyLight.shared?.lift($0) == true }
+        }
     }
 
     /// The app as installed.
@@ -151,6 +155,7 @@ public final class Controller {
         isLeaving = true
         engine.stop()
         isStopped = true
+        lockScreen.hide()
         smoothing?.stop()
         stopTrying()
         actLoad?.cancel()
@@ -177,9 +182,10 @@ public final class Controller {
 
     private func connect() {
         let icon = iconWindow.icon
-        icon.onClick = { [weak self] in self?.togglePanel() }
+        icon.onClick = { [weak self] in self?.lockScreen.check(); self?.togglePanel() }
         icon.onDragStart = { [weak self] in
             guard let self else { return }
+            lockScreen.check()
             closePanel(); makeWay(briefly: true); putWindowsAway(); clearScenery()
             isCarried = true
             perform([.held], else: nil)
@@ -187,14 +193,14 @@ public final class Controller {
         icon.onMoved = { [weak self] in self?.iconMoved() }
         // Past the middle he turns at once, and not only when he has landed.
         icon.onTravel = { [weak self] in self?.faceIcon() }
-        icon.onHover = { [weak self] isHovering in self?.motion?.isHovering = isHovering; self?.prepare(isHovering); if isHovering { self?.wakeUp() } }
+        icon.onHover = { [weak self] isHovering in self?.motion?.isHovering = isHovering; self?.prepare(isHovering); if isHovering { self?.lockScreen.check(); self?.wakeUp() } }
         icon.onPicture = { [weak self] in self?.useIcon($0) }
         icon.onFolder = { [weak self] in self?.learnMoves(in: $0) }
         icon.onText = { [weak self] text in
             guard let self else { return }
             if model.addIdea(text) { say(SpeechNote(title: "Saved to Ideas", text: WatchJudge.clip(text, to: 120), lasts: 3, sign: Pose.idea.symbol)) }
         }
-        icon.makeMenu = { [weak self] in self?.menu() ?? NSMenu() }
+        icon.makeMenu = { [weak self] in self?.lockScreen.check(); return self?.menu() ?? NSMenu() }
 
         model.closePanel = { [weak self] in self?.closePanel() }
         // The window stays exactly as it is, whichever tab is open.
@@ -383,7 +389,8 @@ public final class Controller {
         observe({ [prefs.poses, prefs.motion] }) { $0.planMoves() }
         observe({ [prefs.iconBackground, prefs.isCartoon] }) { $0.loadIcon() }
         iconWindow.icon.opacity = prefs.iconOpacity
-        observe({ [prefs.iconOpacity] }) { $0.iconWindow.icon.opacity = prefs.iconOpacity }
+        observe({ [prefs.iconOpacity] }) { $0.iconWindow.icon.opacity = prefs.iconOpacity; $0.lockScreen.refresh($0.iconWindow) }
+        observe({ [prefs.staysWhenLocked] }) { if !prefs.staysWhenLocked { $0.lockScreen.hide() } }
         iconWindow.icon.mayHop = prefs.motion != .never
         observe({ [prefs.motion] }) { $0.motionChanged() }
         observe({ [prefs.theme, prefs.appearance, prefs.accentFromIcon, prefs.opacity] }) { $0.applyLook() }
@@ -443,6 +450,7 @@ public final class Controller {
     private func motionChanged() {
         reducedMotion = Motion.isReduced
         motion?.motion = prefs.motion
+        lockScreen.motion?.motion = prefs.motion
         iconWindow.icon.mayHop = prefs.motion != .never
         // A new act may already be loading. It checks the current setting before taking the stage.
         speakingUntil = .distantPast
@@ -454,6 +462,12 @@ public final class Controller {
             iconWindow.icon.setListening(true)
             perform([.listening], else: nil)
         }
+    }
+
+    func lockChanged(_ isLocked: Bool) {
+        guard isLocked else { lockScreen.unlock(); return }
+        guard prefs.staysWhenLocked, iconWindow.isVisible, !isStopped else { lockScreen.hide(); return }
+        lockScreen.show(iconWindow, movement: prefs.motion)
     }
 
     private func observeSystem() {
@@ -473,9 +487,10 @@ public final class Controller {
         }
         on(.default, [.NSCalendarDayChanged, .NSSystemClockDidChange, .NSSystemTimeZoneDidChange]) { $0.planReminders(rebuild: true); $0.lookAtClock(); $0.engine.hoursChanged(); $0.tidyOncePerDay(); $0.celebrate() }
         // macOS tells everybody when the screen is locked and when it is not any more.
-        on(DistributedNotificationCenter.default(), [Notification.Name("com.apple.screenIsLocked")]) { $0.leftAt = .now; $0.phone.look(isGone: true) }
+        on(DistributedNotificationCenter.default(), [Notification.Name("com.apple.screenIsLocked")]) { $0.leftAt = .now; $0.phone.look(isGone: true); $0.lockChanged(true) }
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.screensDidSleepNotification]) { $0.phone.look(isGone: true) }
         on(DistributedNotificationCenter.default(), [Notification.Name("com.apple.screenIsUnlocked")]) { controller in
+            controller.lockChanged(false)
             // Once the desktop is there to be seen.
             Task { try? await Task.sleep(for: .seconds(1.5)); controller.celebrate(); controller.welcomeBack() }
         }
@@ -560,6 +575,8 @@ public final class Controller {
     }
 
     private func faceIcon(animated: Bool = true) {
+        // On the lock screen he already stands where he will land.
+        defer { if !iconWindow.icon.isHeld { lockScreen.refresh(iconWindow) } }
         guard let screen = iconScreen else { return }
         let right = Placement.onRight(iconWindow.pictureFrame, in: screen.frame, was: onRight)
         onRight = right
@@ -1124,6 +1141,7 @@ public final class Controller {
         closePanel()
         closeCapture()
         clearScenery()
+        lockScreen.hide()
         iconWindow.orderOut(nil)
         putWindowsAway()
         updatePill()

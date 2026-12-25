@@ -1,0 +1,199 @@
+import AppKit
+@testable import VersoCore
+@testable import VersoUI
+
+/// A manual check of the private calls. One invisible point, never the figure or any other app window.
+@MainActor
+func sky() throws {
+    typealias Level = @convention(c) (Int32, UInt64) -> Int32
+    typealias Spaces = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
+    typealias Destroy = @convention(c) (Int32, UInt64) -> Int32
+    guard let sky = SkyLight.shared,
+          let level = SkyLight.symbol("SLSSpaceGetAbsoluteLevel", as: Level.self),
+          let spaces = SkyLight.symbol("SLSCopySpacesForWindows", as: Spaces.self),
+          let destroy = SkyLight.symbol("SLSSpaceDestroy", as: Destroy.self) else { throw CheckProblem("SkyLight unavailable") }
+    let point = FloatingPanel(size: CGSize(width: 1, height: 1))
+    point.takesKeys = false
+    point.alphaValue = 0
+    point.ignoresMouseEvents = true
+    point.canBecomeVisibleWithoutLogin = true
+    point.orderFrontRegardless()
+    defer {
+        point.close()
+        if sky.space != 0 { _ = destroy(sky.connection, sky.space) }
+    }
+    guard sky.lift(point) else { throw CheckProblem("SkyLight couldn’t lift the window") }
+    let height = level(sky.connection, sky.space)
+    // 7 lists ordinary spaces only. Include the space above the lock screen too.
+    let list = spaces(sky.connection, 15, [point.windowNumber] as CFArray)?.takeRetainedValue() as? [NSNumber]
+    let found = list?.contains(NSNumber(value: sky.space)) == true
+    print("sky: level \(height), window in space: \(found)")
+    guard height == 400, found else { throw CheckProblem("Wrong level or missing window") }
+}
+
+extension Drive {
+    static func locked() async throws {
+        let controller = try await makeController(demo: false), prefs = controller.prefs, home = controller.store.home
+        let original = controller.iconWindow, icon = original.icon, screen = NSScreen.screens[0]
+        let lock = controller.lockScreen, workspace = NotificationCenter()
+        defer { Motion.reducedForTests = nil; finish(controller) }
+        Motion.reducedForTests = false
+        // Keep even the wake messages inside this one test.
+        lock.workspace = workspace
+        lock.isLocked = { true }
+        var lifted: [IconWindow] = []
+        lock.lift = { window in
+            expect(window !== original && window.isVisible && window.windowNumber > 0, "only a numbered double is lifted")
+            lifted.append(window)
+            return true
+        }
+        func visible() -> [IconWindow] { NSApp.windows.compactMap { $0 as? IconWindow }.filter { $0 !== original && $0.isVisible } }
+        func badge(_ view: IconView) -> CALayer? { view.layer?.sublayers?.first { $0.sublayers?.first is CATextLayer } }
+        func day(_ n: Int) -> Date { Due(text: "2026-12-\(n)")!.date(calendar: controller.store.calendar) }
+        func drawing(_ height: CGFloat) -> CGImage { Sheets.draw(1, 1, count: 1, size: CGSize(width: 140, height: 160), backdrop: .clear, tall: height) }
+        try FileManager.default.createDirectory(at: home.icon, withIntermediateDirectories: true)
+        try SpriteSheet.write([(drawing(0.7), 1)], to: home.icon.appending(path: "blue.rest.png"))
+        try SpriteSheet.write([(drawing(0.8), 1)], to: home.icon.appending(path: "hat.png"))
+        prefs.add(Persona(name: "Blue", file: "blue.rest.png", poses: ["christmas": "hat.png"]))
+        prefs.become("Blue")
+        prefs.iconOpacity = 0.53
+        prefs.wrapsUp = false
+        prefs.panelSize = Preferences.smallestPanel
+        controller.start(now: day(18))
+        prefs.iconSize = 88
+        await eventually("the sheet faces in from the right") { icon.size == 88 && icon.isTurned && original.frame.midX > screen.frame.midX }
+        controller.lockChanged(true)
+        expect(!prefs.staysWhenLocked && lifted.isEmpty && visible().isEmpty, "off to start with")
+        if SkyLight.shared != nil {
+            controller.showPanel(.ideas, settings: true)
+            guard let panel = controller.panel else { return expect(false, "Settings opened") }
+            await eventually("Settings at its smallest") { !panel.isTravelling && panel.frame.size == Preferences.smallestPanel }
+            let hands = Hands(window: panel)
+            await hands.click("On the lock screen", role: "AXCheckBox")
+            await eventually("the switch turns it on") { prefs.staysWhenLocked }
+            controller.closePanel()
+        } else { prefs.staysWhenLocked = true }
+
+        for n in 1...3 { _ = try await alert(controller, "Private \(n)") }
+        await eventually("three alerts on the original") { controller.model.waiting == 3 && badge(icon)?.isHidden == false }
+        icon.setListening(true)
+        original.perform(try Act.load(home.icon.appending(path: "hat.png"), size: icon.size, scale: 2, takingOverFrom: icon.stance), rounds: nil)
+        original.speak(for: 1)
+        expect(original.isPerforming && icon.isAway && icon.isTalking, "the original is busy speaking on stage")
+        controller.lockChanged(true)
+        controller.lockChanged(true)
+        guard let copy = lifted.first else { return expect(false, "a double comes up") }
+        let other = copy.icon
+        func samePicture() -> Bool { icon.art.contents != nil && (icon.art.contents as AnyObject?) === (other.art.contents as AnyObject?) && other.art !== icon.art }
+        expect(lifted.count == 1 && visible() == [copy] && original.isVisible, "a second lock still leaves just one double")
+        expect(copy.pictureFrame == original.anchor && other.size == 88 && other.isTurned && samePicture(), "the same sheet at the same place, size and turn")
+        expect(other.currentOpacity == 0.53 && other.turn.superlayer?.opacity == other.currentOpacity, "the chosen opacity reaches the picture")
+        expect(Shell2.passesClicks[ObjectIdentifier(copy)] == true && copy.canBecomeVisibleWithoutLogin && !copy.takesKeys, "clicks go through and it never asks for keys")
+        expect(copy.title.isEmpty && !copy.isAccessibilityElement() && !other.isAccessibilityElement(), "no title or accessible button")
+        expect(badge(other)?.isHidden == true && other.layer?.sublayers?.contains { $0 is CAShapeLayer && !$0.isHidden } == false, "neither a number nor a recording ring")
+        expect(!copy.isPerforming && !other.isAway && !other.isTalking && (copy.childWindows ?? []).isEmpty, "only the resting figure")
+        original.endPerformance()
+        icon.setListening(false)
+
+        func breathes() -> Bool { other.art.animation(forKey: "frames") != nil && other.art.animation(forKey: "weight") != nil }
+        expect(breathes(), "Always breathes, even in an invisible test window")
+        for choice in [Preferences.Motion.never, .hover] {
+            prefs.motion = choice
+            await eventually("holds still with \(choice)") { other.art.animationKeys()?.isEmpty != false }
+            prefs.motion = .always
+            await eventually("Always breathes again") { breathes() }
+        }
+        Motion.reducedForTests = true
+        workspace.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        expect(other.art.animationKeys()?.isEmpty != false, "Reduce Motion stops it")
+        Motion.reducedForTests = false
+        workspace.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        expect(breathes(), "movement returns")
+        workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        expect(!breathes(), "no movement with the display off")
+        workspace.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+        expect(breathes() && copy.isVisible, "waking to the lock screen")
+
+        prefs.persona.isReversed = true
+        await eventually("follows a turn in place") { !icon.isTurned && !other.isTurned }
+        prefs.place = IconPlace(display: Placement.id(of: screen), fromRight: false, fromTop: false, x: 70, y: 120)
+        let before = copy.frame
+        controller.placeIcon()
+        expect(copy.frame != before && copy.frame == original.frame && other.isTurned == icon.isTurned, "follows the desktop after a display change")
+        controller.celebrate(now: day(23))
+        await eventually("midnight brings the same outfit") { icon.outfitExtent != nil && other.outfitExtent == icon.outfitExtent && samePicture() && copy.figure == original.figure }
+        controller.chooseSpider()
+        func pins(_ layer: CALayer) -> Int { (layer.contents == nil ? 0 : 1) + (layer.sublayers ?? []).reduce(0) { $0 + pins($1) } }
+        expect(icon.art is MascotLayer && other.art is MascotLayer && pins(icon.art) > 0 && pins(other.art) == pins(icon.art), "the spider takes over wearing the same pin")
+        expect(!other.isTurned && other.currentOpacity == 0.53 && copy.frame == original.frame && lifted.count == 1, "still in place, with the spider’s own facing")
+
+        var closed = false
+        let token = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: copy, queue: .main) { _ in
+            MainActor.assumeIsolated { closed = true }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+        controller.lockChanged(false)
+        await pause(550)
+        expect(copy.isVisible && !closed, "stays through the fade")
+        await pause(300)
+        expect(closed && !copy.isVisible && visible().isEmpty, "closed after seven tenths of a second")
+        original.orderOut(nil)
+        controller.lockChanged(true)
+        expect(lifted.count == 1 && visible().isEmpty, "no stand-in for a hidden icon")
+        controller.unhide()
+        icon.displays = { [screen.frame] }
+        let start = CGPoint(x: original.frame.midX, y: original.frame.midY)
+        icon.press(at: start, time: 1)
+        icon.drag(to: CGPoint(x: start.x + 80, y: start.y), at: 1.04)
+        icon.release(clicks: 1, at: 1.041)
+        controller.lockChanged(true)
+        guard let flying = lifted.last else { return expect(false, "a double in flight") }
+        expect(icon.destination != nil && original.pictureFrame != original.anchor && abs(flying.pictureFrame.minX - original.anchor.minX) <= 0.5 && flying.pictureFrame.minY == original.anchor.minY, "during a throw it stands where he will land")
+        expect(flying.icon.art is MascotLayer && pins(flying.icon.art) > 0 && flying.icon.currentOpacity == 0.53, "a fresh double of the dressed spider")
+        icon.land()
+        controller.lockChanged(false)
+        await pause(100)
+        controller.lockChanged(true)
+        await pause(760)
+        expect(lifted.count == 2 && visible() == [flying], "locking again cancels the departure without a second window")
+
+        let actions: [(String, () -> Void)] = [
+            ("hover", { icon.point(at: true); icon.point(at: false) }),
+            ("click", { icon.onClick() }),
+            ("drag", { icon.onDragStart(); icon.onMoved() }),
+            ("display wake", { workspace.post(name: NSWorkspace.screensDidWakeNotification, object: nil) }),
+            ("wake", { workspace.post(name: NSWorkspace.didWakeNotification, object: nil) }),
+            ("active session", { workspace.post(name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil) }),
+        ]
+        for (name, action) in actions {
+            lock.isLocked = { true }
+            controller.lockChanged(true)
+            action()
+            expect(visible().count == 1, "\(name) leaves the locked figure alone")
+            lock.isLocked = { false }
+            action()
+            expect(visible().isEmpty, "\(name) catches a lost unlock")
+        }
+        lock.isLocked = { true }
+        let lift = lock.lift, count = lifted.count
+        lock.lift = { _ = lift($0); return false }
+        controller.lockChanged(true)
+        expect(lifted.count == count + 1 && lifted.last?.isVisible == false && visible().isEmpty && original.isVisible, "a failed lift takes only the double away")
+        lock.lift = lift
+        controller.lockChanged(true)
+        expect(visible().count == 1, "the next lock tries again")
+        prefs.staysWhenLocked = false
+        await eventually("turning the switch off closes a double left behind") { visible().isEmpty }
+        prefs.staysWhenLocked = true
+        controller.lockChanged(true)
+        expect(visible().count == 1, "on again for the next lock")
+        controller.stop()
+        expect(visible().isEmpty, "quitting takes it away")
+        controller.lockChanged(true)
+        expect(visible().isEmpty && lifted.count == count + 3, "no late lock can bring it back")
+        original.orderOut(nil)
+        let again = try await makeController(demo: false, at: home)
+        expect(again.prefs.staysWhenLocked && again.store.setting("icon.locked") == "1", "the switch stays on across a restart")
+        again.stop()
+    }
+}
