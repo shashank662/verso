@@ -23,7 +23,7 @@ public struct Checker: Sendable {
     /// `known` is what the watch remembers from last time.
     public func check(_ source: WatchSource, headers: [String: String] = [:], etag: String? = nil, known: WatchState = WatchState()) async -> CheckResult {
         let result = await look(source, headers, etag, known)
-        if case .notion = source { return result }    // Never discard Notion’s Retry-After.
+        if case .notion = source, case .down(_, .some) = result { return result }    // Never discard Notion’s Retry-After.
         guard case .down = result, let address = source.address, let host = Fetcher.webURL(address)?.host(), !Self.isLocal(host) else { return result }
         return await isOnline() ? result : .offline
     }

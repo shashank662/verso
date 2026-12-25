@@ -8,6 +8,7 @@ public struct Notion: Sendable {
     public static let maxDatabases = 20
     static let maxPages = 200, commentPages = 15
     private static let batch = 100, maxComments = 300
+    private static let commentLimit = "Verso checks comments on your \(commentPages) most recently edited pages."
     private static let unreadable = "Notion’s answer was incomplete. Try again in a moment"
 
     public struct Choice: Hashable, Codable, Identifiable, Sendable {
@@ -32,6 +33,8 @@ public struct Notion: Sendable {
     public struct Page: Hashable, Codable, Identifiable, Sendable {
         public let id: String, database: String, title: String, link: String, status: String?, due: String?
         let edited: Date, mine: Bool, editedByMe: Bool, closed: Bool
+        /// nil on older watches. An empty value means the page had no deadline.
+        var originalDue: String?
         public var deadline: Due? { due.flatMap(Due.init(text:)) }
         public var key: String { Notion.key(id) }
     }
@@ -266,7 +269,7 @@ extension Notion {
     private struct Record: Decodable {
         struct Value: Decodable {
             struct Option: Decodable { let id: String?, name: String }
-            struct Deadline: Decodable { let start: String }
+            struct Deadline: Decodable { let start: String, time_zone: String? }
             let type: String, title: [Text]?, people: [Person]?, status: Option?, select: Option?, checkbox: Bool?, date: Deadline?
             private enum Keys: String, CodingKey { case type, title, people, status, select, checkbox, date }
             init(from decoder: Decoder) throws {
@@ -292,9 +295,20 @@ extension Notion {
         return date
     }
 
-    private static func deadline(_ text: String) throws -> String {
-        guard text.utf8.count <= 50 else { throw Problem() }
-        if text.contains("T") { return try Due(instant(text), hasTime: true, calendar: .current.gregorian).text }
+    private static func deadline(_ field: Record.Value.Deadline) throws -> String {
+        let text = field.start
+        guard text.utf8.count <= 50, (field.time_zone?.utf8.count ?? 0) <= 100 else { throw Problem() }
+        if text.contains("T") {
+            if let name = field.time_zone, !text.contains(/[Zz]|[+-][0-9]{2}:?[0-9]{2}$/) {
+                guard let match = text.wholeMatch(of: /([0-9-]+T[0-9:]+)(?:\.[0-9]+)?/),
+                      let local = Due(text: String(match.1)), local.hasTime else { throw Problem() }
+                guard let zone = TimeZone(identifier: name) else { return String(local.text.prefix(10)) }
+                var calendar = Calendar(identifier: .gregorian)
+                calendar.timeZone = zone
+                return Due(local.date(calendar: calendar), hasTime: true, calendar: .current.gregorian).text
+            }
+            return try Due(instant(text), hasTime: true, calendar: .current.gregorian).text
+        }
         guard let due = Due(text: text) else { throw Problem() }
         return due.text
     }
@@ -330,16 +344,18 @@ extension Notion {
               !row.last_edited_by.id.isEmpty else { throw Problem() }
         let title = plain(parts, limit: 160)
         let link = pageID(row.url) == id ? row.url : "https://www.notion.so/" + id
+        let date = try value(columns.due)?.date
         return try Page(id: id, database: database.id, title: title.isEmpty ? "Untitled" : title, link: link, status: status,
-                        due: value(columns.due)?.date.map { try deadline($0.start) }, edited: instant(row.last_edited_time),
-                        mine: mine, editedByMe: row.last_edited_by.id == picks.person, closed: closed)
+                        due: date.map(deadline), edited: instant(row.last_edited_time),
+                        mine: mine, editedByMe: row.last_edited_by.id == picks.person, closed: closed,
+                        originalDue: date.map { $0.start + " " + ($0.time_zone ?? "") } ?? "")
     }
 
     /// Include recently finished pages too, or the last status change would disappear along with the page.
     /// An edit-only query would silently keep pages that have been unassigned or moved to the trash.
     private func pages(_ source: Choice, _ columns: Columns, _ picks: Picks, _ token: String, since: Date?) async throws -> (pages: [Page], seen: Set<String>, partial: Bool) {
-        let properties = [columns.assignee, columns.status, columns.due].compactMap { $0 }.map { "filter_properties=" + Self.encoded($0.id.removingPercentEncoding ?? $0.id) }
-        let path = "data_sources/\(source.id)/query" + (properties.isEmpty ? "" : "?" + properties.joined(separator: "&"))
+        let properties = ["title"] + [columns.assignee, columns.status, columns.due].compactMap { $0 }.map { Self.encoded($0.id.removingPercentEncoding ?? $0.id) }
+        let path = "data_sources/\(source.id)/query?" + properties.map { "filter_properties=" + $0 }.joined(separator: "&")
         var filters = [[String: Any]]()
         if picks.onlyMine, let who = columns.assignee {
             filters.append(["property": who.name, "people": ["contains": picks.personalToken ? "me" : picks.person]])
@@ -382,6 +398,9 @@ extension Notion {
 
     private func conversations(_ memory: inout Memory, _ picks: Picks, token: String, now: Date) async throws -> [Talk.Conversation] {
         var conversations = [Talk.Conversation](), names = [String: String]()
+        if memory.pages.count(where: \.mine) > Self.commentPages {
+            memory.warnings.append(Self.commentLimit)
+        }
         for page in memory.pages.lazy.filter(\.mine).prefix(Self.commentPages) {
             let result: ([Comment], Bool)
             do { result = try await list("comments?block_id=" + page.id, token: token, limit: Self.maxComments) }
@@ -441,7 +460,7 @@ extension Notion {
                         memory.warnings.append("“\(source.name)” has no people field. Switch off “Only what’s mine” to see it.")
                         continue
                     }
-                    let result = try await self.pages(source, columns, picks, token, since: old?.checked)
+                    let result = try await self.pages(source, columns, picks, token, since: old?.checked.map { $0 - GitLab.overlap })
                     pages += result.pages.filter { !$0.closed }
                     closed += result.pages.filter(\.closed)
                     if result.partial {
@@ -476,7 +495,7 @@ extension Notion {
             finding.conversations = talks
             // A token split over rich text fragments, or escaped in JSON, only appears after decoding.
             guard !GitLab.gives(away: token, finding), !memory.pages.contains(where: {
-                $0.title.contains(token) || $0.status?.contains(token) == true || $0.link.contains(token)
+                $0.title.contains(token) || $0.originalDue?.contains(token) == true || $0.status?.contains(token) == true || $0.link.contains(token)
             }), !memory.columns.values.contains(where: { fields in
                 [fields.assignee, fields.status, fields.due].compactMap { $0 }.contains { $0.name.contains(token) || $0.id.contains(token) }
             }) else { throw Problem() }
@@ -499,7 +518,7 @@ extension Notion {
             let database = picks.databases.first { $0.id == page.database }?.name ?? "Notion"
             var alert = AlertDraft(title: page.title, body: "", details: [Detail("Database", database)], link: page.link)
             if previous == nil || (page.mine && previous?.mine != true) {
-                guard !page.closed, !old.partial.contains(page.database) || page.edited >= (old.checked ?? .distantFuture) else { continue }
+                guard !page.closed, !old.partial.contains(page.database) || page.edited >= (old.checked.map { Calendar.current.dateInterval(of: .minute, for: $0)?.start ?? $0 } ?? .distantFuture) else { continue }
                 alert.title = (page.mine ? "New for you: " : "New in \(database): ") + page.title
                 alert.body = [page.status, due(page)].compactMap { $0 }.joined(separator: " · ")
                 if page.mine {
@@ -510,7 +529,7 @@ extension Notion {
             } else if let previous, page.mine {
                 var lines = [String]()
                 if previous.status != page.status { lines.append("\(previous.status ?? "No status") → \(page.status ?? "No status")") }
-                if previous.due != page.due { lines.append(due(page) ?? "Due date removed") }
+                if let original = previous.originalDue, original != page.originalDue { lines.append(due(page) ?? "Due date removed") }
                 guard !lines.isEmpty else { continue }
                 alert.body = lines.joined(separator: " · ")
             } else { continue }
@@ -532,7 +551,7 @@ extension Notion {
                                          details: due.dropFirst(4).map { Detail("Due today", $0.title) }, link: first.link))
             }
         }
-        for warning in memory.warnings where !old.warnings.contains(warning) {
+        for warning in memory.warnings where warning != commentLimit && !old.warnings.contains(warning) {
             alerts.append(AlertDraft(title: "Check Notion", body: warning, level: .warning))
         }
         guard let first = alerts.first else { return nil }

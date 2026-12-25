@@ -12,7 +12,18 @@ private enum Board {
     static func client(_ server: TestServer) -> Notion {
         let fetcher = Fetcher()
         return Notion { path, headers, body in
-            try await fetcher.send(server.url("/v1/" + path), headers: headers, post: body, redirects: false)
+            var reply = try await fetcher.send(server.url("/v1/" + path), headers: headers, post: body, redirects: false)
+            guard path.contains("/query"), var list = try? JSONSerialization.jsonObject(with: reply.body) as? [String: Any],
+                  var rows = list["results"] as? [[String: Any]] else { return reply }
+            let requested = URLComponents(string: path)?.queryItems?.filter { $0.name == "filter_properties" }.compactMap(\.value) ?? []
+            let ids = ["Name": "title", "Assignee": "a+b", "Status": "s", "Due": "d"]
+            for index in rows.indices {
+                guard let fields = rows[index]["properties"] as? [String: Any] else { continue }
+                rows[index]["properties"] = fields.filter { requested.contains(ids[$0.key] ?? $0.key) }
+            }
+            list["results"] = rows
+            reply.body = try JSONSerialization.data(withJSONObject: list)
+            return reply
         }
     }
     static func page(_ id: String = id, title: String = "Fix login", user: String = "person", status: String = "Open",
@@ -75,8 +86,68 @@ struct NotionTests {
         _ = await Board.look(line, &watch)
         let query = try #require(server.requests.first { $0.path.contains("/query") })
         let text = String(decoding: query.body, as: UTF8.self)
-        #expect(query.method == "POST" && query.path.contains("filter_properties=a%2Bb") && query.path.components(separatedBy: "filter_properties=").count == 4)
+        #expect(query.method == "POST" && query.path.contains("filter_properties=a%2Bb") && query.path.contains("filter_properties=title") && query.path.components(separatedBy: "filter_properties=").count == 5)
         #expect(text.contains("Assignee") && text.contains("person") && !text.contains("Watcher") && text.contains("group_does_not_equal"))
+    }
+
+    @Test func deadlinesInAnotherZone() async throws {
+        let server = try TestServer { _ in .text("") }, line = Board.client(server)
+        var watch = initial
+        for zone in ["America/Los_Angeles", "Nowhere/Unknown"] {
+            let row = Board.page(due: "2026-09-15T09:00:00").replacingOccurrences(of: #""start":"#, with: #""time_zone":"\#(zone)","start":"#)
+            Board.serve(server, row)
+            _ = await Board.look(line, &watch)
+            let due = try #require(watch.state.notion?.pages.first?.deadline)
+            if zone == "America/Los_Angeles" {
+                let instant = try Date("2026-09-15T16:00:00Z", strategy: .iso8601)
+                #expect(due == Due(instant, hasTime: true, calendar: .current.gregorian))
+            } else { #expect(due.text == "2026-09-15") }
+        }
+    }
+
+    @Test func sameDeadlineAfterAFlight() async throws {
+        let server = try TestServer { _ in .text("") }, line = Board.client(server)
+        var watch = initial
+        Board.serve(server, Board.page(due: "2030-01-02T09:00:00.000+05:30"))
+        _ = await Board.look(line, &watch)
+        // Simulate the previous display zone without changing the clock for other tests.
+        let data = try JSONEncoder().encode(watch.state)
+        let due = try #require(watch.state.notion?.pages.first?.due)
+        let moved = String(decoding: data, as: UTF8.self).replacingOccurrences(of: #""due":"\#(due)""#, with: #""due":"2030-01-02T00:01""#)
+        watch.state = try JSONDecoder().decode(WatchState.self, from: Data(moved.utf8))
+        #expect(await Board.look(line, &watch, at: 300) == nil)
+    }
+
+    @Test func finishedInTheMinuteOfTheLastLook() async throws {
+        let server = try TestServer { _ in .text("") }, line = Board.client(server)
+        var watch = initial
+        Board.serve(server, Board.page())
+        _ = await Board.look(line, &watch, at: 20)
+        let edited = Board.start.ISO8601Format()
+        server.answer { request in
+            let body = String(decoding: request.body, as: UTF8.self)
+            guard let since = body.firstMatch(of: /on_or_after":"([^"]+)"/)?.1, edited >= String(since) else { return .text(Board.batch()) }
+            return .text(Board.batch(Board.page(status: "Done").replacingOccurrences(of: "2026-01-01T13:00:00.000Z", with: edited)))
+        }
+        #expect(await Board.look(line, &watch, at: 320)?.body.contains("Done") == true)
+        #expect(watch.state.notion?.pages.isEmpty == true)
+        #expect(await Board.look(line, &watch, at: 620) == nil)
+    }
+
+    @Test func offline() async throws {
+        let server = try TestServer { _ in .hangUp }
+        let line = Notion { _, _, _ in throw FetchFailure.failed("The address couldn’t be found") }
+        let checker = Checker(onlineProbe: server.url("/probe"), notion: line)
+        #expect(await checker.check(initial.source, headers: headers) == .offline)
+    }
+
+    @Test func commentLimitIsVisible() async throws {
+        let server = try TestServer { _ in .text("") }
+        var watch = initial
+        Board.serve(server, (0...Notion.commentPages).map { Board.page(String(format: "%032d", $0)) }.joined(separator: ","))
+        _ = await Board.look(Board.client(server), &watch)
+        #expect(watch.state.notion?.warnings.first?.contains("15") == true)
+        #expect(server.requests.count { $0.path.contains("comments") } == Notion.commentPages)
     }
 
     @Test func changesAndDepartures() async throws {
