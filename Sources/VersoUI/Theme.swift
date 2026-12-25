@@ -608,12 +608,13 @@ struct Composer<Trailing: View>: View {
     let submit: () -> Void
     @ViewBuilder var trailing: Trailing
     @FocusState private var isFocused: Bool
+    @State private var asked = 0
     @Environment(\.accent) private var accent
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 6) {
             Field(prompt, shorter: shorter, text: $text, axis: .vertical)
-                .keepsText(text, when: isFocused)
+                .keepsText(text, when: isFocused, asked: asked)
                 .textFieldStyle(.plain).font(.system(size: 14.5)).lineLimit(1...7)
                 .focused($isFocused)
                 .onSubmit(submit)
@@ -628,7 +629,7 @@ struct Composer<Trailing: View>: View {
         .onChange(of: focusRequest) {
             // Let go first: after the window was closed, the field may believe it still has the keyboard when it doesn't.
             isFocused = false
-            Task { isFocused = true }
+            Task { isFocused = true; asked += 1 }
         }
     }
 }
@@ -711,8 +712,11 @@ extension View {
 
     /// macOS selects everything in a field that is given the keyboard, so the next key would wipe out what was there.
     /// This puts the cursor behind the last character instead. A click into the middle of the text is left alone.
-    func keepsText(_ text: String, when isFocused: Bool) -> some View {
-        task(id: isFocused) {
+    ///
+    /// `asked` counts how often the field was given the keyboard anew. When it lets go and takes it again in one moment, SwiftUI
+    /// sees no change, and macOS selects everything all the same.
+    func keepsText(_ text: String, when isFocused: Bool, asked: Int = 0) -> some View {
+        task(id: isFocused ? asked : -1) {
             guard isFocused, !text.isEmpty else { return }
             // macOS does it once. Whatever is selected after that was selected by hand.
             for wait in [0, 25, 60] {

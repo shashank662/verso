@@ -240,14 +240,13 @@ extension Drive {
         expect((controller.notifier as! FakeNotifier).posted.isEmpty && controller.bubble?.isVisible == true && controller.notes[0].lasts == nil && controller.notes[0].choices.isEmpty, "Verso says it himself, and waits until it is closed")
 
         // Another one is added in System Settings. Nobody starts anything again.
-        let looks = mac.looks, start = ContinuousClock.now
+        let looks = mac.looks
         mac.change { mac.accounts = [google, office] }
-        for i in 1...20 { mac.change { mac.events.append(event("Meeting \(i)", "2026-12-22T1\(i % 10):00", in: office)) }; await pause(2) }
+        // All of them in one moment, however busy this Mac is.
+        for i in 1...20 { mac.change { mac.events.append(event("Meeting \(i)", "2026-12-22T1\(i % 10):00", in: office)) } }
         await eventually("an account that was just added shows up by itself") { desk.accounts == [google, office] && desk.newAccounts == [office] }
         await pause(200)
-        // Once for the first and once for what followed. On a busy Mac the twenty take longer, so there may be a few more.
-        let most = 2 + Int((ContinuousClock.now - start - .milliseconds(500)) / desk.patience) / 2
-        expect(mac.looks - looks <= max(2, min(most, 10)), "many changes in a row are read together", "\(mac.looks - looks) of at most \(most)")
+        expect(mac.looks - looks <= 2, "many changes in a row are read together", "\(mac.looks - looks) times")
         mac.change { mac.events.append(event("Ben's birthday", "2026-12-21", in: office)) }
         await pause(220)
         await pick("Work")
@@ -446,10 +445,11 @@ extension Drive {
         expect(desk.accounts.count == 3 && desk.newAccounts.isEmpty && titles == ["In a week: Vik’s birthday"], "given again, everything is as it was", "\(titles)")
         expect(mac.asked == 4, "and in all this time macOS only asked when the button was pressed", "\(mac.asked)")
 
-        // Calendars that never come to rest. At the usual pace it would be 25 times.
-        let busy = mac.looks, end = Date.now.addingTimeInterval(1.5)
-        while .now < end { mac.change {}; await pause(8) }
-        expect(mac.looks - busy <= 12, "are read less and less often", "\(mac.looks - busy) times")
+        // Calendars that never come to rest. At the usual pace it would be 25 times, or more where this takes longer.
+        let busy = mac.looks, start = ContinuousClock.now
+        while ContinuousClock.now - start < .seconds(1.5) { mac.change {}; await pause(8) }
+        let usual = Int((ContinuousClock.now - start) / desk.patience)
+        expect(mac.looks - busy <= usual / 2, "are read less and less often", "\(mac.looks - busy) times instead of \(usual)")
         finish(controller)
         mac.change { mac.events = [] }
         let last = mac.looks

@@ -29,6 +29,21 @@ extension Drive {
         expect(kept == "New and important words", "and are saved once there is room again", kept)
     }
 
+    /// The shortcut for a page that is open already gives the field the keyboard anew. macOS then selects everything in it.
+    static func askedAgain() async throws {
+        let (controller, hands) = try await open(.ideas)
+        defer { finish(controller) }
+        await pause(300)
+        await hands.type("Half a thought")
+        var selected = 0
+        for _ in 0..<14 {
+            controller.showPanel(.ideas)
+            await pause(200)
+            if (hands.window.firstResponder as? NSTextView)?.selectedRange() != NSRange(location: 14, length: 0) { selected += 1 }
+        }
+        expect(selected == 0, "asked for again, an unfinished text goes on where it ended", "\(selected) of 14 times it didn’t")
+    }
+
     /// Small fields, while nothing can be saved. In an invisible panel of the harness: a real popover would take the keyboard.
     static func failedSmallFields() async throws {
         let controller = try await makeController(demo: false), store = controller.store
