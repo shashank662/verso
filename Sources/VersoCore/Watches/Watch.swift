@@ -481,7 +481,8 @@ public enum WatchJudge {
             var steps = changed ? [:] : (old.waitingSteps ?? [:]).filter { remembered.contains($0.key) }
             for item in all {
                 guard let name = item.waitingStep else { continue }
-                if let previous = steps[item.id], name != previous { advances.insert(item.id) }
+                // On GitLab, another entry with the same news says it.
+                if let previous = steps[item.id], name != previous, forge == .github || !item.isLate { advances.insert(item.id) }
                 steps[item.id] = name
             }
             state.waitingSteps = steps.isEmpty ? nil : steps

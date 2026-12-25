@@ -285,11 +285,14 @@ public enum GitLab {
 
     /// A pipeline that this one has started, or can still start. It can change the outcome long after this one has ended.
     private static func child(of pipeline: Answer.Pipeline, _ steps: Pin.Pipeline?) -> Child? {
-        // Where the pipeline itself waits for somebody, it changes as soon as it goes on. Of more than a hundred jobs, some are out of sight.
-        guard pipeline.status != "MANUAL", let steps, let jobs = steps.jobs, jobs.pageInfo?.hasNextPage != true else { return nil }
+        // Of more than a hundred jobs, some are out of sight.
+        guard let steps, let jobs = steps.jobs, jobs.pageInfo?.hasNextPage != true else { return nil }
         let triggers = jobs.all.filter { $0.kind == "BRIDGE" }
+        let running = triggers.filter { active.contains($0.outcome) || $0.outcome == "SCHEDULED" }
+        // One that waits for somebody changes as soon as it goes on. Until then only a deployment is worth following.
+        if pipeline.status == "MANUAL" { return running.contains(where: Pin.deploys) ? .active : nil }
         // Tests that still run after a deployment don't change that it is there. Another place can still follow.
-        if Pin.judge(steps).word != "Deployed", triggers.contains(where: { active.contains($0.outcome) || $0.outcome == "SCHEDULED" }) { return .active }
+        if !running.isEmpty, Pin.judge(steps).word != "Deployed" { return .active }
         return triggers.contains { ["MANUAL", "SCHEDULED"].contains($0.outcome) && Pin.deploys($0) } ? .waiting : nil
     }
 
@@ -336,7 +339,7 @@ public enum GitLab {
             if waits(key, since: memory?.held?[key], asked: asked.contains(pipeline.id), served: served, held: &held) { waiting.insert(pipeline.id) }
         }
         let legacy = needsOlderFields(server)
-        var updates = [News]()
+        var updates = [News](), added = [GitLabMemory.Parent]()
         for (name, pipeline) in finished where !waiting.contains(pipeline.id) {
             let result = steps[pipeline.id]
             let following = parents.contains { $0.id == pipeline.id }
@@ -361,12 +364,20 @@ public enum GitLab {
                     known.isLate = true
                     updates.append(known)
                 } else if !following, let path = project(pipeline, root: root, server: server) {
-                    parents.append(.init(id: pipeline.id, project: path, name: Pin.clean(name, 60), since: served))
+                    added.append(.init(id: pipeline.id, project: path, name: Pin.clean(name, 60), since: served))
                 }
                 // Its own ID stays the same whatever becomes of the other pipelines. Only different words are news.
                 item.id += "-" + WatchJudge.fingerprint(item.alert.title)
             }
             updates.append(item)
+        }
+        // The newest came first. One that no longer fits counts as known, or it would be said again while it is still listed.
+        parents += added.reversed()
+        let dropped = Set(parents.dropLast(parentLimit).map(\.id))
+        updates += finished.filter { dropped.contains($0.1.id) }.map { _, pipeline in
+            var known = News(id: id(pipeline), alert: AlertDraft(title: "", body: ""))
+            known.isLate = true
+            return known
         }
         let news = updates + todos.filter { number($0.id) > last && !doubles($0) && !isKnown($0, by: failed) }.map(news)
         var details: [Detail] = []
@@ -450,6 +461,10 @@ public enum GitLab {
             alert.title = "\(name): \(note)"
             outstanding = steps?.jobs?.all.contains { $0.outcome == "MANUAL" } == true ? .needsYou : .incomplete
         case ("Deploying", "SUCCESS"): alert.title = "\(name): \(forge.run) passed, still deploying\(there)"
+        case ("Deploying", "FAILED"):
+            // In the same words as after the deployment, or one failure is said twice.
+            let broken = steps?.jobs?.all.first { $0.outcome == "FAILED" && ($0.allowFailure != true || $0.manualJob == true) }
+            (alert.title, alert.level) = ("\(name): \(broken.map { Pin.clean($0.name, 70) } ?? forge.run) failed", .warning)
         case (_, "SUCCESS"): (alert.title, alert.level) = ("\(name): \(forge.run) passed", .good)
         case (_, "FAILED"): (alert.title, alert.level) = ("\(name): \(forge.run) failed", .warning)
         default:

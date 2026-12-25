@@ -10,7 +10,7 @@ struct FollowedPipelineTests {
     /// How things stand at some minute. `jobs` is nil if there is no answer about them.
     private struct Look {
         let minute: Double, status: String, jobs: [String]?
-        var finished: Double? = nil, isListed = true, hasMore = false
+        var finished: Double? = nil, isListed = true, hasMore = false, count = 1
     }
     private static func job(_ name: String, _ status: String) -> String { #"{"name":"\#(name)","status":"\#(status)","kind":"BUILD"}"# }
     private static func trigger(_ name: String, _ child: String?) -> String {
@@ -24,15 +24,20 @@ struct FollowedPipelineTests {
         watch.state.gitlab = GitLabMemory(account: "sam", askedAt: start)
         let titles = try looks.map { look -> String? in
             let now = start + look.minute * 60
-            let end = look.finished.map { "\"\((start + $0 * 60).formatted(.iso8601))\"" } ?? "null"
-            let pipeline = #""id":"gid://gitlab/Ci::Pipeline/7","status":"\#(look.status)","ref":"main","finishedAt":\#(end),"path":"/web/quiz/-/pipelines/7","commit":{"title":"Fix the timer"}"#
-            let list = GitLabTests.answer(look.isListed ? [#"{\#(pipeline),"jobs":{"nodes":[]}}"#] : [])
+            func pipeline(_ i: Int) -> String {
+                let end = look.finished.map { "\"\((start + $0 * 60 + Double(i)).formatted(.iso8601))\"" } ?? "null"
+                return #""id":"gid://gitlab/Ci::Pipeline/\#(7 + i)","status":"\#(look.status)","ref":"main","finishedAt":\#(end),"path":"/web/quiz/-/pipelines/\#(7 + i)","commit":{"title":"Fix the timer"}"#
+            }
+            let list = GitLabTests.answer(look.isListed ? (0..<look.count).map { #"{\#(pipeline($0)),"jobs":{"nodes":[]}}"# } : [])
             let content = try GitLab.read(Data(list.utf8)).get().content, memory = watch.state.gitlab
             let pending = GitLab.pending(content, known: watch.state.seenItems, server: root, parents: memory?.following(at: now) ?? [])
             var steps = [String: Pin.Pipeline](), deleted = Set<String>()
             if let jobs = look.jobs {
-                let body = #"{"data":{"p0":{"pipeline":{\#(pipeline),"jobs":{"pageInfo":{"hasNextPage":\#(look.hasMore)},"nodes":[\#(jobs.joined(separator: ","))]}}}}}"#
-                steps = GitLab.steps(Data(body.utf8), for: pending, deleted: &deleted) ?? [:]
+                let answers = pending.enumerated().map { i, asked in
+                    let number = Int(asked.id.split(separator: "/").last ?? "") ?? 0
+                    return #""p\#(i)":{"pipeline":{\#(pipeline(number - 7)),"jobs":{"pageInfo":{"hasNextPage":\#(look.hasMore)},"nodes":[\#(jobs.joined(separator: ","))]}}}"#
+                }
+                steps = GitLab.steps(Data("{\"data\":{\(answers.joined(separator: ","))}}".utf8), for: pending, deleted: &deleted) ?? [:]
             }
             let finding = GitLab.finding(content, server: root, memory: memory, isWhole: true, served: now, pending: Set(pending.filter { !$0.known }.map(\.id)),
                                          asked: Set(pending.map(\.id)), deleted: deleted, steps: steps)
@@ -71,6 +76,40 @@ struct FollowedPipelineTests {
         let failed = [Self.job("lint", "FAILED"), Self.trigger("trigger-e2e", "RUNNING")]
         #expect(try Self.told([Look(minute: 1, status: "FAILED", jobs: failed, finished: 1), Look(minute: 5, status: "RUNNING", jobs: failed), Look(minute: 9, status: "FAILED", jobs: failed, finished: 8),
                                Look(minute: 11, status: "FAILED", jobs: failed, finished: 8)]).titles == ["quiz: pipeline failed", nil, "quiz: pipeline failed", nil])
+    }
+
+    /// Staging ends while production waits for somebody. That is what they wait for.
+    @Test func aDeploymentBesideAWaitingStep() throws {
+        for production in [Self.job("deploy-prod", "MANUAL"), Self.trigger("deploy-prod", "MANUAL")] {
+            for (end, words) in [("FAILED", "quiz: deploy to staging failed"), ("SUCCESS", "quiz: deployed to staging, deploy-prod waits to be started")] {
+                let look = { (minute: Double, staging: String) in Look(minute: minute, status: "MANUAL", jobs: [Self.trigger("deploy-staging", staging), production]) }
+                let result = try Self.told([look(1, "RUNNING"), look(3, "RUNNING"), look(5, end), look(7, end)])
+                #expect(result.titles == ["quiz: pipeline waits for you to start the next step", nil, words, nil] && result.watch.state.gitlab?.parents == nil)
+            }
+        }
+        // Run again after a failure, it waits for the next step.
+        let e2e = Self.trigger("trigger-e2e", "RUNNING")
+        #expect(try Self.told([Look(minute: 1, status: "MANUAL", jobs: [Self.job("deploy-staging", "MANUAL"), e2e]), Look(minute: 5, status: "FAILED", jobs: [Self.job("deploy-staging", "FAILED"), e2e], finished: 4),
+                               Look(minute: 9, status: "MANUAL", jobs: [Self.job("deploy-staging", "SUCCESS"), Self.job("deploy-prod", "MANUAL"), e2e])]).titles
+            == ["quiz: deploy-staging waits to be started", "quiz: deploy to staging failed", "quiz: deployed to staging, deploy-prod waits to be started"])
+    }
+
+    @Test func oneFailureInTheSameWords() throws {
+        let look = { (minute: Double, deploy: String) in Look(minute: minute, status: "FAILED", jobs: [Self.job("test-api", "FAILED"), Self.trigger("deploy-prod", deploy)], finished: 1) }
+        for states in [["MANUAL", "RUNNING"], ["RUNNING", "MANUAL"], ["RUNNING", "CANCELED"]] {
+            #expect(try Self.told([look(1, states[0]), look(5, states[1])]).titles == ["quiz: test-api failed", nil], "\(states)")
+        }
+        #expect(try Self.told([look(1, "RUNNING"), look(5, "SUCCESS")]).titles == ["quiz: test-api failed", "quiz: deployed to production, but test-api failed"])
+    }
+
+    /// Only ten are followed, the newest ones.
+    @Test func manyAtOnce() throws {
+        let look = { (minute: Double, tests: String) in
+            Look(minute: minute, status: "FAILED", jobs: [Self.job("lint", "FAILED"), Self.trigger("trigger-e2e", tests)], finished: 1, count: 12)
+        }
+        let first = try Self.told([look(2, "RUNNING")]).watch.state.gitlab?.parents?.map(\.id)
+        #expect(first?.count == GitLab.parentLimit && first?.last?.hasSuffix("/18") == true && first?.contains { $0.hasSuffix("/7") || $0.hasSuffix("/8") } == false)
+        #expect(try Self.told([look(2, "RUNNING"), look(4, "RUNNING"), look(6, "SUCCESS"), look(8, "SUCCESS")]).titles.dropFirst() == [nil, nil, nil])
     }
 
     @Test func onePlaceAfterTheOther() throws {
