@@ -74,32 +74,33 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
         return false
     }
 
+    private var byHand = false
+
+    @objc func quitByHand(_ sender: Any?) {
+        byHand = true
+        NSApp.terminate(sender)
+        byHand = false
+    }
+
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let controller else { return .terminateNow }
-        let model = controller.model
+        let model = controller.model, manual = byHand
         model.flush()
         guard model.events.busy else { return .terminateNow }
         model.settleEvents()
         Task {
-            let done = await model.events.finish()
-            // A calendar draft cannot join the other drafts on disk. Give its owner the last word.
-            if model.events.unfinished {
-                let alert = NSAlert()
-                alert.messageText = "Keep working on your calendar?"
-                alert.informativeText = "Unfinished event drafts stay in memory. Quitting will discard them."
-                alert.addButton(withTitle: "Keep editing")
-                alert.addButton(withTitle: "Discard drafts and quit")
-                if alert.runModal() == .alertSecondButtonReturn {
-                    sender.reply(toApplicationShouldTerminate: true)
-                    return
-                }
-                if !model.events.capture.isEmpty { controller.showCapture(.event) }
-                else { controller.showPanel(.calendar) }
-                sender.reply(toApplicationShouldTerminate: false)
+            if await model.events.finish(byHand: manual) {
+                sender.reply(toApplicationShouldTerminate: true)
                 return
             }
-            if !done { controller.showPanel(.calendar) }
-            sender.reply(toApplicationShouldTerminate: done)
+            let alert = NSAlert()
+            alert.messageText = "Keep editing your event?"
+            alert.informativeText = "Quitting will discard your unsaved changes."
+            alert.addButton(withTitle: "Keep editing")
+            alert.addButton(withTitle: "Discard changes and quit")
+            let quit = alert.runModal() == .alertSecondButtonReturn
+            if !quit { controller.showPanel(.calendar) }
+            sender.reply(toApplicationShouldTerminate: quit)
         }
         return .terminateLater
     }
@@ -116,7 +117,7 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
             item.submenu = menu
             main.addItem(item)
         }
-        submenu("Verso", [("Quit Verso", #selector(NSApplication.terminate(_:)), "q")])
+        submenu("Verso", [("Quit Verso", #selector(VersoApp.quitByHand(_:)), "q")])
         submenu("Edit", [("Undo", Selector(("undo:")), "z"), ("Redo", Selector(("redo:")), "Z"), ("Cut", #selector(NSText.cut(_:)), "x"), ("Copy", #selector(NSText.copy(_:)), "c"),
                          ("Paste", #selector(NSText.paste(_:)), "v"), ("Select All", #selector(NSText.selectAll(_:)), "a")])
         return main

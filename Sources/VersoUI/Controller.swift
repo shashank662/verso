@@ -1282,7 +1282,7 @@ public final class Controller {
         add("Hide for an hour") { [weak self] in self?.hide(for: .seconds(3600)) }
         add("Settings…") { [weak self] in self?.showPanel(settings: true) }
         menu.addItem(.separator())
-        add("Quit Verso") { NSApp.terminate(nil) }
+        add("Quit Verso") { (NSApp.delegate as? VersoApp)?.quitByHand(nil) }
         return menu
     }
 

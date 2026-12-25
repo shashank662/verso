@@ -206,10 +206,15 @@ extension Drive {
             let quick = Hands(window: capture)
             let before = mac.entries.count
             await quick.type("Capture on Friday at noon")
+            book.line = "A line for tomorrow"
             model.saveDrafts()
-            expect(model.store.setting("drafts")?.contains("Capture on") != true, "no event in drafts on disk")
+            expect(!book.busy && !book.unfinished, "neither new line holds up quitting")
+            let back = try await makeController(demo: false, at: controller.store.home, line: PretendLine())
+            expect(back.model.events.line == book.line && back.model.events.capture == "Capture on Friday at noon", "both composers reopen with their own words")
+            book.line = ""
             await quick.enter()
             await eventually("Add Only works in quick capture") { !capture.isOpen && mac.entries.count == before + 1 }
+            expect(model.store.setting("drafts")?.contains("Capture on") != true, "a sent line leaves the saved drafts immediately")
         } else { expect(false, "quick capture opens") }
         mac.allowed = .full
         mac.books.removeAll { $0.id == "team" }
@@ -219,7 +224,14 @@ extension Drive {
         expect(!model.tabs.contains(.calendar) && !model.captureKinds.contains(.event), "Calendar can be hidden")
         desk.showsPage = true
         book.delete(sample, span: .one, model: model)
-        expect(await book.finish() && !mac.entries.contains(sample), "quit waits for the undoable delete")
+        expect(await book.finish(byHand: true) && !mac.entries.contains(sample), "quit waits for the undoable delete")
+        mac.removalDelay = .milliseconds(350)
+        if let slow = mac.entries.first {
+            book.delete(slow, span: .one, model: model)
+            expect(await book.finish(byHand: true, limit: .milliseconds(25)) && book.busy, "a slow calendar cannot keep Verso running past the limit")
+            await eventually("the delayed delete finishes") { !book.busy }
+        }
+        mac.removalDelay = .zero
         await many(model, mac)
     }
 
@@ -272,6 +284,10 @@ extension Drive {
         book.update(edit) { $0.title = "Later" }
         model.flush()
         expect(!edit.saving && edit.dirty, "a change with guests waits for a choice")
+        expect(await !book.finish(byHand: true), "manual quit asks before losing a change awaiting a decision")
+        expect(await book.finish(byHand: false), "an update never waits for a decision")
+        model.saveDrafts()
+        expect(model.store.setting("drafts")?.contains("Later") != true, "an existing event never joins the drafts")
         book.save(edit, span: .one)
         await eventually("only one changes") { !edit.saving && !edit.dirty && mac.entries.last == next }
         expect(edit.fields.alert == .other, "an unfamiliar alert survives")

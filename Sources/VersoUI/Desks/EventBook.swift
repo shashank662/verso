@@ -12,6 +12,7 @@ final class EventEdit {
     var saving = false
     var dirty: Bool { original.fields != fields }
     var reviewing = false
+    var needsDecision: Bool { dirty && (asks || failure != nil) }
     var asks: Bool { original.series || original.guests || reviewing }
 
     /// Only bring across fields the user changed. A phone edit to a different field must survive.
@@ -41,8 +42,9 @@ final class EventBook {
     private let store: Store
     var revealed = false
     var selected: String?
-    var line = ""
-    var capture = ""
+    @ObservationIgnored var draftChanged: () -> Void = {}
+    var line = "" { didSet { draftChanged() } }
+    var capture = "" { didSet { draftChanged() } }
     var adding = false
     var edit: EventEdit?
     var day: Date?
@@ -51,7 +53,7 @@ final class EventBook {
     @ObservationIgnored private var writes: [UUID: Task<Void, Never>] = [:]
     private var pending: Deletion?
     private var removing: [UUID: Deletion] = [:]
-    private var lastFailure = 0
+    @ObservationIgnored private var departure: Task<Void, Never>?
 
     init(_ desk: CalendarDesk, _ prefs: Preferences, _ store: Store) {
         (self.desk, self.prefs, self.store) = (desk, prefs, store)
@@ -101,7 +103,11 @@ final class EventBook {
 
     private func write(_ body: @escaping @MainActor () async -> Void) {
         let id = UUID()
-        writes[id] = Task { await body(); writes[id] = nil }
+        writes[id] = Task {
+            await body()
+            writes[id] = nil
+            if writes.isEmpty { departure?.cancel() }
+        }
     }
 
     private func changed() {
@@ -110,7 +116,6 @@ final class EventBook {
     }
 
     private func report(_ problem: EventProblem) {
-        lastFailure += 1
         store.problem = problem.message
         changed()
     }
@@ -232,7 +237,7 @@ final class EventBook {
         }
     }
 
-    var unfinished: Bool { edit?.dirty == true || !line.isEmpty || !capture.isEmpty }
+    var unfinished: Bool { edit?.needsDecision == true }
     var busy: Bool { pending != nil || !writes.isEmpty || unfinished }
 
     func finishEdit(_ current: EventEdit) async -> Bool {
@@ -240,12 +245,16 @@ final class EventBook {
         return !current.dirty
     }
 
-    /// Quit waits without holding the main thread. A refusal leaves the editor and the words right here.
-    func finish() async -> Bool {
-        let before = lastFailure
+    /// Wait only for writes already requested. A stalled calendar must not block a restart or an update.
+    func finish(byHand: Bool, limit: Duration = .seconds(5)) async -> Bool {
         flush()
         finishDeletion()
-        while let write = writes.values.first { await write.value }
-        return before == lastFailure && edit?.dirty != true
+        if !writes.isEmpty {
+            let timer = Task<Void, Never> { try? await Task.sleep(for: limit) }
+            departure = timer
+            await timer.value
+            departure = nil
+        }
+        return !byHand || !writes.isEmpty || !unfinished
     }
 }

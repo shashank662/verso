@@ -66,6 +66,7 @@ struct EventComposer: View {
                     Composer(prompt: "Lunch tomorrow 1pm at Cafe Zoe", shorter: ["Add an event…"], text: text, focusRequest: model.focusRequest) {
                         guard model.store.accepts(text.wrappedValue, as: "event"), text.wrappedValue == preview, let parsed else { return }
                         book.add(parsed, quick: quick) {
+                            model.saveDrafts()
                             if quick { if model.captureKind == .event { close?() } }
                             else { model.say("Event added") }
                         }
