@@ -51,6 +51,7 @@ struct Persona: Codable, Equatable, Identifiable {
     func outfit(_ pose: Pose) -> String? { poses[pose.restKey] ?? poses[pose.rawValue] }
 
     static let spider = "Spider"
+    static let restoreSpider = "Back to the built-in spider"
 }
 
 /// Choices that survive a restart. Each is saved the moment it changes, except for those a slider or a hand is still moving.

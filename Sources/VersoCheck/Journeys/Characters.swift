@@ -9,8 +9,41 @@ extension Drive {
         for name in names { _ = try Sheets.save(sheet, folder.appending(path: "\(name).png")) }
     }
 
+    private static func changingPictures() async throws {
+        let controller = try await makeController(demo: false), prefs = controller.prefs, home = controller.store.home
+        defer { finish(controller) }
+        prefs.panelSize = Preferences.smallestPanel
+        prefs.wrapsUp = false
+        let icon = controller.iconWindow.icon, gif = home.root.appending(path: "picture.gif")
+        try Pictures.gif(at: gif)
+        let folder = home.root.appending(path: "Extras", directoryHint: .isDirectory)
+        try drawSheets(in: folder, ["done", "news"])
+        controller.start()
+        icon.onFolder(folder)
+        controller.usePose(.hello, gif)
+        icon.onPicture(gif)
+        expect(icon.showsTarget, "the ring stays during a folder drop")
+        await eventually("the last picture is shown before the ring goes", seconds: 20) {
+            !icon.showsTarget && prefs.iconFile != nil && !(icon.art is MascotLayer)
+        }
+        expect(prefs.poses["hello"] == nil && prefs.poses["done"] != nil && controller.notes.isEmpty, "only the last choice follows the folder, quietly")
+        let menu = icon.makeMenu().items.first { $0.title == "Character" }?.submenu
+        guard let item = menu?.item(withTitle: Persona.restoreSpider) else { return expect(false, "the menu offers the spider") }
+        _ = item.target?.perform(item.action)
+        expect(prefs.iconFile == nil && icon.art is MascotLayer, "the menu restores the spider")
+        icon.onPicture(gif)
+        await eventually("the picture is back") { prefs.iconFile != nil && !icon.showsTarget }
+        controller.showPanel(settings: true)
+        guard let panel = controller.panel else { return expect(false, "Settings open") }
+        let hands = Hands(window: panel)
+        await eventually("the small panel opens") { panel.isOpen && !panel.isTravelling }
+        await hands.click(Persona.restoreSpider, role: "AXButton")
+        await eventually("Settings restore the spider with no second character") { prefs.iconFile == nil && icon.art is MascotLayer }
+    }
+
     /// Who the icon can be, and what belongs to whom.
     static func characters() async throws {
+        try await changingPictures()
         let controller = try await makeController(demo: false), prefs = controller.prefs, model = controller.model, home = controller.store.home
         controller.prefs.usesBubble = true
         controller.prefs.wrapsUp = false
@@ -28,7 +61,9 @@ extension Drive {
         guard let pip = model.localGuests.first, let sky = model.localGuests.last else { return finish(controller) }
         model.become(pip.name)
         expect(model.isDressing, "getting dressed takes a moment")
+        expect(controller.iconWindow.icon.showsTarget, "the drop ring stays up during import")
         model.become(sky.name)
+        model.become(pip.name)
         await eventually("Pip is there", seconds: 20) { prefs.persona.name == "Pip" && !model.isDressing }
         expect(prefs.personas.map(\.name) == ["Spider", "Pip"] && Set(prefs.poses.keys) == Set(moves.map(\.rawValue)) && prefs.iconFile != nil, "with all his moves, and nobody else pushed in", "\(prefs.personas.map(\.name)) \(prefs.poses.keys)")
         expect(isTidy() && model.localGuests.map(\.name) == ["Sky"], "every picture belongs to him and only Sky is still a guest")

@@ -53,6 +53,9 @@ public final class Controller {
     private let pictures: CharacterImports
     private var refusedSheets: [String: String] = [:]
     private var folderImport: Task<Void, Never>?
+    /// A folder can replace every slot. Only the last choice made while it was being read still matters.
+    private var nextLook: (() -> Void)?
+    private var changingPictures = 0
     private var outfitDate = Date.now
     private var outfitPose: Pose?
     private var trying: (pose: Pose, day: String)?
@@ -190,6 +193,7 @@ public final class Controller {
         engine.stop()
         rememberNotes(until: lastLook)
         isStopped = true
+        nextLook = nil
         folderImport?.cancel()
         pictures.cancel()
         lockScreen.hide()
@@ -254,7 +258,8 @@ public final class Controller {
         // Quietly while somebody is setting up, where it can be seen anyway.
         model.happy = { [weak self] in if self?.welcome?.isOpen != true { self?.perform($0, else: .happy) } }
         model.removeResting = { [weak self] pose in
-            guard let self, !self.model.isDressing else { return }
+            guard let self, !isStopped else { return }
+            if model.isDressing { nextLook = { [weak self] in self?.model.removeResting(pose) }; return }
             pictures.replace(pose, with: nil, resting: true) { _ in }
         }
         model.renameCharacter = { [weak self] old, name in
@@ -925,10 +930,25 @@ public final class Controller {
         smoothing.plan(jobs, keeping: Set(([rest] + moves).map(\.name)), others: others)
     }
 
+    /// A folder and individual pictures may overlap. The ring stays until the last one is shown.
+    private func track(_ job: Task<Void, Never>?, idle: Bool) {
+        guard let job else { return }
+        changingPictures += 1
+        iconWindow.icon.isImporting = true
+        Task { [weak self] in
+            await job.value
+            if idle { await self?.iconLoad?.value }
+            guard let self else { return }
+            changingPictures -= 1
+            iconWindow.icon.isImporting = model.isDressing || changingPictures > 0
+        }
+    }
+
     /// Copies the picture, so the original can be moved or deleted. nil goes back to the spider.
     func useIcon(_ url: URL?) {
-        guard !model.isDressing, !isStopped else { return }
-        pictures.replace(.idle, with: url) { [weak self] result in
+        guard !isStopped else { return }
+        if model.isDressing { nextLook = { [weak self] in self?.useIcon(url) }; return }
+        let job = pictures.replace(.idle, with: url) { [weak self] result in
             guard let self else { return }
             switch result {
             case .success(let file):
@@ -938,12 +958,14 @@ public final class Controller {
             case .failure(let problem): say(SpeechNote(title: "I can’t wear that", text: problem.message, mood: .warn, lasts: 6))
             }
         }
+        track(job, idle: true)
     }
 
     // MARK: Characters
 
     func pick(_ name: String) {
-        guard !model.isDressing, !isStopped else { return }
+        guard !isStopped else { return }
+        if model.isDressing { nextLook = { [weak self] in self?.pick(name) }; return }
         let known = prefs.persona(named: name)
         if let known {
             become(known.name)
@@ -976,10 +998,12 @@ public final class Controller {
 
     /// The built-in spider, who needs no files at all.
     func chooseSpider() {
-        guard !model.isDressing else { return }
+        guard !isStopped else { return }
+        if model.isDressing { nextLook = { [weak self] in self?.chooseSpider() }; return }
         if prefs.persona(named: Persona.spider) == nil, !prefs.add(Persona(name: Persona.spider)) { return }
-        if prefs.persona(named: Persona.spider)?.file != nil { return }
-        become(Persona.spider)
+        guard let spider = prefs.persona(named: Persona.spider) else { return }
+        become(spider.name)
+        if prefs.persona.name == spider.name, spider.file != nil { useIcon(nil) }
     }
 
     func forget(_ name: String) {
@@ -1064,8 +1088,9 @@ public final class Controller {
     /// Sets or, with nil, clears the animation for an occasion. Accepts sprite sheets, animations and single pictures.
     func usePose(_ pose: Pose, _ url: URL?) {
         if pose == .idle { useIcon(url); return }
-        guard !model.isDressing, !isStopped else { return }
-        pictures.replace(pose, with: url) { [weak self] result in
+        guard !isStopped else { return }
+        if model.isDressing { nextLook = { [weak self] in self?.usePose(pose, url) }; return }
+        let job = pictures.replace(pose, with: url) { [weak self] result in
             guard let self else { return }
             switch result {
             case .success(nil): return
@@ -1075,6 +1100,7 @@ public final class Controller {
             case .failure(let problem): say(SpeechNote(title: "I can’t use that one", text: problem.message, mood: .warn, lasts: 6))
             }
         }
+        track(job, idle: false)
     }
 
     /// Takes over a whole folder of sheets. With an "idle" among them it is somebody new, named after the folder. Without one, they
@@ -1084,11 +1110,20 @@ public final class Controller {
     }
 
     private func learnMoves(pack: LocalCharacter? = nil, _ collect: @escaping @Sendable () -> [SheetSet]) {
-        guard !model.isDressing, !isStopped else { return }
+        guard !isStopped else { return }
+        if model.isDressing { nextLook = { [weak self] in self?.learnMoves(pack: pack, collect) }; return }
         let current = prefs.persona.name
         model.isDressing = true
+        iconWindow.icon.isImporting = true
         folderImport = Task {
-            defer { model.isDressing = false; folderImport = nil }
+            defer {
+                model.isDressing = false
+                folderImport = nil
+                let next = nextLook
+                nextLook = nil
+                if !isStopped { next?() }
+                iconWindow.icon.isImporting = model.isDressing || changingPictures > 0
+            }
             await pictures.finishPictures()
             let sets = await Task.detached { collect() }.value
             guard !Task.isCancelled else { return }
@@ -1120,6 +1155,7 @@ public final class Controller {
                 perform([previewMove], else: nil)
             }
             if let warning = CharacterImports.Warning.note(for: warnings) { say(warning) }
+            if arrived { await iconLoad?.value }
         }
     }
 
@@ -1174,6 +1210,7 @@ public final class Controller {
         // By the time somebody is chosen, it is known whether there are newer pictures.
         if !isCareful { Task { await model.findLocalCharacters() } }
         if prefs.persona(named: Persona.spider) == nil { list(Persona.spider) { [weak self] in self?.chooseSpider() } }
+        if prefs.persona(named: Persona.spider)?.file != nil { list(Persona.restoreSpider) { [weak self] in self?.chooseSpider() } }
         who.submenu = names
         menu.addItem(who)
         if let profile = model.calendars.menuItem(cares: model.hasTimedWatches) { menu.addItem(profile) }

@@ -238,7 +238,7 @@ final class IconView: NSView {
             layer.path = circle; layer.fillColor = nil; layer.strokeColor = color.cgColor; layer.lineWidth = width
         }
         ring.isHidden = !isListening
-        target.isHidden = true
+        target.isHidden = !isImporting && !isTargeted
         let height: CGFloat = 19
         badge.cornerRadius = height / 2
         badge.backgroundColor = accent.cgColor
@@ -650,6 +650,10 @@ final class IconView: NSView {
 
     // MARK: Dropping
 
+    var isImporting = false { didSet { target.isHidden = !isImporting && !isTargeted } }
+    private var isTargeted = false { didSet { target.isHidden = !isImporting && !isTargeted } }
+    var showsTarget: Bool { !target.isHidden }
+
     private enum Dropped { case picture(URL), folder(URL), text(String) }
 
     private func read(_ info: any NSDraggingInfo) -> Dropped? {
@@ -666,11 +670,11 @@ final class IconView: NSView {
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
         guard read(sender) != nil else { return [] }
-        target.isHidden = false
+        isTargeted = true
         return .copy
     }
-    override func draggingExited(_ sender: (any NSDraggingInfo)?) { target.isHidden = true }
-    override func draggingEnded(_ sender: any NSDraggingInfo) { target.isHidden = true }
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) { isTargeted = false }
+    override func draggingEnded(_ sender: any NSDraggingInfo) { isTargeted = false }
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         switch read(sender) {
         case .picture(let url): onPicture(url); return true

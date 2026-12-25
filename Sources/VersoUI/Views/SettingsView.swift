@@ -18,7 +18,7 @@ struct SettingsView: View {
     init(model: AppModel) { (_model, _isAboutPhone) = (Bindable(model), State(initialValue: model.phone.isLookedFor)) }
 
     func dropIcon(_ urls: [URL]) -> Bool {
-        guard !model.isDressing, let url = urls.first(where: \.isFileURL) else { return false }
+        guard let url = urls.first(where: \.isFileURL) else { return false }
         if url.hasDirectoryPath || (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true { model.learnMoves(url) }
         else { model.useIcon(url) }
         return true
@@ -45,7 +45,6 @@ struct SettingsView: View {
                     .padding(12).background(isDropping ? model.accent.color.opacity(0.14) : Theme.raised, in: .rect(cornerRadius: 12))
                     .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(isDropping ? model.accent.color : Theme.line, style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
                     .dropDestination(for: URL.self) { urls, _ in dropIcon(urls) } isTargeted: { isDropping = $0 }
-                    .disabled(model.isDressing)
                     if prefs.iconFile != nil {
                         row("Background") {
                             FilterChip(title: "Keep", isOn: prefs.iconBackground == .keep) { prefs.iconBackground = .keep }
@@ -261,8 +260,8 @@ struct CharacterPicker: View {
             ForEach(prefs.personas) { persona in
                 CharacterFace(name: persona.name, isHere: persona.name == here, revision: persona.file, load: { [home = model.store.home.icon] in persona.file.flatMap { IconLoader.thumbnail(home.appending(path: $0), side: 88) } }) { model.become(persona.name) }
                     .contextMenu {
-                        if !isShort { Button("Rename…") { (renaming, newName) = (persona.name, persona.name) } }
-                        if !isShort, prefs.personas.count > 1 { Button("Remove", role: .destructive) { model.forget(persona.name) } }
+                        if !isShort && !model.isDressing { Button("Rename…") { (renaming, newName) = (persona.name, persona.name) } }
+                        if !isShort, !model.isDressing, prefs.personas.count > 1 { Button("Remove", role: .destructive) { model.forget(persona.name) } }
                     }
             }
             ForEach(model.localGuests) { guest in
@@ -270,9 +269,11 @@ struct CharacterPicker: View {
             }
             if prefs.persona(named: Persona.spider) == nil { CharacterFace(name: Persona.spider, isHere: false, load: { nil }) { model.chooseSpider() } }
         }
-        .disabled(model.isDressing).opacity(model.isDressing ? 0.55 : 1)
         // Somebody may have been put into the folder since.
         .task { await model.findLocalCharacters() }
+        if prefs.persona(named: Persona.spider)?.file != nil {
+            Button(Persona.restoreSpider) { model.chooseSpider() }.buttonStyle(QuietButtonStyle())
+        }
         if let old = renaming {
             HStack(spacing: 8) {
                 Field("Name", text: $newName).textFieldStyle(.plain).font(Theme.body).padding(.horizontal, 10).frame(height: 30).background(Theme.raised, in: .rect(cornerRadius: 8)).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line)).onSubmit { rename(old) }
@@ -481,7 +482,7 @@ struct PoseSlot: View {
         }
         .onHover { isHovering = $0 }
         .dropDestination(for: URL.self) { urls, _ in
-            guard !model.isDressing, let url = urls.first(where: \.isFileURL) else { return false }
+            guard let url = urls.first(where: \.isFileURL) else { return false }
             model.usePose(pose, url)
             return true
         } isTargeted: { isTargeted = $0 }
@@ -495,7 +496,6 @@ struct PoseSlot: View {
             if celebration != nil { Button(remove, role: .destructive) { model.usePose(pose, nil) } }
             if rest != nil { Button("Remove resting state", role: .destructive) { model.removeResting(pose) } }
         }
-        .disabled(model.isDressing)
         .task(id: file) {
             guard let file else { picture = nil; return }
             let url = model.store.home.icon.appending(path: file)
