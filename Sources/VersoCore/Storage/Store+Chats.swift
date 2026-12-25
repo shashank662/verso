@@ -46,8 +46,23 @@ extension Store {
         ChatMessage(id: row.int(0), isMine: row.bool(1), body: row.text(2), state: .init(rawValue: row.text(3)) ?? .done, problem: row.text(4), run: row.text(5), date: row.date(6))
     }
 
-    public func messages(of chat: Int) -> [ChatMessage] {
-        (try? db.query("SELECT id, is_mine, body, state, problem, run, created_at FROM messages WHERE chat_id = ? ORDER BY id", chat, map: message)) ?? []
+    /// Keep exchanges together. Read one extra row to know whether to offer an earlier page.
+    public func messagePage(of chat: Int, before id: Int = .max) -> (messages: [ChatMessage], hasEarlier: Bool) {
+        let size = 200
+        do {
+            let rows = try db.query("""
+                SELECT id, is_mine, body, state, problem, run, created_at FROM messages
+                WHERE chat_id = ? AND id < ? ORDER BY id DESC LIMIT ?
+                """, chat, id, size + 1, map: message)
+            return (Array(rows.prefix(size).reversed()), rows.count > size)
+        } catch {
+            problem = "The chat couldn’t be read. Try opening it again."
+            return ([], false)
+        }
+    }
+
+    public func messages(of chat: Int, before id: Int = .max) -> [ChatMessage] {
+        messagePage(of: chat, before: id).messages
     }
 
     /// Answers that were still on their way when the app was closed, and the chats they belong to.

@@ -165,6 +165,9 @@ private struct ChatPage: View {
             ScrollView {
                 if exchanges.isEmpty, model.ask.isReading { ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(.top, 40) }
                 LazyVStack(alignment: .leading, spacing: 14) {
+                    if model.ask.hasEarlier {
+                        Button("Show earlier") { model.ask.showEarlier() }.font(Theme.smallStrong)
+                    }
                     ForEach(exchanges) { exchange in
                         VStack(alignment: .leading, spacing: 9) { ForEach(exchange.messages) { message in if message.isMine { Asked(text: message.body) } else { Answer(message: message, chat: chat, model: model) } } }
                             .frame(maxWidth: .infinity, minHeight: exchange.id == last ? max(room - 8, 0) : 0, alignment: .topLeading)

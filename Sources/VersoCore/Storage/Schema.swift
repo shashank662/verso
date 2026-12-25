@@ -230,6 +230,8 @@ enum Schema {
         """,
         """
         ALTER TABLE watches ADD COLUMN deleted_at REAL;
+        CREATE INDEX messages_running ON messages (id) WHERE state = 'running';
+        CREATE INDEX messages_named ON messages (run) WHERE run <> '';
 
         -- One search can span the title, a step and a note. Leave automatic changes and names out.
         CREATE VIEW task_words AS

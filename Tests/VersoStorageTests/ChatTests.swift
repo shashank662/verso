@@ -6,6 +6,15 @@ import Testing
 @Suite("Chats")
 @MainActor
 final class ChatStoreTests: HomeTest {
+    @Test func startupAndRunNamesOnlyReadTheRelevantIndex() throws {
+        let store = try openStore()
+        for (sql, index) in [("SELECT id FROM messages WHERE state = 'running' ORDER BY id", "messages_running"),
+                             ("SELECT DISTINCT run FROM messages WHERE run <> ''", "messages_named")] {
+            let plan = try store.db.query("EXPLAIN QUERY PLAN " + sql) { $0.text(3) }
+            #expect(plan.contains { $0.contains(index) })
+        }
+    }
+
     @Test func aChatBeginsWithItsFirstQuestion() throws {
         let store = try openStore()
         let first = try #require(store.ask("\n  What is a monad?\nIn one line.", in: nil, begins: (.claude, ""), now: thisSecond))

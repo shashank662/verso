@@ -58,6 +58,25 @@ final class AskDeskTests {
         await task.value
     }
 
+    @Test func aLongChatOpensAtItsLastExchangeAndPagesBackWithoutGaps() throws {
+        let other = try #require(store.addChat(.claude, title: "Long"))
+        try store.db.transaction {
+            for i in 1...202 {
+                let pair = try #require(store.ask("Question \(i)", in: other))
+                try #require(store.setAnswer(pair.answer, in: other, "Answer \(i)", .done, isUnread: false))
+            }
+        }
+        desk.show(other)
+        #expect(desk.messages.count == 200 && desk.messages.last?.body == "Answer 202" && desk.hasEarlier)
+        desk.showEarlier()
+        #expect(desk.messages.count == 400 && desk.hasEarlier)
+        desk.showEarlier()
+        #expect(!desk.hasEarlier)
+        #expect(desk.messages.map(\.body) == (1...202).flatMap { ["Question \($0)", "Answer \($0)"] })
+        desk.show(nil)
+        #expect(!desk.hasEarlier && desk.messages.isEmpty)
+    }
+
     @Test func replyCanFinishBeforeHistoryArrives() async throws {
         let read = try await open()
         #expect(desk.isReading)

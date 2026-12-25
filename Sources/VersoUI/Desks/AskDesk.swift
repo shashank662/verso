@@ -20,6 +20,7 @@ final class AskDesk {
     private(set) var open: Int?
     /// What was said in it.
     private(set) var messages: [ChatMessage] = []
+    private(set) var hasEarlier = false
     /// What has been said so far in answers that are still on their way.
     private(set) var live: [Int: String] = [:]
     /// Half-written questions, by chat. 0 is for a new one.
@@ -202,7 +203,7 @@ final class AskDesk {
         if open == chat { stopReading() }
         let (events, mouth) = AsyncStream.makeStream(of: AssistantEvent.self)
         attempts += 1
-        let attempt = attempts, last = (open == chat ? messages : store.messages(of: chat)).last { !$0.isMine && $0.id < answer }
+        let attempt = attempts, last = (open == chat ? messages : store.messages(of: chat, before: answer)).last { !$0.isMine && $0.id < answer }
         running[answer] = Work(chat: chat, attempt: attempt, talking: Task { await talk { mouth.yield($0) }; mouth.finish() }, before: last?.state == .asks ? last?.body : nil, run: run)
         Task { [weak self] in
             for await event in events { self?.hear(event, answer, attempt) }
@@ -283,11 +284,21 @@ final class AskDesk {
         isReading = false
     }
 
+    func showEarlier() {
+        guard hasEarlier, let open, let first = messages.first else { return }
+        stopReading()
+        let page = store.messagePage(of: open, before: first.id)
+        messages.insert(contentsOf: page.messages.map(asItIs), at: 0)
+        hasEarlier = page.hasEarlier
+    }
+
     func show(_ chat: Int?) {
         stopReading()
         open = chat
         if !unsaved.isEmpty { saveAgain() }
-        messages = chat.map(store.messages(of:))?.map(asItIs) ?? []
+        let page = chat.map { store.messagePage(of: $0) }
+        messages = page?.messages.map(asItIs) ?? []
+        hasEarlier = page?.hasEarlier ?? false
         markRead()
         guard let chat = self.chat, chat.assistant == .t3code, !chat.session.isEmpty, !isBusy(chat.id), messages.last.map({ $0.state == .done }) ?? true else { return }
         // What was said over there meanwhile.
@@ -300,7 +311,13 @@ final class AskDesk {
             isReading = false
             // The same, or not even all of what is here
             guard !isBusy(chat.id), messages.map(\.body).suffix(said.count) != said.map(\.text)[...] else { return }
-            messages = said.enumerated().map { i, one in ChatMessage(id: -1 - i, isMine: one.isMine, body: one.text, run: one.run) }
+            // T3 sends only its most recent messages. Keep the older local exchanges available.
+            let overlap = stride(from: min(messages.count, said.count), through: 1, by: -1).first { count in
+                messages.suffix(count).elementsEqual(said.prefix(count)) { $0.body == $1.text && $0.isMine == $1.isMine }
+            } ?? 0
+            messages += said.dropFirst(overlap).enumerated().map { i, one in
+                ChatMessage(id: -1 - i, isMine: one.isMine, body: one.text, run: one.run)
+            }
         }
     }
 
@@ -398,7 +415,7 @@ final class AskDesk {
                 store.setAnswer(answer.id, in: chat, answer.body, .failed, problem: Self.interrupted, isUnread: false)
                 continue
             }
-            let question = question(for: answer, in: known, store.messages(of: chat))
+            let question = question(for: answer, in: known, store.messages(of: chat, before: answer.id))
             if case .run(let run) = trace(of: answer, in: known, question), !known.session.isEmpty { follow(answer.id, known, run); continue }
             look(for: question ?? .init(known.assistant, "", session: known.session, place: known.place), answer, chat, asksAgain: false)
         }
