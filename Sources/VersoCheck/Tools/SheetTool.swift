@@ -74,7 +74,7 @@ enum SheetTool {
         var sheets: [(url: URL, pose: Pose, resting: Bool, preview: URL)] = []
         for file in files.sorted() {
             let url = URL(filePath: file), name = url.deletingPathExtension().lastPathComponent
-            guard let (pose, resting) = Pose.sheet(name) else { isFine = false; print("RENAME \(url.lastPathComponent): the name has to be one of the names in BRIEF.md"); continue }
+            guard let (pose, resting) = Pose.sheet(name) else { isFine = false; print("RENAME \(url.lastPathComponent): the name has to be one of the names in docs/characters.md"); continue }
             sheets.append((url, pose, resting, out.appending(path: key(pose, resting) + ".png")))
         }
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
@@ -146,6 +146,17 @@ enum SheetTool {
             if (3...6).allSatisfy({ SpriteSheet.difference(samples[0], samples[$0]) < 0.01 }) { problems.append("Show a small gesture in frames 4 to 7, different from frame 1.") }
             if problems.isEmpty, let preview { try SpriteSheet.write(SpriteSheet.restingSequence(frames), to: preview) }
             return problems
+        }
+        // Verso draws the breath itself. Only the three stages of the blink are used.
+        if pose == .idle, let poses = SpriteSheet.restingPoses(frames) {
+            let images = poses.map(\.image)
+            let samples = images.compactMap(SpriteSheet.sample)
+            guard Blink(images)?.closes == true, samples.count == 3,
+                  SpriteSheet.difference(samples[0], samples[1]) >= 0.001, SpriteSheet.difference(samples[1], samples[2]) >= 0.001 else {
+                return ["Keep the eyes open in frame 1, half closed in frame 6 and closed in frame 7."]
+            }
+            if let preview { try SpriteSheet.write(poses, to: preview) }
+            return []
         }
         // The same picture again and again is no animation.
         let small = frames.compactMap { frame -> [UInt8]? in

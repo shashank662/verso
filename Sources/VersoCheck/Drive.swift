@@ -1131,6 +1131,8 @@ enum Drive {
         let single = try save(Sheets.draw(1, 1, count: 1, size: CGSize(width: 800, height: 800)), "single.png")
         try await checkWear(single, in: folder)
         try checkPreviews(single, in: folder)
+        let blink = try save(Sheets.draw(4, 2, count: 7, size: CGSize(width: 1600, height: 800), resting: true), "idle.png")
+        expect(try SheetTool.problems(blink, .idle).isEmpty, "an idle sheet only needs the eyes to move")
         if let result = try SpriteSheet.convert(single, into: folder, pose: .idle) { expect(frames(result).count == 1, "one figure on green becomes one cut-out") } else { expect(false, "one figure on green is cut out") }
         expect(try SpriteSheet.convert(try save(Sheets.draw(4, 2, count: 8, size: CGSize(width: 800, height: 400), backdrop: CGColor(gray: 1, alpha: 1)), "white.png"), into: folder, pose: .idle) == nil, "a white backdrop is left alone, since the figure may be white too")
         expect(try SpriteSheet.convert(try save(Sheets.draw(1, 1, count: 0, size: CGSize(width: 400, height: 400)), "empty.png"), into: folder, pose: .idle) == nil, "plain green with nothing on it is not an icon")
