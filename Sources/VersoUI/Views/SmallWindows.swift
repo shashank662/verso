@@ -35,7 +35,11 @@ struct CaptureView: View {
                 Spacer()
                 Text("⇥ switches").font(Theme.small).foregroundStyle(Theme.ink3).accessibilityHidden(true)
             }
-            Composer(prompt: kind == .idea ? "What’s on your mind?" : kind == .task ? "What needs doing?" : kind == .reminder ? "Remind me to…" : "Ask \(model.ask.current.title)…", text: $model.captureDraft, focusRequest: model.focusRequest, submit: save) { EmptyView() }
+            if kind == .event {
+                EventComposer(model: model, close: close)
+            } else {
+                Composer(prompt: kind == .idea ? "What’s on your mind?" : kind == .task ? "What needs doing?" : kind == .reminder ? "Remind me to…" : "Ask \(model.ask.current.title)…", text: $model.captureDraft, focusRequest: model.focusRequest, submit: save) { EmptyView() }
+            }
             if kind == .ask { AssistantChips(model: model) }
             if !model.captureDraft.isEmpty, Store.fits(model.captureDraft) {
                 switch kind {
@@ -44,7 +48,7 @@ struct CaptureView: View {
                     if !labels.isEmpty { FlowLayout(spacing: 4) { ForEach(labels, id: \.self) { LabelChip(label: $0) } } }
                 case .task: ParsedPreview(parsed: model.parser.issue(model.captureDraft), isTask: true, model: model)
                 case .reminder: ParsedPreview(parsed: parser.reminder(model.captureDraft), model: model)
-                case .ask: EmptyView()
+                case .ask, .event: EmptyView()
                 }
             }
         }
@@ -60,6 +64,7 @@ struct CaptureView: View {
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let parser = QuickParse(calendar: model.calendar)
         let isSaved = switch model.captureKind {
+        case .event: false
         case .idea: model.addIdea(text)
         case .task: model.addIssue(model.parser.issue(text)) != nil
         case .reminder: model.addReminder(parser.reminder(text))

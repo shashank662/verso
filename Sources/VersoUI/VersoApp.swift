@@ -74,6 +74,36 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
         return false
     }
 
+    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let controller else { return .terminateNow }
+        let model = controller.model
+        model.flush()
+        guard model.events.busy else { return .terminateNow }
+        model.settleEvents()
+        Task {
+            let done = await model.events.finish()
+            // A calendar draft cannot join the other drafts on disk. Give its owner the last word.
+            if model.events.unfinished {
+                let alert = NSAlert()
+                alert.messageText = "Keep working on your calendar?"
+                alert.informativeText = "Unfinished event drafts stay in memory. Quitting will discard them."
+                alert.addButton(withTitle: "Keep editing")
+                alert.addButton(withTitle: "Discard drafts and quit")
+                if alert.runModal() == .alertSecondButtonReturn {
+                    sender.reply(toApplicationShouldTerminate: true)
+                    return
+                }
+                if !model.events.capture.isEmpty { controller.showCapture(.event) }
+                else { controller.showPanel(.calendar) }
+                sender.reply(toApplicationShouldTerminate: false)
+                return
+            }
+            if !done { controller.showPanel(.calendar) }
+            sender.reply(toApplicationShouldTerminate: done)
+        }
+        return .terminateLater
+    }
+
     public func applicationWillTerminate(_ notification: Notification) { controller?.stop() }
     public func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 

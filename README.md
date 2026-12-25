@@ -34,7 +34,7 @@ Choose a figure under **Settings → Character**. Personal folders take priority
 
 ## First steps
 
-Verso begins with a few short questions: who it should be, how it fits in, what it should keep an eye on, and whether it may read your calendars. Skip them if you like. All of it is in Settings, and "Set up again" there brings the questions back.
+Verso begins with a few short questions: who it should be, how it fits in, what it should keep an eye on, and whether it may use your calendars. Skip them if you like. All of it is in Settings, and "Set up again" there brings the questions back.
 
 1. **Click the figure** and type `book a table friday at 8pm`. What it understood shows under the field, and Return saves it.
 2. **Drag it** to where it suits you, and **right-click it** for everything else.
@@ -51,10 +51,10 @@ Verso begins with a few short questions: who it should be, how it fits in, what 
 | Right-click it | See everything else, including "Back to the corner" and "Hide for an hour" |
 | Drop text or a link on it | Save it as an idea |
 | Drop a picture or a folder on it | Change how it looks |
-| `⌃⌥⌘N` in any app | Write something down. Tab switches between idea, task, reminder and question |
+| `⌃⌥⌘N` in any app | Write something down. Tab switches between idea, task, reminder, event and question |
 | `⌃⌥⌘V` in any app | Start or stop a voice note |
 | `⌃⌥⌘A` in any app | Ask Claude, ChatGPT, Antigravity or T3 Code |
-| `⌘F`, and `⌘1` to `⌘6` in Verso | Search everything, and switch tabs. Drag a tab to put it somewhere else |
+| `⌘F`, and `⌘1` to `⌘7` in Verso | Search everything, and switch tabs. Drag a tab to put it somewhere else |
 
 ### Typing is enough
 
@@ -89,7 +89,11 @@ A birthday that is in both is said at work the way your work calendar has it, an
 
 An account can also tell you about everything that is in it: a short note ten minutes before something starts. Right-click the icon to switch to Work or Personal by hand, for the rest of the day.
 
-Verso only reads your calendars. It says nothing at all about a new account until you have chosen whose it is. One that you removed and added again is new as well, unless it has the same name, calendars and e-mail address as before.
+Open **Calendar** to see the next two weeks. Scroll for more, or pick a day in the strip above the list. Type `Lunch tomorrow 1pm at Cafe Zoe`, `Review 3-4:30pm` or `Trip 25 to 27 Dec` and press Return. Choose a calendar beside the field. Click an event to edit it or delete it. Undo keeps Calendar from seeing a deletion until the notice disappears. Calendar handles syncing and guest notices. Event drafts stay in memory. Only the calendar you used last is remembered by its identifier. With Add Events Only, you can write to the default calendar. Choose Full Access in System Settings to see events too.
+
+During work, personal events and events from new accounts show only their time. **Show** reveals them until the panel closes. Search covers the last three months and the year ahead, with the same privacy choice. Hide the tab under Settings → Calendars.
+
+Verso changes your calendars only when you add, edit or delete an event. It says nothing at all about a new account until you have chosen whose it is. One that you removed and added again is new as well, unless it has the same name, calendars and e-mail address as before.
 
 ### Days off
 

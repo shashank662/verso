@@ -77,7 +77,8 @@ struct EventFields: Equatable, Sendable {
 extension EventFields {
     init(_ event: QuickParse.Event, into target: String, in cal: Calendar) {
         func date(_ day: Due) -> Date { day.hasTime ? day.date(calendar: cal) : day.startOfDay(calendar: cal) }
-        self.init(calendar: target, title: event.title, start: date(event.start), end: date(event.end),
+        let start = date(event.start), end = event.elapsedMinutes.map { start + Double($0) * 60 } ?? date(event.end)
+        self.init(calendar: target, title: event.title, start: start, end: end,
                   allDay: !event.start.hasTime, place: event.place, repeats: EventRepeat(event.repeats))
     }
 }

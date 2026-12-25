@@ -1,0 +1,251 @@
+import Foundation
+import Observation
+import VersoCore
+
+/// A single edit survives switching tabs and closing the window. None of it belongs in saved drafts.
+@MainActor @Observable
+final class EventEdit {
+    let id = UUID()
+    var original: Occurrence
+    var fields: EventFields
+    var failure: EventProblem?
+    var saving = false
+    var dirty: Bool { original.fields != fields }
+    var reviewing = false
+    var asks: Bool { original.series || original.guests || reviewing }
+
+    /// Only bring across fields the user changed. A phone edit to a different field must survive.
+    func review(_ latest: Occurrence) {
+        guard case .changed(let newer) = failure, newer == latest, latest.editable, latest.id == original.id else { return }
+        let old = original.fields
+        var merged = latest.fields
+        if fields.title != old.title { merged.title = fields.title }
+        if fields.notes != old.notes { merged.notes = fields.notes }
+        if fields.place != old.place { merged.place = fields.place }
+        if fields.link != old.link { merged.link = fields.link }
+        if fields.calendar != old.calendar { merged.calendar = fields.calendar }
+        if fields.start != old.start || fields.end != old.end || fields.allDay != old.allDay {
+            (merged.start, merged.end, merged.allDay) = (fields.start, fields.end, fields.allDay)
+        }
+        if fields.repeats != old.repeats && merged.repeats != .other { merged.repeats = fields.repeats }
+        if fields.alert != old.alert && merged.alert != .other { merged.alert = fields.alert }
+        (original, fields, failure, reviewing) = (latest, merged, nil, true)
+    }
+    init(_ event: Occurrence) { original = event; fields = event.fields }
+}
+
+@MainActor @Observable
+final class EventBook {
+    private let desk: CalendarDesk
+    private let prefs: Preferences
+    private let store: Store
+    var revealed = false
+    var selected: String?
+    var line = ""
+    var capture = ""
+    var adding = false
+    var edit: EventEdit?
+    var day: Date?
+    private(set) var version = 0
+    @ObservationIgnored private var typing: Task<Void, Never>?
+    @ObservationIgnored private var writes: [UUID: Task<Void, Never>] = [:]
+    private var pending: Deletion?
+    private var removing: [UUID: Deletion] = [:]
+    private var lastFailure = 0
+
+    init(_ desk: CalendarDesk, _ prefs: Preferences, _ store: Store) {
+        (self.desk, self.prefs, self.store) = (desk, prefs, store)
+    }
+
+    struct Privacy: Equatable {
+        var allowed: Set<String>, hidden: Set<String>
+        var searchable: Set<String> { allowed.subtracting(hidden) }
+    }
+
+    func privacy(at now: Date) -> Privacy {
+        guard desk.access == .full else { return Privacy(allowed: [], hidden: []) }
+        let choices = prefs.calendarChoices
+        let hide = !revealed && choices.opens(.personal, after: now, chosen: desk.chosen, calendar: store.calendar) != nil
+        var result = Privacy(allowed: [], hidden: [])
+        for account in desk.accounts {
+            if let choice = choices.accounts[account.id], choice.profile == nil { continue }
+            result.allowed.insert(account.id)
+            if hide && choices.accounts[account.id]?.profile != .work { result.hidden.insert(account.id) }
+        }
+        return result
+    }
+
+    var writable: [EventCalendar] {
+        let allowed = privacy(at: desk.clock()).allowed
+        return desk.calendars.filter { $0.writable && (desk.access == .addOnly || allowed.contains($0.account)) }
+    }
+
+    var destination: EventCalendar? {
+        let choices = writable
+        return choices.first { $0.id == (selected ?? desk.lastCalendar) } ?? choices.first(where: \.preferred) ?? choices.first
+    }
+
+    /// Owned by the window that asked. A different day, permission or query cancels the old request.
+    struct Request: Equatable {
+        let range: DateInterval, accounts: Set<String>, text: String, revision: Int, version: Int, zone: String
+    }
+
+    func request(_ range: DateInterval, accounts: Set<String>, text: String = "") -> Request {
+        Request(range: range, accounts: accounts, text: text, revision: desk.revision, version: version, zone: store.calendar.timeZone.identifier)
+    }
+
+    func read(_ query: Request) async -> EventPage {
+        guard !query.accounts.isEmpty, let source = desk.events, desk.access == .full else { return EventPage() }
+        return await source.page(query.range, matching: query.text, accounts: query.accounts)
+    }
+
+    private func write(_ body: @escaping @MainActor () async -> Void) {
+        let id = UUID()
+        writes[id] = Task { await body(); writes[id] = nil }
+    }
+
+    private func changed() {
+        version += 1
+        desk.lookSoon()
+    }
+
+    private func report(_ problem: EventProblem) {
+        lastFailure += 1
+        store.problem = problem.message
+        changed()
+    }
+
+    func add(_ parsed: QuickParse.Event, quick: Bool, saved: @escaping () -> Void) {
+        guard !adding else { return }
+        let text = quick ? capture : line
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, store.accepts(text, as: "event") else { return }
+        guard let source = desk.events, let target = destination else { return report(.missingCalendar) }
+        let fields = EventFields(parsed, into: target.id, in: store.calendar)
+        adding = true
+        write {
+            defer { self.adding = false }
+            do { try await source.add(fields) }
+            catch { self.report(error as? EventProblem ?? .refused); return }
+            if target.id != EventCalendar.system { self.desk.lastCalendar = target.id }
+            self.changed()
+            guard text == (quick ? self.capture : self.line) else { return }
+            if quick { self.capture = "" }
+            else { self.line = ""; self.day = self.store.calendar.startOfDay(for: fields.start) }
+            saved()
+        }
+    }
+
+    func open(_ event: Occurrence) {
+        guard privacy(at: desk.clock()).searchable.contains(event.account), !hidden(event) else { return }
+        guard edit?.saving != true, edit?.dirty != true else {
+            store.problem = "Finish the open event before changing another one."
+            return
+        }
+        edit = EventEdit(event)
+    }
+
+    func update(_ current: EventEdit, _ change: (inout EventFields) -> Void) {
+        guard current === edit, current.original.editable else { return }
+        typing?.cancel()
+        change(&current.fields)
+        guard !current.asks, current.failure == nil, current.dirty else { return }
+        typing = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            if !Task.isCancelled { self?.save(current, span: .one) }
+        }
+    }
+
+    func discard(_ current: EventEdit) {
+        guard edit === current, !current.saving else { return }
+        typing?.cancel()
+        edit = nil
+    }
+
+    func flush() {
+        typing?.cancel()
+        if let edit, !edit.asks, edit.failure == nil { save(edit, span: .one) }
+    }
+
+    func save(_ current: EventEdit, span: EventSpan) {
+        guard current === edit, current.original.editable, current.dirty, !current.saving else { return }
+        if case .changed = current.failure { return }
+        typing?.cancel()
+        let fields = current.fields, old = current.original
+        guard let source = desk.events, writable.contains(where: { $0.id == fields.calendar }),
+              privacy(at: desk.clock()).allowed.contains(old.account) else { report(.missingCalendar); return }
+        guard [fields.title, fields.place, fields.link, fields.notes].allSatisfy({ store.accepts($0, as: "event field") }) else { return }
+        guard !fields.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { store.problem = "Give the event a title."; return }
+        guard fields.link == old.fields.link || fields.link.isEmpty || fields.webLink != nil else { store.problem = "Use a link starting with https:// or http://."; return }
+        guard fields.until(store.calendar) > fields.start else { store.problem = "Choose an end after the start."; return }
+        current.saving = true
+        write {
+            do {
+                let new = try await source.change(old, to: fields, span: span)
+                current.original = new
+                if current.fields == fields { current.fields = new.fields }
+                current.failure = nil
+                current.reviewing = false
+                current.saving = false
+                self.changed()
+                // Typing may have continued while EventKit was busy.
+                if current.dirty, !current.asks { self.flush() }
+            } catch {
+                current.saving = false
+                let problem = error as? EventProblem ?? .refused
+                current.failure = problem
+                self.report(problem)
+            }
+        }
+    }
+
+    /// Keep the original and its exceptions in Calendar until Undo is gone.
+    private struct Deletion {
+        let original: Occurrence, span: EventSpan, notice: UUID
+        func includes(_ event: Occurrence) -> Bool {
+            event.id == original.id || span == .following && original.id.item == event.id.item && event.id.start >= original.id.start
+        }
+    }
+
+    func hidden(_ event: Occurrence) -> Bool {
+        pending?.includes(event) == true || removing.values.contains { $0.includes(event) }
+    }
+
+    func delete(_ event: Occurrence, span: EventSpan, model: AppModel) {
+        guard event.editable, !hidden(event), privacy(at: desk.clock()).searchable.contains(event.account),
+              edit?.dirty != true, edit?.saving != true else { return }
+        edit = nil
+        model.say("Event deleted") { [weak self] in self?.pending = nil }
+        if let notice = model.toast?.id { pending = Deletion(original: event, span: span, notice: notice) }
+    }
+
+    func isNotice(_ id: UUID?) -> Bool { id != nil && pending?.notice == id }
+
+    func finishDeletion(_ notice: UUID? = nil) {
+        guard let deletion = pending, notice == nil || notice == deletion.notice else { return }
+        pending = nil
+        guard let source = desk.events else { return report(.refused) }
+        removing[deletion.notice] = deletion
+        write {
+            defer { self.removing[deletion.notice] = nil }
+            do { try await source.remove(deletion.original, span: deletion.span); self.changed() }
+            catch { self.report(error as? EventProblem ?? .refused) }
+        }
+    }
+
+    var unfinished: Bool { edit?.dirty == true || !line.isEmpty || !capture.isEmpty }
+    var busy: Bool { pending != nil || !writes.isEmpty || unfinished }
+
+    func finishEdit(_ current: EventEdit) async -> Bool {
+        while current.saving, let write = writes.values.first { await write.value }
+        return !current.dirty
+    }
+
+    /// Quit waits without holding the main thread. A refusal leaves the editor and the words right here.
+    func finish() async -> Bool {
+        let before = lastFailure
+        flush()
+        finishDeletion()
+        while let write = writes.values.first { await write.value }
+        return before == lastFailure && edit?.dirty != true
+    }
+}

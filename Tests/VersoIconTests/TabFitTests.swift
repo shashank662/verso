@@ -7,26 +7,37 @@ import Testing
 /// The tabs have to fit into any window, and must not jump while it changes its size.
 @Suite("Tabs") @MainActor
 struct TabFitTests {
-    private static let names = ["Ideas", "Tasks", "Reminders", "Watch", "Done", "Ask"]
-    private static func labels(_ counts: [Int]) -> [TabFit.Label] { zip(names, counts).map { .init(name: $0, number: $1 > 0 ? $1.formatted() : nil) } }
+    private static let names = ["Ideas", "Tasks", "Reminders", "Calendar", "Watch", "Done", "Ask"]
+    private static func labels(_ counts: [Int]) -> [TabFit.Label] { zip(names, counts.prefix(3) + [0] + counts.dropFirst(3)).map { .init(name: $0, number: $1 > 0 ? $1.formatted() : nil) } }
     private static let counts = [[0, 0, 0, 0, 0, 0], [1, 3, 1, 1, 0, 0], [8, 6, 5, 2, 0, 1], [24, 38, 12, 9, 0, 3], [128, 104, 57, 31, 0, 12], [1204, 960, 210, 99, 0, 40]]
 
     @Test func theyStayOnOneLineInEveryWindow() {
         for counts in Self.counts { for width in stride(from: 440.0, through: 1400, by: 0.5) {
             let room = PanelHeader.room(in: width), fit = TabFit(Self.labels(counts), from: 8, room: room)
-            #expect(fit.tabs.count == 6 && TabFit.letters.contains(fit.letters) && TabFit.gaps.contains(fit.gap))
-            // Thousands of everything in the smallest window is the one case that may touch the icons.
-            if counts[0] < 1000 { #expect(fit.end <= 8 + room + 0.5, "\(counts) at \(width): \(fit.end - 8 - room) too wide") }
+            #expect(fit.tabs.count == 7 && TabFit.letters.contains(fit.letters) && TabFit.gaps.contains(fit.gap))
+            #expect(fit.end <= 8 + room + 0.5, "\(counts) at \(width): \(fit.end - 8 - room) too wide")
             #expect(zip(fit.tabs, fit.tabs.dropFirst()).allSatisfy { abs($0.start + $0.width - $1.start) < 0.001 })
         } }
     }
 
+    @Test func ordinaryCountsGiveWayBeforeTheOpenTabAndNews() {
+        var labels = Self.labels([123, 234, 345, 456, 0, 567])
+        labels[1].priority = 1
+        labels[4].priority = 2
+        labels[6].priority = 2
+        for width in 440...600 {
+            let tabs = TabFit(labels, from: 8, room: PanelHeader.room(in: CGFloat(width))).tabs
+            if tabs[0].hasNumber || tabs[2].hasNumber { #expect(tabs[1].hasNumber) }
+            if tabs[1].hasNumber { #expect(tabs[4].hasNumber && tabs[6].hasNumber) }
+        }
+    }
+
     @Test func thereIsNothingToSeeOfThatWhenThereIsRoom() {
-        let fit = TabFit(Self.labels([1, 3, 1, 1, 0, 0]), from: 8, room: PanelHeader.room(in: 560))
+        let fit = TabFit(Self.labels([1, 3, 1, 1, 0, 0]), from: 8, room: PanelHeader.room(in: 640))
         #expect(fit.letters == 13.5 && fit.gap == 9)
         // As small as the window gets, the letters only have to give way a little.
         let small = TabFit(Self.labels([1, 3, 1, 1, 0, 0]), from: 8, room: PanelHeader.room(in: 440))
-        #expect(small.letters > 12 && small.gap == 4.5, "\(small)")
+        #expect(small.letters >= 11 && small.gap == 4.5, "\(small)")
     }
 
     /// While a window slides from one width to another, every name moves along gradually.
@@ -52,15 +63,15 @@ struct TabFitTests {
         for name in names {
             for goesRight in [true, false] {
                 var order = names.filter { $0 != name }, places: [Int] = []
-                order.insert(name, at: goesRight ? 0 : 5)
+                order.insert(name, at: goesRight ? 0 : 6)
                 let whole = fits(order), width = TabFit.width(name, whole.letters, .semibold) + 2 * whole.gap
                 let path = Array(stride(from: 8 + width / 2, through: whole.end - width / 2, by: 0.5))
                 for x in goesRight ? path : path.reversed() {
                     order = fits(order).order(order, moving: name, to: x)
-                    #expect(order.count == 6 && Set(order) == Set(names))
+                    #expect(order.count == 7 && Set(order) == Set(names))
                     if let place = order.firstIndex(of: name), place != places.last { places.append(place) }
                 }
-                #expect(places == (goesRight ? [0, 1, 2, 3, 4, 5] : [5, 4, 3, 2, 1, 0]), "\(name): \(places)")
+                #expect(places == (goesRight ? [0, 1, 2, 3, 4, 5, 6] : [6, 5, 4, 3, 2, 1, 0]), "\(name): \(places)")
             }
         }
     }

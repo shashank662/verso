@@ -920,6 +920,9 @@ extension QuickParse {
         public var title: String, place: String
         public var start: Due, end: Due
         public var repeats: Repeat
+        /// A clock time alone cannot tell the two occurrences of 1:30 apart on a 25-hour day.
+        public var elapsedMinutes: Int?
+        public var preview: Parsed { Parsed(title: title, due: start, repeats: repeats) }
     }
 
     public func event(_ text: String) -> Event {
@@ -984,7 +987,10 @@ extension QuickParse {
             guard end.date(calendar: calendar) > date else { words = original; return result(today, today) }
             return result(start, end, repeats)
         }
-        return result(start, Due(date + Double(duration ?? 60) * 60, hasTime: true, calendar: calendar), repeats)
+        let elapsed = duration ?? 60
+        var event = result(start, Due(date + Double(elapsed) * 60, hasTime: true, calendar: calendar), repeats)
+        event.elapsedMinutes = elapsed
+        return event
     }
 
     private func takePlace(from text: inout String) -> String {

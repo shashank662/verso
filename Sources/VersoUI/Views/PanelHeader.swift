@@ -6,22 +6,25 @@ import SwiftUI
 /// All of it changes gradually with the width, so nothing jumps while the window grows or shrinks.
 struct TabFit: Equatable {
     /// What is said on one tab. The number is left out when there is nothing to count.
-    struct Label: Equatable { var name: String; var number: String? }
+    struct Label: Equatable { var name: String; var number: String?; var priority = 0 }
 
-    static let letters: ClosedRange<CGFloat> = 10.5...13.5, gaps: ClosedRange<CGFloat> = 4.5...9
+    static let letters: ClosedRange<CGFloat> = 11...13.5, gaps: ClosedRange<CGFloat> = 4.5...9
     /// Between a name and its number.
     static let space: CGFloat = 4
     private(set) var letters: CGFloat, gap: CGFloat
     /// From the left edge of the window.
     private(set) var tabs: [Span] = []
-    struct Span: Equatable { var start: CGFloat, width: CGFloat; var middle: CGFloat { start + width / 2 } }
+    struct Span: Equatable { var start: CGFloat, width: CGFloat, hasNumber: Bool; var middle: CGFloat { start + width / 2 } }
 
     var digits: CGFloat { letters * 11 / 13.5 }
 
     @MainActor
     init(_ labels: [Label], from start: CGFloat, room: CGFloat) {
+        func numbers(_ letters: CGFloat) -> [CGFloat] {
+            labels.map { $0.number.map { Self.space + Self.width($0, letters * 11 / 13.5, .medium) } ?? 0 }
+        }
         func names(_ letters: CGFloat) -> [CGFloat] {
-            labels.map { Self.width($0.name, letters, .semibold) + ($0.number.map { Self.space + Self.width($0, letters * 11 / 13.5, .medium) } ?? 0) }
+            zip(labels, numbers(letters)).map { Self.width($0.name, letters, .semibold) + $1 }
         }
         let sides = CGFloat(max(labels.count, 1) * 2)
         (letters, gap) = (Self.letters.upperBound, Self.gaps.upperBound)
@@ -30,13 +33,26 @@ struct TabFit: Equatable {
         gap = min(max((room - all) / sides, Self.gaps.lowerBound), gap)
         if all + sides * gap > room {
             // Small letters are set a little wider, so one calculation is not quite enough.
-            for _ in 0..<3 {
+            for _ in 0..<5 {
                 letters = min(max(letters * (room - sides * gap) / max(widths.reduce(0, +), 1), Self.letters.lowerBound), Self.letters.upperBound)
                 widths = names(letters)
             }
         }
+        // Give up space gradually so the row still slides under the pointer during a resize.
+        // A number is drawn only once there is room for all of it. VoiceOver always has it.
+        var excess = widths.reduce(0, +) + sides * gap - room
+        var shown = labels.map { $0.number != nil }
+        if letters == Self.letters.lowerBound, excess > 0.001 {
+            let counts = numbers(letters)
+            for i in labels.indices.sorted(by: { (labels[$0].priority, labels[$0].name) < (labels[$1].priority, labels[$1].name) }) where excess > 0 && shown[i] {
+                let taken = min(excess, counts[i])
+                widths[i] -= taken
+                excess -= taken
+                shown[i] = false
+            }
+        }
         var x = start
-        for width in widths { tabs.append(Span(start: x, width: width + 2 * gap)); x += width + 2 * gap }
+        for (i, width) in widths.enumerated() { tabs.append(Span(start: x, width: width + 2 * gap, hasNumber: shown[i])); x += width + 2 * gap }
     }
 
     var end: CGFloat { tabs.last.map { $0.start + $0.width } ?? 0 }
@@ -98,7 +114,7 @@ struct PanelHeader: View {
     @MainActor static func fit(_ model: AppModel, width: CGFloat, order: [AppModel.Tab]? = nil) -> TabFit {
         TabFit((order ?? model.tabs).map { tab in
             let count = model.count(of: tab)
-            return .init(name: tab.title, number: count > 0 ? count.formatted() : nil)
+            return .init(name: tab.title, number: count > 0 ? count.formatted() : nil, priority: tab == .watch || tab == .ask ? 2 : tab == model.tab ? 1 : 0)
         }, from: leading, room: room(in: width))
     }
 
@@ -192,7 +208,7 @@ struct PanelHeader: View {
                 // The place for it is as wide as when the tab is open.
                 Text(tab.title).font(.system(size: fit.letters, weight: .semibold)).hidden()
                     .overlay(alignment: .leading) { Text(tab.title).font(.system(size: fit.letters, weight: isActive ? .semibold : .medium)).foregroundStyle(isActive ? Theme.ink : Theme.ink2).fixedSize() }
-                if count > 0 {
+                if count > 0, span.hasNumber {
                     Text(count, format: .number).font(.system(size: fit.digits, weight: .medium)).monospacedDigit()
                         .foregroundStyle(isNews ? model.accent.color : Theme.ink3)
                 }

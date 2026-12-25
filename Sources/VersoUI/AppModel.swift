@@ -20,7 +20,7 @@ struct Toast: Equatable, Identifiable {
 @MainActor @Observable
 public final class AppModel {
     enum Tab: String, CaseIterable, Identifiable {
-        case ideas, tasks, reminders, watch, done, ask
+        case ideas, tasks, reminders, calendar, watch, done, ask
         var id: Self { self }
         var title: String { rawValue.capitalized }
     }
@@ -32,6 +32,7 @@ public final class AppModel {
     let voice: VoiceDesk
     let ask: AskDesk
     let calendars: CalendarDesk
+    let events: EventBook
     let daysOff: DayOffDesk
     private(set) var pins: PinDesk?
     let phone: PhoneDesk
@@ -41,7 +42,10 @@ public final class AppModel {
     /// The tabs in the user's own order. Asking is left out where there is nobody to ask.
     var tabs: [Tab] {
         var seen: Set<Tab> = ask.isAvailable ? [] : [.ask]
-        return (prefs.tabs.compactMap(Tab.init) + Tab.allCases).filter { seen.insert($0).inserted }
+        if !calendars.showsPage { seen.insert(.calendar) }
+        var order = prefs.tabs.compactMap(Tab.init)
+        if !order.contains(.calendar), let index = order.firstIndex(of: .reminders) { order.insert(.calendar, at: index + 1) }
+        return (order + Tab.allCases).filter { seen.insert($0).inserted }
     }
     /// Puts the tabs into another order.
     func arrange(_ order: [Tab]) {
@@ -50,7 +54,7 @@ public final class AppModel {
         if names != prefs.tabs { prefs.tabs = names == Tab.allCases.map(\.rawValue) ? [] : names }
     }
     /// The panel can be seen. Its views also exist shortly before it opens and for a while after it was closed.
-    var isOpen = false { didSet { if !isOpen { stopRecordingShortcut(); clearNotice() } } }
+    var isOpen = false { didSet { if !isOpen { events.revealed = false; stopRecordingShortcut(); clearNotice() } } }
     /// How many more things there are to say after the one in the speech bubble.
     var notesWaiting = 0
     var watchPage = WatchPage.list { didSet { if watchPage != oldValue { clearNotice() } } }
@@ -97,18 +101,23 @@ public final class AppModel {
     /// Notes and checklist steps not added yet, by task.
     var noteDrafts: [Int: String] = [:] { didSet { saveDraftsSoon() } }
     var stepDrafts: [Int: String] = [:] { didSet { saveDraftsSoon() } }
-    enum CaptureKind: String, CaseIterable, Codable { case idea, task, reminder, ask; var title: String { rawValue.capitalized } }
+    enum CaptureKind: String, CaseIterable, Codable { case idea, task, reminder, event, ask; var title: String { rawValue.capitalized } }
     var captureKind = CaptureKind.idea { didSet { saveDraftsSoon() } }
-    var captureKinds: [CaptureKind] { ask.isAvailable ? CaptureKind.allCases : CaptureKind.allCases.filter { $0 != .ask } }
+    var captureKinds: [CaptureKind] {
+        CaptureKind.allCases.filter { ($0 != .ask || ask.isAvailable) && ($0 != .event || calendars.showsPage) }
+    }
 
     private(set) var toast: Toast? {
         didSet {
-            guard let id = oldValue?.deletedWatch else { return }
-            // The line can time out, be replaced, or leave because Undo just restored the watch.
-            if !store.watches.contains(where: { $0.id == id }) {
+            // The line can time out, be replaced, or leave because Undo was pressed. Whatever waited for it goes on now.
+            if let id = oldValue?.id { events.finishDeletion(id) }
+            if let id = oldValue?.deletedWatch, !store.watches.contains(where: { $0.id == id }) {
                 Task { await removeToken(id) }
             }
         }
+    }
+    func settleEvents() {
+        if events.isNotice(toast?.id) { toastTimer?.cancel(); toast = nil }
     }
     /// A reply field or buttons sit at the bottom of the page. What is said there stands above them.
     var hasBar: Bool { !showsSettings && !isSearching && (tab == .ask ? ask.open != nil : tab == .watch && editingWatch != nil) }
@@ -187,6 +196,7 @@ public final class AppModel {
     init(store: Store, engine: WatchEngine, prefs: Preferences, voice: VoiceDesk, ask: AskDesk, phone: PhoneDesk) {
         (self.store, self.engine, self.prefs, self.voice, self.ask, self.phone) = (store, engine, prefs, voice, ask, phone)
         calendars = CalendarDesk(store: store, prefs: prefs)
+        events = EventBook(calendars, prefs, store)
         daysOff = DayOffDesk(store, prefs, engine.secrets)
         if !prefs.pins.isEmpty { pins = PinDesk(store, prefs, engine) }
         if let text = store.setting("drafts"), let saved = try? JSONDecoder().decode(Drafts.self, from: Data(text.utf8)) {
@@ -272,7 +282,7 @@ public final class AppModel {
         catch { store.problem = "I couldn’t save the unfinished text. Try closing the panel again." }
     }
 
-    func flush() { for key in Array(unsaved.keys) { commit(key) } }
+    func flush() { for key in Array(unsaved.keys) { commit(key) }; events.flush() }
 
     /// Returns false when it could not be saved. The words stay here then, for the next time.
     @discardableResult
@@ -305,7 +315,7 @@ public final class AppModel {
 
     func show(_ tab: Tab) {
         flush()
-        self.tab = tab == .ask && !ask.isAvailable ? tabs.first ?? .ideas : tab
+        self.tab = tabs.contains(tab) ? tab : tabs.first ?? .ideas
         showsSettings = false
         isSearching = false
         focusRequest += 1
@@ -322,7 +332,7 @@ public final class AppModel {
         case .tasks: store.issues.count { $0.completedAt == nil }
         case .reminders: store.reminders.count
         case .watch: store.unreadAlerts(butOf: waitingWatches)
-        case .done: 0
+        case .done, .calendar: 0
         case .ask: store.chats.count { $0.isUnread }
         }
     }
@@ -814,7 +824,7 @@ public final class AppModel {
     func isMail(_ alert: Alert) -> Bool { store.watches.contains { if case .mail = $0.source { $0.id == alert.watchID } else { false } } }
     /// The next moment at which one part of the day is over and the other begins, if anything here depends on that.
     var nextTurn: Date {
-        guard hasTimedWatches else { return .distantFuture }
+        guard hasTimedWatches || calendars.showsPage && calendars.access == .full else { return .distantFuture }
         let turn = [Profile.work, .personal].compactMap { opens($0) }.min() ?? .distantFuture
         return min(turn, prefs.calendarChoices.restsUntil(at: .now, calendar: calendar) ?? .distantFuture)
     }

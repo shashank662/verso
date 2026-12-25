@@ -136,13 +136,24 @@ struct HistoryRow: View {
 struct SearchView: View {
     @Bindable var model: AppModel
     @FocusState private var isFocused: Bool
+    @State private var eventResults = EventPage()
+    @State private var completed: EventBook.Request?
+
+    private var eventQuery: EventBook.Request? {
+        let text = model.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard model.isOpen, model.isSearching, model.calendars.showsPage, model.calendars.access == .full,
+              !text.isEmpty, text.utf8.count <= 512 else { return nil }
+        let cal = model.calendar, today = cal.startOfDay(for: model.now)
+        guard let start = cal.date(byAdding: .month, value: -3, to: today), let end = cal.date(byAdding: .year, value: 1, to: today) else { return nil }
+        return model.events.request(DateInterval(start: start, end: end), accounts: model.eventPrivacy.searchable, text: text)
+    }
 
     var body: some View {
         let store = model.store
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Theme.ink3)
-                Field("Search ideas, tasks, reminders, watches and everything done", shorter: ["Search everything"], text: $model.searchText).textFieldStyle(.plain).font(.system(size: 14.5)).focused($isFocused)
+                Field("Search ideas, tasks, reminders, events and more", shorter: ["Search everything"], text: $model.searchText).textFieldStyle(.plain).font(.system(size: 14.5)).focused($isFocused)
                 if !model.searchText.isEmpty { IconButton(symbol: "xmark.circle.fill", name: "Clear", tint: Theme.ink3, size: 22) { model.searchText = "" } }
             }
             .padding(.leading, 14).padding(.trailing, 8).frame(height: 40)
@@ -152,13 +163,18 @@ struct SearchView: View {
             .onExitCommand { model.isSearching = false }
 
             let text = model.searchText.trimmingCharacters(in: .whitespaces)
+            let query = eventQuery
+            let ready = query != nil && query == completed
+            let events = ready ? eventResults.events.filter { !model.events.hidden($0) } : []
+            if query != nil && !ready { ProgressView().controlSize(.small) }
+            if ready && eventResults.incomplete { Text(EventProblem.tooMany.message).font(Theme.small) }
             if let hits = store.search(text) {
                 let ideas = store.ideas.filter { hits.ideas.contains($0.id) }
                 let issues = store.issues.filter { hits.issues.contains($0.id) && $0.completedAt == nil }
                 let reminders = store.reminders.filter { hits.reminders.contains($0.id) }
                 let watches = store.watches.filter { $0.name.localizedCaseInsensitiveContains(text) || $0.labels.contains { $0.localizedCaseInsensitiveContains(text) } }
                 let chats = model.ask.isAvailable ? store.chats(containing: text) : [], done = store.history(search: text, limit: 50)
-                if ideas.isEmpty, issues.isEmpty, reminders.isEmpty, watches.isEmpty, chats.isEmpty, done.isEmpty {
+                if ideas.isEmpty, issues.isEmpty, reminders.isEmpty, watches.isEmpty, chats.isEmpty, done.isEmpty, events.isEmpty, query == nil || ready {
                     EmptyNote(title: "Nothing found", text: "Nothing in here contains “\(text)”.")
                 } else {
                     ScrollView {
@@ -166,6 +182,13 @@ struct SearchView: View {
                             group("Ideas", ideas.prefix(50)) { idea in result(idea.body.isEmpty ? "Voice note" : idea.body, idea.kind == .voice ? "mic" : "lightbulb", idea.createdAt.formatted(date: .abbreviated, time: .shortened)) { model.ideaFilter = Filter(); model.show(.ideas) } }
                             group("Tasks", issues.prefix(50)) { issue in result(issue.title, issue.kind.symbol, "\(issue.key) · \(store.columns.first { $0.id == issue.columnID }?.name ?? "")\(model.hasPeople && !issue.person.isEmpty ? " · \(issue.person)" : "")") { model.openProject(issue.projectID); model.show(.tasks); model.openIssue = issue.id } }
                             group("Reminders", reminders.prefix(50)) { reminder in result(reminder.title, "bell", reminder.due?.label(now: model.now, calendar: model.calendar) ?? "No date") { model.reminderFilter = Filter(); model.show(.reminders); model.openReminder = reminder.id; model.findReminder = reminder.id } }
+                            group("Calendar", events.prefix(50)) { event in
+                                let fields = event.fields
+                                result(fields.title, "calendar", Due(fields.start, hasTime: !fields.allDay, calendar: model.calendar).fixedLabel(now: model.now, calendar: model.calendar)) {
+                                    model.events.open(event)
+                                    model.show(.calendar)
+                                }
+                            }
                             group("Watch", watches.prefix(50)) { watch in result(watch.name, watch.source.symbol, model.value(of: watch) ?? "") { model.watchFilter = Filter(); model.watchPage = .list; model.show(.watch) } }
                             group("Asked", chats.prefix(50)) { chat in result(chat.title, "bubble.left", chat.assistant.title) { model.ask.show(chat.id); model.show(.ask) } }
                             group("Done", done[...]) { entry in HistoryRow(entry: entry, model: model) }
@@ -174,6 +197,15 @@ struct SearchView: View {
                     }
                 }
             } else { EmptyNote(title: "Find anything", text: "Start typing. The beginnings of words are enough: “quiz pre” finds “preload the quiz”.") }
+        }
+        .task(id: eventQuery) {
+            guard let query = eventQuery else { completed = nil; eventResults = EventPage(); return }
+            try? await Task.sleep(for: .milliseconds(280))
+            guard !Task.isCancelled else { return }
+            let found = await model.events.read(query)
+            guard !Task.isCancelled, eventQuery == query else { return }
+            eventResults = found
+            completed = query
         }
     }
 

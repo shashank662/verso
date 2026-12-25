@@ -6,12 +6,16 @@ struct CalendarRows: View {
     let model: AppModel
 
     var body: some View {
-        let desk = model.calendars
+        @Bindable var desk = model.calendars
         VStack(alignment: .leading, spacing: 12) {
+            SettingRow(title: "Show the Calendar tab", note: "Add, change and delete events here. Calendar keeps them in sync.") {
+                Toggle("Show the Calendar tab", isOn: $desk.showsPage).labelsHidden().toggleStyle(SwitchStyle())
+                    .onChange(of: desk.showsPage) { if !desk.showsPage, model.tab == .calendar { model.tab = model.tabs.first ?? .ideas } }
+            }
             switch desk.access {
             case .unasked:
-                SettingRow(title: "Birthdays and anniversaries", note: "Verso reads them from the calendars on this Mac and never changes anything there. When macOS asks, allow full access.") {
-                    Button(desk.isAsking ? "Waiting for you…" : "Connect calendars", action: connect).buttonStyle(QuietButtonStyle()).disabled(desk.isAsking)
+                SettingRow(title: "Birthdays and anniversaries", note: "Allow full access to see events and hear about birthdays and anniversaries.") {
+                    Button(desk.isAsking ? "Waiting for you…" : "Connect calendars", action: model.connectCalendars).buttonStyle(QuietButtonStyle()).disabled(desk.isAsking)
                 }
                 AddGoogleAccount()
             case .refused: blocked("Verso isn’t allowed to see your calendars. Switch it on in System Settings, under Calendars.")
@@ -30,15 +34,6 @@ struct CalendarRows: View {
         }
         // Somebody may just have been to System Settings. This page outlives the window for a while, so it looks each time that opens.
         .task(id: model.isOpen) { if model.isOpen { await desk.look() } }
-    }
-
-    private func connect() {
-        // The question belongs to macOS. A click on its buttons is not a click away from here.
-        model.isChoosing = true
-        Task {
-            await model.calendars.connect()
-            model.isChoosing = false
-        }
     }
 
     private func blocked(_ text: String) -> some View {

@@ -210,6 +210,7 @@ public final class Controller {
         stopTrying()
         actLoad?.cancel()
         model.flush()
+        model.settleEvents()
         model.saveDrafts()
         prefs.flush()
         if voice.isRecording { voice.stop() }
@@ -574,6 +575,7 @@ public final class Controller {
     }
 
     func lockChanged(_ isLocked: Bool) {
+        if isLocked { model.events.revealed = false }
         screenLocked = isLocked
         releaseIfNeeded()
         guard isLocked else { lockScreen.unlock(); resumeIfNeeded(); return }
@@ -659,7 +661,9 @@ public final class Controller {
     func sleep() {
         releaseIfNeeded()
         isSleeping = true
+        model.events.revealed = false
         model.flush()
+        model.settleEvents()
         model.saveDrafts()
         prefs.flush()
         if voice.isRecording { voice.stop() }
@@ -1402,6 +1406,7 @@ public final class Controller {
         else if model.isSearching { model.isSearching = false }
         else if model.tab == .tasks, model.openIssue != nil { model.flush(); model.openIssue = nil }
         else if model.tab == .reminders, model.openReminder != nil { model.flush(); model.openReminder = nil }
+        else if model.tab == .calendar, let edit = model.events.edit { model.flush(); if !edit.dirty && !edit.saving { model.events.edit = nil } }
         else if model.tab == .watch, model.notionList != nil { model.notionList = nil }
         else if model.tab == .watch, model.pins?.picking != nil { model.pins?.picking = nil }
         else if model.tab == .watch, model.editingWatch != nil { model.cancelWatch() }
@@ -1468,7 +1473,7 @@ public final class Controller {
         applyLook()
         model.lookAround()
         // Starts as an idea, unless something half-written is waiting to be finished.
-        if model.captureDraft.isEmpty || !model.captureKinds.contains(model.captureKind) { model.captureKind = model.captureKinds.contains(kind) ? kind : .idea }
+        if (model.captureKind == .event ? model.events.capture : model.captureDraft).isEmpty || !model.captureKinds.contains(model.captureKind) { model.captureKind = model.captureKinds.contains(kind) ? kind : .idea }
         let window = capture ?? {
             let window = FloatingPanel(size: CGSize(width: 440, height: 130))
             window.onCancel = { [weak self] in self?.closeCapture() }

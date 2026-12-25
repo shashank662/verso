@@ -6,13 +6,26 @@ struct ParsedPreview: View {
     let parsed: QuickParse.Parsed
     var isTask = false
     let model: AppModel
+    var event: QuickParse.Event?
+
+    private func when(_ start: Due) -> String {
+        let cal = model.calendar
+        let first = start.label(now: model.now, calendar: cal)
+        guard let event else { return first }
+        let day = start.isLate(at: model.now, calendar: cal) ? start.fixedLabel(now: model.now, calendar: cal) : first
+        let end = event.end, same = start.startOfDay(calendar: cal) == end.startOfDay(calendar: cal)
+        if same && !start.hasTime { return day + " · All day" }
+        let last = same ? Due.clock(end.date(calendar: cal), calendar: cal) : end.fixedLabel(now: model.now, calendar: cal)
+        return day + " – " + last + (start.hasTime ? "" : " · All day")
+    }
 
     var body: some View {
         FlowLayout(spacing: 6) {
             if let due = parsed.due {
-                tag("calendar", due.label(now: model.now, calendar: model.calendar))
+                tag("calendar", when(due))
                 if parsed.repeats != .never { tag("repeat", parsed.repeats.label) }
             } else if !isTask { Text("No date. Add one like “tomorrow at 6” or “every monday”.").foregroundStyle(Theme.ink2) }
+            if let event, !event.place.isEmpty { tag("mappin", event.place.cut(to: 32)).lineLimit(1) }
             if isTask, parsed.kind != .task { tag(parsed.kind.symbol, parsed.kind.label) }
             if isTask, parsed.priority != .medium { tag(parsed.priority.symbol, parsed.priority.label) }
             ForEach(parsed.labels, id: \.self) { LabelChip(label: $0) }

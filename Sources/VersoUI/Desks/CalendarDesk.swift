@@ -104,6 +104,13 @@ final class CalendarDesk {
         await look()
     }
 
+    /// Opening the page should neither re-read birthdays nor prompt for access.
+    func checkAccess() async {
+        guard let source, !isStopped, !isAsleep else { return }
+        let status = await source.access()
+        if !Task.isCancelled, !isAsleep, status != access || revision == 0 { await look() }
+    }
+
     func look() async {
         guard let source, !isStopped else { return }
         // Somebody is there, or it wouldn't be asked to. Not every sleep that is announced happens.
@@ -293,6 +300,8 @@ actor SystemCalendars: CalendarSource {
     private var opened: (store: EKEventStore, zone: TimeZone, status: EKAuthorizationStatus)?
     private var token: (any NSObjectProtocol)?
 
+    isolated deinit { if let token { NotificationCenter.default.removeObserver(token) } }
+
     func open(_ status: EKAuthorizationStatus) -> EKEventStore {
         if let opened, opened.zone == .current, opened.status == status { return opened.store }
         let store = EKEventStore()
@@ -321,6 +330,7 @@ actor SystemCalendars: CalendarSource {
     }
 
     func follow(_ changed: @escaping @MainActor @Sendable () -> Void) {
+        if let token { NotificationCenter.default.removeObserver(token) }
         token = NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: nil, queue: .main) { _ in MainActor.assumeIsolated { changed() } }
     }
 

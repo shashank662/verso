@@ -87,7 +87,13 @@ extension SystemCalendars: EventSource {
                 stop.pointee = true
             }
         }
-        guard let event = found, event.refresh(), let current = Self.value(event) else { throw .changed(nil) }
+        guard let event = found, event.refresh(), let current = Self.value(event) else {
+            // A single event may have been moved to another day. For comparison only, never for writing.
+            if !old.series, let moved = store.calendarItem(withIdentifier: old.id.item) as? EKEvent, !moved.hasRecurrenceRules {
+                throw .changed(Self.value(moved))
+            }
+            throw .changed(nil)
+        }
         guard old == current else { throw .changed(current) }
         return event
     }
@@ -119,7 +125,7 @@ extension SystemCalendars: EventSource {
         guard !fields.calendar.isEmpty, !onlyDefault || fields.calendar == EventCalendar.system,
               let target = onlyDefault ? store.defaultCalendarForNewEvents : store.calendar(withIdentifier: fields.calendar),
               onlyDefault || Self.writable(target) else { throw .missingCalendar }
-        guard fields.until(.current.gregorian) > fields.start else { throw .refused }
+        guard fields.until(.current.gregorian) > fields.start, fields.link.isEmpty || old?.link == fields.link || fields.webLink != nil else { throw .refused }
         let zone = event.timeZone
         if old?.calendar != fields.calendar { event.calendar = target }
         if old?.title != fields.title { event.title = fields.title }
