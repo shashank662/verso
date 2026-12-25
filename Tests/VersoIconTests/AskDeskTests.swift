@@ -92,8 +92,9 @@ final class AskDeskTests {
         phone.words = { [store, chat] _ in store.messages(of: chat).last.map { PhoneMessage(title: $0.state == .failed ? "Failed" : $0.body) } }
         let about = Preferences.Unanswered(answer: first.answer)
         phone.offer(about, date: .now)
-        try await waitFor { line.titles == ["Failed"] }
-        model.ask.answered = { _, _ in phone.offer(about, date: .now) }
+        phone.look()
+        try await waitFor { !phone.isSending && line.titles == ["Failed"] }
+        model.ask.answered = { _, _ in phone.offer(about, date: .now); phone.look() }
         desk.show(chat)
         desk.retry(try #require(desk.messages.last))
         try await waitFor { !phone.isSending && line.titles == ["Failed", "Recovered"] }
