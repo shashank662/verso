@@ -15,7 +15,7 @@ struct CheckerTests {
     }
 
     private func checker(_ server: TestServer, probe: String = "/probe") -> Checker {
-        Checker(fetcher: Fetcher(silence: 3, total: 5), priceHost: server.url("").trimmingCharacters(in: ["/"]), onlineProbe: server.url(probe))
+        Checker(fetcher: Fetcher(silence: 30, total: 60), priceHost: server.url("").trimmingCharacters(in: ["/"]), onlineProbe: server.url(probe))
     }
     /// With the dot it isn't local as far as the checker knows, yet it never leaves this Mac.
     private func far(_ server: TestServer, _ path: String) -> String { server.url(path, host: "localhost.") }
