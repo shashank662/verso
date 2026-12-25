@@ -1,6 +1,5 @@
 import AppKit
 import VersoCore
-import UniformTypeIdentifiers
 
 /// The floating icon: click to open, drag to move, drop a picture on it to change it.
 final class IconWindow: FloatingPanel {
@@ -667,7 +666,7 @@ final class IconView: NSView {
         let board = info.draggingPasteboard
         if let file = (board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL])?.first {
             if file.hasDirectoryPath { return .folder(file) }
-            guard let type = UTType(filenameExtension: file.pathExtension), type.conforms(to: .image) || type.conforms(to: .pdf) else { return nil }
+            guard Controller.canBePicture(file) else { return nil }
             return .picture(file)
         }
         if let link = (board.readObjects(forClasses: [NSURL.self]) as? [URL])?.first { return .text(link.absoluteString) }

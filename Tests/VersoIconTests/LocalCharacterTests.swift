@@ -13,6 +13,18 @@ struct LocalCharacterTests {
         }).write(to: folder.appending(path: "idle.png"))
     }
 
+    @Test func notesBesideSheetsAreIgnored() throws {
+        try inFolder { root in
+            try pack("Pip", in: root)
+            let pip = root.appending(path: "Pip")
+            try Data("{}".utf8).write(to: pip.appending(path: "idle.json"))
+            #expect(Controller.sheetSets(in: pip).first?.sheets[.idle]?.lastPathComponent == "idle.png")
+            #expect(LocalCharacter.inFolder(root).map(\.name) == ["Pip"])
+            try Data("note".utf8).write(to: root.appending(path: "page.html"))
+            #expect(Controller.sheetSets(in: root).map(\.name) == ["Pip"])
+        }
+    }
+
     @Test func bundledCharactersAreDefaultsAndKeepTheirPortraits() throws {
         try inFolder { root in
             let mine = root.appending(path: "Mine"), bundled = root.appending(path: "Bundled")

@@ -1,7 +1,13 @@
 import Foundation
+import UniformTypeIdentifiers
 import VersoCore
 
 extension Controller {
+    nonisolated static func canBePicture(_ url: URL) -> Bool {
+        guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
+        return type.conforms(to: .image) || type.conforms(to: .pdf)
+    }
+
     /// Sheets that belong together, and whose they are.
     struct SheetSet: Sendable, Equatable { var name: String; var sheets: [Pose: URL]; var rests: [Pose: URL] = [:]; var traits: CharacterTraits? }
 
@@ -15,7 +21,7 @@ extension Controller {
             let owner = folder.lastPathComponent.lowercased() == "sheets" ? folder.deletingLastPathComponent() : folder
             for place in [folder, folder.appending(path: "sheets", directoryHint: .isDirectory)] {
                 var set = SheetSet(name: owner.lastPathComponent, sheets: [:])
-                for url in inside(place) where !isFolder(url) {
+                for url in inside(place) where !isFolder(url) && canBePicture(url) {
                     guard let (pose, resting) = Pose.sheet(url.deletingPathExtension().lastPathComponent) else { continue }
                     if resting { set.rests[pose] = set.rests[pose] ?? url } else { set.sheets[pose] = set.sheets[pose] ?? url }
                 }
