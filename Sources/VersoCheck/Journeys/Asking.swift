@@ -191,7 +191,7 @@ extension Drive {
         await pause(250)
         guard let capture = controller.capture else { expect(false, "quick capture opens"); return finish(controller) }
         let quick = Hands(window: capture)
-        for _ in 0..<3 { await quick.tab() }
+        for _ in model.captureKinds.prefix(while: { $0 != .ask }) { await quick.tab() }
         expect(model.captureKind == .ask, "Tab gets to asking", "\(model.captureKind)")
         await quick.click("ChatGPT")
         await quick.click("Ask ChatGPT…")
@@ -580,7 +580,7 @@ extension Drive {
             if let folder = ProcessInfo.processInfo.environment["VERSO_SNAPS"] { Shell2.shoot(panel, "\(folder)/drag-\(step).png") }
         }
         expect(strays.allSatisfy { $0 < 3 }, "a dragged tab sticks to the pointer", "\(strays.map { Int($0) })")
-        await eventually("Reminders dragged to the front is first") { model.tabs == [.reminders, .ideas, .tasks, .watch, .done, .ask] }
+        await eventually("Reminders dragged to the front is first") { model.tabs == [.reminders, .ideas, .tasks, .calendar, .watch, .done, .ask] }
         await pause(500)
         expect(shown() == model.tabs, "and is shown there", "\(shown())")
         expect(model.tab == .ideas, "moving a tab doesn’t open it")
@@ -588,10 +588,10 @@ extension Drive {
         expect(zip(spans, spans.dropFirst()).allSatisfy { abs($0.maxX - $1.minX) < 0.6 }, "without gaps", "\(spans)")
 
         await hands.drag(frame(.ideas), to: CGPoint(x: panel.frame.maxX + 60, y: frame(.ideas).midY))
-        await eventually("the open one can be moved as well, and no further than the end") { model.tabs == [.reminders, .tasks, .watch, .done, .ask, .ideas] && model.tab == .ideas }
+        await eventually("the open one can be moved as well, and no further than the end") { model.tabs == [.reminders, .tasks, .calendar, .watch, .done, .ask, .ideas] && model.tab == .ideas }
         await pause(500)
         await hands.drag(frame(.watch), to: CGPoint(x: frame(.watch).midX + 3, y: frame(.watch).midY))
-        expect(model.tabs == [.reminders, .tasks, .watch, .done, .ask, .ideas], "a shaky hand moves nothing", "\(model.tabs)")
+        expect(model.tabs == [.reminders, .tasks, .calendar, .watch, .done, .ask, .ideas], "a shaky hand moves nothing", "\(model.tabs)")
         await pause(300)
         await hands.click(frame(.tasks))
         await eventually("a click still opens a tab") { model.tab == .tasks }
@@ -624,10 +624,10 @@ extension Drive {
         again.model.arrange(usual)
         expect(again.prefs.tabs.isEmpty && again.model.tabs == usual, "and back again")
         again.prefs.tabs = ["done", "nonsense", "done", "tasks"]
-        expect(again.model.tabs == [.done, .tasks, .ideas, .reminders, .watch, .ask], "odd leftovers do no harm", "\(again.model.tabs)")
+        expect(again.model.tabs == [.done, .tasks, .ideas, .reminders, .calendar, .watch, .ask], "odd leftovers do no harm", "\(again.model.tabs)")
         // While asking is switched off, its place is not lost to the others
         again.prefs.asks = false
-        expect(again.model.tabs == [.done, .tasks, .ideas, .reminders, .watch], "one that is hidden is left out")
+        expect(again.model.tabs == [.done, .tasks, .ideas, .reminders, .calendar, .watch], "one that is hidden is left out")
         again.store.db.close()
         finish(controller)
     }

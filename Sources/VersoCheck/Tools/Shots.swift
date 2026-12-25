@@ -40,6 +40,23 @@ enum Shots {
         await panel("detail", .tasks) { model.openIssue = controller.store.issues.first { $0.kind == .bug && $0.completedAt == nil }?.id }
         await panel("reminders", .reminders) { model.reminderDraft = "book a table tomorrow at 8pm #family" }
         await panel("editor", .reminders) { model.reminderDraft = ""; model.openReminder = controller.store.reminders.first { $0.title.hasPrefix("Pay") }?.id }
+        if ["empty", "usual", "full", "edit"].contains(where: { wanted("calendar-" + $0) }) {
+            let mac = PretendCalendars()
+            for (name, count) in [("empty", 0), ("usual", 6), ("full", 1000)] {
+                mac.fill(model, count: count)
+                if count == 1000 {
+                    mac.entries[0].fields.title = String(repeating: "Reiseplanung 東京 ", count: 150)
+                    mac.entries[0].fields.place = String(repeating: "南口 ", count: 300)
+                }
+                await model.calendars.look()
+                await panel("calendar-" + name, .calendar)
+            }
+            if let event = mac.entries.dropFirst().first {
+                model.events.open(event)
+                await panel("calendar-edit", .calendar)
+                model.events.edit = nil
+            }
+        }
         await panel("watch", .watch) { model.watchPage = .list }
         await panel("json", .watch) { var draft = WatchDraft(kind: .json); draft.target = "https://api.example.com/v1/build"; draft.ruleKind = .above; draft.amount = "90"; model.editingWatch = draft }
         await panel("moved", .watch) {

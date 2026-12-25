@@ -1,0 +1,314 @@
+import AppKit
+@testable import VersoCore
+@testable import VersoUI
+
+extension PretendCalendars: EventSource {
+    func destinations() async -> [EventCalendar] {
+        if allowed == .addOnly { return books.isEmpty ? [] : [EventCalendar(id: EventCalendar.system, account: "", title: "Default")] }
+        return allowed == .full ? books : []
+    }
+
+    func page(_ range: DateInterval, matching text: String, accounts: Set<String>) async -> EventPage {
+        guard allowed == .full else { return EventPage() }
+        ranges.append(range)
+        let visible = entries.filter {
+            accounts.contains($0.account) && $0.fields.start < range.end && $0.fields.until(.current.gregorian) > range.start &&
+            (text.isEmpty || $0.fields.title.localizedCaseInsensitiveContains(text) || $0.fields.place.localizedCaseInsensitiveContains(text))
+        }
+        return EventPage(events: visible.sorted { $0.id.start < $1.id.start })
+    }
+
+    private func destination(_ id: String) throws(EventProblem) -> EventCalendar {
+        guard !refuses else { throw .refused }
+        if allowed == .addOnly, id == EventCalendar.system, let first = books.first(where: \.writable) { return first }
+        guard allowed == .full, let target = books.first(where: { $0.id == id && $0.writable }) else { throw .missingCalendar }
+        return target
+    }
+
+    func add(_ fields: EventFields) async throws(EventProblem) {
+        let target = try destination(fields.calendar)
+        var f = fields
+        f.calendar = target.id
+        entries.append(Occurrence(id: .init(item: UUID().uuidString, start: f.start), account: target.account, fields: f))
+        writes += 1
+        change {}
+    }
+
+    private func check(_ event: Occurrence) throws(EventProblem) {
+        guard allowed == .full, !refuses, event.editable else { throw .refused }
+        let current = entries.first { $0.id == event.id }
+        guard current == event else { throw .changed(current) }
+    }
+
+    func change(_ original: Occurrence, to fields: EventFields, span: EventSpan) async throws(EventProblem) -> Occurrence {
+        try check(original)
+        let target = try destination(fields.calendar)
+        var result = original
+        for index in entries.indices {
+            let id = entries[index].id
+            guard id == original.id || span == .following && id.item == original.id.item && id.start > original.id.start else { continue }
+            var f = fields
+            f.move(to: fields.start + id.start.timeIntervalSince(original.id.start), in: .current.gregorian)
+            entries[index].fields = f
+            entries[index].id.start = f.start
+            entries[index].account = target.account
+            entries[index].modified = .now
+            if id == original.id { result = entries[index] }
+        }
+        writes += 1
+        change {}
+        return result
+    }
+
+    func remove(_ original: Occurrence, span: EventSpan) async throws(EventProblem) {
+        try check(original)
+        entries.removeAll { $0.id == original.id || span == .following && $0.id.item == original.id.item && $0.id.start > original.id.start }
+        writes += 1
+        change {}
+    }
+
+    func fill(_ model: AppModel, count: Int) {
+        let cal = model.calendar, today = cal.startOfDay(for: .now)
+        accounts = [Self.office, Self.google]
+        books = [EventCalendar(id: "office", account: Self.office.id, title: "Studio", preferred: true),
+                 EventCalendar(id: "team", account: Self.office.id, title: "Design", red: 0.93, green: 0.57, blue: 0.32),
+                 EventCalendar(id: "own", account: Self.google.id, title: "Home"),
+                 EventCalendar(id: "days", account: Self.office.id, title: "Holidays", writable: false)]
+        allowed = .full
+        model.calendars.source = self
+        model.calendars.claim([Self.office], .work)
+        model.calendars.claim([Self.google], .personal)
+        let names = ["Planning day", "Review the sketches", "Lunch with Anna", "Print samples", "Exhibition opening", "Visit the gallery"]
+        entries = (0..<count).map { i in
+            let day = cal.date(byAdding: .day, value: i / 3, to: today) ?? today
+            let start = i == 0 ? day : cal.date(byAdding: .hour, value: [9, 11, 13][i % 3], to: day) ?? day
+            let title = i >= names.count ? "Workshop \(i)" : names[i]
+            let f = EventFields(calendar: books[i % 2].id, title: title, start: start, end: i == 0 ? start : start + 3600,
+                                allDay: i == 0, place: i == 2 ? "Cafe Zoe" : i % 2 == 1 ? "North studio" : "")
+            return Occurrence(id: .init(item: "item-\(i)", start: start), account: Self.office.id, fields: f)
+        }
+    }
+}
+
+extension Drive {
+    static func events() async throws {
+        let controller = try await makeController(demo: false, line: PretendLine()), mac = PretendCalendars()
+        defer { finish(controller) }
+        let model = controller.model, desk = model.calendars, book = model.events, cal = model.calendar
+        let hands: Hands
+        controller.prefs.panelSize = Preferences.smallestPanel
+        controller.prefs.wrapsUp = false
+        desk.source = mac
+        desk.patience = .milliseconds(60)
+        controller.start()
+        controller.showPanel(.calendar)
+        guard let panel = controller.panel else { return expect(false, "Calendar opens") }
+        hands = Hands(window: panel)
+        expect(await hands.sees("Connect calendars"), "access starts with a button")
+        expect(mac.asked == 0 && mac.ranges.isEmpty, "opening Calendar asks nothing")
+        await hands.click("Connect calendars")
+        await eventually("access only by request") { mac.asked == 1 && desk.access == .full }
+        expect(await hands.sees("No calendars yet"), "a Mac without calendars")
+        for access in [CalendarAccess.managed, .refused, .unasked] {
+            mac.allowed = access
+            await desk.look()
+            expect(book.writable.isEmpty && model.eventPrivacy.allowed.isEmpty, "nothing to read or write with \(access)")
+        }
+        mac.fill(model, count: 6)
+        await desk.look()
+        await eventually("a day and a fortnight") { !mac.ranges.isEmpty && hands.find("Review the sketches") != nil }
+        expect(book.destination?.id == "office" && !book.writable.contains { $0.id == "days" }, "the system default and no read-only choices")
+        guard let sample = mac.entries.first else { return expect(false, "sample event") }
+        if let range = mac.ranges.last {
+            expect(range.start == cal.dateInterval(of: .weekOfYear, for: .now)?.start && range.end == cal.date(byAdding: .day, value: 14, to: cal.startOfDay(for: .now)), "only the week strip and the visible fortnight")
+        }
+        await hands.click("Next week")
+        await eventually("the strip visits another week") { book.day != nil }
+        await hands.click("Previous week")
+        await hands.click("Previous week")
+        expect((book.day ?? .now) < sample.id.start, "including the past")
+        await hands.click("Go to today")
+        model.focusRequest += 1
+        await pause(250)
+        await hands.type("Sketch tomorrow 1pm at West Hall")
+        expect(await hands.sees("West Hall"), "the preview includes the place")
+        mac.refuses = true
+        await hands.enter()
+        await eventually("a refusal keeps the line") { model.store.problem != nil && !book.line.isEmpty && mac.entries.count == 6 }
+        mac.refuses = false
+        model.store.problem = nil
+        book.selected = "team"
+        await pause(180)
+        model.focusRequest += 1
+        await pause(160)
+        await hands.enter()
+        await eventually("Return adds it to the chosen calendar once") { mac.entries.count == 7 && book.line.isEmpty && desk.lastCalendar == "team" }
+        guard let added = mac.entries.last, added.fields.title == "Sketch" else { return expect(false, "the event was saved") }
+        await hands.click("Sketch", role: "AXButton")
+        await eventually("a click opens that occurrence") { book.edit?.original == added }
+        guard let edit = book.edit else { return }
+        mac.refuses = true
+        book.update(edit) { $0.title = "First draft"; $0.calendar = "office"; $0.notes = "文字" }
+        model.flush()
+        await eventually("a refused change keeps every field") { edit.failure == .refused && edit.fields.notes == "文字" && mac.entries.last == added }
+        mac.refuses = false
+        model.store.problem = nil
+        book.save(edit, span: .one)
+        await eventually("retry also moves it") { mac.entries.last?.fields.calendar == "office" && !edit.dirty }
+        book.update(edit) { $0.title = "Second draft" }
+        mac.entries[6].fields.title = "Changed outside"
+        model.flush()
+        await eventually("a newer version wins and the edit stays") { edit.failure == .changed(mac.entries.last) && edit.fields.title == "Second draft" }
+        expect(await hands.sees("Changed outside"), "the newer event is shown")
+        book.edit = nil
+        model.store.problem = nil
+        let current = mac.entries[6]
+        book.delete(current, span: .one, model: model)
+        expect(book.hidden(current) && mac.entries.contains(current), "the row disappears before the calendar changes")
+        await hands.click("Undo")
+        expect(!book.hidden(current) && mac.entries.contains(current), "Undo needs no write")
+        mac.refuses = true
+        book.delete(current, span: .one, model: model)
+        model.say("Another notice")
+        await eventually("refusal puts the row back") { !book.hidden(current) && model.store.problem != nil && mac.entries.contains(current) }
+        mac.refuses = false
+        model.store.problem = nil
+        book.delete(current, span: .one, model: model)
+        mac.entries[6].modified = .now
+        model.settleEvents()
+        await eventually("an outside change during Undo prevents deletion") { !book.hidden(current) && model.store.problem != nil && mac.entries.count == 7 }
+        model.store.problem = nil
+        book.delete(mac.entries[6], span: .one, model: model)
+        controller.sleep()
+        await eventually("sleep completes the delete") { mac.entries.count == 6 && model.toast == nil }
+        controller.showPanel(.calendar)
+        await desk.look()
+        await series(model, mac)
+        await privacy(controller, mac, hands)
+        controller.closePanel()
+        mac.allowed = .addOnly
+        await desk.look()
+        controller.showCapture(.event)
+        await pause(400)
+        if let capture = controller.capture {
+            let quick = Hands(window: capture)
+            let before = mac.entries.count
+            await quick.type("Capture on Friday at noon")
+            model.saveDrafts()
+            expect(model.store.setting("drafts")?.contains("Capture on") != true, "no event in drafts on disk")
+            await quick.enter()
+            await eventually("Add Only works in quick capture") { !capture.isOpen && mac.entries.count == before + 1 }
+        } else { expect(false, "quick capture opens") }
+        mac.allowed = .full
+        mac.books.removeAll { $0.id == "team" }
+        await desk.look()
+        expect(book.destination?.id == "office", "a removed calendar gives way to the default")
+        desk.showsPage = false
+        expect(!model.tabs.contains(.calendar) && !model.captureKinds.contains(.event), "Calendar can be hidden")
+        desk.showsPage = true
+        book.delete(sample, span: .one, model: model)
+        expect(await book.finish() && !mac.entries.contains(sample), "quit waits for the undoable delete")
+        await many(model, mac)
+    }
+
+    private static func many(_ model: AppModel, _ mac: PretendCalendars) async {
+        let book = model.events, cal = model.calendar
+        mac.fill(model, count: 1000)
+        await model.calendars.look()
+        let day = cal.startOfDay(for: .now)
+        for i in mac.entries.indices {
+            mac.entries[i].fields.move(to: day + Double(i * 60), in: cal)
+            mac.entries[i].id.start = mac.entries[i].fields.start
+        }
+        mac.entries[8].fields.title = String(repeating: "朝", count: 20_000)
+        mac.entries[8].fields.place = String(repeating: "ご飯", count: 8000)
+        let query = book.request(cal.dateInterval(of: .day, for: day) ?? .init(start: day, duration: 1), accounts: [PretendCalendars.office.id])
+        let page = await book.read(query)
+        expect(page.events.count == 1000 && !page.incomplete, "a thousand events in a day")
+        expect(page.events.contains { $0.fields.title.rowPreview.count == 1501 && $0.fields.place.rowPreview.count == 1501 }, "large non-English names fit in a row")
+        var invite = mac.entries[1]
+        invite.invitation = "Organizer"
+        let writes = mac.writes
+        book.open(invite)
+        if let edit = book.edit { book.update(edit) { $0.title = "Wrong" }; model.flush() }
+        book.delete(invite, span: .one, model: model)
+        expect(mac.writes == writes && !book.hidden(invite) && book.edit?.dirty == false, "invitations can only be read")
+        book.edit = nil
+        let first = mac.entries[0]
+        book.delete(first, span: .one, model: model)
+        await eventually("when the notice times out, Calendar receives exactly one delete", seconds: 9) { mac.writes == writes + 1 && model.toast == nil && !mac.entries.contains(first) }
+    }
+
+    private static func series(_ model: AppModel, _ mac: PretendCalendars) async {
+        let book = model.events
+        guard var event = mac.entries.last else { return expect(false, "a meeting") }
+        event.id.item = "series"
+        event.fields.repeats = .weekly
+        event.fields.alert = .other
+        event.guests = true
+        var next = event
+        next.fields.move(to: event.id.start + 7 * 86400, in: model.calendar)
+        next.id.start = next.fields.start
+        mac.entries += [event, next]
+        book.open(event)
+        guard let edit = book.edit else { return expect(false, "series editor") }
+        book.update(edit) { $0.title = "Later" }
+        model.flush()
+        expect(!edit.saving && edit.dirty, "a change with guests waits for a choice")
+        book.save(edit, span: .one)
+        await eventually("only one changes") { !edit.saving && !edit.dirty && mac.entries.last == next }
+        expect(edit.fields.alert == .other, "an unfamiliar alert survives")
+        book.update(edit) { $0.place = "Atelier" }
+        book.save(edit, span: .following)
+        await eventually("following occurrences also change") { !edit.saving && mac.entries.last?.fields.place == "Atelier" }
+        book.delete(edit.original, span: .following, model: model)
+        expect(book.hidden(next), "the following dates leave the list")
+        model.undo()
+        expect(!book.hidden(next) && mac.entries.count == 8, "the series and its exceptions are untouched")
+        if let last = mac.entries.last {
+            book.delete(last, span: .one, model: model)
+            book.delete(edit.original, span: .following, model: model)
+            await eventually("the next delete commits the previous one") { mac.entries.count == 7 }
+            model.settleEvents()
+            await eventually("the second deletion finishes too") { mac.entries.count == 6 }
+        }
+    }
+
+    private static func privacy(_ controller: Controller, _ mac: PretendCalendars, _ hands: Hands) async {
+        let model = controller.model, book = model.events, desk = model.calendars
+        guard var event = mac.entries.first else { return expect(false, "a private sample") }
+        event.account = PretendCalendars.google.id
+        event.id.item = "private"
+        event.fields.calendar = "own"
+        event.fields.title = "Checkup"
+        event.fields.place = "West clinic"
+        desk.chosen = .work
+        mac.entries.append(event)
+        book.day = nil
+        await desk.look()
+        expect(await hands.sees("Private") && hands.find("Checkup") == nil && hands.find("West clinic") == nil, "no private title or place at work")
+        model.searchText = "clinic"
+        model.isSearching = true
+        await pause(550)
+        expect(hands.find("Checkup") == nil, "search cannot give a private match away")
+        model.isSearching = false
+        await hands.click("Show", role: "AXButton")
+        expect(await hands.sees("Checkup"), "one click reveals them")
+        model.isSearching = true
+        expect(await hands.sees("Checkup"), "search finds places after Show")
+        model.isSearching = false
+        controller.closePanel()
+        expect(!book.revealed, "closing hides private details again")
+        desk.chosen = nil
+        let work = Due(year: 2026, month: 12, day: 23, minutes: 660).date(calendar: model.calendar)
+        let today = Due(work, hasTime: false, calendar: model.calendar)
+        expect(book.privacy(at: work).hidden.contains(event.account), "a work morning")
+        if let day = DayOff(today, through: today, title: "Day off") { _ = desk.add(day) }
+        expect(book.privacy(at: work).searchable.contains(event.account), "a day off")
+        desk.forget(event.account)
+        desk.chosen = .work
+        expect(book.privacy(at: work).hidden.contains(event.account), "an unsorted account is private")
+        desk.claim([PretendCalendars.google], nil)
+        expect(!book.privacy(at: work).allowed.contains(event.account), "off is absent")
+    }
+}

@@ -91,6 +91,7 @@ enum Drive {
             ("characters", characters),
             ("welcome", welcome),
             ("calendars", calendars),
+            ("events", events),
             ("daysoff", daysOff),
             ("phone", phone),
             ("asking", asking),

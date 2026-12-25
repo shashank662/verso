@@ -11,6 +11,10 @@ final class PretendCalendars: CalendarSource {
     private(set) var asked = 0, looks = 0
     var accounts: [CalendarAccount] = []
     var events: [CalendarEvent] = []
+    var books: [EventCalendar] = []
+    var entries: [Occurrence] = []
+    var refuses = false, writes = 0
+    var ranges: [DateInterval] = []
     private var changed: () -> Void = {}
 
     func access() async -> CalendarAccess { allowed }
@@ -21,7 +25,11 @@ final class PretendCalendars: CalendarSource {
     }
     func look(in windows: [DateInterval]) async -> (accounts: [CalendarAccount], events: [CalendarEvent]) {
         looks += 1
-        return (accounts, events.filter { event in accounts.contains { $0.id == event.account } && windows.contains { $0.start <= event.start && event.start < $0.end } })
+        let appointments = entries.map { event in
+            CalendarEvent(id: event.id.item, title: event.fields.title, start: event.id.start, end: event.fields.until(.current.gregorian),
+                          isAllDay: event.fields.allDay, isYearly: event.fields.repeats == .yearly, account: event.account)
+        }
+        return (accounts, (events + appointments).filter { event in accounts.contains { $0.id == event.account } && windows.contains { $0.start <= event.start && event.start < $0.end } })
     }
     func follow(_ changed: @escaping @MainActor @Sendable () -> Void) async { self.changed = changed }
 

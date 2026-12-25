@@ -15,6 +15,8 @@ extension Drive {
         controller.prefs.hasPeople = true
         controller.prefs.asks = false
         controller.prefs.opacity = 1
+        let mac = PretendCalendars()
+        mac.fill(model, count: 0)
         controller.start()
         controller.engine.stop()
         let folder = ProcessInfo.processInfo.environment["VERSO_PAGES"]
@@ -72,6 +74,9 @@ extension Drive {
         await look("Typing", .tasks, row: "Check the export")
         model.issueDraft = ""
         await look("Reminders", .reminders, row: "Review the sketches")
+        mac.fill(model, count: 12)
+        await model.calendars.look()
+        await look("Calendar", .calendar, row: "Planning day")
         await look("Done", .done, row: "Update the handbook")
         await look("Watch", .watch, row: "Preview 1")
         model.watchPage = .alerts

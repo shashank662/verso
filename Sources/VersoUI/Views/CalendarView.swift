@@ -32,23 +32,22 @@ struct EventMenu: View {
     let selected: EventCalendar?
     let choose: (String) -> Void
     var body: some View {
-        Menu {
-            ForEach(model.events.writable) { item in
-                Button { choose(item.id) } label: {
-                    Label(model.eventName(item), systemImage: selected?.id == item.id ? "checkmark.circle.fill" : "circle.fill")
-                        .foregroundStyle(item.color)
+        HStack(spacing: 4) {
+            // A native menu keeps only the first symbol in its label. Draw the calendar colour beside it.
+            Circle().fill(selected?.color ?? Theme.ink3).frame(width: 8, height: 8).accessibilityHidden(true)
+            Menu {
+                ForEach(model.events.writable) { item in
+                    Button { choose(item.id) } label: {
+                        Label(model.eventName(item), systemImage: selected?.id == item.id ? "checkmark.circle.fill" : "circle.fill")
+                            .foregroundStyle(item.color)
+                    }
                 }
-            }
-        } label: {
-            HStack(spacing: 5) {
-                Circle().fill(selected?.color ?? Theme.ink3).frame(width: 8, height: 8)
+            } label: {
                 Text(selected.map(model.eventName) ?? "Choose").font(Theme.smallStrong).lineLimit(1)
-                Image(systemName: "chevron.down").font(Theme.small)
             }
-            .frame(maxWidth: 106, alignment: .leading)
+            .menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true)
+            .accessibilityLabel("Calendar, \(selected.map(model.eventName) ?? "Choose")")
         }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize(horizontal: false, vertical: true)
-        .accessibilityLabel("Calendar, \(selected.map(model.eventName) ?? "Choose")")
     }
 }
 
@@ -263,6 +262,7 @@ private struct EventRow: View {
         let calendar = model.calendars.calendars.first { $0.id == f.calendar }
         let time = f.allDay ? "All day" : f.start < day ? "Ongoing" : Due.clock(f.start, calendar: cal)
         let until = !f.allDay && f.end > f.start && cal.isDate(f.end - 1, inSameDayAs: day) ? Due.clock(f.end, calendar: cal) : ""
+        let canDelete = !hidden && event.editable && !event.series && !event.guests
         let title = hidden ? "Private" : f.title.isEmpty ? "Untitled" : f.title.rowPreview
         Button { if !hidden { model.events.open(event) } } label: {
             HStack(spacing: 8) {
@@ -278,14 +278,14 @@ private struct EventRow: View {
                 Spacer(minLength: 0)
                 if !hidden, event.series { Image(systemName: "repeat").font(Theme.small) }
             }
-            .padding(.vertical, 7).padding(.horizontal, 4).contentShape(.rect)
+            .padding(.vertical, 7).padding(.horizontal, 4).padding(.trailing, canDelete ? 28 : 0).contentShape(.rect)
         }
         .buttonStyle(.plain).disabled(hidden)
         .accessibilityLabel(title).accessibilityValue(([time, until] + (hidden ? [] : [calendar?.title ?? "", f.place.rowPreview])).filter { !$0.isEmpty }.joined(separator: ", "))
         .foregroundStyle(f.until(cal) <= model.now ? Theme.ink2 : Theme.ink)
         .background(hovering ? Theme.hover : .clear, in: .rect(cornerRadius: 7))
         .overlay(alignment: .trailing) {
-            RowButtons(when: hovering, available: !hidden && event.editable && !event.series && !event.guests) {
+            RowButtons(when: hovering, available: canDelete) {
                 IconButton(symbol: "trash", name: "Delete event") { model.events.delete(event, span: .one, model: model) }
             }
         }
