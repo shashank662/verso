@@ -384,7 +384,7 @@ struct GitHubTests {
 
     @Test func trouble() async throws {
         let pin = Pin(server: server, project: repo, ref: "main")
-        for (status, text, limited, problem) in [(401, "rate limit", false, Pin.Problem.refused), (403, "No", false, .away),
+        for (status, text, limited, problem) in [(401, "rate limit", false, Pin.Problem.refused),
                                                 (403, "API rate limit exceeded", false, .away), (403, "", true, .away), (429, "", false, .away),
                                                 (200, #"{"workflow_runs":[],"message":"a-\u0073ecret"}"#, false, .away)] {
             let api = GitHub.Source(server: server, token: "a-secret") { _, _ in
@@ -394,6 +394,9 @@ struct GitHubTests {
             guard case .failure(let failed) = answers[pin] else { Issue.record("Used an unsafe answer"); continue }
             #expect(failed == problem)
         }
+        // A project that is closed to this token looks like one that is gone. The token itself is fine.
+        let closed = GitHub.Source(server: server, token: "a-secret") { _, _ in FetchReply(status: 403, body: Data("No".utf8)) }
+        #expect(try await closed.look([pin])[pin]?.get().word == "Not found")
         let api = source([:])
         await #expect(throws: Pin.Problem.away) { try await api.pipelines("a-secret") }
         let bad = Pin(server: server, project: repo, ref: "a-secret")

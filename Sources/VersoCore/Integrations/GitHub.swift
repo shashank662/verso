@@ -189,8 +189,10 @@ public enum GitHub {
             guard let reply else { return .failure(.away) }
             if reply.status == 401 { return .failure(.refused) }
             if reply.status == 403 {
-                let limited = reply.rateLimited || reply.retryAfter != nil || reply.text.localizedCaseInsensitiveContains("rate limit")
-                return .failure(limited || path.hasPrefix("/repos/") ? .away : .refused)
+                if reply.rateLimited || reply.retryAfter != nil || reply.text.localizedCaseInsensitiveContains("rate limit") { return .failure(.away) }
+                // One project that is closed to this token says nothing about the others. It is as good as gone.
+                guard path.hasPrefix("/repos/") else { return .failure(.refused) }
+                return missing ? .success(Data("null".utf8)) : .failure(.away)
             }
             if reply.status == 404 && missing { return .success(Data("null".utf8)) }
             guard (200..<300).contains(reply.status), reply.status != 206, reply.body.range(of: Data(token.utf8)) == nil,
@@ -555,7 +557,7 @@ extension GitHub.Source {
     /// The list is ordered by creation, not completion. An approval can come days later.
     private func ownRuns(_ project: String, actor: String, after: String, since: Date?) async throws(Pin.Problem) -> GitHub.Runs {
         let path = "/repos/\(project)/actions/runs?actor=\(escape(actor))&created=%3E%3D\(after)&per_page=30&exclude_pull_requests=true"
-        let first = try await runs(path)
+        let first = try await runs(path, missing: true)
         guard first.cutShort else { return first }
         var all = first.all, seen = Set(all.map(\.id))
         // Don't page through a project's entire history on a busy day.

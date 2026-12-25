@@ -125,4 +125,39 @@ struct DeploymentTests {
             #expect(judge(status, [step("build-prod")]).word != "Deployed")
         }
     }
+
+    /// What tidies up, or is left out on purpose, doesn't take a deployment back.
+    @Test func whatStaysDeployed() {
+        for (job, status) in [("cleanup", "SUCCESS"), ("cleanup-prod", "SUCCESS"), ("remove-old-images-prod", "SUCCESS"), ("docker-image-delete", "SUCCESS"), ("stop-previous-containers", "SUCCESS"),
+                              ("deploy-preview", "SKIPPED"), ("publish", "SKIPPED"), ("post-deploy", "SKIPPED"), ("rollback-prod", "MANUAL"), ("test", "SKIPPED")] {
+            let state = judge("SUCCESS", [step("deploy-prod"), step(job, status, manual: status == "MANUAL")])
+            #expect(state.word == "Deployed" && state.mark == .good && state.place == "production", "\(job) \(status): \(state)")
+        }
+        #expect(judge("SUCCESS", [step("deploy"), step("deploy-preview", "SKIPPED")]).mark == .good)
+        #expect(judge("SUCCESS", [step("deploy"), step("release", "SKIPPED")]).mark == .good)
+    }
+
+    @Test func theLastOfDeployingAndRollingBackCounts() {
+        func at(_ name: String, _ minute: Int) -> Pin.Job {
+            Pin.Job(name: name, status: "SUCCESS", stage: nil, manualJob: true, allowFailure: true, startedAt: nil, finishedAt: "2026-01-05T09:\(minute):00Z")
+        }
+        #expect(judge("SUCCESS", [at("deploy-prod", 10), at("rollback-prod", 20)]).word == "Not deployed")
+        #expect(judge("SUCCESS", [at("deploy-prod", 30), at("rollback-prod", 20)]).word == "Deployed")
+    }
+
+    /// The build is all there is for QA, and production is still to come.
+    @Test func aBuildCountsWhileAnotherPlaceWaits() {
+        let state = judge("MANUAL", [step("build-qa"), step("build-prod", "MANUAL")])
+        #expect(state.word == "Deployed" && state.place == "QA" && state.mark == .waiting, "\(state)")
+        #expect(judge("SUCCESS", [step("prepare"), step("build-qa")]).word == "Deployed")
+        #expect(judge("SUCCESS", [step("approve"), step("build-qa")]).word != "Deployed")
+        #expect(judge("SUCCESS", [step("build-qa"), step("production_build", "FAILED", manual: true)]).mark == .bad)
+        #expect(judge("MANUAL", [step("build-qa"), step("approve-qa", "MANUAL")]).word != "Deployed")
+    }
+
+    @Test func theNextPartIsStillToCome() {
+        let state = judge("RUNNING", [step("deploy_prod_eu"), step("deploy_prod_us", "CREATED")])
+        #expect(state.word == "Deploying" && state.mark == .going && state.note.contains("deploy_prod_us"), "\(state)")
+        #expect(judge("RUNNING", [step("deploy_prod"), step("post-deploy", "CREATED")]).word == "Deployed")
+    }
 }

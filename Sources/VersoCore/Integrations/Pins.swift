@@ -50,7 +50,7 @@ public struct Pin: Hashable, Codable, Sendable {
     // MARK: Reading the names of steps
 
     private struct Step {
-        let job: Job, place: String?, deploys: Bool, builds: Bool, excluded: Bool, fallback: Bool, removes: Bool, gate: Bool, related: Bool
+        let job: Job, place: String?, deploys: Bool, builds: Bool, excluded: Bool, fallback: Bool, removes: Bool, gate: Bool, asks: Bool, related: Bool
         var production: Bool? { place.map { $0 == "production" } }
         var name: String { clean(job.name, 70) }
         var failed: Bool { job.status == "FAILED" && (job.allowFailure != true || job.manualJob == true) }
@@ -63,7 +63,9 @@ public struct Pin: Hashable, Codable, Sendable {
             let words = Self.words(parts.last ?? ""), stage = Self.words(job.stage?.name ?? "")
             let keys = Set(words)
             place = Self.place(words) ?? parts.dropLast().reversed().compactMap { Self.place(Self.words($0)) }.first ?? Self.place(stage)
-            removes = !keys.isDisjoint(with: Self.removal)
+            // Tidying up after a deployment takes nothing away from it.
+            removes = !keys.isDisjoint(with: Self.removal) && keys.isDisjoint(with: Self.leftovers)
+            asks = !keys.isDisjoint(with: ["approve", "approval", "gate"])
             gate = !keys.isDisjoint(with: Self.gates) || zip(words, words.dropFirst()).contains { $0 == "pre" && ["deploy", "deployment"].contains($1) }
             deploys = !keys.isDisjoint(with: ["deploy", "deployment", "redeploy"])
                 || (keys.contains("helm") && !keys.isDisjoint(with: ["upgrade", "install"]))
@@ -86,9 +88,10 @@ public struct Pin: Hashable, Codable, Sendable {
                 .split { !$0.isLetter && !$0.isNumber }.map { String($0.lowercased().reversed().drop(while: \.isNumber).reversed()) }
         }
 
-        static let removal: Set<String> = ["destroy", "delete", "remove", "rollback", "revert", "uninstall", "undo", "down", "cleanup", "stop", "undeploy", "teardown"]
+        static let removal: Set<String> = ["destroy", "delete", "remove", "rollback", "revert", "uninstall", "undo", "down", "stop", "undeploy", "teardown"]
+        static let leftovers: Set<String> = ["old", "previous", "stale", "unused", "image", "images", "cache", "caches", "container", "containers", "artifact", "artifacts", "branch", "branches", "tag", "tags", "tmp", "temp"]
         static let gates: Set<String> = ["approve", "approval", "gate", "prepare", "preparation", "preflight", "prep", "post", "wait", "dry", "dryrun"]
-        static let never: Set<String> = Set(["test", "tests", "e2e", "lint", "check", "validate", "verify", "scan", "audit", "smoke", "sanity", "regression", "coverage", "notify", "plan", "status", "diff", "template", "init"]).union(removal)
+        static let never: Set<String> = Set(["test", "tests", "e2e", "lint", "check", "validate", "verify", "scan", "audit", "smoke", "sanity", "regression", "coverage", "notify", "cleanup", "plan", "status", "diff", "template", "init"]).union(removal)
 
         static func place(_ words: [String]) -> String? {
             var previous = ""
@@ -142,22 +145,42 @@ public struct Pin: Hashable, Codable, Sendable {
             let plain = clean(status, 20).lowercased().replacingOccurrences(of: "_", with: " ")
             return state(plain.prefix(1).uppercased() + plain.dropFirst())
         }
-        let canUseBuild = status == "SUCCESS" && !steps.contains { $0.gate || $0.removes || $0.failed }
-        let running = deciding.filter { active.contains($0.job.status) }, failed = deciding.filter { $0.job.status == "FAILED" }, passed = deciding.filter { $0.job.status == "SUCCESS" && (!$0.builds || canUseBuild) }
+        /// With nothing else to go by, a build stands for the deployment to its place, unless something there went another way.
+        func stands(_ build: Step) -> Bool {
+            guard status == "SUCCESS" || status == "MANUAL" && steps.contains(where: \.waits) else { return false }
+            return !steps.contains { other in
+                (other.place == nil || other.place == build.place) && (other.failed || other.removes || other.asks || other.related && other.waits)
+            }
+        }
+        let running = deciding.filter { active.contains($0.job.status) }, failed = deciding.filter { $0.job.status == "FAILED" }, passed = deciding.filter { $0.job.status == "SUCCESS" && (!$0.builds || stands($0)) }
         if let step = running.first { return state("Deploying", .going, "", running, at: step.job.startedAt) }
         if let step = failed.first, passed.isEmpty { return state("Deploy failed", .bad, "\(step.name) failed", failed, at: step.job.finishedAt) }
         if let step = passed.first {
-            func samePlace(_ other: Step) -> Bool { passed.contains { $0.place == nil || other.place == nil || $0.place == other.place } }
-            if let removed = steps.first(where: { $0.removes && $0.job.status == "SUCCESS" && samePlace($0) }) {
+            func isSamePlace(_ other: Step) -> Bool { passed.contains { $0.place == other.place } }
+            func canBeSamePlace(_ other: Step) -> Bool { other.place == nil || passed.contains { $0.place == nil } || isSamePlace(other) }
+            /// Rolled back and deployed once more, it is there again.
+            func isLast(_ removal: Step) -> Bool {
+                guard let gone = Forge.date(removal.job.finishedAt), let there = passed.compactMap({ Forge.date($0.job.finishedAt) }).max() else { return true }
+                return gone >= there
+            }
+            if let removed = steps.first(where: { $0.removes && $0.job.status == "SUCCESS" && canBeSamePlace($0) && isLast($0) }) {
                 return state("Not deployed", .none, "\(removed.name) passed", passed, at: removed.job.finishedAt)
             }
             if let broken = failed.first ?? steps.first(where: { $0.failed && $0.related }) {
                 return state("Partly deployed", .bad, "\(broken.name) failed", passed, at: step.job.finishedAt)
             }
+            // GitHub also skips what a condition rules out, such as a preview on the main branch. That is only news about the same place.
             if let missing = steps.first(where: { other in
-                samePlace(other) && other.related
-                    && other.job.status != "SUCCESS" && other.job.status != "FAILED"
+                switch other.job.status {
+                case "SUCCESS", "FAILED": false
+                case "SKIPPED": other.related && !other.gate && other.place != nil && isSamePlace(other)
+                case "CREATED", "SCHEDULED": other.related && !other.gate && canBeSamePlace(other)
+                default: other.related && canBeSamePlace(other)
+                }
             }) {
+                if active.contains(status), ["CREATED", "SCHEDULED"].contains(missing.job.status) {
+                    return state("Deploying", .going, "\(missing.name) comes next", passed, at: step.job.finishedAt)
+                }
                 let cancelled = missing.job.status.hasPrefix("CANCEL"), skipped = missing.job.status == "SKIPPED"
                 let why = cancelled ? "was cancelled" : skipped ? "was skipped" : "waits to be started"
                 return state("Partly deployed", cancelled || skipped ? .none : .waiting, "\(missing.name) \(why)", passed, at: step.job.finishedAt)

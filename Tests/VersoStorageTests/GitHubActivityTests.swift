@@ -55,6 +55,7 @@ struct GitHubActivityTests {
         }
         let found = try? await api.look(GitHubMemory(account: "sam", askedAt: now - 120, projects: ["corp/closed", "team/book"], reviews: []), now: now, known: [], comments: false)
         #expect(found?.finding.news?.count == 1)
+        #expect(found?.memory.askedAt == now, "it doesn’t keep all others from counting as looked at")
     }
 
     /// Started on Friday, waited for its approval over the weekend, approved on Monday, and failed.
