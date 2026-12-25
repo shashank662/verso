@@ -138,13 +138,13 @@ extension Store {
     // MARK: Alerts
 
     /// The recent list can fill up while a question is still waiting, here or on the phone.
-    static let unreadLimit = 500
+    static let unreadLimit = 500, perWatch = 50
 
     func loadAlerts() throws {
         let watches = availableWatchIDs()
         alerts = try db.query("""
             WITH recent AS (SELECT id FROM alerts WHERE \(Self.availableAlerts) ORDER BY created_at DESC, id DESC LIMIT 200),
-                 unread AS (SELECT id FROM alerts WHERE seen = 0 AND \(Self.availableAlerts) ORDER BY created_at DESC, id DESC LIMIT ?)
+                 unread AS (SELECT id FROM alerts WHERE seen = 0 AND silent = 0 AND \(Self.availableAlerts) ORDER BY created_at DESC, id DESC LIMIT ?)
             SELECT id, watch_id, title, body, details, link, level, created_at, seen, todos FROM alerts
             WHERE id IN (SELECT id FROM recent UNION SELECT id FROM unread) ORDER BY created_at DESC, id DESC
             """, watches, watches, Self.unreadLimit) {
@@ -158,13 +158,25 @@ extension Store {
     public func unreadAlerts(butOf waiting: Set<Int>) -> Int {
         let unread = alerts.filter { !$0.seen }
         if unread.count >= Self.unreadLimit,
-           let total = try? db.first("SELECT COUNT(*) FROM alerts WHERE seen = 0 AND \(Self.availableAlerts)", availableWatchIDs(except: waiting), map: { $0.int(0) }) { return total }
+           let total = try? db.first("""
+               SELECT COUNT(*) FROM alerts WHERE seen = 0 AND \(Self.availableAlerts)
+               AND (silent = 0 OR id IN (SELECT value FROM json_each(?)))
+               """, availableWatchIDs(except: waiting), Self.json(unread.map(\.id)), map: { $0.int(0) }) { return total }
         return unread.count { !($0.watchID.map(waiting.contains) ?? false) }
     }
 
     private func insertAlert(_ draft: AlertDraft, watch: Int?, _ now: Date) throws -> Int {
-        try db.insert("INSERT INTO alerts (watch_id, title, body, details, link, level, created_at, todos) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                      watch, draft.title, draft.body, Self.json(draft.details), draft.link, draft.level.rawValue, now, Self.json(draft.todos))
+        let muted = watch.flatMap { id in watches.first { $0.id == id }?.mutedUntil }.map { $0 > Date.now } ?? false
+        let id = try db.insert("INSERT INTO alerts (watch_id, title, body, details, link, level, created_at, todos, silent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                               watch, draft.title, draft.body, Self.json(draft.details), draft.link, draft.level.rawValue, now, Self.json(draft.todos), draft.silent || muted)
+        // Keep the newest of each kind, giving unanswered messages first claim. Scripts without a hook share their own list.
+        try db.run("""
+            DELETE FROM alerts WHERE id IN (
+                SELECT id FROM alerts WHERE watch_id IS ?
+                ORDER BY (seen = 0 AND silent = 0) DESC, created_at DESC, id DESC LIMIT -1 OFFSET ?
+            )
+            """, watch, watch == nil ? Self.unreadLimit : Self.perWatch)
+        return id
     }
 
     /// Puts to-dos from an alert on the board. What became a task before is left alone, however often it is asked for.
@@ -208,18 +220,36 @@ extension Store {
         if done != nil { remindersChanged() }
     }
 
-    /// `waiting` are the watches whose turn it isn't. What they have found hasn't been shown to anybody, so it stays as it is.
-    public func markAlertsSeen(butOf waiting: Set<Int> = []) {
-        guard alerts.contains(where: { !$0.seen && !($0.watchID.map(waiting.contains) ?? false) }) else { return }
-        write { try db.run("UPDATE alerts SET seen = 1 WHERE seen = 0 AND \(Self.availableAlerts)", availableWatchIDs(except: waiting)); try loadAlerts() }
+    /// Take the intersection again in case the list or the work hours changed since the page was drawn.
+    private func onPage(_ page: Set<Int>, except waiting: Set<Int>) -> Set<Int> {
+        Set(alerts.compactMap { alert in
+            guard page.contains(alert.id), alert.watchID.map(waiting.contains) != true else { return nil }
+            return alert.id
+        })
     }
 
-    public func markAlertSeen(_ id: Int) {
-        guard alerts.contains(where: { $0.id == id && !$0.seen }) else { return }
-        write { try db.run("UPDATE alerts SET seen = 1 WHERE id = ?", id); try loadAlerts() }
+    public func markAlertsSeen(butOf waiting: Set<Int> = []) { markAlertsSeen(on: Set(alerts.map(\.id)), butOf: waiting) }
+
+    public func markAlertsSeen(on page: Set<Int>, butOf waiting: Set<Int> = []) {
+        let ids = onPage(page, except: waiting).intersection(alerts.lazy.filter { !$0.seen }.map(\.id))
+        guard !ids.isEmpty else { return }
+        let saved = write { try db.run("UPDATE alerts SET seen = 1 WHERE id IN (SELECT value FROM json_each(?))", Self.json(ids)) }
+        // An older alert must stay on the page long enough to be read.
+        guard saved != nil else { return }
+        var page = alerts
+        for i in page.indices where ids.contains(page[i].id) { page[i].seen = true }
+        alerts = page
     }
 
-    public func clearAlerts(butOf waiting: Set<Int> = []) { write { try db.run("DELETE FROM alerts WHERE \(Self.availableAlerts)", availableWatchIDs(except: waiting)); try loadAlerts() } }
+    public func markAlertSeen(_ id: Int) { markAlertsSeen(on: [id]) }
+
+    public func clearAlerts(butOf waiting: Set<Int> = []) { clearAlerts(on: Set(alerts.map(\.id)), butOf: waiting) }
+
+    public func clearAlerts(on page: Set<Int>, butOf waiting: Set<Int> = []) {
+        let ids = onPage(page, except: waiting)
+        guard !ids.isEmpty else { return }
+        write { try db.run("DELETE FROM alerts WHERE id IN (SELECT value FROM json_each(?))", Self.json(ids)); try loadAlerts() }
+    }
 
     /// If a watch could not be read, neither could its privacy rules. Leave its alerts untouched until it can be read again.
     private static let availableAlerts = "(watch_id IS NULL OR watch_id IN (SELECT value FROM json_each(?)))"

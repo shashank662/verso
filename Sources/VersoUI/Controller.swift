@@ -1458,7 +1458,7 @@ public final class Controller {
             return
         }
         guard isHere(), idleTime() < 45 else { waitForSomebody(); return }
-        note.alerts.forEach(store.markAlertSeen)
+        store.markAlertsSeen(on: Set(note.alerts))
         removeNote(note)
     }
 
@@ -1552,7 +1552,7 @@ public final class Controller {
         if let lastProblem, gone.contains(lastProblem.note.id) { self.lastProblem = nil }
         closedAnswers(all)
         model.calendars.settle(all.flatMap(\.mentions))
-        all.flatMap(\.alerts).forEach(store.markAlertSeen)
+        store.markAlertsSeen(on: Set(all.flatMap(\.alerts)))
         notes.removeAll { gone.contains($0.id) }
         showNote()
     }

@@ -256,6 +256,12 @@ enum Schema {
         END;
         UPDATE issues SET details = details WHERE deleted_at IS NULL AND id IN
             (SELECT issue_id FROM steps UNION SELECT issue_id FROM activity WHERE kind = 'comment');
+        """,
+        """
+        -- Older alerts may still be waiting for an answer. Only new ones are known to have been quiet.
+        ALTER TABLE alerts ADD COLUMN silent INTEGER NOT NULL DEFAULT 0;
+        CREATE INDEX alerts_by_watch_date ON alerts (watch_id, created_at DESC, id DESC);
+        CREATE INDEX alerts_waiting ON alerts (created_at DESC, id DESC) WHERE seen = 0 AND silent = 0;
         """
     ]
 

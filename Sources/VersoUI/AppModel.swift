@@ -657,8 +657,8 @@ public final class AppModel {
         let waiting = waitingWatches
         return waiting.isEmpty ? store.alerts : store.alerts.filter { !($0.watchID.map(waiting.contains) ?? false) }
     }
-    func markAlertsSeen() { store.markAlertsSeen(butOf: waitingWatches) }
-    func clearAlerts() { store.clearAlerts(butOf: waitingWatches) }
+    func markAlertsSeen(_ ids: Set<Int>) { store.markAlertsSeen(on: ids, butOf: waitingWatches) }
+    func clearAlerts(_ ids: Set<Int>) { store.clearAlerts(on: ids, butOf: waitingWatches) }
 
     /// Whether any watch cares.
     var hasTimedWatches: Bool { store.watches.contains { profile(of: $0) != nil } }

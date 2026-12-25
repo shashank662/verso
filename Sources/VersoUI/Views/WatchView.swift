@@ -34,7 +34,7 @@ struct WatchView: View {
                         if page == 0 { model.continueWatch() }
                     }
                     Spacer()
-                    if model.watchPage == .alerts, !alerts.isEmpty { Button("Clear", action: model.clearAlerts).buttonStyle(QuietButtonStyle()) }
+                    if model.watchPage == .alerts, !alerts.isEmpty { Button("Clear") { model.clearAlerts(Set(alerts.map(\.id))) }.buttonStyle(QuietButtonStyle()) }
                     if model.interruptedWatch != nil {
                         Button("Continue editing", action: model.continueWatch).buttonStyle(PrimaryButtonStyle())
                     } else {
@@ -236,7 +236,7 @@ struct AlertList: View {
             .onChange(of: model.isOpen && model.now > .distantPast && model.isAttended() ? alerts.filter { !$0.seen }.map(\.id) : [], initial: true) { _, new in
                 guard !new.isEmpty else { return }
                 fresh.formUnion(new)
-                model.markAlertsSeen()
+                model.markAlertsSeen(Set(new))
             }
         }
     }

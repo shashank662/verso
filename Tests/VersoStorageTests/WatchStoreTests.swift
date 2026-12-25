@@ -141,16 +141,60 @@ final class WatchStoreTests: HomeTest {
         #expect(store.samples(of: id) == [])
     }
 
+    @Test func busyLogsLeaveRoomForUnansweredAlerts() throws {
+        let store = try openStore()
+        let site = try #require(store.addWatch(name: "Shop", source: page, rule: .outage))
+        let down = try #require(store.record(site, state: WatchState(), draft: AlertDraft(title: "Down", body: "", level: .warning), now: thisSecond))
+        for n in 1...5 {
+            let log = try #require(store.addWatch(name: "Log \(n)", source: .file(path: "/tmp/x", matching: ""), rule: .everything))
+            var state = WatchState()
+            for i in 1...60 {
+                let now = thisSecond + Double(i)
+                let draft = WatchJudge.limit(AlertDraft(title: "Log changed", body: "\(i)"), &state, now)
+                store.record(log, state: state, draft: draft, now: now)
+            }
+            #expect(try store.db.first("SELECT COUNT(*) FROM alerts WHERE watch_id = ?", log) { $0.int(0) } == Store.perWatch)
+            #expect(try store.db.first("SELECT COUNT(*) FROM alerts WHERE watch_id = ? AND silent = 0", log) { $0.int(0) } == 6)
+        }
+        #expect(store.alerts.contains { $0.id == down.id })
+        let page = Set(store.alerts.map(\.id))
+        let later = try #require(store.record(site, state: WatchState(), draft: AlertDraft(title: "Back up", body: "")))
+        store.markAlertsSeen(on: page)
+        #expect(store.alerts.first { $0.id == later.id }?.seen == false)
+        store.clearAlerts(on: page)
+        #expect(store.alerts.contains { $0.id == later.id })
+        #expect(!store.alerts.isEmpty && store.alerts.allSatisfy { !$0.seen && !page.contains($0.id) })
+        #expect(try store.db.first("SELECT COUNT(*) FROM alerts") { $0.int(0) } == 5 * Store.perWatch + 2 - page.count)
+    }
+
+    @Test func moreUnansweredAlertsThanFit() throws {
+        let store = try openStore()
+        for i in 0...Store.unreadLimit / Store.perWatch {
+            let watch = try #require(store.addWatch(name: "Watch \(i)", source: page, rule: .changes))
+            try store.db.transaction {
+                for _ in 0..<Store.perWatch {
+                    try store.db.run("INSERT INTO alerts (watch_id, title, level, created_at) VALUES (?, 'New', 'info', ?)", watch, thisSecond)
+                }
+            }
+        }
+        store.tidy()
+        let total = store.watches.count * Store.perWatch
+        #expect(store.alerts.count == Store.unreadLimit && store.unreadAlerts(butOf: []) == total)
+        store.markAlertsSeen()
+        store.clearAlerts()
+        #expect(store.alerts.count == total - Store.unreadLimit && store.alerts.allSatisfy { !$0.seen })
+    }
+
     @Test func alerts() throws {
         let store = try openStore(), id = try #require(store.addWatch(name: "n", source: page, rule: .changes))
         for i in 0..<520 { store.record(id, state: WatchState(), draft: AlertDraft(title: "\(i)", body: ""), now: thisSecond + Double(i)) }
-        #expect(store.alerts.count == Store.unreadLimit && store.alerts.first?.title == "519")
-        #expect(store.unreadAlerts(butOf: []) == 520)
+        #expect(store.alerts.count == Store.perWatch && store.alerts.first?.title == "519")
+        #expect(store.unreadAlerts(butOf: []) == Store.perWatch)
         #expect(store.unreadAlerts(butOf: [id]) == 0)
         store.tidy()
-        #expect(try store.db.first("SELECT COUNT(*) FROM alerts") { $0.int(0) } == 500)
+        #expect(try store.db.first("SELECT COUNT(*) FROM alerts") { $0.int(0) } == Store.perWatch)
         store.markAlertsSeen()
-        #expect(store.alerts.count == 200 && store.alerts.allSatisfy { $0.seen })
+        #expect(store.alerts.count == Store.perWatch && store.alerts.allSatisfy { $0.seen })
         #expect(try store.db.first("SELECT COUNT(*) FROM alerts WHERE seen = 0") { $0.int(0) } == 0)
         let last = store.alerts[0].id
         store.clearAlerts()
