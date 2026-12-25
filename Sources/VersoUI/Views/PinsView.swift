@@ -42,7 +42,11 @@ struct PinsView: View {
                     Text(WatchRow.rest(until: back, model: model)).font(Theme.small).foregroundStyle(Theme.ink2)
                 }
                 Spacer()
-                IconButton(symbol: "plus", name: "All \(title.lowercased())…", tint: model.accent.color, size: 22) { model.pickPipeline(pipelines: true) }
+                if let server = model.pinServer {
+                    let forge = desk.forge(server)
+                    let name = desk.servers.count > 1 ? "\(desk.title(server)) \(forge.run)s…" : "All \(forge.run)s…"
+                    IconButton(symbol: "plus", name: name, tint: model.accent.color, size: 22) { model.pickPipeline(server, pipelines: true) }
+                }
             }
             ForEach(desk.visible, id: \.self) { pin in
                 Rectangle().fill(Theme.line).frame(height: 0.5)

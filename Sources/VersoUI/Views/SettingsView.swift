@@ -42,7 +42,7 @@ struct SettingsView: View {
                         Spacer(minLength: 0)
                         Button("Choose…") { model.chooseIcon() }.buttonStyle(QuietButtonStyle())
                     }
-                    .padding(12).background(isDropping ? model.accent.color.opacity(0.14) : Theme.raised, in: .rect(cornerRadius: 12))
+                    .padding(12).background(isDropping ? model.accent.color.opacity(Contrast.labelTint) : Theme.raised, in: .rect(cornerRadius: 12))
                     .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(isDropping ? model.accent.color : Theme.line, style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
                     .dropDestination(for: URL.self) { urls, _ in dropIcon(urls) } isTargeted: { isDropping = $0 }
                     if prefs.iconFile != nil {
@@ -159,12 +159,9 @@ struct SettingsView: View {
                 section("Calendars") { CalendarRows(model: model) }
                 if !isAboutPhone { section("iPhone") { PhoneRows(phone: model.phone, focusRequest: model.focusRequest) } }
                 section("Before you leave") {
-                    row("Ask me to close out my tasks", note: "Monday to Friday. Skipped when nothing is open, and never while your Mac is asleep or locked.") {
+                    row("Ask me to close out my tasks", note: "Monday to Friday, unless you have the day or afternoon off. Skipped when nothing is open or your Mac is asleep or locked.") {
                         if prefs.wrapsUp {
-                            DatePicker("Time", selection: Binding { WrapUp.start(on: .now, minutes: prefs.wrapUpMinutes, calendar: model.calendar) } set: { date in
-                                prefs.wrapUpMinutes = model.calendar.component(.hour, from: date) * 60 + model.calendar.component(.minute, from: date)
-                            }, displayedComponents: .hourAndMinute)
-                            .labelsHidden().datePickerStyle(.field).fixedSize()
+                            WrapUpTime(name: "Time", minutes: $prefs.wrapUpMinutes, calendar: model.calendar)
                         }
                         Toggle("Ask me to close out my tasks", isOn: $prefs.wrapsUp).labelsHidden().toggleStyle(SwitchStyle())
                     }

@@ -134,8 +134,8 @@ struct WatchRow: View {
         }
         if watch.rule == .outage, watch.state.holds == true { return (Theme.late, "Down: \(watch.state.problem ?? "not answering")") }
         if let problem = watch.state.problem, watch.state.failures > 0 { return (Theme.warn, problem) }
-        if let muted = watch.mutedUntil, muted > model.now { return (Theme.ink3, "Muted until \(Due.clock(muted, calendar: model.calendar))") }
-        if let turn, watch.checkedAt != nil { return (Theme.ink3, "Rests until \(Due(turn, hasTime: true, calendar: model.calendar).label(now: model.now, calendar: model.calendar).replacing(/^To(?=day|morrow)/, with: "to"))") }
+        if let muted = watch.mutedUntil, muted > model.now { return (Theme.ink3, "Muted until \(Self.when(muted, model))") }
+        if let turn, watch.checkedAt != nil { return (Theme.ink3, Self.rest(until: turn, model: model)) }
         guard let checked = watch.checkedAt else { return (Theme.ink3, watch.source.isInstant ? "Waiting for something to happen" : "Checking for the first time…") }
         let ago = Self.ago(checked, now: model.now)
         return (Theme.good, watch.source.isInstant ? "Last change \(ago)" : "Checked \(ago)")
@@ -145,10 +145,11 @@ struct WatchRow: View {
     private var turn: Date? { model.opens(watch) }
 
     static func rest(until back: Date, model: AppModel) -> String {
-        let day = model.calendar.isDate(back, inSameDayAs: model.now)
-        let style = Date.FormatStyle(calendar: model.calendar, timeZone: model.calendar.timeZone)
-        let when = day ? Due.clock(back, calendar: model.calendar) : back.formatted(style.weekday(.wide))
-        return "Rests until \(when)"
+        "Rests until \(when(back, model))"
+    }
+
+    private static func when(_ date: Date, _ model: AppModel) -> String {
+        Due(date, hasTime: true, calendar: model.calendar).label(now: model.now, calendar: model.calendar).replacing(/^To(?=day|morrow)/, with: "to")
     }
 
     static func ago(_ date: Date, now: Date) -> String {

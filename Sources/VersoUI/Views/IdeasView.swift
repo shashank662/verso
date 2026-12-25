@@ -282,7 +282,7 @@ struct RecorderRow: View {
                 Button("Save") { model.voice.stop() }.buttonStyle(PrimaryButtonStyle())
             case .blocked:
                 Text("Verso isn’t allowed to use the microphone.").fixedSize(horizontal: false, vertical: true); Spacer()
-                quiet("Open Settings") { SystemSettings.open(.microphone); model.voice.dismissProblem() }
+                quiet("Open System Settings") { SystemSettings.open(.microphone); model.voice.dismissProblem() }
                 IconButton(symbol: "xmark", name: "Dismiss", size: 22) { model.voice.dismissProblem() }
             case .failed(let reason):
                 Text(reason).fixedSize(horizontal: false, vertical: true); Spacer()

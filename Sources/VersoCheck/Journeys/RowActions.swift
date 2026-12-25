@@ -68,6 +68,39 @@ extension Drive {
         await eventually("opening the notification unfolds the group") { hands.find("Send the invoice") != nil }
     }
 
+    static func labelHint() async throws {
+        let controller = try await makeController(demo: false)
+        defer { finish(controller) }
+        controller.start()
+        var saved: [String] = []
+        let (window, hands) = await showEditor(LabelEditor(labels: [], known: []) { saved = $0; return true }, controller)
+        defer { window.orderOut(nil) }
+        _ = await hands.ready(with: "")
+        await hands.type("Quarterly Review")
+        expect(await hands.sees("Press Return to create #quarterly #review"), "the hint shows both labels")
+        await hands.enter()
+        expect(saved == ["quarterly", "review"], "Return makes exactly those labels")
+    }
+
+    static func restAndMute() async throws {
+        let (controller, hands) = try await open(.watch)
+        defer { finish(controller) }
+        controller.engine.stop()
+        let model = controller.model, store = controller.store, calendar = store.calendar
+        let today = Due(model.now, hasTime: false, calendar: calendar)
+        if let day = DayOff(today, through: today.adding(days: 13, calendar: calendar), title: "Winter") { _ = model.calendars.add(day) }
+        store.addWatch(name: "Meetings", source: .wispr, rule: .everything, every: 300)
+        guard let back = model.rest(.wispr) else { return expect(false, "a fortnight off") }
+        let date = Due(back, hasTime: true, calendar: calendar).fixedLabel(now: model.now, calendar: calendar)
+        expect(await hands.sees("Rests until " + date), "a long rest names the date")
+        if let id = store.addWatch(name: "Status", source: .hook(key: "status"), rule: .everything, every: 300),
+           var watch = store.watches.first(where: { $0.id == id }) {
+            watch.mutedUntil = today.adding(days: 1, calendar: calendar).date(calendar: calendar)
+            store.updateWatch(watch)
+            expect(await hands.sees("Muted until tomorrow"), "a mute into tomorrow names the day")
+        }
+    }
+
     static func taskHistory() async throws {
         let (controller, hands) = try await open(.tasks)
         defer { finish(controller) }

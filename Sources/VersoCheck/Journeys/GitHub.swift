@@ -160,7 +160,7 @@ extension Drive {
         await hands.click("Back")
         expect(await hands.sees("Open atlas, labels") && hands.find("Open quiz, staging-temp") != nil, "they stand together under Watch")
         await picture("pins")
-        await hands.click("All pins…")
+        expect(await hands.click("GitLab pipelines…"), "the plus names the server it opens")
         expect(desk.picking == lab.server && Preferences(store: store).pinServer == lab.server, "the last server is remembered")
         await choose("GitHub", in: "Server: GitLab", hands)
         expect(desk.picking == hub.server && Preferences(store: store).pinServer == hub.server, "and back to GitHub")

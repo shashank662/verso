@@ -53,7 +53,7 @@ struct WelcomeView: View {
             HStack(spacing: 8) {
                 // Escape belongs to it, because macOS only passes that key on to a field that is being typed into. So it is there on
                 // the last page as well, where there is nothing left to skip.
-                Button("Skip", action: close).buttonStyle(.plain).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink2).help("All of it is in Settings too").keyboardShortcut(.cancelAction)
+                Button("Skip", action: close).buttonStyle(.plain).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink2).help("You can set this up later in Settings and Watch").keyboardShortcut(.cancelAction)
                     .opacity(isLast ? 0 : 1).allowsHitTesting(!isLast).accessibilityHidden(isLast)
                 Spacer(minLength: 0)
                 // As wide on every page, or the one next to it would move.
@@ -133,10 +133,7 @@ private struct FitPage: View {
             }
             SettingRow(title: "Before you leave", note: "I ask about open tasks on workdays.") {
                 if prefs.wrapsUp {
-                    DatePicker("Time", selection: Binding { WrapUp.start(on: .now, minutes: prefs.wrapUpMinutes, calendar: model.calendar) } set: { date in
-                        prefs.wrapUpMinutes = model.calendar.component(.hour, from: date) * 60 + model.calendar.component(.minute, from: date)
-                    }, displayedComponents: .hourAndMinute)
-                    .labelsHidden().datePickerStyle(.field).fixedSize()
+                    WrapUpTime(name: "Time", minutes: $prefs.wrapUpMinutes, calendar: model.calendar)
                 }
                 Toggle("Before you leave", isOn: $prefs.wrapsUp).labelsHidden().toggleStyle(SwitchStyle())
             }
@@ -202,7 +199,7 @@ private struct MorePage: View {
         @Bindable var model = model
         let here = model.ask.assistants.map(\.title)
         VStack(alignment: .leading, spacing: 13) {
-            SettingRow(title: "Ask assistants", note: here.isEmpty ? "Claude, ChatGPT, Antigravity and T3 Code can be asked from here once they are on this Mac." : "\(here.formatted(.list(type: .and))), without opening \(here.count == 1 ? "it" : "them").") {
+            SettingRow(title: "Ask assistants", note: here.isEmpty ? "\(Assistant.allCases.map(\.title).formatted(.list(type: .and))) can be asked from here once they are on this Mac." : "\(here.formatted(.list(type: .and))), without opening \(here.count == 1 ? "it" : "them").") {
                 if !here.isEmpty { Toggle("Ask assistants", isOn: $prefs.asks).labelsHidden().toggleStyle(SwitchStyle()) }
             }
             SettingRow(title: SettingWords.people, note: SettingWords.leads) { Toggle(SettingWords.people, isOn: $model.hasPeople).labelsHidden().toggleStyle(SwitchStyle()) }

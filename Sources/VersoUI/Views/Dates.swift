@@ -38,7 +38,18 @@ struct ParsedPreview: View {
     private func tag(_ symbol: String, _ text: String) -> some View {
         HStack(spacing: 4) { Image(systemName: symbol); Text(text) }
             .font(Theme.smallStrong).foregroundStyle(model.accent.color)
-            .padding(.horizontal, 7).frame(height: 20).background(model.accent.color.opacity(0.13), in: .rect(cornerRadius: 5))
+            .padding(.horizontal, 7).frame(height: 20).background(model.accent.color.opacity(Contrast.labelTint), in: .rect(cornerRadius: 5))
+    }
+}
+
+struct WrapUpTime: View {
+    let name: String
+    /// After midnight.
+    @Binding var minutes: Int
+    let calendar: Calendar
+    var body: some View {
+        DatePicker(name, selection: Binding { WrapUp.start(on: .now, minutes: minutes, calendar: calendar) } set: { minutes = calendar.component(.hour, from: $0) * 60 + calendar.component(.minute, from: $0) }, displayedComponents: .hourAndMinute)
+            .labelsHidden().datePickerStyle(.field).fixedSize()
     }
 }
 

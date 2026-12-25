@@ -561,18 +561,18 @@ struct LabelEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            let added = Store.cleanLabels(text.split(separator: " ").map(String.init))
             Field("Add a label", text: $text)
                 .textFieldStyle(.plain).font(Theme.body).focused($isFocused)
                 .padding(.horizontal, 10).frame(height: 30)
                 .background(Theme.hover, in: .rect(cornerRadius: 7))
                 .onSubmit {
-                    let added = Store.cleanLabels(text.split(separator: " ").map(String.init))
                     if !added.isEmpty, save(Store.cleanLabels(labels + added)) { text = "" }
                 }
             let query = text.lowercased().replacing("#", with: "")
             let choices = Store.cleanLabels(labels + known).filter { query.isEmpty || $0.contains(query) }.prefix(16)
             if choices.isEmpty {
-                Text(text.isEmpty ? "No labels yet. Type one and press Return." : "Press Return to create #\(query)").font(Theme.small).foregroundStyle(Theme.ink2)
+                Text(added.isEmpty ? "No labels yet. Type one and press Return." : "Press Return to create " + added.map { "#" + $0 }.joined(separator: " ")).font(Theme.small).foregroundStyle(Theme.ink2)
             } else {
                 FlowLayout(spacing: 6) {
                     ForEach(Array(choices), id: \.self) { label in

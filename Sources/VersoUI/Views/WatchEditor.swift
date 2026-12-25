@@ -370,7 +370,7 @@ struct WatchEditor: View {
     }
 
     private func note(_ text: String) -> some View {
-        Text(text).font(Theme.body).fixedSize(horizontal: false, vertical: true).padding(11).frame(maxWidth: .infinity, alignment: .leading).background(Theme.warn.opacity(0.14), in: .rect(cornerRadius: 9))
+        Text(text).font(Theme.body).fixedSize(horizontal: false, vertical: true).padding(11).frame(maxWidth: .infinity, alignment: .leading).background(Theme.warn.opacity(Contrast.labelTint), in: .rect(cornerRadius: 9))
     }
 
     /// Says what the rule makes of the current value, by asking the same code that will decide later.

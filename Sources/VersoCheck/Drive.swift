@@ -236,6 +236,7 @@ enum Drive {
     // MARK: Ideas
 
     static func ideas() async throws {
+        try await labelHint()
         let (controller, hands) = try await open(.ideas)
         let store = controller.store, model = controller.model
         await hands.type("Paint the shed #home")
@@ -533,6 +534,7 @@ enum Drive {
     // MARK: Watching
 
     static func watch() async throws {
+        try await restAndMute()
         try await sleepThatNeverCame()
         try await detailsOfAlert()
         try await clickingWithNews()
