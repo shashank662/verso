@@ -12,7 +12,7 @@ Tests/build-test.sh           # build.sh itself, in a folder of its own
 ```
 
 - You can go on working meanwhile. The windows of the tests can't be seen and never take the keyboard. The Keychain tests put a few entries called `verso-test-…` into yours and remove them again.
-- `VERSO_HOME=/tmp/verso build/Verso.app/Contents/MacOS/Verso` runs your build next to the installed one, with data of its own. If Verso starts at login, open the installed one again afterwards: macOS starts whichever ran last.
+- `VERSO_HOME=/tmp/verso build/Verso.app/Contents/MacOS/Verso` runs your build next to the installed one, with data of its own. It leaves start at login alone. Only one Verso at a time works with a data folder.
 - `./build.sh` also works with Apple's Command Line Tools alone. If you call `swift` yourself and have no Xcode, do this first:
   `export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk`
   From the SDK of macOS 27 on, `@State` is a macro, and the plug-in for SwiftUI's macros only comes with Xcode. That is also why `@Entry`, `#Preview` and `@Animatable` stay out of the sources.
