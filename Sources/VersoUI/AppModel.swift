@@ -670,8 +670,9 @@ public final class AppModel {
         let today = Due(now, hasTime: false, calendar: calendar)
         return choices.daysOff.contains { day in
             guard day.last <= today else { return false }
-            let end = day.part == .first ? choices.hours(on: day.last, calendar)?.lowerBound : nil
-            let back = end ?? day.last.adding(days: 1, calendar: calendar).startOfDay(calendar: calendar)
+            let midnight = day.last.adding(days: 1, calendar: calendar).startOfDay(calendar: calendar)
+            let shift = choices.hours(on: day.last, calendar)
+            let back = day.part == .first ? shift?.lowerBound ?? midnight : max(midnight, shift?.upperBound ?? midnight)
             return checked < back && back <= now
         }
     }

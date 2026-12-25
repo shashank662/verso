@@ -81,7 +81,10 @@ public enum Wispr {
     static func finding(_ meetings: [Meeting], stamp: String, known: WatchState, now: Date) -> Finding {
         let own = Own(meetings)
         var waiting: [String]
-        if let before = known.seenItems.map(Set.init) {
+        if known.catchingUp == true {
+            // The first look after leave gives one summary, with every meeting still available in the list.
+            waiting = []
+        } else if let before = known.seenItems.map(Set.init) {
             waiting = meetings.map(\.newsID).filter { !before.contains($0) }.dropLast()
         } else {
             // The first look knows them all already, but for the latest.

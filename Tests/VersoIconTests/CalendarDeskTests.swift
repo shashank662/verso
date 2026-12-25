@@ -56,7 +56,8 @@ private struct Seeded: RandomNumberGenerator {
 
     @Test func workDaysCanBeDismissed() async throws {
         now = at("2026-12-22T10:00")
-        await source.put([event("Leave", "2026-12-22"), event("PTO", "2026-12-23", in: Source.job)])
+        let privateDays = Array(repeating: event("Leave", "2026-12-22"), count: DayOff.limit + 1)
+        await source.put(privateDays + [event("PTO", "2026-12-23", in: Source.job)])
         await desk.look()
         let off = try #require(prefs.calendarChoices.daysOff.first)
         #expect(prefs.calendarChoices.daysOff == [off] && off.title == "PTO")

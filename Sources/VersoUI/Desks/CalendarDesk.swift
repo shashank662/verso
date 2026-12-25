@@ -49,7 +49,7 @@ final class CalendarDesk {
 
     @ObservationIgnored private let store: Store
     @ObservationIgnored private let prefs: Preferences
-    @ObservationIgnored private var holidays: [(account: String, day: DayOff)] = []
+    @ObservationIgnored private var holidays: [String: [DayOff]] = [:]
     @ObservationIgnored private var occasions: [Occasion] = []
     /// The day and the time zone they were read for. nil when they have to be read again in any case.
     @ObservationIgnored private var readFor: String?
@@ -105,13 +105,16 @@ final class CalendarDesk {
         let events = found.1
         let (occasions, days) = await Task.detached(priority: .utility) {
             let end = Occasion.windows(from: now, calendar: calendar).first?.end ?? now
-            let days = events.lazy.filter { $0.start < end }.compactMap { event in
-                DayOff(event: event, calendar: calendar).map { (event.account, $0) }
-            }.prefix(DayOff.limit + 1)
-            return (Occasion.all(in: events, now: now, calendar: calendar), Array(days))
+            // Keep the limit per account. A full personal calendar must never hide a work holiday.
+            var days = [String: [DayOff]]()
+            for event in events where event.start < end && days[event.account, default: []].count <= DayOff.limit {
+                if let day = DayOff(event: event, calendar: calendar) { days[event.account, default: []].append(day) }
+            }
+            return (Occasion.all(in: events, now: now, calendar: calendar), days)
         }.value
         // Something newer is on its way, or it is read again later.
-        guard mine == round, !isStopped, !isAsleep, place == self.place else { keepUp(); return }
+        guard mine == round, !isStopped, !isAsleep else { return }
+        guard place == self.place else { lookSoon(); return }
         (readFor, readAt) = (place, .now)
         holidays = days
         var choices = prefs.calendarChoices
@@ -179,8 +182,8 @@ final class CalendarDesk {
         let today = Due(clock(), hasTime: false, calendar: store.calendar)
         choices.forgetOldDays(at: clock(), calendar: store.calendar)
         let past = choices.daysOff.filter { $0.source == .calendar && $0.last < today }
-        let days = holidays.filter { choices.accounts[$0.account]?.profile == .work }.map(\.day)
-        guard holidays.count <= DayOff.limit, choices.replace(.calendar, with: past + days) else {
+        let days = holidays.keys.sorted().filter { choices.accounts[$0]?.profile == .work }.flatMap { holidays[$0] ?? [] }
+        guard days.count <= DayOff.limit, choices.replace(.calendar, with: past + days) else {
             store.problem = "There are too many days off to read. Verso can keep \(DayOff.limit)."
             return
         }

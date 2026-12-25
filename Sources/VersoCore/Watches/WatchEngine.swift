@@ -217,7 +217,9 @@ public final class WatchEngine {
             // The hours or profile may have changed while the other checks ran.
             guard let watch = store.watches.first(where: { $0.id == id }), !watch.paused, !watch.source.isInstant, waits(watch) == nil else { continue }
             let etag = watch.state.value == nil ? nil : watch.state.etag
-            let work = Task.detached(priority: .utility) { [checker, secrets] in
+            var known = watch.state
+            if returning(watch) { known.catchingUp = true }
+            let work = Task.detached(priority: .utility) { [checker, secrets, known] in
                 // Read here, because the Keychain can take a moment. Without what belongs to it, a check would only find out what
                 // strangers get to see, and report that as news.
                 guard let headers = watch.hasHeaders ? secrets.headers(for: id, at: watch.source.address ?? "") : [:] else {
@@ -225,7 +227,7 @@ public final class WatchEngine {
                 }
                 if watch.hasHeaders, headers.isEmpty { return .unreadable("Its token is missing from the Keychain. Open this watch to enter it again") }
                 guard !Task.isCancelled else { return .offline }
-                return await checker.check(watch.source, headers: headers, etag: etag, known: watch.state)
+                return await checker.check(watch.source, headers: headers, etag: etag, known: known)
             }
             started += 1
             let check = Check(number: started, work: work)
@@ -280,7 +282,8 @@ public final class WatchEngine {
         }
         let opened = watch.source.forge != nil || watch.source.isNotion ? store.openedRequests : [:]
         var fresh = [News]()
-        var (state, draft) = WatchJudge.judge(watch, result, previousText: previous, now: now, opened: opened, calendar: store.calendar, fresh: &fresh)
+        let (judged, draft) = WatchJudge.judge(watch, result, previousText: previous, now: now, opened: opened, calendar: store.calendar, fresh: &fresh)
+        var state = judged
         let back = returning(watch) || watch.state.catchingUp == true
         if back {
             switch result {

@@ -98,6 +98,10 @@ extension CalendarChoices {
     public func nextShift(after now: Date, calendar: Calendar) -> Date? {
         guard hasWork else { return nil }
         var day = Due(now, hasTime: false, calendar: calendar)
+        // The working half of last night's shift may start after midnight.
+        if until < from, let night = hours(on: day.adding(days: -1, calendar: calendar), calendar), night.lowerBound > now {
+            return night.lowerBound
+        }
         for _ in 0..<(daysOff.count + 2) * 8 {
             if let hours = hours(on: day, calendar), hours.lowerBound > now { return hours.lowerBound }
             let end = daysOff.first { $0.part == .whole && $0.includes(day) }?.last ?? day
@@ -115,7 +119,7 @@ extension CalendarChoices {
             let shift = hours(on: day, calendar)
             if let part = off(on: day) {
                 if part == .first, let shift, now >= shift.lowerBound { return nil }
-                if part != .second || shift == nil || now >= (shift?.upperBound ?? now) {
+                if part != .second || now >= (shift?.upperBound ?? now) {
                     return nextShift(after: now, calendar: calendar) ?? today.adding(days: 1, calendar: calendar).startOfDay(calendar: calendar)
                 }
             }

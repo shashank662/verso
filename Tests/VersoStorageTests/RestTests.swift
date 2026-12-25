@@ -54,6 +54,17 @@ final class RestTests: HomeTest {
         #expect(counts.count == 1 && store.alerts.count == 8)
     }
 
+    @Test func meetingsComeTogether() {
+        let meetings = (1...8).map { Wispr.Meeting(id: "\($0)", title: "Team", start: .now, notes: "Plan") }
+        var known = WatchState()
+        known.seenItems = []
+        let usual = Wispr.finding(meetings, stamp: "one", known: known, now: .now)
+        #expect(usual.news?.count == 1 && usual.again != nil)
+        known.catchingUp = true
+        let after = Wispr.finding(meetings, stamp: "two", known: known, now: .now)
+        #expect(after.news?.count == 8 && after.again == nil)
+    }
+
     @Test func kinds() {
         let work: [WatchSource] = [.gitlab(server: ""), .github(server: ""), .wispr, .mail(address: "", picks: .init(profile: .work))]
         let others: [WatchSource] = [.mail(address: "", picks: .init(profile: .personal)), .mail(address: "", picks: .init()), .price(symbol: ""), .site(url: ""), .command(line: "", pick: ""), .hook(key: "")]

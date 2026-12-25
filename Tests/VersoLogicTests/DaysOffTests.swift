@@ -37,7 +37,10 @@ struct DaysOffTests {
         #expect(choices.hours(on: day("2026-12-24"), calendar) == at("2026-12-24T22:00")..<at("2026-12-25T02:00"))
         #expect(choices.restsUntil(at: at("2026-12-25T01:59"), calendar: calendar) == nil)
         #expect(choices.restsUntil(at: at("2026-12-25T02:00"), calendar: calendar) == at("2026-12-25T22:00"))
-        choices.daysOff.append(away("2026-12-24", nil, .first))
+        choices.daysOff = [away("2026-12-24", nil, .first)]
+        #expect(choices.restsUntil(at: at("2026-12-25T00:01"), calendar: calendar) == at("2026-12-25T02:00"))
+        #expect(choices.opens(.work, after: at("2026-12-25T00:01"), chosen: nil, calendar: calendar) == at("2026-12-25T02:00"))
+        choices.daysOff.append(away("2026-12-24", nil, .second))
         var moved = calendar
         moved.timeZone = TimeZone(identifier: "America/New_York")!
         #expect(choices.hours(on: day("2026-12-24"), moved) == nil)

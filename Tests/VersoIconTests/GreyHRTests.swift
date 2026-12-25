@@ -43,6 +43,19 @@ struct GreyHRTests {
         #expect(rejected)
     }
 
+    @Test func failedSaveKeepsTheAddress() async throws {
+        let home = Home(root: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: home.root) }
+        let store = try Store(home: home), prefs = Preferences(store: store), secrets = MemorySecrets()
+        let desk = DayOffDesk(store, prefs, secrets)
+        desk.source = Portal()
+        desk.input = "acme"
+        try store.db.run("PRAGMA query_only = 1")
+        desk.connect(); await desk.finished()
+        let missing = secrets.headers(for: DayOffDesk.secret, at: "https://acme.greythr.com")?.isEmpty == true
+        #expect(missing && !desk.connected && desk.input == "acme" && !desk.message.isEmpty)
+    }
+
     @Test func visits() async throws {
         let home = Home(root: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
         defer { try? FileManager.default.removeItem(at: home.root) }

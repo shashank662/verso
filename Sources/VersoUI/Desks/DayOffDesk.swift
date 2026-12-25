@@ -82,7 +82,11 @@ import VersoCore
     func connect() { begin(connection?.address ?? input, signingIn: true) }
 
     private func begin(_ input: String, signingIn: Bool) {
-        guard !busy, let source, let company = source.address(input) else { return }
+        guard !busy else { return }
+        guard let source, let company = source.address(input) else {
+            message = "Disconnect and enter the company address again."
+            return
+        }
         busy = true
         message = signingIn ? "Sign in on greytHR’s own page." : "Looking at greytHR…"
         shape = ""
@@ -105,7 +109,12 @@ import VersoCore
                 guard !report.session.isEmpty, report.days.count <= DayOff.limit * 2, report.days.allSatisfy({ $0.source == .greytHR }) else { throw PortalProblem.unavailable }
                 let oldest = Due(clock(), hasTime: false, calendar: store.calendar).adding(days: -7, calendar: store.calendar)
                 let days = report.days.filter { $0.last >= oldest }
+                // A crash between the Keychain and SQLite must still leave a way to disconnect. This
+                // unfinished connection can never start a background visit, even after a restart.
+                let new = connection == nil
+                if new, !save(Connection(address: company.absoluteString, expired: true), prefs.calendarChoices) { return }
                 guard await keep(report.session, at: company.absoluteString) else {
+                    if new, await keep([:], at: company.absoluteString) { _ = save(nil, prefs.calendarChoices) }
                     message = "The Keychain couldn’t save the sign-in. Try again."
                     return
                 }
@@ -114,7 +123,7 @@ import VersoCore
                 choices.forgetOldDays(at: clock(), calendar: store.calendar)
                 let fits = choices.replace(.greytHR, with: days)
                 guard !Task.isCancelled, fits, save(Connection(address: company.absoluteString, last: clock(), attempted: clock()), choices) else {
-                    if connection == nil { _ = await keep([:], at: company.absoluteString) }
+                    if new, await keep([:], at: company.absoluteString) { _ = save(nil, prefs.calendarChoices) }
                     if !fits { message = "The dates couldn’t be saved. There’s room for \(DayOff.limit) days off." }
                     return
                 }
@@ -122,7 +131,8 @@ import VersoCore
                 self.input = ""
                 message = ""
                 if signingIn {
-                    let count = choices.daysOff.count { $0.source == .greytHR && $0.last >= Due(clock(), hasTime: false, calendar: store.calendar) }
+                    let today = Due(clock(), hasTime: false, calendar: store.calendar)
+                    let count = choices.daysOff.count { $0.source == .greytHR && $0.last >= today }
                     tell(count == 0 ? "greytHR is connected. No days off coming up." : "greytHR is connected. \(count) \(count == 1 ? "entry" : "entries") under Days off.")
                 }
             } catch {
