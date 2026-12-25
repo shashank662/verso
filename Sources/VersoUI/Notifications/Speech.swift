@@ -145,7 +145,7 @@ struct SpeechBubble: View {
                     Button("Clear all \(model.notesWaiting + 1)", action: clearAll).buttonStyle(.plain).font(Theme.small).foregroundStyle(Theme.ink3).lineLimit(1).fixedSize()
                         .help("\(model.notesWaiting) more after this one. All of it stays in its list")
                 }
-                IconButton(symbol: "xmark", name: "Dismiss", tint: Theme.ink3, size: 18, action: close)
+                IconButton(symbol: "xmark", name: "Dismiss", tint: Theme.ink3, size: 18, hitPadding: 3, action: close)
             }
             if !note.text.isEmpty { Text(note.text).font(.system(size: 12.5)).foregroundStyle(Theme.ink2).textRenderer(words(1)).lineLimit(note.lineLimit).fixedSize(horizontal: false, vertical: true) }
             ForEach(Array(note.details.prefix(3).enumerated()), id: \.offset) { i, detail in
@@ -153,7 +153,7 @@ struct SpeechBubble: View {
             }
             if note.isWrapUp { WrapUpList(model: model, showAll: showAll) }
             if !note.choices.isEmpty {
-                FlowLayout(spacing: 7) { ForEach(note.choices) { choice in Button(choice.title) { press(choice) }.buttonStyle(InkButtonStyle(isMain: choice.isMain)) } }.padding(.top, 4)
+                FlowLayout(spacing: 6) { ForEach(note.choices) { choice in Button(choice.title) { press(choice) }.buttonStyle(InkButtonStyle(isMain: choice.isMain)) } }.padding(.top, 4)
             }
         }
         .padding(.leading, 15).padding(.trailing, 11).padding(.vertical, 11)

@@ -73,6 +73,10 @@ extension Drive {
         let hands = Hands(window: bubble)
         expect(note.alerts == [alert.id] && note.lasts == nil && note.choices.map(\.title) == ["Add my 2 to-dos", "Open", "Details"], "with what there is to do", "\(note.choices.map(\.title))")
         expect(note.details.prefix(2).map(\.value) == ["Test the quiz page on a slow phone", "Send the numbers to Ada Lovelace"], "and one’s own to-dos", "\(note.details)")
+        let buttons = note.choices.compactMap { hands.find($0.title, role: "AXButton")?.frame }
+        expect(buttons.count == 3 && Set(buttons.map { $0.midY.rounded() }).count == 1, "all three choices fit on one line", "\(buttons)")
+        let cross = hands.find("Dismiss", role: "AXButton")?.frame ?? .zero
+        expect(cross.size == CGSize(width: 24, height: 24), "the little cross is easy to hit", "\(cross)")
         // A full disk
         try store.db.run("PRAGMA query_only = 1")
         await hands.click("Add my 2 to-dos")
@@ -106,6 +110,12 @@ extension Drive {
         await eventually("and one’s own together") { store.issues.count == 3 && alertTasks(store) == 3 }
         expect(model.addTasks(from: store.alerts[0], [0, 1, 3]) == [], "nothing is ever added twice")
         expect(model.toast?.text == "2 tasks added to \(model.project?.name ?? "")", "what was added is said", model.toast?.text ?? "nothing")
+        model.show(.tasks)
+        store.problem = "Couldn’t save"
+        await pause(100)
+        expect(model.toast?.undo != nil, "Undo lasts through errors and page changes")
+        store.problem = nil
+        model.show(.watch)
         model.undo()
         expect(store.issues.map(\.title) == ["Book a room for Monday"] && alertTasks(store) == 1, "Undo only takes back the last")
         controller.closePanel()

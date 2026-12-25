@@ -182,6 +182,8 @@ extension Drive {
         expect(key.count == 64 && key.allSatisfy(\.isHexDigit), "it is one that Verso has made")
         expect(isInSight(hands, "Connect and send a test") && isInSight(hands, "Nothing can be sent while this Mac sleeps."), "all of it fits into the smallest window")
 
+        model.showsSettings = false
+        expect(model.toast == nil, "the copy message stays on its page")
         phone.isLookedFor = true
         hands = await settings()
         await pause(350)
@@ -219,7 +221,10 @@ extension Drive {
             await eventually("(it was tried)") { line.got.count == count + 1 && !phone.isBusy }
             await pause(100)
         }
+        phone.copyKey()
+        expect(model.toast != nil, "copying again says so")
         await connect(.refused("Pushover says: application token is invalid."))
+        expect(model.toast == nil, "the error is clear of the copy message")
         expect(!phone.isOn && !secrets.wasAsked && isInSight(hands, "Pushover says: application token is invalid."), "what Pushover doesn’t take is not kept, and the reason is in sight", phone.problem ?? "no reason")
         expect(phone.user == codes.user && phone.token == codes.token && phone.key == key, "and nothing has to be typed again")
         await connect(.failed("This Mac is offline.", mayHaveArrived: false))

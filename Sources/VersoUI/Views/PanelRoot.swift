@@ -38,6 +38,8 @@ struct PanelRoot: View {
         .environment(\.accent, model.accent)
         .tint(model.accent.color)
         .background { shortcuts }
+        .onChange(of: model.store.problem) { if model.store.problem != nil { model.clearNotice() } }
+        .onChange(of: model.phone.problem) { if model.showsSettings, model.phone.problem != nil { model.clearNotice() } }
         .onChange(of: signIns, initial: true) { model.ask.checkSignIns(window?.isKeyWindow == true ? signIns : []) }
         // Signing in happens in another window. A pinned panel can stay open all the while.
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
@@ -61,6 +63,11 @@ struct PanelRoot: View {
             .background(Theme.ink, in: .capsule)
             .padding(.bottom, model.hasBar ? 68 : 16).padding(.horizontal, 24)
             .transition(Motion.isReduced ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            .onChange(of: model.openIssue) { model.clearNotice() }
+            .onChange(of: model.openReminder) { model.clearNotice() }
+            .onChange(of: model.editingWatch?.session) { model.clearNotice() }
+            .onChange(of: model.pins?.picking) { model.clearNotice() }
+            .onChange(of: model.ask.open) { model.clearNotice() }
             .id(toast.id)
             .accessibilityElement(children: .contain)
         }

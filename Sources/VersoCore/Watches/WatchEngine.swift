@@ -244,7 +244,7 @@ public final class WatchEngine {
         runDue()
     }
 
-    private func apply(_ result: CheckResult, to watch: Watch) {
+    func apply(_ result: CheckResult, to watch: Watch) {
         let now = Date.now
         var previous: String?, text: String?, sample: Double?
         if case .found(let seen) = result {

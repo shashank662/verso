@@ -111,6 +111,7 @@ struct IconButton: View {
     let name: String
     var tint = Theme.ink2
     var size: CGFloat = 26
+    var hitPadding: CGFloat = 0
     let action: () -> Void
     @State private var isHovering = false
     @Environment(\.isEnabled) private var isEnabled
@@ -122,9 +123,11 @@ struct IconButton: View {
                 .foregroundStyle(isEnabled ? tint : Theme.ink3)
                 .frame(width: size, height: size)
                 .background(isHovering && isEnabled ? Theme.hover : .clear, in: .circle)
-                .contentShape(.circle)
+                .padding(hitPadding)
+                .contentShape(.rect(cornerRadius: hitPadding == 0 ? size / 2 : 0))
         }
         .buttonStyle(.plain)
+        .padding(-hitPadding)
         .onHover { isHovering = $0 }
         .help(name)
         .accessibilityLabel(name)

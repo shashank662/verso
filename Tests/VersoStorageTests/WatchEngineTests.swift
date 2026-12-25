@@ -273,25 +273,20 @@ final class WatchEngineTests: HomeTest {
         await eventually("the alert comes through: \(rig.sofar)") { rig.said.all == [["Value changed"]] }
     }
 
-    @Test func onlyAlertsStillInTheStoreAreAnnounced() async throws {
-        let rig = try rig(), gate = Gate()
-        defer { gate.open(); rig.engine.stop() }
-        pages["/v"] = .text(#"{"v":1}"#)
+    @Test func onlyAlertsStillInTheStoreAreAnnounced() throws {
+        let rig = try rig()
         let source = WatchSource.json(url: rig.server.url("/v"), path: "v")
         let gone = try watch(rig, "Gone", source), kept = try watch(rig, "Kept", source)
-        rig.engine.start()
-        await eventually("both checked") { value(rig, gone) == "1" && value(rig, kept) == "1" }
-        var stuck = Reply.text("x")
-        stuck.gate = gate
-        pages["/stuck"] = stuck
-        let slow = try watch(rig, "Stuck", .site(url: rig.server.url("/stuck")), .outage)
-        pages["/v"] = .text(#"{"v":2}"#)
-        await check(rig, gone)
-        await check(rig, kept)
+        // Deliver one pass without yielding. Neither a server timeout nor the wait for another check can end it early.
+        for value in ["1", "2"] {
+            for id in [gone, kept] {
+                let watch = try #require(rig.store.watches.first { $0.id == id })
+                rig.engine.apply(.found(Finding(value: value)), to: watch)
+            }
+        }
         #expect(rig.store.alerts.count == 2 && rig.said.all.isEmpty)
         rig.store.deleteWatch(gone)
-        gate.open()
-        await eventually("the pass finished") { !rig.engine.isChecking(slow) }
+        rig.engine.stop()
         #expect(rig.said.all == [["Kept changed"]])
     }
 

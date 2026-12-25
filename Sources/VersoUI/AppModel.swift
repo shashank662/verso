@@ -34,7 +34,7 @@ public final class AppModel {
     let phone: PhoneDesk
     let player = Player()
 
-    var tab = Tab.ideas { didSet { if tab != oldValue { tabChanged() } } }
+    var tab = Tab.ideas { didSet { if tab != oldValue { clearNotice(); tabChanged() } } }
     /// The tabs in the user's own order. Asking is left out where there is nobody to ask.
     var tabs: [Tab] {
         var seen: Set<Tab> = ask.isAvailable ? [] : [.ask]
@@ -47,17 +47,17 @@ public final class AppModel {
         if names != prefs.tabs { prefs.tabs = names == Tab.allCases.map(\.rawValue) ? [] : names }
     }
     /// The panel can be seen. Its views also exist shortly before it opens and for a while after it was closed.
-    var isOpen = false
+    var isOpen = false { didSet { if !isOpen { clearNotice() } } }
     /// How many more things there are to say after the one in the speech bubble.
     var notesWaiting = 0
-    var watchPage = WatchPage.list
+    var watchPage = WatchPage.list { didSet { if watchPage != oldValue { clearNotice() } } }
     var ideaFilter = Filter<IdeaGroup>()
     var issueFilter = Filter<IssueGroup>()
     var reminderFilter = Filter<ReminderGroup>()
     var watchFilter = Filter<WatchGroup>()
-    var isSearching = false
+    var isSearching = false { didSet { if isSearching != oldValue { clearNotice() } } }
     var searchText = ""
-    var showsSettings = false
+    var showsSettings = false { didSet { if showsSettings != oldValue { clearNotice() } } }
     /// Opening a task takes the keyboard away from the board first. Left to itself, macOS would pass it on to the task's
     /// title, and reading a task would turn into editing it.
     var openIssue: Int? { didSet { if openIssue != nil, oldValue != openIssue { Keyboard.rest() } } }
@@ -228,6 +228,13 @@ public final class AppModel {
             try? await Task.sleep(for: .seconds(undo == nil ? 3 : 7))
             if !Task.isCancelled { toast = nil }
         }
+    }
+
+    /// A passing confirmation should never cover a new page or an error. A way back is worth keeping.
+    func clearNotice() {
+        guard let toast, toast.undo == nil else { return }
+        toastTimer?.cancel()
+        self.toast = nil
     }
 
     func undo() {
