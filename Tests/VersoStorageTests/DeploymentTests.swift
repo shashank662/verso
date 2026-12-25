@@ -116,6 +116,11 @@ struct DeploymentTests {
             let state = judge("SUCCESS", [step("deploy_prod_eu"), step("helm-upgrade-prod-us", status, manual: true)])
             #expect(state.mark != .good && state.note.contains("helm-upgrade-prod-us"))
         }
+        let blocked = judge("SUCCESS", [step("deploy-prod"), step("migrate-production", "MANUAL")])
+        #expect(blocked.mark == .waiting && blocked.note.contains("migrate-production"))
+        let long = "deploy-prod" + String(repeating: "x", count: 2000) + "-approval"
+        #expect(judge("SUCCESS", [step(long)]).mark != .good)
+        #expect(judge("SUCCESS", [step("deploy-release-prod")]).word == "Deployed")
         for status in ["FAILED", "CANCELED", "SKIPPED", "MANUAL", "RUNNING"] {
             #expect(judge(status, [step("build-prod")]).word != "Deployed")
         }

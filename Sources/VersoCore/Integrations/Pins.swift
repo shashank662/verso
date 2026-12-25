@@ -50,7 +50,7 @@ public struct Pin: Hashable, Codable, Sendable {
     // MARK: Reading the names of steps
 
     private struct Step {
-        let job: Job, place: String?, deploys: Bool, builds: Bool, excluded: Bool, fallback: Bool, removes: Bool, gate: Bool
+        let job: Job, place: String?, deploys: Bool, builds: Bool, excluded: Bool, fallback: Bool, removes: Bool, gate: Bool, related: Bool
         var production: Bool? { place.map { $0 == "production" } }
         var name: String { clean(job.name, 70) }
         var failed: Bool { job.status == "FAILED" && (job.allowFailure != true || job.manualJob == true) }
@@ -75,17 +75,19 @@ public struct Pin: Hashable, Codable, Sendable {
             // An environment by itself is a common name for a manual deployment. An arbitrary action
             // mentioning that environment (e.g. npm-install-prod) tells us far less.
             let bare = Self.place(words) != nil && (words.count == 1 || words.count == 2 && ["pre", "non"].contains(words.first))
-            excluded = removes || gate || !keys.isDisjoint(with: Self.never) || !deploys && stage.contains(where: Self.never.contains)
-                || !(deploys || fallback || builds || bare)
+            let otherWork = !keys.isDisjoint(with: Self.never) || !deploys && stage.contains(where: Self.never.contains)
+            related = !otherWork && (deploys || fallback || gate || place != nil)
+            excluded = otherWork || gate || !(deploys || fallback || builds || bare)
         }
 
         static func words(_ name: String) -> [String] {
-            name.replacingOccurrences(of: "(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", with: " ", options: .regularExpression)
+            name.replacingOccurrences(of: "TestFlight", with: "Testflight", options: .caseInsensitive)
+                .replacingOccurrences(of: "(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", with: " ", options: .regularExpression)
                 .split { !$0.isLetter && !$0.isNumber }.map { String($0.lowercased().reversed().drop(while: \.isNumber).reversed()) }
         }
 
         static let removal: Set<String> = ["destroy", "delete", "remove", "rollback", "revert", "uninstall", "undo", "down", "cleanup", "stop", "undeploy", "teardown"]
-        static let gates: Set<String> = ["approve", "approval", "gate", "prepare", "preparation", "preflight", "post", "wait", "dry", "dryrun"]
+        static let gates: Set<String> = ["approve", "approval", "gate", "prepare", "preparation", "preflight", "prep", "post", "wait", "dry", "dryrun"]
         static let never: Set<String> = Set(["test", "tests", "e2e", "lint", "check", "validate", "verify", "scan", "audit", "smoke", "sanity", "regression", "coverage", "notify", "plan", "status", "diff", "template", "init"]).union(removal)
 
         static func place(_ words: [String]) -> String? {
@@ -112,20 +114,21 @@ public struct Pin: Hashable, Codable, Sendable {
 
     /// A manual step can fail without turning the pipeline red. A build can also be the whole deployment.
     static func judge(_ pipeline: Pipeline) -> State {
-        if pipeline.jobs?.pageInfo?.hasNextPage == true {
+        let jobs = pipeline.jobs?.all ?? []
+        if pipeline.jobs?.pageInfo?.hasNextPage == true || jobs.contains(where: { $0.name.utf8.count > 1024 || ($0.stage?.name?.utf8.count ?? 0) > 1024 }) {
             // One out of sight might be the one that failed. All that is certain is how the pipeline itself is doing.
             var whole = pipeline
             whole.jobs = nil
             var state = judge(whole)
-            state.note = "It has too many jobs to tell more"
+            state.note = pipeline.jobs?.pageInfo?.hasNextPage == true ? "It has too many jobs to tell more" : "A job name is too long to tell more"
             return state
         }
-        let steps = (pipeline.jobs?.all ?? []).map(Step.init), status = pipeline.status ?? "UNKNOWN"
+        let steps = jobs.map(Step.init), status = pipeline.status ?? "UNKNOWN"
         let possible = steps.filter { !$0.excluded }
         // A named build is evidence only in the absence of a deployment, even one without a place.
         let actions = possible.filter { !$0.builds }
         let deciding = actions.isEmpty ? possible.filter { $0.place != nil } : actions.filter { step in
-            !step.fallback || step.job.status != "SUCCESS" || !actions.contains { $0.deploys && $0.place == step.place }
+            step.deploys || !step.fallback || step.job.status != "SUCCESS" || !actions.contains { $0.deploys && $0.place == step.place }
         }
         let before = steps.filter { step in step.production == nil || deciding.isEmpty || deciding.contains { $0.production == step.production } }
         let active = ["PENDING", "RUNNING", "PREPARING", "WAITING_FOR_RESOURCE", "WAITING_FOR_CALLBACK", "CANCELING", "CANCELLING"]
@@ -148,11 +151,11 @@ public struct Pin: Hashable, Codable, Sendable {
             if let removed = steps.first(where: { $0.removes && $0.job.status == "SUCCESS" && samePlace($0) }) {
                 return state("Not deployed", .none, "\(removed.name) passed", passed, at: removed.job.finishedAt)
             }
-            if let broken = failed.first ?? steps.first(where: { $0.failed && ($0.gate || !$0.excluded && $0.place != nil) }) {
+            if let broken = failed.first ?? steps.first(where: { $0.failed && $0.related }) {
                 return state("Partly deployed", .bad, "\(broken.name) failed", passed, at: step.job.finishedAt)
             }
             if let missing = steps.first(where: { other in
-                samePlace(other) && (other.gate || !other.excluded && (!other.builds || other.place != nil))
+                samePlace(other) && other.related
                     && other.job.status != "SUCCESS" && other.job.status != "FAILED"
             }) {
                 let cancelled = missing.job.status.hasPrefix("CANCEL"), skipped = missing.job.status == "SKIPPED"
@@ -163,7 +166,8 @@ public struct Pin: Hashable, Codable, Sendable {
             if status.hasPrefix("CANCEL") || status == "SKIPPED" { return state(status == "SKIPPED" ? "Skipped" : "Cancelled") }
             let trouble = steps.first(where: \.failed), build = passed.first { $0.builds && !$0.deploys }
             let note = trouble.map { "\($0.name) failed" } ?? build.map { "\($0.name) passed" } ?? deciding.first(where: \.waits).map { "\($0.name) waits to be started" } ?? ""
-            return state("Deployed", .good, note, passed, at: step.job.finishedAt)
+            let mark: State.Mark = status == "MANUAL" ? .waiting : active.contains(status) ? .going : .good
+            return state("Deployed", mark, note, passed, at: step.job.finishedAt)
         }
         let alone = deciding.isEmpty
         if let step = before.first(where: \.failed) { return state(alone ? "Failed" : "Not deployed", .bad, "\(step.name) failed", deciding, at: step.job.finishedAt) }
@@ -264,9 +268,12 @@ extension Pin {
     /// The branches to choose from. What is built most often is usually what gets deployed, so that comes first and work in progress last.
     func choices(_ refs: [String], most: Int = .max) -> [Pin] {
         var kinds = [(name: String, refs: [String], count: Int)]()
-        for ref in refs where !ref.hasPrefix("refs/merge-requests/") {
+        for ref in refs where ref.utf8.count <= 1024 && !ref.hasPrefix("refs/merge-requests/") {
             // Branches that only differ in their numbers are the same thing over time, such as one for each release.
-            let name = ref.wholeMatch(of: /(\D+)[\d._\-\/]+/).map { $0.1 + "*" } ?? ref
+            let prefix = ref.prefix { !$0.isNumber }
+            let suffix = ref.dropFirst(prefix.count)
+            let numbered = !prefix.isEmpty && !suffix.isEmpty && suffix.allSatisfy { $0.isNumber || "._-/".contains($0) }
+            let name = numbered ? String(prefix) + "*" : ref
             if let i = kinds.firstIndex(where: { $0.name == name }) {
                 kinds[i].count += 1
                 if !kinds[i].refs.contains(ref) { kinds[i].refs.append(ref) }
