@@ -746,4 +746,28 @@ extension GitLabTests {
         #expect(try look(approval, []) == nil)
         #expect(try look(approval, [Self.todo(12, "review_approved")]) == nil)
     }
+
+    @Test(arguments: [false, true]) func approvalInHalfAnAnswer(_ another: Bool) throws {
+        let root = "https://git.example.com", start = Date(timeIntervalSince1970: 1_766_484_000)
+        var watch = Watch(id: 1, name: "GitLab", source: .gitlab(server: root), rule: .everything)
+        watch.state.seenItems = []
+        watch.state.gitlab = GitLabMemory(account: "sam", askedAt: start, talks: ["https://git.example.com:443/web/quiz/-/merge_requests/7": Talk(seenThrough: start)])
+        let todos = (another ? [Self.todo(10, "assigned")] : []) + [Self.todo(9, "review_approved")]
+        let text = TalkTests.answer([TalkTests.merge(approvals: #"{"username":"asha","name":"Asha"}"#)], todos: todos)
+        let content = try GitLab.read(Data(text.utf8)).get().content
+        var said = [String]()
+        for (i, whole) in [false, false, true, true].enumerated() {
+            let now = start + 60 + Double(i) * 120
+            let finding = GitLab.finding(content, server: root, memory: watch.state.gitlab, isWhole: whole, served: now)
+            let (state, alert) = WatchJudge.judge(watch, .found(finding), now: now)
+            watch.state = state
+            if let alert { said.append(alert.title) }
+            if !whole {
+                #expect((state.gitlab?.lastTodo ?? 9) < 9)
+                #expect(state.seenItems == (another ? ["todo-10"] : []))
+            }
+        }
+        #expect(said == (another ? ["Asha assigned you a merge request"] : []) + ["Asha approved “Keep the timer”"])
+        #expect(watch.state.gitlab?.lastTodo == (another ? 10 : 9))
+    }
 }

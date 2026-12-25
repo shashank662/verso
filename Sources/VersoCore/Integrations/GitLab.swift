@@ -251,11 +251,19 @@ public enum GitLab {
         let last = memory?.lastTodo ?? .max
         var conversations = enabled ? conversations(content, server: server, memory: memory, served: served, comments: comments) : []
         let mine = Set(conversations.map { $0.request.key })
+        var through = todos.map { number($0.id) }.max() ?? 0
+        let complete = isWhole && content.currentUser?.authoredMergeRequests?.nodes?.contains(where: { $0 == nil }) == false
         func doubles(_ todo: Answer.Todo) -> Bool {
-            guard let key = todo.targetUrl.flatMap(Fetcher.webURL).flatMap(Store.requestKey), mine.contains(key) else { return false }
+            guard let key = todo.targetUrl.flatMap(Fetcher.webURL).flatMap(Store.requestKey) else { return false }
+            // A partial list of conversations is discarded. Leave its approvals for the next look too.
+            if !complete, enabled, todo.action == "review_approved", mine.contains(key) || memory?.talks?[key] != nil {
+                through = min(through, number(todo.id) - 1)
+                return true
+            }
+            guard mine.contains(key) else { return false }
             guard todo.action == "review_approved" else { return ["mentioned", "directly_addressed", "review_submitted"].contains(todo.action) }
             // A submitted review and its to-do may arrive in either order.
-            guard isWhole, let index = conversations.firstIndex(where: { $0.request.key == key }) else { return false }
+            guard let index = conversations.firstIndex(where: { $0.request.key == key }) else { return false }
             let author = todo.author
             if conversations[index].approvals?.contains(where: { approval in
                 author?.username.map { $0 == approval.user } ?? (approval.name == author?.name)
@@ -295,9 +303,9 @@ public enum GitLab {
         var new = GitLabMemory(account: content.currentUser?.username ?? "")
         new.askedAt = isEverything && waiting.isEmpty ? served : memory?.askedAt
         new.held = held.isEmpty ? nil : held
-        new.lastTodo = max(memory?.lastTodo ?? 0, todos.map { number($0.id) }.max() ?? 0)
+        new.lastTodo = max(memory?.lastTodo ?? 0, through)
         if enabled {
-            if isWhole, let nodes = content.currentUser?.authoredMergeRequests?.nodes, !nodes.contains(where: { $0 == nil }) {
+            if complete {
                 finding.conversations = conversations
                 let talks = memory?.talks ?? [:]
                 new.talks = talks.filter { mine.contains($0.key) }
