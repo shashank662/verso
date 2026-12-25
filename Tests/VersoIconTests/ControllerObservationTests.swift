@@ -23,6 +23,32 @@ struct ControllerObservationTests {
         }
     }
 
+    @Test func capturesOnlyInheritLabelsFromTheListOnScreen() throws {
+        let home = Home(root: FileManager.default.temporaryDirectory.appending(path: "verso-capture-\(UUID())", directoryHint: .isDirectory))
+        defer { try? FileManager.default.removeItem(at: home.root) }
+        let controller = try Controller(home: home, notifier: QuietNotifier(), secrets: MemorySecrets(), pushover: NoPhone(), isTest: true)
+        defer { controller.stop() }
+        let model = controller.model, store = controller.store
+        for open in [false, true] {
+            model.isOpen = open
+            let labels = open ? ["given", "list"] : ["given"]
+            model.tab = .ideas
+            model.ideaFilter.labels = ["list"]
+            #expect(model.addIdea("idea #given"))
+            #expect(store.ideas.first?.labels == labels)
+            model.tab = .tasks
+            model.issueFilter.labels = ["list"]
+            #expect(model.addIssue(model.parser.issue("task #given"))?.labels == labels)
+            model.tab = .reminders
+            model.reminderFilter.labels = ["list"]
+            #expect(model.addReminder(model.parser.reminder("note #given")))
+            #expect(store.reminders.last?.labels == labels)
+        }
+        model.ideaFilter.labels = ["list"]
+        #expect(model.addIdea("elsewhere"))
+        #expect(store.ideas.first?.labels == [])
+    }
+
     @Test func observationRearmsAndReleasesItsSourcesOnShutdown() async throws {
         let home = Home(root: FileManager.default.temporaryDirectory.appending(path: "verso-observe-\(UUID())", directoryHint: .isDirectory))
         defer { try? FileManager.default.removeItem(at: home.root) }

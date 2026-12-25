@@ -278,7 +278,7 @@ public final class AppModel {
     @discardableResult
     func addIdea(_ text: String) -> Bool {
         let parsed = QuickParse(calendar: calendar).idea(text)
-        guard let id = store.addIdea(parsed.title, labels: parsed.labels + ideaFilter.labels.sorted()) else { return false }
+        guard let id = store.addIdea(parsed.title, labels: parsed.labels + (isOpen && tab == .ideas ? ideaFilter.labels.sorted() : [])) else { return false }
         let idea = store.ideas.first { $0.id == id }
         reveal(&ideaFilter, idea, labels: idea?.labels ?? [])
         happy([.idea])
@@ -288,7 +288,7 @@ public final class AppModel {
     @discardableResult
     func addReminder(_ parsed: QuickParse.Parsed) -> Bool {
         now = .now
-        guard let id = store.addReminder(title: parsed.title, due: parsed.due, repeats: parsed.repeats, labels: parsed.labels + reminderFilter.labels.sorted()) else { return false }
+        guard let id = store.addReminder(title: parsed.title, due: parsed.due, repeats: parsed.repeats, labels: parsed.labels + (isOpen && tab == .reminders ? reminderFilter.labels.sorted() : [])) else { return false }
         let reminder = store.reminders.first { $0.id == id }
         reveal(&reminderFilter, reminder, labels: reminder?.labels ?? [])
         if parsed.due != nil { askToNotify() }
@@ -309,7 +309,7 @@ public final class AppModel {
         // The one the board is narrowed to gets what is added there. Written down anywhere else, nobody would see whom it goes to.
         let person = parsed.person.isEmpty && isOpen && tab == .tasks ? issueFilter.person ?? "" : parsed.person
         guard let project, let id = store.addIssue(title: parsed.title, project: project.id, column: column, kind: parsed.kind, priority: parsed.priority,
-                                                   labels: parsed.labels + issueFilter.labels.sorted(), due: parsed.due, details: details, person: person, fromIdea: fromIdea) else { return nil }
+                                                   labels: parsed.labels + (isOpen && tab == .tasks ? issueFilter.labels.sorted() : []), due: parsed.due, details: details, person: person, fromIdea: fromIdea) else { return nil }
         let issue = store.issue(id)
         reveal(&issueFilter, issue, labels: issue?.labels ?? [], person: issue?.person ?? "")
         happy(Pose.candidates(adding: parsed.kind, parsed.priority))
