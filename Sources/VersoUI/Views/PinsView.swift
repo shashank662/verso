@@ -25,6 +25,10 @@ struct PinOffer: View {
         .buttonStyle(.plain).accessibilityLabel("Pin a \(forge.run) and see here if it’s deployed")
         .background(isHovering ? Theme.hover : Theme.raised, in: .rect(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
         .overlay(alignment: .trailing) { RowButtons(when: isHovering) { IconButton(symbol: "xmark", name: "Never mind \(forge.run)s", size: 22) { if RowClick.accepts() { model.prefs.offersPins = false } } }.padding(.trailing, 8) }
+        .rowMenu("More for \(forge.run)s") {
+            Button("Pin a \(forge.run)") { model.pickPipeline(model.pinServer(for: forge), pipelines: true) }
+            Button("Never mind \(forge.run)s") { model.prefs.offersPins = false }
+        }
         .onHover { isHovering = $0 }
     }
 }
@@ -93,7 +97,7 @@ private struct PinRow: View {
                 }
             }
             .onHover { hovering = $0 }
-            .contextMenu {
+            .rowMenu("More for \(row.spoken)") {
                 if let url { Button("Open \(request ? forge.request : forge.run)") { model.visit(url) } }
                 if let other = request ? row.state?.link : row.state?.request {
                     Button(request ? "Open its \(forge.run)" : "Open \(forge.request)") { model.visit(other) }

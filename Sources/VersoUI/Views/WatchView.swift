@@ -129,6 +129,17 @@ struct WatchRow: View {
     let model: AppModel
     @State private var isHovering = false
     @State private var samples: [Double] = []
+    @State private var isEditingLabels = false
+
+    private var canCheck: Bool {
+        model.resumeAfterCrash == nil && !watch.source.isInstant && !watch.paused && (model.engine.waits(watch) == nil || model.rest(watch.source) != nil)
+    }
+
+    private func pauseOrResume() {
+        guard var current = model.store.watches.first(where: { $0.id == watch.id }) else { return }
+        current.paused.toggle()
+        model.store.updateWatch(current)
+    }
 
     private var status: (color: Color, text: String) {
         if model.openingWatch == watch.id { return (Theme.ink2, "Opening…") }
@@ -191,17 +202,23 @@ struct WatchRow: View {
         .onTapGesture(perform: open)
         .overlay(alignment: .bottomTrailing) {
             RowButtons(when: isHovering) {
-                if model.resumeAfterCrash == nil, !watch.source.isInstant, !watch.paused, model.engine.waits(watch) == nil || model.rest(watch.source) != nil { IconButton(symbol: "arrow.clockwise", name: "Check now") { model.checkNow(watch.id) } }
+                if canCheck { IconButton(symbol: "arrow.clockwise", name: "Check now") { model.checkNow(watch.id) } }
                 if let server = watch.pinServer, let forge = watch.source.forge { IconButton(symbol: "pin", name: "\(forge.runs) of \(watch.name)…") { model.pickPipeline(server) } }
-                IconButton(symbol: watch.paused ? "play" : "pause", name: watch.paused ? "Resume" : "Pause") { var changed = watch; changed.paused.toggle(); model.store.updateWatch(changed) }
-                LabelButton(labels: watch.labels, known: model.store.allLabels) { var changed = watch; changed.labels = $0; return model.store.updateWatch(changed) }
-                Menu { menu } label: { Image(systemName: "ellipsis").frame(width: 26, height: 26).contentShape(.rect) }
-                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).foregroundStyle(Theme.ink2).fixedSize().accessibilityLabel("More for \(watch.name)")
+                IconButton(symbol: watch.paused ? "play" : "pause", name: watch.paused ? "Resume" : "Pause", action: pauseOrResume)
+                IconButton(symbol: "number", name: "Labels") { isEditingLabels = true }
+                MoreButton(name: "More for \(watch.name)") { menu }
             }
             .padding(6)
         }
         .onHover { isHovering = $0 }
-        .contextMenu { menu }
+        .rowMenu("More for \(watch.name)") { menu }
+        .popover(isPresented: $isEditingLabels, arrowEdge: .bottom) {
+            LabelEditor(labels: watch.labels, known: model.store.allLabels) { labels in
+                guard var current = model.store.watches.first(where: { $0.id == watch.id }) else { return false }
+                current.labels = labels
+                return model.store.updateWatch(current)
+            }
+        }
         .onChange(of: watch.checkedAt, initial: true) { samples = watch.state.number == nil ? [] : model.store.samples(of: watch.id) }
         .accessibilityElement(children: .contain)
         .accessibilityAction(named: "Edit", edit)
@@ -220,6 +237,9 @@ struct WatchRow: View {
         if let server = watch.pinServer, let forge = watch.source.forge { Button("\(forge.runs)…") { model.pickPipeline(server) } }
         if watch.source.isNotion { Button("Open pages", action: open) }
         Button("Edit", action: edit).disabled(model.openingWatch != nil)
+        if canCheck { Button("Check now") { model.checkNow(watch.id) } }
+        Button(watch.paused ? "Resume" : "Pause", action: pauseOrResume)
+        Button("Labels…") { isEditingLabels = true }
         if let link = watch.source.link, let url = URL(string: link) {
             Button(url.isFileURL ? "Show in Finder" : "Open") { if url.isFileURL { NSWorkspace.shared.activateFileViewerSelecting([url]) } else { model.visit(url) } }
         }

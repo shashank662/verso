@@ -100,7 +100,7 @@ private struct ChatRow: View {
         }
         .buttonStyle(.plain).onHover { isHovering = $0 }
         .accessibilityLabel(entry.title.rowPreview).accessibilityValue(entry.isBusy ? "Working" : entry.isUnread ? "New answer" : "")
-        .contextMenu {
+        .rowMenu("More for this chat", available: entry.thread == nil) {
             Button("Open", action: open)
             // A thread stays in T3 Code whatever happens here, so there is nothing to delete.
             if let chat = entry.chat, entry.thread == nil { Divider(); Button("Delete", role: .destructive) { model.deleteChat(chat) } }
@@ -198,10 +198,24 @@ private struct Asked: View {
     var body: some View {
         HStack(spacing: 0) {
             Spacer(minLength: 44)
-            Text(IdeaRow.linked(isOpen ? text : text.rowPreview)).font(.system(size: 13)).lineSpacing(1.5).lineLimit(isOpen ? nil : 6).textSelection(.enabled)
-                .padding(.horizontal, 11).padding(.vertical, 7)
-                .background(Theme.raised, in: .rect(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
-                .contentShape(.rect).onTapGesture { isOpen = true }
+            let words = Text(IdeaRow.linked(isOpen ? text : text.rowPreview)).font(.system(size: 13)).lineSpacing(1.5)
+            Group {
+                if isOpen {
+                    words.textSelection(.enabled)
+                } else {
+                    // The preview sets the height. Only a question that doesn't fit needs a button.
+                    let preview = words.lineLimit(6)
+                    preview.hidden().overlay {
+                        ViewThatFits(in: .vertical) {
+                            words.lineLimit(7).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                            Button { isOpen = true } label: { preview.contentShape(.rect) }
+                                .buttonStyle(.plain).accessibilityLabel("Show full question").accessibilityValue(text.rowPreview)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 11).padding(.vertical, 7)
+            .background(Theme.raised, in: .rect(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
         }
     }
 }

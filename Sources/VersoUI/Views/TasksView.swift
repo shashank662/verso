@@ -209,8 +209,9 @@ struct IssueCard: View {
             Text(issue.title.rowPreview).font(Theme.body).lineLimit(2).padding(10).frame(width: 200, alignment: .leading).background(Theme.raised, in: .rect(cornerRadius: Theme.corner)).foregroundStyle(Theme.ink)
         }
         .dropDestination(for: String.self) { items, _ in Self.drop(items, column: issue.columnID, before: issue.id, model: model) } isTargeted: { isTargeted = $0 }
-        .contextMenu {
+        .rowMenu("More for \(issue.key)") {
             Button("Open") { model.openIssue = issue.id }
+            if !isDone { Button("Mark as done") { model.finish(issue) } }
             Menu("Move to") {
                 ForEach(model.store.columns(of: issue.projectID).filter { $0.id != issue.columnID }) { column in
                     Button(column.name) { _ = Self.drop([Self.payload(issue)], column: column.id, before: nil, model: model) }

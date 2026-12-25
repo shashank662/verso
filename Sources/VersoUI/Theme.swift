@@ -743,25 +743,67 @@ extension View {
 
 }
 
+/// Without a pointer, one permanent menu takes the place of the floating strip of buttons.
+@MainActor struct RowAccess: DynamicProperty {
+    @Environment(\.accessibilityVoiceOverEnabled) private var hasVoiceOver
+    @Environment(\.accessibilitySwitchControlEnabled) private var hasSwitchControl
+
+    var usesMenu: Bool {
+        RowButtonsForTests.usesMenus ?? (hasVoiceOver || hasSwitchControl || NSApp.isFullKeyboardAccessEnabled)
+    }
+}
+
+struct MoreButton<Actions: View>: View {
+    let name: String
+    @ViewBuilder var actions: () -> Actions
+    static var size: CGFloat { 26 }
+
+    var body: some View {
+        Menu(content: actions) { Image(systemName: "ellipsis").frame(width: Self.size, height: Self.size).contentShape(.rect) }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).foregroundStyle(Theme.ink2).fixedSize()
+            .accessibilityLabel(name).help(name)
+    }
+}
+
+private struct RowMenu<Actions: View>: ViewModifier {
+    let name: String
+    let available: Bool
+    @ViewBuilder var actions: () -> Actions
+    var access = RowAccess()
+
+    func body(content: Content) -> some View {
+        let show = available && access.usesMenu
+        content.contextMenu(menuItems: actions)
+            .padding(.trailing, show ? MoreButton<Actions>.size : 0)
+            .overlay(alignment: .trailing) {
+                if show { MoreButton(name: name, actions: actions) }
+            }
+    }
+}
+
+extension View {
+    func rowMenu(_ name: String, available: Bool = true, @ViewBuilder actions: @escaping () -> some View) -> some View {
+        modifier(RowMenu(name: name, available: available, actions: actions))
+    }
+}
+
 /// Buttons that show while the pointer is over a row, without the row changing its size.
 ///
 /// They are not even made before that. A list would otherwise spend most of its time on buttons that nobody sees. Once made they
-/// stay, because a menu or an editor that was opened from one of them belongs to it. VoiceOver and Switch Control come without a
-/// pointer, so for them the buttons are always there.
+/// stay, because a menu or an editor that was opened from one of them belongs to it.
 struct RowButtons<Content: View>: View {
     let isShown: Bool, available: Bool
     @ViewBuilder var content: Content
     @State private var wasShown = false
-    @Environment(\.accessibilityVoiceOverEnabled) private var hasVoiceOver
-    @Environment(\.accessibilitySwitchControlEnabled) private var hasSwitchControl
+    var access = RowAccess()
 
     init(when isShown: Bool, available: Bool = true, @ViewBuilder content: () -> Content) {
         (self.isShown, self.available, self.content) = (isShown, available, content())
     }
 
     var body: some View {
-        let visible = isShown || hasVoiceOver || hasSwitchControl || NSApp.isFullKeyboardAccessEnabled || RowButtonsForTests.areAlwaysMade
-        if available && (visible || wasShown) {
+        let visible = isShown || RowButtonsForTests.areAlwaysMade
+        if available && !access.usesMenu && (visible || wasShown) {
             HStack(spacing: 0) { content }
                 .background(Theme.raised, in: .capsule).overlay(Capsule(style: .circular).strokeBorder(Theme.line))
                 .opacity(visible ? 1 : 0).allowsHitTesting(visible)
@@ -770,8 +812,11 @@ struct RowButtons<Content: View>: View {
     }
 }
 
-/// Tests find things the way VoiceOver does.
-@MainActor enum RowButtonsForTests { static var areAlwaysMade = false }
+/// The harness can hold the pointer over every row or use the keyboard menus.
+@MainActor enum RowButtonsForTests {
+    static var areAlwaysMade = false
+    static var usesMenus: Bool?
+}
 
 /// Apple's own springs, for what moves inside a window. Nothing moves with Reduce Motion on.
 @MainActor

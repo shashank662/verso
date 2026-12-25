@@ -4,8 +4,69 @@ import SwiftUI
 @testable import VersoUI
 
 extension Drive {
+    /// The same menus as a right click, without needing to point at the row first.
+    private static func rowMenus() async throws {
+        let controller = try await makeController(demo: false, line: PretendLine())
+        let previous = RowButtonsForTests.usesMenus
+        RowButtonsForTests.usesMenus = true
+        defer { RowButtonsForTests.usesMenus = previous; finish(controller) }
+        let model = controller.model, store = controller.store, prefs = controller.prefs
+        prefs.panelSize = Preferences.smallestPanel
+        prefs.asks = true
+        prefs.asksWhom = .claude
+        prefs.celebrates = true
+        controller.start()
+        controller.engine.stop()
+        let title = "Send the invoice for the garden and the terrace to the new address of the owner before Friday"
+        guard let issue = store.addIssue(title: "Check the export", project: store.projects[0].id),
+              let reminder = store.addReminder(title: title, due: nil) else { return expect(false, "sample rows") }
+        store.addIdea("Paint the door in the green that the neighbours have, and ask them which one that was exactly")
+        store.addWatch(name: "Garden", source: .hook(key: "garden"), rule: .everything, every: 300)
+        controller.showPanel(.tasks)
+        guard let panel = controller.panel else { return expect(false, "a panel") }
+        let hands = Hands(window: panel)
+        await eventually("the small panel settles") { panel.isOpen && !panel.isTravelling }
+        func menu(_ button: String, beside text: String, first: String, also: String) async {
+            guard let more = await hands.waitFor(button), let row = hands.find(text, role: "AXStaticText") else { return expect(false, "a menu beside " + text) }
+            expect(!row.frame.intersects(more.frame), "the menu leaves room for " + text)
+            await choose(first, in: button, hands)
+            expect(MenuHand.titles.first == first && MenuHand.titles.contains(also), "the menu opens or edits first", "\(MenuHand.titles)")
+        }
+        await menu("More for ME-1", beside: "Check the export", first: "Open", also: "Delete")
+        expect(model.openIssue == issue, "open a task from its menu")
+        model.openIssue = nil
+        model.show(.reminders)
+        await menu("More for this reminder", beside: title, first: "Edit", also: "Labels…")
+        expect(model.openReminder == reminder, "edit a reminder from its menu")
+        model.show(.ideas)
+        await menu("More for this idea", beside: "Paint the door", first: "Edit", also: "Make it a task")
+        model.show(.watch)
+        await menu("More for Garden", beside: "Garden", first: "Edit", also: "Pause")
+        model.cancelWatch()
+        store.finishIssue(issue)
+        model.show(.done)
+        await menu("More for this entry", beside: "Check the export", first: "Open", also: "Remove for good")
+        model.openIssue = nil
+        if let entry = store.ask(String(repeating: "Where can we plant a tree? ", count: 30), in: nil, begins: (.claude, "")) {
+            store.setAnswer(entry.answer, in: entry.chat, "In the garden", .done, isUnread: false)
+            model.show(.ask)
+            await choose("Open", in: "More for this chat", hands)
+            expect(MenuHand.titles.contains("Delete") && model.ask.open == entry.chat, "the chat menu can open or delete it")
+            expect(await hands.click("Show full question"), "a button opens a long question")
+        }
+        model.showsSettings = true
+        await choose("Rename…", in: "More for Spider", hands)
+        expect(await hands.sees("Name"), "rename a character from the keyboard")
+        await hands.click("Cancel")
+        if let festival = Festival.allCases.first {
+            await choose("I don’t celebrate this", in: "More for " + festival.title, hands)
+            expect(prefs.skippedDays.contains(festival.rawValue), "a special day can be skipped without a right click")
+        }
+    }
+
     /// Even with every kind of filter, leave room to read the first row.
     static func pages() async throws {
+        try await rowMenus()
         let controller = try await makeController(demo: false, line: PretendLine())
         defer { finish(controller) }
         let store = controller.store, model = controller.model, project = store.projects[0].id

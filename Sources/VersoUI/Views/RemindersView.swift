@@ -69,6 +69,7 @@ struct ReminderRow: View {
     let reminder: Reminder
     let model: AppModel
     @State private var isHovering = false
+    @State private var isEditingLabels = false
     private var isOpen: Bool { model.openReminder == reminder.id }
 
     @discardableResult
@@ -113,20 +114,25 @@ struct ReminderRow: View {
                     }
                     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).foregroundStyle(Theme.ink2).fixedSize().help("Snooze").accessibilityLabel("Snooze")
                 }
-                LabelButton(labels: reminder.labels, known: model.store.allLabels) { labels in change { $0.labels = labels } }
+                IconButton(symbol: "number", name: "Labels") { isEditingLabels = true }
                 IconButton(symbol: "trash", name: "Delete reminder") { if RowClick.accepts() { model.delete(.reminder(reminder.id), name: "Reminder") } }
             }
             .padding(.trailing, 12).padding(.top, 3)
         }
         .onHover { isHovering = $0 }
-        .contextMenu {
-            Button("Edit") { model.openReminder = reminder.id }
+        .rowMenu("More for this reminder", available: !isOpen) {
+            Button("Edit") { model.flush(); model.openReminder = reminder.id }
+            Button("Done") { model.finish(reminder) }
+            Button("Labels…") { isEditingLabels = true }
             if !snoozes.isEmpty {
                 Menu("Snooze") { ForEach(snoozes, id: \.self) { choice in Button(choice.title) { model.snooze(reminder, choice) } } }
             }
             Button("Copy text") { model.copy(reminder.title) }
             Divider()
             Button("Delete", role: .destructive) { model.delete(.reminder(reminder.id), name: "Reminder") }
+        }
+        .popover(isPresented: $isEditingLabels, arrowEdge: .bottom) {
+            LabelEditor(labels: reminder.labels, known: model.store.allLabels) { labels in change { $0.labels = labels } }
         }
         .accessibilityElement(children: .contain)
         .accessibilityAction(named: "Edit") { model.openReminder = reminder.id }

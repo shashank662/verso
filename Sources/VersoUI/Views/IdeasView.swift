@@ -106,14 +106,12 @@ struct IdeaRow: View {
             RowButtons(when: isHovering, available: !isEditing) {
                 IconButton(symbol: idea.pinned ? "pin.slash" : "pin", name: idea.pinned ? "Unpin" : "Pin to the top") { if RowClick.accepts() { model.store.setPinned(idea.id, !idea.pinned) } }
                 IconButton(symbol: "number", name: "Labels") { isEditingLabels = true }
-                Menu { menu } label: { Image(systemName: "ellipsis").frame(width: 26, height: 26).contentShape(.rect) }
-                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).foregroundStyle(Theme.ink2).fixedSize()
-                    .accessibilityLabel("More for this idea")
+                MoreButton(name: "More for this idea") { menu }
             }
             .padding(.trailing, 12)
         }
         .onHover { isHovering = $0 }
-        .contextMenu { menu }
+        .rowMenu("More for this idea", available: !isEditing) { menu }
         .popover(isPresented: $isEditingLabels, arrowEdge: .bottom) {
             LabelEditor(labels: idea.labels, known: model.store.allLabels) { model.store.setIdeaLabels(idea.id, $0) }
         }
@@ -161,13 +159,14 @@ struct IdeaRow: View {
     }
 
     @ViewBuilder private var menu: some View {
+        Button("Edit", action: edit)
+        Button("Done") { model.finish(idea) }
         Button("Make it a task") { model.turn(idea, into: .tasks) }
         Button("Make it a reminder") { model.turn(idea, into: .reminders) }
         if model.ask.isAvailable { Button("Ask an assistant about it") { model.askAbout(idea.body) }.disabled(idea.body.isEmpty) }
         Divider()
         Button(idea.pinned ? "Unpin" : "Pin to the top") { model.store.setPinned(idea.id, !idea.pinned) }
         Button("Labels…") { isEditingLabels = true }
-        Button("Edit", action: edit)
         Button("Copy text") { model.copy(idea.body) }.disabled(idea.body.isEmpty)
         if let file = idea.audioFile { Button("Show recording in Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.store.home.voice.appending(path: file)]) } }
         Divider()

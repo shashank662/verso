@@ -11,6 +11,8 @@ struct SettingsView: View {
     @State private var languages: [Locale] = []
     @State private var hasCommand = CommandTool.isInstalled
     @State private var isDropping = false
+    var access = RowAccess()
+    private var animationColumns: [GridItem] { [GridItem(.adaptive(minimum: access.usesMenu ? 172 : 126), spacing: 8)] }
     /// Somebody came for the iPhone, so that goes first this time. Scrolling there would not last: how long this page is only turns
     /// out while it is being built.
     @State private var isAboutPhone: Bool
@@ -86,7 +88,7 @@ struct SettingsView: View {
                     }
                     ForEach([("Big moments", Pose.moves), ("Everyday", Pose.everyday), ("Any alert", Pose.alerts), ("By kind of watch", Pose.watches)], id: \.0) { group in
                         Text(group.0).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.ink2)
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 126), spacing: 8)], spacing: 8) { ForEach(group.1) { PoseSlot(pose: $0, model: model) } }
+                        LazyVGrid(columns: animationColumns, spacing: 8) { ForEach(group.1) { PoseSlot(pose: $0, model: model) } }
                     }
                 }
                 section("Special days") {
@@ -97,8 +99,8 @@ struct SettingsView: View {
                         row("Dress up", note: "Without it, there is only the greeting.") {
                             Toggle("Dress up", isOn: $prefs.dressesUp).labelsHidden().toggleStyle(SwitchStyle())
                         }
-                        Text("Click a day to see it now. Right-click the ones you don’t celebrate.").font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 126), spacing: 8)], spacing: 8) { ForEach(Festival.allCases.filter { !prefs.skippedDays.contains($0.rawValue) }) { PoseSlot(pose: $0.pose, model: model, festival: $0) } }
+                        Text(access.usesMenu ? "Choose a day to see it now. Use its menu to skip it." : "Click a day to see it now. Right-click the ones you don’t celebrate.").font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+                        LazyVGrid(columns: animationColumns, spacing: 8) { ForEach(Festival.allCases.filter { !prefs.skippedDays.contains($0.rawValue) }) { PoseSlot(pose: $0.pose, model: model, festival: $0) } }
                         Button("Copy one prompt for all resting states") { model.copy(Pose.allResting) }.buttonStyle(QuietButtonStyle())
                         if !prefs.skippedDays.isEmpty {
                             FlowLayout(spacing: 6) { ForEach(Festival.allCases.filter { prefs.skippedDays.contains($0.rawValue) }) { day in Button("Add \(day.title)") { prefs.skippedDays.remove(day.rawValue) }.buttonStyle(QuietButtonStyle(tint: Theme.ink3)) } }
@@ -240,15 +242,20 @@ struct CharacterPicker: View {
     var isShort = false
     @State private var renaming: String?
     @State private var newName = ""
+    var access = RowAccess()
 
     var body: some View {
         let prefs = model.prefs, here = prefs.persona.name
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 62, maximum: 80), spacing: 6, alignment: .leading)], spacing: 8) {
+        let menus = access.usesMenu && !isShort
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: menus ? 90 : 62, maximum: menus ? 108 : 80), spacing: 6, alignment: .leading)], spacing: 8) {
             ForEach(prefs.personas) { persona in
                 CharacterFace(name: persona.name, isHere: persona.name == here, revision: persona.file, load: { [home = model.store.home.icon] in persona.file.flatMap { IconLoader.thumbnail(home.appending(path: $0), side: 88) } }) { model.become(persona.name) }
-                    .contextMenu {
-                        if !isShort && !model.isDressing { Button("Rename…") { (renaming, newName) = (persona.name, persona.name) } }
-                        if !isShort, !model.isDressing, prefs.personas.count > 1 { Button("Remove", role: .destructive) { model.forget(persona.name) } }
+                    .rowMenu("More for \(persona.name)", available: !isShort && !model.isDressing) {
+                        if !isShort && !model.isDressing {
+                            Button("Choose") { model.become(persona.name) }
+                            Button("Rename…") { (renaming, newName) = (persona.name, persona.name) }
+                            if prefs.personas.count > 1 { Button("Remove", role: .destructive) { model.forget(persona.name) } }
+                        }
                     }
             }
             ForEach(model.localGuests) { guest in
@@ -546,7 +553,9 @@ struct PoseSlot: View {
             model.usePose(pose, url)
             return true
         } isTargeted: { isTargeted = $0 }
-        .contextMenu {
+        .rowMenu("More for \(title)") {
+            if let festival { Button("See it now") { model.tryFestival(festival) } }
+            else if file != nil { Button("Play") { model.tryPose(pose) } }
             Button("Choose…") { model.choosePose(pose) }
             Button("Copy prompt") { model.copy(pose.prompt) }
             if let festival {

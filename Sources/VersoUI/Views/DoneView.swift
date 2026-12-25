@@ -110,7 +110,7 @@ struct HistoryRow: View {
             .padding(.trailing, 12).padding(.top, 4)
         }
         .onHover { isHovering = $0 }
-        .contextMenu {
+        .rowMenu("More for this entry") {
             if entry.kind == .issue { Button("Open", action: open) }
             Button("Put back", action: putBack)
             Button("Copy text") { model.copy(entry.title) }
