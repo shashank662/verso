@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 @testable import VersoCore
@@ -292,10 +293,16 @@ extension CharacterImportTests {
     }
 
     @Test func tooManyPixelsAreRefusedBeforeCutting() async throws {
-        try hollowPNG(width: 9000, height: 4500).write(to: source)
+        // One bit per pixel keeps a real 40.5-megapixel picture cheap to make.
+        let data = Data(repeating: 0, count: 1125 * 4500)
+        let provider = try #require(CGDataProvider(data: data as CFData))
+        let image = try #require(CGImage(width: 9000, height: 4500, bitsPerComponent: 1, bitsPerPixel: 1, bytesPerRow: 1125,
+                                         space: CGColorSpaceCreateDeviceGray(), bitmapInfo: [], provider: provider, decode: nil,
+                                         shouldInterpolate: false, intent: .defaultIntent))
+        try png(image).write(to: source)
         let result = await Controller.importPicture(source, pose: .done, into: home.icon, background: .keep)
         guard case .failure(let problem) = result else { Testing.Issue.record("Expected a size error"); return }
-        #expect(problem.message.contains("40 megapixels"))
+        #expect(problem.message.contains("40 megapixels"), "\(problem.message)")
         try checkFiles()
     }
 }
