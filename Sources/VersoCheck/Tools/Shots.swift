@@ -6,7 +6,8 @@ import AppKit
 enum Shots {
     static func run(folder: String, theme: String, only: String?, palette: String?) async throws {
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        let line = PretendLine(), pushover = PretendPhone(), controller = try await makeController(pushover: pushover, line: line)
+        let notion = PretendNotion()
+        let line = PretendLine(), pushover = PretendPhone(), controller = try await makeController(pushover: pushover, line: line, notion: notion.client)
         controller.prefs.dressesUp = false    // the same pictures all year
         controller.start()
         let model = controller.model
@@ -47,6 +48,27 @@ enum Shots {
         }
         await panel("gitlab", .watch) { var draft = WatchDraft(kind: .gitlab); draft.target = "https://gitlab.example.com"; draft.token = "glpat-0123456789abcdef"; model.editingWatch = draft }
         await panel("mail", .watch) { var draft = WatchDraft(kind: .mail); draft.target = "anna@gmail.com"; draft.token = "abcd efgh ijkl mnop"; model.editingWatch = draft }
+        if wanted("notion") {
+            var draft = WatchDraft(kind: .notion)
+            draft.token = PretendNotion.token
+            draft.found(try await notion.client.discover(token: draft.token).get())
+            draft.databases = ["tasks"]
+            await panel("notion-editor", .watch) { model.edit(draft) }
+            guard model.save(draft), let id = controller.store.watches.last?.id else { throw CheckProblem("Couldn’t make the sample Notion watch") }
+            await Drive.eventually("the sample pages arrived") { controller.store.watches.last?.state.notion != nil }
+            notion.assign()
+            controller.engine.checkNow(id)
+            await Drive.eventually("the sample assignment arrived") { controller.store.alerts.first?.watchID == id }
+            await panel("notion-pages", .watch) { model.notionList = id }
+            model.notionList = nil
+            await panel("notion-alert", .watch) { model.watchPage = .alerts }
+            notion.expire()
+            controller.engine.checkNow(id)
+            await Drive.eventually("the sample token expired") { controller.store.watches.last?.state.problem == Notion.expired }
+            await panel("notion-expired", .watch) { model.notionList = id }
+            model.notionList = nil
+            controller.store.deleteWatch(id)
+        }
         if wanted("pipelines") {
             // One on the list, as it looks after a while.
             var state = WatchState()

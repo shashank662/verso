@@ -132,3 +132,40 @@ enum Demo {
         try store.reloadAll()
     }
 }
+
+/// Runs the real decoder and watch against made-up data, without opening a socket.
+final class PretendNotion: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stage = 0
+    func assign() { lock.withLock { stage = 1 } }
+    func expire() { lock.withLock { stage = 2 } }
+    static let token = "pretend_notion_key"
+    static let page = "https://www.notion.so/00000000000000000000000000000002"
+    static let due = Due(.now, hasTime: false, calendar: .current).adding(days: 1, calendar: .current).text
+
+    var client: Notion {
+        Notion { [self] path, headers, _ in
+            let stage = lock.withLock { self.stage }
+            guard stage != 2, headers == Notion.headers(Self.token).merging(["Notion-Version": "2026-12-01", "Content-Type": "application/json"], uniquingKeysWith: { _, new in new }) else {
+                return FetchReply(status: 401, body: Data())
+            }
+            let text: String
+            switch path {
+            case "users/me": text = #"{"bot":{"owner":{"type":"user","user":{"id":"me"}}}}"#
+            case "search": text = #"{"results":[{"id":"tasks","title":[{"plain_text":"Launch checklist"}]},{"id":"studio","title":[{"plain_text":"Design studio"}]}],"has_more":false}"#
+            case "data_sources/tasks": text = #"{"properties":{"Owner":{"type":"people"},"Status":{"type":"status"},"Due":{"type":"date"}}}"#
+            case let path where path.hasPrefix("data_sources/tasks/query"):
+                func page(_ number: Int, _ title: String, _ status: String, _ due: String?) -> String {
+                    let id = String(format: "%032d", number), date = due.map { #"{"start":"\#($0)"}"# } ?? "null"
+                    return #"{"id":"\#(id)","url":"https://www.notion.so/\#(id)","last_edited_time":"2026-01-01T01:00:00Z","last_edited_by":{"id":"other"},"in_trash":false,"properties":{"Name":{"type":"title","title":[{"plain_text":"\#(title)"}]},"Owner":{"type":"people","people":[{"id":"me"}]},"Due":{"type":"date","date":\#(date)},"Status":{"type":"status","status":{"name":"\#(status)"}}}}"#
+                }
+                var rows = [page(1, "Review release notes", "In progress", nil), page(3, "Update the help page", "In review", Due(.now, hasTime: false, calendar: .current).text)]
+                if stage == 1 { rows.append(page(2, "Fix login", "To do", Self.due)) }
+                text = #"{"results":[\#(rows.joined(separator: ","))],"has_more":false,"request_status":{"type":"complete"}}"#
+            case let path where path.hasPrefix("comments?"): text = #"{"results":[],"has_more":false}"#
+            default: return FetchReply(status: 404, body: Data())
+            }
+            return FetchReply(status: 200, body: Data(text.utf8))
+        }
+    }
+}
