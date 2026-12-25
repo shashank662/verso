@@ -171,7 +171,9 @@ public struct Checker: Sendable {
                 }
                 let changed = enabled ? GitLab.changed(now.content, memory) : []
                 let comments = await notes(Array(changed.prefix(GitLab.commentBatch)), server: server, user: name, headers: headers)
-                let finding = GitLab.finding(now.content, server: server, memory: memory, isWhole: now.isWhole, served: now.date ?? .now, pending: Set(pending.map(\.id)), asked: asked, steps: steps, comments: comments, enabled: enabled)
+                var finding = GitLab.finding(now.content, server: server, memory: memory, isWhole: now.isWhole, served: now.date ?? .now, pending: Set(pending.map(\.id)), asked: asked, steps: steps, comments: comments, enabled: enabled)
+                let observed = Date.now
+                for i in finding.conversations.indices { finding.conversations[i].observed = now.date == nil ? finding.conversations[i].served : observed }
                 return GitLab.gives(away: token, finding) ? .unreadable("Its answer can’t be used") : .found(finding)
             case .success: user = nil
             }

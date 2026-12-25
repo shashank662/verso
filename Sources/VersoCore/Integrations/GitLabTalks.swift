@@ -72,7 +72,7 @@ extension GitLab {
                 return .init(user: person.username, name: person.name)
             }
             return Talk.Conversation(request: request, remarks: remarks, approvals: approvals, created: Forge.date(merge.createdAt),
-                                since: memory?.talks == nil ? nil : memory?.askedAt, served: served)
+                                since: memory?.talks == nil ? nil : memory?.askedAt, served: served, limited: remarks.count >= commentLimit)
         }
     }
 }

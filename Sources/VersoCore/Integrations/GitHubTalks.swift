@@ -47,7 +47,7 @@ extension GitHub.Source {
 
     private func read(_ pull: GitHub.Own, since: Date, me: String, now: Date) async throws(Pin.Problem) -> Talk.Conversation {
         let repo = "/repos/\(pull.project)", path = "\(repo)/pulls/\(pull.number)"
-        let after = since.addingTimeInterval(-GitLab.overlap).formatted(.iso8601)
+        let after = min(since, now).addingTimeInterval(-GitLab.overlap).formatted(.iso8601)
         var remarks = [Remark](), approvals = [Talk.Approval]()
         var submitted = [Int: Date](), drafts = Set<Int>()
         // GitHub lists reviews oldest first. Only the last decision by each person stands.

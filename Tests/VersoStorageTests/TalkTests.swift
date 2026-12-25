@@ -304,3 +304,42 @@ extension TalkTests {
         #expect(GitLab.gives(away: "never-save-this", finding))
     }
 }
+
+extension TalkTests {
+    /// Opened from here with a clock five minutes ahead. A minute later somebody comments.
+    @Test func openedWithAFastClock() {
+        let real = Date(timeIntervalSince1970: 1_766_484_000), ahead = 300.0
+        var (talk, _) = Talk.check(request, before: nil, remarks: [], approvals: nil, since: nil, created: nil, opened: nil, now: real, calendar: .current)
+        talk.opened(real + 60 + ahead)
+        let remark = Remark(id: 5, who: "Ravi", text: "Please change this", date: real + 120, link: "", isMine: false)
+        for minutes in [3.0, 10, 60] {
+            let (next, news) = Talk.check(request, before: talk, remarks: [remark], approvals: nil, since: real, created: nil, opened: nil, now: real + ahead + minutes * 60, calendar: .current)
+            if !news.isEmpty { return }
+            talk = next
+        }
+        Issue.record("The comment is never said")
+    }
+
+    @Test(arguments: ["![", "<img ", "![a](", "<img x", "<!--", "###      ", "[x](", "1"]) func longComments(_ piece: String) {
+        let text = String(repeating: piece, count: 32_768 / piece.utf8.count)
+        let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        #expect(Remark.words(text).count <= 160)
+        #expect(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start < 1_000_000_000)
+    }
+
+    @Test func aFullPageAndAClockSetBack() {
+        let notes = (1...GitLab.commentLimit).map { note($0) }
+        let (talk, first) = Talk.check(request, before: Talk(), remarks: notes, approvals: nil, since: start, created: nil,
+                                      opened: nil, now: start + 3600, calendar: .current, limited: true)
+        #expect(first.first?.alert.title.contains("20 or more") == true)
+        let (_, next) = Talk.check(request, before: talk, remarks: [note(21)], approvals: nil, since: start, created: nil,
+                                   opened: nil, now: start + 60, calendar: .current)
+        #expect(next.first?.alert.body == "Line 21")
+    }
+
+    @Test func anOpenInServerTime() {
+        let (talk, news) = Talk.check(request, before: Talk(), remarks: [note(1), note(3)], approvals: nil, since: start, created: nil,
+                                      opened: start + 302, now: start + 305, calendar: .current, served: start + 5)
+        #expect(talk.unread == 1 && news.first?.alert.body == "Line 3")
+    }
+}

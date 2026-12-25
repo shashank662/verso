@@ -695,7 +695,8 @@ extension GitHub.Source {
         next.held = held.isEmpty ? nil : held
         var finding = GitHub.finding(server: server, running: all.count { $0.status == "RUNNING" }, reviews: ids.count, news: news)
         if comments {
-            finding.conversations = try await conversations(old, now: now, next: &next)
+            finding.conversations = try await conversations(old, now: served, next: &next)
+            for i in finding.conversations.indices { finding.conversations[i].observed = now }
         }
         finding.github = next
         finding.retryAfter = await retryAfter
