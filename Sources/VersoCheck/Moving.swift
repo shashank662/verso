@@ -64,10 +64,24 @@ extension Drive {
         icon.drag(to: CGPoint(x: start.x - 120, y: start.y), at: 1.03)
         icon.release(clicks: 1, at: 1.031)
         expect(icon.isHeld && icon.isTurned && (icon.destination?.x ?? screen.maxX) < screen.midX, "thrown across the middle, still looking the same way")
+        await eventually("the held animation goes on in the air") { window.isPerforming }
+        if CGDisplayIsAsleep(CGMainDisplayID()) == 0, let stage = window.stage, let root = stage.contentView?.layer {
+            var behind = 0.0, fits = true, isAlike = true
+            while window.stage === stage, icon.isHeld {
+                let art = stage.picture, head = art.convert(CGPoint(x: art.bounds.midX, y: art.bounds.maxY), to: root), feet = art.convert(CGPoint(x: art.bounds.midX, y: 0), to: root)
+                let angle = atan2(feet.x - head.x, head.y - feet.y)
+                isAlike = isAlike && abs(angle - icon.swing.value) < 0.02
+                fits = fits && root.bounds.insetBy(dx: -1, dy: -1).contains(art.convert(art.bounds, to: root))
+                behind = max(behind, angle)
+                await pause(8)
+            }
+            expect(behind > 0.2 && isAlike, "it leans like the icon, with the feet trailing behind", "\(behind)")
+            expect(fits, "and there is room for it")
+        }
         await eventually("it turns after landing") { !icon.isHeld && !icon.isTurned && !window.isPerforming }
 
         func checkFeet(_ pose: Pose) {
-            guard let stage = window.stage, let root = stage.contentView?.layer, let turn = root.sublayers?.first, let art = turn.sublayers?.first, let image = art.contents,
+            guard let stage = window.stage, let root = stage.contentView?.layer, let image = stage.picture.contents, case let (turn, art) = (stage.turn, stage.picture),
                   let feet = Stance(of: IconFrames(images: [image as! CGImage], durations: [0], scale: art.contentsScale)) else { return expect(false, "the act has a picture") }
             let spot = art.convert(CGPoint(x: feet.middle, y: feet.bottom), to: root)
             let dx = stage.frame.minX + spot.x - window.figure.midX, dy = stage.frame.minY + spot.y - window.pictureFrame.minY - icon.stance.bottom

@@ -46,14 +46,17 @@ final class IconWindow: FloatingPanel {
 
     var isPerforming: Bool { stage != nil }
 
-    /// Plays an animation and then goes back to normal. `rounds` nil keeps it going until `endPerformance`.
-    func perform(_ act: Act, rounds: Int?) {
+    /// Plays an animation and then goes back to normal. `rounds` nil keeps it going until `endPerformance`. One that `swings`
+    /// leans into every movement with the icon.
+    func perform(_ act: Act, rounds: Int?, swings: Bool = false) {
         guard isVisible else { return }
         performance?.cancel()
         let stage = stage ?? Stage()
         stage.opacity = icon.currentOpacity
         icon.onFade = { [weak self] in self?.stage?.opacity = $0 }
-        let length = stage.play(act, at: pictureFrame, like: icon, rounds: rounds)
+        let length = stage.play(act, at: pictureFrame, like: icon, rounds: rounds, swings: swings)
+        stage.lean(swings ? icon.swing.value : 0)
+        icon.onLean = { [weak stage] in if swings { stage?.lean($0) } }
         playing = act
         if self.stage == nil {
             self.stage = stage
@@ -82,6 +85,7 @@ final class IconWindow: FloatingPanel {
     }
 
     func endPerformance() {
+        icon.onLean = { _ in }
         playing = nil
         performance?.cancel()
         performance = nil
@@ -165,6 +169,8 @@ final class IconView: NSView {
     private var isCaught = false
     /// How far it swings to the side, as an angle.
     private(set) var swing = Sprung(0, spring: .loose)
+    static let mostSwing = 0.42
+    var onLean: (Double) -> Void = { _ in }
     private let motion = Motion()
     /// Where the displays are. Tests put some of their own here.
     var displays: () -> [CGRect] = { NSScreen.screens.map(\.frame) }
@@ -565,7 +571,7 @@ final class IconView: NSView {
             if x.isAtRest, y.isAtRest { flight = nil; hasLanded = true; put(x.destination, y.destination) } else { put(x.value, y.value) }
         }
         // Hangs from its top and trails behind the movement, like anything held between two fingers.
-        swing.aim(at: min(max(-speed / 3200, -0.42), 0.42), now: before)
+        swing.aim(at: min(max(-speed / 3200, -Self.mostSwing), Self.mostSwing), now: before)
         swing.advance(to: time)
         lean(swing.value)
         if hasLanded { onMoved() }
@@ -575,6 +581,7 @@ final class IconView: NSView {
     private func lean(_ angle: Double) {
         CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
         tilt.setValue(angle, forKeyPath: "transform.rotation.z")
+        onLean(angle)
     }
 
     override func rightMouseDown(with event: NSEvent) { NSMenu.popUpContextMenu(makeMenu(), with: event, for: self) }

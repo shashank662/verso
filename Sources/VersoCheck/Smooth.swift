@@ -104,7 +104,7 @@ extension Drive {
         await eventually("the damaged file is replaced") { wave.exists && worker.process == nil }
         controller.perform([.leaving], else: nil)
         await eventually("two rounds") { window.playing?.smooth != nil }
-        if let picture = window.stage?.contentView?.layer?.sublayers?.first?.sublayers?.first, let first = picture.animation(forKey: "act"), let again = picture.animation(forKey: "again"), let end = picture.animation(forKey: "end"), let body = picture.animation(forKey: "body") {
+        if let picture = window.stage?.picture, let first = picture.animation(forKey: "act"), let again = picture.animation(forKey: "again"), let end = picture.animation(forKey: "end"), let body = picture.animation(forKey: "body") {
             expect(body.repeatCount == 2 && again.repeatCount == 1, "the body and the drawings both play twice")
             expect(abs(end.beginTime + end.duration - first.beginTime - 3.4) < 0.001, "the return fits into 3.4 seconds")
             expect(abs(again.duration - body.duration) < 0.0001, "the body stays in step")
@@ -147,7 +147,7 @@ extension Drive {
         expect(window.playing?.frames.images.first === hold.frames.images.first && breathes(), "finishing changes neither the move nor the loop")
         window.endPerformance()
         await news("After the helper has finished")
-        let layer = window.stage?.contentView?.layer?.sublayers?.first?.sublayers?.first
+        let layer = window.stage?.picture
         expect(window.playing?.smooth?.timeline == .gesture && layer?.animation(forKey: "act")?.repeatCount == 1 && layer?.animation(forKey: "body") == nil, "the film plays once without a hop")
         if let act = window.playing {
             expect(act.frame == icon.art.frame && act.foot == CGPoint(x: icon.stance.middle - icon.size / 2, y: icon.stance.bottom - icon.size / 2), "the film stands where the outfit stood")

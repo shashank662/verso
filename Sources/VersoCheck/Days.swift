@@ -234,7 +234,7 @@ extension Drive {
             await eventually(why) { window.playing?.frames.durations == Resting.gesture.map(\.seconds) }
             expect(icon.art === dressed && icon.isAway && window.playing?.frame == icon.art.frame, "the same outfit fills the stage")
         }
-        func picture() -> CALayer? { window.stage?.contentView?.layer?.sublayers?.first?.sublayers?.first }
+        func picture() -> CALayer? { window.stage?.picture }
         guard let loop = dressed.animation(forKey: "frames") as? CAKeyframeAnimation, let pictures = loop.values as? [CGImage] else { return expect(false, "a breathing loop") }
         expect(abs(loop.duration - 15) < 0.01 && loop.repeatCount.isInfinite && !window.isPerforming, "three breaths, however long he waits")
         let calm = Stance(of: IconFrames(images: pictures, durations: [], scale: 1))
@@ -269,8 +269,8 @@ extension Drive {
         let start = ContinuousClock.now
         expect(controller.bubble?.isVisible == true && controller.bubble.map { $0.frame.minY + Balloon.room >= window.figure.maxY } == true, "the message clears even the raised present")
         expect(picture()?.animation(forKey: "act")?.repeatCount == 1 && picture()?.animation(forKey: "body") == nil, "one round, no hop")
-        if let stage = window.stage, let turn = picture()?.superlayer {
-            expect(turn.transform.m11 == -1 && turn.position.x + stage.frame.minX == window.pictureFrame.midX && turn.position.y + stage.frame.minY == window.pictureFrame.midY, "turned around the same centre even at the edge")
+        if let stage = window.stage, let middle = stage.contentView?.layer?.convert(stage.turn.position, from: stage.turn.superlayer) {
+            expect(stage.turn.transform.m11 == -1 && middle.x + stage.frame.minX == window.pictureFrame.midX && middle.y + stage.frame.minY == window.pictureFrame.midY, "turned around the same centre even at the edge")
         }
         if let snaps, let stage = window.stage, let balloon = controller.bubble, let layer = picture() {
             await pause(1100)

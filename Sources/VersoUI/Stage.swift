@@ -92,7 +92,8 @@ extension CALayer {
 /// Where animations for occasions play: a window of its own right above the icon. A wide slash or a high jump gets the room it
 /// needs, while the icon takes up no more of the screen than before. Clicks go straight through it to the icon.
 final class Stage: FloatingPanel {
-    private let turn = CALayer(), picture = CALayer()
+    private let hook = CALayer()
+    let turn = CALayer(), picture = CALayer()
 
     init() {
         super.init(size: CGSize(width: 10, height: 10))
@@ -101,7 +102,8 @@ final class Stage: FloatingPanel {
         let view = NSView()
         view.layer = CALayer()
         view.wantsLayer = true
-        view.layer?.addSublayer(turn)
+        view.layer?.addSublayer(hook)
+        hook.addSublayer(turn)
         turn.addSublayer(picture)
         contentView = view
     }
@@ -116,9 +118,15 @@ final class Stage: FloatingPanel {
         turn.face(icon.isTurned, animated: animated, shift: shift)
     }
 
+    /// Swings from its top edge, just as the icon does. Whatever is at the feet then trails behind the movement.
+    func lean(_ angle: Double) {
+        CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
+        hook.setValue(angle, forKeyPath: "transform.rotation.z")
+    }
+
     /// Starts playing. Everything is handed to the window server at once, so this process sleeps while it runs.
     /// Returns how long it takes, or nil if it goes on until it is cleared.
-    func play(_ act: Act, at place: CGRect, like icon: IconView, rounds: Int?) -> Double? {
+    func play(_ act: Act, at place: CGRect, like icon: IconView, rounds: Int?, swings: Bool = false) -> Double? {
         CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
         // A leap goes far beyond the picture it is drawn in.
         let room = act.body?.room(height: act.stance.height) ?? NSEdgeInsets(top: act.stance.height * 0.25, left: 0, bottom: 0, right: 0)
@@ -126,9 +134,16 @@ final class Stage: FloatingPanel {
         let half = place.width / 2
         let reach = act.isOneWay ? abs(icon.stance.middle - half) + max(act.stance.middle + room.left, act.frame.width - act.stance.middle + room.right)
             : max(half - act.frame.minX + room.left, act.frame.maxX - half + room.right)
-        setFrame(CGRect(x: place.midX - reach, y: place.minY + act.frame.minY - room.bottom, width: 2 * reach, height: act.frame.height + room.top + room.bottom).integral, display: false)
+        var area = CGRect(x: place.midX - reach, y: place.minY + act.frame.minY - room.bottom, width: 2 * reach, height: act.frame.height + room.top + room.bottom)
+        if swings {
+            // Out to both sides, as far as it leans and a little beyond, where the spring carries it.
+            let far = sin(1.45 * IconView.mostSwing)
+            area = area.insetBy(dx: -far * max(place.maxY - area.minY, area.maxY - place.maxY), dy: -far * reach)
+        }
+        setFrame(area.integral, display: false)
+        hook.position = CGPoint(x: place.midX - frame.minX, y: place.maxY - frame.minY)
         turn.bounds = CGRect(origin: .zero, size: place.size)
-        turn.position = CGPoint(x: place.midX - frame.minX, y: place.midY - frame.minY)
+        turn.position = CGPoint(x: 0, y: -place.height / 2)
         face(like: icon, act, animated: false)
         for key in ["act", "again", "end", "body", "talk"] { picture.removeAnimation(forKey: key) }
         picture.frame = act.frame
