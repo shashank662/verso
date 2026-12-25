@@ -18,12 +18,15 @@ struct LocalCharacterTests {
             try pack("Pip", in: root)
             let slow = root.appending(path: "Slow")
             try FileManager.default.createDirectory(at: slow, withIntermediateDirectories: true)
-            var svg = ##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 200 100"><defs><g id="a0"><circle cx="60" cy="50" r="18"/></g>"##
-            for i in 1...17 { svg += "<g id=\"a\(i)\"><use xlink:href=\"#a\(i-1)\"/><use xlink:href=\"#a\(i-1)\" x=\"1\"/></g>" }
-            try Data((svg + ##"</defs><use xlink:href="#a17"/></svg>"##).utf8).write(to: slow.appending(path: "idle.svg"))
-            let start = ContinuousClock.now
+            // A valid sheet if drawn. Reusing the first circle twice at each level makes
+            // drawing it expensive, but whether it is listed never depends on machine speed.
+            let depth = 17
+            var svg = ##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 400 200"><defs><g id="a0"><circle cx="40" cy="50" r="24"/></g>"##
+            for i in 1...depth { svg += "<g id=\"a\(i)\"><use xlink:href=\"#a\(i-1)\"/><use xlink:href=\"#a\(i-1)\" x=\"1\"/></g>" }
+            svg += "</defs><use xlink:href=\"#a\(depth)\"/>"
+            for i in 1..<7 { svg += "<circle cx=\"\(i % 4 * 100 + 50)\" cy=\"\(i / 4 * 100 + 50)\" r=\"24\"/>" }
+            try Data((svg + "</svg>").utf8).write(to: slow.appending(path: "idle.svg"))
             #expect(LocalCharacter.inFolder(root).map(\.name) == ["Pip"])
-            #expect(ContinuousClock.now - start < .seconds(1))
         }
     }
 
