@@ -22,6 +22,8 @@ public final class VoiceDesk {
     @ObservationIgnored private var microphone: Microphone?
     @ObservationIgnored private var writer: VoiceWriter?
     @ObservationIgnored var file: URL?
+    @ObservationIgnored private var keeping: [String: Task<Int?, Never>] = [:]
+    @ObservationIgnored private var pickingUp = false
     @ObservationIgnored private var take = 0
     @ObservationIgnored private var limit: Task<Void, Never>?
     @ObservationIgnored private var labels: [String] = []
@@ -95,8 +97,9 @@ public final class VoiceDesk {
         guard case .recording(let since) = state, let file else { return }
         let labels = labels, take = take, wasBrief = Date.now.timeIntervalSince(since) < VoiceFiles.shortest
         end()
+        let saving = keep(file, labels: labels)
         Task {
-            let id = await keep(file, labels: labels)
+            let id = await saving.value
             if let reason {
                 // Saving can take a moment. Never cover up a new recording with news of the last one.
                 if self.take == take, state == .idle {
@@ -136,15 +139,33 @@ public final class VoiceDesk {
         if let unwanted { store.discardRecording(unwanted.lastPathComponent) }
     }
 
-    private func keep(_ raw: URL, labels: [String]) async -> Int? {
-        guard let done = await VoiceFiles.finish(raw) else { return nil }
-        return store.addVoice(file: done.file, duration: done.duration, peaks: done.peaks, labels: labels)
+    /// Reserve the name before handing off to the exporter. Recovery can start as soon as Save returns.
+    private func keep(_ raw: URL, labels: [String]) -> Task<Int?, Never> {
+        let name = raw.lastPathComponent
+        let saving = Task<Int?, Never> {
+            defer { keeping[name] = nil }
+            guard let done = await VoiceFiles.finish(raw) else { return nil }
+            return store.addVoice(file: done.file, duration: done.duration, peaks: done.peaks, labels: labels)
+        }
+        keeping[name] = saving
+        return saving
     }
 
     /// Finishes what an earlier run could not: recordings cut off by a crash, and ones still waiting for text.
     func pickUp() async {
-        guard let known = store.knownRecordings() else { return }
-        for file in VoiceFiles.orphans(in: store.home.voice, known: known) { _ = await keep(file, labels: ["recovered"]) }
+        guard !pickingUp else { return }
+        pickingUp = true
+        defer { pickingUp = false }
+        // An export can already have its final name on disk without a row yet.
+        while let saving = keeping.values.first { _ = await saving.value }
+        guard var known = store.knownRecordings() else { return }
+        if let file { known.insert(file.lastPathComponent) }
+        for raw in VoiceFiles.orphans(in: store.home.voice, known: known) {
+            guard !Task.isCancelled else { return }
+            let name = raw.lastPathComponent
+            guard name != file?.lastPathComponent, keeping[name] == nil else { continue }
+            _ = await keep(raw, labels: ["recovered"]).value
+        }
         var last = 0
         while !Task.isCancelled, let note = store.nextPendingRecording(after: last) {
             last = note.id
@@ -188,7 +209,8 @@ final class Player: NSObject, AVAudioPlayerDelegate {
     /// Returns false when the file can't be played.
     func toggle(_ id: Int, _ file: URL) -> Bool {
         if playing == id {
-            if player?.isPlaying == true { player?.pause(); ticker?.cancel(); isPaused = true } else { resume() }
+            guard player?.isPlaying == true else { return resume() }
+            player?.pause(); ticker?.cancel(); isPaused = true
             return true
         }
         stop()
@@ -196,12 +218,11 @@ final class Player: NSObject, AVAudioPlayerDelegate {
         player.delegate = self
         self.player = player
         playing = id
-        resume()
-        return true
+        return resume()
     }
 
-    private func resume() {
-        player?.play()
+    private func resume() -> Bool {
+        guard player?.play() == true else { stop(); return false }
         isPaused = false
         ticker?.cancel()
         ticker = Task { [weak self] in
@@ -211,6 +232,7 @@ final class Player: NSObject, AVAudioPlayerDelegate {
                 try? await Task.sleep(for: .milliseconds(66))
             }
         }
+        return true
     }
 
     func seek(_ id: Int, to fraction: Double) {

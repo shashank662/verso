@@ -1,3 +1,4 @@
+@preconcurrency import AVFoundation
 import Foundation
 import Testing
 @testable import VersoCore
@@ -15,6 +16,52 @@ import Testing
     }
 
     deinit { try? FileManager.default.removeItem(at: home.root) }
+
+    private func record(_ writer: VoiceWriter, seconds: Int) throws {
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: VoiceWriter.sampleRate, channels: 1))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 2048))
+        buffer.frameLength = 2048
+        let samples = try #require(buffer.floatChannelData?[0])
+        for i in 0..<2048 { samples[i] = 0.4 * sin(Float(i) * 0.1) }
+        for _ in 0..<(seconds * Int(VoiceWriter.sampleRate) / 2048) { writer.write(buffer) }
+    }
+
+    @Test(arguments: [true, false])
+    func recoveryLeavesTheCurrentRecordingAlone(_ stillRecording: Bool) async throws {
+        try FileManager.default.createDirectory(at: home.voice, withIntermediateDirectories: true)
+        prefs.transcribes = false
+        let file = VoiceFiles.newURL(in: home.voice), writer = try VoiceWriter(url: file)
+        (voice.file, voice.state) = (file, .recording(since: .now - 20))
+        try record(writer, seconds: 5)
+        if stillRecording { await voice.pickUp() }
+        try record(writer, seconds: 15)
+        writer.close()
+        var saved = 0
+        voice.onSaved = { _ in saved += 1 }
+        voice.stop()
+        await voice.pickUp()
+        let deadline = ContinuousClock.now + .seconds(5)
+        while saved == 0 && voice.state == .idle && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        await voice.pickUp()
+        #expect(saved == 1)
+        #expect(store.ideas.count == 1)
+        let note = try #require(store.ideas.first)
+        #expect(note.duration > 19)
+        #expect(!note.labels.contains("recovered"))
+        #expect(voice.state == .idle && store.problem == nil)
+    }
+
+    @Test func playbackThatCannotStartStopsRightAway() throws {
+        final class Mute: AVAudioPlayer { override func play() -> Bool { false } }
+        try FileManager.default.createDirectory(at: home.voice, withIntermediateDirectories: true)
+        let file = VoiceFiles.newURL(in: home.voice), writer = try VoiceWriter(url: file)
+        try record(writer, seconds: 1)
+        writer.close()
+        let player = Player(), mute = try Mute(contentsOf: file)
+        player.open = { _ in mute }
+        #expect(!player.toggle(1, file))
+        #expect(player.playing == nil && !player.isPaused && player.progress == 0)
+    }
 
     @Test func aMissingLanguageWaitsWithoutHoldingUpOtherNotes() async throws {
         prefs.transcribes = true
