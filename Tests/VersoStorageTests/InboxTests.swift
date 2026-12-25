@@ -129,12 +129,12 @@ final class InboxTests: HomeTest {
         defer { engine.stop() }
         try Inbox.drop(InboxEvent(type: .idea, title: "Keep me"), into: home.inbox)
         try store.db.execute("PRAGMA query_only = ON")
+        engine.retryDelay = 0.05
         engine.start()
         await eventually("the save failed") { store.problem != nil }
         #expect(waiting.count == 1 && store.ideas.isEmpty)
         try store.db.execute("PRAGMA query_only = OFF")
-        engine.drainInbox()
-        await eventually("the file is removed after the next save") { waiting.isEmpty }
+        await eventually("the file is removed after the scheduled retry") { waiting.isEmpty }
         #expect(store.ideas.map(\.body) == ["Keep me"])
     }
 
