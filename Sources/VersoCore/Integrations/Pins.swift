@@ -116,10 +116,10 @@ public struct Pin: Hashable, Codable, Sendable {
         static let qualifiers: Set<String> = ["should", "can", "skip", "no", "setup", "determine", "decide", "cancel", "lock", "trigger", "config", "configs"]
         static let never: Set<String> = Set(["test", "tests", "e2e", "lint", "check", "checks", "validate", "verify", "scan", "audit", "smoke", "sanity", "regression", "coverage", "notify", "notification", "notifications", "cleanup", "plan", "status", "diff", "template", "init"]).union(removal)
 
-        /// “Setup and deploy” does both. “Setup deploy” only gets it ready.
+        /// “Setup and deploy” does both. “Setup deploy” only gets it ready, and “can I deploy” only asks.
         static func qualifiesDeployment(_ action: String, bridge: Bool) -> Bool {
             func qualifies(_ word: String) -> Bool { qualifiers.contains(word) && !(bridge && word == "trigger") }
-            return action.split(separator: ",").contains { part in
+            return action.replacing(/[&+]/, with: " and ").split(separator: ",").contains { part in
                 let tokens = words(String(part))
                 let terms = tokens.indices.compactMap { i -> String? in
                     let word = tokens[i]
@@ -127,7 +127,11 @@ public struct Pin: Hashable, Codable, Sendable {
                     return place([word]) == nil ? word : nil
                 }
                 for i in terms.indices where deployments.contains(terms[i]) || releases.contains(terms[i]) {
-                    if let before = terms[..<i].last(where: { !["we", "to", "the"].contains($0) }), qualifies(before) { return true }
+                    let before = terms[..<i].filter { !["we", "to", "the"].contains($0) }
+                    // “No cache” and “config service” say something about the next word only.
+                    if before.indices.contains(where: { word in
+                        qualifies(before[word]) && !before[word...].contains("and") && (word == before.count - 1 || !["no", "config", "configs"].contains(before[word]))
+                    }) { return true }
                     if i + 2 == terms.count, qualifies(terms[i + 1]) { return true }
                 }
                 return false

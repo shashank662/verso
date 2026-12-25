@@ -206,13 +206,15 @@ struct DeploymentTests {
     }
 
     @Test func separateActionsAndServiceNames() {
-        for name in ["Setup, Build, Publish, and Deploy", "setup-and-deploy", "deploy-config-service", "no-cache-deploy",
-                     "lock-and-deploy", "deploy-lock-service", "Build and Deploy", "Setup, Deploy", "deploy, config"] {
+        for name in ["Setup, Build, Publish, and Deploy", "setup-and-deploy", "deploy-config-service", "config-service-deploy", "no-cache-deploy",
+                     "lock-and-deploy", "deploy-lock-service", "Build and Deploy", "Setup, Deploy", "Setup & Deploy", "cancel old runs + deploy", "deploy, config"] {
             var job = step(name)
             job.workflow = "Build and Deploy to GKE"
             #expect(judge("SUCCESS", [job]).word == "Deployed", "\(name)")
         }
-        for name in ["setup-prod-deploy", "deploy-config-prod", "setup-pre-prod-deploy", "deploy-config-non-prod", "deploy-post-service", "can we deploy", "skip the deployment", "trigger-deploy-prod"] {
+        for name in ["setup-prod-deploy", "deploy-config-prod", "setup-pre-prod-deploy", "deploy-config-non-prod", "deploy-post-service", "can we deploy", "skip the deployment", "trigger-deploy-prod",
+                     "can-i-deploy", "Can I deploy to production?", "should-run-deploy", "determine if deploy needed", "decide whether to deploy", "determine-what-to-deploy",
+                     "cancel-previous-deploy", "trigger-api-deploy", "setup-kubectl-for-deploy", "build and setup deploy", "skip-no-cache-deploy", "config the deployment"] {
             #expect(judge("SUCCESS", [step(name)]).word == "Passed", "\(name)")
         }
     }
