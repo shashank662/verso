@@ -80,7 +80,7 @@ public struct QuickParse {
     public func issue(_ text: String) -> Parsed { readingEnds(of: text, readIssue) }
 
     private func readIssue(_ text: String) -> Parsed {
-        var words = Self.singleSpaced(text.filter { !Self.isMark($0) && $0 != Self.repeating })
+        var words = Self.singleSpaced(text.filter { !Self.isMark($0) })
         let labels = takeLabels(from: &words)
         var result = Parsed(title: "", labels: Store.cleanLabels(labels)), taken = labels.map(Taken.label)
         result.person = takePerson(from: &words, &taken)
@@ -100,9 +100,10 @@ public struct QuickParse {
 
     /// Stand-ins for what was taken out of the text: a word, a label (or a person), a date. Control characters, because nobody types
     /// them and they never melt into the letter next to them.
-    private static let gone: Character = "\u{1}", label: Character = "\u{2}", when: Character = "\u{3}", repeating: Character = "\u{4}"
+    private static let gone: Character = "\u{1}", label: Character = "\u{2}", when: Character = "\u{3}"
+    private static let repeating: Character = "\u{4}", impossible: Character = "\u{6}"
     private static let marks = #"\x01\x02\x03"#
-    private static func isMark(_ c: Character) -> Bool { c == gone || c == label || c == when }
+    private static func isMark(_ c: Character) -> Bool { c == gone || c == label || c == when || c == repeating || c == impossible }
 
     /// What a label's mark stands for, in the order they are in.
     private enum Taken {
@@ -130,10 +131,39 @@ public struct QuickParse {
         let start = reach.flatMap { text.index(text.endIndex, offsetBy: -$0, limitedBy: text.startIndex) } ?? text.startIndex
         // What comes before the part being searched still decides whether a word starts there.
         for match in Self.regex(pattern)?.matches(in: text, options: [.withTransparentBounds, .withoutAnchoringBounds], range: NSRange(start..., in: text)) ?? [] {
-            let groups = (0..<match.numberOfRanges).map { i in Range(match.range(at: i), in: text).map { text[$0].lowercased() } }
+            let groups = self.groups(of: match, in: text)
             if let range = Range(match.range, in: text), let value = read(groups) { return (range, value) }
         }
         return nil
+    }
+
+    private func groups(of match: NSTextCheckingResult, in text: String) -> [String?] {
+        (0..<match.numberOfRanges).map { i in Range(match.range(at: i), in: text).map { text[$0].lowercased() } }
+    }
+
+    /// Keep each phrase together while looking for a deadline elsewhere. One pass matters
+    /// when a long paste contains the same words many times.
+    private func hide(_ ranges: [Range<String.Index>], in text: inout String, as mark: Character) -> [String] {
+        guard !ranges.isEmpty else { return [] }
+        var phrases = [String](), masked = "", copied = text.startIndex
+        for range in ranges where range.lowerBound >= copied {
+            phrases.append(String(text[range]))
+            masked += text[copied..<range.lowerBound]
+            masked.append(mark)
+            copied = range.upperBound
+        }
+        text = masked + text[copied...]
+        return phrases
+    }
+
+    private func restore(_ phrases: [String], for mark: Character, in text: inout String) {
+        guard !phrases.isEmpty else { return }
+        var rest = phrases.makeIterator(), result = ""
+        for c in text {
+            if c == mark, let phrase = rest.next() { result += phrase }
+            else { result.append(c) }
+        }
+        text = result
     }
 
     /// The patterns never contain anything that was typed, so there is a fixed number of them.
@@ -344,47 +374,43 @@ public struct QuickParse {
         var words = text, found = Found()
         // An ordinal counting weeks is not a date, even when it follows a month or comes with a time.
         if has(Self.from + #"(?:\#(Self.month)\s\#(Self.nth)\sweek|\#(Self.nth)\sweek\sof\s\#(Self.month))\b"#, in: words) { return (nil, .never) }
-        // Don't fall back to "31st" or a clock time when the whole date is impossible.
-        for rule in dates {
-            let pattern = Self.from + #"(?:(\#(Self.weekdayName)),?\s)?"# + rule.pattern + Self.to
-            let invalid = look(for: pattern, in: words) { groups -> Bool? in
-                // The extra capture for the weekday shifts the numbered groups one place.
-                guard let date = rule.read(Array(groups.dropFirst())) else { return true }
-                if let weekday = groups[1], !isWeekday(weekday, on: date) { return true }
-                return nil
-            }
-            if invalid != nil { return (nil, .never) }
-        }
+        let protected = hide(impossibleDates(in: words), in: &words, as: Self.impossible)
+        defer { restore(protected, for: Self.impossible, in: &text) }
         if task {
             // A task has no repeat menu, so the time or start of a repeat is no deadline. One that is only mentioned, as in
             // "check that every day adds up by friday", takes nothing away from it.
             let repeating = Self.repeating
-            var phrases = [String](), masked = "", copied = words.startIndex
-            for match in Self.regex(Self.taskRhythm)?.matches(in: words, range: NSRange(words.startIndex..., in: words)) ?? [] {
-                guard let range = Range(match.range, in: words) else { continue }
-                phrases.append(String(words[range]))
-                masked += words[copied..<range.lowerBound]
-                masked.append(repeating)
-                copied = range.upperBound
-            }
-            if !phrases.isEmpty { words = masked + words[copied...] }
-            guard let due = findDeadline(in: &words) else { return (nil, .never) }
+            let matches = Self.regex(Self.taskRhythm)?.matches(in: words, range: NSRange(words.startIndex..., in: words)) ?? []
+            let phrases = hide(matches.compactMap { Range($0.range, in: words) }, in: &words, as: repeating)
+            guard let due = findDeadline(in: &words, needsDay: !protected.isEmpty) else { return (nil, .never) }
             let link = #"(?:\#(Self.gap)(?:and|or|&|to|through|from|till|until|starting|on|at|of|the|\#(Self.weekdayName))\b){0,4}"#
             guard phrases.isEmpty || !has(#"\#(repeating)(?:\#(Self.gap)\#(Self.anyTime))?\#(link)[\s,\x02]*\x03|\x03[\s,\x02]*(?:of\s)?\#(repeating)|\#(repeating)\s(?:from|starting|until|till|through|ending)\b"#, in: words) else { return (nil, .never) }
-            if phrases.isEmpty { text = words } else {
-                var rest = phrases.makeIterator()
-                text = ""
-                for c in words {
-                    if c == repeating, let phrase = rest.next() { text += phrase }
-                    else { text.append(c) }
-                }
-            }
+            text = words
+            restore(phrases, for: repeating, in: &text)
             return (due, .never)
         }
         findDate(in: &words, &found)
+        guard protected.isEmpty || found.day != nil && found.repeats == nil else { return (nil, .never) }
         let result = settle(found)
         if result.0 != nil { text = words }
         return result
+    }
+
+    /// "31st April at 5" must never ring on the 31st or today. A separate deadline still counts,
+    /// as in "check 31 June numbers by Friday".
+    private func impossibleDates(in words: String) -> [Range<String.Index>] {
+        guard words.contains(where: \.isNumber) else { return [] }
+        var invalid = [Range<String.Index>]()
+        for rule in dates {
+            let pattern = Self.from + #"(?:(\#(Self.weekdayName)),?\s)?"# + rule.pattern + Self.to
+            for match in Self.regex(pattern)?.matches(in: words, range: NSRange(words.startIndex..., in: words)) ?? [] {
+                let groups = self.groups(of: match, in: words)
+                // The extra capture for the weekday shifts the numbered groups one place.
+                if let date = rule.read(Array(groups.dropFirst())), groups[1].map({ isWeekday($0, on: date) }) ?? true { continue }
+                if let range = Range(match.range, in: words) { invalid.append(range) }
+            }
+        }
+        return invalid.sorted { $0.lowerBound == $1.lowerBound ? $0.upperBound > $1.upperBound : $0.lowerBound < $1.lowerBound }
     }
 
     private func findDate(in text: inout String, _ found: inout Found) {
@@ -681,9 +707,9 @@ public struct QuickParse {
     // MARK: Deadlines
 
     /// A task often mentions a day without being due then ("fix the tomorrow page"), so it has to say "by" or end with the date.
-    private func findDeadline(in text: inout String) -> Due? {
+    private func findDeadline(in text: inout String, needsDay: Bool) -> Due? {
         var found = Found()
-        if findHeadStart(in: &text, &found) { return settle(found).0 }
+        if findHeadStart(in: &text, &found) { return needsDay && found.day == nil ? nil : settle(found).0 }
         let (gap, time) = (Self.gap, Self.anyTime), by = #"(?:by|before|until|till)\s"#
         // "Session expires after 30 minutes" is about the session, so only days and longer count.
         let inDays = #"in\s\#(Self.duration)(?<=days|day|weeks|week|months|month|years|year)"#
@@ -695,14 +721,15 @@ public struct QuickParse {
             + #"(?:\#(by)\#(onDay)(?:\#(gap)\#(time)){0,2}|(?:\#(onDay)\#(gap))?\#(by)\#(time)(?:\#(gap)\#(time))?(?:\#(gap)\#(onDay))?)"# + Self.to
         let last = Self.from + Self.notAfter
             + #"(?:(?:(?:on|for|this|coming)\s|due:?\s?){0,2}\#(day)(?:\#(gap)\#(time)){0,2}|(?:\#(at)|\#(Self.clearTime))\#(gap)\#(onDay)(?:\#(gap)\#(time))?|\#(at)(?:\#(gap)\#(time))?)"# + Self.end
-        func understand(_ groups: [String?]) -> Due? { understood(groups[0] ?? "") }
+        func understand(_ groups: [String?]) -> Due? { understood(groups[0] ?? "", needsDay: needsDay) }
         return cut(introduced, from: &text, leaving: Self.when, understand) ?? cut(last, from: &text, last: 200, leaving: Self.when, understand)
     }
 
     /// The date in a phrase, but only when every word of it made sense.
-    private func understood(_ phrase: String) -> Due? {
+    private func understood(_ phrase: String, needsDay: Bool) -> Due? {
         var words = phrase, found = Found()
         findDate(in: &words, &found)
+        if needsDay && found.day == nil { return nil }
         return words.contains { $0.isLetter || $0.isNumber } ? nil : settle(found).0
     }
 
@@ -819,6 +846,7 @@ public struct QuickParse {
 
     /// The next time this day comes round. Without a month, this month or the first one after it that has such a day.
     private func upcoming(day: String?, month: Int?) -> Due? {
+        let today = self.today
         for ahead in 0..<(month == nil ? 12 : 9 * 12) {
             let total = today.month - 1 + ahead
             let (y, m) = (today.year + total / 12, total % 12 + 1)

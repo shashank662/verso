@@ -26,7 +26,7 @@ private func parser(at now: String = "2026-12-23 10:00", zone: String = "Asia/Ko
 
     @Test(arguments: [
         "call the bank on 31st april", "birthday on 29th feb 2027", "renew by 30th feb",
-        "deploy at 5pm on 32 dec", "renew by 2026-02-30 5pm", "call on 31/2 at noon",
+        "call on 31/2 at noon",
         "call on feb 30 at 5pm", "call on 31st of next month at noon", "renew on 32nd at noon",
     ])
     func anImpossibleDateLeavesEvenTheTimeAlone(_ text: String) {
@@ -263,6 +263,15 @@ private func parser(at now: String = "2026-12-23 10:00", zone: String = "Asia/Ko
     }
 
     @Test(arguments: [
+        ("submit form 16/17 by 3 jan", "Submit form 16/17", "2027-01-03"),
+        ("check 31 june numbers by friday", "Check 31 june numbers", "2027-01-01"),
+        ("mark 45 march attendance by friday", "Mark 45 march attendance", "2027-01-01"),
+        ("check 31st April and 32 May by friday", "Check 31st April and 32 May", "2027-01-01"),
+        ("check 31st april numbers tomorrow", "Check 31st april numbers", "2026-12-26"),
+        ("deploy at 5pm on 32 dec", "deploy at 5pm on 32 dec", nil),
+        ("renew by 2026-02-30 5pm", "renew by 2026-02-30 5pm", nil),
+        ("meet on 5/13 at 5pm", "meet on 5/13 at 5pm", nil),
+        ("birthday on 29th feb 2027 at 5pm", "birthday on 29th feb 2027 at 5pm", nil),
         ("submit report 2 days before friday", "Submit report", "2026-12-30"),
         ("send slides an hour before 5pm", "Send slides", "2026-12-25T16:00"),
         ("finish draft a week before 31 jan", "Finish draft", "2027-01-24"),
