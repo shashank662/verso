@@ -299,11 +299,14 @@ extension CharacterImportTests {
         let image = try #require(CGImage(width: 9000, height: 4500, bitsPerComponent: 1, bitsPerPixel: 1, bytesPerRow: 1125,
                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: [], provider: provider, decode: nil,
                                          shouldInterpolate: false, intent: .defaultIntent))
-        try png(image).write(to: source)
-        let result = await Controller.importPicture(source, pose: .done, into: home.icon, background: .keep)
-        guard case .failure(let problem) = result else { Testing.Issue.record("Expected a size error"); return }
-        #expect(problem.message.contains("40 megapixels"), "\(problem.message)")
-        try checkFiles()
+        // Even a PNG rejected by the decoder's earlier safety check needs the import limit.
+        for picture in [try png(image), hollowPNG(width: 14000, height: 14000)] {
+            try picture.write(to: source)
+            let result = await Controller.importPicture(source, pose: .done, into: home.icon, background: .keep)
+            guard case .failure(let problem) = result else { Testing.Issue.record("Expected a size error"); return }
+            #expect(problem.message.contains("40 megapixels"), "\(problem.message)")
+            try checkFiles()
+        }
     }
 }
 

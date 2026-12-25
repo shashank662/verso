@@ -67,7 +67,7 @@ public enum IconProblem: Error, Sendable {
     public var message: String {
         switch self {
         case .unreadable: "This file isn’t a picture that can be shown, or it is damaged"
-        case .tooLarge: "This picture is too large. Try one under 60 MB and 100 megapixels"
+        case .tooLarge: "This picture is too large. Try up to \(IconLoader.maxFileBytes / 1_048_576) MB and \(SpriteSheet.maxPixels / 1_000_000) megapixels."
         }
     }
 }
@@ -1077,11 +1077,11 @@ private enum FileCheck {
             // Read each table once, after checking the directory. A repeated tag could point
             // at the same very large table thousands of times.
             if tag == 273 || tag == 324 {
-                guard starts == nil else { return false }
+                guard starts == nil, size <= 4 else { return false }
                 starts = (first, amount, size)
             }
             if tag == 279 || tag == 325 {
-                guard lengths == nil else { return false }
+                guard lengths == nil, size <= 4 else { return false }
                 lengths = (first, amount, size)
             }
         }
