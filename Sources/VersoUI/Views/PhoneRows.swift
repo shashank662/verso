@@ -4,6 +4,7 @@ import VersoCore
 /// Alerts on the iPhone. Four steps until it is connected, and after that the little there is to choose.
 struct PhoneRows: View {
     @Bindable var phone: PhoneDesk
+    let focusRequest: Int
     @Environment(\.accent) private var accent
     private enum Code { case user, token }
     @FocusState private var typing: Code?
@@ -16,12 +17,18 @@ struct PhoneRows: View {
             if let problem = phone.problem { note(problem, tint: Theme.late) }
             note("Nothing can be sent while this Mac sleeps.")
         }
-        .task {
-            guard phone.isLookedFor else { return }
+        .task(id: focusRequest) {
+            // A quick return reuses the field editor. A new window can pick its first field during layout.
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            let returning = phone.isLookedFor
             phone.isLookedFor = false
-            // By itself, macOS gives the keyboard to the first field, whatever is in it.
-            guard !phone.isOn, let next else { Keyboard.rest(); return }
-            for _ in 0..<8 where typing != next { typing = next; try? await Task.sleep(for: .milliseconds(40)) }
+            guard !phone.isOn, let next else { typing = nil; return }
+            guard returning else { return }
+            for _ in 0..<8 where typing != next {
+                typing = next
+                do { try await Task.sleep(for: .milliseconds(40)) } catch { return }
+            }
         }
     }
 

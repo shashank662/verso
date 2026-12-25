@@ -24,7 +24,7 @@ struct SettingsView: View {
         ScrollView {
             // Lazy, so that opening it builds what fits on the screen and not all of it.
             LazyVStack(alignment: .leading, spacing: 24) {
-                if isAboutPhone { section("iPhone") { PhoneRows(phone: model.phone) } }
+                if isAboutPhone { section("iPhone") { PhoneRows(phone: model.phone, focusRequest: model.focusRequest) } }
                 section("Character") {
                     CharacterPicker(model: model)
                 }
@@ -165,7 +165,7 @@ struct SettingsView: View {
                     row("Tasks have a person", note: "For leads: who is on it.") { Toggle("Tasks have a person", isOn: $model.hasPeople).labelsHidden().toggleStyle(SwitchStyle()) }
                 }
                 section("Calendars") { CalendarRows(model: model) }
-                if !isAboutPhone { section("iPhone") { PhoneRows(phone: model.phone) } }
+                if !isAboutPhone { section("iPhone") { PhoneRows(phone: model.phone, focusRequest: model.focusRequest) } }
                 section("Before you leave") {
                     row("Ask me to close out my tasks", note: "Monday to Friday. Skipped when nothing is open, and never while your Mac is asleep or locked.") {
                         if prefs.wrapsUp {

@@ -170,6 +170,17 @@ extension Drive {
         hands = await settings()
         expect(isInSight(hands, "API token, done") && field(hands) == nil, "with both of them there, no field takes the keyboard")
 
+        // A quick return keeps the same window, including its previous field editor.
+        await hands.click("API token", role: "AXTextField")
+        expect(field(hands) == codes.token.count, "a deliberate click still edits a completed code")
+        phone.isLookedFor = true
+        controller.closePanel()
+        controller.showPanel(settings: true)
+        await eventually("the same Settings panel reopens") { controller.panel === hands.window && controller.panel?.isTravelling == false }
+        await hands.type("x")
+        expect(field(hands) == nil && phone.user == codes.user && phone.token == codes.token, "typing on return cannot change either completed code")
+        if phone.user != codes.user || phone.token != codes.token { (phone.user, phone.token) = codes }
+
         // What may go wrong
         func connect(_ outcome: PhoneOutcome) async {
             line.answer(outcome)
