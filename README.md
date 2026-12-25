@@ -21,6 +21,10 @@ cd verso
 
 If anything is missing, it says what and how to get it. A minute or two later Verso is on your screen, and the app in `~/Applications`.
 
+**Private character pack.** For the 13 extra looks, use `./build.sh install --characters` in place of the last command. Sign in to GitHub CLI with access to this private repository first. The first build downloads about 791 MiB from the `characters-v1` release. It checks the archive against [the pinned checksum](Support/Characters.sha256) before putting the pictures inside the signed app. Later builds reuse the archive offline. For an offline first build, place the release file at `build/Verso-Characters-v1.zip` yourself.
+
+Choose a figure under **Settings → Character**. Personal folders take priority and saved characters keep their own pictures. The download contains 45 actions for each look, including both Miles Morales hood options. The app never needs a GitHub login to play them. A build without the archive or flag keeps the built-in spider and any characters on your Mac.
+
 | | |
 |---|---|
 | Update | `git pull && ./build.sh install`. Your data and permissions stay |
@@ -203,4 +207,4 @@ Theme palettes, each under its own open licence: [Catppuccin](https://github.com
 
 ## Licence
 
-[MIT](LICENSE): use it, change it, pass it on. What comes from others is listed under Credits. Pictures of your own character stay yours. They live with your data and are never part of this folder.
+The code uses the [MIT licence](LICENSE). What comes from others is listed under Credits. Your own pictures stay with your data. The optional private artwork is distributed separately and is excluded from the code licence.

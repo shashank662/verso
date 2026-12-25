@@ -50,6 +50,10 @@ The source folders belong to existing SwiftPM targets. No separate file list is 
 
 It takes no code. [Here’s how to make your own](docs/characters.md). Keep the pictures in Verso’s data folder and out of this repository.
 
+For the optional private build, `./build.sh --characters` fetches a versioned ZIP from the private GitHub release. Regular builds use the cached ZIP in the ignored `build/` directory if present. To build without it, move the archive out of that directory. The app reads the bundled pictures from `Contents/Resources/Characters` and only copies a character into personal storage when selected.
+
+Keep release artwork separate from Git and the code licence. Each archive contains only `<look>/<pose>.png` playback files. Exclude editing sheets, personal imports and application data. When the pack changes, use a new release tag and filename, update the pin in `Support/Characters.sha256`, and test both build paths.
+
 ## The rules of the house
 
 - **Small and quiet.** Verso floats over somebody's work. Nothing large, nothing that repeats, no animation over 3.4 seconds. Look at every page in the smallest window, 440 × 380.

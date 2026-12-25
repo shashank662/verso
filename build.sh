@@ -3,6 +3,7 @@
 #
 #   ./build.sh                     makes build/Verso.app
 #   ./build.sh install             puts it into ~/Applications and starts it. The same command updates it
+#   Add --characters to either command to fetch the private character pack once with gh.
 #   ./build.sh uninstall           removes it again. What you wrote down stays
 #   ./build.sh uninstall --data    removes that as well, after asking
 
@@ -187,6 +188,29 @@ replaceApp() {
     trap 'stop "Stopped."' INT TERM HUP
 }
 
+# Personal pictures never enter a build. Only the archive pinned by this checkout can be unpacked.
+includeCharacters() {
+    local app=$1 option=$2 archive=Verso-Characters-v1.zip
+    local cache=build/$archive copy=$room/$archive
+    if [[ -e $cache || -L $cache ]]; then
+        [[ -f $cache && ! -L $cache ]] || stop "$cache must be a regular file."
+        cp "$cache" "$copy"
+    elif [[ $option == --characters ]]; then
+        local PATH=$PATH
+        [[ -n $trial ]] || PATH=$PATH:/opt/homebrew/bin:/usr/local/bin
+        (( $+commands[gh] )) || stop "Install GitHub CLI and run gh auth login, or put the private release archive at $cache."
+        gh release download characters-v1 --repo github.com/shashank662/verso --pattern "$archive" --output "$copy" ||
+            stop "Couldn’t download the private character pack. Check gh auth status and access to shashank662/verso."
+    else
+        return 0
+    fi
+    local manifest=$PWD/Support/Characters.sha256
+    (cd "$room" && shasum -a 256 --check --status "$manifest") ||
+        stop "The character pack failed its checksum. Remove any damaged $cache and retry with --characters."
+    unzip -q "$copy" -d "$app/Contents/Resources/Characters" || stop "Couldn’t unpack the private character pack."
+    if [[ ! -e $cache ]]; then mv -- "$copy" "$cache"; fi
+}
+
 build() {
     checkBuild
     findTools
@@ -209,6 +233,7 @@ build() {
     quietly xcrun strip -x $app/Contents/MacOS/Verso $app/Contents/Helpers/verso
     cp Support/Info.plist $app/Contents/Info.plist
     cp Support/AppIcon.icns $app/Contents/Resources/AppIcon.icns
+    includeCharacters "$app" "${1:-}"
     # Notes that Finder, iCloud or a browser left on the files. codesign refuses to work with some of them.
     xattr -cr $app
 
@@ -242,7 +267,7 @@ clearLeftovers() {
 
 install() {
     checkTarget
-    build
+    build "$@"
     local news="installed"
     [[ ! -e $target ]] || news="up to date"
 
@@ -307,8 +332,8 @@ uninstall() {
 }
 
 case "$*" in
-    "") build ;;
-    install) install ;;
+    "" | --characters) build "$@" ;;
+    install | "install --characters") shift; install "$@" ;;
     uninstall) uninstall ;;
     "uninstall --data") uninstall --data ;;
     help | -h | --help) sed -n 's/^#   //p' "$self" ;;

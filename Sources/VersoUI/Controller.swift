@@ -868,13 +868,11 @@ public final class Controller {
 
     // MARK: Characters
 
-    /// The revision belongs to the whole pack. Older versions only had the creation date of the idle picture.
     func pick(_ name: String) {
         guard !model.isDressing, !isStopped else { return }
         let known = prefs.persona(named: name)
-        let taken = known?.importedAt ?? known?.file.flatMap { try? store.home.icon.appending(path: $0).resourceValues(forKeys: [.creationDateKey]).creationDate }
         guard let pack = model.localCharacters.first(where: { $0.name.compare(name, options: .caseInsensitive) == .orderedSame }),
-              taken.map({ $0 < pack.changed ?? .distantPast }) ?? true else { become(known?.name ?? name); return }
+              pack.needsImport(over: known, in: store.home.icon) else { become(known?.name ?? name); return }
         learnMoves(revision: pack.changed) { [pack.sheets] }
     }
 

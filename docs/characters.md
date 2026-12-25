@@ -1,6 +1,6 @@
 # Characters
 
-Verso comes with a spider. Anybody else is up to you. Right-click the figure and pick one under **Character**.
+Verso comes with a spider. The [private character build](../README.md#install) also includes 13 looks. Right-click the figure and pick one under **Character**. A usable folder on your Mac takes precedence over a bundled look with the same name. Removing an imported copy makes the default available again.
 
 Verso mirrors characters from sheets on the right half of the screen so they look towards the middle. Leave text out of the pictures or it will read backwards. If your character was drawn facing left, click **Turn around** under **Icon** in Settings.
 
