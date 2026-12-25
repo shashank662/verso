@@ -159,7 +159,7 @@ struct WatchRow: View {
                 }
                 Text(watch.summary).font(Theme.small).foregroundStyle(Theme.ink2).lineLimit(1)
                 HStack(spacing: 5) {
-                    Circle().fill(status.color).frame(width: 6, height: 6)
+                    Circle().fill(status.color).frame(width: 6, height: 6).accessibilityHidden(true)
                     Text(status.text).font(Theme.small).foregroundStyle(status.color == Theme.good ? Theme.ink3 : status.color).lineLimit(2)
                     Spacer(minLength: 8)
                     if samples.count > 2 { Sparkline(values: samples, tint: model.accent.color).frame(width: 84, height: 18) }
@@ -295,13 +295,24 @@ struct AlertRow: View {
     let isNew: Bool
     let model: AppModel
     var tint: Color { switch alert.level { case .info: model.accent.color; case .good: Theme.good; case .warning: WatchJudge.isOnlyUnchecked(alert) ? Theme.warn : Theme.late } }
+    private var level: (symbol: String, name: String) {
+        switch alert.level {
+        case .info: ("info.circle", "Information")
+        case .good: ("checkmark.circle", "Good news")
+        case .warning: ("exclamationmark.triangle", "Warning")
+        }
+    }
+    var spoken: String { isNew ? "New, " + level.name : level.name }
+
     /// Earlier versions saved the same reason twice.
     var details: [Detail] { alert.details.filter { $0.label != "Reason" || !alert.body.hasPrefix($0.value) } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
-                Circle().fill(tint).frame(width: 7, height: 7).opacity(isNew ? 1 : 0.35)
+                Image(systemName: level.symbol + (isNew ? ".fill" : ""))
+                    .font(.system(size: 11, weight: .medium)).foregroundStyle(tint).frame(width: 12)
+                    .accessibilityLabel(spoken)
                 Text(alert.title).font(Theme.strong).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 Text(WatchRow.ago(alert.createdAt, now: model.now)).font(Theme.small).foregroundStyle(Theme.ink3).lineLimit(1)
@@ -331,7 +342,7 @@ struct AlertRow: View {
                     .buttonStyle(QuietButtonStyle())
                 }
             }
-            .padding(.leading, 14)
+            .padding(.leading, 19)
         }
         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.raised, in: .rect(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(isNew ? tint.opacity(0.6) : Theme.line))

@@ -103,6 +103,7 @@ struct HistoryRow: View {
         .onTapGesture { open() }
         .overlay(alignment: .topTrailing) {
             RowButtons(when: isHovering) {
+                if entry.kind == .issue { IconButton(symbol: "arrow.up.forward", name: "Open", action: open) }
                 IconButton(symbol: "arrow.uturn.backward", name: "Put back", action: putBack)
                 IconButton(symbol: "trash", name: "Remove from this list for good") { model.store.removeFromHistory(entry.id) }
             }
@@ -110,6 +111,7 @@ struct HistoryRow: View {
         }
         .onHover { isHovering = $0 }
         .contextMenu {
+            if entry.kind == .issue { Button("Open", action: open) }
             Button("Put back", action: putBack)
             Button("Copy text") { model.copy(entry.title) }
             Divider()

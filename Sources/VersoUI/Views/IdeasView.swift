@@ -67,6 +67,7 @@ struct IdeaRow: View {
     let model: AppModel
     @State private var isHovering = false
     @State private var isEditing = false
+    @State private var isEditingLabels = false
     /// The field has had the keyboard, so losing it means the edit is over.
     @State private var isSettled = false
     @State private var isOpen = false
@@ -94,9 +95,9 @@ struct IdeaRow: View {
         .padding(.leading, 13).padding(.trailing, Theme.gutter)
         .fixedSize(horizontal: false, vertical: true)
         .overlay(alignment: .topTrailing) {
-            RowButtons(when: isHovering && !isEditing) {
+            RowButtons(when: isHovering, available: !isEditing) {
                 IconButton(symbol: idea.pinned ? "pin.slash" : "pin", name: idea.pinned ? "Unpin" : "Pin to the top") { model.store.setPinned(idea.id, !idea.pinned) }
-                LabelButton(labels: idea.labels, known: model.store.allLabels) { model.store.setIdeaLabels(idea.id, $0) }
+                IconButton(symbol: "number", name: "Labels") { isEditingLabels = true }
                 Menu { menu } label: { Image(systemName: "ellipsis").frame(width: 26, height: 26).contentShape(.rect) }
                     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).foregroundStyle(Theme.ink2).fixedSize()
                     .accessibilityLabel("More for this idea")
@@ -105,6 +106,9 @@ struct IdeaRow: View {
         }
         .onHover { isHovering = $0 }
         .contextMenu { menu }
+        .popover(isPresented: $isEditingLabels, arrowEdge: .bottom) {
+            LabelEditor(labels: idea.labels, known: model.store.allLabels) { model.store.setIdeaLabels(idea.id, $0) }
+        }
     }
 
     /// Just the time under "Today" and "Yesterday". Anywhere else the day matters more.
@@ -153,6 +157,8 @@ struct IdeaRow: View {
         Button("Make it a reminder") { model.turn(idea, into: .reminders) }
         if model.ask.isAvailable { Button("Ask an assistant about it") { model.askAbout(idea.body) }.disabled(idea.body.isEmpty) }
         Divider()
+        Button(idea.pinned ? "Unpin" : "Pin to the top") { model.store.setPinned(idea.id, !idea.pinned) }
+        Button("Labels…") { isEditingLabels = true }
         Button("Edit", action: edit)
         Button("Copy text") { model.copy(idea.body) }.disabled(idea.body.isEmpty)
         if let file = idea.audioFile { Button("Show recording in Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.store.home.voice.appending(path: file)]) } }

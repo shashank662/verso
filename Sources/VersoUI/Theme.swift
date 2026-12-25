@@ -642,19 +642,22 @@ extension View {
 /// stay, because a menu or an editor that was opened from one of them belongs to it. VoiceOver and Switch Control come without a
 /// pointer, so for them the buttons are always there.
 struct RowButtons<Content: View>: View {
-    let isShown: Bool
+    let isShown: Bool, available: Bool
     @ViewBuilder var content: Content
     @State private var wasShown = false
     @Environment(\.accessibilityVoiceOverEnabled) private var hasVoiceOver
     @Environment(\.accessibilitySwitchControlEnabled) private var hasSwitchControl
 
-    init(when isShown: Bool, @ViewBuilder content: () -> Content) { (self.isShown, self.content) = (isShown, content()) }
+    init(when isShown: Bool, available: Bool = true, @ViewBuilder content: () -> Content) {
+        (self.isShown, self.available, self.content) = (isShown, available, content())
+    }
 
     var body: some View {
-        if isShown || wasShown || hasVoiceOver || hasSwitchControl || RowButtonsForTests.areAlwaysMade {
+        let visible = isShown || hasVoiceOver || hasSwitchControl || NSApp.isFullKeyboardAccessEnabled || RowButtonsForTests.areAlwaysMade
+        if available && (visible || wasShown) {
             HStack(spacing: 0) { content }
                 .background(Theme.raised, in: .capsule).overlay(Capsule(style: .circular).strokeBorder(Theme.line))
-                .opacity(isShown ? 1 : 0).allowsHitTesting(isShown)
+                .opacity(visible ? 1 : 0).allowsHitTesting(visible)
                 .onAppear { wasShown = true }
         }
     }

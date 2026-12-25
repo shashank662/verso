@@ -103,7 +103,7 @@ struct ReminderRow: View {
         .contentShape(.rect)
         .onTapGesture { if !isOpen { model.flush(); model.openReminder = reminder.id } }
         .overlay(alignment: .topTrailing) {
-            RowButtons(when: isHovering && !isOpen) {
+            RowButtons(when: isHovering, available: !isOpen) {
                 if !snoozes.isEmpty {
                     Menu { ForEach(snoozes, id: \.self) { choice in Button(choice.title) { model.snooze(reminder, choice) } } } label: {
                         Image(systemName: "moon.zzz").frame(width: 26, height: 26).contentShape(.rect)
@@ -118,6 +118,9 @@ struct ReminderRow: View {
         .onHover { isHovering = $0 }
         .contextMenu {
             Button("Edit") { model.openReminder = reminder.id }
+            if !snoozes.isEmpty {
+                Menu("Snooze") { ForEach(snoozes, id: \.self) { choice in Button(choice.title) { model.snooze(reminder, choice) } } }
+            }
             Button("Copy text") { model.copy(reminder.title) }
             Divider()
             Button("Delete", role: .destructive) { model.delete(.reminder(reminder.id), name: "Reminder") }

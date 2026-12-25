@@ -260,9 +260,12 @@ extension Drive {
         visited = nil
         expect(await hands.click("Open quiz, staging-temp: Deployed to staging"), "the row says what happened and where")
         expect(visited?.absoluteString == git.server + "/books/quiz/-/pipelines/23", "the click opens the pipeline")
+        // The watch itself also has a “Pipelines of …” button, even without a pointer.
+        expect(hands.find("Pipelines", role: "AXStaticText") != nil, "the pinned section has a heading")
         model.watchFilter.group = .gitlab
-        await pause()
-        expect(hands.find("Pipelines") == nil, "a filter hides the pins")
+        await eventually("a filter hides the pins") {
+            hands.find("Pipelines", role: "AXStaticText") == nil && hands.find("Open quiz, staging-temp") == nil
+        }
         model.watchFilter = Filter()
         expect(await hands.click("All pipelines…"), "the plus opens the picker")
         expect(await hands.click("Unpin books/quiz, staging-temp") && !desk.visible.contains(pin), "unpin")

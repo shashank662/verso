@@ -193,6 +193,9 @@ enum Drive {
         await hands.enter()
         await eventually("typing and Return saves an idea") { store.ideas.first?.body == "Paint the shed" && store.ideas.first?.labels == ["home"] }
         expect(model.ideaDraft.isEmpty, "the field empties after saving")
+        await eventually("row actions are accessible without hovering") {
+            hands.find("Pin to the top", role: "AXButton") != nil && hands.find("Labels", role: "AXButton") != nil
+        }
         await hands.enter()
         await pause(100)
         expect(store.ideas.count == 1, "Return on an empty field does nothing")
@@ -572,6 +575,7 @@ enum Drive {
                                   details: (old ? [reason] : []) + details, level: .warning, createdAt: .now, seen: false)
                 let row = AlertRow(alert: alert, isNew: true, model: model)
                 expect(row.details == details, "only the body gives the reason")
+                expect(row.spoken == "New, Warning", "new warnings are announced as such")
                 expect(row.tint == (down ? Theme.late : Theme.warn), "only an outage is red")
                 expect(controller.note(for: alert).mood == (down ? .late : .warn), "the bubble agrees with the row")
             }
