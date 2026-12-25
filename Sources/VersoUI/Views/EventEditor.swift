@@ -1,6 +1,16 @@
 import SwiftUI
 import VersoCore
 
+struct EventScope: View {
+    var onlyFollowing = false
+    let action: (EventSpan) -> Void
+
+    var body: some View {
+        if !onlyFollowing { Button("Only this one") { if RowClick.accepts() { action(.one) } } }
+        Button("This and all that follow") { if RowClick.accepts() { action(.following) } }
+    }
+}
+
 struct EventEditor: View {
     let model: AppModel
     let edit: EventEdit
@@ -30,11 +40,14 @@ struct EventEditor: View {
                 } else if original.editable {
                     if original.series { scope("Delete") { remove($0) } }
                     else {
-                        IconButton(symbol: "trash", name: "Delete event") { if original.guests { deleting = true } else { remove(.one) } }
-                            .disabled(edit.dirty)
-                            .confirmationDialog("Calendar will notify guests.", isPresented: $deleting) {
-                                Button("Delete event", role: .destructive) { remove(.one) }
-                            }
+                        IconButton(symbol: "trash", name: "Delete event") {
+                            guard RowClick.accepts() else { return }
+                            if original.guests { deleting = true } else { remove(.one) }
+                        }
+                        .disabled(edit.dirty)
+                        .confirmationDialog("Calendar will notify guests.", isPresented: $deleting) {
+                            Button("Delete event", role: .destructive) { if RowClick.accepts() { remove(.one) } }
+                        }
                     }
                 }
             }
@@ -73,8 +86,7 @@ struct EventEditor: View {
 
     private func scope(_ title: String, action: @escaping (EventSpan) -> Void) -> some View {
         Menu {
-            if !edit.onlyFollowing { Button("Only this one") { action(.one) } }
-            Button("This and all that follow") { action(.following) }
+            EventScope(onlyFollowing: edit.onlyFollowing, action: action)
         } label: { HStack(spacing: 5) { Text(title); Image(systemName: "chevron.down") } }
         .menuStyle(.button).buttonStyle(QuietButtonStyle()).menuIndicator(.hidden).fixedSize()
     }

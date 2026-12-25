@@ -140,6 +140,17 @@ extension Drive {
         let count = store.historyCounts().values.reduce(0, +)
         if let trash = hands.find("Remove from this list for good", role: "AXButton") { await twice(hands, trash.frame) }
         expect(store.historyCounts().values.reduce(0, +) == count - 1, "a double click removes one entry", "\(count) → \(store.historyCounts().values.reduce(0, +))")
+
+        let mac = PretendCalendars(), book = model.events
+        mac.fill(model, count: 6)
+        await model.calendars.look()
+        book.day = model.calendar.date(byAdding: .day, value: 1, to: .now)
+        model.show(.calendar)
+        guard let bin = await hands.waitFor("Delete event", role: "AXButton") else { return expect(false, "an event bin") }
+        await twice(hands, bin.frame)
+        expect(mac.entries.count == 6 && mac.entries.count(where: { book.hidden($0) }) == 1, "a double click removes one event")
+        model.undo()
+        expect(mac.entries.count == 6 && !mac.entries.contains(where: { book.hidden($0) }), "Undo restores every event")
     }
 
     private struct ProjectEditor: View {

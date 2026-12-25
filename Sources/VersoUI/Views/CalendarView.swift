@@ -261,6 +261,12 @@ struct CalendarView: View {
 private struct EventRow: View {
     let model: AppModel, event: Occurrence, hidden: Bool, day: Date
     @State private var hovering = false
+    @State private var deleting: EventSpan?
+
+    private func remove(_ span: EventSpan) {
+        if event.guests { deleting = span }
+        else { model.events.delete(event, span: span, model: model) }
+    }
 
     var body: some View {
         let f = event.fields, cal = model.calendar
@@ -291,9 +297,21 @@ private struct EventRow: View {
         .background(hovering ? Theme.hover : .clear, in: .rect(cornerRadius: 7))
         .overlay(alignment: .trailing) {
             RowButtons(when: hovering, available: canDelete) {
-                IconButton(symbol: "trash", name: "Delete event") { model.events.delete(event, span: .one, model: model) }
+                IconButton(symbol: "trash", name: "Delete event") { if RowClick.accepts() { remove(.one) } }
             }
         }
         .onHover { hovering = $0 }
+        .rowMenu("More for this event", available: !hidden) {
+            if !hidden {
+                Button("Open") { model.events.open(event) }
+                if event.editable {
+                    if event.series { Menu("Delete") { EventScope(action: remove) } }
+                    else { Button("Delete", role: .destructive) { if RowClick.accepts() { remove(.one) } } }
+                }
+            }
+        }
+        .confirmationDialog("Calendar will notify guests.", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { span in
+            Button("Delete event", role: .destructive) { if RowClick.accepts() { model.events.delete(event, span: span, model: model) } }
+        }
     }
 }
