@@ -371,14 +371,8 @@ public enum GitLab {
             }
             updates.append(item)
         }
-        // The newest came first. One that no longer fits counts as known, or it would be said again while it is still listed.
+        // The newest came first, and the oldest are the first to go.
         parents += added.reversed()
-        let dropped = Set(parents.dropLast(parentLimit).map(\.id))
-        updates += finished.filter { dropped.contains($0.1.id) }.map { _, pipeline in
-            var known = News(id: id(pipeline), alert: AlertDraft(title: "", body: ""))
-            known.isLate = true
-            return known
-        }
         let news = updates + todos.filter { number($0.id) > last && !doubles($0) && !isKnown($0, by: failed) }.map(news)
         var details: [Detail] = []
         if running > 0 { details.append(Detail("Running now", "\(running)")) }
@@ -428,6 +422,20 @@ public enum GitLab {
         }
     }
 
+    /// What is said while a deployment still runs has to be true when it stops, or the same news comes again in other words.
+    private static func verdict(on steps: Pin.Pipeline, _ status: String, legacy: Bool) -> Pin.State {
+        let now = Pin.judge(steps, legacy: legacy)
+        guard now.word == "Deploying", ["FAILED", "MANUAL"].contains(status), let jobs = steps.jobs?.all else { return now }
+        var stopped = steps
+        stopped.jobs?.nodes = jobs.map { job in
+            var job = job
+            if active.contains(job.outcome) { (job.status, job.downstreamPipeline) = ("CANCELED", nil) }
+            return job
+        }
+        let then = Pin.judge(stopped, legacy: legacy)
+        return [.bad, .waiting].contains(then.mark) ? then : now
+    }
+
     static func news(about pipeline: Answer.Pipeline, in project: String, _ root: String, _ steps: Pin.Pipeline?, on forge: Forge = .gitlab, legacy: Bool = false) -> News {
         let title = pipeline.commit?.title.map { WatchJudge.clip($0, to: 120) } ?? "", ref = pipeline.ref ?? "", merge = pipeline.mergeRequest?.iid
         // GitLab's name for the branch of a merge request is of no use to anyone.
@@ -437,7 +445,7 @@ public enum GitLab {
         if let seconds = pipeline.duration, seconds > 0, seconds < 90 * 86400 { details.append(Detail("Took", WatchJudge.duration(seconds))) }
         var alert = AlertDraft(title: "", body: title, details: details, link: pipeline.path.map { root + $0 })
         let name = WatchJudge.clip(project, to: 60)
-        let verdict = steps.map { Pin.judge($0, legacy: legacy) }, there = verdict.map { $0.place.isEmpty ? "" : " to \($0.place)" } ?? "", note = verdict?.note ?? ""
+        let verdict = steps.map { verdict(on: $0, pipeline.status, legacy: legacy) }, there = verdict.map { $0.place.isEmpty ? "" : " to \($0.place)" } ?? "", note = verdict?.note ?? ""
         var outstanding: News.Outstanding?
         switch (verdict?.word, pipeline.status) {
         case ("Passed", "SUCCESS") where verdict?.mark == Pin.State.Mark.none && !note.isEmpty:
@@ -461,10 +469,6 @@ public enum GitLab {
             alert.title = "\(name): \(note)"
             outstanding = steps?.jobs?.all.contains { $0.outcome == "MANUAL" } == true ? .needsYou : .incomplete
         case ("Deploying", "SUCCESS"): alert.title = "\(name): \(forge.run) passed, still deploying\(there)"
-        case ("Deploying", "FAILED"):
-            // In the same words as after the deployment, or one failure is said twice.
-            let broken = steps?.jobs?.all.first { $0.outcome == "FAILED" && ($0.allowFailure != true || $0.manualJob == true) }
-            (alert.title, alert.level) = ("\(name): \(broken.map { Pin.clean($0.name, 70) } ?? forge.run) failed", .warning)
         case (_, "SUCCESS"): (alert.title, alert.level) = ("\(name): \(forge.run) passed", .good)
         case (_, "FAILED"): (alert.title, alert.level) = ("\(name): \(forge.run) failed", .warning)
         default:

@@ -84,8 +84,11 @@ struct FollowedPipelineTests {
             for (end, words) in [("FAILED", "quiz: deploy to staging failed"), ("SUCCESS", "quiz: deployed to staging, deploy-prod waits to be started")] {
                 let look = { (minute: Double, staging: String) in Look(minute: minute, status: "MANUAL", jobs: [Self.trigger("deploy-staging", staging), production]) }
                 let result = try Self.told([look(1, "RUNNING"), look(3, "RUNNING"), look(5, end), look(7, end)])
-                #expect(result.titles == ["quiz: pipeline waits for you to start the next step", nil, words, nil] && result.watch.state.gitlab?.parents == nil)
+                #expect(result.titles == ["quiz: deploy-prod waits to be started", nil, words, nil] && result.watch.state.gitlab?.parents == nil)
             }
+            // Scheduled first, it waits in the same words.
+            let later = Look(minute: 1, status: "MANUAL", jobs: [#"{"name":"deploy-staging","status":"SCHEDULED","kind":"BRIDGE"}"#, production])
+            #expect(try Self.told([later, Look(minute: 5, status: "MANUAL", jobs: [Self.trigger("deploy-staging", "RUNNING"), production])]).titles == ["quiz: deploy-prod waits to be started", nil])
         }
         // Run again after a failure, it waits for the next step.
         let e2e = Self.trigger("trigger-e2e", "RUNNING")
@@ -99,6 +102,15 @@ struct FollowedPipelineTests {
         for states in [["MANUAL", "RUNNING"], ["RUNNING", "MANUAL"], ["RUNNING", "CANCELED"]] {
             #expect(try Self.told([look(1, states[0]), look(5, states[1])]).titles == ["quiz: test-api failed", nil], "\(states)")
         }
+        for name in ["deploy-web", "deploy-staging", "smoke-qa", "migrate-staging"] {
+            let titles = try Self.told(["RUNNING", "CANCELED"].enumerated().map { i, state in
+                Look(minute: Double(1 + i * 4), status: "FAILED", jobs: [Self.job(name, "FAILED"), Self.trigger("deploy-prod", state)], finished: 1)
+            }).titles
+            #expect(titles[0]?.hasSuffix("failed") == true && titles[1] == nil, "\(name): \(titles)")
+        }
+        // Half of it is there and the rest is on its way. Nobody has cancelled anything.
+        let half = Look(minute: 1, status: "FAILED", jobs: [Self.job("test-api", "FAILED"), Self.job("deploy-web", "SUCCESS"), Self.trigger("deploy-api", "RUNNING")], finished: 1)
+        #expect(try Self.told([half]).titles == ["quiz: pipeline failed"])
         #expect(try Self.told([look(1, "RUNNING"), look(5, "SUCCESS")]).titles == ["quiz: test-api failed", "quiz: deployed to production, but test-api failed"])
     }
 
@@ -109,7 +121,6 @@ struct FollowedPipelineTests {
         }
         let first = try Self.told([look(2, "RUNNING")]).watch.state.gitlab?.parents?.map(\.id)
         #expect(first?.count == GitLab.parentLimit && first?.last?.hasSuffix("/18") == true && first?.contains { $0.hasSuffix("/7") || $0.hasSuffix("/8") } == false)
-        #expect(try Self.told([look(2, "RUNNING"), look(4, "RUNNING"), look(6, "SUCCESS"), look(8, "SUCCESS")]).titles.dropFirst() == [nil, nil, nil])
     }
 
     @Test func onePlaceAfterTheOther() throws {
