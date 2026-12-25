@@ -1,0 +1,122 @@
+import Foundation
+import VersoCore
+
+/// Only values travel between the windows and EventKit. Even a series is opened at one particular start.
+struct EventCalendar: Identifiable, Equatable, Sendable {
+    static let system = "system-default"
+    var id: String, account: String, title: String
+    var red = 0.25, green = 0.55, blue = 0.85
+    var writable = true, preferred = false
+}
+
+enum EventRepeat: String, CaseIterable, Sendable {
+    case never = "Never", daily = "Every day", weekdays = "Weekdays", weekly = "Every week"
+    case monthly = "Every month", yearly = "Every year", other = "Repeats"
+
+    init(_ rule: Repeat) {
+        self = switch rule {
+        case .never: .never
+        case .daily: .daily
+        case .weekdays: .weekdays
+        case .weekly: .weekly
+        case .monthly: .monthly
+        case .yearly: .yearly
+        }
+    }
+}
+
+enum EventAlert: Int, CaseIterable, Sendable {
+    case none = -1, now = 0, five = 5, ten = 10, quarter = 15, half = 30, hour = 60, day = 1440, other = -2
+    var title: String {
+        switch self {
+        case .none: "None"
+        case .now: "At the start"
+        case .hour: "1 hour before"
+        case .day: "1 day before"
+        case .other: "Custom alert"
+        default: "\(rawValue) min before"
+        }
+    }
+}
+
+struct EventFields: Equatable, Sendable {
+    var calendar: String, title: String, start: Date, end: Date
+    var allDay = false, place = "", link = "", notes = ""
+    var repeats = EventRepeat.never, alert = EventAlert.none
+
+    var webLink: URL? { Fetcher.webLink(link) }
+    /// Count days on the local calendar. Midnight after a short day may be only 23 hours away.
+    func until(_ calendar: Calendar) -> Date {
+        allDay ? calendar.dateInterval(of: .day, for: end)?.end ?? end : end
+    }
+
+    mutating func move(to date: Date, in cal: Calendar) {
+        if allDay {
+            let days = cal.dateComponents([.day], from: start, to: end).day ?? 0
+            start = cal.startOfDay(for: date)
+            end = cal.date(byAdding: .day, value: max(0, days), to: start) ?? start
+        } else {
+            end = date + max(60, end.timeIntervalSince(start))
+            start = date
+        }
+    }
+
+    mutating func setAllDay(_ yes: Bool, in cal: Calendar) {
+        guard yes != allDay else { return }
+        allDay = yes
+        if yes {
+            start = cal.startOfDay(for: start)
+            end = max(start, cal.startOfDay(for: end - 1))
+        } else {
+            start = Due(start, hasTime: false, calendar: cal).date(calendar: cal)
+            end = Due(end, hasTime: false, calendar: cal).date(calendar: cal) + 3600
+        }
+    }
+}
+
+extension EventFields {
+    init(_ event: QuickParse.Event, into target: String, in cal: Calendar) {
+        func date(_ day: Due) -> Date { day.hasTime ? day.date(calendar: cal) : day.startOfDay(calendar: cal) }
+        self.init(calendar: target, title: event.title, start: date(event.start), end: date(event.end),
+                  allDay: !event.start.hasTime, place: event.place, repeats: EventRepeat(event.repeats))
+    }
+}
+
+struct Occurrence: Identifiable, Equatable, Sendable {
+    struct ID: Hashable, Sendable { var item: String, start: Date }
+    var id: ID
+    var account: String, fields: EventFields
+    var modified: Date?, zone: TimeZone?
+    var invitation: String?, guests = false, readOnly = false, shortened = false, detached = false
+    var editable: Bool { !readOnly && invitation == nil && !shortened }
+    var series: Bool { fields.repeats != .never || detached }
+}
+
+enum EventSpan: Sendable { case one, following }
+
+enum EventProblem: Error, Equatable {
+    case changed(Occurrence?), refused, missingCalendar, tooMany
+    var message: String {
+        switch self {
+        case .changed: "The event changed elsewhere. Check Calendar before trying again."
+        case .refused: "Calendar couldn’t make that change. Check access in System Settings and try again."
+        case .missingCalendar: "That calendar isn’t available. Choose another one."
+        case .tooMany: "Too many events to show at once. Try a shorter time or a more specific search."
+        }
+    }
+}
+
+struct EventPage: Sendable {
+    var events: [Occurrence] = []
+    var incomplete = false
+    static let limit = 4000
+}
+
+/// The stand-in and the Mac both check the original before making a change.
+protocol EventSource: CalendarSource {
+    func destinations() async -> [EventCalendar]
+    func page(_ range: DateInterval, matching text: String, accounts: Set<String>) async -> EventPage
+    func add(_ fields: EventFields) async throws(EventProblem)
+    func change(_ original: Occurrence, to fields: EventFields, span: EventSpan) async throws(EventProblem) -> Occurrence
+    func remove(_ original: Occurrence, span: EventSpan) async throws(EventProblem)
+}

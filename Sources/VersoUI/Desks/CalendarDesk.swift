@@ -36,6 +36,12 @@ final class CalendarDesk {
     /// Everything that is on this Mac now, also what is switched off or new.
     private(set) var accounts: [CalendarAccount] = []
 
+    private(set) var calendars: [EventCalendar] = []
+    private(set) var revision = 0
+    var showsPage: Bool { didSet { store.set("calendar.page", showsPage ? "1" : "0") } }
+    var lastCalendar: String? { didSet { store.set("calendar.last", lastCalendar) } }
+    var events: (any EventSource)? { source as? any EventSource }
+
     /// nil in tests, so that none of them ever looks into the calendars of whoever runs it.
     @ObservationIgnored var source: (any CalendarSource)?
     /// There may be something to say, or to take back.
@@ -60,7 +66,11 @@ final class CalendarDesk {
     @ObservationIgnored private var isAsleep = false
     @ObservationIgnored private var isStopped = false
 
-    init(store: Store, prefs: Preferences) { (self.store, self.prefs) = (store, prefs) }
+    init(store: Store, prefs: Preferences) {
+        (self.store, self.prefs) = (store, prefs)
+        showsPage = store.setting("calendar.page") != "0"
+        lastCalendar = store.setting("calendar.last")
+    }
 
     // MARK: Reading
 
@@ -102,6 +112,7 @@ final class CalendarDesk {
         let mine = round, now = clock(), calendar = store.calendar, place = place
         let access = await source.access()
         let found = access == .full ? await source.look(in: Occasion.windows(from: now, calendar: calendar)) : ([], [])
+        let destinations = access == .full || access == .addOnly ? await events?.destinations() ?? [] : []
         let events = found.1
         let (occasions, days) = await Task.detached(priority: .utility) {
             let end = Occasion.windows(from: now, calendar: calendar).first?.end ?? now
@@ -117,6 +128,8 @@ final class CalendarDesk {
         guard place == self.place else { lookSoon(); return }
         (readFor, readAt) = (place, .now)
         holidays = days
+        if calendars != destinations { calendars = destinations }
+        revision += 1
         var choices = prefs.calendarChoices
         if access == .full { choices.recognise(found.0) }
         save(choices)
@@ -130,7 +143,7 @@ final class CalendarDesk {
         if isLost { lost() }
     }
 
-    private func lookSoon() {
+    func lookSoon() {
         guard pause == nil, !isStopped, !isAsleep else { return }
         // Calendars that never come to rest, as while an account is read for the first time, are looked at less and less often.
         wait = ContinuousClock.now - readAt < patience * 2 ? min(max(wait, patience) * 2, patience * 16) : patience
@@ -270,7 +283,7 @@ final class CalendarDesk {
 // MARK: macOS
 
 /// The calendars that macOS knows, with every account the user has added in System Settings. So there is nothing to sign in to here,
-/// and nothing to look after. They are only ever read.
+/// and nothing to look after.
 actor SystemCalendars: CalendarSource {
     /// EventKit keeps whoever asks it waiting, so it gets a queue of its own.
     private let queue = DispatchSerialQueue(label: "local.verso.calendars", qos: .utility)
@@ -280,7 +293,7 @@ actor SystemCalendars: CalendarSource {
     private var opened: (store: EKEventStore, zone: TimeZone, status: EKAuthorizationStatus)?
     private var token: (any NSObjectProtocol)?
 
-    private func open(_ status: EKAuthorizationStatus) -> EKEventStore {
+    func open(_ status: EKAuthorizationStatus) -> EKEventStore {
         if let opened, opened.zone == .current, opened.status == status { return opened.store }
         let store = EKEventStore()
         opened = (store, .current, status)
