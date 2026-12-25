@@ -8,6 +8,7 @@ struct PhoneRows: View {
     @Environment(\.accent) private var accent
     private enum Code { case user, token }
     @FocusState private var typing: Code?
+    @State private var hasChosen = false
     /// The first one that is still missing. Whoever comes back with it can paste it right away.
     private var next: Code? { PhoneAccess.code(phone.user) == nil ? .user : PhoneAccess.code(phone.token) == nil ? .token : nil }
 
@@ -21,13 +22,29 @@ struct PhoneRows: View {
             // A quick return reuses the field editor. A new window can pick its first field during layout.
             await Task.yield()
             guard !Task.isCancelled else { return }
-            let returning = phone.isLookedFor
+            let returning = phone.isLookedFor, wanted = next
             phone.isLookedFor = false
-            guard !phone.isOn, let next else { typing = nil; return }
-            guard returning else { return }
-            for _ in 0..<8 where typing != next {
-                typing = next
-                do { try await Task.sleep(for: .milliseconds(40)) } catch { return }
+            // By itself, macOS gives the keyboard to the first field, whatever is in it.
+            guard !phone.isOn, returning || wanted == nil else { return }
+            // The first click or keystroke ends our say in where the keyboard goes.
+            hasChosen = false
+            let input = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .keyDown]) { event in
+                MainActor.assumeIsolated { hasChosen = true }
+                return event
+            }
+            defer { if let input { NSEvent.removeMonitor(input) } }
+            for _ in 0..<8 {
+                guard !Task.isCancelled, !hasChosen, !phone.isOn else { return }
+                if let wanted {
+                    if typing == wanted { return }
+                    typing = wanted
+                } else {
+                    typing = nil
+                    for window in NSApp.windows where window.isVisible {
+                        if (window.firstResponder as? NSTextView)?.delegate is NSSecureTextField { window.makeFirstResponder(nil) }
+                    }
+                }
+                try? await Task.sleep(for: .milliseconds(40))
             }
         }
     }
@@ -76,7 +93,15 @@ struct PhoneRows: View {
         SecureField("", text: text).textFieldStyle(.plain).font(Theme.body).focused($typing, equals: code).onSubmit { phone.connect() }.disabled(phone.isBusy).accessibilityLabel(name)
             // The field would draw a prompt of its own like text that is already there.
             .overlay(alignment: .leading) { if text.wrappedValue.isEmpty { Text("Paste it here").font(Theme.small).foregroundStyle(Theme.ink3).allowsHitTesting(false).accessibilityHidden(true) } }
-            .padding(.horizontal, 9).frame(width: 128, height: 28).background(Theme.raised, in: .rect(cornerRadius: 8)).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line))
+            .padding(.horizontal, 11).frame(width: 128, height: 28).background(Theme.raised, in: .rect(cornerRadius: 8))
+            .overlay(Outline(shape: RoundedRectangle(cornerRadius: 8), color: typing == code ? accent.color : Theme.line, width: typing == code ? 1.5 : 1))
+            .onChange(of: typing) {
+                guard typing == code else { return }
+                for window in NSApp.windows where window.isVisible {
+                    guard let editor = window.firstResponder as? NSTextView, editor.delegate is NSSecureTextField else { continue }
+                    editor.insertionPointColor = NSColor(accent.color)
+                }
+            }
     }
 
     private func way(_ address: String) -> some View {

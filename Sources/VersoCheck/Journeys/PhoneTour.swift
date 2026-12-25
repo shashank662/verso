@@ -157,6 +157,11 @@ extension Drive {
             await eventually("each step leads to the right page") { opened.last == address }
         }
         await hands.click("User key", role: "AXTextField")
+        func hasAccent() -> Bool {
+            guard let editor = hands.window.firstResponder as? NSTextView else { return false }
+            return Theme.rgb(editor.insertionPointColor) == Theme.rgb(NSColor(model.accent.color))
+        }
+        expect(hasAccent(), "the user key has the theme’s insertion point")
         await hands.type(String(codes.user.dropLast()))
         expect(hands.find("Step 2") != nil && !phone.canConnect, "half a code is not taken for a whole one")
         await hands.type(String(codes.user.suffix(1)))
@@ -167,6 +172,7 @@ extension Drive {
         hands = await settings()
         expect(phone.user == codes.user && isInSight(hands, "User key, done") && isInSight(hands, "Step 3"), "whoever comes back with the next code finds everything as it was, and in sight")
         expect(field(hands) == 0, "with the keyboard in the field that is still empty", "\(field(hands) ?? -1)")
+        expect(hasAccent(), "the token has the theme’s insertion point")
         await hands.type(codes.token)
         expect(phone.token == codes.token && phone.user == codes.user, "so it can be pasted right away")
         await hands.click("Copy the encryption key", role: "AXButton")
@@ -178,7 +184,21 @@ extension Drive {
 
         phone.isLookedFor = true
         hands = await settings()
+        await pause(350)
         expect(isInSight(hands, "API token, done") && field(hands) == nil, "with both of them there, no field takes the keyboard")
+        phone.isLookedFor = true
+        controller.closePanel(); controller.releasePanel()
+        controller.showPanel(settings: true)
+        if let panel = controller.panel {
+            panel.motion.finish()
+            await pause(60)
+            hands = Hands(window: panel)
+            if let token = await hands.waitFor("API token", role: "AXTextField") {
+                await hands.click(token.frame)
+                await pause(350)
+                expect(field(hands) == codes.token.count && hasAccent(), "an early click keeps the keyboard")
+            } else { expect(false, "the token can be edited") }
+        }
 
         // A quick return keeps the same window, including its previous field editor.
         await hands.click("API token", role: "AXTextField")
