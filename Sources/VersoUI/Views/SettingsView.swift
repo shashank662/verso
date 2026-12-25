@@ -206,7 +206,7 @@ struct SettingsView: View {
                         }
                         .buttonStyle(QuietButtonStyle())
                     }
-                    row("Your data", note: "One database and your recordings, backed up daily. \(model.phone.isOn ? "Only what goes to your iPhone leaves this Mac, encrypted." : "Nothing is uploaded.")") {
+                    row("Your data", note: dataNote) {
                         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.store.home.database]) }.buttonStyle(QuietButtonStyle())
                     }
                     HStack { Spacer(); Button("Quit Verso") { NSApp.terminate(nil) }.buttonStyle(QuietButtonStyle(tint: Theme.late)) }
@@ -216,6 +216,16 @@ struct SettingsView: View {
             .frame(maxWidth: 560).frame(maxWidth: .infinity)
         }
         .task { languages = await Transcriber.languages() }
+    }
+
+    private var dataNote: String {
+        let here = "This Mac keeps your recordings and daily database backups. "
+        switch (model.phone.isOn, model.prefs.asks) {
+        case (false, false): return here + "Nothing is uploaded."
+        case (true, false): return here + "Messages to your iPhone are encrypted."
+        case (false, true): return here + "Ask sends your chat to your chosen assistant."
+        case (true, true): return here + "Messages to your iPhone are encrypted, and Ask sends your chat to your chosen assistant."
+        }
     }
 
     private func assistant(_ who: Assistant) -> (String, Color, String) {

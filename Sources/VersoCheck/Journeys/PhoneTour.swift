@@ -140,7 +140,17 @@ extension Drive {
         controller.prefs.panelSize = Preferences.smallestPanel
         var hands = await settings()
         expect(!isInSight(hands, "Encryption key") && field(hands) == nil, "(Settings starts at the top)")
-        expect(await hands.sees("Your data") && hands.things().contains { ($0.label + $0.value).hasSuffix("Nothing is uploaded.") }, "nothing is uploaded, and it says so")
+        func checkData(_ withPhone: Bool) async {
+            for asks in [false, true] {
+                controller.prefs.asks = asks
+                await pause(120)
+                expect(await hands.sees("Your data"), "there is a note about data")
+                let note = hands.things().map { $0.label + $0.value }.first { $0.contains("daily database backups") } ?? ""
+                expect(!note.isEmpty && note.contains("encrypted") == withPhone && note.contains("your chosen assistant") == asks
+                       && note.contains("Nothing is uploaded") == (!asks && !withPhone), "what leaves this Mac follows both switches", note)
+            }
+        }
+        await checkData(false)
         expect(field(hands) == nil, "no field takes the keyboard just because somebody scrolls past it")
         for (name, address) in [("Open pushover.net/clients/ios", "https://pushover.net/clients/ios"), ("Open pushover.net/apps/build", "https://pushover.net/apps/build")] {
             await hands.click(name, role: "AXButton")
@@ -204,7 +214,7 @@ extension Drive {
         expect(phone.isOn && phone.problem == nil && access.map { secrets.fussy.phone == .ready($0) } == true, "then it is connected, with the codes in the Keychain")
         expect(line.accesses.allSatisfy { $0 == access } && line.got.allSatisfy { $0.title == "Verso can reach you here" } && planes == 1, "after a test that arrived")
         expect(phone.user.isEmpty && phone.token.isEmpty && phone.key != key, "and nowhere else any more")
-        expect(await hands.sees("Your data") && hands.things().contains { ($0.label + $0.value).contains("Only what goes to your iPhone leaves this Mac, encrypted.") }, "what is said about uploads changes with it")
+        await checkData(true)
         let written = try [store.home.database.path, store.home.database.path + "-wal"].map { try String(decoding: Data(contentsOf: URL(filePath: $0)), as: UTF8.self) }.joined()
         expect(![codes.user, codes.token, key].contains(where: written.contains), "none of the codes is in the database")
 
