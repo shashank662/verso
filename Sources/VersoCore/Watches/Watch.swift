@@ -126,6 +126,8 @@ public struct WatchState: Hashable, Codable, Sendable {
     public var holdsSince: Date?
     public var failures = 0
     public internal(set) var retryAt: Date?
+    /// A missing connection says nothing about the server or its last real answer.
+    public var offlineSince: Date?
     public var problem: String?
     public var problemReported = false
     public var etag: String?
@@ -235,8 +237,10 @@ public enum WatchJudge {
     static func judge(_ watch: Watch, _ result: CheckResult, previousText: String?, now: Date, opened: [String: Date], calendar: Calendar, fresh: inout [News]) -> (WatchState, AlertDraft?) {
         var state = watch.state
         var draft: AlertDraft?
+        state.offlineSince = nil
         switch result {
         case .offline:
+            state.offlineSince = min(watch.state.offlineSince ?? now, now)
             return (state, nil)
         case .same:
             // An unchanged answer is still an answer, so it ends an outage too.

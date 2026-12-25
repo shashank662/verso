@@ -59,6 +59,28 @@ final class MailWatchTests: HomeTest {
         #expect(said.all == [["From this morning"]], "it is taken for known, without a word: \(store.watches[0].state.seenItems ?? [])")
     }
 
+    @Test func offlineIsNoCheck() async throws {
+        let (store, engine, id) = try rig()
+        defer { engine.stop() }
+        engine.start()
+        await eventually("the first look") { store.watches[0].checkedAt != nil }
+        let checked = store.watches[0].checkedAt
+        inbox.problem = .offline
+        try await Task.sleep(for: .milliseconds(50))
+        engine.checkNow(id)
+        await eventually("(it tries)") { inbox.looks == 2 && !engine.isChecking(id) }
+        let since = try #require(store.watches[0].state.offlineSince)
+        #expect(store.watches[0].checkedAt == checked)
+        engine.checkNow(id)
+        await eventually("still offline") { inbox.looks == 3 && !engine.isChecking(id) }
+        let saved = try Store(home: home).watches[0]
+        #expect(saved.checkedAt == checked && saved.state.offlineSince == since && saved.nextCheckAt != nil)
+        inbox.problem = nil
+        engine.checkNow(id)
+        await eventually("back online") { store.watches[0].state.offlineSince == nil }
+        #expect(store.watches[0].checkedAt != checked)
+    }
+
     @Test func aNewMailIsToldOnce() async throws {
         let (store, engine, id) = try rig()
         defer { engine.stop() }

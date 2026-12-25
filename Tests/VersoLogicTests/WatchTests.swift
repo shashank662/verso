@@ -215,9 +215,12 @@ private let down = CheckResult.down("The server refused the connection")
             var bench = Bench(rule)
             _ = bench.value("5")
             _ = bench.check(down)
-            let before = bench.watch.state
+            var before = bench.watch.state
+            before.offlineSince = bench.now + 300
             for _ in 0..<10 { #expect(bench.check(.offline) == nil) }
             #expect(bench.watch.state == before)
+            _ = bench.check(.same)
+            #expect(bench.watch.state.offlineSince == nil)
         }
     }
 

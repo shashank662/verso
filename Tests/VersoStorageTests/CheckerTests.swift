@@ -31,6 +31,22 @@ struct CheckerTests {
         #expect(!reason.contains("sk-live-1234567890abcdef"), "\(reason)")
     }
 
+    @Test func aSiteThatAsksForTime() async throws {
+        let server = try TestServer { _ in .text("", status: 429, headers: ["Retry-After": "600"]) }
+        let result = await Checker(onlineProbe: server.url("/probe")).check(.site(url: server.url("/")))
+        guard case .down(_, let wait) = result else { Issue.record("\(result)"); return }
+        #expect(wait == 600)
+    }
+
+    @Test func aServerThatAsksForTime() {
+        let watch = Watch(id: 1, name: "API", source: .json(url: "https://example.com", path: "a"), rule: .outage, every: 60)
+        var state = WatchState()
+        state.failures = 1
+        #expect(WatchJudge.delay(after: .down("Too many requests (HTTP 429)", retryAfter: 600), for: watch, state: state) >= 600)
+        state.failures = 5
+        #expect(WatchJudge.delay(after: .down("Too many requests (HTTP 429)", retryAfter: 600), for: watch, state: state) >= 600)
+    }
+
     @Test func prices() async throws {
         let server = try TestServer { $0.path.contains("/v8/finance/chart/RELIANCE.NS") ? .text(Self.chart()) : .text(#"{"chart":{"result":null,"error":{"code":"Not Found"}}}"#, status: 404) }
         guard case .found(let seen) = await checker(server).check(.price(symbol: " reliance.ns ")) else { Issue.record("no price"); return }

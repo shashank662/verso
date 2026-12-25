@@ -92,11 +92,13 @@ public final class Fetcher: NSObject, Sendable {
         return "\(scheme)://\(host):\(url.port ?? (scheme == "https" ? 443 : 80))"
     }
 
+    static let longestWait: TimeInterval = 86400
+
     /// Seconds or a date. Never more than a day, or one careless answer would silence a watch for good.
     static func wait(_ header: String, now: Date = .now) -> TimeInterval? {
         let text = header.trimmingCharacters(in: .whitespaces)
-        if let seconds = TimeInterval(text) { return seconds.isFinite && seconds >= 0 ? min(seconds, 86400) : nil }
-        return date(text).map { min(max($0.timeIntervalSince(now), 0), 86400) }
+        if let seconds = TimeInterval(text) { return seconds.isFinite && seconds >= 0 ? min(seconds, longestWait) : nil }
+        return date(text).map { min(max($0.timeIntervalSince(now), 0), longestWait) }
     }
 
     /// The way dates are written in headers.

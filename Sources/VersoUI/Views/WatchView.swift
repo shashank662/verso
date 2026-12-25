@@ -119,6 +119,10 @@ struct WatchRow: View {
         if model.resumeAfterCrash != nil { return (Theme.ink3, "Not watching") }
         if watch.paused { return (Theme.ink3, "Paused") }
         if let back = model.rest(watch.source) { return (Theme.ink2, Self.rest(until: back, model: model)) }
+        if let since = watch.state.offlineSince {
+            let time = model.calendar.isDate(since, inSameDayAs: model.now) ? Due.clock(since, calendar: model.calendar) : since.formatted(date: .abbreviated, time: .shortened)
+            return (Theme.warn, "Offline since \(time)")
+        }
         if watch.rule == .outage, watch.state.holds == true { return (Theme.late, "Down: \(watch.state.problem ?? "not answering")") }
         if let problem = watch.state.problem, watch.state.failures > 0 { return (Theme.warn, problem) }
         if let muted = watch.mutedUntil, muted > model.now { return (Theme.ink3, "Muted until \(Due.clock(muted, calendar: model.calendar))") }

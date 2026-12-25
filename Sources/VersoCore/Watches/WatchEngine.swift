@@ -188,9 +188,9 @@ public final class WatchEngine {
             // Whatever is nearly due joins in, so the radio and the processor wake once instead of several times. That means a
             // tenth of the planned wait, which is short when a first failure is about to be confirmed.
             let planned = watch.checkedAt.map { next.timeIntervalSince($0) } ?? watch.every
-            let slack = min(30, max(0, min(planned, watch.every)) * 0.1)
+            let slack = watch.state.failures > 0 ? 0 : min(30, max(0, min(planned, watch.every)) * 0.1)
             // Further ahead than any wait gets: it was booked while the clock was wrong.
-            let isNonsense = (watch.checkedAt ?? .distantPast) > now || next > now.addingTimeInterval(3 * max(watch.every, 86400))
+            let isNonsense = (watch.state.offlineSince ?? watch.checkedAt ?? .distantPast) > now || next > now.addingTimeInterval(3 * max(watch.every, 86400))
             if next <= now.addingTimeInterval(slack) || isNonsense { queue.append((watch.id, false)) }
         }
         pump()

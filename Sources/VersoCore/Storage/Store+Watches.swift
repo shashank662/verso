@@ -122,22 +122,23 @@ extension Store {
 
     func record(_ id: Int, state: WatchState, drafts: [AlertDraft], sample: Double?, text: String?, next: Date?, now: Date) -> [Alert] {
         guard let index = watches.firstIndex(where: { $0.id == id }) else { return [] }    // deleted while it was being checked
+        let checked = state.offlineSince == nil ? now : watches[index].checkedAt
         let saved: [Int]? = write {
-            try db.run("UPDATE watches SET state = ?, checked_at = ?, next_check_at = ? WHERE id = ?", Self.json(state), now, next, id)
+            try db.run("UPDATE watches SET state = ?, checked_at = ?, next_check_at = ? WHERE id = ?", Self.json(state), checked, next, id)
             if let sample, sample.isFinite { try db.run("INSERT OR REPLACE INTO samples (watch_id, at, value) VALUES (?, ?, ?)", id, now, sample) }
             if let text { try db.run("INSERT OR REPLACE INTO watch_texts (watch_id, body) VALUES (?, ?)", id, text) }
             return try drafts.map { try insertAlert($0, watch: id, now) }
         }
         guard let saved else {
             if let next, let index = watches.firstIndex(where: { $0.id == id }) {
-                postponed[id] = (now, next)
-                (watches[index].checkedAt, watches[index].nextCheckAt) = (now, next)
+                postponed[id] = (checked, next)
+                (watches[index].checkedAt, watches[index].nextCheckAt) = (checked, next)
             }
             return []
         }
         postponed[id] = nil
         watches[index].state = state
-        watches[index].checkedAt = now
+        watches[index].checkedAt = checked
         watches[index].nextCheckAt = next
         guard !saved.isEmpty else { return [] }
         try? loadAlerts()
