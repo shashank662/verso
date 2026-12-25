@@ -137,12 +137,29 @@ extension Store {
 
     // MARK: Alerts
 
+    /// The recent list can fill up while a question is still waiting, here or on the phone.
+    static let unreadLimit = 500
+
     func loadAlerts() throws {
-        alerts = try db.query("SELECT id, watch_id, title, body, details, link, level, created_at, seen, todos FROM alerts WHERE \(Self.availableAlerts) ORDER BY created_at DESC, id DESC LIMIT 200", availableWatchIDs()) {
+        let watches = availableWatchIDs()
+        alerts = try db.query("""
+            WITH recent AS (SELECT id FROM alerts WHERE \(Self.availableAlerts) ORDER BY created_at DESC, id DESC LIMIT 200),
+                 unread AS (SELECT id FROM alerts WHERE seen = 0 AND \(Self.availableAlerts) ORDER BY created_at DESC, id DESC LIMIT ?)
+            SELECT id, watch_id, title, body, details, link, level, created_at, seen, todos FROM alerts
+            WHERE id IN (SELECT id FROM recent UNION SELECT id FROM unread) ORDER BY created_at DESC, id DESC
+            """, watches, watches, Self.unreadLimit) {
             Alert(id: $0.int(0), watchID: $0.optionalInt(1), title: $0.text(2), body: $0.text(3), details: Self.decode([Detail].self, $0.text(4)) ?? [],
                   link: $0.optionalText(5), level: Alert.Level(rawValue: $0.text(6)) ?? .info, createdAt: $0.date(7), seen: $0.bool(8),
                   todos: Self.decode([Todo].self, $0.text(9)) ?? [])
         }
+    }
+
+    /// Only a full page needs another look. Even the number must leave out private mail during work.
+    public func unreadAlerts(butOf waiting: Set<Int>) -> Int {
+        let unread = alerts.filter { !$0.seen }
+        if unread.count >= Self.unreadLimit,
+           let total = try? db.first("SELECT COUNT(*) FROM alerts WHERE seen = 0 AND \(Self.availableAlerts)", availableWatchIDs(except: waiting), map: { $0.int(0) }) { return total }
+        return unread.count { !($0.watchID.map(waiting.contains) ?? false) }
     }
 
     private func insertAlert(_ draft: AlertDraft, watch: Int?, _ now: Date) throws -> Int {

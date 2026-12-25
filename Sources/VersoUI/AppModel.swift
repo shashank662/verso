@@ -262,7 +262,7 @@ public final class AppModel {
         case .ideas: store.ideas.count
         case .tasks: store.issues.count { $0.completedAt == nil }
         case .reminders: store.reminders.count
-        case .watch: alerts.count { !$0.seen }
+        case .watch: store.unreadAlerts(butOf: waitingWatches)
         case .done: 0
         case .ask: store.chats.count { $0.isUnread }
         }

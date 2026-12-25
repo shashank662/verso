@@ -1071,6 +1071,7 @@ extension Drive {
 /// What is said must arrive, whatever happens in between.
 extension Drive {
     static func lasting() async throws {
+        try await unansweredAlert()
         try await goodNewsOnReturn()
         let home = Home(root: FileManager.default.temporaryDirectory.appending(path: "verso-check-\(UUID().uuidString)", directoryHint: .isDirectory))
         func open() async throws -> Controller {
@@ -1225,4 +1226,25 @@ extension Drive {
         finish(controller)
         expect(Motion.running == 0, "nothing is left running")
     }
+
+    private static func unansweredAlert() async throws {
+        let line = PretendPhone(), controller = try await makeController(demo: false, secrets: PhoneSecrets(), pushover: line), store = controller.store
+        (controller.prefs.usesBubble, controller.prefs.wrapsUp) = (true, false)
+        controller.start(); await pause(200)
+        (controller.phone.user, controller.phone.token) = codes
+        controller.phone.connect()
+        await eventually("the phone is connected") { controller.phone.isOn && !controller.phone.isBusy }
+        let backup = store.addWatch(name: "Backup", source: .hook(key: "backup"), rule: .everything) ?? 0, log = store.addWatch(name: "Log", source: .hook(key: "log"), rule: .everything) ?? 0
+        guard let alert = store.record(backup, state: WatchState(), draft: AlertDraft(title: "The backup failed", body: "", level: .warning), now: .now.addingTimeInterval(-3600)) else { return finish(controller) }
+        controller.announce([alert]); await pause(300)
+        expect(controller.notes.count == 1, "(it waits for an answer)")
+        for i in 0..<205 { var quiet = AlertDraft(title: "Line \(i)", body: ""); quiet.silent = true; store.record(log, state: WatchState(), draft: quiet) }
+        await pause(500)
+        expect(controller.notes.map(\.title) == ["The backup failed"], "what nobody has answered stays, however much is listed quietly after it", "\(controller.notes.map(\.title)), alerts in the list: \(store.alerts.count), in the database: \((try? store.db.first("SELECT COUNT(*) FROM alerts WHERE title = 'The backup failed' AND seen = 0") { $0.int(0) }) ?? nil ?? -1)")
+        controller.idleTime = { 500 }
+        controller.phone.look()
+        await eventually("the iPhone still gets the older alert") { line.got.last?.title == "The backup failed" }
+        finish(controller)
+    }
+
 }

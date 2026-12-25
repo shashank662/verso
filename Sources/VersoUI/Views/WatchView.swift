@@ -17,7 +17,7 @@ struct WatchView: View {
             WatchEditor(draft: Binding { model.editingWatch ?? WatchDraft(kind: .price) } set: { if model.editingWatch != nil { model.editingWatch = $0 } }, model: model)
         } else {
             VStack(spacing: 0) {
-                let alerts = model.alerts, unseen = alerts.count { !$0.seen }
+                let alerts = model.alerts, unseen = model.count(of: .watch)
                 HStack(spacing: 6) {
                     PageSwitch(pages: [("Watching", model.store.watches.count, false), ("Alerts", unseen > 0 ? unseen : alerts.count, unseen > 0)],
                                selected: model.watchPage == .list ? 0 : 1) { page in

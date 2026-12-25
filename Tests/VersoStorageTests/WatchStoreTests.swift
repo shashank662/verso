@@ -144,11 +144,13 @@ final class WatchStoreTests: HomeTest {
     @Test func alerts() throws {
         let store = try openStore(), id = try #require(store.addWatch(name: "n", source: page, rule: .changes))
         for i in 0..<520 { store.record(id, state: WatchState(), draft: AlertDraft(title: "\(i)", body: ""), now: thisSecond + Double(i)) }
-        #expect(store.alerts.count == 200 && store.alerts.first?.title == "519")
+        #expect(store.alerts.count == Store.unreadLimit && store.alerts.first?.title == "519")
+        #expect(store.unreadAlerts(butOf: []) == 520)
+        #expect(store.unreadAlerts(butOf: [id]) == 0)
         store.tidy()
         #expect(try store.db.first("SELECT COUNT(*) FROM alerts") { $0.int(0) } == 500)
         store.markAlertsSeen()
-        #expect(store.alerts.allSatisfy { $0.seen })
+        #expect(store.alerts.count == 200 && store.alerts.allSatisfy { $0.seen })
         #expect(try store.db.first("SELECT COUNT(*) FROM alerts WHERE seen = 0") { $0.int(0) } == 0)
         let last = store.alerts[0].id
         store.clearAlerts()
