@@ -201,9 +201,20 @@ struct Hands {
         guard let event = press(characters, code: code, modifiers) else { return }
         if modifiers.contains(.command) {
             // AppKit offers these to the window that has the keyboard first, then to the menu.
-            if characters == "a" { window.firstResponder?.tryToPerform(#selector(NSText.selectAll(_:)), with: nil) } else { _ = window.performKeyEquivalent(with: event) }
+            if characters == "a" { await selectAll(); return }
+            _ = window.performKeyEquivalent(with: event)
         } else { NSApp.postEvent(event, atStart: false) }
         try? await Task.sleep(for: .milliseconds(100))
+    }
+
+    /// A field that has just got the keyboard clears the selection macOS makes in it. For a tenth of a second that also hits
+    /// somebody's own, and only a test is that fast. So this asks once more, as a person would.
+    private func selectAll() async {
+        for _ in 0..<2 {
+            window.firstResponder?.tryToPerform(#selector(NSText.selectAll(_:)), with: nil)
+            try? await Task.sleep(for: .milliseconds(100))
+            guard let field = window.firstResponder as? NSTextView, field.selectedRange().length < (field.string as NSString).length else { return }
+        }
     }
 
     /// Types into whichever field has the keyboard, the way the input system hands over finished characters. With no field

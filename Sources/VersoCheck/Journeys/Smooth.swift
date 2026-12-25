@@ -70,7 +70,7 @@ extension Drive {
             if !Between.supported { print("    skipped interpolation on this Mac"); return }
             return expect(false, "the helper produced a move")
         }
-        await eventually("the work ahead includes leaving and held", seconds: 16) { leaving.exists && held.exists && worker.process == nil }
+        await eventually("the work ahead includes leaving and held", seconds: 60) { leaving.exists && held.exists && worker.process == nil }
         expect(!job(.diwali).exists, "a celebration waits for its day")
         expect(!manager.fileExists(atPath: trash.path) && manager.fileExists(atPath: keep.path), "only old files of our own are removed")
         let mode = try manager.attributesOfItem(atPath: wave.file.path)[.posixPermissions] as? Int

@@ -255,22 +255,16 @@ final class WatchEngineTests: HomeTest {
     // MARK: Many at once
 
     @Test func neverMoreThanFourAtOnce() async throws {
-        let rig = try rig(), gate = Gate()
-        defer { gate.open(); rig.engine.stop() }
-        var held = Reply.text(#"{"v": 1}"#)
-        held.gate = gate
+        let rig = try rig(), room = Room()
+        defer { rig.engine.stop() }
+        rig.server.answer { _ in room.visit(); return .text(#"{"v": 1}"#) }
         for i in 0..<16 {
-            pages["/\(i)"] = held
             // Several names for one server, because connections per name are limited as well.
             _ = try watch(rig, "\(i)", .json(url: rig.server.url("/\(i)", host: ["127.0.0.1", "localhost", "localhost.", "127.1"][i % 4]), path: "v"))
         }
         rig.engine.start()
-        await eventually("four are being asked: \(rig.sofar)") { rig.server.requests.count >= 4 }
-        // Nobody has an answer yet, so a fifth would come now.
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(rig.server.requests.count == 4)
-        gate.open()
         await eventually("all have been checked: \(rig.sofar)") { rig.store.watches.allSatisfy { $0.state.value == "1" } }
+        #expect(room.most == 4)
         #expect(rig.server.requests.count == 16)
     }
 
@@ -866,3 +860,24 @@ final class WatchEngineTests: HomeTest {
 }
 
 private typealias Reply = TestServer.Reply
+
+/// Requests wait in here until there are four, and then a moment longer, so that a fifth would be seen. However busy the Mac is,
+/// none of that needs the main thread.
+private final class Room: @unchecked Sendable {
+    private let door = NSCondition()
+    private var inside = 0, peak = 0
+    var most: Int { door.withLock { peak } }
+
+    func visit() {
+        door.withLock {
+            inside += 1
+            peak = max(peak, inside)
+            door.broadcast()
+            let patience = Date.now + 5
+            while peak < 4, door.wait(until: patience) {}
+            let moment = Date.now + 0.1
+            while door.wait(until: moment) {}
+            inside -= 1
+        }
+    }
+}
