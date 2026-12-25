@@ -157,7 +157,7 @@ public final class Preferences {
         }
     }
     /// What Verso still has to say or is waiting for an answer to, so that quitting in the middle loses nothing.
-    struct Unanswered: Codable, Hashable { var alert: Int?; var reminder: Int?; var rang: String?; var mention: String?; var answer: Int?; var warning: SpeechNote.Warning? }
+    struct Unanswered: Codable, Hashable { var alert: Int?; var reminder: Int?; var rang: String?; var mention: String?; var answer: Int?; var warning: SpeechNote.Warning?; var work: WorkNews? }
     private(set) var unanswered: [Unanswered]
 
     /// Never say that a reminder has rung if the note about it couldn’t be saved.

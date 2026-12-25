@@ -650,7 +650,25 @@ public final class AppModel {
 
     /// When it is the turn of what belongs to one part of the day, such as private mail. nil while it is.
     func opens(_ profile: Profile?, after now: Date = .now) -> Date? { profile.flatMap { prefs.calendarChoices.opens($0, after: now, chosen: calendars.chosen, calendar: calendar) } }
-    func opens(_ watch: Watch, after now: Date = .now) -> Date? { opens(profile(of: watch), after: now) }
+    func rest(_ source: WatchSource, at now: Date = .now) -> Date? {
+        source.belongsToWork ? prefs.calendarChoices.restsUntil(at: now, calendar: calendar) : nil
+    }
+
+    func opens(_ watch: Watch, after now: Date = .now) -> Date? {
+        rest(watch.source, at: now) ?? opens(profile(of: watch), after: now)
+    }
+
+    func returning(_ watch: Watch, at now: Date = .now) -> Bool {
+        let choices = prefs.calendarChoices
+        guard choices.restsOnDaysOff, watch.source.belongsToWork, let checked = watch.checkedAt else { return false }
+        let today = Due(now, hasTime: false, calendar: calendar)
+        return choices.daysOff.contains { day in
+            guard day.last <= today else { return false }
+            let end = day.part == .first ? choices.hours(on: day.last, calendar)?.lowerBound : nil
+            let back = end ?? day.last.adding(days: 1, calendar: calendar).startOfDay(calendar: calendar)
+            return checked < back && back <= now
+        }
+    }
     func value(of watch: Watch) -> String? {
         guard opens(watch, after: max(now, .now)) == nil, watch.rule != .outage || watch.state.holds != true else { return nil }
         return watch.state.value
@@ -668,7 +686,9 @@ public final class AppModel {
     func clearAlerts(_ ids: Set<Int>) { store.clearAlerts(on: ids, butOf: waitingWatches) }
 
     /// Whether any watch cares.
-    var hasTimedWatches: Bool { store.watches.contains { profile(of: $0) != nil } }
+    var hasTimedWatches: Bool {
+        store.watches.contains { profile(of: $0) != nil || $0.source.belongsToWork && !prefs.calendarChoices.daysOff.isEmpty }
+    }
     func isTimed(_ alert: Alert) -> Bool { store.watches.contains { $0.id == alert.watchID && profile(of: $0) != nil } }
     private func profile(of watch: Watch) -> Profile? {
         switch watch.source {
@@ -681,7 +701,8 @@ public final class AppModel {
     /// The next moment at which one part of the day is over and the other begins, if anything here depends on that.
     var nextTurn: Date {
         guard hasTimedWatches else { return .distantFuture }
-        return [Profile.work, .personal].compactMap { opens($0) }.min() ?? .distantFuture
+        let turn = [Profile.work, .personal].compactMap { opens($0) }.min() ?? .distantFuture
+        return min(turn, prefs.calendarChoices.restsUntil(at: .now, calendar: calendar) ?? .distantFuture)
     }
 
     /// “Mon to Fri, 9:30 AM to 6:45 PM”. nil without any.

@@ -21,6 +21,12 @@ public final class WatchEngine {
     /// When it is the turn of a watch that belongs to one part of the day, such as private mail. nil while it is.
     public var opens: (Watch) -> Date? = { _ in nil }
 
+    /// Leave also applies to first checks and retries. Ordinary mail hours do not.
+    public var resting: (Watch) -> Bool = { _ in false }
+    public var returning: (Watch) -> Bool = { _ in false }
+    public var welcomeBack: (([Alert], [WorkNews]) -> Void)?
+    private var caughtUp = [Int: WorkNews]()
+
     static let maxAtOnce = 4
     /// An alert waits at most this long for the other checks of its pass. With slow servers there may always be one running.
     var longestWait: TimeInterval = 10
@@ -163,10 +169,16 @@ public final class WatchEngine {
 
     /// When it may look again because of the time of day, if that isn't now. The very first look says nothing and only learns what
     /// is there, so it doesn't wait, and neither does one that has to find out whether it works again.
-    public func waits(_ watch: Watch) -> Date? { watch.state.seenItems == nil || watch.state.failures > 0 ? nil : opens(watch) }
+    public func waits(_ watch: Watch) -> Date? { !resting(watch) && (watch.state.seenItems == nil || watch.state.failures > 0) ? nil : opens(watch) }
 
     /// The hours that belong to work were changed, or somebody says that it is something else now.
-    public func hoursChanged() { if isActive { runDue() } }
+    public func hoursChanged() {
+        guard isActive else { return }
+        for watch in store.watches where running[watch.id] != nil && resting(watch) {
+            running.removeValue(forKey: watch.id)?.work.cancel()
+        }
+        runDue()
+    }
 
     private func runDue(now: Date = .now) {
         guard isActive else { return }
@@ -212,6 +224,7 @@ public final class WatchEngine {
                     return CheckResult.unreadable("Its token can’t be read from the Keychain right now")
                 }
                 if watch.hasHeaders, headers.isEmpty { return .unreadable("Its token is missing from the Keychain. Open this watch to enter it again") }
+                guard !Task.isCancelled else { return .offline }
                 return await checker.check(watch.source, headers: headers, etag: etag, known: watch.state)
             }
             started += 1
@@ -232,7 +245,14 @@ public final class WatchEngine {
         let saved = Set(store.alerts.map(\.id))
         let alerts = found.filter { saved.contains($0.id) }
         found = []
-        if !alerts.isEmpty { announce(alerts) }
+        let back = alerts.filter { caughtUp[$0.id] != nil }
+        let kinds = back.compactMap { caughtUp[$0.id] }
+        caughtUp = [:]
+        if back.count > 3, let welcomeBack {
+            welcomeBack(back, kinds)
+            let others = alerts.filter { !back.contains($0) }
+            if !others.isEmpty { announce(others) }
+        } else if !alerts.isEmpty { announce(alerts) }
     }
 
     private func finished(_ started: Watch, _ result: CheckResult, _ number: Int) {
@@ -240,7 +260,7 @@ public final class WatchEngine {
         running[started.id] = nil
         // Edited, paused or deleted while the check was under way: the answer is to a question nobody is asking any more.
         if let watch = store.watches.first(where: { $0.id == started.id }), watch.source == started.source, watch.rule == started.rule,
-           watch.headerVersion == started.headerVersion, !watch.paused {
+           watch.headerVersion == started.headerVersion, !watch.paused, !resting(watch) {
             apply(result, to: watch)
             if watch.source.forge != nil { checkedForge?() }
         }
@@ -259,15 +279,30 @@ public final class WatchEngine {
             }
         }
         let opened = watch.source.forge != nil || watch.source.isNotion ? store.openedRequests : [:]
-        let (state, draft) = WatchJudge.judge(watch, result, previousText: previous, now: now, opened: opened, calendar: store.calendar)
+        var fresh = [News]()
+        var (state, draft) = WatchJudge.judge(watch, result, previousText: previous, now: now, opened: opened, calendar: store.calendar, fresh: &fresh)
+        let back = returning(watch) || watch.state.catchingUp == true
+        if back {
+            switch result {
+            case .same, .found: state.catchingUp = nil
+            default: state.catchingUp = true
+            }
+        }
         // An answer that was judged to be no answer, such as an empty page, must not replace the text to compare with.
         if state.digest == watch.state.digest { text = nil }
         // Never right away again, whatever interval was asked for.
         var delay = max(1, WatchJudge.delay(after: result, for: watch, state: state))
         if ProcessInfo.processInfo.isLowPowerModeEnabled { delay *= 2 }
-        let alert = store.record(watch.id, state: state, draft: draft, sample: sample, text: text, next: now.addingTimeInterval(delay), now: now)
-        guard let alert, draft?.silent != true, !isMuted(watch, now) else { return }
-        found.append(alert)
+        // On returning, keep each link and set of to-dos in the list, even when the bubble only gives totals.
+        let drafts = back && draft != nil && !fresh.isEmpty ? fresh.map(\.alert) : draft.map { [$0] } ?? []
+        let saved = store.record(watch.id, state: state, drafts: drafts, sample: sample, text: text, next: now.addingTimeInterval(delay), now: now)
+        guard !saved.isEmpty, draft?.silent != true, !isMuted(watch, now) else { return }
+        if back {
+            for (index, alert) in saved.reversed().enumerated() {
+                caughtUp[alert.id] = WorkNews(watch.source, index < fresh.count ? fresh[fresh.count - 1 - index] : nil)
+            }
+        }
+        found += saved
         if patience == nil {
             patience = Task { [weak self, longestWait] in
                 try? await Task.sleep(for: .seconds(longestWait))

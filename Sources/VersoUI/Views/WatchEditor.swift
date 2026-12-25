@@ -399,7 +399,9 @@ struct WatchEditor: View {
                 catch { if current() { result = .offline }; return }
             }
             guard let source = draft.source else { return }
+            if model.rest(source) != nil { result = .unreadable("It’s a day off. Try again when work starts"); return }
             let checked = await checker.check(source, headers: draft.headers)
+            if model.rest(source) != nil { return }
             if current() { result = checked }
         }
     }

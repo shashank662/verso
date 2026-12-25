@@ -309,6 +309,9 @@ public final class Controller {
         connectPhone()
         engine.announce = { [weak self] in self?.announce($0) }
         engine.opens = { [weak self] in self?.model.opens($0) }
+        engine.resting = { [weak self] in self?.model.rest($0.source) != nil }
+        engine.returning = { [weak self] in self?.model.returning($0) == true }
+        engine.welcomeBack = { [weak self] alerts, kinds in self?.whileAway(alerts, kinds) }
         engine.added = { [weak self] in self?.scriptsAdded($0) }
         engine.connect = { [weak self] event in
             guard let self else { return }
@@ -1641,7 +1644,10 @@ public final class Controller {
             if case .repaired = warning, store.recoveryNote != nil { continue }
             warn(warning)
         }
-        let alerts = left.compactMap { entry in store.alerts.first { $0.id == entry.alert && !$0.seen } }
+        let waiting = left.compactMap { entry in store.alerts.first { $0.id == entry.alert && !$0.seen }.map { ($0, entry.work) } }
+        let back = waiting.filter { $0.1 != nil }
+        if !back.isEmpty { whileAway(back.map(\.0), back.compactMap(\.1)) }
+        let alerts = waiting.filter { $0.1 == nil }.map(\.0)
         let reminders = left.compactMap { entry in store.reminders.first { $0.id == entry.reminder && !isOver($0.id, entry.rang ?? "") } }
         tell(alerts)
         if reminders.count > 3 { say(ringing(reminders)) } else { reminders.forEach { say(ringing([$0])) } }
@@ -1664,6 +1670,14 @@ public final class Controller {
     private func summary(of alerts: [Alert]) -> SpeechNote {
         SpeechNote(title: "\(alerts.count) things happened", text: alerts.prefix(4).map(\.title).joined(separator: "\n"), mood: alerts.contains { $0.level == .warning } ? .late : nil, choices: [.init(title: "Show me", isMain: true) { [weak self] in self?.showPanel(alerts: true) }],
                    lasts: alerts.allSatisfy { $0.level == .good } ? Self.goodNewsLasts : nil, alerts: alerts.map(\.id))
+    }
+
+    private func whileAway(_ alerts: [Alert], _ kinds: [WorkNews]) {
+        var note = SpeechNote(title: "While you were off", text: WorkNews.summary(kinds), choices: [
+            .init(title: "Show me", isMain: true) { [weak self] in self?.showPanel(alerts: true) }
+        ], alerts: alerts.map(\.id))
+        note.work = kinds
+        if isLeaving { notes.append(note) } else { say(note) }
     }
 
     func announce(_ all: [Alert]) {
@@ -1858,6 +1872,7 @@ public final class Controller {
             if model.openToday(at: now).isEmpty { prefs.wrappedUpDay = WrapUp.day(now, store.calendar) } else { wrapUp(now: now) }
         }
         lookAtCalendars()
+        model.pins?.hoursChanged()
         // What was private during work can go to the iPhone after it.
         phone.lookSoon()
         planReminders()

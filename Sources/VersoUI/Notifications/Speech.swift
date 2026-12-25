@@ -34,6 +34,7 @@ struct SpeechNote: Identifiable, Equatable {
     var reminders: [Reminder] = []
     /// The alerts this is about.
     var alerts: [Int] = []
+    var work: [WorkNews] = []
     /// What it says from the calendars. It is only there for as long as that may be said: not when it is over or deleted, and
     /// nothing personal while work is on.
     var mentions: [Mention] = []
@@ -53,7 +54,7 @@ struct SpeechNote: Identifiable, Equatable {
 
     func unanswered(in calendar: Calendar) -> [Preferences.Unanswered] {
         if let warning { return [.init(warning: warning)] }
-        if !alerts.isEmpty { return alerts.map { .init(alert: $0) } }
+        if !alerts.isEmpty { return alerts.enumerated().map { .init(alert: $0.element, work: work.indices.contains($0.offset) ? work[$0.offset] : nil) } }
         return reminders.map { reminder in
             let when = reminder.snoozedUntil ?? reminder.due?.date(calendar: calendar)
             return .init(reminder: reminder.id, rang: when.map { Due($0, hasTime: true, calendar: calendar).text })

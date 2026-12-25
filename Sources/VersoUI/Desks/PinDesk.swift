@@ -101,7 +101,9 @@ final class PinDesk {
         return source
     }
 
-    var visible: [Pin] { prefs.pins.filter { watch($0.server) != nil } }
+    private var rests: Bool { prefs.calendarChoices.restsUntil(at: clock(), calendar: store.calendar) != nil }
+    func hoursChanged() { if rests { cancel(); picking = nil } }
+    var visible: [Pin] { rests ? [] : prefs.pins.filter { watch($0.server) != nil } }
     private func reading(_ pin: Pin) -> Reading? {
         guard let reading = readings[pin], let watch = watch(pin.server), watch.id == reading.watch, watch.headerVersion == reading.version else { return nil }
         return reading
@@ -136,7 +138,7 @@ final class PinDesk {
         work = Task {
             await withTaskGroup(of: (Watch, Pin.Answers).self) { group in
                 for (server, pins) in groups {
-                    guard let watch = watch(server) else { continue }
+                    guard !rests, let watch = watch(server) else { continue }
                     let source = source(watch)
                     group.addTask { (watch, await source.look(pins)) }
                 }
@@ -213,7 +215,7 @@ final class PinDesk {
     func hasList(_ account: Account) -> Bool { lists.keys.contains { $0.account == account } }
 
     private func current(_ key: Account) -> Bool {
-        !Task.isCancelled && !asleep && picking == key.server && account(key.server) == key
+        !Task.isCancelled && !asleep && !rests && picking == key.server && account(key.server) == key
     }
 
     func people(_ key: Account) async {

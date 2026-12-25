@@ -144,6 +144,8 @@ public struct WatchState: Hashable, Codable, Sendable {
     /// When an inbox was looked into the last time.
     public var lookedAt: Date?
     public var recentAlerts: [Date] = []
+    /// A failed first look after leave still has to catch up.
+    var catchingUp: Bool?
 
     public init() {}
 
@@ -226,6 +228,11 @@ public enum WatchJudge {
 
     /// `previousText` is the full text seen last time, used to point out what changed on a long page.
     public static func judge(_ watch: Watch, _ result: CheckResult, previousText: String? = nil, now: Date, opened: [String: Date] = [:], calendar: Calendar = .current) -> (WatchState, AlertDraft?) {
+        var fresh = [News]()
+        return judge(watch, result, previousText: previousText, now: now, opened: opened, calendar: calendar, fresh: &fresh)
+    }
+
+    static func judge(_ watch: Watch, _ result: CheckResult, previousText: String?, now: Date, opened: [String: Date], calendar: Calendar, fresh: inout [News]) -> (WatchState, AlertDraft?) {
         var state = watch.state
         var draft: AlertDraft?
         switch result {
@@ -236,7 +243,7 @@ public enum WatchJudge {
             if watch.rule == .outage { draft = recovered(watch, &state, now) }
             clearProblem(&state)
         case .found(let seen):
-            draft = found(seen, watch, &state, previousText, now, opened, calendar.gregorian)
+            draft = found(seen, watch, &state, previousText, now, opened, calendar.gregorian, &fresh)
         case .down(let reason, _):
             let wasReported = state.problemReported
             draft = failed(reason, isOutage: watch.rule == .outage, watch, &state, now)
@@ -284,7 +291,7 @@ public enum WatchJudge {
 
     // MARK: A good check
 
-    private static func found(_ seen: Finding, _ watch: Watch, _ state: inout WatchState, _ previousText: String?, _ now: Date, _ opened: [String: Date], _ calendar: Calendar) -> AlertDraft? {
+    private static func found(_ seen: Finding, _ watch: Watch, _ state: inout WatchState, _ previousText: String?, _ now: Date, _ opened: [String: Date], _ calendar: Calendar, _ freshNews: inout [News]) -> AlertDraft? {
         // "1e999" is infinite. That is no number to compare with, and the state could not be saved with it.
         let measured = seen.number.flatMap { $0.isFinite ? $0 : nil }
         // Settle first whether this is a usable answer at all. If not, it counts as a failed check and changes nothing else.
@@ -392,7 +399,7 @@ public enum WatchJudge {
                     state.seenItems = []    // The page snapshot and Talk already know what is new.
                     return Notion.alert(news, old: old.notion, state: &state, now: now, calendar: calendar)
                 }
-                return announce(news, watch, seen, old, &state, now)
+                return announce(news, watch, seen, old, &state, now, &freshNews)
             }
             guard let items = seen.items else { return nil }
             let before = old.seenItems ?? [], known = Set(before)
@@ -412,7 +419,7 @@ public enum WatchJudge {
     }
 
     /// Reports what was not there before.
-    private static func announce(_ news: [News], _ watch: Watch, _ seen: Finding, _ old: WatchState, _ state: inout WatchState, _ now: Date) -> AlertDraft? {
+    private static func announce(_ news: [News], _ watch: Watch, _ seen: Finding, _ old: WatchState, _ state: inout WatchState, _ now: Date, _ freshNews: inout [News]) -> AlertDraft? {
         let forge = watch.source.forge
         let changed = forge != nil && (old.gitlab?.account != state.gitlab?.account || old.github?.account.lowercased() != state.github?.account.lowercased())
         if changed { state.recentAlerts = [] }
@@ -441,7 +448,12 @@ public enum WatchJudge {
         let fresh = all.filter { item in
             advances.contains(item.id) || !item.isLate && (!known.contains(item.id) || forge == .github && item.id.hasPrefix("todo-review-"))
         }
-        if case .mail = watch.source { return Mail.alert(for: fresh, inbox: seen.link) }
+        if case .mail = watch.source {
+            var threads = Set<String>()
+            freshNews = fresh.filter { !$0.alert.title.isEmpty && ($0.alert.link.map { threads.insert($0).inserted } ?? true) }
+            return Mail.alert(for: fresh, inbox: seen.link)
+        }
+        if !changed { freshNews = fresh }
         guard let forge else { return fresh.first?.alert }
         // The same goes for somebody else's token.
         return changed ? nil : GitLab.alert(for: fresh, forge: forge)

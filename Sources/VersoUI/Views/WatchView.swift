@@ -118,6 +118,12 @@ struct WatchRow: View {
     private var status: (color: Color, text: String) {
         if model.resumeAfterCrash != nil { return (Theme.ink3, "Not watching") }
         if watch.paused { return (Theme.ink3, "Paused") }
+        if let back = model.rest(watch.source) {
+            let day = model.calendar.isDate(back, inSameDayAs: model.now)
+            let style = Date.FormatStyle(calendar: model.calendar, timeZone: model.calendar.timeZone)
+            let when = day ? Due.clock(back, calendar: model.calendar) : back.formatted(style.weekday(.wide))
+            return (Theme.ink2, "Rests until \(when)")
+        }
         if watch.rule == .outage, watch.state.holds == true { return (Theme.late, "Down: \(watch.state.problem ?? "not answering")") }
         if let problem = watch.state.problem, watch.state.failures > 0 { return (Theme.warn, problem) }
         if let muted = watch.mutedUntil, muted > model.now { return (Theme.ink3, "Muted until \(Due.clock(muted, calendar: model.calendar))") }
