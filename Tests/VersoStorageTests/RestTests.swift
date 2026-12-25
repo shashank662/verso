@@ -11,7 +11,7 @@ final class RestTests: HomeTest {
         func look(_ address: String, password: String, picks: MailPicks, known: Set<String>?) async throws(MailTrouble) -> MailLook {
             calls += 1
             while slow && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
-            let mails = (1...8).map { Mail(id: "\($0)", thread: "\($0)", sender: "Team", subject: "Note \($0)", date: .now) }
+            let mails = (1...8).reversed().map { Mail(id: "\($0)", thread: "\($0)", sender: "Team", subject: "Note \($0)", date: .now) }
             return MailLook(ids: mails.map(\.id), mails: mails)
         }
     }
@@ -48,10 +48,38 @@ final class RestTests: HomeTest {
         off = false; engine.hoursChanged()
         await eventually("all eight arrive") { counts.count == 1 }
         #expect(counts == ["8 mails"] && store.alerts.count == 8)
-        #expect(try Store(home: home).alerts.count == 8)
+        #expect(try Store(home: home).alerts.map(\.body) == (1...8).reversed().map { "Note \($0)" })
         engine.checkNow(id)
         await eventually("the same answer changes nothing") { !engine.isChecking(id) }
         #expect(counts.count == 1 && store.alerts.count == 8)
+    }
+
+    @Test func theNewestFiftyKeepTheirLinksAndKinds() throws {
+        let store = try openStore(), engine = WatchEngine(store: store, secrets: MemorySecrets())
+        let server = "https://example.invalid"
+        var state = WatchState()
+        state.seenItems = []
+        state.gitlab = GitLabMemory(account: "team")
+        let id = try #require(store.addWatch(name: "Build", source: .gitlab(server: server), rule: .everything, state: state))
+        var finding = Finding(value: "Updates")
+        finding.gitlab = state.gitlab
+        finding.news = (1...60).reversed().map { i in
+            let link = i == 60 ? "example.invalid/a" : i == 59 ? server + "/59" : "https://user:pw@example.invalid/\(i)"
+            return News(id: i.isMultiple(of: 2) ? "\(i)" : "comments-\(i)", alert: AlertDraft(title: "News \(i)", body: "Details", link: link))
+        }
+        let watch = try #require(store.watches.first { $0.id == id })
+        var back = [Alert](), kinds = [WorkNews]()
+        engine.welcomeBack = { back = $0; kinds = $1 }
+        engine.apply(WatchEngine.compare(.found(finding), .init(watch: watch, previous: nil, opened: [:], calendar: store.calendar, isBack: true)), to: watch)
+        engine.stop()
+        #expect(store.alerts.map(\.title) == (11...60).reversed().map { "News \($0)" })
+        #expect(store.alerts.last?.body == "Details\n10 older alerts aren’t shown.")
+        #expect(store.alerts.allSatisfy { $0.link == ($0.title == "News 59" ? server + "/59" : server) })
+        #expect(back.count == 50 && kinds.count == 50)
+        for (alert, kind) in zip(back, kinds) {
+            let number = try #require(Int(alert.title.dropFirst(5)))
+            #expect(kind == (number.isMultiple(of: 2) ? .pipeline : .comment))
+        }
     }
 
     @Test func aCheckByHandAnswersQuietly() async throws {

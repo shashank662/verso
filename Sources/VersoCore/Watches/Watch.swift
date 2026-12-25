@@ -269,12 +269,15 @@ public enum WatchJudge {
         }
         if var alert = draft {
             if watch.source.isNotion, state.problem == Notion.expired { alert.link = Notion.tokens }
-            if watch.source.address != nil {
-                alert.link = (alert.link.flatMap(Fetcher.webLink) ?? watch.source.link.flatMap(Fetcher.webLink))?.absoluteString
-            } else { alert.link = alert.link ?? watch.source.link }
+            alert.link = link(alert.link, for: watch.source)
             draft = limit(alert, &state, now, perHour: watch.source.forge == nil ? alertsPerHour : ownAlertsPerHour)
         }
         return (state, draft)
+    }
+
+    static func link(_ link: String?, for source: WatchSource) -> String? {
+        guard source.address != nil else { return link ?? source.link }
+        return (link.flatMap(Fetcher.webLink) ?? source.link.flatMap(Fetcher.webLink))?.absoluteString
     }
 
     /// Seconds until the next check. Slows down while something is failing, so a dead server is not hammered.

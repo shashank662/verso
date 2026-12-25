@@ -333,13 +333,25 @@ public final class WatchEngine {
         // Never right away again, whatever interval was asked for.
         var delay = max(1, verdict.delay)
         if ProcessInfo.processInfo.isLowPowerModeEnabled { delay *= 2 }
-        // On returning, keep each link and set of to-dos in the list, even when the bubble only gives totals.
-        let drafts = verdict.isBack && draft != nil && !fresh.isEmpty ? fresh.map(\.alert) : draft.map { [$0] } ?? []
+        // Newest first in the feed and on screen. For equal times the last insert comes first.
+        var drafts = draft.map { [$0] } ?? []
+        if verdict.isBack, draft != nil, !fresh.isEmpty {
+            drafts = fresh.prefix(Store.perWatch).reversed().map { item in
+                var alert = item.alert
+                alert.link = WatchJudge.link(alert.link, for: watch.source)
+                return alert
+            }
+            let older = fresh.count - drafts.count
+            if older > 0 {
+                if !drafts[0].body.isEmpty { drafts[0].body += "\n" }
+                drafts[0].body += older == 1 ? "1 older alert isn’t shown." : "\(older) older alerts aren’t shown."
+            }
+        }
         let saved = store.record(watch.id, state: verdict.state, drafts: drafts, sample: verdict.sample, text: verdict.text, next: now.addingTimeInterval(delay), now: now)
         guard !saved.isEmpty, draft?.silent != true, !resting(watch), !isMuted(watch, now) else { return }
         if verdict.isBack {
             for (index, alert) in saved.reversed().enumerated() {
-                caughtUp[alert.id] = WorkNews(watch.source, index < fresh.count ? fresh[fresh.count - 1 - index] : nil)
+                caughtUp[alert.id] = WorkNews(watch.source, index < fresh.count ? fresh[index] : nil)
             }
         }
         found += saved
