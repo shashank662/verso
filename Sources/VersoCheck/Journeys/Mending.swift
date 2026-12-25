@@ -280,6 +280,24 @@ extension Drive {
         let ahead = Reminder(id: 1, title: "", due: Due(Date.now.addingTimeInterval(86400 * 2), hasTime: true, calendar: calendar))
         expect(Snooze.choices(for: ahead, now: .now, calendar: calendar).isEmpty, "and nothing is put off to an earlier time")
 
+        // A restart can fall between ticking a note off and hearing its words.
+        if let done = store.addVoice(file: "finished.m4a", duration: 1, peaks: []),
+           let deleted = store.addVoice(file: "deleted.m4a", duration: 1, peaks: []) {
+            store.finishIdea(done)
+            store.delete(.idea(deleted))
+            let back = try await makeController(demo: false, at: store.home)
+            back.prefs.transcribes = true
+            var heard: [String] = []
+            back.voice.read = { file, _ in heard.append(file.lastPathComponent); return "Restored words" }
+            await back.voice.pickUp()
+            await back.voice.pickUp()
+            expect(heard == ["finished.m4a"], "a finished note is heard once and a deleted one stays quiet")
+            expect(back.store.history(kind: .idea).contains { $0.itemID == done && $0.title == "Restored words" }, "the words show up in Done")
+            back.store.unfinishIdea(done)
+            expect(back.store.ideas.contains { $0.id == done && $0.body == "Restored words" }, "they come back with the note too")
+            back.stop()
+        }
+
         // Typed words are worth more than heard ones
         if let voice = store.addVoice(file: "none.m4a", duration: 1, peaks: []) {
             controller.voice.read = { _, _ in "heard" }

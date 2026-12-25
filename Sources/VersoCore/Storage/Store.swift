@@ -281,6 +281,20 @@ public final class Store {
         write { try db.run("UPDATE ideas SET pinned = ? WHERE id = ?", pinned, id); try loadIdeas() }
     }
 
+    /// Done has recordings too. Walk forward by id so that a failed save never retries the same file in a loop.
+    public func nextPendingRecording(after id: Int) -> (id: Int, file: String)? {
+        guard !isReadOnly else { return nil }
+        do {
+            return try db.first("""
+                SELECT id, audio_file FROM ideas WHERE id > ? AND transcript = 'pending'
+                AND deleted_at IS NULL AND audio_file IS NOT NULL ORDER BY id LIMIT 1
+                """, id) { ($0.int(0), $0.text(1)) }
+        } catch {
+            problem = "Unfinished voice notes couldn’t be checked. Verso will try again next time."
+            return nil
+        }
+    }
+
     /// A failed read must not make every recording look like an orphan.
     public func knownRecordings() -> Set<String>? {
         guard !isReadOnly else { return nil }

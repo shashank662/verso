@@ -140,16 +140,26 @@ public final class VoiceDesk {
     func pickUp() async {
         guard let known = store.knownRecordings() else { return }
         for file in VoiceFiles.orphans(in: store.home.voice, known: known) { _ = await keep(file, labels: ["recovered"]) }
-        for idea in store.ideas where idea.transcript == .pending { await transcribe(idea.id, automatically: true) }
+        var last = 0
+        while !Task.isCancelled, let note = store.nextPendingRecording(after: last) {
+            last = note.id
+            await transcribe(note.id, file: note.file, automatically: true)
+            await Task.yield()
+        }
     }
 
     @ObservationIgnored var read: (URL, Locale) async throws -> String = { try await Transcriber.transcribe($0, language: $1) }
 
     func transcribe(_ id: Int, automatically: Bool = false) async {
-        guard !store.isReadOnly, let idea = store.ideas.first(where: { $0.id == id }), let name = idea.audioFile, transcribing.insert(id).inserted else { return }
+        guard let name = store.ideas.first(where: { $0.id == id })?.audioFile else { return }
+        await transcribe(id, file: name, automatically: automatically)
+    }
+
+    private func transcribe(_ id: Int, file name: String, automatically: Bool) async {
+        guard !store.isReadOnly, !name.isEmpty, !name.contains("/"), !name.contains("\0"), transcribing.insert(id).inserted else { return }
         defer { transcribing.remove(id) }
         guard !automatically || prefs.transcribes else { store.setTranscript(id, .none); return }
-        store.setTranscript(id, .pending)
+        if !automatically { store.setTranscript(id, .pending) }
         do {
             let text = try await read(store.home.voice.appending(path: name), Locale(identifier: prefs.language))
             store.setTranscript(id, .done, text: text)
