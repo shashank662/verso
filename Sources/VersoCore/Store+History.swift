@@ -100,8 +100,7 @@ extension Store {
         return counts.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map { ($0.key, $0.value) }
     }
 
-    /// Reopens what an entry came from. Returns false when that no longer exists, or it is a repeating reminder that is
-    /// already back on its own.
+    /// A repeat belongs to that day. Putting it back would undo a later tick if the reminder has since stopped repeating.
     @discardableResult
     public func putBack(_ entry: HistoryEntry, now: Date = .now) -> Bool {
         let done: Bool? = write {
@@ -109,6 +108,7 @@ extension Store {
             case .idea:
                 guard try db.run("UPDATE ideas SET done_at = NULL WHERE id = ? AND deleted_at IS NULL", entry.itemID) == 1 else { return false }
             case .reminder:
+                guard try db.first("SELECT origin FROM history WHERE id = ?", entry.id, map: { $0.text(0) }) != "repeating" else { return false }
                 guard try db.run("UPDATE reminders SET completed_at = NULL WHERE id = ? AND completed_at IS NOT NULL AND deleted_at IS NULL", entry.itemID) == 1 else { return false }
             case .issue:
                 guard let issue = issue(entry.itemID), issue.completedAt != nil else { return false }

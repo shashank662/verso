@@ -118,7 +118,7 @@ struct HistoryRow: View {
     }
 
     private func putBack() {
-        model.say(model.store.putBack(entry) ? "Put back" : entry.kind == .reminder ? "This one repeats, so it’s already on your list" : "The original no longer exists")
+        model.say(model.store.putBack(entry) ? "Put back" : entry.kind == .reminder && !entry.tag.isEmpty ? "A single repeat can’t be put back" : "The original no longer exists")
     }
 
     /// Finished tasks keep their details, however old they are.

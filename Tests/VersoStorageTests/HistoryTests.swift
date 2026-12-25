@@ -61,6 +61,22 @@ final class HistoryTests: HomeTest {
         try expectScreenMatchesDisk(store)
     }
 
+    @Test func anEarlierRepeatCannotUndoTheLastTick() throws {
+        let store = try openStore()
+        let id = try #require(store.addReminder(title: "Water plants", due: day(0), repeats: .daily))
+        store.completeReminder(id)
+        let earlier = try #require(store.history().first)
+        var last = try #require(store.reminders.first)
+        last.repeats = .never
+        store.updateReminder(last)
+        store.completeReminder(id)
+        let entries = store.history()
+        #expect(!store.putBack(earlier))
+        #expect(store.reminders.isEmpty && store.history() == entries)
+        #expect(store.putBack(try #require(entries.first)))
+        #expect(store.reminders == [last] && store.history() == [earlier])
+    }
+
     @Test func finishingLateSkipsWhatWasMissed() throws {
         let store = try openStore()
         let id = try #require(store.addReminder(title: "x", due: day(-1000), repeats: .daily))
