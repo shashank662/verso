@@ -7,41 +7,50 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
     private var controller: Controller?
     private var signals: [any DispatchSourceSignal] = []
 
-    /// Two copies still launching can see each other. They must agree on which one stays.
-    static func yields(to other: pid_t, launched: Bool, own: pid_t) -> Bool {
-        other != own && (launched || other < own)
+    /// Two copies still launching can see each other. They must agree on which one stays. One that only asks to be moved never does.
+    static func yields(to other: pid_t, launched: Bool, needsMoving: Bool = false, own: pid_t) -> Bool {
+        other != own && !needsMoving && (launched || other < own)
     }
 
-    static func needsMoving(path: String, readOnly: Bool, customHome: Bool) -> Bool {
-        !customHome && (readOnly || path.contains("/AppTranslocation/"))
+    /// On a disk image, or in the place where macOS runs a fresh download, start at login would point to something that is gone
+    /// tomorrow.
+    static func needsMoving(path: String, readOnly: Bool) -> Bool { readOnly || path.contains("/AppTranslocation/") }
+    private static func needsMoving(_ app: URL) -> Bool {
+        let volume = try? app.resourceValues(forKeys: [.volumeIsReadOnlyKey])
+        return needsMoving(path: app.path, readOnly: volume?.volumeIsReadOnly == true)
+    }
+
+    /// Before anything is opened, and even if an installed copy is running.
+    private static func askToBeMoved() -> Never {
+        let app = NSApplication.shared, alert = NSAlert()
+        // With a place in the Dock it can be found again when another window covers it.
+        app.setActivationPolicy(.regular)
+        alert.messageText = "Move Verso to your Applications folder first"
+        alert.informativeText = "Then open it from there. It couldn’t start with your Mac from here."
+        alert.addButton(withTitle: "Quit")
+        // Once the right one is opened, that one ends this.
+        alert.window.preventsApplicationTerminationWhenModal = false
+        app.activate()
+        alert.runModal()
+        exit(0)
     }
 
     public static func main() {
-        let customHome = ProcessInfo.processInfo.environment["VERSO_HOME"] != nil
-        let bundle = Bundle.main.bundleURL
-        let readOnly = try? bundle.resourceValues(forKeys: [.volumeIsReadOnlyKey]).volumeIsReadOnly
-        // Explain even if an installed copy is running, before handing over to it or opening any data.
-        if needsMoving(path: bundle.path, readOnly: readOnly == true, customHome: customHome) {
-            let app = NSApplication.shared
-            // With a place in the Dock it can be found again when another window covers it.
-            app.setActivationPolicy(.regular)
-            let alert = NSAlert()
-            alert.messageText = "Move Verso to your Applications folder first"
-            alert.informativeText = "Then open it from there. It couldn’t start with your Mac from here."
-            alert.addButton(withTitle: "Quit")
-            app.activate()
-            alert.runModal()
-            exit(0)
-        }
+        let isTrial = ProcessInfo.processInfo.environment["VERSO_HOME"] != nil
+        if !isTrial, needsMoving(Bundle.main.bundleURL) { askToBeMoved() }
         SmoothJob.runIfAsked()
         let app = NSApplication.shared
         keepItSimple()
         // A second copy would fight over the same data. The first one is brought forward instead. With its own data folder
         // it can do no harm, which is how a new build is tried out next to the installed one.
-        if !customHome, let id = Bundle.main.bundleIdentifier,
-           let other = NSRunningApplication.runningApplications(withBundleIdentifier: id).first(where: { !$0.isTerminated && yields(to: $0.processIdentifier, launched: $0.isFinishedLaunching, own: getpid()) }) {
-            other.activate()
-            exit(0)
+        if !isTrial, let id = Bundle.main.bundleIdentifier {
+            let others = NSRunningApplication.runningApplications(withBundleIdentifier: id).filter { !$0.isTerminated }
+            func isAsking(_ other: NSRunningApplication) -> Bool { other.bundleURL.map(needsMoving) == true }
+            others.filter(isAsking).forEach { $0.terminate() }
+            if let other = others.first(where: { yields(to: $0.processIdentifier, launched: $0.isFinishedLaunching, needsMoving: isAsking($0), own: getpid()) }) {
+                other.activate()
+                exit(0)
+            }
         }
         let delegate = VersoApp()
         app.delegate = delegate

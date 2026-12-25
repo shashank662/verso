@@ -24,13 +24,10 @@ struct ControllerObservationTests {
     }
 
     @Test func onlyTemporaryCopiesNeedMoving() {
-        let external = "/Volumes/My drive/Verso.app"
-        let moved = "/private/var/folders/x/AppTranslocation/123/d/Verso.app"
-        #expect(VersoApp.needsMoving(path: external, readOnly: true, customHome: false))
-        #expect(VersoApp.needsMoving(path: moved, readOnly: false, customHome: false))
-        #expect(!VersoApp.needsMoving(path: moved, readOnly: true, customHome: true))
-        #expect(!VersoApp.needsMoving(path: external, readOnly: false, customHome: false))
-        #expect(!VersoApp.needsMoving(path: "/Applications/MyAppTranslocation/Verso.app", readOnly: false, customHome: false))
+        #expect(VersoApp.needsMoving(path: "/Volumes/Verso/Verso.app", readOnly: true))
+        #expect(VersoApp.needsMoving(path: "/private/var/folders/x/AppTranslocation/123/d/Verso.app", readOnly: false))
+        #expect(!VersoApp.needsMoving(path: "/Volumes/My drive/Verso.app", readOnly: false))
+        #expect(!VersoApp.needsMoving(path: "/Applications/MyAppTranslocation/Verso.app", readOnly: false))
     }
 
     @Test func onlyOneCopyStays() {
@@ -38,6 +35,7 @@ struct ControllerObservationTests {
         #expect(VersoApp.yields(to: 80, launched: false, own: 90))
         #expect(VersoApp.yields(to: 90, launched: true, own: 80))
         #expect(!VersoApp.yields(to: 80, launched: true, own: 80))
+        #expect(!VersoApp.yields(to: 80, launched: true, needsMoving: true, own: 90), "one that only asks to be moved never stays")
     }
 
     @Test func capturesOnlyInheritLabelsFromTheListOnScreen() async throws {
