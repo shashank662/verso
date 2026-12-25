@@ -219,7 +219,7 @@ extension CharacterImportTests {
     @Test func theCopyOutlivesTheLinkAndTheOriginal() async throws {
         let link = home.root.appending(path: "link.png")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
-        let name = try await Controller.importPicture(link, pose: .done, into: home.icon, background: .keep).get()
+        let name = try await Controller.importPicture(link, pose: .done, into: home.icon, background: .keep).get().file
         try FileManager.default.removeItem(at: source)
         _ = try IconLoader.load(home.icon.appending(path: name), size: 76, scale: 2, background: .keep)
     }
@@ -348,5 +348,24 @@ extension CharacterImportTests {
         let saved = Preferences(store: store).persona
         #expect(saved.appearanceName == first.name && saved.traits?.carry == .suit)
         #expect(changed.sheets.traits?.farewell == .ring && changed.sheets.traits?.carry == nil)
+    }
+}
+
+extension CharacterImportTests {
+    @Test func aNewIdleReplacesTheSampleAndOldPicturesGetOne() async throws {
+        pictures.replace(.idle, with: source) { _ in }
+        await pictures.finishPictures()
+        let first = try #require(prefs.persona.sample)
+        #expect(first.accent == 0xff0102)
+        try png(draw(60, 60, background: rgb(0x3066bb))).write(to: source)
+        pictures.replace(.idle, with: source) { _ in }
+        await pictures.finishPictures()
+        let second = try #require(prefs.persona.sample)
+        #expect(second.accent == 0x3066bb)
+        prefs.persona.sample = nil
+        await pictures.sampleOldPictures()
+        #expect(Preferences(store: store).persona.sample == second)
+        pictures.replace(.idle, with: nil) { _ in }
+        #expect(prefs.persona.sample == nil)
     }
 }

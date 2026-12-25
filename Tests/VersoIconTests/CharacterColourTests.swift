@@ -27,3 +27,40 @@ struct CharacterColourTests {
         }
     }
 }
+
+extension CharacterColourTests {
+    @Test func theAccentComesFromTheLivelyPartOfTheFigure() {
+        func sample(_ base: Int, _ detail: Int, _ width: Double) -> CharacterColours {
+            CharacterColours.sample(draw(96, 96) { pen in
+                pen.box(rgb(base), 0, 0, 96, 96)
+                pen.box(rgb(detail), 0, 0, width, 96)
+            })
+        }
+        #expect(sample(0x222222, 0xff0000, 2) == .quiet)
+        #expect(sample(0x222222, 0xff0000, 3).accent == 0xff0000)
+        #expect(sample(0x888888, 0xff0000, 40).ground == CharacterColours.quiet.ground)
+        #expect(sample(0xff0000, 0x3066bb, 6) == CharacterColours(ground: 0xff0000, accent: 0x3066bb))
+        #expect(sample(0x263559, 0x00ff00, 32).ground == 0x263559)
+        #expect(sample(0xaaaaaa, 0xe2a876, 44) == .quiet)
+        #expect(CharacterColours.sample(draw(96, 96) { $0.box(rgb(0x3066bb), 0, 0, 2, 24) }).accent == 0x3066bb)
+    }
+
+    @Test func bothHalvesReadOnAllThreeSurfaces() {
+        let pairs = CharacterTraits.defaults.values.compactMap { traits -> CharacterColours? in
+            guard let ground = traits.ground, let accent = traits.accent else { return nil }
+            return .init(ground: ground, accent: accent)
+        }
+        #expect(pairs.count == 13)
+        for pair in pairs + [0, 0xffffff, 0xff0000, 0x00ff00, 0x0000ff, 0x808080].map({ CharacterColours(ground: $0, accent: $0) }) {
+            for dark in [false, true] {
+                let side = pair.side(dark: dark)
+                #expect(side.hues.count == 8)
+                for surface in [side.ground, side.raised, side.hover] {
+                    for color in [side.ink, side.ink2, side.ink3, side.accent, side.late, side.good, side.warn] + side.hues {
+                        #expect(Contrast.ratio(color, surface) >= 4.5)
+                    }
+                }
+            }
+        }
+    }
+}

@@ -198,6 +198,12 @@ public enum IconLoader {
 
     // MARK: Accent
 
+    static func swatch(_ image: CGImage) -> [UInt32] {
+        guard let small = Bitmap(width: 96, height: 96, space: Bitmap.sRGB) else { return [] }
+        small.draw(image)
+        return small.copy()
+    }
+
     /// A lively colour taken from the picture, for buttons and highlights: one version for light backgrounds, one for dark.
     /// nil when the picture is grey.
     public static func accent(of frames: IconFrames) -> (light: CGColor, dark: CGColor)? {
@@ -868,7 +874,7 @@ private extension CIImage {
 // MARK: Colour
 
 /// A colour described the way eyes work: changing the lightness leaves the hue alone.
-private struct Oklab {
+struct Oklab {
     var lightness: Double, a: Double, b: Double
     var chroma: Double { hypot(a, b) }
     /// 0 to 2π.
@@ -899,6 +905,15 @@ private struct Oklab {
     }
 
     private var fits: Bool { let c = linear; return [c.r, c.g, c.b].allSatisfy { $0 > -0.0005 && $0 < 1.0005 } }
+
+    /// Stay in gamut by giving up chroma before clipping a channel would change the hue.
+    var rgb: UInt32 {
+        var fitted = self
+        while !fitted.fits, fitted.chroma >= 0.002 { fitted.a *= 0.96; fitted.b *= 0.96 }
+        let c = fitted.coded
+        func byte(_ value: Double) -> UInt32 { UInt32((value * 255).rounded(.toNearestOrEven)) }
+        return byte(c.r) << 16 | byte(c.g) << 8 | byte(c.b)
+    }
 
     /// The same hue, as light or dark as it must be to stand out: 4.5 to 1 against white, or against the darkest grey windows use.
     func readable(onDark: Bool) -> CGColor {

@@ -45,7 +45,7 @@ extension Controller {
 
     /// Copies a picture into Verso's folder, cutting it into frames if it is a sprite sheet. Proves that it can be shown
     /// before anything old is replaced. Returns the name of the new file.
-    nonisolated static func importPicture(_ url: URL, pose: Pose, into folder: URL, background: IconBackground) async -> Result<String, PictureFailure> {
+    nonisolated static func importPicture(_ url: URL, pose: Pose, into folder: URL, background: IconBackground) async -> Result<(file: String, colours: CharacterColours?), PictureFailure> {
         await Task.detached(priority: .userInitiated) {
             let files = FileManager.default
             let picture: IconLoader.Picture
@@ -61,18 +61,20 @@ extension Controller {
                 }
             } catch let problem as CheckProblem { return .failure(.picture(problem)) }
             catch { return .failure(.save) }
+            var colours: CharacterColours?
             do {
                 // One that is meant for resting must not take the place of a celebration.
                 if !Resting.applies(to: target), let (day, isForRest) = Pose.sheet(url.deletingPathExtension().lastPathComponent), day == pose, isForRest {
                     throw CheckProblem("Its first three pictures have to be the same drawing, and only the eyelids may change.")
                 }
-                _ = try IconLoader.load(target, size: 76, scale: 2, background: background)
+                let frames = try IconLoader.load(target, size: 76, scale: 2, background: background)
+                if pose == .idle { colours = frames.images.first.map(CharacterColours.sample) }
             } catch {
                 return .failure(.picture(error as? CheckProblem ?? CheckProblem((error as? IconProblem)?.message ?? error.localizedDescription)))
             }
             do { try files.moveItem(at: target, to: folder.appending(path: target.lastPathComponent)) }
             catch { return .failure(.save) }
-            return .success(target.lastPathComponent)
+            return .success((target.lastPathComponent, colours))
         }.value
     }
 }
@@ -95,6 +97,22 @@ final class CharacterImports {
     init(_ prefs: Preferences, in home: URL) {
         self.prefs = prefs
         self.home = home
+    }
+
+    /// Characters saved by older versions don't have a sample yet. Work through them in the
+    /// background, current one first, and only attach a result to the picture it came from.
+    func sampleOldPictures() async {
+        for person in [prefs.persona] + prefs.personas.filter({ $0.name != prefs.persona.name }) {
+            guard !Task.isCancelled else { return }
+            guard person.sample == nil, let file = person.file, !file.contains("/"),
+                  CharacterTraits.named(person.appearanceName)?.ground == nil else { continue }
+            let colour = await Task.detached(priority: .utility) { [home] in
+                let frames = try? IconLoader.load(home.appending(path: file), size: 76, scale: 2, background: IconBackground(rawValue: person.background) ?? .keep)
+                return frames?.images.first.map(CharacterColours.sample)
+            }.value
+            guard !Task.isCancelled, let colour, let current = prefs.personas.first(where: { $0.file == file && $0.sample == nil }) else { continue }
+            prefs.change(current.name) { $0.sample = colour }
+        }
     }
 
     /// A crash between moving the file and saving its name can leave a complete but unclaimed picture.
@@ -159,11 +177,11 @@ final class CharacterImports {
                 if drop.keys.count == 1 { drop.job.cancel() }
             }
         }
-        func save(_ file: String?) {
+        func save(_ file: String?, colours: CharacterColours? = nil) {
             var old: String?
             guard prefs.change(name, { character in
                 old = character.wear(file, for: pose, resting: resting)
-                if pose == .idle { character.importedAt = nil; character.sheetFingerprint = nil }
+                if pose == .idle { character.importedAt = nil; character.sheetFingerprint = nil; character.sample = colours }
             }) else { if let file { discard([file]) }; return }
             if let old { discard([old]) }
             if prefs.persona.name == name { show(.success(file)) }
@@ -184,15 +202,16 @@ final class CharacterImports {
             guard !Task.isCancelled else { return }
             let result = await Controller.importPicture(url, pose: pose, into: home, background: background)
             guard !Task.isCancelled else {
-                if case .success(let file) = result { discard([file]) }
+                if case .success(let picture) = result { discard([picture.file]) }
                 return
             }
             switch result {
-            case .success(let file):
+            case .success(let picture):
+                let file = picture.file
                 let destination = pose != .idle && file.hasSuffix(Resting.mark) ? pose.restKey : key
                 guard pending[id]?.keys.contains(destination) == true else { discard([file]); return }
                 supersede(destination)
-                save(file)
+                save(file, colours: picture.colours)
             case .failure(let error): show(.failure(CheckProblem(error.message)))
             }
         }
@@ -252,12 +271,15 @@ final class CharacterImports {
         let failed = Report(problem: .save)
         guard let staging = try? files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: home, create: true) else { return failed }
         defer { try? files.removeItem(at: staging) }
+        var sample: CharacterColours?
         var report = Report(), ready: [(pose: Pose, file: String)] = []
         let sheets = (Array(set.sheets) + Array(set.rests)).sorted { $0.key.rawValue < $1.key.rawValue }
         for (pose, url) in sheets {
             guard !Task.isCancelled else { return Report() }
             switch await Controller.importPicture(url, pose: pose, into: staging, background: .keep) {
-            case .success(let file): ready.append((pose, file))
+            case .success(let picture):
+                ready.append((pose, picture.file))
+                if pose == .idle { sample = picture.colours }
             case .failure(.save): return failed
             case .failure(.picture(let reason)):
                 if pose == .idle, prefs.persona(named: name) == nil { return Report(problem: .missingIdle(reason), refused: [url.lastPathComponent]) }
@@ -287,6 +309,7 @@ final class CharacterImports {
             }
         }
         if whole {
+            character.sample = sample
             character.traits = set.traits
             character.importedAt = report.refused.isEmpty ? revision : nil
             character.sheetFingerprint = report.refused.isEmpty ? fingerprint : nil

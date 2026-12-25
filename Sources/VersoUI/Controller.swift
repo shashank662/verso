@@ -49,6 +49,7 @@ public final class Controller {
     /// Set once the notes from the last time are back. Until then an empty list means nothing.
     private var remembersNotes = false
     private var hiding: Task<Void, Never>?
+    private var sampling: Task<Void, Never>?
     private var iconLoad: Task<Void, Never>?
     private let pictures: CharacterImports
     private var refusedSheets: [String: String] = [:]
@@ -165,6 +166,7 @@ public final class Controller {
     }
 
     private func pickUp() {
+        sampling = Task { [pictures] in await pictures.sampleOldPictures() }
         Task { await pictures.tidy(); await model.findLocalCharacters() }
         Task { await voice.pickUp() }
         model.ask.pickUp()
@@ -197,6 +199,7 @@ public final class Controller {
         nextLook = nil
         folderImport?.cancel()
         pictures.cancel()
+        sampling?.cancel()
         lockScreen.hide()
         smoothing?.stop()
         stopTrying()

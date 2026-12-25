@@ -10,6 +10,7 @@ struct LocalCharacter: Identifiable, Sendable {
     let changed: Date?
     let fingerprint: String?
     let portrait: CGImage?
+    let colours: CharacterColours
     var name: String { sheets.name }
     var id: String { name }
 
@@ -63,7 +64,9 @@ struct LocalCharacter: Identifiable, Sendable {
                 // A damaged idle is worth reporting to someone who already has this character.
                 guard image != nil || (!isBundled && saved.contains(key)) else { return nil }
                 seen.insert(key)
-                return LocalCharacter(sheets: set, isBundled: isBundled, changed: changed, fingerprint: fingerprint, portrait: image)
+                let colours = same?.colours ?? (image.map(CharacterColours.sample) ?? .quiet)
+                    .applying(CharacterTraits.named(set.name)).applying(set.traits)
+                return LocalCharacter(sheets: set, isBundled: isBundled, changed: changed, fingerprint: fingerprint, portrait: image, colours: colours)
             }
         }
         var characters = read(folder, isBundled: false)

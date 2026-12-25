@@ -84,7 +84,8 @@ struct BlinkTests {
             let url = folder.appending(path: name)
             try png(picture).write(to: url)
             switch await Controller.importPicture(url, pose: .christmas, into: home, background: .keep) {
-            case .success(let file):
+            case .success(let picture):
+                let file = picture.file
                 #expect(isTaken && file.hasSuffix(Resting.mark) == isForRest, "\(name)")
                 let shots = try Outfit.pictures(home.appending(path: file))
                 #expect(shots.count == 7)

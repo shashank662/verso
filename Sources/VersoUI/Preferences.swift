@@ -28,6 +28,8 @@ struct Persona: Codable, Equatable, Identifiable {
     /// Preserve the original look when somebody gives the character a nickname.
     var originalName: String?
     var traits: CharacterTraits?
+    var sample: CharacterColours?
+    var colours: CharacterColours { (sample ?? .quiet).applying(CharacterTraits.named(appearanceName)).applying(traits) }
     var appearanceName: String { originalName ?? name }
     var fromSheet: Bool { file.map { Resting.applies(to: URL(filePath: $0)) } ?? false }
 
@@ -42,7 +44,7 @@ struct Persona: Codable, Equatable, Identifiable {
 
     /// Return just the file this one replaces, so none of the others is thrown away.
     mutating func wear(_ name: String?, for pose: Pose, resting: Bool = false) -> String? {
-        if pose == .idle { let old = file; file = name; return old }
+        if pose == .idle { let old = file; file = name; sample = nil; return old }
         let key = resting || name?.hasSuffix(Resting.mark) == true ? pose.restKey : pose.rawValue
         let old = poses[key]
         poses[key] = name
