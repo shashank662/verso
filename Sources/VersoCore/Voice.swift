@@ -253,6 +253,22 @@ public enum Transcriber {
         await AssetInventory.release(reservedLocale: other)
     }
 
+    /// The installer may still be winding down after cancellation. Don't make other recordings wait for it.
+    static func install(within limit: Duration = .seconds(120), _ download: @escaping @Sendable () async throws -> Void) async throws {
+        let (answers, reply) = AsyncStream<Bool>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        let work = Task {
+            do { try await download(); reply.yield(true) }
+            catch { reply.yield(false) }
+        }
+        let timer = Task {
+            try await Task.sleep(for: limit)
+            reply.yield(false)
+        }
+        defer { work.cancel(); timer.cancel(); reply.finish() }
+        var next = answers.makeAsyncIterator()
+        guard await next.next() == true else { throw Problem.needsDownload }
+    }
+
     /// `mayDownload` allows fetching the language model from Apple the first time a language is used.
     public static func transcribe(_ url: URL, language: Locale, mayDownload: Bool = true) async throws -> String {
         guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: language) else { throw Problem.unsupportedLanguage }
@@ -260,7 +276,7 @@ public enum Transcriber {
         await makeRoom(for: locale)
         if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
             guard mayDownload else { throw Problem.needsDownload }
-            try await request.downloadAndInstall()
+            try await install { try await request.downloadAndInstall() }
         }
         let file = try AVAudioFile(forReading: url)
         let analyzer = SpeechAnalyzer(modules: [transcriber])

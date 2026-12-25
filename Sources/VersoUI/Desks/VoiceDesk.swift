@@ -26,7 +26,7 @@ public final class VoiceDesk {
     @ObservationIgnored private var limit: Task<Void, Never>?
     @ObservationIgnored private var labels: [String] = []
     @ObservationIgnored private var lastLevel = Date.distantPast
-    @ObservationIgnored private var transcribing: Set<Int> = []
+    private(set) var transcribing: Set<Int> = []
     /// Tells the icon to look as if it is listening.
     @ObservationIgnored var onChange: (Bool) -> Void = { _ in }
     @ObservationIgnored var onSaved: (Int) -> Void = { _ in }
@@ -92,8 +92,8 @@ public final class VoiceDesk {
     func stop() { finish(nil) }
 
     private func finish(_ reason: Interruption?) {
-        guard isRecording, let file else { return }
-        let labels = labels, take = take
+        guard case .recording(let since) = state, let file else { return }
+        let labels = labels, take = take, wasBrief = Date.now.timeIntervalSince(since) < VoiceFiles.shortest
         end()
         Task {
             let id = await keep(file, labels: labels)
@@ -104,6 +104,11 @@ public final class VoiceDesk {
                     onInterrupted()
                 }
             } else if let id { onSaved(id) }
+            else if !wasBrief {
+                let problem = "I couldn’t save this recording. Check the space on your disk and try again."
+                if self.take == take, state == .idle { state = .failed(problem); onInterrupted() }
+                else if store.problem == nil { store.problem = problem }
+            }
             if let id { await transcribe(id, automatically: true) }
         }
     }
@@ -163,6 +168,8 @@ public final class VoiceDesk {
         do {
             let text = try await read(store.home.voice.appending(path: name), Locale(identifier: prefs.language))
             store.setTranscript(id, .done, text: text)
+        } catch Transcriber.Problem.needsDownload {
+            // The recording stays pending. The next start or a click can try again.
         } catch { store.setTranscript(id, .failed) }
     }
 }

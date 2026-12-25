@@ -258,6 +258,18 @@ final class VoiceTests {
         await #expect(throws: (any Error).self) { try await Transcriber.transcribe(self.folder.appending(path: "missing.m4a"), language: locale, mayDownload: false) }
     }
 
+    @Test func aDownloadThatDoesNotStopOnCancellation() async throws {
+        let began = ContinuousClock.now
+        await #expect(throws: Transcriber.Problem.needsDownload) {
+            try await Transcriber.install(within: .milliseconds(40)) {
+                // An installer outside the app may not respond to cancellation.
+                try await Task.detached { try await Task.sleep(for: .seconds(3)) }.value
+            }
+        }
+        #expect(ContinuousClock.now - began < .seconds(2))
+        try await Transcriber.install(within: .seconds(2)) {}
+    }
+
     @Test func languages() async {
         let known = await Transcriber.languages()
         #expect(known.map(Transcriber.name) == known.map(Transcriber.name).sorted())

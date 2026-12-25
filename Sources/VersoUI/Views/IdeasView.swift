@@ -134,9 +134,10 @@ struct IdeaRow: View {
         } else if idea.kind == .voice {
             HStack(spacing: 6) {
                 switch idea.transcript {
-                case .pending: ProgressView().controlSize(.mini); Text("Turning speech into text…")
-                case .failed:
-                    Text("Couldn’t turn this into text.")
+                case .pending where model.voice.transcribing.contains(idea.id):
+                    ProgressView().controlSize(.mini); Text("Turning speech into text…")
+                case .pending, .failed:
+                    Text(idea.transcript == .pending ? "Waiting for the speech model." : "Couldn’t turn this into text.")
                     Button("Try again") { Task { await model.voice.transcribe(idea.id) } }.buttonStyle(.plain).foregroundStyle(model.accent.color)
                 case .done: Text("No words heard")
                 case .none: Button("Turn into text") { Task { await model.voice.transcribe(idea.id) } }.buttonStyle(.plain).foregroundStyle(model.accent.color)
