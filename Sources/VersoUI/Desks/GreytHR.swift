@@ -82,6 +82,8 @@ enum PortalProblem: Error {
     private var company: URL?
     private var problem: PortalProblem?
     private var loaded = false
+    /// Without a session the portal answers with a page of its own that leads to the sign-in.
+    private var refused = false
     private var expected: Page?
     private var visitor: Task<Void, Never>?
     private var deadline: Task<Void, Never>?
@@ -197,19 +199,15 @@ enum PortalProblem: Error {
         return configuration
     }
 
-    /// Navigation delegates don't see images, scripts, fetch or XHR. Only static assets may come from the CDNs.
+    /// Navigation delegates don't see images, scripts, fetch or XHR. Whatever greytHR's own servers have is part of the
+    /// portal. Those who count its visitors are not.
     static func contentRules(for company: URL) throws -> String {
         guard let host = company.host(), host.wholeMatch(of: /[a-z0-9.-]+/) != nil else { throw PortalProblem.unavailable }
-        let pattern = "^https://" + host.replacingOccurrences(of: ".", with: "[.]") + "/"
-        let assets = ["linckia.cdn.greythr.com", "uas.cdn.greythr.com", "cafe.cdn.greytip.com", "cdn.ai.greythr.com", "edge.ai.greythr.com"]
-            .map { name in
-                let domain = name.replacingOccurrences(of: ".", with: "[.]")
-                return #"{"trigger":{"url-filter":"^https://\#(domain)/","resource-type":["script","style-sheet","font","image","svg-document"]},"action":{"type":"ignore-previous-rules"}}"#
-            }.joined(separator: ",")
+        let own = [host.replacingOccurrences(of: ".", with: "[.]"), "([a-z0-9-]+[.])+greythr[.]com", "([a-z0-9-]+[.])+greytip[.]com"]
+            .map { #"{"trigger":{"url-filter":"^https://\#($0)/"},"action":{"type":"ignore-previous-rules"}}"# }.joined(separator: ",\n ")
         return #"""
         [{"trigger":{"url-filter":".*"},"action":{"type":"block"}},
-         {"trigger":{"url-filter":"\#(pattern)"},"action":{"type":"ignore-previous-rules"}},
-         \#(assets)]
+         \#(own)]
         """#
     }
 
@@ -248,15 +246,15 @@ enum PortalProblem: Error {
     }
 
     func webView(_ view: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
-        if view === web, response.isForMainFrame, (response.response as? HTTPURLResponse)?.statusCode == 401 {
-            problem = .expired
-            return .cancel
-        }
-        return .allow
+        guard response.isForMainFrame else { return .allow }
+        refused = (response.response as? HTTPURLResponse)?.statusCode == 401
+        guard view === web, refused else { return .allow }
+        problem = .expired
+        return .cancel
     }
 
     func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
-        if web == nil, let company, let url = view.url, Self.secure(url, for: company) == url,
+        if web == nil, !refused, let company, let url = view.url, Self.secure(url, for: company) == url,
            url.path.hasPrefix(Self.portal), windows.contains(where: { $0.contentView === view }) {
             web = view
         }

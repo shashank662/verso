@@ -62,14 +62,13 @@ struct GreytHRTests {
             return allowed
         }
         #expect(allowed("https://example.invalid/api", "fetch"))
-        for host in ["linckia.cdn.greythr.com", "uas.cdn.greythr.com", "cafe.cdn.greytip.com", "cdn.ai.greythr.com", "edge.ai.greythr.com"] {
-            for kind in ["image", "svg-document", "script", "font", "style-sheet"] { #expect(allowed("https://\(host)/asset", kind)) }
-            for kind in ["document", "fetch", "raw", "ping", "websocket"] { #expect(!allowed("https://\(host)/api", kind)) }
-            for url in ["http://\(host)/", "https://\(host).invalid/", "https://\(host)@other.invalid/", "https://\(host):8080/"] {
+        for host in ["linckia.cdn.greythr.com", "uas.cdn.greythr.com", "cafe.cdn.greytip.com", "cdn.ai.greythr.com", "api.greythr.com"] {
+            for kind in ["image", "script", "font", "style-sheet", "fetch"] { #expect(allowed("https://\(host)/asset", kind)) }
+            for url in ["http://\(host)/", "https://\(host).invalid/", "https://\(host)@other.invalid/", "https://\(host):8080/", "https://else.invalid/https://\(host)/"] {
                 #expect(!allowed(url, "script"))
             }
         }
-        #expect(!allowed("https://analytics.invalid/a", "image"))
+        for url in ["https://analytics.invalid/a", "https://static.hotjar.com/c/x.js", "https://www.google-analytics.com/collect", "https://notgreythr.com/a", "https://my.appcues.com/x"] { #expect(!allowed(url, "image")) }
         #expect(GreytHR.configuration().applicationNameForUserAgent == "Version/26.0 Safari/605.1.15")
         let login = GreytHR.signIn(company)
         #expect(URLComponents(url: login, resolvingAgainstBaseURL: false)?.queryItems?.first?.value == GreytHR.Page.holidays.path)
