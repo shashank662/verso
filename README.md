@@ -38,7 +38,7 @@ Verso begins with a few short questions: who it should be, how it fits in, what 
 
 1. **Click the figure** and type `book a table friday at 8pm`. What it understood shows under the field, and Return saves it.
 2. **Drag it** to where it suits you, and **right-click it** for everything else.
-3. Leave **Start at login** on. From your next login, macOS restarts the copy it launched if it crashes.
+3. Leave **Start at login** on. From your next login on, macOS also brings it back if it ever crashes.
 
 ## What it can do
 

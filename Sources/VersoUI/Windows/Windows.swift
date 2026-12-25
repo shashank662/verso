@@ -1,17 +1,18 @@
 import AppKit
 import SwiftUI
 
-/// The first press in Finder might be the start of a drop on Settings.
+/// The first press in Finder might be the start of a drop on Settings, so only its release counts as a click.
 struct OutsideClick {
-    private var release: NSEvent.EventType?
+    private var release: NSEvent.EventType?, before = 0
 
-    mutating func closesPanel(_ event: NSEvent.EventType) -> Bool {
+    /// `drags` is how many times something has been picked up on this Mac. A finger that slips a little picks up nothing.
+    mutating func closesPanel(_ event: NSEvent.EventType, drags: Int = NSPasteboard(name: .drag).changeCount) -> Bool {
         switch event {
-        case .leftMouseDown: release = .leftMouseUp
-        case .rightMouseDown: release = .rightMouseUp
+        case .leftMouseDown: (release, before) = (.leftMouseUp, drags)
+        case .rightMouseDown: (release, before) = (.rightMouseUp, drags)
         default:
             defer { release = nil }
-            return event == release
+            return event == release && drags == before
         }
         return false
     }

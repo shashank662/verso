@@ -1217,7 +1217,7 @@ public final class Controller {
         startClock()
         if outsideClicks == nil, !isTest {
             var click = OutsideClick()
-            outsideClicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .rightMouseDragged, .rightMouseUp]) { [weak self] event in
+            outsideClicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp]) { [weak self] event in
                 MainActor.assumeIsolated {
                     guard let self, !self.model.isPinned, !self.model.isChoosing else { click = OutsideClick(); return }
                     if click.closesPanel(event.type) { self.closePanel() }

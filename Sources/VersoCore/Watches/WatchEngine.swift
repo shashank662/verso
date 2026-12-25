@@ -476,7 +476,8 @@ public final class WatchEngine {
                 guard !files.isEmpty else { continue }
                 let connected = Set(files.compactMap { connections[$0.event.id] == .handled ? $0.event.id : nil })
                 // One that can’t be filed must not hold up the others.
-                let results = store.fileEvents(files.map(\.event), connected: connected) ?? files.map { store.fileEvents([$0.event], connected: connected)?.first }
+                let together: [Store.Filing?]? = store.fileEvents(files.map(\.event), connected: connected)
+                let results = together ?? files.map { store.fileEvents([$0.event], connected: connected)?.first }
                 var items: [InboxEvent] = [], saved: [Inbox.File] = []
                 for (file, result) in zip(files, results) {
                     let event = file.event

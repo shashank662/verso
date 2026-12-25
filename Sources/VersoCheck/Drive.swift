@@ -834,10 +834,10 @@ enum Drive {
         controller.showPanel(settings: true)
 
         var outside = OutsideClick()
-        expect(!outside.closesPanel(.leftMouseDown) && !outside.closesPanel(.leftMouseDragged) && !outside.closesPanel(.leftMouseUp), "a drag from Finder keeps the drop targets open")
-        expect(!outside.closesPanel(.leftMouseDown) && outside.closesPanel(.leftMouseUp), "a click away closes on release")
-        expect(!outside.closesPanel(.rightMouseDown) && outside.closesPanel(.rightMouseUp), "a right click closes as well")
-        expect(!outside.closesPanel(.leftMouseUp), "a press before the panel opened doesn’t close it")
+        expect(!outside.closesPanel(.leftMouseDown, drags: 7) && !outside.closesPanel(.leftMouseUp, drags: 8), "a drag from Finder keeps the drop targets open")
+        expect(!outside.closesPanel(.leftMouseDown, drags: 8) && outside.closesPanel(.leftMouseUp, drags: 8), "a click away closes on release")
+        expect(!outside.closesPanel(.rightMouseDown, drags: 8) && outside.closesPanel(.rightMouseUp, drags: 8), "a right click closes as well")
+        expect(!outside.closesPanel(.leftMouseUp, drags: 8), "a press before the panel opened doesn’t close it")
 
         expect(await hands.sees("From your next login"), "Settings says when crash recovery starts")
 
