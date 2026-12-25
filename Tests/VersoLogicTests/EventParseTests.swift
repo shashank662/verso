@@ -26,6 +26,26 @@ struct EventParseTests {
             ("Talk at 16:15 for 1h30m", "Talk", today+"T16:15", today+"T17:45", ""),
             ("Talk 11am for an hour and a half", "Talk", today+"T11:00", today+"T12:30", ""),
             ("Talk 4pm until 6pm @ Station", "Talk", today+"T16:00", today+"T18:00", "Station"),
+            ("Trip to Goa tomorrow for 3 days", "Trip to Goa", tomorrow, "2026-12-26", ""),
+            ("Conference monday for 2 days", "Conference", "2026-12-28", "2026-12-29", ""),
+            ("Holiday from 28 dec for a week", "Holiday", "2026-12-28", "2027-01-03", ""),
+            ("Offsite tomorrow 9am for 3 days", "Offsite", tomorrow+"T09:00", "2026-12-27T09:00", ""),
+            ("Read pages 3-5 tomorrow at 6pm", "Read pages 3-5", tomorrow+"T18:00", tomorrow+"T19:00", ""),
+            ("Discuss items 2 to 4 on friday 3pm", "Discuss items 2 to 4", "2026-12-25T15:00", "2026-12-25T16:00", ""),
+            ("Leave until 5 jan", "Leave", today, "2027-01-05", ""),
+            ("Leave tomorrow until 5 jan", "Leave", tomorrow, "2027-01-05", ""),
+            ("Vacation from friday to sunday", "Vacation", "2026-12-25", "2026-12-27", ""),
+            ("Trip Dec 25 to Dec 27", "Trip", "2026-12-25", "2026-12-27", ""),
+            ("Conference Jan 5-10", "Conference", "2027-01-05", "2027-01-10", ""),
+            ("Wait for 0 min tomorrow", "Wait for 0 min", tomorrow, tomorrow, ""),
+            ("Trip 28 to 25 dec tomorrow", "Trip 28 to 25 dec", tomorrow, tomorrow, ""),
+            ("Gym every monday until 5 jan", "Gym until 5 jan", "2026-12-28", "2026-12-28", ""),
+            ("Standup every weekday 10-10:15am until 5 jan", "Standup until 5 jan", tomorrow+"T10:00", tomorrow+"T10:15", ""),
+            ("Course every monday for 3 weeks", "Course for 3 weeks", "2026-12-28", "2026-12-28", ""),
+            ("Yoga every day for 2 weeks at 7am", "Yoga for 2 weeks", tomorrow+"T07:00", tomorrow+"T08:00", ""),
+            ("Class every monday at 1pm for 45 min", "Class", "2026-12-28T13:00", "2026-12-28T13:45", ""),
+            ("Walk every friday 4pm until 6pm", "Walk", "2026-12-25T16:00", "2026-12-25T18:00", ""),
+            ("Walk mon-fri 6am", "Walk", tomorrow+"T06:00", tomorrow+"T07:00", ""),
             ("Trip 25 to 27 dec", "Trip", "2026-12-25", "2026-12-27", ""),
             ("Trip 25–27 december at Goa", "Trip", "2026-12-25", "2026-12-27", "Goa"),
             ("Trip from 25 Dec to 2 Jan", "Trip", "2026-12-25", "2027-01-02", ""),
@@ -63,6 +83,13 @@ struct EventParseTests {
             let event = parser.event(line)
             #expect([event.title, event.start.text, event.end.text, event.place] == [title, from, until, place], "\(line)")
         }
+        #expect(parser.event("Gym every monday until 5 jan").repeats == .weekly)
+        #expect(parser.event("Standup every weekday 10-10:15am until 5 jan").repeats == .weekdays)
+        #expect(parser.event("Course every monday for 3 weeks").repeats == .weekly)
+        #expect(parser.event("Yoga every day for 2 weeks at 7am").repeats == .daily)
+        #expect(parser.event("Class every monday at 1pm for 45 min").repeats == .weekly)
+        #expect(parser.event("Walk every friday 4pm until 6pm").repeats == .weekly)
+        #expect(parser.event("Walk mon-fri 6am").repeats == .weekdays)
         #expect(parser.event("Walk every weekday at 8am").repeats == .weekdays)
     }
 }
