@@ -262,8 +262,9 @@ public final class Store {
         } ?? false
     }
 
-    public func setIdeaLabels(_ id: Int, _ labels: [String]) {
-        write { try db.run("UPDATE ideas SET labels = ? WHERE id = ?", Self.packed(labels), id); try loadIdeas() }
+    @discardableResult
+    public func setIdeaLabels(_ id: Int, _ labels: [String]) -> Bool {
+        write { try db.run("UPDATE ideas SET labels = ? WHERE id = ?", Self.packed(labels), id); try loadIdeas(); return true } ?? false
     }
 
     /// `text` is what was heard. Words typed in the meantime are worth more, even when the idea is already finished or deleted.

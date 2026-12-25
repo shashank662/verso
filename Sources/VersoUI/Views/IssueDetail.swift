@@ -54,7 +54,7 @@ struct IssueDetail: View {
                             .buttonStyle(QuietButtonStyle(tint: issue.labels.isEmpty ? Theme.ink2 : Theme.ink))
                             .popover(isPresented: $isEditingLabels, arrowEdge: .bottom) { LabelEditor(labels: issue.labels, known: store.allLabels) { labels in change { $0.labels = labels } } }
                     }
-                    AutosavingText(key: "issue-details-\(issue.id)", prompt: "Add details…", value: issue.details, model: model, lines: 3...30) { details in change { $0.details = details } }
+                    AutosavingText(key: "issue-details-\(issue.id)", prompt: "Add details…", value: issue.details, model: model, allowsEmpty: true, lines: 3...30) { details in change { $0.details = details } }
                         .padding(10).background(Theme.raised, in: .rect(cornerRadius: Theme.corner)).overlay(RoundedRectangle(cornerRadius: Theme.corner).strokeBorder(Theme.line))
                     checklist
                     comments

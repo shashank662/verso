@@ -165,9 +165,8 @@ struct IdeaRow: View {
 
     private func save() {
         guard isEditing else { return }
-        model.unsaved[key] = nil
-        // Stays open if it could not be saved, so the words are not lost.
-        guard Self.keep(text, idea, model) else { return }
+        // A failed edit must survive even when the panel and its field are released.
+        guard model.commit(key) else { return }
         isEditing = false
         // Otherwise the row still believes it has the keyboard, and the next edit would not ask for it.
         isFocused = false

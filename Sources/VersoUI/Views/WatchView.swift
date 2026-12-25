@@ -176,7 +176,7 @@ struct WatchRow: View {
                 if model.resumeAfterCrash == nil, !watch.source.isInstant, !watch.paused, model.engine.waits(watch) == nil || model.rest(watch.source) != nil { IconButton(symbol: "arrow.clockwise", name: "Check now") { model.checkNow(watch.id) } }
                 if let server = watch.pinServer, let forge = watch.source.forge { IconButton(symbol: "pin", name: "\(forge.runs) of \(watch.name)…") { model.pickPipeline(server) } }
                 IconButton(symbol: watch.paused ? "play" : "pause", name: watch.paused ? "Resume" : "Pause") { var changed = watch; changed.paused.toggle(); model.store.updateWatch(changed) }
-                LabelButton(labels: watch.labels, known: model.store.allLabels) { var changed = watch; changed.labels = $0; model.store.updateWatch(changed) }
+                LabelButton(labels: watch.labels, known: model.store.allLabels) { var changed = watch; changed.labels = $0; return model.store.updateWatch(changed) }
                 Menu { menu } label: { Image(systemName: "ellipsis").frame(width: 26, height: 26).contentShape(.rect) }
                     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).foregroundStyle(Theme.ink2).fixedSize().accessibilityLabel("More for \(watch.name)")
             }

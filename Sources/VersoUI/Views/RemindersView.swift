@@ -135,7 +135,7 @@ struct ReminderRow: View {
     private var editor: some View {
         VStack(alignment: .leading, spacing: 10) {
             AutosavingText(key: "reminder-title-\(reminder.id)", prompt: "What to remember", value: reminder.title, model: model, font: Theme.strong) { title in change { $0.title = title } }
-            AutosavingText(key: "reminder-notes-\(reminder.id)", prompt: "Notes", value: reminder.notes, model: model, font: .system(size: 12.5)) { notes in change { $0.notes = notes } }
+            AutosavingText(key: "reminder-notes-\(reminder.id)", prompt: "Notes", value: reminder.notes, model: model, allowsEmpty: true, font: .system(size: 12.5)) { notes in change { $0.notes = notes } }
             FlowLayout(spacing: 6) {
                 DueButton(due: reminder.due, model: model) { due in change { $0.due = due }; if due != nil { model.askToNotify() } }
                 if let due = reminder.due { RepeatMenu(due: due, repeats: reminder.repeats) { repeats in change { $0.repeats = repeats } } }

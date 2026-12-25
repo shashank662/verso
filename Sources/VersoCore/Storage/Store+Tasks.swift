@@ -25,11 +25,13 @@ extension Store {
         }
     }
 
-    /// Returns nil when the key is taken or empty.
+    public func hasProject(key: String) -> Bool { projects.contains { $0.key.caseInsensitiveCompare(key) == .orderedSame } }
+
+    /// Returns nil when the key is taken or empty, or the save failed.
     public func addProject(name: String, key: String) -> Int? {
         let clean = Self.cleanKey(key)
         let name = name.trimmingCharacters(in: .whitespaces)
-        guard !clean.isEmpty, !name.isEmpty, !projects.contains(where: { $0.key.caseInsensitiveCompare(clean) == .orderedSame }) else { return nil }
+        guard !clean.isEmpty, !name.isEmpty, !hasProject(key: clean) else { return nil }
         return write { let id = try insertProject(name: name, key: clean); try loadProjects(); return id }
     }
 
@@ -72,17 +74,19 @@ extension Store {
     func firstOpenColumn(of project: Int) -> BoardColumn? { columns(of: project).first { !$0.isDone } }
 
     /// New columns go just before the finished one.
-    public func addColumn(to project: Int, name: String) {
+    @discardableResult
+    public func addColumn(to project: Int, name: String) -> Bool {
         let name = name.trimmingCharacters(in: .whitespaces)
-        guard !name.isEmpty else { return }
-        write {
+        guard !name.isEmpty else { return false }
+        return write {
             var order = columns(of: project)
             let place = order.firstIndex(where: \.isDone) ?? order.count
             let id = try db.insert("INSERT INTO columns (project_id, name, position) VALUES (?, ?, 0)", project, name)
             order.insert(BoardColumn(id: id, projectID: project, name: name, position: 0, isDone: false), at: place)
             for (i, column) in order.enumerated() { try db.run("UPDATE columns SET position = ? WHERE id = ?", Double(i), column.id) }
             try loadProjects()
-        }
+            return true
+        } ?? false
     }
 
     @discardableResult

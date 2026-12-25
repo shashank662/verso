@@ -91,6 +91,7 @@ struct AutosavingText: View {
     let key: String
     let prompt: String
     let value: String
+    let allowsEmpty: Bool
     let model: AppModel
     var font = Theme.body
     var lines: ClosedRange<Int> = 1...12
@@ -100,8 +101,9 @@ struct AutosavingText: View {
     @State private var timer: Task<Void, Never>?
     @FocusState private var isFocused: Bool
 
-    init(key: String, prompt: String, value: String, model: AppModel, font: Font = Theme.body, lines: ClosedRange<Int> = 1...12, save: @escaping (String) -> Bool) {
+    init(key: String, prompt: String, value: String, model: AppModel, allowsEmpty: Bool = false, font: Font = Theme.body, lines: ClosedRange<Int> = 1...12, save: @escaping (String) -> Bool) {
         (self.key, self.prompt, self.value, self.model, self.font, self.lines, self.save) = (key, prompt, value, model, font, lines, save)
+        self.allowsEmpty = allowsEmpty
         // Something typed earlier may still be waiting to be saved.
         _text = State(initialValue: model.unsaved[key]?.text ?? value)
     }
@@ -112,12 +114,16 @@ struct AutosavingText: View {
             .onChange(of: text) {
                 timer?.cancel()
                 // Typed and taken back again: what is stored is right, and the letter in between must not be saved later.
-                guard text != value else { model.unsaved[key] = nil; return }
+                guard text != value, allowsEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { model.unsaved[key] = nil; return }
                 let latest = text
                 model.unsaved[key] = .init(text: latest) { save(latest) }
                 timer = Task { try? await Task.sleep(for: .milliseconds(600)); if !Task.isCancelled { commit() } }
             }
-            .onChange(of: isFocused) { if !isFocused { commit() } }
+            .onChange(of: isFocused) {
+                guard !isFocused else { return }
+                if !allowsEmpty, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text = value }
+                commit()
+            }
             .onChange(of: value) { if !isFocused { text = value } }
             .onDisappear(perform: commit)
     }

@@ -458,7 +458,7 @@ struct FlowLayout: Layout {
 struct LabelEditor: View {
     let labels: [String]
     let known: [String]
-    let save: ([String]) -> Void
+    let save: ([String]) -> Bool
     @State private var text = ""
     @FocusState private var isFocused: Bool
 
@@ -470,8 +470,7 @@ struct LabelEditor: View {
                 .background(Theme.hover, in: .rect(cornerRadius: 7))
                 .onSubmit {
                     let added = Store.cleanLabels(text.split(separator: " ").map(String.init))
-                    text = ""
-                    if !added.isEmpty { save(Store.cleanLabels(labels + added)) }
+                    if !added.isEmpty, save(Store.cleanLabels(labels + added)) { text = "" }
                 }
             let query = text.lowercased().replacing("#", with: "")
             let choices = Store.cleanLabels(labels + known).filter { query.isEmpty || $0.contains(query) }.prefix(16)
@@ -481,7 +480,7 @@ struct LabelEditor: View {
                 FlowLayout(spacing: 6) {
                     ForEach(Array(choices), id: \.self) { label in
                         FilterChip(title: "#" + label, tint: Theme.color(of: label), isOn: labels.contains(label)) {
-                            save(labels.contains(label) ? labels.filter { $0 != label } : labels + [label])
+                            _ = save(labels.contains(label) ? labels.filter { $0 != label } : labels + [label])
                         }
                     }
                 }
@@ -496,7 +495,7 @@ struct LabelEditor: View {
 struct LabelButton: View {
     let labels: [String]
     let known: [String]
-    let save: ([String]) -> Void
+    let save: ([String]) -> Bool
     @State private var isOpen = false
     var body: some View {
         IconButton(symbol: "number", name: "Labels") { isOpen = true }

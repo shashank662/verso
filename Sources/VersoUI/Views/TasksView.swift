@@ -241,7 +241,7 @@ struct NewProject: View {
     let close: () -> Void
     @State private var name = ""
     @State private var key = ""
-    @State private var isTaken = false
+    private var isTaken: Bool { model.store.hasProject(key: finalKey) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -264,7 +264,7 @@ struct NewProject: View {
     }
 
     private func create() {
-        guard let id = model.store.addProject(name: name, key: finalKey) else { isTaken = !name.isEmpty; return }
+        guard let id = model.store.addProject(name: name, key: finalKey) else { return }
         model.openProject(id)
         close()
     }
@@ -292,7 +292,7 @@ struct BoardEditor: View {
                         .disabled(column.isDone || columns.count { !$0.isDone } < 2)
                 }
             }
-            box { Field("Add a column", text: $newColumn).textFieldStyle(.plain).onSubmit { store.addColumn(to: project.id, name: newColumn); newColumn = "" } }
+            box { Field("Add a column", text: $newColumn).textFieldStyle(.plain).onSubmit { if store.addColumn(to: project.id, name: newColumn) { newColumn = "" } } }
             if store.projects.count > 1 {
                 Divider().padding(.vertical, 4)
                 if isDeleting {

@@ -897,6 +897,9 @@ enum Drive {
 
     /// What must survive quitting and crashing.
     static func keeping() async throws {
+        try await failedIdeaEdit()
+        try await failedSmallFields()
+        try await clearedTitle()
         let (controller, hands) = try await open(.tasks)
         let store = controller.store, home = store.home
         let model = controller.model

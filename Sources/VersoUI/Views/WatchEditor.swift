@@ -42,7 +42,7 @@ struct WatchEditor: View {
                     row("Labels") {
                         HStack(spacing: 6) {
                             ForEach(draft.labels, id: \.self) { LabelChip(label: $0) }
-                            LabelButton(labels: draft.labels, known: model.store.allLabels) { draft.labels = $0 }
+                            LabelButton(labels: draft.labels, known: model.store.allLabels) { draft.labels = $0; return true }
                         }
                     }
                 }
