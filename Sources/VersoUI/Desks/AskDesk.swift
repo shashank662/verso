@@ -135,13 +135,18 @@ final class AskDesk {
 
     /// Asks once more, unless the question may have arrived already. In a thread that does real work, it would be done twice.
     func retry(_ answer: ChatMessage) {
-        guard isAvailable, let chat, !isBusy(chat.id), let i = messages.firstIndex(where: { $0.id == answer.id }) else { return }
-        let question = question(for: messages[i], in: chat, messages)
+        guard isAvailable, let chat, !isBusy(chat.id) else { return }
+        guard let i = messages.firstIndex(where: { $0.id == answer.id }), !messages[i].isMine, messages[i].state == .failed else {
+            store.problem = Self.missingQuestion
+            return
+        }
+        let question = question(in: chat, beforeAnswer: messages[..<i])
         let trace = trace(of: messages[i], in: chat, question), id = answer.id
         var run = messages[i].run
         if case .run(let name) = trace { run = name } else if trace == .none, chat.assistant.worksAlone { run = Mark.unsure }
         // Nothing goes out before it is written down that it may have.
-        guard question != nil || trace == .run(run), store.setAnswer(id, in: chat.id, "", .running, run: run, isUnread: false) else { return }
+        guard question != nil || trace == .run(run) else { store.problem = Self.missingQuestion; return }
+        guard store.setAnswer(id, in: chat.id, "", .running, run: run, isUnread: false) else { return }
         retrying(id)
         (messages[i].body, messages[i].state, messages[i].problem, messages[i].run) = ("", .running, "", run)
         if trace == .run(run) { follow(id, chat, run) } else if let question {
@@ -159,9 +164,12 @@ final class AskDesk {
         return question?.answers.map { .run($0.run) } ?? .arrived
     }
 
-    private func question(for answer: ChatMessage, in chat: Chat, _ messages: [ChatMessage]) -> AssistantQuestion? {
-        guard let i = messages.lastIndex(where: { $0.isMine && $0.id < answer.id }) else { return nil }
-        return question(messages[i].body, in: chat, after: Array(messages[..<i]))
+    private static let missingQuestion = "I couldn’t find the original question. Nothing was sent. Check the chat before asking again."
+
+    /// Verso saves the question and its answer side by side. Later messages from T3 Code have negative ids.
+    private func question(in chat: Chat, beforeAnswer: ArraySlice<ChatMessage>) -> AssistantQuestion? {
+        guard let mine = beforeAnswer.last, mine.isMine, !mine.body.isEmpty else { return nil }
+        return question(mine.body, in: chat, after: Array(beforeAnswer.dropLast()))
     }
 
     private func question(_ text: String, in chat: Chat, after before: [ChatMessage]) -> AssistantQuestion {
@@ -206,7 +214,8 @@ final class AskDesk {
         if open == chat { stopReading() }
         let (events, mouth) = AsyncStream.makeStream(of: AssistantEvent.self)
         attempts += 1
-        let attempt = attempts, last = (open == chat ? messages : store.messages(of: chat, before: answer)).last { !$0.isMine && $0.id < answer }
+        let before = open == chat ? messages.prefix { $0.id != answer } : store.messages(of: chat, before: answer)[...]
+        let attempt = attempts, last = before.last { !$0.isMine }
         running[answer] = Work(chat: chat, attempt: attempt, talking: Task { await talk { mouth.yield($0) }; mouth.finish() }, before: last?.state == .asks ? last?.body : nil, run: run)
         Task { [weak self] in
             for await event in events { self?.hear(event, answer, attempt) }
@@ -418,9 +427,13 @@ final class AskDesk {
                 store.setAnswer(answer.id, in: chat, answer.body, .failed, problem: Self.interrupted, isUnread: false)
                 continue
             }
-            let question = question(for: answer, in: known, store.messages(of: chat, before: answer.id))
+            let question = question(in: known, beforeAnswer: store.messages(of: chat, before: answer.id)[...])
             if case .run(let run) = trace(of: answer, in: known, question), !known.session.isEmpty { follow(answer.id, known, run); continue }
-            look(for: question ?? .init(known.assistant, "", session: known.session, place: known.place), answer, chat, asksAgain: false)
+            guard let question else {
+                store.setAnswer(answer.id, in: chat, answer.body, .failed, problem: Self.missingQuestion, isUnread: true)
+                continue
+            }
+            look(for: question, answer, chat, asksAgain: false)
         }
     }
     private nonisolated static let interrupted = "Verso was closed before the answer came."

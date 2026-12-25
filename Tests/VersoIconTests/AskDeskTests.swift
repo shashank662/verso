@@ -7,6 +7,7 @@ import Testing
 /// T3 can have sent its snapshot before Verso cancels the read. Deliver it even to a cancelled task.
 @MainActor
 private final class DelayedHistory: AssistantLine {
+    var asked: [String] = []
     var reads: [CheckedContinuation<[AssistantThread.Said]?, Never>] = []
     func said(in session: String) async -> [AssistantThread.Said]? {
         await withCheckedContinuation { reads.append($0) }
@@ -17,6 +18,7 @@ private final class DelayedHistory: AssistantLine {
     func threads(in place: String) async -> Result<[AssistantThread], CheckProblem> { .success([]) }
     func find(_ question: AssistantQuestion, since: Date, known: Set<String>) async -> AssistantFind { .nowhere }
     func ask(_ question: AssistantQuestion, heard: @escaping Heard) async {
+        asked.append(question.text)
         heard(.began(session: question.session, run: "new"))
         heard(.text("Answered"))
         heard(.done)
@@ -112,6 +114,39 @@ final class AskDeskTests {
         await deliver("Old answer", to: read)
         #expect(desk.messages.map(\.body) == ["New question", "Answered"])
         #expect(store.messages(of: chat).map(\.body) == desk.messages.map(\.body))
+    }
+
+    @Test(arguments: ["", AskDesk.Mark.unsure])
+    func retryUsesTheOriginalQuestionAfterNewerThreadMessages(_ mark: String) async throws {
+        let earlier = try #require(store.ask("Change the heading?", in: chat))
+        try #require(store.setAnswer(earlier.answer, in: chat, "Answered", .asks, run: "r1", isUnread: false))
+        let first = try #require(store.ask("Fix the header", in: chat))
+        try #require(store.setAnswer(first.answer, in: chat, "", .failed, run: mark, isUnread: false))
+        let second = try #require(store.ask("Write a test", in: chat))
+        try #require(store.setAnswer(second.answer, in: chat, "Written", .done, run: "r2", isUnread: false))
+        let read = try await open()
+        line.reads.removeFirst().resume(returning: [
+            .init(isMine: true, run: "r2", text: "Write a test"), .init(isMine: false, run: "r2", text: "Written"),
+            .init(isMine: true, run: "r3", text: "Deploy to production"), .init(isMine: false, run: "r3", text: "Deployed")
+        ])
+        await read.value
+        desk.retry(try #require(desk.messages.first { $0.id == first.answer }))
+        try await waitFor { !self.desk.isBusy(self.chat) }
+        #expect(line.asked == ["Fix the header"])
+        #expect(desk.messages.first { $0.id == first.answer }?.body == "Done.", "the earlier prompt was already shown")
+    }
+
+    @Test func aMissingQuestionNeverRetriesAnotherOne() throws {
+        let earlier = try #require(store.ask("Earlier", in: chat))
+        try #require(store.setAnswer(earlier.answer, in: chat, "Done", .done, isUnread: false))
+        let pair = try #require(store.ask("Missing", in: chat))
+        try #require(store.setAnswer(pair.answer, in: chat, "", .failed, isUnread: false))
+        try store.db.run("DELETE FROM messages WHERE id = ?", pair.question)
+        desk.show(chat)
+        desk.retry(try #require(desk.messages.last))
+        #expect(!desk.isBusy(chat))
+        #expect(store.problem != nil)
+        #expect(store.messages(of: chat).last?.state == .failed)
     }
 
     @Test func retryCanFinishBeforeARefresh() async throws {
