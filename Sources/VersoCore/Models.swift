@@ -144,6 +144,7 @@ public struct Todo: Hashable, Codable, Sendable {
     public var who: String?
     /// The task it became, so that it never becomes two.
     public var task: Int?
+    public var link: String?, due: String?
     public init(_ text: String, whose: Whose, who: String? = nil, task: Int? = nil) { (self.text, self.whose, self.who, self.task) = (text, whose, who, task) }
 }
 

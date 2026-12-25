@@ -192,10 +192,10 @@ extension Store {
             for pick in Set(picks).sorted(by: >) where todos.indices.contains(pick) && todos[pick].task == nil {
                 let todo = todos[pick], short = WatchJudge.clip(todo.text, to: 160)
                 let details = [short == todo.text ? nil : todo.text, todo.whose == .mine ? nil : todo.who.map { "For \($0)." },
-                               "From “\(title.trimmingPrefix("Notes are ready: "))”, \(date.formatted(.dateTime.day().month(.wide).year()))."].compactMap { $0 }
+                               todo.link ?? "From “\(title.trimmingPrefix("Notes are ready: "))”, \(date.formatted(.dateTime.day().month(.wide).year()))."].compactMap { $0 }
                 // A task has one person. With two names on it, or none that is certain, whoever reads it has to decide.
                 let who = hasPeople && todo.whose == .others ? todo.who.flatMap { $0.contains(" and ") ? nil : $0 } ?? "" : ""
-                let task = try insertIssue(title: short, project: project, column: column, kind: .task, priority: .medium, labels: labels, due: nil, details: details.joined(separator: "\n\n"),
+                let task = try insertIssue(title: short, project: project, column: column, kind: .task, priority: .medium, labels: labels, due: todo.due.flatMap(Due.init(text:)), details: details.joined(separator: "\n\n"),
                                            person: People.meant(by: who, among: people) ?? who, now: now)
                 todos[pick].task = task
                 added.insert(task, at: 0)

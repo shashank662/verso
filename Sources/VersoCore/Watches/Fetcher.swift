@@ -25,7 +25,7 @@ public enum FetchFailure: Error, Hashable, Sendable {
     static let tooLarge = FetchFailure.failed("The response is larger than 5 MB")
 }
 
-/// A bare-bones GET with a size limit. No cookies, no cache on disk, nothing kept between requests.
+/// A request with a size limit. No cookies, no cache on disk, nothing kept between requests.
 public final class Fetcher: NSObject, Sendable {
     public static let maxBytes = 5 * 1024 * 1024
     static let agent = "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 (KHTML, like Gecko)"
@@ -58,19 +58,20 @@ public final class Fetcher: NSObject, Sendable {
     deinit { session.finishTasksAndInvalidate() }
 
     public func get(_ address: String, headers: [String: String] = [:], etag: String? = nil) async throws -> FetchReply {
-        try await get(address, headers: headers, etag: etag, cutsShort: false)
+        try await send(address, headers: headers, etag: etag)
     }
 
     /// With `cutsShort`, a response that is too large is cut off instead of failing. For when it only matters that there is one.
-    func get(_ address: String, headers: [String: String], etag: String? = nil, cutsShort: Bool) async throws -> FetchReply {
+    func send(_ address: String, headers: [String: String], etag: String? = nil, cutsShort: Bool = false, post: Data? = nil, redirects: Bool = true) async throws -> FetchReply {
         guard let url = Self.webURL(address) else { throw FetchFailure.failed("“\(address)” isn’t a web address") }
         var request = URLRequest(url: url)
+        if let post { request.httpMethod = "POST"; request.httpBody = post }
         request.setValue(Self.agent, forHTTPHeaderField: "User-Agent")
         if let etag { request.setValue(etag, forHTTPHeaderField: "If-None-Match") }
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
         let task = session.dataTask(with: request)
         task.priority = URLSessionTask.lowPriority
-        return try await delegate.send(task, cutsShort: cutsShort)
+        return try await delegate.send(task, cutsShort: cutsShort, redirects: redirects)
     }
 
     /// Accepts "example.com" as well as full addresses. Only http and https.
@@ -126,7 +127,7 @@ private final class FetchDelegate: NSObject, URLSessionDataDelegate, @unchecked 
         var response: HTTPURLResponse?
         var tooLarge = false
         /// What to do with a response over the limit: hand over the beginning, or treat it as a failure.
-        var cutsShort: Bool
+        var cutsShort: Bool, redirects: Bool
         var continuation: CheckedContinuation<FetchReply, any Error>
     }
 
@@ -134,10 +135,10 @@ private final class FetchDelegate: NSObject, URLSessionDataDelegate, @unchecked 
     private var pending: [Int: Pending] = [:]
     private let lock = NSLock()
 
-    func send(_ task: URLSessionDataTask, cutsShort: Bool) async throws -> FetchReply {
+    func send(_ task: URLSessionDataTask, cutsShort: Bool, redirects: Bool) async throws -> FetchReply {
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                lock.withLock { pending[task.taskIdentifier] = Pending(cutsShort: cutsShort, continuation: continuation) }
+                lock.withLock { pending[task.taskIdentifier] = Pending(cutsShort: cutsShort, redirects: redirects, continuation: continuation) }
                 task.resume()
                 // Called off before there was anything to call off.
                 if Task.isCancelled { task.cancel() }
@@ -150,6 +151,7 @@ private final class FetchDelegate: NSObject, URLSessionDataDelegate, @unchecked 
     // Header values such as tokens must not follow a redirect to another server.
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        guard lock.withLock({ pending[task.taskIdentifier]?.redirects == true }) else { return completionHandler(nil) }
         guard let original = task.originalRequest, Fetcher.server(original.url) != Fetcher.server(request.url) else { return completionHandler(request) }
         var stripped = request
         for name in (original.allHTTPHeaderFields ?? [:]).keys { stripped.setValue(nil, forHTTPHeaderField: name) }

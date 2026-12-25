@@ -96,7 +96,7 @@ public struct Checker: Sendable {
 
     private func site(_ url: String, _ headers: [String: String]) async throws -> CheckResult {
         let start = ContinuousClock.now
-        let reply = try await fetcher.get(url, headers: headers, cutsShort: true)    // a large answer is an answer
+        let reply = try await fetcher.send(url, headers: headers, cutsShort: true)    // a large answer is an answer
         let took = Int((ContinuousClock.now - start) / .milliseconds(1))
         guard reply.status < 400 else { return .down(Self.explain(reply.status), retryAfter: reply.retryAfter) }
         return .found(Finding(value: "Up, \(took) ms", number: Double(took), details: [Detail("Answered in", "\(took) ms"), Detail("Status", "HTTP \(reply.status)")], link: url))
