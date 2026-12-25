@@ -1,6 +1,22 @@
 import AppKit
 import SwiftUI
 
+/// The first press in Finder might be the start of a drop on Settings.
+struct OutsideClick {
+    private var release: NSEvent.EventType?
+
+    mutating func closesPanel(_ event: NSEvent.EventType) -> Bool {
+        switch event {
+        case .leftMouseDown: release = .leftMouseUp
+        case .rightMouseDown: release = .rightMouseUp
+        default:
+            defer { release = nil }
+            return event == release
+        }
+        return false
+    }
+}
+
 /// A window that takes typing without making the app you were in lose its place.
 class FloatingPanel: NSPanel {
     var takesKeys = true

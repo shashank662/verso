@@ -814,6 +814,12 @@ enum Drive {
         expect(!listening, "closing the panel frees the keyboard at once")
         controller.showPanel(settings: true)
 
+        var outside = OutsideClick()
+        expect(!outside.closesPanel(.leftMouseDown) && !outside.closesPanel(.leftMouseDragged) && !outside.closesPanel(.leftMouseUp), "a drag from Finder keeps the drop targets open")
+        expect(!outside.closesPanel(.leftMouseDown) && outside.closesPanel(.leftMouseUp), "a click away closes on release")
+        expect(!outside.closesPanel(.rightMouseDown) && outside.closesPanel(.rightMouseUp), "a right click closes as well")
+        expect(!outside.closesPanel(.leftMouseUp), "a press before the panel opened doesn’t close it")
+
         // A picture of the user's own
         let gif = controller.store.home.root.appending(path: "mine.gif")
         try Pictures.gif(at: gif)

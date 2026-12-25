@@ -1238,8 +1238,12 @@ public final class Controller {
         Task { await refreshPermission() }
         startClock()
         if outsideClicks == nil, !isTest {
-            outsideClicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-                MainActor.assumeIsolated { if let self, !self.model.isPinned, !self.model.isChoosing { self.closePanel() } }
+            var click = OutsideClick()
+            outsideClicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .rightMouseDragged, .rightMouseUp]) { [weak self] event in
+                MainActor.assumeIsolated {
+                    guard let self, !self.model.isPinned, !self.model.isChoosing else { click = OutsideClick(); return }
+                    if click.closesPanel(event.type) { self.closePanel() }
+                }
             }
         }
     }
