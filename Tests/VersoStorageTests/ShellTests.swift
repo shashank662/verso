@@ -39,11 +39,11 @@ struct ShellTests {
         defer { try? FileManager.default.removeItem(at: list) }
         // Children, a grandchild, and one that refuses to go politely.
         let line = """
-            rm -f '\(list.path)'
+            rm -f '\(list.path)'; echo started
             sleep 300 & echo $! >> '\(list.path)'
             (sleep 300 & echo $! >> '\(list.path)'; wait) &
             (trap '' TERM; echo $$ >> '\(list.path)'; while true; do sleep 1; done) &
-            echo started; wait
+            wait
             """
         var pids: [pid_t] = [], timeout = 1.0
         // On a very busy Mac the shell itself can take seconds to start, so give it more until it got that far.

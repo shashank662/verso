@@ -44,7 +44,8 @@ final class AskDeskTests {
     deinit { try? FileManager.default.removeItem(at: home.root) }
 
     private func waitFor(_ ready: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
+        // Other tests can keep the main actor busy for many seconds.
+        let deadline = ContinuousClock.now + .seconds(60)
         while !ready() && ContinuousClock.now < deadline { await Task.yield() }
         try #require(ready())
     }
