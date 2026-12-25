@@ -269,11 +269,28 @@ final class IconView: NSView {
         outfitExtent = outfit?.extent
         stance = Self.stance(of: frames, at: size)
         self.isResting = isResting || outfit != nil
+        showPicture()
+    }
+
+    private func showPicture() {
         let layer = CALayer()
         layer.contents = picture?.images.first
         layer.contentsGravity = .resizeAspect
         layer.contentsScale = scale
         replaceArt(layer)
+    }
+
+    /// Share the drawings, never the layers that might be speaking, reacting or showing a number.
+    func dress(like other: IconView) {
+        resize(to: other.size)
+        opacity = other.opacity
+        turn.face(other.isTurned, animated: false)
+        guard let frames = other.picture else { showMascot(wearing: other.pin); return }
+        picture = frames
+        isResting = other.isResting
+        stance = other.stance
+        outfitExtent = other.outfitExtent
+        showPicture()
     }
 
     nonisolated static func stance(of picture: IconFrames, at size: CGFloat) -> Stance {

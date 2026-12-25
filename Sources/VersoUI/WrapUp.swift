@@ -42,6 +42,11 @@ enum WrapUp {
 
 /// Whether somebody is at the Mac.
 enum Presence {
+    static func isLocked() -> Bool {
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        return session?["CGSSessionScreenIsLocked"] as? Bool == true
+    }
+
     static func isHere() -> Bool {
         guard CGDisplayIsAsleep(CGMainDisplayID()) == 0 else { return false }
         guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return true }
