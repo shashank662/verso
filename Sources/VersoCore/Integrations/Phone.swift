@@ -202,7 +202,7 @@ public final class Pushover: PhoneLine {
         case 429: return .refused("This month’s messages are used up. Pushover counts from zero again on the 1st.")
         case 200 where answer?["status"] != nil, 400..<500:
             // Without the codes first, or half of one could be left at the end.
-            let reasons = (answer?["errors"] as? [String] ?? []).prefix(3).map { WatchJudge.clip(hide(access, in: $0), to: 120) }.joined(separator: ", ")
+            let reasons = (answer?["errors"] as? [String] ?? []).prefix(3).map { WatchJudge.clip(AssistantTools.redacted(hide(access, in: $0)), to: 120) }.joined(separator: ", ")
             return .refused(reasons.isEmpty ? "Pushover turned it down (\(status))." : "Pushover says: \(reasons).")
         default: return .failed("Pushover isn’t working right now (\(status)).", mayHaveArrived: true)
         }

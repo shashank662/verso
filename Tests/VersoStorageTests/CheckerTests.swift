@@ -23,6 +23,14 @@ struct CheckerTests {
     /// Only the digits of an amount. What stands between them, and on which side the currency goes, depends on the region of the Mac.
     private func digits(_ amount: some StringProtocol) -> String { amount.compactMap(\.wholeNumberValue).map(String.init).joined() }
 
+    @Test func whatACommandComplainsAbout() async {
+        // The last line that Python’s requests leaves behind.
+        let line = "echo 'requests.exceptions.HTTPError: 401 Client Error: Unauthorized for url: https://api.example.com/v1/data?api_key=sk-live-1234567890abcdef' >&2; exit 1"
+        let result = await Checker().check(.command(line: line, pick: ""))
+        guard case .down(let reason, _) = result else { Issue.record("\(result)"); return }
+        #expect(!reason.contains("sk-live-1234567890abcdef"), "\(reason)")
+    }
+
     @Test func prices() async throws {
         let server = try TestServer { $0.path.contains("/v8/finance/chart/RELIANCE.NS") ? .text(Self.chart()) : .text(#"{"chart":{"result":null,"error":{"code":"Not Found"}}}"#, status: 404) }
         guard case .found(let seen) = await checker(server).check(.price(symbol: " reliance.ns ")) else { Issue.record("no price"); return }

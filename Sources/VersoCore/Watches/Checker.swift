@@ -78,7 +78,7 @@ public struct Checker: Sendable {
         } catch FetchFailure.failed(let reason) {
             return .down(reason)
         } catch {
-            return .down(error.localizedDescription)
+            return .down(AssistantTools.redacted(error.localizedDescription))
         }
     }
 
@@ -234,7 +234,7 @@ public struct Checker: Sendable {
         let output = await Shell.run(line)
         if output.timedOut { return .down("The command ran for over a minute and was stopped") }
         guard output.status == 0 else {
-            let reason = (output.err.isEmpty ? output.out : output.err).split(whereSeparator: \.isNewline).last.map { WatchJudge.clip(String($0), to: 200) }
+            let reason = (output.err.isEmpty ? output.out : output.err).split(whereSeparator: \.isNewline).last.map { WatchJudge.clip(AssistantTools.redacted(String($0)), to: 200) }
             return .down("It exited with \(output.status)" + (reason.map { ": \($0)" } ?? ""))
         }
         var value = output.out

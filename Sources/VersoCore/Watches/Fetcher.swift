@@ -63,7 +63,7 @@ public final class Fetcher: NSObject, Sendable {
 
     /// With `cutsShort`, a response that is too large is cut off instead of failing. For when it only matters that there is one.
     func send(_ address: String, headers: [String: String], etag: String? = nil, cutsShort: Bool = false, post: Data? = nil, redirects: Bool = true) async throws -> FetchReply {
-        guard let url = Self.webURL(address) else { throw FetchFailure.failed("“\(address)” isn’t a web address") }
+        guard let url = Self.webURL(address) else { throw FetchFailure.failed("“\(AssistantTools.redacted(address))” isn’t a web address") }
         var request = URLRequest(url: url)
         if let post { request.httpMethod = "POST"; request.httpBody = post }
         request.setValue(Self.agent, forHTTPHeaderField: "User-Agent")
@@ -116,7 +116,7 @@ public final class Fetcher: NSObject, Sendable {
         case .networkConnectionLost: return .failed("The connection dropped")
         case .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid, .secureConnectionFailed:
             return .failed("The secure connection failed")
-        default: return .failed(error.localizedDescription)
+        default: return .failed(AssistantTools.redacted(error.localizedDescription))
         }
     }
 }
@@ -151,12 +151,14 @@ private final class FetchDelegate: NSObject, URLSessionDataDelegate, @unchecked 
     // Header values such as tokens must not follow a redirect to another server.
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        guard lock.withLock({ pending[task.taskIdentifier]?.redirects == true }) else { return completionHandler(nil) }
-        guard let original = task.originalRequest, Fetcher.server(original.url) != Fetcher.server(request.url) else { return completionHandler(request) }
-        var stripped = request
-        for name in (original.allHTTPHeaderFields ?? [:]).keys { stripped.setValue(nil, forHTTPHeaderField: name) }
-        stripped.setValue(Fetcher.agent, forHTTPHeaderField: "User-Agent")
-        completionHandler(stripped)
+        guard lock.withLock({ pending[task.taskIdentifier]?.redirects == true }),
+              let original = task.originalRequest, let server = Fetcher.server(original.url) else { return completionHandler(nil) }
+        // URLSession drops Authorization even when a server only adds a trailing slash.
+        let same = server == Fetcher.server(request.url)
+        var next = request
+        for (name, value) in original.allHTTPHeaderFields ?? [:] { next.setValue(same ? value : nil, forHTTPHeaderField: name) }
+        if !same { next.setValue(Fetcher.agent, forHTTPHeaderField: "User-Agent") }
+        completionHandler(next)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,

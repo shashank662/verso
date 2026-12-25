@@ -139,6 +139,7 @@ struct FetcherTests {
         func carried(_ request: TestServer.Request) -> [String] { ["x-token", "authorization", "cookie", "if-none-match"].filter { request.headers[$0] != nil } }
 
         #expect(try await fetcher.get(server.url("/same"), headers: secrets).body == Data("end".utf8))
+        #expect(server.requests.last?.headers["authorization"] == "Bearer secret")
         #expect(server.requests.last?.headers["x-token"] == "secret", "the same server gets them again")
         #expect(try await fetcher.get(server.url("/named"), headers: secrets, etag: "\"v1\"").body == Data("end".utf8))
         #expect(server.requests.last?.path == "/end" && carried(server.requests.last!) == [], "another host gets none of them")
