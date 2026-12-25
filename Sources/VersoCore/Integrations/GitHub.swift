@@ -70,13 +70,17 @@ public enum GitHub {
         let id: Int, workflowId: Int?, headBranch: String, headSha: String, status: String
         let event: String?, name: String?, conclusion: String?, displayTitle: String?, htmlUrl: String?
         let createdAt: String?, runStartedAt: String?, updatedAt: String?, runAttempt: Int?
+        let headRepository: Repo?
+        func belongs(to project: String) -> Bool {
+            headRepository.map { $0.fullName.lowercased() == project.lowercased() } ?? (event != "pull_request")
+        }
         let headCommit: Commit?, pullRequests: [Entry<Pull>]?, actor: User?
 
         /// Dispatching the same workflow again creates a new run, even for the same commit.
         static func latest(_ runs: [Run]) -> [Run] {
             func key(_ run: Run) -> String {
                 let workflow = run.workflowId.map { "id:\($0)" } ?? run.name.map { "name:\($0)" } ?? "run:\(run.id)"
-                return run.headBranch + "\n" + workflow
+                return run.headBranch + "\n" + workflow + (run.event == "pull_request" ? "\nPR" : "")
             }
             let newest = Dictionary(runs.map { (key($0), $0.id) }, uniquingKeysWith: max)
             return runs.filter { newest[key($0)] == $0.id }
@@ -84,6 +88,10 @@ public enum GitHub {
 
         var counts: Bool {
             !["schedule", "issue_comment", "issues", "dynamic", "pull_request_target", "discussion", "watch", "label", "fork", "page_build", "status"].contains(event)
+        }
+        var valid: Bool {
+            id > 0 && !headBranch.isEmpty && headSha.wholeMatch(of: /[0-9a-fA-F]{1,64}/) != nil
+                && !status.isEmpty && (status != "completed" || conclusion?.isEmpty == false)
         }
         var word: String { GitHub.status(status, conclusion) }
         var title: String {
@@ -95,16 +103,20 @@ public enum GitHub {
     fileprivate struct Page: Decodable {
         let totalCount: Int?, workflowRuns: [Entry<Run>]
         var more: Bool { (totalCount ?? 0) > workflowRuns.count }
-        var cutShort: Bool { more || workflowRuns.contains { $0.value == nil } }
-        var all: [Run] {
-            workflowRuns.compactMap(\.value).filter {
-                $0.counts && $0.id > 0 && !$0.headBranch.isEmpty && $0.headSha.wholeMatch(of: /[0-9a-fA-F]{1,64}/) != nil
+        var unreadable: Bool {
+            workflowRuns.contains { entry in
+                guard let run = entry.value else { return true }
+                return run.counts && !run.valid
             }
+        }
+        var cutShort: Bool { more || unreadable }
+        var all: [Run] {
+            workflowRuns.compactMap(\.value).filter { $0.counts && $0.valid }
         }
     }
     fileprivate struct Runs: Sendable {
         let all: [Run], cutShort: Bool
-        var missing = false
+        var missing = false, unreadable = false
     }
     fileprivate struct Jobs: Decodable {
         struct Job: Decodable { let name: String, status: String, conclusion: String?, startedAt: String?, completedAt: String? }
@@ -246,7 +258,7 @@ extension GitHub.Source {
                       shared: Bool = false, missing: Bool = false) async throws(Pin.Problem) -> GitHub.Runs {
         let first: GitHub.Page? = try await ask(path, shared: shared, missing: missing)
         guard let first else { return .init(all: [], cutShort: false, missing: true) }
-        var all = first.all, short = first.cutShort
+        var all = first.all, short = first.cutShort, unreadable = first.unreadable
         if !events.isEmpty, first.more, first.workflowRuns.contains(where: { $0.value?.counts == false }) {
             let answers = await many(events) { event -> GitHub.Page in
                 try await ask(path + "&event=" + event, shared: shared)
@@ -257,16 +269,17 @@ extension GitHub.Source {
                 guard let answer = answers[event] else { throw .away }
                 let page = try answer.get()
                 short = short || page.cutShort
+                unreadable = unreadable || page.unreadable
                 all += page.all
             }
         }
         var seen = Set<Int>()
         let sorted = all.filter { seen.insert($0.id).inserted }.sorted { ($0.createdAt ?? $0.runStartedAt ?? "") > ($1.createdAt ?? $1.runStartedAt ?? "") }
-        return .init(all: sorted, cutShort: short)
+        return .init(all: sorted, cutShort: short || unreadable, unreadable: unreadable)
     }
 
     private func builds(_ project: String, _ runs: GitHub.Runs) -> [GitHub.Build] {
-        let all = runs.all
+        let all = runs.all.filter { $0.belongs(to: project) }
         func key(_ run: GitHub.Run) -> String { run.headSha + ":" + run.headBranch }
         let groups = Dictionary(grouping: all, by: key)
         var seen = Set<String>()
@@ -334,6 +347,7 @@ extension GitHub.Source {
         await many(pins.filter(valid)) { pin in
             let query = pin.ref.flatMap { $0.contains("*") ? nil : "branch=\(escape($0))&per_page=20" } ?? "per_page=50"
             let runs = try await runs("/repos/\(pin.project)/actions/runs?\(query)&exclude_pull_requests=true", events: ["push", "workflow_dispatch"], missing: true)
+            guard !runs.unreadable else { throw Pin.Problem.away }
             guard !runs.missing else { return Pin.State(word: "Not found", note: "GitHub doesn’t show it to this token") }
             guard let build = builds(pin.project, runs).first(where: { pin.matches($0.first.headBranch) }) else {
                 return Pin.State(word: "No pipeline yet", name: Pin.clean(pin.name, 60))
@@ -354,8 +368,8 @@ extension GitHub.Source {
         }.prefix(limit))
     }
 
-    private func recent(_ project: String) async throws(Pin.Problem) -> GitHub.Runs {
-        try await runs("/repos/\(project)/actions/runs?per_page=15&exclude_pull_requests=true", events: ["push", "pull_request"], shared: true)
+    private func recent(_ project: String) async throws(Pin.Problem) -> [GitHub.Run] {
+        try await runs("/repos/\(project)/actions/runs?per_page=15&exclude_pull_requests=true", events: ["push", "pull_request"], shared: true).all.filter { $0.belongs(to: project) }
     }
 
     /// Preserve the projects' order even when the last one answers first.
@@ -377,16 +391,21 @@ extension GitHub.Source {
             let link = try GitHub.link(text, server: server), pin = link.pin
             if pin.ref != nil { return [pin] }
             if let lookup = link.lookup {
-                struct Branch: Decodable { struct Head: Decodable { let ref: String? }; let headBranch: String?, head: Head? }
+                struct Branch: Decodable {
+                    struct Head: Decodable { let ref: String?, repo: GitHub.Repo? }
+                    let headBranch: String?, head: Head?, headRepository: GitHub.Repo?, event: String?
+                }
                 let branch: Branch? = try await ask("/repos/\(pin.project)/\(lookup)", missing: true)
+                let owner = branch?.headRepository ?? branch?.head?.repo
+                guard owner.map({ $0.fullName.lowercased() == pin.project.lowercased() }) ?? (branch?.event != "pull_request") else { throw .branch }
                 let found = Pin(server: server, project: pin.project, ref: branch?.headBranch ?? branch?.head?.ref)
                 guard found.ref != nil, valid(found) else { throw .branch }
                 return [found]
             }
-            return try await pin.choices(recent(pin.project).all.map(\.headBranch))
+            return try await pin.choices(recent(pin.project).map(\.headBranch))
         }
         let choices = try await collect(list(text)) { path in
-            try await Pin(server: server, project: path).choices(recent(path).all.map(\.headBranch), most: text.isEmpty ? 5 : .max)
+            try await Pin(server: server, project: path).choices(recent(path).map(\.headBranch), most: text.isEmpty ? 5 : .max)
         }
         let likely = text.isEmpty ? choices.prefix(Pin.likely).compactMap(\.first) : []
         return likely + choices.flatMap { $0 }.filter { !likely.contains($0) }
@@ -427,7 +446,7 @@ extension GitHub.Source {
 
     @concurrent public func people() async throws(Pin.Problem) -> Pin.People {
         let me: GitHub.User = try await ask("/user", shared: true)
-        let people = try await collect(list()) { path in try await recent(path).all.compactMap(\.actor?.person) }.flatMap { $0 }
+        let people = try await collect(list()) { path in try await recent(path).compactMap(\.actor?.person) }.flatMap { $0 }
         let groups = Dictionary(grouping: people, by: \.username)
         let recent = groups.values.sorted { (-$0.count, $0[0].name) < (-$1.count, $1[0].name) }.compactMap(\.first)
         return Pin.People(me: me.person, recent: recent)
@@ -557,7 +576,18 @@ extension GitHub.Source {
             let runs: GitHub.Runs
             do { runs = try await self.runs("/repos/\(path)/actions/runs?event=pull_request&per_page=30", events: []) }
             catch Pin.Problem.away { return selected.compactMap { row($0, path, []) } }
-            let groups = Dictionary(grouping: runs.all, by: \.headSha).mapValues(GitHub.Run.latest)
+            var groups = Dictionary(grouping: runs.all, by: \.headSha).mapValues(GitHub.Run.latest)
+            // At most one extra question per repository, for the commit that can straddle two pages.
+            if runs.unreadable {
+                groups = groups.filter { $0.value.contains { $0.word == "FAILED" } }
+            } else if runs.cutShort, let sha = runs.all.last?.headSha, selected.contains(where: { $0.head.sha == sha }) {
+                let partial = groups.removeValue(forKey: sha) ?? []
+                do {
+                    let page = try await self.runs("/repos/\(path)/actions/runs?event=pull_request&per_page=30&head_sha=\(sha)", events: [])
+                    if !page.cutShort, page.all.allSatisfy({ $0.headSha == sha }) { groups[sha] = GitHub.Run.latest(page.all) }
+                } catch Pin.Problem.away {}
+                if groups[sha] == nil, partial.contains(where: { $0.word == "FAILED" }) { groups[sha] = partial }
+            }
             return selected.compactMap { row($0, path, groups[$0.head.sha ?? ""] ?? []) }
         }
         return Pin.Row.newest(rows.flatMap { $0 }, limit: 40)

@@ -56,10 +56,60 @@ struct GitHubTests {
         }
     }
 
+    @Test func pushAndPullRequestRunSideBySide() async throws {
+        let pin = Pin(server: server, project: repo, ref: "main")
+        let failed = run(1, "failure", name: "Release")
+        let pull = run(2, event: "pull_request", second: 1, name: "Release", extra: #","head_repository":{"full_name":"TEAM/book"}"#)
+        let page = runs([pull, failed])
+        let api = source([branch: page, "/user": user, repos: book, mine: page, reviews: #"{"items":[]}"#,
+                          jobs(1): job("deploy-prod", "failure"), jobs(2): job("deploy-prod", "skipped")])
+        let result = try await api.look(GitHubMemory(account: "sam", askedAt: now), now: now, known: [], comments: false)
+        #expect(result.finding.news?.first?.alert.level == .warning)
+        #expect(try await api.look([pin])[pin]?.get().mark == .bad)
+        let dispatch = run(3, event: "workflow_dispatch", name: "Release")
+        let again = source([branch: runs([dispatch, failed]), jobs(3): job("deploy-prod")])
+        #expect(try await again.look([pin])[pin]?.get().word == "Deployed")
+    }
+
+    @Test func aForkIsNotThePinnedBranch() async throws {
+        let pin = Pin(server: server, project: repo, ref: "main")
+        let other = #","head_repository":{"full_name":"another/book"}"#
+        let page = runs([run(3, sha: "a1", event: "pull_request", second: 3, extra: other),
+                         run(4, ref: "foreign", event: "pull_request", second: 2),
+                         run(2, sha: "a2", event: "pull_request", second: 1), run(1, "failure")])
+        let api = source([branch: page, recent: page, list: book, jobs(1): job("deploy-prod", "failure"),
+                          "/repos/team/book/actions/runs/3": run(3, event: "pull_request", extra: other),
+                          "/user": user, repos: book, mine: page, reviews: #"{"items":[]}"#])
+        #expect(try await api.look([pin])[pin]?.get().word == "Deploy failed")
+        #expect(try await api.choices("").compactMap(\.ref) == ["main"])
+        await #expect(throws: Pin.Problem.branch) { try await api.choices(server + "/team/book/actions/runs/3") }
+        let found = try await api.look(GitHubMemory(account: "sam", askedAt: now), now: now, known: [], comments: false)
+        #expect(found.finding.news?.map(\.id) == ["team/book:abc:1.1:FAILED"])
+    }
+
+    @Test func unreadableRunsCannotLeaveAnOlderGreen() async throws {
+        let pin = Pin(server: server, project: repo, ref: "main")
+        for broken in ["null", "{}", #"{"id":31,"head_branch":"main","head_sha":"bbb","status":null,"event":"push"}"#] {
+            let answer = await source([branch: runs([broken, run(1)])]).look([pin])
+            #expect(throws: Pin.Problem.away) { try answer[pin]?.get() }
+        }
+    }
+
+    @Test func theLastPullOnAPage() async throws {
+        let path = "/repos/team/book/pulls?state=open&sort=updated&direction=desc&per_page=8"
+        let checks = "/repos/team/book/actions/runs?event=pull_request&per_page=30"
+        let page = runs((1...29).map { run($0, sha: "a1", second: 1) } + [run(30, sha: "a2")], count: 31)
+        for (reply, word) in [(page, "Open"), ("503", "Open"), (runs([run(30, sha: "a2"), run(31, "failure", sha: "a2")]), "Failed")] {
+            let api = source([list: book, path: "[" + pull(1, fork: true) + "," + pull(2) + "]", checks: page, checks + "&head_sha=a2": reply])
+            let rows = try await api.requests(.everyone)
+            #expect(rows.first?.state.word == word && rows.last?.state.word == "Passed" && rows.last?.pin == nil)
+        }
+    }
+
     @Test func verdict() async throws {
         let pin = Pin(server: server, project: repo, ref: "main")
         let ignored = ["schedule", "issue_comment", "issues", "dynamic", "pull_request_target", "discussion", "watch", "label", "fork", "page_build", "status"]
-        let other = ignored.map { run(99, event: $0, second: 9) } + ["null", "{}", run(8, sha: "bad"), run(7, ref: "else")]
+        let other = ignored.map { run(99, event: $0, second: 9) } + [run(8, sha: "bad"), run(7, ref: "else")]
         let one = run(1, second: 3, extra: #","head_commit":{"message":"First line\nAnd more"}"#)
         let answer = source([branch: runs(other + [one, run(2, "failure")]), jobs(1): job("deploy_qa"), jobs(2): job("test", "failure")])
         let state = try #require(try await answer.look([pin])[pin]?.get())
@@ -172,7 +222,7 @@ struct GitHubTests {
 
     @Test func byAuthor() async throws {
         let path = "/repos/team/book/actions/runs?actor=a%2Bb%26c&per_page=10"
-        let pulls = #","pull_requests":[{"number":12}],"html_url":"https://github.com/team/book/actions/runs/5/attempts/2""#
+        let pulls = #","head_repository":{"full_name":"team/book"},"pull_requests":[{"number":12}],"html_url":"https://github.com/team/book/actions/runs/5/attempts/2""#
         let all = [run(1, "failure", sha: "123"), run(2, "in_progress", sha: "123"), run(3, "success", ref: "topic", second: 1),
                    run(4, "failure", ref: "topic", sha: "def"), run(5, ref: "feature", event: "pull_request", second: 5, extra: pulls)]
         let api = source([list: book, path: runs(all), jobs(1): job("lint", "failure"), jobs(2): job("test"), jobs(3): "503", jobs(5): job("deploy_prod")])
@@ -486,7 +536,7 @@ extension GitHubTests {
     @Test func busyDirectoryAndPulls() async throws {
         let noise = runs([run(9, event: "issues")], count: 2500), calls = Calls()
         let push = run(2, ref: "trunk", extra: #","actor":{"login":"ana"}"#)
-        let topic = run(3, ref: "topic", event: "pull_request", second: 3, extra: #","actor":{"login":"bo"}"#)
+        let topic = run(3, ref: "topic", event: "pull_request", second: 3, extra: #","head_repository":{"full_name":"team/book"},"actor":{"login":"bo"}"#)
         let answers = [list: book, "/user": user, recent: noise, recent + "&event=push": runs([push]), recent + "&event=pull_request": runs([topic])]
         let api = source(answers, calls: calls)
         async let people = api.people()
@@ -518,7 +568,7 @@ extension GitHubTests {
         }
         let actor = "/repos/team/book/actions/runs?actor=sam&per_page=10"
         let page = [list: book, actor: replies[mine]!, actor + "&event=push": runs([first]), actor + "&event=workflow_dispatch": runs([second]),
-                    actor + "&event=pull_request": runs([run(3, ref: "new", sha: "def", event: "pull_request", second: 4)])]
+                    actor + "&event=pull_request": runs([run(3, ref: "new", sha: "def", event: "pull_request", second: 4, extra: #","head_repository":{"full_name":"team/book"}"#)])]
         let rows = try await source(page).pipelines("sam")
         #expect(rows.map(\.branch) == ["new", "main"] && rows.last?.id == finding.news?.first?.id)
     }
