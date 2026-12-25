@@ -20,16 +20,13 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
         return needsMoving(path: app.path, readOnly: volume?.volumeIsReadOnly == true)
     }
 
-    /// Before anything is opened, and even if an installed copy is running.
+    /// Before anything is opened, and even if an installed copy is running. Without a place in the Dock this is above all other
+    /// windows. With one, macOS shows it only once Verso is in front.
     private static func askToBeMoved() -> Never {
         let app = NSApplication.shared, alert = NSAlert()
-        // With a place in the Dock it can be found again when another window covers it.
-        app.setActivationPolicy(.regular)
         alert.messageText = "Move Verso to your Applications folder first"
         alert.informativeText = "Then open it from there. It couldn’t start with your Mac from here."
         alert.addButton(withTitle: "Quit")
-        // Once the right one is opened, that one ends this.
-        alert.window.preventsApplicationTerminationWhenModal = false
         app.activate()
         alert.runModal()
         exit(0)
@@ -46,7 +43,8 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
         if !isTrial, let id = Bundle.main.bundleIdentifier {
             let others = NSRunningApplication.runningApplications(withBundleIdentifier: id).filter { !$0.isTerminated }
             func isAsking(_ other: NSRunningApplication) -> Bool { other.bundleURL.map(needsMoving) == true }
-            others.filter(isAsking).forEach { $0.terminate() }
+            // It has nothing open, and while it asks it doesn’t listen to anything more polite.
+            others.filter(isAsking).forEach { $0.forceTerminate() }
             if let other = others.first(where: { yields(to: $0.processIdentifier, launched: $0.isFinishedLaunching, needsMoving: isAsking($0), own: getpid()) }) {
                 other.activate()
                 exit(0)
