@@ -41,6 +41,12 @@ enum Theme {
     static let gutter: CGFloat = 18
     static let corner: CGFloat = 10
 
+    nonisolated static func rgb(_ color: NSColor) -> UInt32 {
+        let c = color.usingColorSpace(.sRGB) ?? color
+        func byte(_ value: CGFloat) -> UInt32 { UInt32((min(1, max(0, value)) * 255).rounded()) }
+        return byte(c.redComponent) << 16 | byte(c.greenComponent) << 8 | byte(c.blueComponent)
+    }
+
     /// Black or white, whichever reads better on a colour.
     nonisolated static func ink(on color: NSColor) -> NSColor {
         let c = color.usingColorSpace(.sRGB) ?? color
@@ -72,8 +78,18 @@ struct Accent: Equatable, Sendable {
 
     @MainActor var color: Color { Theme.pick(colors.light, colors.dark) }
     @MainActor var ink: Color { Theme.pick(inks.light, inks.dark) }
-    /// The colour of the other side, for things drawn on a dark capsule by day and on a light one by night.
-    @MainActor var opposite: Color { Theme.pick(colors.dark, colors.light) }
+    /// A count can be quieter than the title only when it still reads clearly.
+    @MainActor var countOpacity: Double {
+        let background = Look.shared.isDark ? dark : light
+        let fill = Theme.rgb(background), text = Theme.rgb(Theme.ink(on: background))
+        return Contrast.ratio(fill, Contrast.mix(fill, text, 0.75)) >= 4.5 ? 0.75 : 1
+    }
+
+    /// The other accent was chosen for a different background. Check it against the actual toast, even for a picture.
+    @MainActor var opposite: Color {
+        let look = Look.shared, color = Theme.rgb(look.isDark ? light : dark)
+        return Theme.plain(Theme.hex(Contrast.legible(color, on: [look.side.ink])))
+    }
 }
 
 /// Written out instead of `@Entry`. The plug-in for SwiftUI's own macros only comes with Xcode, and Verso can also be built
@@ -304,7 +320,7 @@ struct FilterChip: View {
         Button(action: action) {
             HStack(spacing: 5) {
                 Text(title).foregroundStyle(isOn ? accent.ink : tint ?? Theme.ink)
-                if let count { Text(count, format: .number).foregroundStyle(isOn ? accent.ink.opacity(0.75) : Theme.ink3).monospacedDigit() }
+                if let count { Text(count, format: .number).foregroundStyle(isOn ? accent.ink.opacity(accent.countOpacity) : Theme.ink3).monospacedDigit() }
             }
             .font(.system(size: 12, weight: .medium))
             .lineLimit(1)
@@ -561,7 +577,7 @@ struct Banner: View {
             if let close { IconButton(symbol: "xmark", name: "Dismiss", size: 22, action: close) }
         }
         .padding(.leading, 12).padding(.trailing, 8).padding(.vertical, 8)
-        .background(tint.opacity(0.14), in: .rect(cornerRadius: Theme.corner))
+        .background(tint.opacity(Contrast.labelTint), in: .rect(cornerRadius: Theme.corner))
         .padding(.horizontal, Theme.gutter).padding(.bottom, 10)
     }
 }

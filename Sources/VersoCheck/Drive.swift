@@ -1169,13 +1169,27 @@ enum Drive {
                     for (part, color) in [("secondary text", side.ink2), ("small text", side.ink3), ("accent", side.accent), ("late", side.late), ("good", side.good), ("warning", side.warn)] {
                         expect(Contrast.ratio(color, surface) >= 4.5, "\(part) reads on every surface", "\(place): \(Contrast.ratio(color, surface))")
                     }
-                    for hue in side.hues { expect(Contrast.ratio(hue, Contrast.mix(surface, hue, 0.13)) >= 4.4, "labels read", place) }
+                    for hue in side.hues { expect(Contrast.ratio(hue, Contrast.mix(surface, hue, Contrast.labelTint)) >= 4.5, "labels read", place) }
                 }
                 for (part, color, least) in [("main text", side.ink, 4.4), ("secondary text", side.ink2, 4.4), ("small text", side.ink3, 3.35)] {
                     expect(Contrast.ratio(color, glass) >= least, "\(part) reads on macOS’s usual glass over the worst backdrop", "\(place): \(Contrast.ratio(color, glass))")
                 }
-                let accent = Theme.hex(side.accent), ink = Theme.ink(on: accent)
-                expect(Contrast.ratio(side.accent, ink == .white ? 0xFFFFFF : 0x1B1922) >= 4.0, "text on buttons reads", place)
+                for color in [side.accent, side.late, side.good, side.warn] {
+                    for surface in [side.ground, side.raised] {
+                        expect(Contrast.ratio(color, Contrast.mix(surface, color, Contrast.labelTint)) >= 4.5, "coloured text reads on its wash", place)
+                    }
+                    expect(Contrast.ratio(color, side.hover) >= 4.5, "coloured text reads on hover", place)
+                }
+                expect(Contrast.ratio(side.ink3, side.hover) >= 4.5, "counts read on hover", place)
+                let look = Look.shared
+                look.use(palette.id, opacity: 1)
+                look.use(isDark: name == "dark")
+                let ink = Theme.ink(on: Theme.hex(side.accent)) == .white ? UInt32(0xFFFFFF) : 0x1B1922
+                expect(Contrast.ratio(side.accent, ink) >= 4.5, "text on buttons reads", place)
+                expect(Contrast.ratio(side.accent, Contrast.mix(side.accent, ink, look.accent.countOpacity)) >= 4.5, "chosen counts read", place)
+                for accent in [look.accent] + [UInt32(0xFFFAEE), 0x0B0820, 0xFF0055].map({ Accent(light: Theme.hex($0), dark: Theme.hex($0)) }) {
+                    expect(Contrast.ratio(Theme.rgb(NSColor(accent.opposite)), side.ink) >= 4.5, "Undo reads on a toast", place)
+                }
                 expect(side.ground == published.ground && side.raised == published.raised && side.hover == published.hover, "the backgrounds are the published ones", place)
             }
         }

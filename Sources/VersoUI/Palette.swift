@@ -93,11 +93,13 @@ enum Contrast {
     }
 
     /// For text on a light wash of its own colour, as labels are drawn. The wash moves along with the colour.
-    static func legibleOnOwnTint(_ color: UInt32, on backgrounds: [UInt32]) -> UInt32 {
-        adjust(color, on: backgrounds) { candidate in backgrounds.allSatisfy { ratio(candidate, mix($0, candidate, labelTint)) >= 4.5 } }
+    static func legibleOnOwnTint(_ color: UInt32, on backgrounds: [UInt32], hover: UInt32? = nil) -> UInt32 {
+        adjust(color, on: backgrounds) { candidate in
+            backgrounds.allSatisfy { ratio(candidate, mix($0, candidate, labelTint)) >= 4.5 } && (hover.map { ratio(candidate, $0) >= 4.5 } ?? true)
+        }
     }
 
-    static let labelTint = 0.13
+    static let labelTint = 0.14
 
     private static func adjust(_ color: UInt32, on backgrounds: [UInt32], until isFine: (UInt32) -> Bool) -> UInt32 {
         let isLight = backgrounds.map(luminance).reduce(0, +) / Double(backgrounds.count) > 0.18
@@ -142,12 +144,12 @@ struct Tones: Sendable {
         // The main text has to hold up on a highlighted row as well.
         side.ink = Contrast.legible(side.ink, on: surfaces + [side.hover], minimum: 7, glass: glass, onGlass: 4.5)
         side.ink2 = Contrast.legible(side.ink2, on: surfaces + [side.hover], glass: glass, onGlass: 4.5)
-        side.ink3 = Contrast.legible(side.ink3, on: surfaces, glass: glass)
+        side.ink3 = Contrast.legible(side.ink3, on: surfaces + [side.hover], glass: glass)
         // The colours stay as close to the published ones as the theme's own background allows.
-        side.accent = Contrast.legible(side.accent, on: surfaces)
-        side.late = Contrast.legible(side.late, on: surfaces)
-        side.good = Contrast.legible(side.good, on: surfaces)
-        side.warn = Contrast.legible(side.warn, on: surfaces)
+        side.accent = Contrast.legibleOnOwnTint(side.accent, on: surfaces, hover: side.hover)
+        side.late = Contrast.legibleOnOwnTint(side.late, on: surfaces, hover: side.hover)
+        side.good = Contrast.legibleOnOwnTint(side.good, on: surfaces, hover: side.hover)
+        side.warn = Contrast.legibleOnOwnTint(side.warn, on: surfaces, hover: side.hover)
         side.hues = side.hues.map { Contrast.legibleOnOwnTint($0, on: surfaces) }
         return side
     }
