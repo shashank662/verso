@@ -465,6 +465,16 @@ extension CharacterImportTests {
         try checkFiles()
     }
 
+    @Test func aFolderWithADrawingCanStillBeDropped() async throws {
+        let folder = home.root.appending(path: "Finch")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try svg.write(to: folder.appending(path: "idle.svg"))
+        let set = try #require(Controller.sheetSets(in: folder).first)
+        let report = await pictures.install(set, for: set.name, revision: nil)
+        #expect(report.arrived && prefs.persona.name == "Finch" && prefs.iconFile?.hasSuffix(".png") == true)
+        try checkFiles()
+    }
+
     @Test func drawingsAreSavedAtRetinaSizeAsPictures() async throws {
         for (ext, data) in [("svg", svg), ("pdf", pdf { $0.box(rgb(0x7A4BE0), 20, 20, 160, 60) })] {
             let drawing = home.root.appending(path: "portrait.\(ext)")

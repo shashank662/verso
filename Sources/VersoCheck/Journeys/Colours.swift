@@ -144,6 +144,11 @@ extension Drive {
         expect(!menu.isSelected(choice), "a saved pin stays unticked under another theme")
         prefs.chooseTheme(.character)
         await eventually("a guest lends its colours without moving in") { Look.shared.palette == choice.palette && prefs.personas.count == 1 }
+        let idle = folder.appending(path: "idle.png"), whole = try Data(contentsOf: idle)
+        try whole.prefix(whole.count / 2).write(to: idle)
+        await model.findLocalCharacters()
+        expect(prefs.pinned == choice && Preferences(store: controller.store).pinned == choice, "a half-written picture keeps the last colours")
+        try whole.write(to: idle)
         try Data(##"{"colours":{"accent":"#00CC33"}}"##.utf8).write(to: folder.appending(path: "character.json"))
         await model.findLocalCharacters()
         await eventually("a revised guest updates the active pin") { prefs.pinned?.colours.accent == 0x00cc33 && model.palette == Look.shared.palette }

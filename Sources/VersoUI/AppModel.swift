@@ -221,27 +221,29 @@ public final class AppModel {
     var calendar: Calendar { store.calendar }
 
     @ObservationIgnored var lastTheme: (choice: CharacterTheme, palette: Palette)?
-    @ObservationIgnored private var characterScan = 0
-    @ObservationIgnored private var shownScan = 0
+    @ObservationIgnored private var characterScan: Task<Void, Never>?
     private(set) var localCharacters: [LocalCharacter] = []
     var localGuests: [LocalCharacter] {
         localCharacters.filter { $0.portrait != nil && prefs.persona(named: $0.name) == nil }
     }
 
     func findLocalCharacters() async {
-        // Launch, the menu and Settings may ask at once. An older scan must not hide a newer pack.
-        characterScan += 1
-        let scan = characterScan, folder = store.home.characters, known = localCharacters
+        // Launch, the menu and Settings can all be waiting for the same portraits.
+        if let characterScan { await characterScan.value; return }
+        let folder = store.home.characters, known = localCharacters, pin = prefs.pinned
         let saved = Set(prefs.personas.map { $0.name.lowercased() })
         let bundled = Bundle.main.bundleURL.pathExtension == "app" ? Bundle.main.resourceURL?.appending(path: "Characters", directoryHint: .isDirectory) : nil
-        let found = await Task.detached(priority: .utility) { LocalCharacter.inFolder(folder, bundled: bundled, known: known, saved: saved) }.value
-        guard scan > shownScan else { return }
-        shownScan = scan
-        localCharacters = found
-        if let pin = prefs.pinned, prefs.persona(named: pin.name) == nil {
-            let current = localGuests.first { $0.name == pin.name }.map { CharacterTheme(name: $0.name, colours: $0.colours) }
-            if pin != current { prefs.refreshPin(current) }
+        let scan = Task {
+            let (found, current) = await Task.detached(priority: .utility) {
+                let found = LocalCharacter.inFolder(folder, bundled: bundled, known: known, saved: saved)
+                return (found, pin.flatMap { LocalCharacter.refresh($0, from: found, in: folder, bundled: bundled) })
+            }.value
+            characterScan = nil
+            localCharacters = found
+            if let pin, prefs.pinned == pin, prefs.persona(named: pin.name) == nil, pin != current { prefs.refreshPin(current) }
         }
+        characterScan = scan
+        await scan.value
     }
 
     /// A watch draft can contain a token. Only the writing fields belong on disk.

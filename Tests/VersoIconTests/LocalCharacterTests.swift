@@ -13,6 +13,20 @@ struct LocalCharacterTests {
         }).write(to: folder.appending(path: "idle.png"))
     }
 
+    @Test func aSlowDrawingDoesNotHoldUpOtherPortraits() throws {
+        try inFolder { root in
+            try pack("Pip", in: root)
+            let slow = root.appending(path: "Slow")
+            try FileManager.default.createDirectory(at: slow, withIntermediateDirectories: true)
+            var svg = ##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 200 100"><defs><g id="a0"><circle cx="60" cy="50" r="18"/></g>"##
+            for i in 1...17 { svg += "<g id=\"a\(i)\"><use xlink:href=\"#a\(i-1)\"/><use xlink:href=\"#a\(i-1)\" x=\"1\"/></g>" }
+            try Data((svg + ##"</defs><use xlink:href="#a17"/></svg>"##).utf8).write(to: slow.appending(path: "idle.svg"))
+            let start = ContinuousClock.now
+            #expect(LocalCharacter.inFolder(root).map(\.name) == ["Pip"])
+            #expect(ContinuousClock.now - start < .seconds(1))
+        }
+    }
+
     @Test func notesBesideSheetsAreIgnored() throws {
         try inFolder { root in
             try pack("Pip", in: root)

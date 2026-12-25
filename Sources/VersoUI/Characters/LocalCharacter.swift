@@ -44,11 +44,27 @@ struct LocalCharacter: Identifiable, Sendable {
     }
 
     private static func portrait(_ idle: URL) -> CGImage? {
-        guard let image = IconLoader.thumbnail(idle, side: 640), var pixels = SpriteSheet.Pixels(image),
+        // Vector drawings can take arbitrarily long. Only an explicit import gives them a deadline.
+        guard let picture = try? IconLoader.read(idle), picture.source != nil,
+              let image = try? IconLoader.thumbnail(picture, side: 640), var pixels = SpriteSheet.Pixels(image),
               SpriteSheet.removeBackdrop(&pixels) || SpriteSheet.isCutOut(pixels) else { return nil }
         SpriteSheet.removeLines(&pixels)
         guard let grid = try? SpriteSheet.layout(pixels) else { return nil }
         return SpriteSheet.cut(pixels, grid).first
+    }
+
+    /// A half-written picture, a failed listing or a folder beyond the scan limit
+    /// is no reason to let go of the last good colours.
+    static func refresh(_ pin: CharacterTheme, from found: [LocalCharacter], in folder: URL, bundled: URL?) -> CharacterTheme? {
+        func missing(in root: URL) -> Bool {
+            var info = stat()
+            return lstat(root.appending(component: pin.name).path, &info) != 0 && errno == ENOENT
+        }
+        let guest = found.first { $0.name == pin.name && $0.portrait != nil }
+        if guest?.isBundled ?? true, !missing(in: folder) { return pin }
+        if let guest { return CharacterTheme(name: guest.name, colours: guest.colours) }
+        if let bundled, !missing(in: bundled) { return pin }
+        return nil
     }
 
     /// A usable personal folder takes precedence over a default with the same name.
