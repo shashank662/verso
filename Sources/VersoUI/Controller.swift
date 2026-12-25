@@ -248,6 +248,7 @@ public final class Controller {
             let rest = speakingUntil.timeIntervalSinceNow
             if rest > 0.4, gesture == nil { perform([.speaking], else: nil, for: rest) }
         }
+        voice.onInterrupted = { [weak self] in self?.perform([.trouble, .news], else: .alert) }
         voice.onSaved = { [weak self] _ in
             guard let self else { return }
             perform([.idea], else: .happy)
@@ -528,13 +529,14 @@ public final class Controller {
     }
 
     private func tidyOncePerDay() {
-        let day = Due(.now, hasTime: false, calendar: store.calendar).text
+        let now = Date.now, calendar = store.calendar
+        let day = Due(now, hasTime: false, calendar: calendar).text
         guard day != lastTidyDay else { return }
         lastTidyDay = day
         store.tidy()
         let home = store.home
         Task.detached(priority: .background) { [weak self] in
-            do { try home.backUp() } catch { await self?.backupFailed(error) }
+            do { try home.backUp(now: now, calendar: calendar) } catch { await self?.backupFailed(error) }
         }
     }
 

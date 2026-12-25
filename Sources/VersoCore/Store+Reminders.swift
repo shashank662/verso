@@ -4,11 +4,34 @@ extension Store {
     func loadReminders() throws {
         reminders = try db.query("""
             SELECT id, title, notes, due, repeats, labels, snoozed_until, issue_id, created_at FROM reminders
-            WHERE deleted_at IS NULL AND completed_at IS NULL ORDER BY due IS NULL, due, id
+            WHERE deleted_at IS NULL AND completed_at IS NULL
+              AND NOT EXISTS (SELECT 1 FROM issues WHERE id = reminders.issue_id AND completed_at IS NOT NULL)
+            ORDER BY due IS NULL, due, id
             """) {
             Reminder(id: $0.int(0), title: $0.text(1), notes: $0.text(2), due: $0.optionalText(3).flatMap(Due.init(text:)), repeats: Repeat(text: $0.text(4)),
                      labels: Self.unpacked($0.text(5)), snoozedUntil: $0.optionalDate(6), issueID: $0.optionalInt(7), createdAt: $0.date(8))
         }
+    }
+
+    /// Even while the task is finished, its reminder follows the fields that were copied and left alone. One that was made to
+    /// repeat has a rhythm of its own.
+    func updateReminders(for old: Issue, title: String, due: Due?, now: Date) throws -> Bool {
+        let linked = "WHERE issue_id = ? AND deleted_at IS NULL AND completed_at IS NULL"
+        var changed = 0
+        if old.title != title {
+            changed += try db.run("UPDATE reminders SET title = ? \(linked) AND title = ?", "\(old.key) \(title)", old.id, "\(old.key) \(old.title)")
+        }
+        if let deadline = old.due, deadline != due {
+            let copied = linked + " AND due = ? AND repeats = 'never'"
+            if let due {
+                let snooze = ReminderPlan.lateStart(of: due, now: now, calendar: calendar)
+                changed += try db.run("UPDATE reminders SET due = ?, snoozed_until = ? \(copied)", due.text, snooze, old.id, deadline.text)
+            } else {
+                changed += try db.run("UPDATE reminders SET deleted_at = ? \(copied)", now, old.id, deadline.text)
+            }
+        }
+        if changed > 0 { try loadReminders() }
+        return changed > 0
     }
 
     func insertReminder(title: String, due: Due?, repeats: Repeat, notes: String, labels: [String], issue: Int?, now: Date, firstRing: Date?) throws -> Int {

@@ -215,6 +215,17 @@ extension Drive {
             expect(store.reminders.first { $0.id == daily }.map { $0.due == next && $0.snoozedUntil == nil } ?? false && store.history(kind: .reminder).count == 1, "an old button never ticks off tomorrow as well")
         }
 
+        if let id = store.addReminder(title: "No date", due: today), var old = store.reminders.first(where: { $0.id == id }) {
+            notifier.shown = [(id, today.text)]
+            old.due = nil
+            store.updateReminder(old)
+            expect(notifier.shown.isEmpty && controller.isOver(id, today.text), "taking away the date clears the old notification")
+            controller.respond(to: .finishReminder(id, rang: today.text))
+            expect(store.reminders.contains { $0.id == id }, "an old button cannot tick it off")
+            old.snoozedUntil = earlier
+            expect(old.isAbout(today.text, calendar: calendar), "a snooze can still ring without a date")
+        }
+
         // Editing a task has nothing to do with notifications
         let plans = notifier.plans
         if let task = store.addIssue(title: "Some task", project: store.projects[0].id) {
@@ -273,6 +284,7 @@ extension Drive {
 
         // The question at the end of the day
         func at(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date { calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))! }
+        expect(!WrapUp.isTime(now: at(24, 0, 5), minutes: 1430, handled: "2026-12-23", snoozedUntil: at(24, 0, 5), calendar: calendar), "a late snooze ends at midnight")
         expect(WrapUp.isTime(now: at(24, 19), minutes: 1140, handled: "2026-12-23", snoozedUntil: at(23, 19, 20), calendar: calendar), "a snooze from yesterday does not silence today")
         expect(!WrapUp.isTime(now: at(23, 19, 10), minutes: 1140, handled: "2026-12-23", snoozedUntil: at(23, 19, 20), calendar: calendar), "today’s is waited for")
         expect(WrapUp.isTime(now: at(23, 19, 25), minutes: 1140, handled: "2026-12-23", snoozedUntil: at(23, 19, 20), calendar: calendar), "and then asks again, even if the Mac was locked at that very moment")

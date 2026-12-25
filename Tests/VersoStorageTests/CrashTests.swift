@@ -250,6 +250,18 @@ final class CrashTests: HomeTest {
 
     // MARK: Backups
 
+    @Test(arguments: ["Asia/Kolkata", "America/Los_Angeles"])
+    func backupsChangeAtLocalMidnight(_ zone: String) throws {
+        let store = try openStore()
+        store.calendar = Calendar(identifier: .gregorian)
+        store.calendar.timeZone = try #require(TimeZone(identifier: zone))
+        let midnight = try #require(store.calendar.date(from: DateComponents(year: 2027, month: 1, day: 1)))
+        #expect(try home.backUp(now: midnight - 60, calendar: store.calendar))
+        #expect(try home.backUp(now: midnight + 60, calendar: store.calendar))
+        #expect(try !home.backUp(now: midnight + 12 * 3600, calendar: store.calendar))
+        #expect(home.backupFiles().map(\.lastPathComponent) == ["verso-2027-01-01.sqlite", "verso-2026-12-31.sqlite"])
+    }
+
     @Test func backupsHoldEverythingAndSevenAreKept() throws {
         let store = try openStore()
         for age in (0..<10).reversed() {

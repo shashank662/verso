@@ -49,7 +49,7 @@ struct IssueDetail: View {
                         priorityMenu
                         DueButton(due: issue.due, model: model, prompt: "Due date") { due in change { $0.due = due } }
                         if model.hasPeople { PersonButton(issue: issue, model: model) }
-                        if issue.due != nil { remindButton }
+                        if issue.completedAt == nil, issue.due != nil { remindButton }
                         Button { isEditingLabels = true } label: { HStack(spacing: 5) { Image(systemName: "number"); Text(issue.labels.isEmpty ? "Labels" : issue.labels.joined(separator: ", ")) } }
                             .buttonStyle(QuietButtonStyle(tint: issue.labels.isEmpty ? Theme.ink2 : Theme.ink))
                             .popover(isPresented: $isEditingLabels, arrowEdge: .bottom) { LabelEditor(labels: issue.labels, known: store.allLabels) { labels in change { $0.labels = labels } } }
@@ -116,7 +116,7 @@ struct IssueDetail: View {
                 }
             }
             Field("Add a step", text: draft(\.stepDrafts)).textFieldStyle(.plain).padding(.vertical, 5)
-                .onSubmit { if model.store.addStep(to: issue.id, title: model.stepDrafts[issue.id] ?? "") { model.stepDrafts[issue.id] = nil; reload() } }
+                .onSubmit { if model.store.addStep(to: issue.id, title: model.stepDrafts[issue.id] ?? "") { model.sent(draft(\.stepDrafts)); reload() } }
         }
     }
 
@@ -125,7 +125,7 @@ struct IssueDetail: View {
             Text("Notes and history").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.ink2)
             Field("Write a note…", text: draft(\.noteDrafts), axis: .vertical).textFieldStyle(.plain).lineLimit(1...6)
                 .padding(9).background(Theme.raised, in: .rect(cornerRadius: 8)).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line))
-                .onSubmit { if model.store.comment(on: issue.id, model.noteDrafts[issue.id] ?? "") { model.noteDrafts[issue.id] = nil; reload() } }
+                .onSubmit { if model.store.comment(on: issue.id, model.noteDrafts[issue.id] ?? "") { model.sent(draft(\.noteDrafts)); reload() } }
             ForEach(activity) { entry in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(entry.body).font(entry.kind == .comment ? Theme.body : Theme.small).foregroundStyle(entry.kind == .comment ? Theme.ink : Theme.ink2).textSelection(.enabled)

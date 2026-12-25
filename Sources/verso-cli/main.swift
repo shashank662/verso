@@ -41,7 +41,16 @@ var index = 0
     guard arguments.indices.contains(index) else { fail("\(option) needs a value") }
     return arguments[index]
 }
-func piped() -> String { String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self) }
+func piped() -> String {
+    var data = Data()
+    do {
+        while let chunk = try FileHandle.standardInput.read(upToCount: min(8192, Inbox.maxBytes + 1 - data.count)), !chunk.isEmpty {
+            data.append(chunk)
+            if data.count > Inbox.maxBytes { fail(Inbox.tooLong) }
+        }
+    } catch { fail(error.localizedDescription) }
+    return String(decoding: data, as: UTF8.self)
+}
 var onlyText = false
 while index < arguments.count {
     let argument = arguments[index]

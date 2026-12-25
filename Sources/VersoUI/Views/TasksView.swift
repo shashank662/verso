@@ -19,7 +19,7 @@ struct TasksView: View {
                         projectMenu(project)
                         VStack(alignment: .leading, spacing: 6) {
                             Composer(prompt: "Add a task. Try “Fix login \(model.hasPeople ? "@anna !high" : "!high #auth") by friday”", text: $model.issueDraft, focusRequest: model.focusRequest) {
-                                if model.addIssue(model.parser.issue(model.issueDraft)) != nil { model.issueDraft = "" }
+                                if model.addIssue(model.parser.issue(model.issueDraft)) != nil { model.sent($model.issueDraft) }
                             } trailing: { EmptyView() }
                             if !model.issueDraft.isEmpty { ParsedPreview(parsed: model.parser.issue(model.issueDraft), isTask: true, model: model) }
                         }

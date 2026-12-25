@@ -53,6 +53,8 @@ private func parser(at now: String = "2026-12-23 10:00", zone: String = "Asia/Ko
         ("standup @10:15", "Standup", "2026-12-23T10:15"),
         ("meeting at 10.30", "Meeting", "2026-12-23T10:30"),
         ("doctor on 27/12/26 at 10.30 am", "Doctor", "2026-12-27T10:30"),
+        ("Renew insurance on 24/7/2027 at 5pm", "Renew insurance", "2027-07-24T17:00"),
+        ("train on 24/7/27", "Train", "2027-07-24"),
         ("train at 17:30 hrs", "Train", "2026-12-23T17:30"),
         ("call bank after 5pm", "Call bank", "2026-12-23T17:00"),
         ("wake me at 5 o'clock", "Wake me", "2026-12-23T17:00"),

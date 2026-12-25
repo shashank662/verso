@@ -176,6 +176,12 @@ public final class AppModel {
         let notes, steps, questions: [Int: String]
     }
 
+    /// After a crash, what was sent must not be waiting to be sent again.
+    func sent(_ draft: Binding<String>) {
+        draft.wrappedValue = ""
+        saveDrafts()
+    }
+
     func saveDrafts() {
         let notes = noteDrafts.filter { !$0.value.isEmpty }, steps = stepDrafts.filter { !$0.value.isEmpty }, questions = ask.drafts.filter { !$0.value.isEmpty }
         if ideaDraft.isEmpty, issueDraft.isEmpty, reminderDraft.isEmpty, captureDraft.isEmpty, notes.isEmpty, steps.isEmpty, questions.isEmpty {

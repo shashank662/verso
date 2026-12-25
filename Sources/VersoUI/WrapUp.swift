@@ -22,7 +22,7 @@ enum WrapUp {
     static func isTime(now: Date, minutes: Int, handled: String, snoozedUntil: Date?, calendar: Calendar) -> Bool {
         guard calendar.isWorkday(now) else { return false }
         // "In 15 minutes" is about that evening. Left over from another day, it must not stand in the way of today's question.
-        if let snoozedUntil, now < snoozedUntil.addingTimeInterval(patience) { return now >= snoozedUntil }
+        if let snoozedUntil, handled == day(now, calendar), now < snoozedUntil.addingTimeInterval(patience) { return now >= snoozedUntil }
         let start = start(on: now, minutes: minutes, calendar: calendar)
         return handled != day(now, calendar) && now >= start && now < start.addingTimeInterval(patience)
     }

@@ -24,7 +24,8 @@ public struct InboxEvent: Sendable, Hashable {
 /// The folder scripts write to. Files arrive under a temporary name and are then renamed, so a half-written one
 /// is never read. The folder is private to this user, and nothing in a file is ever executed.
 public enum Inbox {
-    static let maxBytes = 64 * 1024
+    public static let maxBytes = 64 * 1024
+    public static let tooLong = "That’s too long. The limit is \(maxBytes / 1024) KB."
 
     public static func drop(_ event: InboxEvent, into folder: URL, now: Date = .now) throws {
         var json: [String: Any] = ["id": event.id, "type": event.type.rawValue, "title": event.title, "at": now.timeIntervalSince1970]
@@ -34,7 +35,7 @@ public enum Inbox {
         if event.level != .info { json["level"] = event.level.rawValue }
         if !event.details.isEmpty { json["details"] = event.details.map { [$0.label, $0.value] } }
         let data = try JSONSerialization.data(withJSONObject: json, options: [.sortedKeys, .withoutEscapingSlashes])
-        guard data.count <= maxBytes else { throw CheckProblem("That’s too long. The limit is 64 KB.") }
+        guard data.count <= maxBytes else { throw CheckProblem(tooLong) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         // Named by time first, so events are handled in the order they were sent. The rest only has to make the name unique.
         let name = String(format: "%016.0f-", now.timeIntervalSince1970 * 1e6) + UUID().uuidString

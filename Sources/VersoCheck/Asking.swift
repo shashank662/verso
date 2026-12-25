@@ -101,11 +101,15 @@ extension Drive {
 
         // The first question
         await hands.type("What is **a monad**?")
+        expect(store.setting("drafts") == nil, "typing alone writes nothing")
+        model.saveDrafts()
+        expect(store.setting("drafts")?.contains("monad") == true, "the question is saved for later")
         await hands.enter()
         await eventually("Return asks") { line.calls.count == 1 }
         guard line.calls.count == 1 else { return finish(controller) }
         expect(line.calls[0].question == .init(.claude, "What is **a monad**?"), "whoever is chosen, in the words that were typed", "\(line.calls[0].question)")
         expect(desk.drafts.isEmpty && desk.open == store.chats.first?.id, "the field is empty and the chat is open")
+        expect(store.setting("drafts") == nil, "a sent question stays out of the field even after a crash")
         let sees = await hands.sees("Thinking…"); expect(sees, "it says that it is on its way")
         line.calls[0].say("A **mon")
         await eventually("the first words are there at once") { desk.live.values.contains("A **mon") }
@@ -119,8 +123,11 @@ extension Drive {
 
         // Going on, stopping and once more
         await hands.type("And in one word?")
+        model.ideaDraft = "Keep this"
+        model.saveDrafts()
         await hands.enter()
         await eventually("a reply goes to the same chat") { line.calls.count == 2 && line.calls[1].question.session == "s-1" && line.calls[1].question.retold.contains("Me: What is **a monad**?") }
+        expect(store.setting("drafts")?.contains("Keep this") == true && store.setting("drafts")?.contains("one word") == false, "sending a reply keeps only the other drafts")
         await hands.type("too early")
         await hands.enter()
         await pause(150)

@@ -196,6 +196,8 @@ enum Drive {
         await hands.enter()
         await eventually("and typing carries on where it stopped") { store.ideas.first?.body.lowercased() == "half a thought" }
 
+        expect(store.setting("drafts") == nil, "sending the idea clears its saved draft")
+
         // Ticking off and undo
         await hands.click("Done with this idea")
         await eventually("the tick moves an idea to Done") { store.ideas.count == 2 && store.history().count == 1 }
@@ -264,10 +266,12 @@ enum Drive {
         await pause(200)
         let seesPriority = await hands.sees("High"), seesLabel = await hands.sees("#auth")
         expect(seesPriority && seesLabel, "what was understood shows while typing")
+        model.saveDrafts()
         await hands.enter()
         await eventually("a task is added with everything in it") {
             store.issues.first.map { $0.title == "Fix login" && $0.priority == .high && $0.labels == ["auth"] && $0.due != nil && $0.key == "ME-1" } ?? false
         }
+        expect(store.setting("drafts") == nil, "sending the task clears its saved draft")
         expect(await hands.click("Add a task to In progress"), "each column can take a new task")
         expect(await hands.ready(with: ""), "its field takes the keyboard")
         await pause(200)
@@ -301,13 +305,17 @@ enum Drive {
         await eventually("opening a task leaves the keyboard alone") { !(controller.panel?.firstResponder is NSTextView) }
         expect(await hands.click("Add a step"), "there is a place to add a step")
         await hands.type("Write a test")
+        model.saveDrafts()
         await hands.enter()
+        expect(store.setting("drafts") == nil, "sending the step clears its saved draft")
         await eventually("a step is added") { store.steps(of: issue.id).map(\.title) == ["Write a test"] }
         await hands.click("Write a test")
         await eventually("and can be ticked") { store.steps(of: issue.id).first?.done == true }
         expect(await hands.click("Write a note…"), "and one for notes")
         await hands.type("Seen on Safari")
+        model.saveDrafts()
         await hands.enter()
+        expect(store.setting("drafts") == nil, "sending the note clears its saved draft")
         await eventually("a note is kept") { store.activity(of: issue.id).contains { $0.kind == .comment && $0.body == "Seen on Safari" } }
         await hands.click("Remind me")
         await eventually("a task can have a reminder") { store.reminders.contains { $0.issueID == issue.id } }
@@ -321,6 +329,7 @@ enum Drive {
 
         await hands.click("Mark ME-1 as done")
         await eventually("the tick finishes a task") { store.issue(issue.id)?.completedAt != nil && store.history(kind: .issue).count == 1 }
+        expect(!store.reminders.contains { $0.issueID == issue.id }, "the finished task is quiet")
         await hands.click("Undo")
         await eventually("undo puts it back in the same column") { store.issue(issue.id)?.columnID == columns[2].id && store.history().isEmpty }
         model.finish(issue)
@@ -337,6 +346,8 @@ enum Drive {
             if let entry = store.history(kind: .issue).first {
                 HistoryRow(entry: entry, model: model).open()
                 expect(model.openIssue == issue.id && model.project?.id == issue.projectID, "Done opens the finished task on its board")
+                await eventually("the finished task is on screen") { hands.find("Finished") != nil }
+                expect(hands.find("Remind me") == nil && hands.find("Reminder on") == nil, "a finished task offers no reminder")
                 let added = model.addIssue(model.parser.issue("New here"))
                 expect(model.issueFilter.labels.isEmpty && added?.labels == [], "changing boards from Done leaves the old labels behind")
             } else { expect(false, "the finished task is in Done") }
@@ -376,8 +387,10 @@ enum Drive {
         await pause(200)
         let by12 = await hands.sees("Tomorrow, 6:00"), by24 = await hands.sees("Tomorrow, 18:00")    // as the clock of this Mac is set
         expect(by12 || by24, "the date shows while typing")
+        model.saveDrafts()
         await hands.enter()
         await eventually("a reminder is saved with its time") { store.reminders.first.map { $0.title == "Call mom" && $0.due?.minutes == 18 * 60 } ?? false }
+        expect(store.setting("drafts") == nil, "sending the reminder clears its saved draft")
         await eventually("and handed to macOS") { notifier.planned.contains { $0.title == "Call mom" } }
         await hands.type("buy a lamp")
         await hands.enter()
@@ -416,6 +429,15 @@ enum Drive {
             await eventually("and the bubble goes away") { controller.bubble?.isVisible != true }
             controller.lookAtClock(now: soon.addingTimeInterval(5))
             expect(controller.notes.isEmpty, "it never rings twice")
+        }
+
+        let later = soon.addingTimeInterval(180), due = Due(later, hasTime: true, calendar: store.calendar)
+        if let task = store.addIssue(title: "Pack", project: store.projects[0].id, due: due) {
+            store.addReminder(title: "Pack", due: due, issue: task)
+            controller.lookAtClock(now: later.addingTimeInterval(1))
+            expect(controller.notes.contains { $0.title == "Pack" }, "the task reminder rings")
+            store.finishIssue(task)
+            expect(controller.notes.isEmpty && controller.bubble?.isVisible != true, "finishing the task takes its dialog away")
         }
 
         // Answers from a notification
@@ -838,11 +860,46 @@ enum Drive {
         await pause(300)
         expect(controller.panel?.isOpen == true, "and can be opened again")
 
+        let voice = controller.voice
+        var saved = 0
+        voice.onSaved = { _ in saved += 1 }
+        for reason in [VoiceDesk.Interruption.microphone, .disk, .hour] {
+            voice.state = .recording(since: .now)
+            voice.file = VoiceFiles.newURL(in: home.voice)
+            voice.interrupted(reason)
+            await eventually("an empty recording explains why it stopped", seconds: 1) {
+                voice.state == .failed(reason.rawValue + " Nothing of it could be saved.")
+            }
+        }
+
         // A recording that a crash cut short
         if let speech = Shell2.say("This was cut off by a crash") {
             try FileManager.default.copyItem(at: speech, to: home.voice.appending(path: "recording-2026-01-01 10.00.00-abcd.aac"))
             await controller.voice.pickUp()
             expect(store.ideas.contains { $0.kind == .voice && $0.labels == ["recovered"] }, "a cut-off recording is recovered as a voice note")
+            let raw = VoiceFiles.newURL(in: home.voice)
+            try FileManager.default.copyItem(at: speech, to: raw)
+            voice.file = raw
+            voice.state = .recording(since: .now)
+            controller.prefs.transcribes = true
+            voice.read = { _, _ in
+                expect(voice.state == .failed("The microphone went away. Everything up to then is saved."), "the warning is there before transcription")
+                return "Kept"
+            }
+            voice.interrupted(.microphone)
+            await eventually("what was heard is kept") { store.ideas.contains { $0.body == "Kept" } }
+            expect(saved == 0, "an interruption never announces an ordinary save")
+
+            let another = VoiceFiles.newURL(in: home.voice)
+            try FileManager.default.copyItem(at: speech, to: another)
+            voice.file = another
+            voice.state = .recording(since: .now)
+            voice.read = { _, _ in "Also kept" }
+            voice.interrupted(.disk)
+            voice.state = .recording(since: .now)
+            await eventually("an interrupted recording survives starting another") { store.ideas.contains { $0.body == "Also kept" } }
+            expect(voice.isRecording && saved == 0, "the earlier warning leaves the new recording alone")
+            voice.cancel()
         }
         finish(controller)
     }

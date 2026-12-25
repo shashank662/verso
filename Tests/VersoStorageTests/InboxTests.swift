@@ -300,6 +300,25 @@ final class InboxTests: HomeTest {
         #expect(waiting == [])
     }
 
+    @Test func tooMuchPipedTextIsRefusedBeforeThePipeCloses() async throws {
+        let process = Process(), input = Pipe(), error = Pipe()
+        process.executableURL = try versoCommand()
+        process.arguments = ["idea"]
+        process.environment = ["VERSO_HOME": home.root.path]
+        process.standardInput = input
+        process.standardError = error
+        try process.run()
+        try input.fileHandleForWriting.write(contentsOf: Data(repeating: 32, count: Inbox.maxBytes + 1))
+        let end = Date.now + 2
+        while process.isRunning, Date.now < end { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(!process.isRunning, "there may never be an end to the input")
+        try input.fileHandleForWriting.close()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 2)
+        #expect(String(decoding: error.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self) == "verso: That’s too long. The limit is 64 KB.\n")
+        #expect(waiting.isEmpty)
+    }
+
     @Test func manyCommandsAtOnce() async throws {
         let tool = try versoCommand(), root = home.root.path
         await withTaskGroup(of: Void.self) { group in
