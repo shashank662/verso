@@ -71,13 +71,14 @@ public struct Pin: Hashable, Codable, Sendable {
             self.job = job
             // A reusable workflow's caller can name the environment, but only the last job says what ran.
             let parts = job.name.components(separatedBy: " / ")
-            let words = Self.words(parts.last ?? ""), stage = Self.words(job.stage?.name ?? "")
+            let action = parts.last ?? ""
+            let words = Self.words(action), stage = Self.words(job.stage?.name ?? "")
             let keys = Set(words)
             // Tidying up after a deployment takes nothing away from it.
             removes = !keys.isDisjoint(with: Self.removal) && keys.isDisjoint(with: Self.leftovers)
             asks = !keys.isDisjoint(with: ["approve", "approval", "approvals", "gate"])
-            // “trigger-deploy” only starts something. Of a job that starts another pipeline we know how that went.
-            gate = !keys.isDisjoint(with: job.kind == "BRIDGE" ? Self.gates.subtracting(["trigger"]) : Self.gates) || zip(words, words.dropFirst()).contains { $0 == "pre" && ["deploy", "deployment"].contains($1) }
+            gate = !keys.isDisjoint(with: Self.gates) || zip(words, words.dropFirst()).contains { $0 == "pre" && ["deploy", "deployment"].contains($1) }
+                || !keys.isDisjoint(with: Self.qualifiers) && Self.qualifiesDeployment(action, bridge: job.kind == "BRIDGE")
             deploys = !keys.isDisjoint(with: Self.deployments)
                 || (keys.contains("helm") && !keys.isDisjoint(with: ["upgrade", "install"]))
                 || (keys.contains("apply") && !keys.isDisjoint(with: ["terraform", "terragrunt", "kubectl", "kubernetes", "k8s"]))
@@ -111,9 +112,27 @@ public struct Pin: Hashable, Codable, Sendable {
         static let leftovers: Set<String> = ["old", "previous", "stale", "unused", "image", "images", "cache", "caches", "container", "containers", "artifact", "artifacts", "branch", "branches", "tag", "tags", "tmp", "temp"]
         static let deployments: Set<String> = ["deploy", "deployment", "redeploy"]
         static let releases: Set<String> = ["release", "publish", "rollout", "promote", "ship", "upload", "pages"]
-        static let gates: Set<String> = ["approve", "approval", "approvals", "gate", "prepare", "preparation", "preflight", "prep", "post", "wait", "dry", "dryrun",
-                                          "should", "can", "skip", "no", "setup", "determine", "decide", "cancel", "lock", "trigger", "config", "configs"]
+        static let gates: Set<String> = ["approve", "approval", "approvals", "gate", "prepare", "preparation", "preflight", "prep", "post", "wait", "dry", "dryrun"]
+        static let qualifiers: Set<String> = ["should", "can", "skip", "no", "setup", "determine", "decide", "cancel", "lock", "trigger", "config", "configs"]
         static let never: Set<String> = Set(["test", "tests", "e2e", "lint", "check", "checks", "validate", "verify", "scan", "audit", "smoke", "sanity", "regression", "coverage", "notify", "notification", "notifications", "cleanup", "plan", "status", "diff", "template", "init"]).union(removal)
+
+        /// “Setup and deploy” does both. “Setup deploy” only gets it ready.
+        static func qualifiesDeployment(_ action: String, bridge: Bool) -> Bool {
+            func qualifies(_ word: String) -> Bool { qualifiers.contains(word) && !(bridge && word == "trigger") }
+            return action.split(separator: ",").contains { part in
+                let tokens = words(String(part))
+                let terms = tokens.indices.compactMap { i -> String? in
+                    let word = tokens[i]
+                    if ["pre", "non"].contains(word), i + 1 < tokens.count, place([tokens[i + 1]]) == "production" { return nil }
+                    return place([word]) == nil ? word : nil
+                }
+                for i in terms.indices where deployments.contains(terms[i]) || releases.contains(terms[i]) {
+                    if let before = terms[..<i].last(where: { !["we", "to", "the"].contains($0) }), qualifies(before) { return true }
+                    if i + 2 == terms.count, qualifies(terms[i + 1]) { return true }
+                }
+                return false
+            }
+        }
 
         static func place(_ words: [String]) -> String? {
             var previous = ""

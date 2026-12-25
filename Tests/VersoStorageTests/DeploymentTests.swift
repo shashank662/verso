@@ -187,4 +187,16 @@ struct DeploymentTests {
         #expect(state.word == "Deploying" && state.mark == .going && state.note.contains("deploy_prod_us"), "\(state)")
         #expect(judge("RUNNING", [step("deploy_prod"), step("post-deploy", "CREATED")]).word == "Deployed")
     }
+
+    @Test func separateActionsAndServiceNames() {
+        for name in ["Setup, Build, Publish, and Deploy", "setup-and-deploy", "deploy-config-service", "no-cache-deploy",
+                     "lock-and-deploy", "deploy-lock-service", "Build and Deploy", "Setup, Deploy", "deploy, config"] {
+            var job = step(name)
+            job.workflow = "Build and Deploy to GKE"
+            #expect(judge("SUCCESS", [job]).word == "Deployed", "\(name)")
+        }
+        for name in ["setup-prod-deploy", "deploy-config-prod", "setup-pre-prod-deploy", "deploy-config-non-prod", "deploy-post-service", "can we deploy", "skip the deployment", "trigger-deploy-prod"] {
+            #expect(judge("SUCCESS", [step(name)]).word == "Passed", "\(name)")
+        }
+    }
 }
