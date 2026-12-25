@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// The folder where everything lives. Readable only by the current user.
@@ -33,6 +34,27 @@ public struct Home: Sendable {
         }
     }
 
+    /// The writer holds the lock through the rename. A crash releases it, even if the clock has moved.
+    func clearPartials(in folder: URL) {
+        let directory = open(folder.path, O_RDONLY | O_NONBLOCK | O_EXLOCK)
+        guard directory >= 0 else { return }
+        defer { close(directory) }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        for name in names where name.hasSuffix(".partial") {
+            if folder == backups {
+                guard name.wholeMatch(of: /verso-\d{4}-\d\d-\d\d\.sqlite\.partial/) != nil else { continue }
+            } else {
+                guard name.wholeMatch(of: /\.\d{16}-[A-Fa-f0-9-]{36}\.partial/) != nil else { continue }
+            }
+            let path = folder.appending(path: name).path
+            let fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_EXLOCK)
+            guard fd >= 0 else { continue }
+            defer { close(fd) }
+            var info = stat()
+            if fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid() { unlink(path) }
+        }
+    }
+
     // MARK: Backups
 
     static let backupsKept = 7
@@ -40,6 +62,7 @@ public struct Home: Sendable {
     /// One copy a day, newest seven kept. Returns true when it made one.
     @discardableResult
     public func backUp(now: Date = .now, calendar: Calendar = .autoupdatingCurrent, force: Bool = false) throws -> Bool {
+        clearPartials(in: backups)
         let day = Self.backupDay(now, calendar)
         let target = backups.appending(path: "verso-\(day).sqlite")
         if !force, FileManager.default.fileExists(atPath: target.path) { return false }

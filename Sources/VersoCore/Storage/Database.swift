@@ -252,8 +252,12 @@ public final class Database {
         sqlite3_busy_timeout(source, 3000)
         // Written under a temporary name and renamed, so a half-written backup never looks like a good one.
         let partial = destination + ".partial"
-        unlink(partial)
-        defer { unlink(partial) }    // still there only when something went wrong
+        // SQLite must create the file itself. Lock its folder against cleanup until it is in place.
+        let folder = Darwin.open(URL(filePath: destination).deletingLastPathComponent().path, O_RDONLY | O_EXLOCK | O_NONBLOCK)
+        guard folder >= 0 else { throw DatabaseError(code: SQLITE_IOERR, message: "could not start the backup") }
+        defer { Darwin.close(folder) }
+        guard access(partial, F_OK) != 0 else { throw DatabaseError(code: SQLITE_BUSY, message: "a backup is already in progress") }
+        defer { unlink(partial) }
         code = sqlite3_exec(source, "VACUUM INTO '\(partial.replacingOccurrences(of: "'", with: "''"))'", nil, nil, nil)
         guard code == SQLITE_OK else { throw DatabaseError(code: code, message: String(cString: sqlite3_errmsg(source))) }
         // The contents have to reach the disk before the name does, or a power cut could leave an empty backup in place of a good one.

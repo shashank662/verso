@@ -27,6 +27,25 @@ private func writeUntilKilled(_ home: Home, after microseconds: UInt32) throws {
 
 @MainActor @Suite("Crashes, damage and backups")
 final class CrashTests: HomeTest {
+    @Test func cleanupWaitsForTheBackupWriter() throws {
+        let partial = home.backups.appending(path: "verso-2026-01-01.sqlite.partial")
+        let fd = open(home.backups.path, O_RDONLY | O_EXLOCK | O_NONBLOCK)
+        try #require(fd >= 0)
+        try Data([1]).write(to: partial)
+        home.clearPartials(in: home.backups)
+        #expect(FileManager.default.fileExists(atPath: partial.path))
+        close(fd)
+        home.clearPartials(in: home.backups)
+        #expect(!FileManager.default.fileExists(atPath: partial.path))
+    }
+
+    @Test func anInterruptedBackupIsClearedAwayAnotherDay() throws {
+        let store = try openStore(); store.addIdea("x")
+        try Data(repeating: 1, count: 5000).write(to: home.backups.appending(path: "verso-2026-12-20.sqlite.partial"))
+        try home.backUp()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: home.backups.path).filter { $0.hasSuffix(".partial") } == [])
+    }
+
     @Test func aBackupFromAWrongClockIsNotTheNewest() throws {
         let store = try openStore()
         store.addIdea("three months ago")

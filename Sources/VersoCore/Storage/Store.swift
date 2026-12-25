@@ -58,6 +58,10 @@ public final class Store {
             try insertProject(name: "Personal", key: "ME")
         }
         try reloadAll()
+        if !isReadOnly {
+            home.clearPartials(in: home.inbox)
+            home.clearPartials(in: home.backups)
+        }
     }
 
     /// Opens the database. A damaged file is set aside, never deleted, and the newest good backup takes its place.

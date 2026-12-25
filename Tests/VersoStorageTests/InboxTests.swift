@@ -5,6 +5,27 @@ import Testing
 
 @MainActor @Suite("Inbox and the verso command")
 final class InboxTests: HomeTest {
+    @Test func partialsAreClearedAwayWhenTheDiskIsFull() async throws {
+        await #expect(processExitsWith: .success) { [inbox = home.inbox.path as String] in
+            signal(SIGXFSZ, SIG_IGN)
+            var limit = rlimit(rlim_cur: 0, rlim_max: 0)
+            setrlimit(RLIMIT_FSIZE, &limit)
+            #expect(throws: (any Error).self) { try Inbox.drop(InboxEvent(type: .idea, title: "private words"), into: URL(filePath: inbox, directoryHint: .isDirectory)) }
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: home.inbox.path) == [])
+    }
+
+    @Test func startupOnlyClearsAbandonedPartials() throws {
+        let partial = home.inbox.appending(path: ".0000000000000000-\(UUID()).partial")
+        let fd = open(partial.path, O_CREAT | O_EXLOCK | O_WRONLY, 0o600)
+        try #require(fd >= 0)
+        _ = try openStore()
+        #expect(FileManager.default.fileExists(atPath: partial.path))
+        close(fd)
+        _ = try openStore()
+        #expect(!FileManager.default.fileExists(atPath: partial.path))
+    }
+
     private func drain(_ handle: (InboxEvent) -> Bool = { _ in true }) -> [InboxEvent] {
         var events: [InboxEvent] = []
         Inbox.drain(home.inbox) { events.append($0); return handle($0) }
