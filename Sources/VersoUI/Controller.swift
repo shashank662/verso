@@ -114,6 +114,7 @@ public final class Controller {
         if !isTest {
             announceToVoiceOver = SpeechWindow.announce
             model.calendars.source = SystemCalendars()
+            model.daysOff.source = GreyHR()
             lockScreen.lift = { SkyLight.shared?.lift($0) == true }
         }
     }
@@ -200,6 +201,7 @@ public final class Controller {
         if voice.isRecording { voice.stop() }
         model.ask.leave()
         model.calendars.stop()
+        model.daysOff.cancel()
         model.pins?.stop()
         phone.stop()
         hotkeys.clear()
@@ -321,6 +323,12 @@ public final class Controller {
             else { await self.connectGitLab() }
         }
         store.remindersChanged = { [weak self] in self?.planReminders() }
+        model.daysOff.isHere = { [weak self] in guard let self else { return false }; return isHere() && idleTime() < 120 }
+        model.daysOff.tell = { [weak self] message in
+            guard let self, !isStopped else { return }
+            if panel?.isOpen == true { model.say(message) }
+            else { say(SpeechNote(title: "Days off", text: message)) }
+        }
         model.calendars.changed = { [weak self] in self?.lookAtClock() }
         model.calendars.lost = { [weak self] in self?.warn(.calendars) }
         notifier.onResponse = { [weak self] in self?.respond(to: $0) }
@@ -459,6 +467,7 @@ public final class Controller {
         }
         observe({ [$0.prefs.wrapUpMinutes] }) { $0.planReminders() }
         observe({ [$0.prefs.calendarChoices, $0.prefs.dayProfile] }) { $0.lookAtClock(); $0.engine.hoursChanged() }
+        observe({ [$0.model.daysOff.busy, $0.model.daysOff.connected] }) { $0.planReminders() }
         observe({ [$0.model.hasTimedWatches] }) { $0.planReminders() }
         observe({ [$0.store.alerts.map(\.id)] }) { if $0.notes.contains(where: $0.isGone) { $0.showNote() } }
         observe({ [$0.model.ask.isAvailable] }) { controller in
@@ -560,7 +569,7 @@ public final class Controller {
         }
         on(.default, [.NSCalendarDayChanged, .NSSystemClockDidChange, .NSSystemTimeZoneDidChange]) { $0.planReminders(rebuild: true); $0.lookAtClock(); $0.engine.hoursChanged(); $0.tidyOncePerDay(); $0.celebrate() }
         // macOS tells everybody when the screen is locked and when it is not any more.
-        on(DistributedNotificationCenter.default(), [Notification.Name("com.apple.screenIsLocked")]) { $0.leftAt = .now; $0.phone.look(isGone: true); $0.lockChanged(true) }
+        on(DistributedNotificationCenter.default(), [Notification.Name("com.apple.screenIsLocked")]) { $0.leftAt = .now; $0.model.daysOff.cancel(); $0.phone.look(isGone: true); $0.lockChanged(true) }
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.screensDidSleepNotification]) { $0.phone.look(isGone: true) }
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.screensDidWakeNotification]) { controller in
             controller.resumeIfNeeded()
@@ -569,7 +578,7 @@ public final class Controller {
         on(DistributedNotificationCenter.default(), [Notification.Name("com.apple.screenIsUnlocked")]) { controller in
             controller.lockChanged(false)
             // Once the desktop is there to be seen.
-            Task { try? await Task.sleep(for: .seconds(1.5)); controller.celebrate(); controller.welcomeBack() }
+            Task { try? await Task.sleep(for: .seconds(1.5)); controller.celebrate(); controller.welcomeBack(); controller.lookAtClock() }
         }
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.willSleepNotification]) { $0.sleep() }
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.didWakeNotification]) { controller in
@@ -625,6 +634,7 @@ public final class Controller {
         phone.sleep()
         // Only now, because the iPhone is told what is in them.
         model.calendars.sleep()
+        model.daysOff.cancel()
         model.pins?.sleep()
     }
 
@@ -1821,6 +1831,7 @@ public final class Controller {
         // One that came due a moment ago, just before its timer. The new timer must not skip it.
         if let due = ReminderPlan.rings(for: store.reminders, now: min(lastLook, .now), calendar: store.calendar, limit: 1).first, due.date <= .now { next = .now }
         if prefs.wrapsUp { next = min(next, WrapUp.next(after: .now, minutes: prefs.wrapUpMinutes, handled: prefs.wrappedUpDay, snoozedUntil: wrapUpSnooze, calendar: store.calendar, choices: prefs.calendarChoices)) }
+        if !isCareful { next = min(next, model.daysOff.next(after: .now)) }
         next = min(next, model.calendars.next(showing: notes.flatMap(\.mentions)), model.nextTurn)
         ringTimer?.invalidate()
         let timer = Timer(fire: next.addingTimeInterval(0.2), interval: 0, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.lookAtClock() } }
@@ -1873,6 +1884,7 @@ public final class Controller {
         }
         lookAtCalendars()
         model.pins?.hoursChanged()
+        if !isCareful, !isStopped, model.daysOff.connected { model.daysOff.look(present: model.daysOff.isHere()) }
         // What was private during work can go to the iPhone after it.
         phone.lookSoon()
         planReminders()

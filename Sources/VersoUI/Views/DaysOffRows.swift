@@ -30,15 +30,57 @@ struct DaysOffRows: View {
                     Text(day.source == .typed ? "By hand" : day.source == .calendar ? "Calendar" : "greytHR")
                         .font(Theme.small).foregroundStyle(Theme.ink2).fixedSize()
                     if day.source != .greytHR {
-                        IconButton(symbol: "xmark", name: "Remove \\(day.title), \\(when(day))") { model.calendars.remove(day) }
+                        IconButton(symbol: "xmark", name: "Remove \(day.title), \(when(day))") { model.calendars.remove(day) }
                     }
                 }
             }
             if days.count > count { Button("Show more days") { count += 8 } }
-            Toggle("On days off, leave GitLab, GitHub and meeting notes alone", isOn: $prefs.calendarChoices.restsOnDaysOff)
-                .toggleStyle(SwitchStyle()).font(Theme.body).fixedSize(horizontal: false, vertical: true)
+            portal
+            let label = "On days off, leave GitLab, GitHub and meeting notes alone"
+            SettingRow(title: label) {
+                Toggle(label, isOn: $prefs.calendarChoices.restsOnDaysOff).labelsHidden().toggleStyle(SwitchStyle())
+            }
         }
         .buttonStyle(QuietButtonStyle())
+    }
+
+    @ViewBuilder private var portal: some View {
+        @Bindable var desk = model.daysOff
+        if desk.editing && !desk.connected {
+            TextField("yourcompany", text: $desk.input).textFieldStyle(.roundedBorder)
+                .accessibilityLabel("Company address").disabled(desk.busy)
+            HStack {
+                Text("Company name or full URL").font(Theme.small).foregroundStyle(Theme.ink2)
+                Spacer()
+                if !desk.busy {
+                    Button("Cancel") { desk.editing = false }
+                    Button("Sign in") { connect() }.disabled(!desk.valid)
+                }
+            }
+            if !desk.valid && !desk.input.isEmpty {
+                Text("Enter the company name or https://yourcompany.greythr.com.").font(Theme.small).foregroundStyle(Theme.late)
+            }
+        } else {
+            SettingRow(title: "greytHR") {
+                if desk.connected {
+                    Button(desk.expired ? "Sign in again" : "Reconnect…") { connect() }.disabled(desk.busy)
+                    Button("Disconnect") { desk.disconnect() }.disabled(desk.busy)
+                } else {
+                    Button("Connect…") { desk.editing = true }.accessibilityLabel("Connect greytHR")
+                }
+            }
+        }
+        if !desk.message.isEmpty { Text(desk.message).font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true) }
+        if !desk.shape.isEmpty { Button("Copy what I saw") { model.copy(desk.shape) } }
+    }
+
+    private func connect() {
+        model.isChoosing = true
+        model.daysOff.connect()
+        Task {
+            await model.daysOff.finished()
+            model.isChoosing = false
+        }
     }
 
     private func when(_ day: DayOff) -> String {
@@ -73,7 +115,7 @@ struct DaysOffRows: View {
             if end < start || end < Due(model.now, hasTime: false, calendar: model.calendar) {
                 Text("Choose a last day on or after today and the first day.").font(Theme.small).foregroundStyle(Theme.late)
             } else if day == nil && !title.isEmpty {
-                Text("Give it a name of up to \\(DayOff.titleLimit) letters.").font(Theme.small).foregroundStyle(Theme.late)
+                Text("Give it a name of up to \(DayOff.titleLimit) letters.").font(Theme.small).foregroundStyle(Theme.late)
             }
         }.padding(10).background(Theme.raised, in: .rect(cornerRadius: 12))
     }

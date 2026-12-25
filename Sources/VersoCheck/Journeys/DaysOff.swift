@@ -1,0 +1,86 @@
+import AppKit
+@testable import VersoCore
+@testable import VersoUI
+
+@MainActor private final class PretendPortal: DayOffSource {
+    var reads = 0
+    func address(_ input: String) -> URL? { GreyHR().address(input) }
+    func read(_ company: URL, session: [String: String]?) async throws -> DayOffReport {
+        reads += 1
+        let day = Due(.now, hasTime: false, calendar: .current).adding(days: 3, calendar: .current)
+        return DayOffReport(days: [DayOff(day, through: day, title: "Founders Day", source: .greytHR)!], session: ["test": "simulation"])
+    }
+    func cancel() {}
+}
+
+extension Drive {
+    static func daysOff() async throws {
+        let controller = try await makeController(demo: false), model = controller.model, prefs = model.prefs, portal = PretendPortal()
+        defer { finish(controller) }
+        prefs.panelSize = Preferences.smallestPanel
+        prefs.opacity = 1
+        prefs.wrapsUp = false
+        model.daysOff.source = portal
+        controller.start()
+        controller.showPanel(settings: true)
+        guard let panel = controller.panel else { return expect(false, "the settings open") }
+        let hands = Hands(window: panel)
+        await eventually("at the smallest size") { panel.isOpen && !panel.isTravelling && panel.frame.size == Preferences.smallestPanel }
+        func pictures(_ name: String) async {
+            guard let folder = ProcessInfo.processInfo.environment["VERSO_SNAPS"],
+                  let list = hands.lists.max(by: { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }) else { return }
+            for _ in 0..<2 {
+                if let title = await hands.waitFor("Days off", role: "AXStaticText") {
+                    let y = list.contentView.bounds.minY + panel.convertToScreen(list.convert(list.bounds, to: nil)).maxY - title.frame.maxY - 8
+                    list.contentView.scroll(to: CGPoint(x: 0, y: y)); list.reflectScrolledClipView(list.contentView)
+                    await pause(120)
+                }
+            }
+            for theme in ["light", "dark"] {
+                prefs.appearance = theme == "dark" ? .dark : .light
+                await pause(350)
+                Shell2.shoot(panel, "\(folder)/\(name)-\(theme).png")
+            }
+        }
+        expect(await hands.click("Add a day off"), "adding a day without connecting anything")
+        expect(await hands.click("Name of the day off"), "there is a field for the name")
+        _ = await hands.ready(with: "")
+        await hands.type("A long weekend")
+        await pictures("editor")
+        expect(await hands.click("Save day"), "saving a day by hand")
+        await eventually("the day is there") { prefs.calendarChoices.daysOff.first?.title == "A long weekend" }
+        expect(model.rest(.wispr) != nil && model.rest(.site(url: "https://example.invalid")) == nil, "meeting notes rest and sites carry on")
+        expect(await hands.click("Connect greytHR"), "adding the office calendar")
+        expect(await hands.click("Company address"), "only the address is asked for")
+        _ = await hands.ready(with: "")
+        await hands.type("example")
+        await pictures("connect")
+        expect(await hands.click("Sign in", role: "AXButton"), "signing in through the stand-in")
+        await eventually("one complete look") { portal.reads == 1 && model.daysOff.connected && prefs.calendarChoices.daysOff.count == 2 }
+        await pictures("connected")
+        expect(await hands.click("Disconnect", role: "AXButton"), "disconnecting")
+        await eventually("the day by hand stays") { !model.daysOff.connected && prefs.calendarChoices.daysOff.map(\.source) == [.typed] }
+        expect(await hands.click("Remove A long weekend"), "removing a day")
+        await eventually("meeting notes start again") { prefs.calendarChoices.daysOff.isEmpty && model.rest(.wispr) == nil }
+        expect(Preferences(store: controller.store).calendarChoices.daysOff.isEmpty, "nothing comes back after a restart")
+
+        // A single first look can bring many pipelines. Their links still belong in the list.
+        var state = WatchState()
+        state.seenItems = []
+        state.gitlab = GitLabMemory(account: "team")
+        let store = controller.store
+        guard let id = store.addWatch(name: "Build", source: .gitlab(server: "https://example.invalid"), rule: .everything, paused: true, state: state),
+              let watch = store.watches.first(where: { $0.id == id }) else { return expect(false, "a paused watch for the simulation") }
+        controller.engine.returning = { _ in true }
+        controller.engine.longestWait = 0.1
+        var finding = Finding(value: "Eight things")
+        finding.gitlab = state.gitlab
+        finding.news = (1...8).map { News(id: $0 <= 5 ? "\($0)" : "comments-\($0)", alert: AlertDraft(title: "News \($0)", body: "", link: "https://example.invalid/\($0)")) }
+        controller.engine.apply(.found(finding), to: watch)
+        await eventually("one sentence on return") { controller.notes.contains { $0.title == "While you were off" && $0.text == "5 pipelines, 3 comments" } }
+        let summary = controller.notes.first { !$0.work.isEmpty }
+        expect(summary?.choices.count == 1 && summary?.alerts.count == 8 && Set(store.alerts.compactMap(\.link)).count == 8, "each item is in the list")
+        summary?.choices.first?.action()
+        expect(model.tab == .watch && model.watchPage == .alerts, "one button leads there")
+    }
+}

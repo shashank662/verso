@@ -77,7 +77,7 @@ The figure says alerts and reminders itself, with no more noise than a short sou
 
 Drag a speech bubble to put it somewhere comfortable. Verso remembers its position relative to the figure, even after a restart. Double-click the title to restore automatic placement. Animated figures leave room overhead by putting the bubble beside them when there’s space. A quick flick dismisses it. The last traces fade like leaves, sparks or little shapes that depend on the character. Reduce Motion skips this effect.
 
-On weekdays at 7 pm it asks whether you are logging out and lists what is still open, ready to tick. It says nothing when everything is closed out, or while the Mac is asleep or locked. Time and switch are in Settings.
+On weekdays at 7 pm, unless you have the day or the afternoon off, it asks whether you are logging out and lists what is still open, ready to tick. It says nothing when everything is closed out, or while the Mac is asleep or locked. Time and switch are in Settings.
 
 ### Calendars and work hours
 
@@ -90,6 +90,16 @@ A birthday that is in both is said at work the way your work calendar has it, an
 An account can also tell you about everything that is in it: a short note ten minutes before something starts. Right-click the icon to switch to Work or Personal by hand, for the rest of the day.
 
 Verso only reads your calendars. It says nothing at all about a new account until you have chosen whose it is. One that you removed and added again is new as well, unless it has the same name, calendars and e-mail address as before.
+
+### Days off
+
+In Settings, under Calendars, choose **Add…** for a day, several days together or half a day. Half days divide your usual shift in two, to the nearest half hour. A night shift belongs to the day it starts. An all-day event called “Leave”, “PTO”, “Out of office” or “Holiday: Republic Day” in a Work account counts as well. Remove a calendar date here and it stays out. Verso keeps up to 200 entries, and forgets old ones after a week.
+
+While you’re off, personal occasions follow the weekend schedule and the evening question stays quiet if you’re off for the afternoon. GitLab, GitHub, meeting notes and work mail wait until work starts again. You can turn this off beside your work hours. Prices, sites and scripts carry on. When you come back, more than three alerts from that first look get one message. Open Watch to see each one.
+
+**greytHR.** Choose **Connect…**, enter the company name from its web address and sign in on greytHR’s own page. Verso reads the holiday calendar and approved leave. It keeps holiday names and dates, and calls all leave “Leave”. The sign-in cookies go into the login Keychain. They give access to your account, so keep them as private as your password. Disconnect removes the sign-in and the dates from greytHR.
+
+There’s no official way for an employee’s app to read these dates. Verso reads the pages you can see, so a change to those pages can stop it working. It looks again at most once a day during work, while you’re at the Mac. If the session ends, sign in again in Settings. If a page has changed, the last dates stay and **Copy what I saw** copies its structure without the words on it.
 
 ### Watchlist
 

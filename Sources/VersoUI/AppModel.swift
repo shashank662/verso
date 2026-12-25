@@ -30,6 +30,7 @@ public final class AppModel {
     let voice: VoiceDesk
     let ask: AskDesk
     let calendars: CalendarDesk
+    let daysOff: DayOffDesk
     private(set) var pins: PinDesk?
     let phone: PhoneDesk
     let player = Player()
@@ -162,6 +163,7 @@ public final class AppModel {
     init(store: Store, engine: WatchEngine, prefs: Preferences, voice: VoiceDesk, ask: AskDesk, phone: PhoneDesk) {
         (self.store, self.engine, self.prefs, self.voice, self.ask, self.phone) = (store, engine, prefs, voice, ask, phone)
         calendars = CalendarDesk(store: store, prefs: prefs)
+        daysOff = DayOffDesk(store, prefs, engine.secrets)
         if !prefs.pins.isEmpty { pins = PinDesk(store, prefs, engine) }
         if let text = store.setting("drafts"), let saved = try? JSONDecoder().decode(Drafts.self, from: Data(text.utf8)) {
             (ideaDraft, issueDraft, reminderDraft) = (saved.idea, saved.issue, saved.reminder)
@@ -517,6 +519,10 @@ public final class AppModel {
     }
 
     func pickPipeline(_ server: String? = nil, pipelines: Bool = false) {
+        if let back = prefs.calendarChoices.restsUntil(at: .now, calendar: calendar) {
+            say("It’s a day off. Pipelines return \(Due(back, hasTime: true, calendar: calendar).label(now: .now, calendar: calendar)).")
+            return
+        }
         if pins == nil { pins = PinDesk(store, prefs, engine) }
         // Where the pins are, so that they are what can be seen afterwards.
         (watchPage, watchFilter) = (.list, Filter())
