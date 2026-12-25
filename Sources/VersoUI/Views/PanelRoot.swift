@@ -37,6 +37,8 @@ struct PanelRoot: View {
         .environment(\.accent, model.accent)
         .tint(model.accent.color)
         .background { shortcuts }
+        .onChange(of: model.eventPrivacy.searchable, initial: true) { model.events.checkVisibility(model.eventPrivacy.searchable, model: model) }
+        .onChange(of: model.events.edit?.id) { model.events.checkVisibility(model.eventPrivacy.searchable, model: model) }
         .onChange(of: model.store.problem) { if model.store.problem != nil { model.clearNotice() } }
         .onChange(of: model.phone.problem) { if model.showsSettings, model.phone.problem != nil { model.clearNotice() } }
         .onChange(of: signIns, initial: true) { model.ask.checkSignIns(window?.isKeyWindow == true ? signIns : []) }

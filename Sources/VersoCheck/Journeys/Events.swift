@@ -131,6 +131,9 @@ extension Drive {
         if let range = mac.ranges.last {
             expect(range.start == cal.dateInterval(of: .weekOfYear, for: .now)?.start && range.end == cal.date(byAdding: .day, value: 14, to: cal.startOfDay(for: .now)), "only the week strip and the visible fortnight")
         }
+        desk.chosen = .work
+        await pause(150)
+        expect(hands.find("Private events are hidden") == nil, "no privacy notice without a private event on the page")
         await hands.click("Next week")
         await eventually("the strip visits another week") { book.day != nil }
         await hands.click("Previous week")
@@ -155,7 +158,11 @@ extension Drive {
         guard let added = mac.entries.last, added.fields.title == "Sketch" else { return expect(false, "the event was saved") }
         await hands.click("Sketch", role: "AXButton")
         await eventually("a click opens that occurrence") { book.edit?.original == added }
-        guard let edit = book.edit else { return }
+        expect(await hands.sees("Back") && hands.find("Save", role: "AXButton") == nil, "the editor has a back arrow and no Save for ordinary changes")
+        await hands.click("Back", role: "AXButton")
+        await eventually("the arrow closes the editor") { book.edit == nil }
+        book.open(added)
+        guard let edit = book.edit else { return expect(false, "reopen for changes") }
         mac.refuses = true
         book.update(edit) { $0.title = "First draft"; $0.calendar = "office"; $0.notes = "文字" }
         model.flush()
@@ -166,6 +173,8 @@ extension Drive {
         await eventually("retry also moves it") { mac.entries.last?.fields.calendar == "office" && !edit.dirty }
         await eventually("the provider rewrites the date after upload") { mac.uploaded[edit.original.id] != nil }
         book.update(edit) { $0.notes = "Keep typing" }
+        await pause(150)
+        expect(hands.find("Save", role: "AXButton") == nil, "Save never flashes during ordinary typing")
         await eventually("typing on after sync saves without conflict") { mac.entries.last?.fields.notes == "Keep typing" && !edit.dirty }
         book.update(edit) { $0.title = "Second draft" }
         mac.entries[6].fields.title = "Changed outside"
@@ -291,9 +300,12 @@ extension Drive {
         book.save(edit, span: .one)
         await eventually("only one changes") { !edit.saving && !edit.dirty && mac.entries.last == next }
         expect(edit.fields.alert == .other, "an unfamiliar alert survives")
+        book.update(edit) { $0.repeats = .monthly }
+        book.save(edit, span: .one)
+        expect(edit.changedRepeat && !edit.saving && edit.dirty, "a different rhythm cannot change just one occurrence")
         book.update(edit) { $0.place = "Atelier" }
         book.save(edit, span: .following)
-        await eventually("following occurrences also change") { !edit.saving && mac.entries.last?.fields.place == "Atelier" }
+        await eventually("following occurrences also change") { !edit.saving && mac.entries.last?.fields.place == "Atelier" && mac.entries.last?.fields.repeats == .monthly }
         book.delete(edit.original, span: .following, model: model)
         expect(book.hidden(next), "the following dates leave the list")
         model.undo()
@@ -320,6 +332,7 @@ extension Drive {
         book.day = nil
         await desk.look()
         expect(await hands.sees("Private") && hands.find("Checkup") == nil && hands.find("West clinic") == nil, "no private title or place at work")
+        expect(hands.find("Private events are hidden") != nil, "a private row brings the Show button")
         model.searchText = "clinic"
         model.isSearching = true
         await pause(550)
@@ -327,6 +340,22 @@ extension Drive {
         model.isSearching = false
         await hands.click("Show", role: "AXButton")
         expect(await hands.sees("Checkup"), "one click reveals them")
+        book.open(event)
+        await pause(150)
+        desk.claim([PretendCalendars.google], nil)
+        await eventually("turning an account off closes its editor") { book.edit == nil }
+        desk.claim([PretendCalendars.google], .personal)
+        book.open(event)
+        if let privateEdit = book.edit {
+            book.update(privateEdit) { $0.notes = "Still here" }
+            book.revealed = false
+            await eventually("private changes are held off screen") { book.edit == nil && book.unfinished && model.store.problem != nil }
+            expect(mac.entries.last == event && hands.find("Still here") == nil, "hidden edits are neither shown nor sent")
+            model.store.problem = nil
+            book.revealed = true
+            await eventually("revealing the calendar restores unsaved words for review") { book.edit?.fields.notes == "Still here" && privateEdit.needsDecision }
+            book.discard(privateEdit)
+        } else { expect(false, "open the private event again") }
         model.isSearching = true
         expect(await hands.sees("Checkup"), "search finds places after Show")
         model.isSearching = false

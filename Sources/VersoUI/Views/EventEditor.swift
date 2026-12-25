@@ -13,29 +13,32 @@ struct EventEditor: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            HStack {
-                Button("Back") { back() }.buttonStyle(QuietButtonStyle())
-                Spacer()
-                if edit.saving { ProgressView().controlSize(.small) }
-                if original.editable, edit.dirty {
-                    if edit.asks || edit.failure != nil { Button("Discard") { discarding = true }.buttonStyle(QuietButtonStyle())
+            HStack(spacing: 8) {
+                BackButton(key: .cancelAction) { back() }
+                Text(Due(fields.start, hasTime: false, calendar: cal).fixedLabel(now: model.now, calendar: cal))
+                    .font(Theme.code).foregroundStyle(Theme.ink2).lineLimit(1)
+                Spacer(minLength: 0)
+                ZStack { if edit.saving { ProgressView().controlSize(.small) } }.frame(width: 18, height: 18)
+                if original.editable, edit.needsDecision {
+                    Button("Discard") { discarding = true }.buttonStyle(QuietButtonStyle())
                         .confirmationDialog("Discard your changes?", isPresented: $discarding) {
                             Button("Discard changes", role: .destructive) { book.discard(edit) }
-                        } }
+                        }
                     if case .changed = edit.failure { EmptyView() }
-                    else if original.series { scope("Save") { save($0) } }
+                    else if original.series || edit.changedRepeat { scope("Save") { save($0) } }
                     else { Button("Save") { save(.one) }.buttonStyle(QuietButtonStyle()) }
                 } else if original.editable {
                     if original.series { scope("Delete") { remove($0) } }
                     else {
-                        Button("Delete") { if original.guests { deleting = true } else { remove(.one) } }
-                            .buttonStyle(QuietButtonStyle(tint: Theme.late))
+                        IconButton(symbol: "trash", name: "Delete event") { if original.guests { deleting = true } else { remove(.one) } }
+                            .disabled(edit.dirty)
                             .confirmationDialog("Calendar will notify guests.", isPresented: $deleting) {
                                 Button("Delete event", role: .destructive) { remove(.one) }
                             }
                     }
                 }
-            }.disabled(edit.saving)
+            }
+            .frame(height: 48).disabled(edit.saving)
             if original.guests && original.editable {
                 Text("Calendar will notify guests when you save or delete.").font(Theme.smallStrong).foregroundStyle(Theme.warn)
             }
@@ -69,11 +72,11 @@ struct EventEditor: View {
     }
 
     private func scope(_ title: String, action: @escaping (EventSpan) -> Void) -> some View {
-        Menu(title) {
-            Button("Only this one") { action(.one) }
+        Menu {
+            if !edit.changedRepeat { Button("Only this one") { action(.one) } }
             Button("This and all that follow") { action(.following) }
-        }
-        .fixedSize()
+        } label: { HStack(spacing: 5) { Text(title); Image(systemName: "chevron.down") } }
+        .menuStyle(.button).buttonStyle(QuietButtonStyle()).menuIndicator(.hidden).fixedSize()
     }
 
     private func save(_ span: EventSpan) {
@@ -114,22 +117,19 @@ struct EventEditor: View {
 
     @ViewBuilder private var form: some View {
         field("Title", \.title)
-        HStack {
-            Toggle("All day", isOn: Binding(get: { fields.allDay }, set: { yes in book.update(edit) { $0.setAllDay(yes, in: cal) } }))
-            Spacer()
+        HStack(spacing: 12) {
             EventMenu(model: model, selected: book.writable.first { $0.id == fields.calendar }) { id in book.update(edit) { $0.calendar = id } }
-                .frame(width: 110)
+                .frame(maxWidth: 180, alignment: .leading)
+            Spacer(minLength: 0)
+            Toggle("All day", isOn: Binding(get: { fields.allDay }, set: { yes in book.update(edit) { $0.setAllDay(yes, in: cal) } }))
+                .toggleStyle(SwitchStyle())
         }
-        date("From", true)
-        date("Until", false)
-        HStack {
-            Picker("Repeat", selection: binding(\.repeats)) {
-                ForEach(EventRepeat.allCases.filter { $0 != .other || original.fields.repeats == .other }, id: \.self) { Text($0.rawValue) }
-            }.disabled(original.fields.repeats == .other)
-            Picker("Alert", selection: binding(\.alert)) {
-                ForEach(EventAlert.allCases.filter { $0 != .other || original.fields.alert == .other }, id: \.self) { Text($0.title) }
-            }.disabled(original.fields.alert == .other)
-        }.controlSize(.small)
+        FlowLayout(spacing: 6) {
+            date("From", true)
+            date("Until", false)
+            choice("repeat", \.repeats, EventRepeat.allCases, .other, .never, \.rawValue)
+            choice("bell", \.alert, EventAlert.allCases, .other, .none, \.title)
+        }
         field("Place", \.place)
         HStack {
             field("Link", \.link)
@@ -138,8 +138,19 @@ struct EventEditor: View {
         field("Notes", \.notes)
     }
 
-    private func binding<T>(_ key: WritableKeyPath<EventFields, T>) -> Binding<T> {
-        Binding(get: { fields[keyPath: key] }, set: { value in book.update(edit) { $0[keyPath: key] = value } })
+    private func choice<T: Hashable>(_ symbol: String, _ key: WritableKeyPath<EventFields, T>, _ choices: [T],
+                                     _ other: T, _ none: T, _ title: KeyPath<T, String>) -> some View {
+        let selected = fields[keyPath: key]
+        return Menu {
+            ForEach(choices.filter { $0 != other }, id: \.self) { item in
+                Button { book.update(edit) { $0[keyPath: key] = item } } label: {
+                    if selected == item { Image(systemName: "checkmark") }
+                    Text(item[keyPath: title])
+                }
+            }
+        } label: { HStack(spacing: 5) { Image(systemName: symbol); Text(selected[keyPath: title]) } }
+        .menuStyle(.button).buttonStyle(QuietButtonStyle(tint: selected == none ? Theme.ink2 : Theme.ink))
+        .menuIndicator(.hidden).fixedSize().disabled(selected == other)
     }
 
     private func date(_ label: String, _ start: Bool) -> some View {
@@ -150,21 +161,17 @@ struct EventEditor: View {
                 else { f.end = max(f.start + 60, date) }
             }
         })
-        return HStack {
-            Text(label)
-            Spacer()
-            DatePicker(label, selection: value, displayedComponents: fields.allDay ? [.date] : [.date, .hourAndMinute])
-                .datePickerStyle(.field).labelsHidden()
-        }
+        return EventDate(label: label, date: value, allDay: fields.allDay, model: model)
     }
 
     private func field(_ prompt: String, _ key: WritableKeyPath<EventFields, String>) -> some View {
         AutosavingText(key: "event-\(edit.id)-\(prompt)", prompt: prompt, value: fields[keyPath: key], model: model,
                        allowsEmpty: key != \.title, font: key == \.title ? Theme.title : Theme.body, lines: key == \.notes ? 2...12 : 1...3) { value in
-            book.update(edit) { $0[keyPath: key] = value }
+            book.update(edit, afterTyping: true) { $0[keyPath: key] = value }
             return true
         }
-        .padding(8).background(Theme.raised, in: .rect(cornerRadius: 8))
+        .padding(key == \.title ? 0 : 8)
+        .background(key == \.title ? .clear : Theme.raised, in: .rect(cornerRadius: 8))
     }
 
     /// The event URL isn't a public contract. Always target Calendar itself, even if another app claims the scheme.
@@ -180,6 +187,33 @@ struct EventEditor: View {
                    (try? await NSWorkspace.shared.open([url], withApplicationAt: app, configuration: .init())) != nil { return }
                 _ = try await NSWorkspace.shared.openApplication(at: app, configuration: .init())
             } catch { model.say("Open Calendar from Applications.") }
+        }
+    }
+}
+
+
+private struct EventDate: View {
+    let label: String
+    @Binding var date: Date
+    let allDay: Bool
+    let model: AppModel
+    @State private var showing = false
+
+    var body: some View {
+        let due = Due(date, hasTime: !allDay, calendar: model.calendar)
+        Button { showing = true } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "calendar")
+                Text(label + " " + due.fixedLabel(now: model.now, calendar: model.calendar))
+            }
+        }
+        .buttonStyle(QuietButtonStyle(tint: Theme.ink))
+        .popover(isPresented: $showing, arrowEdge: .bottom) {
+            VStack(spacing: 10) {
+                DatePicker(label, selection: $date, displayedComponents: .date).labelsHidden().datePickerStyle(.graphical)
+                if !allDay { DatePicker(label, selection: $date, displayedComponents: .hourAndMinute).datePickerStyle(.field) }
+            }
+            .padding(14).frame(width: 300)
         }
     }
 }

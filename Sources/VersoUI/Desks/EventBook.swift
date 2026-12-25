@@ -13,7 +13,8 @@ final class EventEdit {
     var dirty: Bool { original.fields != fields }
     var reviewing = false
     var needsDecision: Bool { dirty && (asks || failure != nil) }
-    var asks: Bool { original.series || original.guests || reviewing }
+    var changedRepeat: Bool { fields.repeats != original.fields.repeats }
+    var asks: Bool { original.series || changedRepeat || original.guests || reviewing }
 
     /// Only bring across fields the user changed. A phone edit to a different field must survive.
     func review(_ latest: Occurrence) {
@@ -47,6 +48,7 @@ final class EventBook {
     var capture = "" { didSet { draftChanged() } }
     var adding = false
     var edit: EventEdit?
+    private var hiddenEdits: [EventEdit] = []
     var day: Date?
     private(set) var version = 0
     @ObservationIgnored private var typing: Task<Void, Never>?
@@ -149,11 +151,31 @@ final class EventBook {
         edit = EventEdit(event)
     }
 
-    func update(_ current: EventEdit, _ change: (inout EventFields) -> Void) {
+    /// An account can disappear while somebody is still typing. Hold those words off screen until it returns.
+    func checkVisibility(_ visible: Set<String>, model: AppModel) {
+        if let current = edit, !visible.contains(current.original.account) {
+            typing?.cancel()
+            for key in Array(model.unsaved.keys) where key.hasPrefix("event-\(current.id)-") { model.commit(key) }
+            edit = nil
+            if current.dirty {
+                current.reviewing = true
+                hiddenEdits.append(current)
+                store.problem = "An event has unsaved changes. Show its calendar again to finish editing."
+            }
+        }
+        hiddenEdits.removeAll { !$0.dirty }
+        if edit == nil, let i = hiddenEdits.firstIndex(where: { visible.contains($0.original.account) }) {
+            edit = hiddenEdits.remove(at: i)
+        }
+    }
+
+    func update(_ current: EventEdit, afterTyping: Bool = false, _ change: (inout EventFields) -> Void) {
         guard current === edit, current.original.editable else { return }
         typing?.cancel()
         change(&current.fields)
         guard !current.asks, current.failure == nil, current.dirty else { return }
+        // AutosavingText already waited for the last keystroke.
+        if afterTyping { save(current, span: .one); return }
         typing = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(600))
             if !Task.isCancelled { self?.save(current, span: .one) }
@@ -173,15 +195,19 @@ final class EventBook {
 
     func save(_ current: EventEdit, span: EventSpan) {
         guard current === edit, current.original.editable, current.dirty, !current.saving else { return }
+        guard span == .following || !current.changedRepeat,
+              privacy(at: desk.clock()).searchable.contains(current.original.account) else { return }
         if case .changed = current.failure { return }
         typing?.cancel()
         let fields = current.fields, old = current.original
-        guard let source = desk.events, writable.contains(where: { $0.id == fields.calendar }),
-              privacy(at: desk.clock()).allowed.contains(old.account) else { report(.missingCalendar); return }
+        // Validation failures also need an explicit way to retry or discard.
+        current.reviewing = true
+        guard let source = desk.events, writable.contains(where: { $0.id == fields.calendar }) else { report(.missingCalendar); return }
         guard [fields.title, fields.place, fields.link, fields.notes].allSatisfy({ store.accepts($0, as: "event field") }) else { return }
         guard !fields.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { store.problem = "Give the event a title."; return }
         guard fields.link == old.fields.link || fields.link.isEmpty || fields.webLink != nil else { store.problem = "Use a link starting with https:// or http://."; return }
         guard fields.until(store.calendar) > fields.start else { store.problem = "Choose an end after the start."; return }
+        current.reviewing = false
         current.saving = true
         write {
             do {
@@ -193,7 +219,7 @@ final class EventBook {
                 current.saving = false
                 self.changed()
                 // Typing may have continued while EventKit was busy.
-                if current.dirty, !current.asks { self.flush() }
+                if current === self.edit, current.dirty, !current.asks { self.flush() }
             } catch {
                 current.saving = false
                 let problem = error as? EventProblem ?? .refused
@@ -237,7 +263,7 @@ final class EventBook {
         }
     }
 
-    var unfinished: Bool { edit?.needsDecision == true }
+    var unfinished: Bool { edit?.needsDecision == true || hiddenEdits.contains { $0.dirty } }
     var busy: Bool { pending != nil || !writes.isEmpty || unfinished }
 
     func finishEdit(_ current: EventEdit) async -> Bool {

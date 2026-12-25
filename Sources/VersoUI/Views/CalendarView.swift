@@ -32,22 +32,25 @@ struct EventMenu: View {
     let selected: EventCalendar?
     let choose: (String) -> Void
     var body: some View {
-        HStack(spacing: 4) {
-            // A native menu keeps only the first symbol in its label. Draw the calendar colour beside it.
-            Circle().fill(selected?.color ?? Theme.ink3).frame(width: 8, height: 8).accessibilityHidden(true)
-            Menu {
-                ForEach(model.events.writable) { item in
-                    Button { choose(item.id) } label: {
-                        Label(model.eventName(item), systemImage: selected?.id == item.id ? "checkmark.circle.fill" : "circle.fill")
-                            .foregroundStyle(item.color)
-                    }
+        let name = selected.map(model.eventName) ?? "Choose"
+        Menu {
+            ForEach(model.events.writable) { item in
+                Button { choose(item.id) } label: {
+                    if selected?.id == item.id { Image(systemName: "checkmark") }
+                    Text(model.eventName(item))
                 }
-            } label: {
-                Text(selected.map(model.eventName) ?? "Choose").font(Theme.smallStrong).lineLimit(1)
             }
-            .menuStyle(.borderlessButton).fixedSize(horizontal: false, vertical: true)
-            .accessibilityLabel("Calendar, \(selected.map(model.eventName) ?? "Choose")")
+        } label: {
+            HStack(spacing: 6) {
+                Circle().fill(selected?.color ?? Theme.ink3).frame(width: 9, height: 9)
+                Text(name).font(Theme.strong).lineLimit(1)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.ink3)
+            }
+            .padding(.horizontal, 10).frame(height: 40).background(Theme.raised, in: .rect(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line)).contentShape(.rect)
         }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+        .accessibilityLabel("Calendar, \(name)")
     }
 }
 
@@ -62,7 +65,7 @@ struct EventComposer: View {
         VStack(alignment: .leading, spacing: 5) {
             if book.destination != nil {
                 HStack(spacing: 7) {
-                    EventMenu(model: model, selected: book.destination) { book.selected = $0 }.frame(width: 94)
+                    EventMenu(model: model, selected: book.destination) { book.selected = $0 }.frame(maxWidth: 112)
                     Composer(prompt: "Lunch tomorrow 1pm at Cafe Zoe", shorter: ["Add an event…"], text: text, focusRequest: model.focusRequest) {
                         guard model.store.accepts(text.wrappedValue, as: "event"), text.wrappedValue == preview, let parsed else { return }
                         book.add(parsed, quick: quick) {
@@ -130,13 +133,6 @@ struct CalendarView: View {
                         Button("Off") { desk.claim([account], nil) }
                     }.buttonStyle(QuietButtonStyle())
                 }
-                if !privacy.hidden.isEmpty {
-                    HStack {
-                        Text("Private events are hidden during work.").font(Theme.small).foregroundStyle(Theme.ink2)
-                        Spacer()
-                        Button("Show") { book.revealed = true }.buttonStyle(QuietButtonStyle())
-                    }
-                }
                 if desk.accounts.isEmpty {
                     EmptyNote(title: "No calendars yet", text: "Add an account in System Settings under Internet Accounts.")
                 } else {
@@ -162,6 +158,13 @@ struct CalendarView: View {
         let days = (0..<count).compactMap { cal.date(byAdding: .day, value: $0, to: first) }
         let grouped = Self.group(items, on: days, calendar: cal)
         return VStack(spacing: 5) {
+            if grouped.values.contains(where: { $0.contains { privacy.hidden.contains($0.account) } }) {
+                HStack {
+                    Text("Private events are hidden during work.").font(Theme.small).foregroundStyle(Theme.ink2)
+                    Spacer()
+                    Button("Show") { book.revealed = true }.buttonStyle(QuietButtonStyle())
+                }
+            }
             weekStrip(week, selected: first, today: today, events: items)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
