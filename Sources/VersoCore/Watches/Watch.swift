@@ -373,7 +373,7 @@ public enum WatchJudge {
                         let (talk, changes) = Talk.check(change.request, before: talks[key], remarks: change.remarks, approvals: change.approvals,
                                                          since: change.since ?? change.served, created: change.since == nil ? nil : change.created,
                                                          opened: opened[key], now: now, calendar: calendar,
-                                                         served: now + change.served.timeIntervalSince(change.observed ?? now), limited: change.limited)
+                                                         served: change.served, observed: change.observed, limited: change.limited)
                         talks[key] = talk
                         news.append(contentsOf: changes)
                     }

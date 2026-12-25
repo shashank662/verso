@@ -55,13 +55,13 @@ public struct Talk: Hashable, Codable, Sendable {
 
     /// The first look learns what was there. A request that turns up later can have news already.
     static func check(_ request: Request, before: Talk?, remarks: [Remark], approvals: [Approval]?, since: Date?, created: Date?,
-                      opened: Date?, now: Date, calendar: Calendar, served: Date? = nil, limited: Bool = false) -> (Talk, [News]) {
+                      opened: Date?, now: Date, calendar: Calendar, served: Date? = nil, observed: Date? = nil, limited: Bool = false) -> (Talk, [News]) {
         var talk = before ?? Talk(seenThrough: since ?? now)
         if before == nil && since == nil { talk.newest = remarks.map(\.id).max() ?? 0 }
         if let served, let seen = talk.seenThrough, seen > served { talk.seenThrough = min(since ?? served, served) }
         if let opened { talk.opened(opened) }
         if talk.pendingOpen == true, let visit = talk.lastOpened, let served {
-            let read = visit.addingTimeInterval(served.timeIntervalSince(now))
+            let read = visit.addingTimeInterval(served.timeIntervalSince(observed ?? now))
             talk.seenThrough = max(talk.seenThrough ?? .distantPast, read)
             talk.pendingOpen = nil
         } else if let opened { talk.seenThrough = max(talk.seenThrough ?? .distantPast, opened) }

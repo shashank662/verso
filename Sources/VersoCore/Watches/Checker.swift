@@ -186,19 +186,21 @@ public struct Checker: Sendable {
         func read(_ batch: [String]) async throws -> [String: [Remark]] {
             guard !Task.isCancelled, let query = GitLab.comments(batch), let address = GitLab.address(server, query) else { return [:] }
             let reply = try await fetcher.get(address, headers: headers)
-            guard reply.status == 200 else { return [:] }
+            guard reply.status == 200 else { throw FetchFailure.failed(Self.explain(reply.status)) }
             return GitLab.comments(reply.body, for: batch, user: user)
         }
         guard !ids.isEmpty else { return [:] }
         do {
             let answers = try await read(ids)
             if !answers.isEmpty || ids.count == 1 { return answers }
-        } catch FetchFailure.tooLarge {
+        } catch let failure as FetchFailure where failure == .tooLarge {
             guard ids.count > 1 else { return [:] }
         } catch { return [:] }
         var answers = [String: [Remark]]()
         for id in ids {
-            if let one = try? await read([id]) { answers[id] = one[id] }
+            do { answers[id] = try await read([id])[id] }
+            catch let failure as FetchFailure where failure == .tooLarge { continue }
+            catch { break }
         }
         return answers
     }
