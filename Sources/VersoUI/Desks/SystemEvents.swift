@@ -40,8 +40,7 @@ extension SystemCalendars: EventSource {
             store.enumerateEvents(matching: predicate) { event, stop in
                 scanned += 1
                 if Task.isCancelled || scanned > 100_000 { page.incomplete = true; stop.pointee = true; return }
-                guard let entry = Self.value(event), !searching || entry.id.start >= window.start || window.start == range.start,
-                      seen.insert(entry.id).inserted else { return }
+                guard let entry = Self.value(event), seen.insert(entry.id).inserted else { return }
                 let fields = entry.fields
                 guard text.isEmpty || fields.title.localizedCaseInsensitiveContains(text) || fields.place.localizedCaseInsensitiveContains(text) else { return }
                 remaining -= fields.title.utf8.count + fields.place.utf8.count + fields.link.utf8.count + fields.notes.utf8.count

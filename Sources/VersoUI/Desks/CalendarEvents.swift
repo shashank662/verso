@@ -146,18 +146,20 @@ struct EventPage: Sendable {
     var incomplete = false
     static let limit = 4000
 
-    /// Read the future first so a busy past cannot use up the whole allowance.
+    /// Read what is on now and still to come first, so a busy past cannot use up the whole allowance.
     static func windows(_ range: DateInterval, searching: Bool, now: Date) -> [DateInterval] {
         guard searching, range.start < now, now < range.end else { return [range] }
         return [DateInterval(start: now, end: range.end), DateInterval(start: range.start, end: now)]
     }
 
-    mutating func order(searching: Bool, now: Date) {
+    /// In a search, today’s birthday comes before next year’s, and the last meeting before the one a month ago.
+    mutating func order(searching: Bool, now: Date, calendar: Calendar = .current.gregorian) {
         events.sort {
             let a = $0.id.start, b = $1.id.start
             if !searching { return a < b }
-            if (a < now) != (b < now) { return a >= now }
-            return a < now ? a > b : a < b
+            let over = $0.fields.until(calendar) <= now
+            if over != ($1.fields.until(calendar) <= now) { return !over }
+            return over ? a > b : a < b
         }
     }
 }

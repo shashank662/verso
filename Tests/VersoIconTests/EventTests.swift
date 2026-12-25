@@ -164,8 +164,15 @@ struct EventTests {
             return Occurrence(id: .init(item: "event", start: time), account: "work",
                               fields: EventFields(calendar: "c", title: "Meeting", start: time, end: time + 1))
         })
-        page.order(searching: true, now: now)
-        #expect(page.events.map { $0.id.start.timeIntervalSince(now) } == [0, 60, 120, -60, -120])
+        let cal = Calendar.current.gregorian, today = cal.startOfDay(for: now)
+        // On now, and an all-day one today: both began before now, and neither is over.
+        for (id, start, end, allDay) in [("on", now - 90, now + 90, false), ("birthday", today, today, true)] {
+            page.events.append(Occurrence(id: .init(item: id, start: start), account: "work",
+                                          fields: EventFields(calendar: "c", title: "Meeting", start: start, end: end, allDay: allDay)))
+        }
+        page.order(searching: true, now: now, calendar: cal)
+        #expect(page.events.map(\.id.item) == ["birthday", "on"] + Array(repeating: "event", count: 5))
+        #expect(page.events.suffix(5).map { $0.id.start.timeIntervalSince(now) } == [0, 60, 120, -60, -120])
     }
 
     @Test func linksAndLimits() {
