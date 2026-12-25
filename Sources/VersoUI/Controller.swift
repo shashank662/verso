@@ -76,6 +76,7 @@ public final class Controller {
     private var missedSince: Date?
     private(set) var wrapUpSnooze: Date?
     /// Only the installed app posts announcements to the system.
+    var playSound: (String) -> Void = { _ in }
     var announceToVoiceOver: (String) -> Void = { _ in }
     private var screenLocked = false
     /// Tests leave the keyboard with whoever is using this Mac.
@@ -122,6 +123,7 @@ public final class Controller {
         }
         if !isTest {
             announceToVoiceOver = SpeechWindow.announce
+            playSound = { NSSound(named: $0)?.play() }
             model.calendars.source = SystemCalendars()
             model.daysOff.source = GreytHR()
             lockScreen.lift = { SkyLight.shared?.lift($0) == true }
@@ -330,7 +332,7 @@ public final class Controller {
         engine.opens = { [weak self] in self?.model.opens($0) }
         engine.resting = { [weak self] in self?.model.rest($0.source) != nil }
         engine.returning = { [weak self] in self?.model.returning($0) == true }
-        engine.welcomeBack = { [weak self] alerts, kinds in self?.whileAway(alerts, kinds) }
+        engine.welcomeBack = { [weak self] alerts, kinds in self?.announce(alerts, returning: kinds) }
         engine.added = { [weak self] in self?.scriptsAdded($0) }
         engine.connect = { [weak self] event in
             guard let self else { return }
@@ -1798,9 +1800,12 @@ public final class Controller {
         if isLeaving { notes.append(note) } else { say(note) }
     }
 
-    func announce(_ all: [Alert]) {
+    func announce(_ all: [Alert], returning kinds: [WorkNews]? = nil) {
         defer { all.forEach { tellPhone(.init(alert: $0.id)) } }
-        if isLeaving { notes += all.map(note(for:)); return }
+        if isLeaving {
+            if let kinds { whileAway(all, kinds) } else { notes += all.map(note(for:)) }
+            return
+        }
         // Without a word, until it is their turn. Hardly anything looks for these before that.
         all.filter(model.isHeldBack).forEach { say(note(for: $0)) }
         let alerts = all.filter { !model.isHeldBack($0) }
@@ -1811,6 +1816,11 @@ public final class Controller {
         let main = alerts.first { $0.level == .warning } ?? alerts[0]
         let source = main.watchID.flatMap { id in store.watches.first { $0.id == id }?.source }
         perform(Pose.candidates(for: main, source: source), else: alerts.allSatisfy { $0.level == .good } ? .happy : .alert, telling: main.level != .warning)
+        if let kinds {
+            whileAway(alerts, zip(all, kinds).compactMap { model.isHeldBack($0.0) ? nil : $0.1 })
+            chime("Pop")
+            return
+        }
         // macOS keeps what it has shown in a list of its own, where private things would still be when work begins. So he always
         // says those himself.
         let own = speaksUp ? alerts : alerts.filter(model.isTimed), others = speaksUp ? [] : alerts.filter { !model.isTimed($0) }
@@ -1881,7 +1891,7 @@ public final class Controller {
         Task { await refreshPermission() }
     }
 
-    private func chime(_ name: String) { if prefs.hasSound, !isTest { NSSound(named: name)?.play() } }
+    private func chime(_ name: String) { if prefs.hasSound { playSound(name) } }
 
     // MARK: Assistants
 

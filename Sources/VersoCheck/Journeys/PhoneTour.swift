@@ -664,7 +664,38 @@ extension Drive {
     }
 
     /// Birthdays, and what an assistant has answered.
+    private static func backFromDaysOff() async throws {
+        for count in [3, 4] {
+            let line = PretendPhone(), who = Somebody(), controller = try await open(line, who), store = controller.store
+            defer { finish(controller) }
+            who.idle = { 500 }
+            let before = line.got.count
+            var sounds = [String]()
+            controller.prefs.hasSound = true
+            controller.playSound = { sounds.append($0) }
+            var state = WatchState()
+            state.seenItems = []
+            state.gitlab = GitLabMemory(account: "team")
+            guard let id = store.addWatch(name: "Build", source: .gitlab(server: "https://example.invalid"), rule: .everything, paused: true, state: state),
+                  let watch = store.watches.first(where: { $0.id == id }) else { return expect(false, "a watch for builds") }
+            controller.engine.longestWait = 0.1
+            var finding = Finding(value: "things")
+            finding.gitlab = state.gitlab
+            finding.news = (1...count).map { News(id: "\($0)", alert: AlertDraft(title: "News \($0)", body: "", link: "https://example.invalid/\($0)")) }
+            controller.engine.apply(WatchEngine.compare(.found(finding), .init(watch: watch, previous: nil, opened: [:], calendar: store.calendar, isBack: true)), to: watch)
+            await eventually("the iPhone hears about \(count) things on return") { line.got.count > before }
+            await quiet(controller.phone)
+            let received = line.got.dropFirst(before)
+            expect(sounds == ["Pop"], "one chime on return")
+            if count == 3 { expect(received.count == 3, "three alerts go separately") }
+            else {
+                expect(received.count == 1 && (1...count).allSatisfy { received.first?.text.contains("News \($0)") == true }, "four alerts go together")
+            }
+        }
+    }
+
     private static func others() async throws {
+        try await backFromDaysOff()
         let line = PretendPhone(), who = Somebody(), secrets = PhoneSecrets(), controller = try await open(line, who, secrets: secrets), phone = controller.phone, store = controller.store, desk = controller.model.calendars
         let mac = PretendCalendars(), today = Due(.now, hasTime: false, calendar: store.calendar)
         (mac.allowed, mac.accounts) = (.full, [PretendCalendars.google])
