@@ -12,6 +12,10 @@ struct SpeechNote: Identifiable, Equatable {
         /// example, must not vanish along with its bubble. Those go by themselves once the reminder has really changed.
         var closes = true
         var action: @MainActor () -> Void
+        @MainActor func press(close: () -> Void) {
+            action()
+            if closes { close() }
+        }
         static func == (a: Choice, b: Choice) -> Bool { a.id == b.id }
     }
     var id = UUID()
@@ -42,6 +46,7 @@ struct SpeechNote: Identifiable, Equatable {
     var isUrgent: Bool { isWrapUp || !reminders.isEmpty || mentions.contains { $0.start != nil } }
     /// Has been said out loud. When it comes back, after the icon was moved for example, it is simply there again.
     var isSaid = false
+    var wasAnnounced = false
     /// Was already waiting when the panel was opened. It waits on until the panel closes, instead of covering it.
     var isAside = false
     static func == (a: SpeechNote, b: SpeechNote) -> Bool { a.id == b.id }
@@ -82,6 +87,7 @@ struct SpeechNote: Identifiable, Equatable {
 
     /// The parts that are said, in this order. What there is to press is there from the start.
     fileprivate var parts: [String] { [title, text] + details.prefix(3).map { "\($0.label)  \($0.value)" } }
+    var announcement: String { parts.filter { !$0.isEmpty }.joined(separator: "\n") }
     private var letters: Int { parts.reduce(0) { $0 + $1.count } }
 
     /// How long it takes to say. Quicker than a voice, or reading along would be a wait.
@@ -140,11 +146,6 @@ struct SpeechBubble: View {
         return SpokenWords(said: said - Double(note.parts.prefix(part).reduce(0) { $0 + $1.count }))
     }
 
-    private func press(_ choice: SpeechNote.Choice) {
-        choice.action()
-        if choice.closes { close() }
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
@@ -165,7 +166,7 @@ struct SpeechBubble: View {
             }
             if note.isWrapUp { WrapUpList(model: model, showAll: showAll) }
             if !note.choices.isEmpty {
-                FlowLayout(spacing: 6) { ForEach(note.choices) { choice in Button(choice.title) { press(choice) }.buttonStyle(InkButtonStyle(isMain: choice.isMain)) } }.padding(.top, 4)
+                FlowLayout(spacing: 6) { ForEach(note.choices) { choice in Button(choice.title) { choice.press(close: close) }.buttonStyle(InkButtonStyle(isMain: choice.isMain)) } }.padding(.top, 4)
             }
         }
         .padding(.leading, 15).padding(.trailing, 11).padding(.vertical, 11)
@@ -195,6 +196,26 @@ final class SpeechWindow: FloatingPanel {
     private var noteID: UUID?
     private var pressedNote: UUID?
     private var acceptsPressAfter = 0.0
+
+    static func announce(_ words: String) {
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: words, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+    }
+
+    /// The figure’s menu can be opened with VoiceOver. Never let a stale menu answer the next message.
+    func addMessage(to menu: NSMenu, note: SpeechNote, waiting: Int, current: @escaping @MainActor () -> Bool,
+                    close: @escaping @MainActor () -> Void, clear: @escaping @MainActor () -> Void) {
+        let item = NSMenuItem(title: "Message", action: nil, keyEquivalent: ""), actions = NSMenu()
+        item.submenu = actions
+        menu.addItem(item)
+        func add(_ title: String, _ action: @escaping @MainActor () -> Void) {
+            actions.addItem(MenuAction.item(title, keys: nil) { if current() { action() } })
+        }
+        actions.addItem(withTitle: WatchJudge.clip(note.title, to: 60), action: nil, keyEquivalent: "")
+        for choice in note.choices { add(choice.title) { choice.press(close: close) } }
+        add("Dismiss", close)
+        if waiting > 0 { add("Clear all \(waiting + 1)", clear) }
+    }
 
     /// A button can land under the pointer just as the previous message goes away. A double click
     /// on the same title still resets its position.

@@ -822,6 +822,7 @@ extension Drive {
     }
 
     static func talking() async throws {
+        try await readingMessages()
         try await oneClickPerMessage()
         try await longReminderTitles()
         let home = Home(root: FileManager.default.temporaryDirectory.appending(path: "verso-check-\(UUID().uuidString)", directoryHint: .isDirectory))
@@ -1064,6 +1065,30 @@ extension Drive {
         let shapes = NSApp.windows.filter { $0 is Parting && $0.isVisible }.flatMap { $0.contentView?.layer?.sublayers ?? [] }.count { $0 is CAShapeLayer }
         expect(flying == 0, "with Movement set to Never nothing flies about", "\(flying) window with \(shapes) moving shapes")
         finish(controller)
+    }
+
+    private static func readingMessages() async throws {
+        let controller = try await makeController(demo: false), icon = controller.iconWindow.icon
+        defer { finish(controller) }
+        controller.prefs.wrapsUp = false
+        var words: [String] = [], pressed = 0
+        controller.announceToVoiceOver = { words.append($0) }
+        controller.start()
+        controller.showCapture()
+        controller.say(SpeechNote(title: "Ready", text: "Read this", choices: [.init(title: "Accept") { pressed += 1 }]))
+        expect(words.isEmpty && icon.makeMenu().item(withTitle: "Message") == nil, "a covered message is neither read nor offered")
+        controller.toggleCapture()
+        controller.unhide()
+        expect(words == ["Ready\nRead this"], "the new message is announced just once")
+        guard let menu = icon.makeMenu().item(withTitle: "Message")?.submenu,
+              let index = menu.items.firstIndex(where: { $0.title == "Accept" }) else { return expect(false, "the message has its choices in the menu") }
+        menu.performActionForItem(at: index)
+        expect(pressed == 1 && controller.notes.isEmpty, "an answer from the keyboard closes the bubble")
+        controller.lockChanged(true)
+        controller.say(SpeechNote(title: "While locked"))
+        expect(words.count == 1 && icon.makeMenu().item(withTitle: "Message") == nil, "nothing is read out on the lock screen")
+        controller.lockChanged(false); controller.welcomeBack()
+        expect(words.last == "While locked", "the waiting note is announced after unlocking")
     }
 
 }

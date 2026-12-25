@@ -69,7 +69,10 @@ public final class Controller {
     private var lastLook = Date.now
     private var missedSince: Date?
     private(set) var wrapUpSnooze: Date?
-    /// Lets a window take typing. Tests replace this, so that nobody using this Mac loses their keyboard.
+    /// Only the installed app posts announcements to the system.
+    var announceToVoiceOver: (String) -> Void = { _ in }
+    private var screenLocked = false
+    /// Tests leave the keyboard with whoever is using this Mac.
     var giveKeyboard: (NSWindow) -> Void = { $0.makeKey() }
     /// Whether somebody is at the Mac. Tests answer for themselves.
     var isHere: () -> Bool = Presence.isHere
@@ -109,6 +112,7 @@ public final class Controller {
             model.resumeAfterCrash = .init(title: "Turn them back on", isMain: true) { [weak self] in self?.resumeAfterCrash() }
         }
         if !isTest {
+            announceToVoiceOver = SpeechWindow.announce
             model.calendars.source = SystemCalendars()
             lockScreen.lift = { SkyLight.shared?.lift($0) == true }
         }
@@ -528,6 +532,7 @@ public final class Controller {
     }
 
     func lockChanged(_ isLocked: Bool) {
+        screenLocked = isLocked
         releaseIfNeeded()
         guard isLocked else { lockScreen.unlock(); resumeIfNeeded(); return }
         guard prefs.staysWhenLocked, iconWindow.isVisible, !isStopped else { lockScreen.hide(); return }
@@ -554,6 +559,10 @@ public final class Controller {
         // macOS tells everybody when the screen is locked and when it is not any more.
         on(DistributedNotificationCenter.default(), [Notification.Name("com.apple.screenIsLocked")]) { $0.leftAt = .now; $0.phone.look(isGone: true); $0.lockChanged(true) }
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.screensDidSleepNotification]) { $0.phone.look(isGone: true) }
+        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.screensDidWakeNotification]) { controller in
+            controller.resumeIfNeeded()
+            if let showing = controller.showing { controller.readIfNeeded(showing) }
+        }
         on(DistributedNotificationCenter.default(), [Notification.Name("com.apple.screenIsUnlocked")]) { controller in
             controller.lockChanged(false)
             // Once the desktop is there to be seen.
@@ -589,6 +598,7 @@ public final class Controller {
         if !isCareful { model.pins?.wake() }
         phone.wake()    // before anything that came due in the meantime
         lookAtClock()
+        if let showing { readIfNeeded(showing) }
         if isWatching { engine.wake() } else { startWatching() }
         if panel?.isOpen == true { startClock() }
         Task { await refreshPermission() }
@@ -1120,6 +1130,11 @@ public final class Controller {
             let keys = shortcut.flatMap { prefs.shortcuts[$0.rawValue]?.label }
             menu.addItem(MenuAction.item(title, keys: keys, action))
         }
+        if let showing, canRead(showing) {
+            bubble?.addMessage(to: menu, note: showing, waiting: model.notesWaiting,
+                               current: { [weak self] in self?.canRead(showing) == true },
+                               close: { [weak self] in self?.dismiss(showing) }, clear: { [weak self] in self?.dismissAll() })
+        }
         model.pins?.add(to: menu, model: model)
         add("Write something down", .capture) { [weak self] in self?.showCapture() }
         add(voice.isRecording ? "Stop recording" : "Record a voice note", .voice) { [weak self] in self?.toggleVoice() }
@@ -1397,6 +1412,19 @@ public final class Controller {
         showNote()
     }
 
+    private func canRead(_ note: SpeechNote) -> Bool {
+        guard !isStopped, !isSleeping, !screenLocked, isHere(), bubble?.isVisible == true, showing == note, !isGone(note), !isHeldBack(note) else { return false }
+        guard !note.mentions.isEmpty else { return true }
+        let due = model.calendars.due()
+        return note.mentions.allSatisfy(due.contains)
+    }
+
+    private func readIfNeeded(_ note: SpeechNote) {
+        guard let i = notes.firstIndex(of: note), !notes[i].wasAnnounced, canRead(note) else { return }
+        notes[i].wasAnnounced = true
+        announceToVoiceOver(note.announcement)
+    }
+
     private func showNote() {
         if notes.contains(where: isGone) { notes.removeAll(where: isGone) }
         let isCovered = panel?.isOpen == true, isFree = capture?.isOpen != true && pill?.isOpen != true && iconWindow.isVisible && !iconWindow.icon.isHeld
@@ -1407,11 +1435,11 @@ public final class Controller {
         model.notesWaiting = open.count - 1
         let window = bubble ?? SpeechWindow(), isAnother = showing != note
         bubble = window
-        if window.isVisible, let showing, showing == note, showing.title == note.title, showing.text == note.text, showing.details == note.details { fitBubble(); return }
+        if window.isVisible, let showing, showing == note, showing.title == note.title, showing.text == note.text, showing.details == note.details { fitBubble(); readIfNeeded(note); return }
         noteTimer?.cancel()
         returnWatch?.cancel()
         showing = note
-        let isSpoken = !note.isSaid && !Motion.isReduced
+        let isSpoken = !note.isSaid && mayDecorate
         if let i = notes.firstIndex(of: note) { notes[i].isSaid = true }
         let host = ClickThroughHost(rootView: SpeechBubble(note: note, model: model, isSpoken: isSpoken, close: { [weak self] in self?.dismiss(note) }, clearAll: { [weak self] in self?.dismissAll() },
                                                            dragged: { [weak self] in self?.bubbleDragged(note, isOver: $0) },
@@ -1423,6 +1451,7 @@ public final class Controller {
         if isAnother, mayDecorate { window.part(thrown: push) }
         push = nil
         window.say(host, accent: model.accent, tint: note.tint.map { NSColor($0) }, symbol: note.symbol, isNew: isSpoken, speaker: iconWindow.figure, in: area(for: iconWindow), avoiding: isCovered ? panel?.home : nil)
+        readIfNeeded(note)
         if isSpoken { speak(for: note.speakingTime) }
         // Somebody who dresses up for the day needs no scenery.
         if let festival = note.festival, prefs.poses[festival.pose.rawValue] == nil { decorate(festival) }
@@ -1767,6 +1796,7 @@ public final class Controller {
             // Still the same note, only shorter. It is not said all over again.
             var shorter = ringing(left)
             (shorter.id, shorter.isAside, shorter.isSaid) = (note.id, note.isAside, note.isSaid)
+            shorter.wasAnnounced = note.wasAnnounced
             return shorter
         }
         if notes.map(\.reminders.count) != before.map(\.reminders.count) { showNote() }
@@ -1882,6 +1912,7 @@ public final class Controller {
             // Still the same note, only in other words. It is not said all over again.
             var other = desk.note(about: left)
             (other.id, other.isAside, other.isSaid) = (note.id, note.isAside, note.isSaid)
+            other.wasAnnounced = note.wasAnnounced
             return other
         }
         if notes.map(\.mentions) != before.map(\.mentions) { showNote() }
@@ -1951,6 +1982,7 @@ public final class Controller {
     /// Glad to see somebody again after a while. Only with an animation for it, and when there is nothing more important to say.
     func welcomeBack(now: Date = .now) {
         resumeIfNeeded()
+        if let showing { readIfNeeded(showing) }
         defer { leftAt = nil }
         guard let leftAt, now.timeIntervalSince(leftAt) > 30 * 60, open.isEmpty, panel?.isOpen != true, !voice.isRecording else { return }
         perform([.hello], else: nil)

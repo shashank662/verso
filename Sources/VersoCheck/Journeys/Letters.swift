@@ -188,10 +188,13 @@ extension Drive {
         controller.announce(others + [private_])
         expect(controller.notes.map(\.title) == ["4 things happened", "Mum"], "mail has a dialog of its own", "\(controller.notes.map(\.title))")
         controller.notes.forEach(controller.dismiss)
+        var heard: [String] = []
+        controller.announceToVoiceOver = { heard.append($0) }
         turn(.work)
         controller.announce([private_])
         await pause(200)
         expect(controller.bubble?.isVisible != true && controller.notes.map(\.title) == ["Mum"], "one that comes at the wrong time waits without a word")
+        expect(heard.isEmpty && controller.iconWindow.icon.makeMenu().item(withTitle: "Message") == nil, "no private mail in VoiceOver or the menu during work")
         store.clearAlerts()
         controller.say(SpeechNote(title: "Something about work", lasts: 6))
         controller.notes.filter { $0.title == "Something about work" }.forEach(controller.dismiss)
