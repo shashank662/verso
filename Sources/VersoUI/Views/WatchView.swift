@@ -116,6 +116,8 @@ struct WatchRow: View {
     @State private var samples: [Double] = []
 
     private var status: (color: Color, text: String) {
+        if model.openingWatch == watch.id { return (Theme.ink2, "Opening…") }
+        if model.changingWatches.contains(watch.id) { return (Theme.ink2, "Saving…") }
         if model.resumeAfterCrash != nil { return (Theme.ink3, "Not watching") }
         if watch.paused { return (Theme.ink3, "Paused") }
         if let back = model.rest(watch.source) { return (Theme.ink2, Self.rest(until: back, model: model)) }
@@ -188,9 +190,10 @@ struct WatchRow: View {
         .accessibilityElement(children: .contain)
         .accessibilityAction(named: "Edit", edit)
         .accessibilityAction(.default, open)
+        .disabled(model.changingWatches.contains(watch.id))
     }
 
-    private func edit() { model.edit(watch) }
+    private func edit() { model.openEditor(watch) }
     private func open() {
         if watch.source.isNotion { model.notionList = watch.id }
         else if let server = watch.pinServer { model.pickPipeline(server) }
@@ -200,7 +203,7 @@ struct WatchRow: View {
     @ViewBuilder private var menu: some View {
         if let server = watch.pinServer, let forge = watch.source.forge { Button("\(forge.runs)…") { model.pickPipeline(server) } }
         if watch.source.isNotion { Button("Open pages", action: open) }
-        Button("Edit", action: edit)
+        Button("Edit", action: edit).disabled(model.openingWatch != nil)
         if let link = watch.source.link, let url = URL(string: link) {
             Button(url.isFileURL ? "Show in Finder" : "Open") { if url.isFileURL { NSWorkspace.shared.activateFileViewerSelecting([url]) } else { model.visit(url) } }
         }

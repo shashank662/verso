@@ -213,11 +213,11 @@ extension Drive {
         prefs.usesBubble = true
 
         // Changed, and removed
-        if let watch = store.watches.first { model.edit(watch) }
+        if let watch = store.watches.first { await model.edit(watch) }
         expect(model.editingWatch.map { $0.token == "abcdefghijklmnop" && $0.people == "Ben Miller, Cleo" && $0.time == .personal && !$0.takesAll && $0.missing == nil } == true, "the form knows what was chosen", "\(String(describing: model.editingWatch?.people))")
         model.editingWatch?.takesAll = true
         model.editingWatch?.time = nil
-        if let draft = model.editingWatch { model.save(draft) }
+        if let draft = model.editingWatch { await model.save(draft) }
         await eventually("other wishes begin anew, and say nothing about what is there") { store.watches[0].state.value == "4 unread mails" }
         expect(store.watches[0].summary == "All new mail · every 2 minutes" && line.looks.last?.isFirst == true, "(at any time)", store.watches[0].summary)
         expect(!controller.iconWindow.icon.makeMenu().items.contains { $0.title == "Profile" }, "nobody cares about the profile any more")

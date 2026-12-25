@@ -28,19 +28,20 @@ final class WatchSetupTests {
 
     deinit { try? FileManager.default.removeItem(at: home.root) }
 
-    @Test func undoRestoresTheWatchWithItsMuteAndEverythingItCollected() throws {
+    @Test func undoRestoresTheWatchWithItsMuteAndEverythingItCollected() async throws {
         let address = "https://example.test"
-        #expect(model.watch(.gitlab, server: address, token: "sample"))
+        #expect(await model.watch(.gitlab, server: address, token: "sample"))
         var watch = try #require(store.watches.first)
         watch.mutedUntil = Date(timeIntervalSince1970: 2_000_000_000)
         #expect(store.updateWatch(watch))
         let id = watch.id, draft = AlertDraft(title: "Notes", body: "", todos: [Todo("send the offer", whose: .mine)])
         let alert = try #require(store.record(id, state: WatchState(), draft: draft, sample: 42, text: "compare this"))
         model.delete(watch)
-        #expect(store.watches.isEmpty && store.alerts.isEmpty && model.headers(of: watch) == ["PRIVATE-TOKEN": "sample"])
+        #expect(store.watches.isEmpty && store.alerts.isEmpty)
+        #expect(await model.headers(of: watch) == ["PRIVATE-TOKEN": "sample"])
         model.undo()
         #expect(store.watches.first?.id == id && store.watches.first?.mutedUntil == watch.mutedUntil)
-        #expect(model.headers(of: watch) == ["PRIVATE-TOKEN": "sample"])
+        #expect(await model.headers(of: watch) == ["PRIVATE-TOKEN": "sample"])
         #expect(store.alerts == [alert] && store.samples(of: id) == [42] && store.fullText(of: id) == "compare this")
     }
 
@@ -77,7 +78,7 @@ final class WatchSetupTests {
         #expect(model.destination(for: alert) == nil)
     }
 
-    @Test func retryUsesTheSameRowAndKeepsNewInput() throws {
+    @Test func retryUsesTheSameRowAndKeepsNewInput() async throws {
         var draft = WatchDraft(kind: .site)
         draft.target = "https://old.example"
         draft.headerText = "Authorization: original"
@@ -86,7 +87,7 @@ final class WatchSetupTests {
         model.happy = { _ in started += 1 }
         model.askToNotify = { notified += 1 }
         try blockStart()
-        #expect(!model.save(draft))
+        #expect(!(await model.save(draft)))
         let paused = try #require(store.watches.first)
         #expect(paused.paused && store.problem != nil)
         var retry = try #require(model.editingWatch)
@@ -97,58 +98,58 @@ final class WatchSetupTests {
         retry.name = "Updated"
         retry.headerText = "Authorization: replacement"
         model.editingWatch = retry
-        #expect(!model.save(retry))
+        #expect(!(await model.save(retry)))
         #expect(started == 0 && notified == 0 && model.editingWatch == retry)
         #expect(store.watches == [paused])
-        #expect(model.headers(of: paused) == ["Authorization": "original"])
+        #expect(await model.headers(of: paused) == ["Authorization": "original"])
 
         try store.db.execute("DROP TRIGGER prevent_start")
-        #expect(model.save(retry))
+        #expect(await model.save(retry))
         #expect(started == 1 && notified == 1 && model.editingWatch == nil)
         #expect(store.watches.map(\.id) == [paused.id])
         let active = try #require(store.watches.first)
         #expect(!active.paused && active.name == "Updated" && active.source == retry.source)
-        #expect(model.headers(of: active) == ["Authorization": "replacement"])
+        #expect(await model.headers(of: active) == ["Authorization": "replacement"])
     }
 
-    @Test func setupReportsFailedStartsForNewAndExistingWatches() throws {
+    @Test func setupReportsFailedStartsForNewAndExistingWatches() async throws {
         let server = "https://git.example"
         let existing = try #require(store.addWatch(name: "Meetings", source: .wispr, rule: .everything, paused: true))
         try blockStart()
-        #expect(!model.watchMeetings())
-        #expect(!model.watch(.gitlab, server: server, token: "original"))
+        #expect(!(await model.watchMeetings()))
+        #expect(!(await model.watch(.gitlab, server: server, token: "original")))
         let forge = try #require(store.watches.last)
-        #expect(!model.watch(.gitlab, server: server, token: "replacement"))
+        #expect(!(await model.watch(.gitlab, server: server, token: "replacement")))
         #expect(store.watches.map(\.paused) == [true, true])
-        #expect(model.headers(of: forge) == ["PRIVATE-TOKEN": "original"])
+        #expect(await model.headers(of: forge) == ["PRIVATE-TOKEN": "original"])
         try store.db.execute("DROP TRIGGER prevent_start")
-        #expect(model.watchMeetings())
-        #expect(model.watch(.gitlab, server: server, token: "replacement"))
+        #expect(await model.watchMeetings())
+        #expect(await model.watch(.gitlab, server: server, token: "replacement"))
         #expect(store.watches.map(\.id) == [existing, forge.id])
         #expect(store.watches.map(\.paused) == [false, false])
-        #expect(model.headers(of: forge) == ["PRIVATE-TOKEN": "replacement"])
+        #expect(await model.headers(of: forge) == ["PRIVATE-TOKEN": "replacement"])
     }
 
-    @Test func retryingTheOriginalDraftDoesNotInsertAnotherWatch() throws {
+    @Test func retryingTheOriginalDraftDoesNotInsertAnotherWatch() async throws {
         var draft = WatchDraft(kind: .github)
         draft.token = "original"
         try blockStart()
-        #expect(!model.save(draft))
+        #expect(!(await model.save(draft)))
         let id = try #require(store.watches.first?.id)
         try store.db.execute("DROP TRIGGER prevent_start")
         draft.token = "replacement"
-        #expect(model.save(draft))
+        #expect(await model.save(draft))
         #expect(store.watches.map(\.id) == [id])
         let watch = try #require(store.watches.first)
-        #expect(!watch.paused && model.headers(of: watch) == GitHub.headers("replacement"))
+        #expect(await model.headers(of: watch) == GitHub.headers("replacement") && !watch.paused)
     }
 
-    @Test func aNormalEditKeepsAnIntentionalPause() throws {
+    @Test func aNormalEditKeepsAnIntentionalPause() async throws {
         _ = try #require(store.addWatch(name: "Paused", source: .wispr, rule: .everything, paused: true))
         let paused = try #require(store.watches.first)
         var edit = WatchDraft(paused, headers: [:])
         edit.name = "Renamed"
-        #expect(model.save(edit))
+        #expect(await model.save(edit))
         #expect(store.watches.first?.paused == true)
         #expect(store.watches.first?.name == "Renamed")
     }
@@ -185,10 +186,10 @@ final class WatchSetupTests {
         #expect(!editing.acceptsTest(of: request))
     }
     /// The address came from the browser, with a slash at its end. Later the token has run out, and "verso connect gitlab" brings a new one.
-    @Test func aNewTokenIsAllThatChanges() throws {
+    @Test func aNewTokenIsAllThatChanges() async throws {
         var draft = WatchDraft(kind: .gitlab)
         (draft.target, draft.token) = ("https://git.example.com/", "old")
-        #expect(model.save(draft))
+        #expect(await model.save(draft))
         #expect(store.watches.first?.pinServer == "https://git.example.com")
         let watch = try #require(store.watches.first), server = try #require(watch.pinServer)
         var state = WatchState()
@@ -201,7 +202,7 @@ final class WatchSetupTests {
         desk.toggle(pin, model: model)
         #expect(desk.visible == [pin])
 
-        #expect(model.watch(.gitlab, server: "https://git.example.com", token: "new"))
+        #expect(await model.watch(.gitlab, server: "https://git.example.com", token: "new"))
         #expect(store.watches.count == 1 && store.watches[0].headerVersion == 2)
         #expect(store.watches[0].source == watch.source, "it was \(watch.source), and is \(store.watches[0].source)")
         #expect(store.watches[0].state.seenItems != nil, "all that it knew is gone, so what finished meanwhile is learned without a word")
@@ -212,7 +213,7 @@ final class WatchSetupTests {
     @Test func pinsAskOnAndOn() async throws {
         var draft = WatchDraft(kind: .github)
         draft.token = "a-secret"
-        #expect(model.save(draft))
+        #expect(await model.save(draft))
         let server = try #require(store.watches.first?.pinServer)
         model.pickPipeline(server)
         let desk = try #require(model.pins), asked = Mutex(0)
@@ -229,11 +230,11 @@ final class WatchSetupTests {
         #expect(asked.withLock { $0 } <= 2, "asked \(asked.withLock { $0 }) times in five minutes, after it was told to wait for an hour")
     }
 
-    @Test func reconnectKeepsASavedPathAndSlash() throws {
+    @Test func reconnectKeepsASavedPathAndSlash() async throws {
         let server = "https://git.example.com/code/"
         let id = try #require(store.addWatch(name: "GitLab", source: .gitlab(server: server), rule: .everything, headerVersion: 1))
         secrets.set(["PRIVATE-TOKEN": "before"], for: id, at: server)
-        #expect(model.watch(.gitlab, server: "https://git.example.com", token: "after"))
+        #expect(await model.watch(.gitlab, server: "https://git.example.com", token: "after"))
         #expect(store.watches.first?.pinServer == server)
         #expect(secrets.headers(for: id, at: server)?["PRIVATE-TOKEN"] == "after")
     }

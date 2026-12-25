@@ -292,7 +292,7 @@ public final class Controller {
             switch kind {
             case .gitlab: await self?.connectGitLab()
             case .github: await self?.connectGitHub()
-            default: self?.connectWispr()
+            default: await self?.connectWispr()
             }
         }
         model.tryFestival = { [weak self] festival in
@@ -337,7 +337,7 @@ public final class Controller {
         engine.connect = { [weak self] event in
             guard let self else { return }
             let title = event.title.lowercased()
-            if title.hasPrefix("wispr") { self.connectWispr() }
+            if title.hasPrefix("wispr") { await self.connectWispr() }
             else if title.hasPrefix("github") { await self.connectGitHub() }
             else { await self.connectGitLab() }
         }
@@ -1847,20 +1847,25 @@ public final class Controller {
 
     func connectGitLab(_ signIns: [GitLabTool.SignIn]? = nil) async {
         let known = if let signIns { signIns } else { await model.glab.signIns() }
-        connect(.gitlab, known.map { ($0.server, $0.token) })
+        await connect(.gitlab, known.map { ($0.server, $0.token) })
     }
 
     func connectGitHub() async {
-        connect(.github, await model.gh.signIns().map { ($0.server, $0.token) })
+        await connect(.github, model.gh.signIns().map { ($0.server, $0.token) })
     }
 
     /// The token goes from the command line tool straight into the Keychain.
-    private func connect(_ forge: Forge, _ known: [(server: String, token: String)]) {
+    private func connect(_ forge: Forge, _ known: [(server: String, token: String)]) async {
         guard !known.isEmpty else {
             say(SpeechNote(title: "I can’t find your \(forge.name) sign-in", text: "Sign in with \(forge.tool) auth login, or add \(forge.name) with a token of your own under Watch.", mood: .warn))
             return
         }
-        let servers = known.filter { model.watch(forge, server: $0.server, token: $0.token) }.map(\.server)
+        var servers = [String]()
+        for signIn in known {
+            guard !isStopped, !Task.isCancelled else { return }
+            if await model.watch(forge, server: signIn.server, token: signIn.token) { servers.append(signIn.server) }
+        }
+        guard !isStopped, !Task.isCancelled else { return }
         guard let first = servers.first else { return }    // whatever went wrong has been said
         let server = servers.first { $0 == prefs.pinServer } ?? first
         let names = servers.compactMap { URL(string: $0)?.host() }.joined(separator: " or ")
@@ -1877,12 +1882,12 @@ public final class Controller {
     }
 
     /// Watches the notes that Wispr Flow makes of meetings, if it is here.
-    func connectWispr() {
+    func connectWispr() async {
         guard Wispr.isInstalled(in: engine.checker.wispr) else {
             say(SpeechNote(title: "I can’t find Wispr Flow", text: "Its notes would have to be on this Mac.", mood: .warn))
             return
         }
-        guard model.watchMeetings() else { return }    // whatever went wrong has been said
+        guard await model.watchMeetings() else { return }    // whatever went wrong has been said
         say(SpeechNote(title: "Wispr Flow is connected", text: "I’ll tell you when the notes of a meeting are ready, and put your to-dos on your board if you like.", mood: .good, lasts: 10))
     }
 

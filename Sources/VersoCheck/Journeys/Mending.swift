@@ -98,6 +98,7 @@ extension Drive {
 
     static func slips() async throws {
         try await repeatedFailures()
+        try await watchKeychain()
         let secrets = FussySecrets()
         let controller = try await makeController(demo: false, secrets: secrets)
         let store = controller.store, model = controller.model, notifier = controller.notifier as! FakeNotifier, calendar = store.calendar
@@ -127,49 +128,49 @@ extension Drive {
         // Tokens
         var draft = WatchDraft(kind: .site)
         (draft.target, draft.headerText) = ("https://old.example", "Authorization: Bearer one")
-        model.save(draft)
+        await model.save(draft)
         guard let watch = store.watches.first else { return expect(false, "a watch is added") }
-        expect(!watch.paused && model.headers(of: watch) == ["Authorization": "Bearer one"], "a watch with a token starts once the token is stored")
+        expect(!watch.paused && secrets.headers(for: watch.id, at: watch.source.address ?? "") == ["Authorization": "Bearer one"], "a watch with a token starts once the token is stored")
         secrets.refuses = true
-        var moved = WatchDraft(watch, headers: model.headers(of: watch) ?? [:])
+        var moved = WatchDraft(watch, headers: secrets.headers(for: watch.id, at: watch.source.address ?? "") ?? [:])
         moved.target = "https://new.example"; moved.addressChanged()
         expect(moved.headerText.isEmpty, "the old token is taken out for a new address")
         moved.headerText = "Authorization: Bearer two"
         model.edit(moved)
-        model.save(moved)
+        await model.save(moved)
         expect(store.watches.first?.source == watch.source && model.editingWatch == moved, "if the Keychain says no, the old token never goes to the new address")
         draft.target = "https://another.example"
-        model.edit(draft); model.save(draft)
+        model.edit(draft); await model.save(draft)
         expect(store.watches.count == 1, "nor is a new watch started without its token")
         secrets.refuses = false
         // The other way round: the token could be saved, the address could not
         try store.db.run("PRAGMA query_only = 1")
-        model.edit(moved); model.save(moved)
-        expect(model.editingWatch == moved && store.watches.first?.source == watch.source && model.headers(of: watch) == ["Authorization": "Bearer one"], "if only the address can’t be saved, the old token stays with the old one")
+        model.edit(moved); await model.save(moved)
+        expect(model.editingWatch == moved && store.watches.first?.source == watch.source && secrets.headers(for: watch.id, at: watch.source.address ?? "") == ["Authorization": "Bearer one"], "if only the address can’t be saved, the old token stays with the old one")
         expect(secrets.headers(for: watch.id, at: "https://new.example") == [:], "and the new one is not left lying around")
         try store.db.run("PRAGMA query_only = 0")
-        model.save(moved)
-        expect(model.editingWatch == nil && store.watches.first.map { model.headers(of: $0) == ["Authorization": "Bearer two"] } ?? false, "once it works, both change")
+        await model.save(moved)
+        expect(model.editingWatch == nil && store.watches.first.map { secrets.headers(for: $0.id, at: $0.source.address ?? "") == ["Authorization": "Bearer two"] } ?? false, "once it works, both change")
         // A number that was used before, as after going back to a backup
         for number in watch.id + 1...watch.id + 9 { secrets.set(["Authorization": "Bearer stale"], for: number, at: "https://plain.example") }
         var plain = WatchDraft(kind: .site); plain.target = "https://plain.example"
-        model.save(plain)
-        expect(store.watches.last.map { $0.id > watch.id && model.headers(of: $0) == [:] } ?? false, "a new watch never takes over an old token", "\(store.watches.map(\.id))")
+        await model.save(plain)
+        expect(store.watches.last.map { $0.id > watch.id && secrets.headers(for: $0.id, at: $0.source.address ?? "") == [:] } ?? false, "a new watch never takes over an old token", "\(store.watches.map(\.id))")
         // Deleting one that can't be deleted leaves everything as it was
         if let first = store.watches.first {
             try store.db.run("PRAGMA query_only = 1")
             model.delete(first)
-            expect(store.watches.contains { $0.id == first.id } && model.headers(of: first) == ["Authorization": "Bearer two"], "a watch that could not be deleted keeps its token")
+            expect(store.watches.contains { $0.id == first.id } && secrets.headers(for: first.id, at: first.source.address ?? "") == ["Authorization": "Bearer two"], "a watch that could not be deleted keeps its token")
             try store.db.run("PRAGMA query_only = 0")
             model.delete(first)
             expect(secrets.headers(for: first.id, at: "https://new.example") == ["Authorization": "Bearer two"], "the token stays until Undo goes away")
             model.undo()
-            expect(store.watches.first(where: { $0.id == first.id }).map { model.headers(of: $0) == ["Authorization": "Bearer two"] && !$0.paused } ?? false, "and Undo brings both back")
+            expect(store.watches.first(where: { $0.id == first.id }).map { secrets.headers(for: $0.id, at: $0.source.address ?? "") == ["Authorization": "Bearer two"] && !$0.paused } ?? false, "and Undo brings both back")
         }
         secrets.isLocked = true
         store.problem = nil
         if let own = store.watches.first(where: \.hasHeaders) {
-            model.edit(own)
+            await model.edit(own)
             expect(model.editingWatch == nil && store.problem != nil, "with a locked Keychain the editor doesn’t open as if there were no token")
             store.problem = nil
             model.delete(own)
@@ -179,28 +180,28 @@ extension Drive {
         }
         store.problem = nil
         if let plain = store.watches.first(where: { !$0.hasHeaders }) {
-            model.edit(plain)
+            await model.edit(plain)
             expect(model.editingWatch != nil && store.problem == nil, "one without a token has nothing to do with it")
             var renamed = WatchDraft(plain, headers: [:]); renamed.name = "Plain and simple"
-            expect(model.save(renamed) && store.watches.contains { $0.name == "Plain and simple" }, "and can be changed")
+            expect(await model.save(renamed) && store.watches.contains { $0.name == "Plain and simple" }, "and can be changed")
         }
         secrets.isLocked = false
         // GitLab's new token can't be saved
         let server = "https://git.example"
-        expect(model.watch(.gitlab, server: server, token: "glpat-one"), "GitLab is watched")
+        expect(await model.watch(.gitlab, server: server, token: "glpat-one"), "GitLab is watched")
         secrets.refuses = true
         store.problem = nil
-        expect(!model.watch(.gitlab, server: server, token: "glpat-two") && store.problem != nil, "a token that could not be saved is not called connected")
+        expect(!(await model.watch(.gitlab, server: server, token: "glpat-two")) && store.problem != nil, "a token that could not be saved is not called connected")
         secrets.refuses = false
         if let gitlab = store.watches.last {
-            expect(model.headers(of: gitlab) == ["PRIVATE-TOKEN": "glpat-one"] && gitlab.headerVersion == 1, "and the old one stays")
+            expect(secrets.headers(for: gitlab.id, at: gitlab.source.address ?? "") == ["PRIVATE-TOKEN": "glpat-one"] && gitlab.headerVersion == 1, "and the old one stays")
             var renamed = WatchDraft(gitlab, headers: ["PRIVATE-TOKEN": "glpat-one"]); renamed.name = "Ours"
             secrets.refuses = true
-            expect(model.save(renamed) && store.watches.last?.name == "Ours" && store.watches.last?.headerVersion == 1, "a new name alone leaves the token alone")
+            expect(await model.save(renamed) && store.watches.last?.name == "Ours" && store.watches.last?.headerVersion == 1, "a new name alone leaves the token alone")
             secrets.refuses = false
             // Lost, as with a new login Keychain
             secrets.set([:], for: gitlab.id, at: server)
-            model.edit(gitlab)
+            await model.edit(gitlab)
             expect(model.editingWatch?.whereItWent?.contains("missing") == true && model.editingWatch?.missing == "Enter a token for this server", "a lost token is asked for again", model.editingWatch?.whereItWent ?? "nothing")
             model.editingWatch = nil
             model.delete(gitlab)

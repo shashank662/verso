@@ -140,17 +140,17 @@ extension Drive {
         expect(desk.picking == git.server && model.editingWatch == nil, "so does a click on the watch itself")
         await hands.click("Back")
         if let watch = store.watches.first(where: { $0.pinServer != nil }) {
-            model.edit(watch)
+            await model.edit(watch)
             expect(await hands.sees("Saved in your Keychain") && hands.find("Access token", role: "AXTextField") == nil, "its settings don’t ask for the token either")
             model.editingWatch?.name = "Ours"
             await hands.click("Save")
             let after = store.watches.first { $0.id == watch.id }
-            expect(after?.name == "Ours" && after?.headerVersion == watch.headerVersion && after.flatMap(model.headers)?.values.first == "pretend", "and leave it as it is")
-            after.map { model.edit($0) }
+            expect(await model.headers(of: after)?.values.first == "pretend" && after?.name == "Ours" && after?.headerVersion == watch.headerVersion, "and leave it as it is")
+            if let after { await model.edit(after) }
             await hands.click("Replace…")
             expect(model.editingWatch?.token == "" && hands.find("Saved in your Keychain") == nil, "unless somebody wants to enter another one")
             await hands.click("Cancel")
-            expect(store.watches.first { $0.id == watch.id }.flatMap(model.headers)?.values.first == "pretend", "which only counts once it is saved")
+            expect(await model.headers(of: store.watches.first { $0.id == watch.id })?.values.first == "pretend", "which only counts once it is saved")
         }
         await hands.click(offer)
         let row = await hands.waitFor("Pin books/quiz, staging-temp")

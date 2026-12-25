@@ -30,7 +30,7 @@ struct ControllerObservationTests {
         #expect(!VersoApp.yields(to: 80, launched: true, own: 80))
     }
 
-    @Test func capturesOnlyInheritLabelsFromTheListOnScreen() throws {
+    @Test func capturesOnlyInheritLabelsFromTheListOnScreen() async throws {
         let home = Home(root: FileManager.default.temporaryDirectory.appending(path: "verso-capture-\(UUID())", directoryHint: .isDirectory))
         defer { try? FileManager.default.removeItem(at: home.root) }
         let controller = try Controller(home: home, notifier: QuietNotifier(), secrets: MemorySecrets(), pushover: NoPhone(), isTest: true)
@@ -55,7 +55,7 @@ struct ControllerObservationTests {
             var draft = WatchDraft(kind: .hook)
             draft.target = open ? "open" : "closed"
             draft.labels = ["given"]
-            #expect(model.save(draft))
+            #expect(await model.save(draft))
             #expect(store.watches.last?.labels == labels)
         }
         model.ideaFilter.labels = ["list"]

@@ -402,7 +402,7 @@ extension Drive {
         expect(await hands.sees("Connect GitHub"), "a sign-in with gh is offered")
         await click("Connect GitHub", controller)
         await eventually("it is connected right there") { hands.find("GitHub is connected") != nil && store.watches.first?.source == .github(server: "http://127.0.0.1:8") }
-        expect(store.watches.first.flatMap(model.headers) == GitHub.headers("pretend-gh") && controller.notes.isEmpty && isInPlace(controller), "with the token saved and no interruption")
+        expect(await model.headers(of: store.watches.first) == GitHub.headers("pretend-gh") && controller.notes.isEmpty && isInPlace(controller), "with the token saved and no interruption")
         await escape(controller)
         if let watch = store.watches.first { model.delete(watch) }
         model.gh = ({ [] }, { [] })

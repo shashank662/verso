@@ -54,7 +54,7 @@ enum Shots {
             draft.found(try await notion.client.discover(token: draft.token).get())
             draft.databases = ["tasks"]
             await panel("notion-editor", .watch) { model.edit(draft) }
-            guard model.save(draft), let id = controller.store.watches.last?.id else { throw CheckProblem("Couldn’t make the sample Notion watch") }
+            guard await model.save(draft), let id = controller.store.watches.last?.id else { throw CheckProblem("Couldn’t make the sample Notion watch") }
             await Drive.eventually("the sample pages arrived") { controller.store.watches.last?.state.notion != nil }
             notion.assign()
             controller.engine.checkNow(id)
@@ -112,7 +112,7 @@ enum Shots {
             try wispr.meet("a", "Quiz release planning", ago: 40, PretendWispr.planning)
             controller.closePanel()
             controller.prefs.usesBubble = true
-            _ = model.watchMeetings()
+            _ = await model.watchMeetings()
             controller.engine.start()
             for _ in 0..<60 where controller.store.alerts.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
             try? await Task.sleep(for: .seconds(3))

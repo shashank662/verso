@@ -240,7 +240,7 @@ struct PinPicker: View {
     }
 
     private func leave(_ next: () -> Void) { desk.picking = nil; next() }
-    private func editConnection() { if let watch = model.store.watches.first(where: { $0.pinServer == server }) { leave { model.edit(watch) } } }
+    private func editConnection() { if let watch = model.store.watches.first(where: { $0.pinServer == server }) { leave { model.openEditor(watch) } } }
 
     @ViewBuilder private var title: some View {
         if desk.servers.count > 1 {
@@ -320,7 +320,8 @@ struct NotionList: View {
                 BackButton { model.notionList = nil }
                 Text(watch.name).font(Theme.title).lineLimit(1)
                 Spacer()
-                Button("Connection…") { model.edit(watch) }.buttonStyle(QuietButtonStyle())
+                Button(model.openingWatch == watch.id ? "Opening…" : "Connection…") { model.openEditor(watch) }
+                    .buttonStyle(QuietButtonStyle()).disabled(model.openingWatch != nil || model.changingWatches.contains(watch.id))
             }
             if model.opens(watch, after: max(model.now, .now)) != nil {
                 EmptyNote(title: "Resting", text: "The pages will be here when it’s this account’s turn.")

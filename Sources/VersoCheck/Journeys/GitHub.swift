@@ -101,7 +101,7 @@ extension Drive {
         expect(model.editingWatch?.headers == GitHub.headers(hub.token), "a token of one’s own can be typed in")
         await hands.click("Start watching")
         guard let watch = store.watches.first else { return expect(false, "the token was saved") }
-        expect(model.headers(of: watch) == GitHub.headers(hub.token) && watch.source == .github(server: hub.server) && !watch.paused, "GitHub gets the token from the Keychain")
+        expect(await model.headers(of: watch) == GitHub.headers(hub.token) && watch.source == .github(server: hub.server) && !watch.paused, "GitHub gets the token from the Keychain")
         expect(desk.picking == hub.server && prefs.gitLabPages[hub.server] == .init(requests: true, author: .me), "the page opens on my pull requests")
         hub.conversation(watch, in: store)
         await eventually("approval, number, comments and the silent bell") {
@@ -181,11 +181,11 @@ extension Drive {
         model.gh.signIns = { [.init(server: "https://github.com", token: "another-token")] }
         await controller.connectGitHub()
         let choice = controller.notes.first { $0.title == "GitHub is connected" }?.choices.first
-        expect(choice?.title == "Show my pull requests" && store.watches.count == 2 && model.headers(of: store.watches[0]) == GitHub.headers("another-token"), "gh reconnects without a second watch")
+        expect(await model.headers(of: store.watches.first) == GitHub.headers("another-token") && choice?.title == "Show my pull requests" && store.watches.count == 2, "gh reconnects without a second watch")
         choice?.action()
         expect(desk.picking == hub.server && prefs.gitLabPages[hub.server] == .init(requests: true, author: .me), "the invitation goes to my pull requests")
         let other = "https://code.example.com"
-        expect(model.watch(.github, server: other, token: "pretend") && desk.title(other) == "code.example.com" && desk.title(hub.server) == "github.com" && desk.title(lab.server) == "GitLab", "two servers of one kind go by their hosts")
+        expect(await model.watch(.github, server: other, token: "pretend") && desk.title(other) == "code.example.com" && desk.title(hub.server) == "github.com" && desk.title(lab.server) == "GitLab", "two servers of one kind go by their hosts")
         desk.picking = other
         desk.picking = nil
         let figure = controller.iconWindow.icon.makeMenu()

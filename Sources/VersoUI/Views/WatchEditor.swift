@@ -52,7 +52,9 @@ struct WatchEditor: View {
                 Text(draft.missing ?? "").font(Theme.small).foregroundStyle(Theme.ink2)
                 Spacer()
                 Button("Cancel") { model.cancelWatch() }.buttonStyle(QuietButtonStyle())
-                Button(draft.id > 0 ? "Save" : "Start watching") { save() }.buttonStyle(PrimaryButtonStyle()).disabled(draft.missing != nil)
+                let saving = model.savingWatches.contains(draft.session)
+                Button(saving ? "Saving…" : draft.id > 0 ? "Save" : "Start watching") { save() }
+                    .buttonStyle(PrimaryButtonStyle()).disabled(saving || draft.missing != nil)
             }
             .padding(.horizontal, Theme.gutter).frame(height: 54)
             .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
@@ -69,8 +71,13 @@ struct WatchEditor: View {
 
     /// A new connection leads straight to what is going on there.
     private func save() {
-        let isNew = draft.id <= 0, source = draft.source
-        if model.save(draft), isNew, let forge = source?.forge { model.pickPipeline(source?.address, pipelines: forge == .gitlab) }
+        let request = draft
+        Task {
+            guard model.isOpen, model.tab == .watch, !model.showsSettings, !model.isSearching, model.editingWatch == request else { return }
+            if await model.save(request), request.id <= 0, let forge = request.source?.forge {
+                model.pickPipeline(request.source?.address, pipelines: forge == .gitlab)
+            }
+        }
     }
 
     // MARK: Fields

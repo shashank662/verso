@@ -636,10 +636,42 @@ public final class AppModel {
         discardedWatch = toast?.id
     }
 
+    private static let watchChanged = "That watch changed. Open it again to see the latest settings."
+    private(set) var savingWatches = Set<UUID>()
+    private(set) var openingWatch: Int?
+    private(set) var changingWatches = Set<Int>()
+
+    /// The same tab can be showing a different draft, or a list behind Settings.
+    private func watchPageStillHere() -> () -> Bool {
+        let draft = editingWatch, page = watchPage, list = notionList, server = pins?.picking
+        let open = isOpen, tab = tab, settings = showsSettings, searching = isSearching
+        return { [self] in
+            isOpen == open && self.tab == tab && showsSettings == settings && isSearching == searching
+                && editingWatch == draft && watchPage == page && notionList == list && pins?.picking == server
+        }
+    }
+
     /// Returns false when something could not be saved. What that was is in `store.problem`.
     @discardableResult
-    func save(_ draft: WatchDraft, activate: Bool = false) -> Bool {
-        guard let source = draft.source, let rule = draft.rule else { return false }
+    func save(_ draft: WatchDraft, activate: Bool = false) async -> Bool {
+        guard let source = draft.source, let rule = draft.rule, savingWatches.insert(draft.session).inserted else { return false }
+        let stillHere = watchPageStillHere()
+        var writing: Int?
+        defer {
+            savingWatches.remove(draft.session)
+            if let writing {
+                changingWatches.remove(writing)
+                if deferredRemoval.remove(writing) != nil { Task { await removeToken(writing) } }
+            }
+        }
+        func current(_ watch: Watch) -> Bool {
+            guard !Task.isCancelled, activate || stillHere() else { return false }
+            guard store.watches.contains(watch) else {
+                store.problem = Self.watchChanged
+                return false
+            }
+            return true
+        }
         let name = draft.finalName, new = draft.headers
         let id: Int
         let pendingID = draft.pendingID ?? (editingWatch?.session == draft.session ? editingWatch?.pendingID : nil)
@@ -649,7 +681,16 @@ public final class AppModel {
                 store.problem = "That watch is no longer there. Open a new one to start watching."
                 return false
             }
-            let before = headers(of: old)
+            guard changingWatches.insert(old.id).inserted else {
+                store.problem = "That watch is still being saved. Try again in a moment."
+                return false
+            }
+            writing = old.id
+            guard let before = await headers(of: old) else {
+                store.problem = "The Keychain can’t be read right now. Try again in a moment."
+                return false
+            }
+            guard current(old) else { return false }
             var watch = old
             (watch.name, watch.source, watch.rule, watch.every, watch.labels) = (name, source, rule, draft.every, draft.labels)
             // Apply any changes made since the failed start and unpause in the same transaction.
@@ -658,24 +699,30 @@ public final class AppModel {
             let isKept = before == new && (new.isEmpty ? !old.hasHeaders : Fetcher.isSameServer(old.source.address ?? "", source.address ?? ""))
             if !isKept {
                 watch.headerVersion = new.isEmpty ? 0 : old.headerVersion + 1
-                guard saveHeaders(new, of: watch, else: "so this watch wasn’t changed") else { return false }
+                guard await saveHeaders(new, of: watch, else: "so this watch wasn’t changed") else { return false }
             }
-            guard store.updateWatch(watch) else {
-                if !isKept, let before { restoreHeaders(before, of: old, else: "and its token has to be entered again") }
+            guard current(old), store.updateWatch(watch) else {
+                if !isKept { await saveHeaders(before, of: old, else: "and its token has to be entered again") }
                 return false
             }
             id = watch.id
         } else {
             // Paused until its headers are stored, so the first check never goes out without them.
             guard let added = store.addWatch(name: name, source: source, rule: rule, every: draft.every, labels: draft.labels + labels(from: .watch, watchFilter),
-                                             paused: !new.isEmpty, headerVersion: new.isEmpty ? 0 : 1) else { return false }
+                                             paused: source.usesHeaders, headerVersion: new.isEmpty ? 0 : 1) else { return false }
             id = added
             guard let watch = store.watches.first(where: { $0.id == id }) else { return false }
-            let saved = restoreHeaders(new, of: watch, else: "so the watch wasn’t added")
-            if !saved { store.deleteWatch(id) }
-            guard saved, new.isEmpty || resume(id) else {
+            changingWatches.insert(id)
+            writing = id
+            let saved = await saveHeaders(new, of: watch, else: "so the watch wasn’t added", clearingOld: true)
+            let valid = current(watch)
+            if !saved || !valid {
+                if store.watches.contains(watch) { store.deleteWatch(id) }
+                if saved, !new.isEmpty, !store.watches.contains(where: { $0.id == id }) { deferredRemoval.insert(id) }
+            }
+            guard saved, valid, !watch.paused || resume(id) else {
                 // A failed start (or failed rollback) leaves a paused row. The next click must edit it.
-                if !activate, store.watches.contains(where: { $0.id == id }), editingWatch == nil || editingWatch?.session == draft.session {
+                if !activate, store.watches.contains(watch), editingWatch?.session == draft.session || editingWatch == nil && stillHere() {
                     if editingWatch == nil { editingWatch = draft }
                     editingWatch?.retryStarting(watch)
                 }
@@ -688,8 +735,7 @@ public final class AppModel {
             reveal(&watchFilter, watch, labels: watch?.labels ?? [])
             happy([.guarding])
         }
-        editingWatch = nil
-        watchPage = .list
+        if !activate { editingWatch = nil; watchPage = .list }
         askToNotify()
         engine.checkAfterSave(id)
         return true
@@ -699,25 +745,18 @@ public final class AppModel {
     var watchKinds: [WatchDraft.Kind] { WatchDraft.Kind.allCases.filter { $0 != .wispr || Wispr.isInstalled(in: engine.checker.wispr) } }
 
     /// Watches the user's meeting notes. Returns false when that could not be saved.
-    func watchMeetings() -> Bool {
+    func watchMeetings() async -> Bool {
         if let watch = store.watches.first(where: { $0.source == .wispr }) { return resume(watch.id) }
-        let isEditing = editingWatch
-        defer { editingWatch = isEditing }
-        return save(WatchDraft(kind: .wispr))
+        return await save(WatchDraft(kind: .wispr), activate: true)
     }
 
-    /// A server that is watched already only gets the new token.
-    func watch(_ forge: Forge, server: String, token: String) -> Bool {
+    /// A server that is watched already only gets the new token. Leave any open editor alone.
+    func watch(_ forge: Forge, server: String, token: String) async -> Bool {
         func connected() -> Watch? { store.watches.first { $0.source.forge == forge && Fetcher.isSameServer($0.source.address ?? "", server) } }
-        var draft = WatchDraft(kind: forge.kind)
-        if let watch = connected() {
-            guard let headers = headers(of: watch) else { store.problem = "The Keychain can’t be read right now. Try again in a moment."; return false }
-            draft = WatchDraft(watch, headers: headers)
-        }
+        var draft = connected().map { WatchDraft($0, headers: [:]) } ?? WatchDraft(kind: forge.kind)
         draft.use(token: token, for: server)
-        let isEditing = editingWatch
-        defer { editingWatch = isEditing }
-        return draft.missing == nil && save(draft, activate: true) && connected()?.paused == false
+        guard draft.missing == nil, await save(draft, activate: true) else { return false }
+        return connected()?.paused == false
     }
 
     // MARK: Whose time it is
@@ -804,31 +843,41 @@ public final class AppModel {
     }
 
     /// The request headers of a watch. nil when the Keychain can't be read right now.
-    func headers(of watch: Watch) -> [String: String]? {
+    func headers(of watch: Watch?) async -> [String: String]? {
+        guard let watch else { return nil }
         guard watch.hasHeaders, let address = watch.source.address else { return [:] }
-        return engine.secrets.headers(for: watch.id, at: address)
+        return await Task.detached { [secrets = engine.secrets] in secrets.headers(for: watch.id, at: address) }.value
     }
 
     @discardableResult
-    private func saveHeaders(_ headers: [String: String], of watch: Watch, else outcome: String) -> Bool {
+    private func saveHeaders(_ headers: [String: String], of watch: Watch, else outcome: String, clearingOld: Bool = false) async -> Bool {
         guard watch.source.usesHeaders, let address = watch.source.address else { return true }
-        if engine.secrets.set(headers, for: watch.id, at: address) { return true }
+        let saved = await Task.detached { [secrets = engine.secrets] in secrets.set(headers, for: watch.id, at: address) }.value
+        // A new watch without headers ignores any stale token left by a restored backup.
+        if saved || clearingOld && headers.isEmpty { return true }
         store.problem = "The headers couldn’t be \(headers.isEmpty ? "removed from" : "saved in") the Keychain, \(outcome)."
         return false
     }
 
-    /// For a watch that is new or back again. Without headers it still clears the place, where some may be left from a watch
-    /// that had this number before an old backup was restored. That may fail: they would never go to another server anyway.
-    @discardableResult
-    private func restoreHeaders(_ headers: [String: String], of watch: Watch, else outcome: String) -> Bool {
-        guard headers.isEmpty else { return saveHeaders(headers, of: watch, else: outcome) }
-        if watch.source.usesHeaders, let address = watch.source.address { engine.secrets.set([:], for: watch.id, at: address) }
-        return true
+    func openEditor(_ watch: Watch) {
+        let stillHere = watchPageStillHere()
+        Task { if stillHere() { await edit(watch) } }
     }
 
-    /// Opens the editor for a watch that exists.
-    func edit(_ watch: Watch) {
-        guard let headers = headers(of: watch) else { store.problem = "This watch has a token that can’t be read from the Keychain right now. Try again in a moment."; return }
+    /// A second click or a late reply must not replace what somebody has begun typing.
+    func edit(_ watch: Watch) async {
+        guard openingWatch == nil, !changingWatches.contains(watch.id),
+              let watch = store.watches.first(where: { $0.id == watch.id }) else { return }
+        let stillHere = watchPageStillHere()
+        openingWatch = watch.id
+        defer { openingWatch = nil }
+        let headers = await headers(of: watch)
+        guard !Task.isCancelled, stillHere() else { return }
+        guard !changingWatches.contains(watch.id), store.watches.contains(watch) else {
+            store.problem = Self.watchChanged
+            return
+        }
+        guard let headers else { store.problem = "This watch has a token that can’t be read from the Keychain right now. Try again in a moment."; return }
         edit(WatchDraft(watch, headers: headers))
     }
 
@@ -855,9 +904,13 @@ public final class AppModel {
     }
 
     @ObservationIgnored private var removingTokens = Set<Int>()
+    @ObservationIgnored private var deferredRemoval = Set<Int>()
 
     private func removeToken(_ id: Int) async {
-        guard toast?.deletedWatch != id, !store.watches.contains(where: { $0.id == id }), removingTokens.insert(id).inserted else { return }
+        guard toast?.deletedWatch != id, !store.watches.contains(where: { $0.id == id }) else { return }
+        // A slow replacement may still be putting the old token back.
+        if changingWatches.contains(id) { deferredRemoval.insert(id); return }
+        guard removingTokens.insert(id).inserted else { return }
         defer { removingTokens.remove(id) }
         let removed = await Task.detached(priority: .utility) { [secrets = engine.secrets] in
             secrets.set([:], for: id, at: "")

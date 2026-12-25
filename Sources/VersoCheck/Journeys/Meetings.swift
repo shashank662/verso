@@ -47,7 +47,7 @@ extension Drive {
 
         // Without Wispr Flow
         expect(!model.watchKinds.contains(.wispr) && model.watchKinds.count == WatchDraft.Kind.allCases.count - 1, "what isn’t on this Mac isn’t offered")
-        controller.connectWispr()
+        await controller.connectWispr()
         expect(controller.notes.first?.title == "I can’t find Wispr Flow" && store.watches.isEmpty, "and can’t be connected")
         controller.notes.forEach(controller.dismiss)
 
@@ -59,7 +59,7 @@ extension Drive {
         try Inbox.drop(InboxEvent(type: .connect, title: "wispr"), into: home.inbox)
         await eventually("a script can connect it") { store.watches.first?.source == .wispr }
         expect(store.watches.first.map { $0.every == 120 && !$0.paused && $0.name == "Wispr Flow" } == true && controller.notes.first?.title == "Wispr Flow is connected", "it is on the watchlist, and Verso says so", "\(controller.notes.map(\.title))")
-        controller.connectWispr()
+        await controller.connectWispr()
         expect(store.watches.count == 1, "and never there twice")
         await eventually("the latest meeting comes right after that") { store.alerts.count == 1 }
         await pause(3000)
