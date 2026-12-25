@@ -308,10 +308,10 @@ extension Pin {
     }
 
     func destination(_ path: String?) -> URL? {
-        guard let path, path.hasPrefix("/"), !path.hasPrefix("//"), !path.contains("\\"), path.utf8.count < 2048,
+        guard let path, path.hasPrefix("/"), !path.hasPrefix("//"), !path.contains("\\"), path.utf8.count <= Fetcher.linkLimit,
               path.rangeOfCharacter(from: .controlCharacters) == nil, let root = Fetcher.webURL(server),
               let url = URL(string: path, relativeTo: root)?.absoluteURL, Fetcher.isSameServer(server, url.absoluteString) else { return nil }
-        return url
+        return Fetcher.webLink(url.absoluteString)
     }
 }
 

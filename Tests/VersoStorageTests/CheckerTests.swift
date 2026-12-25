@@ -31,6 +31,19 @@ struct CheckerTests {
         #expect(!reason.contains("sk-live-1234567890abcdef"), "\(reason)")
     }
 
+    @Test func aFeedLinksToTheWeb() throws {
+        let items = try #require(FeedParser.parse(Data("<rss><channel><item><title>A</title><guid>1</guid><link>file:///Applications/Calculator.app</link></item></channel></rss>".utf8)))
+        var watch = Watch(id: 1, name: "Blog", source: .feed(url: "https://example.com"), rule: .everything)
+        watch.state.seenItems = []
+        let alert = WatchJudge.judge(watch, .found(Finding(value: "x", items: items)), now: .now).1
+        #expect(items.first?.link == nil && alert?.link == "https://example.com")
+        let full = "https://x.com/" + String(repeating: "x", count: 2048 - "https://x.com/".utf8.count)
+        #expect(Fetcher.webLink(full) != nil)
+        for bad in [full + "x", "ssh://host", "wispr-flow://open/notetaker", "https://x.com/" + String(repeating: "é", count: 400)] {
+            #expect(Fetcher.webLink(bad) == nil)
+        }
+    }
+
     @Test func aSiteThatAsksForTime() async throws {
         let server = try TestServer { _ in .text("", status: 429, headers: ["Retry-After": "600"]) }
         let result = await Checker(onlineProbe: server.url("/probe")).check(.site(url: server.url("/")))

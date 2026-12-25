@@ -321,7 +321,7 @@ struct AlertRow: View {
                 }
                 let singlePage = alert.todos.count == 1 && alert.todos.first?.link != nil
                 if !alert.todos.isEmpty, !singlePage || alert.todos.first?.task != nil { TodoList(alert: alert, model: model) }
-                let mine = alert.waiting(.mine), place = alert.link.flatMap(AppModel.destination)
+                let mine = alert.waiting(.mine), place = model.destination(for: alert)
                 if mine.count > 1 || place != nil {
                     HStack(spacing: 8) {
                         if mine.count == 1, singlePage { Button("Add my to-do") { model.addTasks(from: alert, mine) } }

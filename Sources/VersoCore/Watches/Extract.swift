@@ -381,7 +381,7 @@ public final class FeedParser: NSObject, XMLParserDelegate {
             default: break
             }
         } else if depth == 0, let key = [id, link, title].first(where: { !$0.isEmpty }) {
-            items.append(FeedItem(id: key, title: title.isEmpty ? "Untitled" : title, link: link.isEmpty ? nil : link))
+            items.append(FeedItem(id: key, title: title.isEmpty ? "Untitled" : title, link: Fetcher.webLink(link)?.absoluteString))
         }
     }
 }

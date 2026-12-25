@@ -104,7 +104,7 @@ extension Pin {
             parts.queryItems = [URLQueryItem(name: "query", value: "branch:" + ref)]
             parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         }
-        return parts.url
+        return parts.url.flatMap { Fetcher.webLink($0.absoluteString) }
     }
 
     public var pipelines: URL? {
@@ -112,7 +112,7 @@ extension Pin {
         guard let ref, !ref.contains("*") else { return url }
         parts.queryItems = [URLQueryItem(name: "ref", value: ref)]
         parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        return parts.url
+        return parts.url.flatMap { Fetcher.webLink($0.absoluteString) }
     }
 
     static func number(_ ref: String) -> String? { ref.firstMatch(of: /^refs\/merge-requests\/([0-9]+)\//).map { String($0.1) } }

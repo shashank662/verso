@@ -62,7 +62,7 @@ extension GitLab {
         return (user.authoredMergeRequests?.all ?? []).prefix(40).compactMap { merge in
             guard let request = merge.request(server) else { return nil }
             let remarks = (comments[merge.id] ?? []).map { note in
-                guard let url = Fetcher.webURL(note.link), Store.requestKey(url) == request.key, note.link.utf8.count < 2048 else {
+                guard let url = Fetcher.webLink(note.link), Store.requestKey(url) == request.key else {
                     return Remark(id: note.id, who: note.who, text: note.text, date: note.date, link: request.link, isMine: note.isMine)
                 }
                 return note

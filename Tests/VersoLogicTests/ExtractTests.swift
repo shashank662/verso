@@ -192,9 +192,9 @@ import Testing
         #expect(read(rss("<item><title>A &amp; B</title><link>https://x.com/a</link><guid isPermaLink=\"false\">1</guid></item><item><title><![CDATA[<b>C</b> & D]]></title><link> https://x.com/c </link></item>")) ==
             [FeedItem(id: "1", title: "A & B", link: "https://x.com/a"), FeedItem(id: "https://x.com/c", title: "C & D", link: "https://x.com/c")])
         #expect(read("<feed xmlns=\"http://www.w3.org/2005/Atom\"><id>feed</id><title>Feed</title><entry><id>1</id>" +
-            "<title type=\"html\">A &lt;i&gt;b&lt;/i&gt;</title><link rel=\"self\" href=\"s\"/><link rel=\"alternate\" href=\"a\"/><link rel=\"enclosure\" href=\"e\"/></entry></feed>") ==
-            [FeedItem(id: "1", title: "A b", link: "a")])
-        #expect(read("<rdf:RDF xmlns:rdf=\"r\"><channel><title>x</title></channel><item rdf:about=\"1\"><title>A</title><link>l</link></item></rdf:RDF>") == [FeedItem(id: "l", title: "A", link: "l")])
+            "<title type=\"html\">A &lt;i&gt;b&lt;/i&gt;</title><link rel=\"self\" href=\"s\"/><link rel=\"alternate\" href=\"https://x.com/a\"/><link rel=\"enclosure\" href=\"e\"/></entry></feed>") ==
+            [FeedItem(id: "1", title: "A b", link: "https://x.com/a")])
+        #expect(read("<rdf:RDF xmlns:rdf=\"r\"><channel><title>x</title></channel><item rdf:about=\"1\"><title>A</title><link>l</link></item></rdf:RDF>") == [FeedItem(id: "l", title: "A", link: nil)])
         #expect(read(rss("")) == [])
         #expect(read(rss("<item><description>x</description></item><item><guid>1</guid></item><item><title>T</title></item>")) == [FeedItem(id: "1", title: "Untitled", link: nil), FeedItem(id: "T", title: "T", link: nil)])
     }
@@ -202,7 +202,7 @@ import Testing
     /// An entry can carry details of its own that are named like the entry's: where it was copied from, a picture, a podcast's title.
     @Test func onlyTheEntryItselfCounts() {
         #expect(read("<feed><entry><source><id>src</id><title>Source</title><link href=\"s\"/></source><id>1</id><title>A</title>" +
-            "<link rel=\"replies\" href=\"r\"/><link href=\"a\"/><link rel=\"alternate\" href=\"b\"/></entry></feed>") == [FeedItem(id: "1", title: "A", link: "a")])
+            "<link rel=\"replies\" href=\"r\"/><link href=\"https://x.com/a\"/><link rel=\"alternate\" href=\"b\"/></entry></feed>") == [FeedItem(id: "1", title: "A", link: "https://x.com/a")])
         #expect(read("<feed><entry><id>1</id><title>A</title><source><id>src</id><title>Source</title></source></entry></feed>") == [FeedItem(id: "1", title: "A", link: nil)])
         #expect(read(rss("<item><itunes:title>no</itunes:title><media:group><title>no</title></media:group><title>A</title><guid>1</guid></item>")) == [FeedItem(id: "1", title: "A", link: nil)])
         #expect(read("<feed><entry><id>1</id><title type=\"xhtml\"><div>Some <b>bold</b> title</div></title></entry></feed>") == [FeedItem(id: "1", title: "Some bold title", link: nil)])

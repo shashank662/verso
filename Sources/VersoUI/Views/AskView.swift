@@ -187,7 +187,7 @@ private struct ChatPage: View {
             }
         }
         // What an assistant wrote may lead to pages on the web, and to nothing on this Mac.
-        .environment(\.openURL, OpenURLAction { url in if let page = Fetcher.webURL(url.absoluteString) { model.visit(page) }; return .handled })
+        .environment(\.openURL, OpenURLAction { url in if let page = Fetcher.webLink(url.absoluteString) { model.visit(page) }; return .handled })
     }
 }
 

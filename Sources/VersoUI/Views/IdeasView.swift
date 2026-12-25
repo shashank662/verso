@@ -184,7 +184,7 @@ struct IdeaRow: View {
         var result = AttributedString(text)
         guard text.contains("://") || text.contains("www."), let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return result }
         for match in detector.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
-            guard let url = match.url, url.scheme == "http" || url.scheme == "https", let range = Range(match.range, in: text),
+            guard let url = match.url, Fetcher.webLink(url.absoluteString) != nil, let range = Range(match.range, in: text),
                   let start = AttributedString.Index(range.lowerBound, within: result), let end = AttributedString.Index(range.upperBound, within: result) else { continue }
             result[start..<end].link = url
             result[start..<end].underlineStyle = .single

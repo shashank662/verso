@@ -34,7 +34,7 @@ public enum GitHub {
     }
 
     static func requestLink(_ html: String?, _ request: String) -> String {
-        guard let html, html.utf8.count < 2048, let url = URL(string: html), url.scheme != nil, let key = Store.requestKey(url),
+        guard let html, let url = Fetcher.webLink(html), let key = Store.requestKey(url),
               URL(string: request).flatMap(Store.requestKey) == key else { return request }
         return html
     }
@@ -272,8 +272,8 @@ extension GitHub.Source {
     }
 
     private func link(_ html: String?, _ path: String) -> URL? {
-        if let html, Fetcher.isSameServer(server, html), let url = URL(string: html), url.scheme != nil, url.user == nil, url.password == nil { return url }
-        return URL(string: root + "/" + path)
+        if let html, let url = Fetcher.webLink(html), Fetcher.isSameServer(server, html) { return url }
+        return Fetcher.webLink(root + "/" + path)
     }
 
     private func checks(_ runs: [GitHub.Run], in project: String) -> URL? {

@@ -262,7 +262,9 @@ public enum WatchJudge {
         }
         if var alert = draft {
             if watch.source.isNotion, state.problem == Notion.expired { alert.link = Notion.tokens }
-            alert.link = alert.link ?? watch.source.link
+            if watch.source.address != nil {
+                alert.link = (alert.link.flatMap(Fetcher.webLink) ?? watch.source.link.flatMap(Fetcher.webLink))?.absoluteString
+            } else { alert.link = alert.link ?? watch.source.link }
             draft = limit(alert, &state, now, perHour: watch.source.forge == nil ? alertsPerHour : ownAlertsPerHour)
         }
         return (state, draft)

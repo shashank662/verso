@@ -61,7 +61,7 @@ public enum Assistant: String, CaseIterable, Codable, Identifiable, Sendable {
         // Its app has no address for a chat.
         case .antigravity: []
         // It says itself where a thread is: at an address on the web that its app knows as well.
-        case .t3code: (link.hasPrefix(Self.threads) ? ["t3code://threads/" + link.dropFirst(Self.threads.count)] : []) + (Fetcher.webURL(link) == nil ? [] : [link])
+        case .t3code: Fetcher.webLink(link) == nil ? [] : (link.hasPrefix(Self.threads) ? ["t3code://threads/" + link.dropFirst(Self.threads.count)] : []) + [link]
         }
         return links.compactMap(URL.init(string:))
     }

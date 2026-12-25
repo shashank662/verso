@@ -61,7 +61,7 @@ while index < arguments.count {
     case "--hook": hook = value(of: argument)
     case "--link", "--url":
         let text = value(of: argument)
-        guard Fetcher.webURL(text) != nil else { fail("--link needs a web address, not “\(text)”") }
+        guard let url = Fetcher.webURL(text), Fetcher.webLink(url.absoluteString) != nil else { fail("--link needs a web address, not “\(text)”") }
         link = text
     case "--detail":
         let pair = value(of: argument)

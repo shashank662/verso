@@ -508,15 +508,27 @@ public final class AppModel {
     }
 
     func open(_ alert: Alert) {
-        guard let place = alert.link.flatMap(Self.destination) else { return }
+        guard let place = destination(for: alert) else { return }
         // Shown in Finder instead of opened: a watched file could be a script.
         if place.isFileURL { NSWorkspace.shared.activateFileViewerSelecting([place]) } else { visit(place) }
     }
 
     /// Where a link leads: to a file, to a page in Wispr Flow or to a web page. Nothing else, however it got here.
+    /// Old alerts can carry unchecked links. Only our own file and meeting watches can open local destinations.
+    func destination(for alert: Alert) -> URL? {
+        guard let link = alert.link, let url = Self.destination(link) else { return nil }
+        if url.isFileURL || url.scheme == "wispr-flow" {
+            switch store.watches.first(where: { $0.id == alert.watchID })?.source {
+            case .file where url.isFileURL, .wispr where url.scheme == "wispr-flow": return url
+            default: return nil
+            }
+        }
+        return url
+    }
+
     static func destination(_ link: String) -> URL? {
         guard let url = URL(string: link) else { return nil }
-        return url.isFileURL || (url.scheme == "wispr-flow" && url.host() == "open") ? url : Fetcher.webURL(link)
+        return url.isFileURL || (url.scheme == "wispr-flow" && url.host() == "open") ? url : Fetcher.webLink(link)
     }
 
     static func invitation(_ place: URL) -> String {

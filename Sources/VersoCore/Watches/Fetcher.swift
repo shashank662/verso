@@ -83,6 +83,15 @@ public final class Fetcher: NSObject, Sendable {
         return url
     }
 
+    /// A link someone else supplied must lead to a web page. Count the encoded address too.
+    public static let linkLimit = 2048
+    public static func webLink(_ address: String) -> URL? {
+        guard address.utf8.count <= linkLimit, let url = URL(string: address),
+              let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              url.host()?.isEmpty == false, url.user == nil, url.password == nil, url.absoluteString.utf8.count <= linkLimit else { return nil }
+        return url
+    }
+
     static func server(of address: String) -> String? { server(webURL(address)) }
     public static func isSameServer(_ a: String, _ b: String) -> Bool { server(of: a) != nil && server(of: a) == server(of: b) }
 

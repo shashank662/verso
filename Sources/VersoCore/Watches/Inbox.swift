@@ -62,7 +62,7 @@ public enum Inbox {
         var event = InboxEvent(id: own.isEmpty ? id : own, type: type, title: type == .notify ? WatchJudge.clip(title, to: 200) : title)
         event.body = WatchJudge.clip(json["body"] as? String ?? "", to: 2000)
         event.hook = (json["hook"] as? String).map { WatchJudge.clip($0.trimmingCharacters(in: .whitespaces), to: 60) }.flatMap { $0.isEmpty ? nil : $0 }
-        event.link = (json["link"] as? String ?? json["url"] as? String).flatMap { Fetcher.webURL($0)?.absoluteString }
+        event.link = (json["link"] as? String ?? json["url"] as? String).flatMap { Fetcher.webURL($0).flatMap { Fetcher.webLink($0.absoluteString) }?.absoluteString }
         event.level = (json["level"] as? String).flatMap(Alert.Level.init) ?? .info
         if let pairs = json["details"] as? [[String]] {
             event.details = pairs.filter { $0.count == 2 }.map { Detail($0[0], $0[1]) }

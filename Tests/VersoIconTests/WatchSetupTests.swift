@@ -53,6 +53,12 @@ final class WatchSetupTests {
             """)
     }
 
+    @Test func anOldFeedAlertCannotOpenLocalFiles() throws {
+        let id = try #require(store.addWatch(name: "Blog", source: .feed(url: "https://example.com"), rule: .everything))
+        let alert = try #require(store.record(id, state: WatchState(), draft: AlertDraft(title: "Post", body: "", link: "file:///tmp/x")))
+        #expect(model.destination(for: alert) == nil)
+    }
+
     @Test func retryUsesTheSameRowAndKeepsNewInput() throws {
         var draft = WatchDraft(kind: .site)
         draft.target = "https://old.example"

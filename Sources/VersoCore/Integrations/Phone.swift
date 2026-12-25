@@ -165,7 +165,7 @@ public final class Pushover: PhoneLine {
             guard let sealed = locked(title, key, limit: 250) else { return nil }
             fields.append(("title", sealed))
         }
-        if let link = message.link.flatMap(Fetcher.webURL)?.absoluteString {
+        if let link = message.link.flatMap(Fetcher.webLink)?.absoluteString {
             guard let sealed = seal(link, key) else { return nil }
             // Half an address leads nowhere, so one that is too long is left out.
             if fits(sealed, link, 512) { fields.append(("url", sealed)) }
