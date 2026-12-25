@@ -335,8 +335,8 @@ extension GitHub.Source {
                 guard !job.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !job.status.isEmpty,
                       job.status != "completed" || job.conclusion?.isEmpty == false else { throw .away }
                 let status = GitHub.status(job.status, job.conclusion)
-                jobs.append(Pin.Job(name: job.name, status: status, stage: .init(name: run.name), manualJob: status == "MANUAL",
-                                    allowFailure: false, startedAt: job.startedAt, finishedAt: job.completedAt))
+                jobs.append(Pin.Job(name: job.name, status: status, stage: nil, manualJob: status == "MANUAL",
+                                    allowFailure: false, startedAt: job.startedAt, finishedAt: job.completedAt, workflow: run.name))
             }
         }
         pipeline.jobs = .init(nodes: jobs, pageInfo: .init(hasNextPage: more))

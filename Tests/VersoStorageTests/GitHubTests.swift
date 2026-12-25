@@ -106,6 +106,15 @@ struct GitHubTests {
         }
     }
 
+    @Test func workflowNamesGiveOnlyDeployJobsAPlace() async throws {
+        let pin = Pin(server: server, project: repo, ref: "main")
+        for (name, word, place) in [("build", "Passed", ""), ("deploy", "Deployed", "dev"), ("deploy-qa", "Deployed", "QA")] {
+            let api = source([branch: runs([run(1, name: "Dev CI")]), jobs(1): job(name)])
+            let state = try #require(try await api.look([pin])[pin]?.get())
+            #expect(state.word == word && state.place == place)
+        }
+    }
+
     @Test func verdict() async throws {
         let pin = Pin(server: server, project: repo, ref: "main")
         let ignored = ["schedule", "issue_comment", "issues", "dynamic", "pull_request_target", "discussion", "watch", "label", "fork", "page_build", "status"]

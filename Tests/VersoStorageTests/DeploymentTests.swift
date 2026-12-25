@@ -91,6 +91,20 @@ struct DeploymentTests {
             ("approve-prod-deploy", "Passed", ""),
             ("deployment-approval", "Passed", ""),
             ("pre-deploy", "Passed", ""),
+            ("should-deploy", "Passed", ""),
+            ("skip-deploy", "Passed", ""),
+            ("setup-deploy", "Passed", ""),
+            ("no-deploy", "Passed", ""),
+            ("deploy-notification", "Passed", ""),
+            ("cancel-deploy", "Passed", ""),
+            ("trigger-deploy", "Passed", ""),
+            ("deploy-config", "Passed", ""),
+            ("can-deploy", "Passed", ""),
+            ("determine-deploy", "Passed", ""),
+            ("lock-deploy", "Passed", ""),
+            ("deployment-status", "Passed", ""),
+            ("Check if we should deploy", "Passed", ""),
+            ("Decide deployment", "Passed", ""),
             ("prepare-deploy", "Passed", ""),
             ("deploy-gate-prod", "Passed", ""),
             ("post-deploy", "Passed", ""),
@@ -109,6 +123,15 @@ struct DeploymentTests {
             let state = judge("SUCCESS", [step(job)])
             #expect(state.word == word && state.place == place, "\(job): \(state)")
         }
+    }
+
+    @Test func skippedDeploymentBesideALongerName() {
+        for (name, other) in [("deploy", "inspect-deploy"), ("deployment-prod", "deploy-prod-metadata"), ("deploy-qa", "inspect-deploy-qa")] {
+            let result = judge("SUCCESS", [step("build"), step(other), step(name, "SKIPPED")])
+            #expect(result.word == "Not deployed" && result.note == "\(name) was skipped")
+        }
+        let preview = judge("SUCCESS", [step("deploy-preview"), step("deploy", "SKIPPED")])
+        #expect(preview.word == "Deployed" && preview.place == "preview")
     }
 
     @Test func everyPartOfProductionCounts() {

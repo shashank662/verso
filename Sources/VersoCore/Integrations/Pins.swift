@@ -45,12 +45,14 @@ public struct Pin: Hashable, Codable, Sendable {
 
     struct Job: Decodable {
         var name: String, status: String, stage: GitLab.Answer.Named?, manualJob: Bool?, allowFailure: Bool?, startedAt: String?, finishedAt: String?
+        var workflow: String? = nil
     }
 
     // MARK: Reading the names of steps
 
     private struct Step {
         let job: Job, place: String?, deploys: Bool, builds: Bool, excluded: Bool, fallback: Bool, removes: Bool, gate: Bool, asks: Bool, related: Bool
+        let plainDeploy: Bool
         var production: Bool? { place.map { $0 == "production" } }
         var name: String { clean(job.name, 70) }
         var failed: Bool { job.status == "FAILED" && (job.allowFailure != true || job.manualJob == true) }
@@ -62,7 +64,6 @@ public struct Pin: Hashable, Codable, Sendable {
             let parts = job.name.components(separatedBy: " / ")
             let words = Self.words(parts.last ?? ""), stage = Self.words(job.stage?.name ?? "")
             let keys = Set(words)
-            place = Self.place(words) ?? parts.dropLast().reversed().compactMap { Self.place(Self.words($0)) }.first ?? Self.place(stage)
             // Tidying up after a deployment takes nothing away from it.
             removes = !keys.isDisjoint(with: Self.removal) && keys.isDisjoint(with: Self.leftovers)
             asks = !keys.isDisjoint(with: ["approve", "approval", "gate"])
@@ -77,6 +78,12 @@ public struct Pin: Hashable, Codable, Sendable {
             // An environment by itself is a common name for a manual deployment. An arbitrary action
             // mentioning that environment (e.g. npm-install-prod) tells us far less.
             let bare = Self.place(words) != nil && (words.count == 1 || words.count == 2 && ["pre", "non"].contains(words.first))
+            let target = words.filter { $0 != "deploy" && $0 != "deployment" }
+            plainDeploy = words.count == target.count + 1 && (target.isEmpty || Self.place(target) != nil &&
+                (target.count == 1 || target.count == 2 && ["pre", "non"].contains(target.first)))
+            // A GitHub workflow can name the place for a deploy job. “Dev CI / build” alone proves nothing.
+            let workflow = deploys || fallback ? Self.place(Self.words(job.workflow ?? "")) : nil
+            place = Self.place(words) ?? parts.dropLast().reversed().compactMap { Self.place(Self.words($0)) }.first ?? Self.place(stage) ?? workflow
             let otherWork = !keys.isDisjoint(with: Self.never) || !deploys && stage.contains(where: Self.never.contains)
             related = !otherWork && (deploys || fallback || gate || place != nil)
             excluded = otherWork || gate || !(deploys || fallback || builds || bare)
@@ -90,8 +97,9 @@ public struct Pin: Hashable, Codable, Sendable {
 
         static let removal: Set<String> = ["destroy", "delete", "remove", "rollback", "revert", "uninstall", "undo", "down", "stop", "undeploy", "teardown"]
         static let leftovers: Set<String> = ["old", "previous", "stale", "unused", "image", "images", "cache", "caches", "container", "containers", "artifact", "artifacts", "branch", "branches", "tag", "tags", "tmp", "temp"]
-        static let gates: Set<String> = ["approve", "approval", "gate", "prepare", "preparation", "preflight", "prep", "post", "wait", "dry", "dryrun"]
-        static let never: Set<String> = Set(["test", "tests", "e2e", "lint", "check", "validate", "verify", "scan", "audit", "smoke", "sanity", "regression", "coverage", "notify", "cleanup", "plan", "status", "diff", "template", "init"]).union(removal)
+        static let gates: Set<String> = ["approve", "approval", "gate", "prepare", "preparation", "preflight", "prep", "post", "wait", "dry", "dryrun",
+                                          "should", "can", "skip", "no", "setup", "determine", "decide", "cancel", "lock", "trigger", "config"]
+        static let never: Set<String> = Set(["test", "tests", "e2e", "lint", "check", "validate", "verify", "scan", "audit", "smoke", "sanity", "regression", "coverage", "notify", "notification", "cleanup", "plan", "status", "diff", "template", "init"]).union(removal)
 
         static func place(_ words: [String]) -> String? {
             var previous = ""
@@ -118,7 +126,7 @@ public struct Pin: Hashable, Codable, Sendable {
     /// A manual step can fail without turning the pipeline red. A build can also be the whole deployment.
     static func judge(_ pipeline: Pipeline) -> State {
         let jobs = pipeline.jobs?.all ?? []
-        if pipeline.jobs?.pageInfo?.hasNextPage == true || jobs.contains(where: { $0.name.utf8.count > 1024 || ($0.stage?.name?.utf8.count ?? 0) > 1024 }) {
+        if pipeline.jobs?.pageInfo?.hasNextPage == true || jobs.contains(where: { $0.name.utf8.count > 1024 || ($0.stage?.name?.utf8.count ?? 0) > 1024 || ($0.workflow?.utf8.count ?? 0) > 1024 }) {
             // One out of sight might be the one that failed. All that is certain is how the pipeline itself is doing.
             var whole = pipeline
             whole.jobs = nil
@@ -152,7 +160,11 @@ public struct Pin: Hashable, Codable, Sendable {
                 (other.place == nil || other.place == build.place) && (other.failed || other.removes || other.asks || other.related && other.waits)
             }
         }
-        let running = deciding.filter { active.contains($0.job.status) }, failed = deciding.filter { $0.job.status == "FAILED" }, passed = deciding.filter { $0.job.status == "SUCCESS" && (!$0.builds || stands($0)) }
+        let skipped = deciding.filter { $0.plainDeploy && $0.job.status == "SKIPPED" }
+        func blocked(_ step: Step) -> Bool {
+            !step.plainDeploy && skipped.contains { $0.place == step.place }
+        }
+        let running = deciding.filter { active.contains($0.job.status) }, failed = deciding.filter { $0.job.status == "FAILED" }, passed = deciding.filter { $0.job.status == "SUCCESS" && !blocked($0) && (!$0.builds || stands($0)) }
         if let step = running.first { return state("Deploying", .going, "", running, at: step.job.startedAt) }
         if let step = failed.first, passed.isEmpty { return state("Deploy failed", .bad, "\(step.name) failed", failed, at: step.job.finishedAt) }
         if let step = passed.first {
@@ -204,6 +216,9 @@ public struct Pin: Hashable, Codable, Sendable {
             return state(alone ? "Waiting" : "Not deployed yet", .waiting, "\(step.name) waits to be started", deciding)
         }
         if ["MANUAL", "SCHEDULED"].contains(status) { return state(alone ? "Waiting" : "Not deployed yet", .waiting, "", deciding) }
+        if let step = skipped.first, deciding.contains(where: { $0.job.status == "SUCCESS" && blocked($0) }) {
+            return state("Not deployed", .none, "\(step.name) was skipped", skipped)
+        }
         let cancelled = status.hasPrefix("CANCEL") || deciding.contains { $0.job.status.hasPrefix("CANCEL") }
         if alone { return state(cancelled ? "Cancelled" : "Skipped") }
         return state("Not deployed", .none, cancelled ? "It was cancelled" : "It was skipped", deciding)
