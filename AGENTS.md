@@ -11,7 +11,7 @@ This is the most common wish, and it needs no code.
 3. Tell them how to use the result: save each picture under its word (`idle.png`, `speaking.png` …) in one folder named after the character, then drag that folder onto the figure. `idle` is the only one that is needed.
 4. If you can see their files, check them: `swift run VersoCheck check <folder for previews> <sheets>`. It says what is wrong with a sheet and how to ask for a better one.
 
-Don't put pictures of characters that belong to somebody else into this repository. The ones in `Support/Characters` are in the public domain.
+Pictures of characters stay in Verso’s data folder. Keep them out of this repository, whoever they belong to.
 
 ## Install, build, test
 

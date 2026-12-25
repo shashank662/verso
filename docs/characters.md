@@ -1,6 +1,6 @@
 # Characters
 
-The figure that floats on your screen can be anybody. Verso comes with seven: a spider and six people and robots drawn by [Kenney](https://kenney.nl) (public domain, see `Support/Characters/License.txt`). Choose one with a right-click, under Character.
+Verso comes with a spider. Anybody else is up to you. Right-click the figure and pick one under **Character**.
 
 Verso mirrors characters from sheets on the right half of the screen so they look towards the middle. Leave text out of the pictures or it will read backwards. If your character was drawn facing left, click **Turn around** under **Icon** in Settings.
 
@@ -14,7 +14,7 @@ An image generator such as Gemini can draw all the animations. You need nothing 
 4. Save each picture under the word next to its number, such as `idle.png` or `speaking.png`, all in one folder. The folder has the name of the character.
 5. Drag the folder onto the figure on your screen. That is all. Verso cuts out the frames, removes the green, and changes over.
 
-Several characters to choose from? Put their folders into `~/Library/Application Support/Verso/Characters/`. The next time you open Settings, they are in the list next to the built-in ones.
+Several characters to choose from? Put their folders into `~/Library/Application Support/Verso/Characters/`. The next time you open Settings, they are in the list.
 
 If a frame is off, say so: "3 again, frame 5 has a third arm". To check sheets before you use them: `swift run VersoCheck check preview "My Character/"*.png`
 

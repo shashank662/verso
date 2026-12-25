@@ -146,7 +146,7 @@ Your codes for Pushover and the key are kept in the login Keychain, like the tok
 
 ### Make it yours
 
-**Character.** It starts as a spider. Right-click it, Character, for six others: a robot, two adventurers, two from next door and a friendly zombie. They look towards the middle of the screen, whichever side you put them on. Or have an image generator draw anybody you like and drop the folder on the figure: [how to make your own](docs/characters.md).
+**Character.** It starts as a spider. Have an image generator [draw anybody you like](docs/characters.md) and drop the folder on the figure. For several characters, put their folders in `Characters/` under [your data](#your-data). They look towards the middle of the screen, whichever side you put them on.
 
 **Picture.** Any picture or animation works too: GIF, WebP, APNG, HEIC, PNG, JPEG, SVG or PDF. In Settings you can take its background away, cut it to a circle, or give it a cartoon finish.
 
@@ -166,7 +166,7 @@ Your codes for Pushover and the key are kept in the login Keychain, like the tok
 | `Voice/` | Recordings, as ordinary `.m4a` files |
 | `Backups/` | One copy a day, the last seven |
 | `Icon/` | Your own characters and animations |
-| `Characters/` | Optional: more characters for the list. One folder for each, named after the character, with at least an `idle.png` sprite sheet in it. It is in the list the next time you open Settings, next to the built-in ones. Choosing it takes a copy. |
+| `Characters/` | Optional: more characters for the list. One folder for each, named after the character, with at least an `idle.png` sprite sheet in it. It is in the list the next time you open Settings. Choosing it takes a copy. |
 
 The pictures your Mac draws for smooth moves are in `~/Library/Caches/local.verso/`. They can go at any time, and it draws them again.
 
@@ -193,7 +193,7 @@ If you were given the app and have no `build.sh`: turn off "Start at login" and 
 
 ## Credits
 
-The characters Bolt, Ivy, Finn, Maya, Arjun and Mort were drawn by [Kenney](https://kenney.nl) and are in the public domain (CC0). The spider is an original character drawn for this app.
+The spider is an original character drawn for this app.
 
 Theme palettes, each under its own open licence: [Catppuccin](https://github.com/catppuccin/catppuccin) (MIT), [Rosé Pine](https://rosepinetheme.com) (MIT), [Tokyo Night](https://github.com/folke/tokyonight.nvim) (Apache 2.0), [Flexoki](https://stephango.com/flexoki) by Steph Ango (MIT), [Kanagawa](https://github.com/rebelot/kanagawa.nvim) (MIT), [Everforest](https://github.com/sainnhe/everforest) (MIT).
 

@@ -69,7 +69,7 @@ prepare() {
 # An empty home folder, and a Mac on which everything works.
 fresh() {
     part=$1
-    rm -rf -- "$home"/^stand-ins(DN) "$home"/stand-ins/(ditto|mv|sw_vers|sysctl)(N) "$fake" "$source/build" "$xcode" "$tools"
+    rm -rf -- "$home"/^stand-ins(DN) "$home"/stand-ins/(ditto|xattr|mv|sw_vers|sysctl)(N) "$fake" "$source/build" "$xcode" "$tools"
     mkdir -p "$fake" "$xcode" "$tools/SDKs/MacOSX26.sdk"
     export SWIFT=6.4.4 SDK=27.3 ANSWER=
 }
@@ -101,7 +101,7 @@ if [[ $1 == installing ]]; then
 fresh "first install"
 run install
 check "it works" '(( code == 0 )) && isInstalled && isTidy'
-check "with everything that belongs to it" '[[ -x $app/Contents/MacOS/Verso && -x $app/Contents/Helpers/verso && -f $app/Contents/Resources/AppIcon.icns && -f $app/Contents/Resources/Characters/maya.png ]]'
+check "with everything that belongs to it" '[[ -x $app/Contents/MacOS/Verso && -x $app/Contents/Helpers/verso && -f $app/Contents/Resources/AppIcon.icns && -f $app/Contents/Info.plist && ! -e $app/Contents/Resources/Characters ]]'
 check "and starts it" '[[ $calls == *"open $app"* && $output == *"is installed"* ]]'
 check "in a few lines" '(( ${#${(f)output}} <= 4 ))'
 check "nothing else appears in the home folder" '[[ -z $(cd $home; ls -A | grep -vx -e Applications -e stand-ins) ]]'
@@ -168,11 +168,11 @@ stranger "$source/build/Verso.app"; print x > "$source/build/log.txt"; run
 check "nothing is changed" '(( code == 1 )) && [[ $calls != *"swift build"* && $(<"$source/build/log.txt") == x && $output == *"build"*"move it"* && $(plutil -extract CFBundleIdentifier raw -o - "$source/build/Verso.app/Contents/Info.plist") == com.example.verso ]]'
 
 fresh "cut short while putting the app together"
-standIn ditto '/bin/kill -TERM $PPID; exit 1'; run
+standIn xattr '/bin/kill -TERM $PPID; exit 1'; run
 check "no half-built app stays behind" '(( code == 1 )) && [[ $output == *Stopped* && $(ls -A "$source/build") == log.txt ]]'
-rm "$home/stand-ins/ditto"; run
+rm "$home/stand-ins/xattr"; run
 check "the next build works" '(( code == 0 )) && /usr/bin/codesign --verify --strict "$source/build/Verso.app"'
-touch "$source/build/Verso.app/old"; standIn ditto 'exit 1'; run
+touch "$source/build/Verso.app/old"; standIn xattr 'exit 1'; run
 check "a failed build leaves the last good one in place" '(( code != 0 )) && [[ -e $source/build/Verso.app/old && $(ls -A "$source/build" | wc -l) -eq 2 ]]'
 
 for kind in app link file folder Contents Contents/Info.plist; do
@@ -244,7 +244,7 @@ print "Killed: 9" > "$fake/fails"; run
 check "without a reason, the end of the output is shown" '[[ $output == *"Killed: 9"* ]]'
 
 fresh "files with notes from Finder"
-xattr -wx com.apple.FinderInfo 0000000000000000001000000000000000000000000000000000000000000000 "$source/Support/Characters"; xattr -w com.apple.quarantine "0083;0;Browser;" "$source/Support/AppIcon.icns"; run install
+xattr -wx com.apple.FinderInfo 0000000000000000001000000000000000000000000000000000000000000000 "$source/Support/Info.plist"; xattr -w com.apple.quarantine "0083;0;Browser;" "$source/Support/AppIcon.icns"; run install
 check "can be signed" '(( code == 0 )) && isInstalled && [[ -z $(xattr -r "$app" | grep -v provenance) ]]'
 xattr -cr "$source/Support"
 
