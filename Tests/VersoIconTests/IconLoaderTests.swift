@@ -88,7 +88,8 @@ private func plain(_ colour: Int, _ width: Int = 80, _ height: Int = 60) -> CGIm
         let request = Task {
             await IconLoader.decode {
                 signal.yield(())
-                try? await Task.sleep(for: .seconds(5))
+                // Being cancelled ends this at once. On a busy Mac that can come late.
+                try? await Task.sleep(for: .seconds(60))
                 return Task.isCancelled
             }
         }

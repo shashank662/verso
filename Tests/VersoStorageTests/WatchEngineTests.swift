@@ -255,18 +255,22 @@ final class WatchEngineTests: HomeTest {
     // MARK: Many at once
 
     @Test func neverMoreThanFourAtOnce() async throws {
-        let rig = try rig()
-        defer { rig.engine.stop() }
-        var slow = Reply.text(#"{"v": 1}"#)
-        slow.pause = 0.05
+        let rig = try rig(), gate = Gate()
+        defer { gate.open(); rig.engine.stop() }
+        var held = Reply.text(#"{"v": 1}"#)
+        held.gate = gate
         for i in 0..<16 {
-            pages["/\(i)"] = slow
+            pages["/\(i)"] = held
             // Several names for one server, because connections per name are limited as well.
             _ = try watch(rig, "\(i)", .json(url: rig.server.url("/\(i)", host: ["127.0.0.1", "localhost", "localhost.", "127.1"][i % 4]), path: "v"))
         }
         rig.engine.start()
+        await eventually("four are being asked: \(rig.sofar)") { rig.server.requests.count >= 4 }
+        // Nobody has an answer yet, so a fifth would come now.
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(rig.server.requests.count == 4)
+        gate.open()
         await eventually("all have been checked: \(rig.sofar)") { rig.store.watches.allSatisfy { $0.state.value == "1" } }
-        #expect(rig.server.peak == 4)
         #expect(rig.server.requests.count == 16)
     }
 
