@@ -130,9 +130,16 @@ public struct Checker: Sendable {
         guard let token = headers.values.first, !token.isEmpty else { return .unreadable("It needs a token") }
         guard GitLab.isSafe(server) else { return .unreadable("The address has to start with https, or others could read the token on its way") }
         typealias Reply = (content: GitLab.Answer.Content, isWhole: Bool, date: Date?)
+        var retry: TimeInterval?
+        func get(_ address: String) async throws -> FetchReply {
+            guard retry == nil else { throw FetchFailure.failed(Self.explain(429)) }
+            let reply = try await fetcher.get(address, headers: headers)
+            if let wait = reply.retryAfter, wait > 0 { retry = wait }
+            return reply
+        }
         func ask(_ question: String) async throws -> Result<Reply, Refusal> {
             guard let address = GitLab.address(server, question) else { return .failure(Refusal(.unreadable("That isn’t a web address"))) }
-            let reply = try await fetcher.get(address, headers: headers)
+            let reply = try await get(address)
             if reply.status == 401 || reply.status == 403 { return .failure(Refusal(.unreadable("GitLab doesn’t accept its token any more"))) }
             guard (200..<300).contains(reply.status) else { return .failure(Refusal(.down(Self.explain(reply.status), retryAfter: reply.retryAfter))) }
             return GitLab.read(reply.body).map { ($0.content, $0.isWhole, reply.date) }.mapError { Refusal(.unreadable($0.message)) }
@@ -160,19 +167,20 @@ public struct Checker: Sendable {
             switch answer {
             case .failure(let refusal): return refusal.result
             case .success(let now) where now.content.currentUser?.username == name:
+                let observed = Date.now
                 let pending = GitLab.pending(now.content, known: memory == nil ? nil : known.seenItems, server: server)
                 var steps: [String: Pin.Pipeline] = [:], asked = Set<String>()
                 for start in stride(from: 0, to: min(pending.count, GitLab.perLook), by: 5) {
                     let part = Array(pending[start...].prefix(5))
-                    guard let question = GitLab.steps(part), let address = GitLab.address(server, question) else { break }
+                    guard retry == nil, let question = GitLab.steps(part), let address = GitLab.address(server, question) else { break }
                     asked.formUnion(part.map(\.id))
-                    guard let reply = try? await fetcher.get(address, headers: headers), (200..<300).contains(reply.status), let found = GitLab.steps(reply.body) else { break }
+                    guard let reply = try? await get(address), (200..<300).contains(reply.status), let found = GitLab.steps(reply.body) else { break }
                     for pipeline in part { steps[pipeline.id] = found[pipeline.id] }
                 }
                 let changed = enabled ? GitLab.changed(now.content, memory) : []
-                let comments = await notes(Array(changed.prefix(GitLab.commentBatch)), server: server, user: name, headers: headers)
-                var finding = GitLab.finding(now.content, server: server, memory: memory, isWhole: now.isWhole, served: now.date ?? .now, pending: Set(pending.map(\.id)), asked: asked, steps: steps, comments: comments, enabled: enabled)
-                let observed = Date.now
+                let comments = await notes(Array(changed.prefix(GitLab.commentBatch)), server: server, user: name, get: get)
+                var finding = GitLab.finding(now.content, server: server, memory: memory, isWhole: now.isWhole, served: now.date ?? .now, pending: memory == nil ? [] : Set(pending.map(\.id)), asked: asked, steps: steps, comments: comments, enabled: enabled)
+                finding.retryAfter = retry
                 for i in finding.conversations.indices { finding.conversations[i].observed = now.date == nil ? finding.conversations[i].served : observed }
                 return GitLab.gives(away: token, finding) ? .unreadable("Its answer can’t be used") : .found(finding)
             case .success: user = nil
@@ -182,10 +190,10 @@ public struct Checker: Sendable {
     }
 
     /// A single bot report can fill the response limit. Retry each request separately just once.
-    private func notes(_ ids: [String], server: String, user: String, headers: [String: String]) async -> [String: [Remark]] {
+    private func notes(_ ids: [String], server: String, user: String, get: (String) async throws -> FetchReply) async -> [String: [Remark]] {
         func read(_ batch: [String]) async throws -> [String: [Remark]] {
             guard !Task.isCancelled, let query = GitLab.comments(batch), let address = GitLab.address(server, query) else { return [:] }
-            let reply = try await fetcher.get(address, headers: headers)
+            let reply = try await get(address)
             guard reply.status == 200 else { throw FetchFailure.failed(Self.explain(reply.status)) }
             return GitLab.comments(reply.body, for: batch, user: user)
         }

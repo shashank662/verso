@@ -579,9 +579,10 @@ extension GitHub.Source {
         let following = (old?.following ?? []).filter { $0.id > 0 && valid(Pin(server: server, project: $0.project)) && safe($0.project) }
         // Complete a round before starting another. The busiest eight mustn't hide the ninth forever.
         let known = old?.projects ?? (old == nil ? projects : [])
-        let queue = old?.remaining ?? (known + recent.map(\.fullName))
         let active = unique(following.map(\.project), limit: 20)
-        let paths = unique(Array(active.prefix(old?.remaining == nil ? 8 : 7)) + queue + active, limit: 50)
+        let queue = old?.remaining ?? (active + known + recent.map(\.fullName))
+        // Reserve at least one place for the rest of the queue on every subsequent look.
+        let paths = unique(Array(active.prefix(7)) + queue, limit: 50)
         let first = Array(paths.prefix(8)), remaining = Array(paths.dropFirst(8))
         let after = min(old?.askedAt ?? now, now).addingTimeInterval(-86400).formatted(.iso8601)
         let answers = await many(first) { path in try await ownRuns(path, actor: name, after: after, since: old?.askedAt) }
@@ -604,7 +605,9 @@ extension GitHub.Source {
             case .success(nil): break  // deleted
             case .success(let run?) where run.id == key.id && run.headSha.wholeMatch(of: /[0-9a-fA-F]{1,64}/) != nil:
                 groups[key.project, default: []].append(run)
-            default: later.append(key); whole = false
+            default:
+                later.append(key)
+                if first.contains(key.project) { whole = false }
             }
         }
         let all = first.flatMap { builds($0, .init(all: groups[$0] ?? [], cutShort: false)) }
@@ -635,7 +638,7 @@ extension GitHub.Source {
         let finished = all.filter { ["SUCCESS", "FAILED", "MANUAL"].contains($0.status) }.sorted { ($0.ended ?? "") > ($1.ended ?? "") }
         let seen = Set(known ?? [])
         let new = finished.indices.filter { old != nil && !finished[$0].known(seen) }
-        let fresh = new + finished.indices.filter { old != nil && finished[$0].status == "MANUAL" && finished[$0].known(seen) }
+        let fresh = new + finished.indices.filter { finished[$0].status == "MANUAL" && (old == nil || finished[$0].known(seen)) }
         @Sendable func item(_ build: GitHub.Build, _ pipeline: Pin.Pipeline) -> News {
             let start = Forge.date(build.started), end = Forge.date(build.ended)
             let duration = start.flatMap { start in end.map { $0.timeIntervalSince(start) } }

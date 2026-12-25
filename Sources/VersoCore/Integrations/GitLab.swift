@@ -156,9 +156,9 @@ public enum GitLab {
 
     /// Only pipelines we can ask about should wait for a reply.
     static func pending(_ content: Answer.Content, known: [String]?, server: String) -> [(id: String, project: String)] {
-        guard let known else { return [] }    // the first look tells nothing
-        let seen = Set(known), root = root(server)
-        let list = finished(content)
+        let seen = Set(known ?? []), root = root(server)
+        // Learn even the first waiting step, so that we recognise the second one.
+        let list = finished(content).filter { known != nil || $0.1.status == "MANUAL" }
         // Never let a long-standing approval crowd out a new finish.
         let pending = list.filter { !seen.contains(id($0.1)) } + list.filter { $0.1.status == "MANUAL" && seen.contains(id($0.1)) }
         return pending.compactMap { _, pipeline in
@@ -347,6 +347,7 @@ public enum GitLab {
         }
         if finding.gitlab?.held?.keys.contains(where: has) == true || finding.github?.held?.keys.contains(where: has) == true { return true }
         if finding.gitlab?.waiting?.contains(where: has) == true || finding.github?.waiting?.contains(where: has) == true { return true }
+        if finding.github?.following?.contains(where: { has($0.project) }) == true || finding.github?.remaining?.contains(where: has) == true { return true }
         if has(finding.github?.account) || finding.github?.projects?.contains(where: has) == true { return true }
         return has(finding.gitlab?.account) || finding.gitlab?.projects.contains { has($0) } == true
             || finding.news?.contains { has($0.id) || has($0.alert.title) || has($0.alert.body) || has($0.alert.link) || has($0.alert.details) } == true

@@ -126,4 +126,34 @@ struct GitHubActivityTests {
         #expect(asked.withLock { $0 } > 0)
         #expect(known.contains { $0.contains(":a1:") } && memory.askedAt != start, "the first ten are never said, and it goes on asking since \(String(describing: memory.askedAt)): \(Set(known).count) of 40")
     }
+
+    @Test func anImpossibleCommentDateLeavesTheConversationForRetry() async throws {
+        let api = source { path in
+            if path.contains("+author:sam") {
+                return #"{"items":[{"number":1,"title":"New page","repository_url":"https://api.github.com/repos/team/book","updated_at":"2026-01-05T08:00:00Z"}]}"#
+            }
+            if path.contains("/issues/1/comments") {
+                return #"[{"id":1,"user":{"login":"Ravi"},"body":"Hi","created_at":"300000-01-01T00:00:00Z"}]"#
+            }
+            if path.contains("/reviews?") { return "[]" }
+            return nil
+        }
+        let found = try await api.look(nil, now: now)
+        #expect(found.memory.waiting?.count == 1 && found.finding.conversations.isEmpty)
+    }
+
+    @Test func aRunningProjectStaysOnTop() async throws {
+        let asked = Asked(), mine = run(7, "in_progress", nil)
+        let api = source(asked) { path in
+            path.hasPrefix("/repos/team/mine/actions/runs?") ? #"{"workflow_runs":[\#(mine)]}"# : nil
+        }
+        var memory = GitHubMemory(account: "sam", askedAt: now, projects: (1...8).map { "team/p\($0)" } + ["team/mine"])
+        memory.following = [.init(project: "team/mine", id: 7)]
+        let found = try await api.look(memory, now: now, known: [], comments: false)
+        #expect(found.memory.projects?.first == "team/mine" && found.finding.again == 60)
+        #expect(found.memory.remaining == ["team/p8"])
+        let next = try await api.look(found.memory, now: now + 120, known: [], comments: false)
+        #expect(next.memory.remaining == nil && next.memory.following == memory.following)
+        #expect(asked.paths.withLock { $0.contains { $0.contains("team/p8") } })
+    }
 }

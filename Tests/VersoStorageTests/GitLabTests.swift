@@ -631,4 +631,33 @@ extension GitLabTests {
         finding.gitlab = GitLabMemory(account: "a%2Dsecret")
         #expect(GitLab.gives(away: "a-secret", finding))
     }
+
+    @Test func aWaitOnTheSecondQuestion() async throws {
+        let server = try TestServer { _ in .text(Self.answer([])) }, clock = Clock(server)
+        await clock.look()
+        let before = server.requests.count
+        server.answer { request in
+            request.path.contains("recent") ? .text(Self.answer([Self.pipeline(1, "SUCCESS")]))
+                : .text("", status: 429, headers: ["Retry-After": "3600"])
+        }
+        let look = await clock.look()
+        #expect(look.alert == nil && look.delay == 3600 && server.requests.count == before + 2)
+    }
+
+    @Test func anUnansweredFirstLookStaysQuiet() async throws {
+        let reply = Self.answer([Self.pipeline(7, "MANUAL", finished: nil)])
+        let server = try TestServer { request in
+            if request.path.contains("recent") { return .text(reply) }
+            if request.path.contains("currentUser") { return .text(Self.answer([])) }
+            return .text("", status: 500)
+        }
+        let clock = Clock(server)
+        #expect(await clock.look().alert == nil)
+        server.answer { request in
+            request.path.contains("recent") ? .text(reply)
+                : .text(#"{"data":{"p0":{"pipeline":{"id":"gid://gitlab/Ci::Pipeline/7","status":"MANUAL","jobs":{"nodes":[{"name":"deploy_prod","status":"MANUAL"}]}}}}}"#)
+        }
+        #expect(await clock.look().alert == nil)
+        #expect(clock.watch.state.waitingSteps?.count == 1)
+    }
 }
