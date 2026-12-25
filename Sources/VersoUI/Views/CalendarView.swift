@@ -30,8 +30,11 @@ extension EventCalendar {
 struct EventMenu: View {
     let model: AppModel
     let selected: EventCalendar?
+    /// As high as the field beside it, or as the other choices of an event.
+    var isChip = false
     let choose: (String) -> Void
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: isChip ? 14 : 12)
         let name = selected.map(model.eventName) ?? "Choose"
         Menu {
             ForEach(model.events.writable) { item in
@@ -43,11 +46,11 @@ struct EventMenu: View {
         } label: {
             HStack(spacing: 6) {
                 Circle().fill(selected?.color ?? Theme.ink3).frame(width: 9, height: 9)
-                Text(name).font(Theme.strong).lineLimit(1)
+                Text(name).font(isChip ? .system(size: 13, weight: .medium) : Theme.strong).foregroundStyle(Theme.ink).lineLimit(1)
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.ink3)
             }
-            .padding(.horizontal, 10).frame(height: 40).background(Theme.raised, in: .rect(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line)).contentShape(.rect)
+            .padding(.horizontal, isChip ? 12 : 10).frame(height: isChip ? 28 : 40).background(Theme.raised, in: shape)
+            .overlay(shape.strokeBorder(Theme.line)).contentShape(.rect)
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
         .accessibilityLabel("Calendar, \(name)")

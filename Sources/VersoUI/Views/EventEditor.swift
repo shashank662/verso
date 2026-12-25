@@ -26,7 +26,7 @@ struct EventEditor: View {
             HStack(spacing: 8) {
                 BackButton(key: .cancelAction) { back() }
                 Text(Due(fields.start, hasTime: false, calendar: cal).fixedLabel(now: model.now, calendar: cal))
-                    .font(Theme.code).foregroundStyle(Theme.ink2).lineLimit(1)
+                    .font(Theme.strong).foregroundStyle(Theme.ink2).lineLimit(1)
                 Spacer(minLength: 0)
                 ZStack { if edit.saving { ProgressView().controlSize(.small) } }.frame(width: 18, height: 18)
                 if original.editable, edit.needsDecision {
@@ -51,7 +51,7 @@ struct EventEditor: View {
                     }
                 }
             }
-            .frame(height: 48).disabled(edit.saving)
+            .frame(height: 28).disabled(edit.saving)
             if original.guests && original.editable {
                 Text("Calendar will notify guests when you save or delete.").font(Theme.smallStrong).foregroundStyle(Theme.warn)
             }
@@ -130,7 +130,7 @@ struct EventEditor: View {
     @ViewBuilder private var form: some View {
         field("Title", \.title)
         HStack(spacing: 12) {
-            EventMenu(model: model, selected: book.writable.first { $0.id == fields.calendar }) { id in book.update(edit) { $0.calendar = id } }
+            EventMenu(model: model, selected: book.writable.first { $0.id == fields.calendar }, isChip: true) { id in book.update(edit) { $0.calendar = id } }
                 .frame(maxWidth: 180, alignment: .leading)
             Spacer(minLength: 0)
             Toggle("All day", isOn: Binding(get: { fields.allDay }, set: { yes in
@@ -187,6 +187,7 @@ struct EventEditor: View {
         }
         .padding(key == \.title ? 0 : 8)
         .background(key == \.title ? .clear : Theme.raised, in: .rect(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(key == \.title ? .clear : Theme.line))
     }
 
     /// The event URL isn't a public contract. Always target Calendar itself, even if another app claims the scheme.
