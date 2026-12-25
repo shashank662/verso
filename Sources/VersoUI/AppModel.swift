@@ -669,6 +669,13 @@ public final class AppModel {
     private(set) var openingWatch: Int?
     private(set) var changingWatches = Set<Int>()
 
+    /// Checks can finish during a Keychain command. Only an edit invalidates the request.
+    private func unchanged(_ watch: Watch) -> Bool {
+        guard let now = store.watches.first(where: { $0.id == watch.id }) else { return false }
+        return now.name == watch.name && now.source == watch.source && now.rule == watch.rule && now.every == watch.every
+            && now.labels == watch.labels && now.paused == watch.paused && now.mutedUntil == watch.mutedUntil && now.headerVersion == watch.headerVersion
+    }
+
     /// The same tab can be showing a different draft, or a list behind Settings.
     private func watchPageStillHere() -> () -> Bool {
         let draft = editingWatch, page = watchPage, list = notionList, server = pins?.picking
@@ -694,7 +701,7 @@ public final class AppModel {
         }
         func current(_ watch: Watch) -> Bool {
             guard !Task.isCancelled, activate || stillHere() else { return false }
-            guard store.watches.contains(watch) else {
+            guard unchanged(watch) else {
                 store.problem = Self.watchChanged
                 return false
             }
@@ -745,12 +752,12 @@ public final class AppModel {
             let saved = await saveHeaders(new, of: watch, else: "so the watch wasn’t added", clearingOld: true)
             let valid = current(watch)
             if !saved || !valid {
-                if store.watches.contains(watch) { store.deleteWatch(id) }
+                if unchanged(watch) { store.deleteWatch(id) }
                 if saved, !new.isEmpty, !store.watches.contains(where: { $0.id == id }) { deferredRemoval.insert(id) }
             }
             guard saved, valid, !watch.paused || resume(id) else {
                 // A failed start (or failed rollback) leaves a paused row. The next click must edit it.
-                if !activate, store.watches.contains(watch), editingWatch?.session == draft.session || editingWatch == nil && stillHere() {
+                if !activate, unchanged(watch), editingWatch?.session == draft.session || editingWatch == nil && stillHere() {
                     if editingWatch == nil { editingWatch = draft }
                     editingWatch?.retryStarting(watch)
                 }
@@ -901,7 +908,7 @@ public final class AppModel {
         defer { openingWatch = nil }
         let headers = await headers(of: watch)
         guard !Task.isCancelled, stillHere() else { return }
-        guard !changingWatches.contains(watch.id), store.watches.contains(watch) else {
+        guard !changingWatches.contains(watch.id), unchanged(watch) else {
             store.problem = Self.watchChanged
             return
         }

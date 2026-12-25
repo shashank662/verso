@@ -71,7 +71,27 @@ extension Drive {
         expect(!(await replace.value) && model.editingWatch == other, "a closed panel keeps the draft")
         expect(await model.headers(of: watch) == draft.headers, "and the old token stays")
         model.isOpen = true
-        expect(await model.save(other), "replace the token")
+        keychain.hold()
+        let retry = Task { await model.save(other) }
+        await eventually("the replacement is being saved") { keychain.waiting }
+        var state = watch.state
+        state.value = "Checked meanwhile"
+        store.record(watch.id, state: state, draft: nil)
+        keychain.release()
+        expect(await retry.value && store.watches.first?.state.value == state.value, "a check during a token change keeps both results")
+        guard var changed = store.watches.first else { return expect(false, "the watch is still there") }
+        var newer = WatchDraft(changed, headers: other.headers)
+        newer.headerText = "Authorization: Bearer three"
+        model.edit(newer)
+        keychain.hold()
+        let conflict = Task { await model.save(newer) }
+        await eventually("another replacement is being saved") { keychain.waiting }
+        changed.name = "Renamed elsewhere"
+        store.updateWatch(changed)
+        keychain.release()
+        expect(!(await conflict.value) && store.watches.first?.name == changed.name && model.editingWatch == newer, "a new setting wins and the draft stays")
+        expect(await model.headers(of: changed) == other.headers, "the token stays with the unchanged connection")
+        model.editingWatch = nil
         let before = keychain.calls
         model.delete(watch)
         model.undo()
