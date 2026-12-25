@@ -97,6 +97,7 @@ extension Drive {
         await eventually("(it is there)") { isInPlace(controller) && page(controller) == 1 }
         guard let window = controller.welcome else { return finish(controller) }
         let hands = Hands(window: window)
+        expect(hands.find("Character Spider", role: "AXButton") != nil && hands.find("Somebody of your own? docs/characters.md shows how.") != nil, "even on his own the spider is there with the hint")
         var places: [String: Set<String>] = [:]
         func look() { for name in ["Skip", "Back", "Next", "Start"] { if let frame = hands.find(name, role: "AXButton")?.frame { places[name == "Start" ? "Next" : name, default: []].insert("\(frame)") } } }
         look()
@@ -122,12 +123,14 @@ extension Drive {
     // MARK: What is chosen
 
     private static func welcomeChoices() async throws {
-        let controller = try await begin(), prefs = controller.prefs, model = controller.model, icon = controller.iconWindow
+        let controller = try await begin { try drawSheets(in: $0.store.home.characters.appending(path: "Robin"), ["idle", "hello"]) }
+        let prefs = controller.prefs, model = controller.model, icon = controller.iconWindow
         await eventually("the characters are in place") { isInPlace(controller) && page(controller) == 1 }
         guard let window = controller.welcome else { return finish(controller) }
         let hands = Hands(window: window), place = window.home
-        await click("Character Bolt", controller)
-        await eventually("choosing somebody changes him right away", seconds: 20) { prefs.persona.name == "Bolt" && !model.isDressing && icon.icon.stance.height > 20 }
+        await eventually("Robin is in the picker") { hands.find("Character Robin", role: "AXButton") != nil }
+        await click("Character Robin", controller)
+        await eventually("choosing somebody changes him right away", seconds: 20) { prefs.persona.name == "Robin" && !model.isDressing && icon.icon.stance.height > 20 }
         await eventually("and he says hello", seconds: 4) { icon.isPerforming }
         expect(window.isOpen && window.home == place && page(controller) == 1 && model.remark == nil, "while the page stays as it is", "\(place) \(window.home)")
         icon.endPerformance()
@@ -152,7 +155,7 @@ extension Drive {
         await click("Back", controller); await turned(to: 1, controller, "(back)")
         expect(!model.startsAtLogin, "nor has going back")
         await enter(controller); await turned(to: 2, controller, "(on)")
-        expect(hands.find("Character Bolt") == nil && icon.isPerforming == false, "he says hello once, and not on every page")
+        expect(hands.find("Character Robin") == nil && icon.isPerforming == false, "he says hello once, and not on every page")
         await enter(controller); await turned(to: 3, controller, "(on)")
         expect(model.startsAtLogin, "Next has")
 
@@ -178,7 +181,7 @@ extension Drive {
         await escape(controller)
         prefs.flush()
         let again = Preferences(store: controller.store)
-        expect(again.persona.name == "Bolt" && again.iconSize == prefs.iconSize && again.iconSize > 120 && again.usesBubble && !again.wrapsUp && again.wrapUpMinutes == minutes && again.hasMet, "every answer is a setting", "\(again.persona.name) \(again.iconSize) \(again.usesBubble) \(again.wrapsUp) \(again.wrapUpMinutes)")
+        expect(again.persona.name == "Robin" && again.iconSize == prefs.iconSize && again.iconSize > 120 && again.usesBubble && !again.wrapsUp && again.wrapUpMinutes == minutes && again.hasMet, "every answer is a setting", "\(again.persona.name) \(again.iconSize) \(again.usesBubble) \(again.wrapsUp) \(again.wrapUpMinutes)")
         finish(controller)
     }
 
@@ -494,7 +497,12 @@ extension Drive {
         // Settings and the questions say the same, also while Settings is open
         controller.showPanel(settings: true)
         await pause(300)
-        expect(await hands.waitFor("Start at login", role: "AXCheckBox")?.value == "0", "Settings knows what was answered")
+        // A switch just off the page can already be found, but the lazy list only updates it in view.
+        if let login = await hands.waitFor("Start at login", role: "AXCheckBox") { hands.scroll(to: login.frame) }
+        await eventually("Settings knows what was answered") {
+            guard let login = hands.find("Start at login", role: "AXCheckBox") else { return false }
+            return hands.window.frame.contains(login.frame) && login.value == "0"
+        }
         try model.startAtLogin(true)
         await eventually("and hears about it right away") { isOn("Start at login", hands) == true }
         await flip("Start at login", hands)

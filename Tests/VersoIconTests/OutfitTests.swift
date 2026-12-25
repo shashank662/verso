@@ -1,6 +1,5 @@
-import CoreGraphics
+import AppKit
 import Testing
-import Foundation
 @testable import VersoUI
 
 @Suite("A familiar face in new clothes")
@@ -67,11 +66,11 @@ struct OutfitTests {
         #expect(Set(dressed.frames.images.map(ObjectIdentifier.init)).count == 18)
     }
 
-    @Test func everyCelebrationEndsWithSomethingInHand() {
-        for pose in Pose.festive {
-            let last = Cast.steps(for: pose).last
-            #expect(last?.pose == "hold" && last?.thing != nil && last?.spot == .hand)
-        }
+    @Test(arguments: Pose.festive) @MainActor func theSpiderDressesUp(_ pose: Pose) throws {
+        let pin = try #require(Keepsake(pose))
+        #expect(NSImage(systemSymbolName: pin.name, accessibilityDescription: nil) != nil)
+        let image = try #require(pin.draw())
+        #expect(Pixels(image).visible != nil)
     }
 
     @Test func withoutEyesNothingIsPastedOn() throws {

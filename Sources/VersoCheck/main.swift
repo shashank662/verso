@@ -174,7 +174,6 @@ Task { @MainActor in
         case "check" where arguments.count >= 3: exit(try SheetTool.check(Array(arguments[2...]), preview: arguments[1]) ? 0 : 1)
         case "names": print(Pose.set.map(\.rawValue).joined(separator: " "))
         case "brief": SheetTool.brief(skipping: Array(arguments.dropFirst()))
-        case "cast" where arguments.count >= 3: try SheetTool.cast(arguments[1], arguments[2], from: arguments.count > 3 ? Int(arguments[3]) ?? 0 : 0, count: arguments.count > 4 ? Int(arguments[4]) ?? 99 : 99)
         case "appicon" where arguments.count >= 2: try SheetTool.appIcon(folder: arguments[1])
         case "rest" where arguments.count >= 3: try SheetTool.rest(arguments[1], folder: arguments[2])
         case "outfit" where arguments.count >= 4: try SheetTool.outfit(arguments[1], Array(arguments.dropFirst(2).dropLast()), to: arguments[arguments.count - 1])

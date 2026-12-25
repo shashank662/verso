@@ -40,9 +40,7 @@ Verso runs a second copy of itself with `--draw-between` to let VideoToolbox dra
 
 ## Add a character
 
-**For your own screen** it takes no code: [docs/characters.md](docs/characters.md).
-
-**For everybody** the pictures have to be free to pass on: your own, or in the public domain. Nobody from a film or a game. One character is one picture in `Support/Characters`, 1728 × 1280 with nine columns and five rows of poses, in the order that `poses` in `Sources/VersoUI/Cast.swift` lists. Add its name to `Cast` in the same file, and where it is from to `Support/Characters/License.txt`. Then look at every occasion with `swift run VersoCheck cast out.png <name>`, and run `swift run VersoCheck drive characters`.
+It takes no code. [Here’s how to make your own](docs/characters.md). Keep the pictures in Verso’s data folder and out of this repository.
 
 ## The rules of the house
 

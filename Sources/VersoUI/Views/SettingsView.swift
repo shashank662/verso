@@ -228,7 +228,7 @@ struct SettingsView: View {
     private func row(_ title: String, note: String? = nil, @ViewBuilder _ control: () -> some View) -> some View { SettingRow(title: title, note: note) { control() } }
 }
 
-/// Who the icon is. Those that come with Verso are there from the start, and everybody else moves in with a folder of sheets.
+/// The spider and whoever has moved in with a folder of sheets.
 struct CharacterPicker: View {
     let model: AppModel
     /// While somebody is setting up, it is only about choosing.
@@ -237,7 +237,7 @@ struct CharacterPicker: View {
     @State private var newName = ""
 
     var body: some View {
-        let prefs = model.prefs, here = prefs.persona.name, guests = Cast.allCases.filter { prefs.persona(named: $0.name) == nil }
+        let prefs = model.prefs, here = prefs.persona.name
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 62, maximum: 80), spacing: 6, alignment: .leading)], spacing: 8) {
             ForEach(prefs.personas) { persona in
                 CharacterFace(name: persona.name, isHere: persona.name == here, load: { [home = model.store.home.icon] in persona.file.flatMap { IconLoader.thumbnail(home.appending(path: $0), side: 88) } }) { model.become(persona.name) }
@@ -246,11 +246,10 @@ struct CharacterPicker: View {
                         if !isShort, prefs.personas.count > 1 { Button("Remove", role: .destructive) { model.forget(persona.name) } }
                     }
             }
-            ForEach(guests) { cast in CharacterFace(name: cast.name, isHere: false, isGuest: true, load: { cast.portrait() }) { model.choose(cast) }.help(cast.about) }
             ForEach(model.localGuests) { guest in
-                CharacterFace(name: guest.name, isHere: false, isGuest: true, load: { guest.portrait }) { model.chooseLocal(guest) }
+                CharacterFace(name: guest.name, isHere: false, load: { guest.portrait }) { model.chooseLocal(guest) }
             }
-            if prefs.persona(named: Persona.spider) == nil { CharacterFace(name: Persona.spider, isHere: false, isGuest: true, load: { nil }) { model.chooseSpider() } }
+            if prefs.persona(named: Persona.spider) == nil { CharacterFace(name: Persona.spider, isHere: false, load: { nil }) { model.chooseSpider() } }
         }
         .disabled(model.isDressing).opacity(model.isDressing ? 0.55 : 1)
         // Somebody may have been put into the folder since.
@@ -276,8 +275,6 @@ struct CharacterPicker: View {
 
 private struct CharacterFace: View {
     let name: String, isHere: Bool
-    /// Not moved in yet.
-    var isGuest = false
     let load: @Sendable () -> CGImage?
     let choose: () -> Void
     @State private var picture: NSImage?

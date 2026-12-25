@@ -122,7 +122,6 @@ public final class AppModel {
     @ObservationIgnored var tryPose: (Pose) -> Void = { _ in }
     @ObservationIgnored var tryFestival: (Festival) -> Void = { _ in }
     @ObservationIgnored var become: (String) -> Void = { _ in }
-    @ObservationIgnored var choose: (Cast) -> Void = { _ in }
     @ObservationIgnored var chooseLocal: (LocalCharacter) -> Void = { _ in }
     @ObservationIgnored var chooseSpider: () -> Void = {}
     @ObservationIgnored var forget: (String) -> Void = { _ in }

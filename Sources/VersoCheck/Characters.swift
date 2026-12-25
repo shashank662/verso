@@ -3,47 +3,57 @@ import AppKit
 @testable import VersoUI
 
 extension Drive {
+    static func drawSheets(in folder: URL, _ names: [String]) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let sheet = Sheets.draw(4, 2, count: 7, size: CGSize(width: 384, height: 192))
+        for name in names { _ = try Sheets.save(sheet, folder.appending(path: "\(name).png")) }
+    }
+
     /// Who the icon can be, and what belongs to whom.
     static func characters() async throws {
         let controller = try await makeController(demo: false), prefs = controller.prefs, model = controller.model, home = controller.store.home
         controller.prefs.usesBubble = true
         controller.prefs.wrapsUp = false
+        let moves: [Pose] = [.hello, .done, .speaking, .strike, .news]
+        try drawSheets(in: home.characters.appending(path: "Pip"), ["idle"] + moves.map(\.rawValue))
+        try drawSheets(in: home.characters.appending(path: "Sky"), ["idle"])
         controller.start()
-        await pause(300)
         func files() -> Set<String> { Set((try? FileManager.default.contentsOfDirectory(atPath: home.icon.path)) ?? []) }
         /// Every picture belongs to somebody, and everything somebody has is there.
         func isTidy() -> Bool { Set(prefs.personas.flatMap(\.files)) == files() }
         expect(prefs.personas.map(\.name) == [Persona.spider] && prefs.iconFile == nil && files().isEmpty, "it starts as a spider", "\(prefs.personas)")
 
-        // One that comes with Verso
-        model.choose(.bolt)
+        // Two characters on this Mac. Only one can move in at a time.
+        await eventually("both are there to choose from") { model.localGuests.map(\.name) == ["Pip", "Sky"] }
+        guard let pip = model.localGuests.first, let sky = model.localGuests.last else { return finish(controller) }
+        model.chooseLocal(pip)
         expect(model.isDressing, "getting dressed takes a moment")
-        model.choose(.maya)
-        await eventually("Bolt is there", seconds: 20) { prefs.persona.name == "Bolt" && !model.isDressing }
-        expect(prefs.personas.map(\.name) == ["Spider", "Bolt"] && prefs.poses.count == Pose.allCases.count - 1 && prefs.iconFile != nil, "with an animation for every occasion, and nobody else pushed in", "\(prefs.personas.map(\.name)) \(prefs.poses.count)")
-        expect(isTidy(), "every picture belongs to him")
+        model.chooseLocal(sky)
+        await eventually("Pip is there", seconds: 20) { prefs.persona.name == "Pip" && !model.isDressing }
+        expect(prefs.personas.map(\.name) == ["Spider", "Pip"] && Set(prefs.poses.keys) == Set(moves.map(\.rawValue)) && prefs.iconFile != nil, "with all his moves, and nobody else pushed in", "\(prefs.personas.map(\.name)) \(prefs.poses.keys)")
+        expect(isTidy() && model.localGuests.map(\.name) == ["Sky"], "every picture belongs to him and only Sky is still a guest")
         await eventually("he can be seen", seconds: 5) { controller.iconWindow.icon.stance.height > 20 }
         controller.perform([.done], else: nil)
         await eventually("and moves", seconds: 5) { controller.iconWindow.isPerforming }
-        for pose in Pose.allCases where pose != .idle {
+        for pose in moves {
             let act = try? Act.load(home.icon.appending(path: prefs.poses[pose.rawValue] ?? ""), pose: pose, size: 76, scale: 2, takingOverFrom: controller.iconWindow.icon.stance)
             expect(act?.frames.durations.count == 7 && (pose.rounds.map { Double($0) * (act?.frames.length ?? 99) <= Pose.longest + 0.01 } ?? true) && abs((act?.stance.height ?? 0) - controller.iconWindow.icon.stance.height) < controller.iconWindow.icon.stance.height * 0.35, "“\(pose.title)” fits his size", "\(act?.stance.height ?? 0) \(controller.iconWindow.icon.stance.height)")
         }
-        let bolts = prefs.persona.files.count
+        let pictures = files()
 
-        // And back
+        // The originals can go away. The copy stays.
+        try FileManager.default.removeItem(at: home.characters)
+        await model.findLocalCharacters()
         model.chooseSpider()
         expect(prefs.persona.name == Persona.spider && prefs.iconFile == nil && prefs.poses.isEmpty, "the spider has nothing of his")
-        model.choose(.bolt)
-        expect(prefs.persona.name == "Bolt" && files().count == bolts, "the second time he is there at once")
+        model.chooseLocal(pip)
+        expect(prefs.persona.name == "Pip" && files() == pictures, "the second time he is there at once")
 
         // A folder of sheets, named after somebody
         let outside = FileManager.default.temporaryDirectory.appending(path: "verso-characters-\(UUID().uuidString)", directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: outside) }
         func sheets(_ folder: String, _ names: [String]) throws -> URL {
-            let place = outside.appending(path: folder, directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
-            for name in names { _ = try Sheets.save(Sheets.draw(4, 2, count: 7, size: CGSize(width: 1000, height: 500), lines: false, blade: false), place.appending(path: "\(name).png")) }
+            try drawSheets(in: outside.appending(path: folder, directoryHint: .isDirectory), names)
             return outside.appending(path: folder.components(separatedBy: "/")[0], directoryHint: .isDirectory)
         }
         controller.learnMoves(in: try sheets("Night Watch", ["idle", "Speaking", "done", "holiday"]))
@@ -54,10 +64,10 @@ extension Drive {
         // New moves for somebody who is known
         controller.learnMoves(in: try sheets("again/night watch/sheets", ["news"]))
         await eventually("moves go to whom the folder is named after", seconds: 10) { prefs.persona(named: "Night Watch")?.poses["news"] != nil && !model.isDressing }
-        controller.become("Bolt")
+        controller.become("Pip")
         controller.learnMoves(in: try sheets("downloads", ["idea"]))
         await eventually("(it has been read)", seconds: 10) { !model.isDressing }
-        expect(prefs.persona.name == "Bolt" && prefs.persona(named: "Night Watch")?.poses["idea"] == nil && prefs.personas.count == 3 && isTidy(), "without a name that is known, to whoever is here", "\(prefs.personas.map(\.name))")
+        expect(prefs.persona.name == "Pip" && prefs.poses["idea"] != nil && prefs.persona(named: "Night Watch")?.poses["idea"] == nil && prefs.personas.count == 3 && isTidy(), "without a name that is known, to whoever is here", "\(prefs.personas.map(\.name))")
 
         // Several at once
         _ = try sheets("team/Ada", ["idle", "done"]); let team = try sheets("team/Grace/sheets", ["idle"])
@@ -82,28 +92,27 @@ extension Drive {
         controller.forget("Hopper")
         expect(prefs.persona(named: "Hopper") == nil && prefs.persona.name == Persona.spider && isTidy(), "whoever leaves takes everything along", "\(prefs.persona.name)")
         for name in ["Ada", "Night Watch", "Spider"] { controller.forget(name) }
-        expect(prefs.personas.map(\.name) == ["Bolt"] && prefs.persona.name == "Bolt" && isTidy(), "in any order", "\(prefs.personas.map(\.name))")
-        controller.forget("Bolt")
+        expect(prefs.personas.map(\.name) == ["Pip"] && prefs.persona.name == "Pip" && isTidy(), "in any order", "\(prefs.personas.map(\.name))")
+        controller.forget("Pip")
         expect(prefs.personas.count == 1, "but somebody has to stay")
 
         // The menu, and the next start
         let menu = controller.iconWindow.icon.makeMenu(), names = menu.items.first { $0.title == "Character" }?.submenu?.items ?? []
-        expect(names.map(\.title) == ["Bolt"] + Cast.allCases.filter { $0 != .bolt }.map(\.name) + ["Spider"] && names.first?.state == .on, "a right-click lists everybody", "\(names.map(\.title))")
+        expect(names.map(\.title) == ["Pip", "Spider"] && names.first?.state == .on, "a right-click lists everybody", "\(names.map(\.title))")
         let again = Preferences(store: controller.store)
         expect(again.persona == prefs.persona && again.personas == prefs.personas, "the next start knows")
 
-        // Local defaults appear beside the built-ins without changing the current character.
+        // New folders appear without changing the current character.
         let packs = try sheets("packs/Robin/sheets", ["idle", "done"])
         _ = try sheets("packs/Extra", ["news"])
-        _ = try sheets("packs/bolt", ["idle"])
         _ = try sheets("packs/Spider", ["idle"])
         _ = try sheets("packs/Bad", ["idle"])
         try Data("broken".utf8).write(to: packs.appending(path: "Bad/idle.png"))
         try FileManager.default.moveItem(at: packs, to: home.characters)
         await model.findLocalCharacters()
         let menuGuests = controller.iconWindow.icon.makeMenu().items.first { $0.title == "Character" }?.submenu?.items ?? []
-        expect(model.localGuests.map(\.name) == ["Robin"] && menuGuests.map(\.title).filter { $0 == "Robin" }.count == 1, "only local guests with a usable idle sheet appear")
-        expect(prefs.persona.name == "Bolt" && files().count == bolts, "discovery leaves the current character alone")
+        expect(model.localGuests.map(\.name) == ["Robin"] && menuGuests.map(\.title) == ["Pip", "Robin", "Spider"], "only local guests with a usable idle sheet appear")
+        expect(prefs.persona == again.persona && isTidy(), "discovery leaves the current character alone")
         if let robin = model.localGuests.first {
             model.chooseLocal(robin)
             await eventually("the local guest brings its own moves", seconds: 15) { prefs.persona.name == "Robin" && prefs.poses["done"] != nil && !model.isDressing }
