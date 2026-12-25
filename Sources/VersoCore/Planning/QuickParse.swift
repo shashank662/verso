@@ -937,12 +937,18 @@ extension QuickParse {
     private static let dash = #"\s?(?:to|till|until|through|–|—|-)\s?"#
     private static let rangeLead = from + notAfter + #"(?:(?:from|on)\s)?"#
     private static let number = #"(\d{1,2})(?:st|nd|rd|th)?"#, year = #"(?:,?\s(20\d\d))?"#
-    private static let dayFirst = rangeLead + #"\#(number)(?:\s\#(month))?\#(dash)\#(number)\s\#(month)"# + year + to
-    private static let monthFirst = rangeLead + #"\#(month)\s\#(number)\#(dash)(?:\#(month)\s)?\#(number)"# + year + to
-    private static let time = #"(\d{1,2})(?::(\d{2}))?(?:\s?([ap])\.?m\b\.?)?"#
-    private static let pair = from + #"(?:(at|from|@)\s?)?\#(time)\#(dash)\#(time)"# + to
+    /// “25 to 27 Dec” can't be anything else, whatever comes before it. “Call with May 3-4 pm” is about a person, “25 Dec 3-5” about hours.
+    private static let dayFirst = from + #"(?:(?:from|on|for)\s)?\#(number)(?:\s\#(month))?\#(dash)\#(number)\s\#(month)"# + year + to
+    private static let monthFirst = rangeLead + #"(?<!\b(?:[12]?\d|3[01])\s)\#(month)\s\#(number)\#(dash)(?:\#(month)\s)?\#(number)(?!\s[ap]\.?m\b)"# + year + to
+    private static let time = #"((?:12\s)?(?:noon|midday|midnight)\b|\d{1,2})(?::(\d{2}))?(?:\s?([ap])\.?m\b\.?)?"#
+    /// “Friday 9-5” names hours. “Pages 3-5” doesn’t.
+    private static let afterDay = #"(?<=\b(?:\#(weekdayName)|today|tomorrow)\s)(?=[\d:]{1,5}\#(dash)[\d:]{1,5}\#(end))"#
+    private static let pair = from + #"(?:(at|from|@|\#(afterDay))\s?)?\#(time)\#(dash)\#(time)"# + to
     private static let until = from + #"(?:till|until)\s"#
     private static let lengthOfEvent = from + #"for\s"# + duration + to
+    /// Rhythms that Verso can't set. Whatever limits them must not become the length of one event.
+    private static let otherRhythm = #"\b(?:(?:every|each)\s(?:\w+\s)?(?:day|week|month|year|\#(part)|weekend|\#(weekday))s?|alternate|fortnightly|biweekly|(?:once|twice|thrice|times)\s(?:a|an|per|every|each|in)|per\s(?:day|week|month|year))\b"#
+    private static let adverbs = ["daily": "every day", "everyday": "every day", "weekly": "every week", "monthly": "every month", "yearly": "every year", "annually": "every year"]
 
     /// In “25 to 27 Dec” and “Jan 5-10” one month does for both days.
     private func takeDays(from words: inout String) -> (Due, Due)? {
@@ -969,9 +975,18 @@ extension QuickParse {
 
     private func readEvent(_ text: String) -> Event {
         var words = Self.singleSpaced(text.filter { !Self.isMark($0) }).trimmingCharacters(in: .whitespacesAndNewlines)
+        // “Daily” in front of a length says how often. In “the daily for 15 minutes” it is a name.
+        let adverb = Self.from + #"(?<!\b(?:the|a|an|my|our|your)\s)(\#(Self.adverbs.keys.sorted().joined(separator: "|")))(?=\sfor\s\#(Self.duration)\#(Self.to))"#
+        var often: (typed: String, phrase: String)?
+        if let (range, phrase) = look(for: adverb, in: words, { Self.adverbs[$0[1] ?? ""] }) {
+            often = (String(words[range]), phrase)
+            words.replaceSubrange(range, with: phrase)
+        }
         let place = takePlace(from: &words)
         var event = eventTime(in: &words)
         event.place = place
+        // What wasn't understood stays as typed.
+        if let often, event.repeats == .never { event.title = event.title.replacing(often.phrase, with: often.typed, maxReplacements: 1) }
         event.title = tidy(event.title, or: text)
         return event
     }
@@ -993,7 +1008,7 @@ extension QuickParse {
         // “Weekly” at the end of “class weekly for 3 weeks” only becomes clear once the limit is out of the way.
         var probe = masked, found = Found()
         findRhythm(in: &probe, &found)
-        guard repeating || found.repeats != nil else { return [] }
+        guard repeating || found.repeats != nil || has(Self.otherRhythm, in: probe) else { return [] }
         words = masked
         return limits
     }
@@ -1029,26 +1044,33 @@ extension QuickParse {
             guard let phrase = groups[0], let day = understood(phrase, needsDay: true), !day.hasTime else { return nil }
             return day
         }
+        /// Hour, minutes, and “a” or “p”. Noon is 12pm and midnight 12am.
+        func clock(_ g: ArraySlice<String?>) -> [String?] {
+            guard let word = g.first ?? nil, let last = word.last, last.isLetter else { return Array(g) }
+            return ["12", nil, word.hasSuffix("midnight") ? "a" : "p"]
+        }
         // “Pages 3-5” stays in the title. A date elsewhere still counts.
         if let (range, times) = look(for: Self.pair, in: words, { g -> (start: String, end: Int, vague: Bool)? in
-            guard g[1] != nil || g[3] != nil || g[4] != nil || g[6] != nil || g[7] != nil,
-                  let end = minutes(g[5], g[6], g[7]), var start = minutes(g[2], g[3], g[4] ?? g[7]), start != end else { return nil }
-            if g[4] == nil, g[7] != nil, start > end { start = (start + 720) % 1440 }
-            let ambiguous = g[4] == nil && g[7] == nil && start < 780 && g[2]?.first != "0" && end < 780
+            let a = clock(g[2...4]), b = clock(g[5...7])
+            guard g[1] != nil || a[1] != nil || a[2] != nil || b[1] != nil || b[2] != nil,
+                  let end = minutes(b[0], b[1], b[2]), var start = minutes(a[0], a[1], a[2] ?? b[2]), start != end else { return nil }
+            if a[2] == nil, b[2] != nil, start > end { start = (start + 720) % 1440 }
+            let ambiguous = a[2] == nil && b[2] == nil && start < 780 && a[0]?.first != "0" && end < 780
             let clock = ambiguous ? "\(start / 60):" : String(format: "%02d:", start / 60)
-            let vague = g[7] == nil && g[5]?.first != "0" && (60..<780).contains(end)
+            let vague = b[2] == nil && b[0]?.first != "0" && (60..<780).contains(end)
             return ("at " + clock + String(format: "%02d", start % 60), end, vague)
         }) {
             words.replaceSubrange(range, with: times.start)
             (finish, vague) = (times.end, times.vague)
-        } else if let (range, g) = look(for: Self.until + Self.time + Self.to, in: words, { $0 }), let end = minutes(g[1], g[2], g[3]) {
+        } else if let (range, t) = look(for: Self.until + Self.time + Self.to, in: words, { clock($0[1...3]) }), let end = minutes(t[0], t[1], t[2]) {
             remove(range, from: &words, leaving: Self.gone)
             finish = end
-            vague = g[3] == nil && g[1]?.first != "0" && (60..<780).contains(end)
+            vague = t[2] == nil && t[0]?.first != "0" && (60..<780).contains(end)
         } else if let (range, g) = look(for: Self.lengthOfEvent, in: words, { $0 }) {
             switch length(g[1], g[2], g[3], g[4]) {
             case .minutes(let n) where n > 0: duration = n
-            case .days(let n) where n > 0: days = n
+            // With one limit hidden, another belongs to a second rhythm.
+            case .days(let n) where n > 0 && limits.isEmpty: days = n
             default: break
             }
             if duration != nil || days != nil { remove(range, from: &words, leaving: Self.gone) }
@@ -1097,6 +1119,7 @@ extension QuickParse {
     private func takePlace(from text: inout String) -> String {
         let pattern = #"(?<!\b(?:look|looks|looking|looked|good|bad|aim|laugh|stare|glance))\s(?:at\s|@\s?)"#
         let time = #"^(?:\#(Self.clock)|\#(Self.noon)|\#(Self.part)|\#(Self.nearDay)|half|quarter|about|around)\b|^\d+[:.-]\d"#
+        let clearDay = #"(?:\#(Self.nearDay)|\#(Self.fullWeekday)(?!(?-i:\s\p{Lu}))|on\s(?:(?:this|next|coming)\s)?\#(Self.weekday)|\#(Self.number)\s\#(Self.month)|\#(Self.month)\s\#(Self.number))"#
         let matches = Self.regex(pattern)?.matches(in: text, range: NSRange(text.startIndex..., in: text)) ?? []
         for match in matches.reversed() {
             guard let range = Range(match.range, in: text) else { continue }
@@ -1105,7 +1128,10 @@ extension QuickParse {
             guard !tail.contains(Self.pasteMark), !has(#"^(?:least|most|all|once|first|last|risk|ease|random|a\stime)\b"#, in: tail) else { return "" }
             let end = endOfPlace(in: tail, after: text[..<range.lowerBound])
             let place = String(tail[..<end])
-            guard place.contains(where: \.isLetter) else { return "" }
+            // With words after it, a date or time stays in the middle. Leave the place in the title then, or the event lands on another day.
+            // “The 5pm Club” and “Blue Monday Club” are names.
+            guard place.contains(where: \.isLetter), !has(#"(?<!\bthe)\s(?:\#(Self.clearTime)|\#(clearDay))\#(Self.to)"#, in: place),
+                  !has(Self.otherRhythm, in: place) else { return "" }
             text.replaceSubrange(range.lowerBound..., with: tail[end...])
             return place
         }
