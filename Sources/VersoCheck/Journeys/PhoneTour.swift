@@ -109,7 +109,7 @@ extension Drive {
     // MARK: Setting it up
 
     private static func connecting() async throws {
-        let line = PretendPhone(), secrets = PhoneSecrets(), controller = try await makeController(demo: false, secrets: secrets, pushover: line), phone = controller.phone, model = controller.model, store = controller.store
+        let line = PretendPhone(), secrets = PhoneSecrets(), controller = try await makeController(demo: false, secrets: secrets, pushover: line, line: PretendLine()), phone = controller.phone, model = controller.model, store = controller.store
         // A clipboard, though not the real one
         let board = NSPasteboard(name: NSPasteboard.Name("verso-check-\(UUID().uuidString)")), confidential = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
         var copied: String? { board.string(forType: .string) }

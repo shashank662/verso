@@ -765,7 +765,6 @@ extension Drive {
 
     /// A dialog can be thrown away, and nothing of it stays behind.
     static func flicking() async throws {
-        try await quietFarewell()
         let controller = try await makeController(demo: false)
         (controller.prefs.wrapsUp, controller.prefs.usesBubble) = (false, true)
         controller.start()
@@ -817,6 +816,13 @@ extension Drive {
         expect(!bubble.isVisible && controller.notes.count == 1 && flying == 0, "while he is carried, it only waits")
         controller.iconWindow.icon.release(clicks: 1)
         await eventually("(it is back)") { bubble.isVisible }
+
+        Motion.reducedForTests = false
+        defer { Motion.reducedForTests = nil }
+        controller.prefs.motion = .never
+        await eventually("(he is told not to move)") { !controller.iconWindow.icon.mayHop }
+        controller.notes.forEach(controller.dismiss)
+        expect(!bubble.isVisible && flying == 0, "with Movement set to Never nothing flies about")
         finish(controller)
         await eventually("(all gone)") { flying == 0 }
     }
@@ -1047,23 +1053,6 @@ extension Drive {
         await eventually("(and goes)") { controller.notes.isEmpty }
         await pause(2500)
         expect(!NSApp.windows.contains { $0 is Parting }, "nothing is left of it", "\(NSApp.windows.count { $0 is Parting })")
-        finish(controller)
-    }
-
-    private static func quietFarewell() async throws {
-        let controller = try await makeController(demo: false)
-        (controller.prefs.usesBubble, controller.prefs.wrapsUp) = (true, false)
-        Motion.reducedForTests = false
-        defer { Motion.reducedForTests = nil }
-        controller.start(); await pause(200)
-        controller.prefs.motion = .never
-        await eventually("(he is told not to move)") { !controller.iconWindow.icon.mayHop }
-        controller.say(SpeechNote(title: "Read me", text: "And close me"))
-        await pause(700)
-        controller.notes.forEach(controller.dismiss)
-        let flying = NSApp.windows.count { $0 is Parting && $0.isVisible }
-        let shapes = NSApp.windows.filter { $0 is Parting && $0.isVisible }.flatMap { $0.contentView?.layer?.sublayers ?? [] }.count { $0 is CAShapeLayer }
-        expect(flying == 0, "with Movement set to Never nothing flies about", "\(flying) window with \(shapes) moving shapes")
         finish(controller)
     }
 
