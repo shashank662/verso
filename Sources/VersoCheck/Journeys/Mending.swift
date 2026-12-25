@@ -97,6 +97,7 @@ extension Drive {
     // MARK: Without anybody typing
 
     static func slips() async throws {
+        try await repeatedFailures()
         let secrets = FussySecrets()
         let controller = try await makeController(demo: false, secrets: secrets)
         let store = controller.store, model = controller.model, notifier = controller.notifier as! FakeNotifier, calendar = store.calendar
@@ -476,6 +477,24 @@ extension Drive {
         expect(files().isEmpty && model.prefs.poses.isEmpty, "nothing is left behind", "\(files())")
         finish(controller)
     }
+    private static func repeatedFailures() async throws {
+        let controller = try await makeController(demo: false), store = controller.store
+        controller.start()
+        try store.db.run("PRAGMA query_only = 1")
+        for attempt in 1...2 {
+            expect(!controller.model.addIdea("Another one"), "save \(attempt) is refused")
+            await eventually("each failure is said") { controller.notes.first?.title == "That didn’t work" }
+            controller.notes.forEach(controller.dismiss)
+        }
+        controller.iconWindow.icon.onText("A dropped idea")
+        await eventually("also when something is dropped on him") { controller.notes.first?.title == "That didn’t work" }
+        let first = controller.notes.first
+        for _ in 0..<3 { _ = store.addIdea("Same failure"); await pause(60) }
+        expect(controller.notes.count == 1 && controller.notes.first == first, "one continuing failure doesn’t keep replacing its own bubble")
+        try store.db.run("PRAGMA query_only = 0")
+        finish(controller)
+    }
+
 }
 
 /// Made-up sprite sheets, the way image generators really make them.

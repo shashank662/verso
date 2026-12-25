@@ -207,6 +207,7 @@ public final class Controller {
         icon.onFolder = { [weak self] in self?.learnMoves(in: $0) }
         icon.onText = { [weak self] text in
             guard let self else { return }
+            lastProblem = nil    // A new drop deserves an answer even during a run of failed background saves.
             if model.addIdea(text) { say(SpeechNote(title: "Saved to Ideas", text: WatchJudge.clip(text, to: 120), lasts: 3, sign: Pose.idea.symbol)) }
         }
         icon.makeMenu = { [weak self] in self?.lockScreen.check(); return self?.menu() ?? NSMenu() }
@@ -447,12 +448,21 @@ public final class Controller {
         observe({ [$0.model.waiting] }) { $0.iconWindow.icon.setBadge($0.model.waiting) }
         iconWindow.icon.setBadge(model.waiting)
         // The panel shows problems itself.
-        observe({ [$0.store.problem] }) { if $0.panel?.isOpen != true { $0.sayProblem() } }
+        observe({ [$0.store.problemVersion] }) { if $0.panel?.isOpen != true { $0.sayProblem() } }
     }
+
+    private var lastProblem: (note: SpeechNote, at: ContinuousClock.Instant)?
 
     private func sayProblem() {
         guard let problem = store.problem else { return }
-        say(SpeechNote(title: "That didn’t work", text: problem, mood: .warn, lasts: 8))
+        // A check that keeps failing should not speak again on every retry.
+        if let lastProblem, lastProblem.note.text == problem, ContinuousClock.now - lastProblem.at < .seconds(30) {
+            self.lastProblem?.at = .now
+            return
+        }
+        let note = SpeechNote(title: "That didn’t work", text: problem, mood: .warn, lasts: 8)
+        lastProblem = (note, .now)
+        say(note)
     }
 
     var activeShortcuts: [String: Shortcut] {
@@ -1481,6 +1491,7 @@ public final class Controller {
     }
 
     func dismiss(_ note: SpeechNote) {
+        if lastProblem?.note == note { lastProblem = nil }
         closedAnswers([note])
         removeNote(note)
     }
@@ -1495,6 +1506,7 @@ public final class Controller {
     /// assistant has answered still counts as new. What belongs to the other part of the day isn't mentioned, and comes when it is time.
     func dismissAll() {
         let all = open, gone = Set(all.map(\.id))
+        if let lastProblem, gone.contains(lastProblem.note.id) { self.lastProblem = nil }
         closedAnswers(all)
         model.calendars.settle(all.flatMap(\.mentions))
         all.flatMap(\.alerts).forEach(store.markAlertSeen)

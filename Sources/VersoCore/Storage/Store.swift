@@ -37,7 +37,9 @@ public final class Store {
     /// disk would turn into one request after another. Kept apart, because a failed write reads all rows again.
     @ObservationIgnored var postponed: [Int: (checked: Date, next: Date)] = [:]
     /// A failed write, shown to the user instead of being swallowed.
-    public var problem: String?
+    public var problem: String? { didSet { if problem != nil { problemVersion += 1 } } }
+    /// Two different attempts can fail with exactly the same words.
+    public private(set) var problemVersion = 0
     @ObservationIgnored var warnedAboutUnreadableWatch = false
 
     /// Called after anything that can change what should ring, and when.
