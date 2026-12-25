@@ -310,7 +310,7 @@ final class WatchEngineTests: HomeTest {
         for value in ["1", "2"] {
             for id in [gone, kept] {
                 let watch = try #require(rig.store.watches.first { $0.id == id })
-                let snapshot = WatchEngine.Snapshot(watch: watch, previous: nil, opened: [:], calendar: rig.store.calendar)
+                let snapshot = WatchEngine.Snapshot(watch: watch, previous: nil, opened: [:], calendar: rig.store.calendar, isBack: false)
                 rig.engine.apply(WatchEngine.compare(.found(Finding(value: value)), snapshot), to: watch)
             }
         }

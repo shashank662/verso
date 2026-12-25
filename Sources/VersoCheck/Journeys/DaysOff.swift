@@ -98,7 +98,7 @@ extension Drive {
         var finding = Finding(value: "Eight things")
         finding.gitlab = state.gitlab
         finding.news = (1...8).map { News(id: $0 <= 5 ? "\($0)" : "comments-\($0)", alert: AlertDraft(title: "News \($0)", body: "", link: "https://example.invalid/\($0)")) }
-        controller.engine.apply(.found(finding), to: watch)
+        controller.engine.apply(WatchEngine.compare(.found(finding), .init(watch: watch, previous: nil, opened: [:], calendar: store.calendar, isBack: true)), to: watch)
         await eventually("one sentence on return") { controller.notes.contains { $0.title == "While you were off" && $0.text == "5 pipelines, 3 comments" } }
         let summary = controller.notes.first { !$0.work.isEmpty }
         expect(summary?.choices.count == 1 && summary?.alerts.count == 8 && Set(store.alerts.compactMap(\.link)).count == 8, "each item is in the list")
