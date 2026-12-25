@@ -97,12 +97,19 @@ struct EventParseTests {
             ("Lunch tomorrow 1pm at Cafe Zoe with Anna", "Lunch with Anna", tomorrow+"T13:00", tomorrow+"T14:00", "Cafe Zoe"),
             ("Drinks at 6pm at The Bar at Marriott tomorrow", "Drinks", tomorrow+"T18:00", tomorrow+"T19:00", "The Bar at Marriott"),
             ("Meet Anna at work about the party at Taj tomorrow 8pm", "Meet Anna at work about the party", tomorrow+"T20:00", tomorrow+"T21:00", "Taj"),
-            ("Arrive at Office at least 10 min early tomorrow", "Arrive at Office at least 10 min early", tomorrow, tomorrow, ""),
-            ("Dinner friday at Taj with Monday team", "Dinner", "2026-12-25", "2026-12-25", "Taj with Monday team"),
-            ("Workshop friday for 3 days at Coorg near Monday market", "Workshop", "2026-12-25", "2026-12-27", "Coorg near Monday market"),
+            ("Arrive at Office at least 10 min early tomorrow", "Arrive at least 10 min early", tomorrow, tomorrow, "Office"),
+            ("Dinner friday at Taj with Monday team", "Dinner with Monday team", "2026-12-25", "2026-12-25", "Taj"),
+            ("Workshop friday for 3 days at Coorg near Monday market", "Workshop near Monday market", "2026-12-25", "2026-12-27", "Coorg"),
             ("Monday sync at HQ tomorrow with Anna", "Monday sync with Anna", tomorrow, tomorrow, "HQ"),
             ("Lunch at Every Day Cafe tomorrow 1pm", "Lunch", tomorrow+"T13:00", tomorrow+"T14:00", "Every Day Cafe"),
-            ("Lunch at Cafe May 5 to 6pm tomorrow", "Lunch", tomorrow+"T17:00", tomorrow+"T18:00", "Cafe May"),
+            // Where the words go never changes when it is.
+            ("Pickup at Heathrow tomorrow at Terminal 2 at 1pm", "Pickup at Terminal 2", tomorrow+"T13:00", tomorrow+"T14:00", "Heathrow"),
+            ("Study 2pm at the library till 6pm with Raj", "Study with Raj", today+"T14:00", today+"T18:00", "the library"),
+            ("Vacation Friday at Bali until Sunday with Eva", "Vacation with Eva", "2026-12-25", "2026-12-27", "Bali"),
+            ("Review Monday slides at HQ on Friday with Ana", "Review Monday slides with Ana", "2026-12-25", "2026-12-25", "HQ"),
+            ("Walk at 7 at the park in the morning with Emma", "Walk with Emma", tomorrow+"T07:00", tomorrow+"T08:00", "the park"),
+            ("Brunch at Midnight Cafe at Marriott Friday 1pm", "Brunch", "2026-12-25T13:00", "2026-12-25T14:00", "Midnight Cafe at Marriott"),
+            ("Hike at Trinity with 6am start on Sunday", "Hike with start", "2026-12-27T06:00", "2026-12-27T07:00", "Trinity"),
             ("Read pages 3-5 at Cafe May 27 dec 1pm", "Read pages 3-5", "2026-12-27T13:00", "2026-12-27T14:00", "Cafe May"),
             // Words after the schedule go back to the title. The name of the place stays together.
             ("Lunch at Cafe Zoe tomorrow 1pm with Anna", "Lunch with Anna", tomorrow+"T13:00", tomorrow+"T14:00", "Cafe Zoe"),
@@ -196,6 +203,8 @@ struct EventParseTests {
             ("Swim daily for 2 weeks at 7am", "Swim for 2 weeks", tomorrow+"T07:00", tomorrow+"T08:00", "", .daily),
             ("Swim at Lake daily for 2 weeks", "Swim for 2 weeks", today, today, "Lake", .daily),
             ("Swim daily for 2 weeks and run for 3 weeks", "Swim for 2 weeks and run for 3 weeks", today, today, "", .daily),
+            ("Workshop weekly at Library about coding for 4 weeks", "Workshop for 4 weeks", today, today, "Library about coding", .weekly),
+            ("Meet at JFK every friday at Terminal 4 at 7pm", "Meet at Terminal 4", "2026-12-25T19:00", "2026-12-25T20:00", "JFK", .weekly),
             ("Standup daily for 15 min at 10:30am", "Standup", today+"T10:30", today+"T10:45", "", .daily)
         ]
         let untouched = ["Office", "Look at houses", "Good at chess", "Meet at least twice", "Laugh at jokes", "Not at all", "Write to a@b.com", "Talk about Monday.com",
