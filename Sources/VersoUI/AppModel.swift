@@ -68,6 +68,7 @@ public final class AppModel {
     var editingWatch: WatchDraft?
     /// Reading an alert can interrupt a form. Keep it here, never on disk with its credentials.
     private(set) var interruptedWatch: WatchDraft?
+    var notionList: Int?
     /// The same before anything was changed.
     @ObservationIgnored private var watchBefore: WatchDraft?
     @ObservationIgnored private var discardedWatch: UUID?
@@ -324,7 +325,8 @@ public final class AppModel {
     /// Puts to-dos from an alert on the board that is on screen. Returns the new tasks, or nil when that could not be saved.
     @discardableResult
     func addTasks(from alert: Alert, _ picks: [Int]) -> [Int]? {
-        guard let project, let tasks = store.addTasks(from: alert.id, picks, project: project.id, labels: ["meeting"]) else { return nil }
+        let notion = store.watches.contains { $0.id == alert.watchID && $0.source.isNotion }
+        guard let project, let tasks = store.addTasks(from: alert.id, picks, project: project.id, labels: [notion ? "notion" : "meeting"]) else { return nil }
         guard !tasks.isEmpty else { return [] }
         happy([.task])
         say(tasks.count == 1 ? "Added to \(project.name)" : "\(tasks.count) tasks added to \(project.name)") { [store] in store.takeBack(tasks, from: alert.id) }
@@ -489,7 +491,10 @@ public final class AppModel {
         return url.isFileURL || (url.scheme == "wispr-flow" && url.host() == "open") ? url : Fetcher.webURL(link)
     }
 
-    static func invitation(_ place: URL) -> String { place.isFileURL ? "Show in Finder" : place.scheme == "wispr-flow" ? "Open in Wispr Flow" : place.host() == "mail.google.com" ? "Open in Gmail" : "Open \(place.host() ?? "link")" }
+    static func invitation(_ place: URL) -> String {
+        if Notion.pageID(place.absoluteString) != nil || place.absoluteString == Notion.tokens { return "Open in Notion" }
+        return place.isFileURL ? "Show in Finder" : place.scheme == "wispr-flow" ? "Open in Wispr Flow" : place.host() == "mail.google.com" ? "Open in Gmail" : "Open \(place.host() ?? "link")"
+    }
 
     func copy(_ text: String) {
         NSPasteboard.general.clearContents()
@@ -522,6 +527,7 @@ public final class AppModel {
 
     func showAlerts() {
         pins?.picking = nil
+        notionList = nil
         if let draft = editingWatch {
             if draft != watchBefore { interruptedWatch = draft }
             editingWatch = nil
@@ -537,6 +543,7 @@ public final class AppModel {
 
     func edit(_ draft: WatchDraft) {
         if toast?.id == discardedWatch { toast = nil }
+        notionList = nil
         (editingWatch, watchBefore) = (draft, draft)
     }
 
@@ -663,7 +670,13 @@ public final class AppModel {
     /// Whether any watch cares.
     var hasTimedWatches: Bool { store.watches.contains { profile(of: $0) != nil } }
     func isTimed(_ alert: Alert) -> Bool { store.watches.contains { $0.id == alert.watchID && profile(of: $0) != nil } }
-    private func profile(of watch: Watch) -> Profile? { if case .mail(_, let picks) = watch.source { picks.profile } else { nil } }
+    private func profile(of watch: Watch) -> Profile? {
+        switch watch.source {
+        case .mail(_, let picks): picks.profile
+        case .notion(let picks): picks.profile
+        default: nil
+        }
+    }
     func isMail(_ alert: Alert) -> Bool { store.watches.contains { if case .mail = $0.source { $0.id == alert.watchID } else { false } } }
     /// The next moment at which one part of the day is over and the other begins, if anything here depends on that.
     var nextTurn: Date {
@@ -734,6 +747,7 @@ public final class AppModel {
             if !headers.isEmpty { saveHeaders(headers, of: watch, else: "and its token has to be entered again") }
             return
         }
+        if notionList == watch.id { notionList = nil }
         if editingWatch?.id == watch.id { editingWatch = nil }
         say("Stopped watching \(watch.name)") { [self] in
             // Comes back with what it knew, so it does not alert about old news.

@@ -67,7 +67,10 @@ extension Store {
                        Self.json(state), recheck ? Date?.none : old.nextCheckAt, watch.id)
             if fresh { try db.run("DELETE FROM watch_texts WHERE watch_id = ?", watch.id) }
             if old.source != watch.source { try db.run("DELETE FROM samples WHERE watch_id = ?", watch.id) }
-            if case .mail(let before, _) = old.source, case .mail(let after, _) = watch.source, before.lowercased() != after.lowercased() {
+            var changedAccount = false
+            if case .notion(let before) = old.source, case .notion(let after) = watch.source, before.person != after.person { changedAccount = true }
+            if case .mail(let before, _) = old.source, case .mail(let after, _) = watch.source, before.lowercased() != after.lowercased() { changedAccount = true }
+            if changedAccount {
                 try db.run("DELETE FROM alerts WHERE watch_id = ?", watch.id)
                 try loadAlerts()
             }
@@ -361,6 +364,7 @@ extension Store {
 extension Store {
     /// A link can lead straight to a comment or a change. Both open the same request.
     public nonisolated static func requestKey(_ url: URL) -> String? {
+        if let page = Notion.pageID(url.absoluteString) { return Notion.key(page) }
         guard let server = Fetcher.server(of: url.absoluteString), url.user == nil, url.password == nil else { return nil }
         let path = url.path()
         guard path.utf8.count <= 2048, let match = path.prefixMatch(of: /\/(?:[^\/]+\/){2,}-\/merge_requests\/[0-9]+(?=\/|$)|\/[^\/]+\/[^\/]+\/pull\/[0-9]+(?=\/|$)/) else { return nil }

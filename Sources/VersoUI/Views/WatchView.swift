@@ -22,6 +22,8 @@ struct WatchView: View {
     @ViewBuilder private var content: some View {
         if let desk = model.pins, let server = desk.picking {
             PinPicker(model: model, desk: desk, server: server).id(server)
+        } else if let id = model.notionList, let watch = model.store.watches.first(where: { $0.id == id }), case .notion(let picks) = watch.source {
+            NotionList(model: model, watch: watch, picks: picks)
         } else if model.editingWatch != nil {
             WatchEditor(draft: Binding { model.editingWatch ?? WatchDraft(kind: .price) } set: { if model.editingWatch != nil { model.editingWatch = $0 } }, model: model)
         } else {
@@ -173,13 +175,19 @@ struct WatchRow: View {
         .onChange(of: watch.checkedAt, initial: true) { samples = watch.state.number == nil ? [] : model.store.samples(of: watch.id) }
         .accessibilityElement(children: .contain)
         .accessibilityAction(named: "Edit", edit)
+        .accessibilityAction(.default, open)
     }
 
     private func edit() { model.edit(watch) }
-    private func open() { if let server = watch.pinServer { model.pickPipeline(server) } else { edit() } }
+    private func open() {
+        if watch.source.isNotion { model.notionList = watch.id }
+        else if let server = watch.pinServer { model.pickPipeline(server) }
+        else { edit() }
+    }
 
     @ViewBuilder private var menu: some View {
         if let server = watch.pinServer, let forge = watch.source.forge { Button("\(forge.runs)…") { model.pickPipeline(server) } }
+        if watch.source.isNotion { Button("Open pages", action: open) }
         Button("Edit", action: edit)
         if let link = watch.source.link, let url = URL(string: link) {
             Button(url.isFileURL ? "Show in Finder" : "Open") { if url.isFileURL { NSWorkspace.shared.activateFileViewerSelecting([url]) } else { model.visit(url) } }
@@ -299,10 +307,12 @@ struct AlertRow: View {
                     }
                     .font(Theme.small)
                 }
-                if !alert.todos.isEmpty { TodoList(alert: alert, model: model) }
+                let singlePage = alert.todos.count == 1 && alert.todos.first?.link != nil
+                if !alert.todos.isEmpty, !singlePage || alert.todos.first?.task != nil { TodoList(alert: alert, model: model) }
                 let mine = alert.waiting(.mine), place = alert.link.flatMap(AppModel.destination)
                 if mine.count > 1 || place != nil {
                     HStack(spacing: 8) {
+                        if mine.count == 1, singlePage { Button("Add my to-do") { model.addTasks(from: alert, mine) } }
                         if mine.count > 1 { Button("Add my \(mine.count) to-dos") { model.addTasks(from: alert, mine) } }
                         if let place { Button(AppModel.invitation(place)) { model.open(alert) } }
                     }

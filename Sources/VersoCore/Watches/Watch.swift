@@ -21,12 +21,16 @@ public enum WatchSource: Hashable, Codable, Sendable {
     case mail(address: String, picks: MailPicks)
     /// The notes Wispr Flow makes of the user's meetings, on this Mac.
     case wispr
+    /// Open pages in the chosen Notion databases.
+    case notion(Notion.Picks)
     /// What a shell command prints. `pick` is an optional regular expression that selects part of it.
     case command(line: String, pick: String)
     /// A file or folder on this Mac. `matching` limits a file to new lines that contain this text.
     case file(path: String, matching: String)
     /// Events that scripts send with `verso notify --hook <key>`.
     case hook(key: String)
+
+    public var isNotion: Bool { if case .notion = self { true } else { false } }
 
     /// Told by the system the moment something happens, so there is nothing to poll.
     public var isInstant: Bool {
@@ -38,7 +42,7 @@ public enum WatchSource: Hashable, Codable, Sendable {
 
     public var usesHeaders: Bool {
         switch self {
-        case .page, .json, .site, .feed, .gitlab, .github, .mail: true
+        case .page, .json, .site, .feed, .gitlab, .github, .mail, .notion: true
         default: false
         }
     }
@@ -48,6 +52,7 @@ public enum WatchSource: Hashable, Codable, Sendable {
         switch self {
         case .page(let url), .json(let url, _), .site(let url), .feed(let url), .gitlab(let url, _), .github(let url, _): url
         case .price: "query1.finance.yahoo.com"
+        case .notion: Notion.server
         case .mail: Mail.server
         case .wispr, .command, .file, .hook: nil
         }
@@ -61,7 +66,7 @@ public enum WatchSource: Hashable, Codable, Sendable {
         case .file(let path, _): URL(fileURLWithPath: path).absoluteString
         case .mail(let address, _): Mail.link(in: address)
         case .wispr: Wispr.home
-        case .json, .command, .hook: nil
+        case .json, .command, .hook, .notion: nil
         }
     }
 }
@@ -132,6 +137,7 @@ public struct WatchState: Hashable, Codable, Sendable {
     public var fileModified: Date?
     public var gitlab: GitLabMemory?
     public var github: GitHubMemory?
+    public var notion: Notion.Memory?
     /// The token that identified the account. Older watches didn't record it.
     var accountVersion: Int?
     var mailOrder: MailOrder?
@@ -143,10 +149,11 @@ public struct WatchState: Hashable, Codable, Sendable {
 
     /// What has been said on the user's own requests, whoever keeps them.
     public internal(set) var talks: [String: Talk]? {
-        get { gitlab?.talks ?? github?.talks }
+        get { gitlab?.talks ?? github?.talks ?? notion?.talks }
         set {
             gitlab?.talks = newValue
             github?.talks = newValue
+            notion?.talks = newValue ?? [:]
             if newValue == nil { gitlab?.waiting = nil; github?.waiting = nil }
         }
     }
@@ -165,6 +172,7 @@ public struct Finding: Hashable, Sendable {
     public var news: [News]?
     public var gitlab: GitLabMemory?
     public var github: GitHubMemory?
+    public var notion: Notion.Memory?
     var mailOrder: MailOrder?
     var conversations = [Talk.Conversation]()
     /// Seconds after which to look again, if that is sooner than usual.
@@ -242,6 +250,7 @@ public enum WatchJudge {
             state.retryAt = result.requestedWait.map { now.addingTimeInterval($0) }
         }
         if var alert = draft {
+            if watch.source.isNotion, state.problem == Notion.expired { alert.link = Notion.tokens }
             alert.link = alert.link ?? watch.source.link
             draft = limit(alert, &state, now, perHour: watch.source.forge == nil ? alertsPerHour : ownAlertsPerHour)
         }
@@ -363,7 +372,7 @@ public enum WatchJudge {
 
         case .everything:
             if var news = seen.news {
-                (state.gitlab, state.github) = (seen.gitlab, seen.github)
+                (state.gitlab, state.github, state.notion) = (seen.gitlab, seen.github, seen.notion)
                 if watch.source.forge != nil { state.accountVersion = watch.headerVersion }
                 // Somebody may have opened the request while the answer was on its way.
                 if var talks = state.talks {
@@ -378,6 +387,10 @@ public enum WatchJudge {
                         news.append(contentsOf: changes)
                     }
                     state.talks = talks
+                }
+                if watch.source.isNotion {
+                    state.seenItems = []    // The page snapshot and Talk already know what is new.
+                    return Notion.alert(news, old: old.notion, state: &state, now: now, calendar: calendar)
                 }
                 return announce(news, watch, seen, old, &state, now)
             }

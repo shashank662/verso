@@ -90,7 +90,7 @@ public final class Controller {
 
     struct NewerDatabase: Error {}
 
-    init(home: Home, notifier: any Notifier, secrets: any Secrets, pushover: any PhoneLine, line: (any AssistantLine)? = nil, mail: (any MailLine)? = nil, isTest: Bool = false) throws {
+    init(home: Home, notifier: any Notifier, secrets: any Secrets, pushover: any PhoneLine, line: (any AssistantLine)? = nil, mail: (any MailLine)? = nil, notion: Notion? = nil, isTest: Bool = false) throws {
         store = try Store(home: home)
         // Reading an archive is safe. Running reminders, cleanup or sync against it requires a compatible app.
         guard !store.isReadOnly else { throw NewerDatabase() }
@@ -101,7 +101,7 @@ public final class Controller {
         prefs = Preferences(store: store)
         pictures = CharacterImports(prefs, in: home.icon)
         // A test must never look into the notes or the mail of whoever runs it.
-        engine = WatchEngine(store: store, checker: isTest ? Checker(wispr: home.root.appending(path: "Wispr Flow", directoryHint: .isDirectory), mail: mail ?? NoMail()) : Checker(), secrets: secrets)
+        engine = WatchEngine(store: store, checker: isTest ? Checker(wispr: home.root.appending(path: "Wispr Flow", directoryHint: .isDirectory), mail: mail ?? NoMail(), notion: notion) : Checker(), secrets: secrets)
         voice = VoiceDesk(store: store, prefs: prefs)
         phone = PhoneDesk(line: pushover, secrets: secrets, saved: store.setting, save: store.set)
         // A test must never ask anybody anything either.
@@ -1279,6 +1279,7 @@ public final class Controller {
         else if model.isSearching { model.isSearching = false }
         else if model.tab == .tasks, model.openIssue != nil { model.flush(); model.openIssue = nil }
         else if model.tab == .reminders, model.openReminder != nil { model.flush(); model.openReminder = nil }
+        else if model.tab == .watch, model.notionList != nil { model.notionList = nil }
         else if model.tab == .watch, model.pins?.picking != nil { model.pins?.picking = nil }
         else if model.tab == .watch, model.editingWatch != nil { model.cancelWatch() }
         else if model.tab == .ask, model.ask.open != nil { model.ask.show(nil) }
@@ -1653,9 +1654,10 @@ public final class Controller {
     /// After a long list it is kinder to say how many there are. Mail is always told by itself, because it may have to wait for its
     /// part of the day.
     private func tell(_ alerts: [Alert]) {
-        let mail = alerts.filter(model.isMail), others = alerts.filter { !model.isMail($0) }
+        func separate(_ alert: Alert) -> Bool { model.isMail(alert) || model.isTimed(alert) }
+        let separateAlerts = alerts.filter(separate), others = alerts.filter { !separate($0) }
         if others.count > 3 { say(summary(of: others)) } else { others.forEach { say(note(for: $0)) } }
-        mail.forEach { say(note(for: $0)) }
+        separateAlerts.forEach { say(note(for: $0)) }
     }
 
     private func summary(of alerts: [Alert]) -> SpeechNote {

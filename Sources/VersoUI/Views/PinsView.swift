@@ -105,6 +105,16 @@ private struct PinRow: View {
     }
 }
 
+private struct TalkCount: View {
+    let talk: Talk?, model: AppModel
+    var body: some View {
+        if let talk, talk.unread > 0 {
+            Text("\(talk.unread) new").foregroundStyle(model.accent.color).fixedSize()
+            if talk.quiet != nil { Image(systemName: "bell.slash").help("Quiet until you open it from here, or until tomorrow") }
+        }
+    }
+}
+
 /// How one of them is doing, in two lines. The same where they are pinned and where they are chosen.
 private struct PinLine: View {
     let row: PinLabel, model: AppModel, talk: Talk?
@@ -122,10 +132,7 @@ private struct PinLine: View {
                 }
                 HStack(spacing: 6) {
                     Text(row.detail)
-                    if let talk, talk.unread > 0 {
-                        Text("\(talk.unread) new").foregroundStyle(model.accent.color).fixedSize()
-                        if talk.quiet != nil { Image(systemName: "bell.slash").help("Quiet until you open it from here, or until tomorrow") }
-                    }
+                    TalkCount(talk: talk, model: model)
                     Spacer(minLength: 0)
                     Text([row.place, age].filter { !$0.isEmpty }.joined(separator: ", ")).layoutPriority(1)
                 }.foregroundStyle(Theme.ink2)
@@ -294,5 +301,70 @@ struct PinPicker: View {
             await desk.load(search.key, text: search.text)
             if !Task.isCancelled, submitted == query { pinFirst(); submitted = nil }
         }
+    }
+}
+
+/// The last check has already put the pages on the Mac. Opening this list costs no requests.
+struct NotionList: View {
+    let model: AppModel, watch: Watch, picks: Notion.Picks
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 2) {
+                BackButton { model.notionList = nil }
+                Text(watch.name).font(Theme.title).lineLimit(1)
+                Spacer()
+                Button("Connection…") { model.edit(watch) }.buttonStyle(QuietButtonStyle())
+            }
+            if model.opens(watch, after: max(model.now, .now)) != nil {
+                EmptyNote(title: "Resting", text: "The pages will be here when it’s this account’s turn.")
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        if let problem = watch.state.problem {
+                            Text(problem).font(Theme.small).foregroundStyle(Theme.warn).padding(.vertical, 6)
+                            if problem == Notion.expired {
+                                Button("Get a new token…") { if let url = URL(string: Notion.tokens) { model.visit(url) } }.buttonStyle(QuietButtonStyle())
+                            }
+                        }
+                        let warnings = watch.state.notion?.warnings ?? []
+                        ForEach(Array(warnings.enumerated()), id: \.offset) { _, warning in
+                            Text(verbatim: warning).font(Theme.small).foregroundStyle(Theme.warn).padding(.vertical, 5)
+                        }
+                        let rows = watch.state.notion?.pages ?? []
+                        if rows.isEmpty && warnings.isEmpty && watch.state.problem == nil {
+                            Text(watch.state.notion == nil ? "Checking Notion…" : "No open pages.").font(Theme.body).foregroundStyle(Theme.ink2)
+                        }
+                        ForEach(rows) { page in
+                            let database = picks.databases.first { $0.id == page.database }?.name ?? "Notion"
+                            let talk = watch.state.talks?[page.key]
+                            Button {
+                                if Notion.pageID(page.link) == page.id, let url = URL(string: page.link) { model.visit(url) }
+                            } label: {
+                                HStack(spacing: 9) {
+                                    Image(systemName: WatchDraft.Kind.notion.symbol).foregroundStyle(model.accent.color).frame(width: 18)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 6) {
+                                            Text(verbatim: page.title).font(Theme.strong)
+                                            Spacer(minLength: 0)
+                                            if let due = page.deadline {
+                                                Text(due.label(now: model.now, calendar: model.calendar)).font(Theme.smallStrong)
+                                                    .foregroundStyle(due.isLate(at: model.now, calendar: model.calendar) ? Theme.late : model.accent.color).fixedSize()
+                                            }
+                                        }
+                                        HStack(spacing: 6) {
+                                            Text(verbatim: [database, page.status].compactMap { $0 }.joined(separator: " · "))
+                                            TalkCount(talk: talk, model: model)
+                                        }.font(Theme.small).foregroundStyle(Theme.ink2)
+                                    }.lineLimit(1)
+                                }.frame(height: 39).contentShape(.rect)
+                            }
+                            .buttonStyle(.plain).help("Open in Notion")
+                            Rectangle().fill(Theme.line).frame(height: 0.5)
+                        }
+                    }.padding(.bottom, 52)
+                }
+            }
+        }.padding(.horizontal, Theme.gutter)
     }
 }

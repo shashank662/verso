@@ -29,10 +29,11 @@ struct WatchEditor: View {
             }
             .padding(.horizontal, Theme.gutter).padding(.bottom, 10)
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: draft.kind == .notion ? 12 : 16) {
                     target
                     if [.site, .page, .json, .feed].contains(draft.kind) { headers }
                     if ![.file, .hook].contains(draft.kind) { test }
+                    if draft.kind == .notion { notionChoices }
                     if draft.kind == .json { value }
                     if draft.kind.rules.count > 1 { rule }
                     if ![.file, .hook].contains(draft.kind) { interval }
@@ -103,6 +104,15 @@ struct WatchEditor: View {
             }
         case .site: row("Web address", note: "It counts as down after two failed checks in a row.") { address }
         case .page: row("Web address", note: "Verso reads the page’s text the way it arrives. Text that a page adds later with scripts isn’t seen, so press Test to check.") { address }
+        case .notion:
+            row("Access token", note: isKept ? nil : draft.whereItWent ?? "Choose New token in Notion, then paste it here. Verso only reads.") {
+                if isKept { kept } else {
+                    HStack(spacing: 8) {
+                        box { SecureField("Notion token", text: $draft.token).textFieldStyle(.plain).onSubmit(runTest).accessibilityLabel("Notion token") }
+                        Button("Get one…") { if let url = URL(string: Notion.tokens) { model.visit(url) } }.buttonStyle(QuietButtonStyle())
+                    }
+                }
+            }
         case .mail: mail
         case .gitlab: connection(.gitlab)
         case .github: connection(.github)
@@ -162,11 +172,56 @@ struct WatchEditor: View {
         row("Always from (optional)", note: "Names or addresses, with commas in between. Their mail counts whatever Gmail thinks of it.") {
             box { Field("Anna Schmidt, boss@example.com", text: $draft.people).textFieldStyle(.plain) }
         }
+        when
+    }
+
+    private var when: some View {
         row("When", note: model.workHours.map { "Work is \($0). You can change that in Settings, under Calendars." }) {
             FlowLayout(spacing: 6) {
                 ForEach([("Any time", Profile?.none), ("After work", .personal), ("During work", .work)], id: \.0) { title, profile in FilterChip(title: title, isOn: draft.time == profile) { draft.time = profile } }
             }
         }
+    }
+
+    @ViewBuilder private var notionChoices: some View {
+        if model.opens(draft.time, after: max(model.now, .now)) == nil {
+            if let catalog = draft.catalog {
+                if catalog.partial { note("Notion showed only part of the list. You can also paste a database link below.") }
+                if catalog.owner == nil {
+                    row("Who are you?", note: "Share the databases with this connection in Notion.") {
+                        if catalog.people.isEmpty { Text("Press Test to choose another person.").font(Theme.small) }
+                        else {
+                            Picker("Who are you?", selection: $draft.person) {
+                                Text("Choose your name").tag(String?.none)
+                                ForEach(catalog.people) { person in Text(verbatim: person.name).tag(Optional(person.id)) }
+                            }.labelsHidden()
+                        }
+                    }
+                }
+                row("Databases", note: draft.databases.count >= Notion.maxDatabases ? "Choose up to \(Notion.maxDatabases) per watch." : nil) {
+                    if catalog.databases.isEmpty { Text("None found. Try a database link.").font(Theme.small) }
+                    if catalog.databases.count > 8 { box { Field("Find a database", text: $leafFilter).textFieldStyle(.plain) } }
+                    let shown = catalog.databases.filter { leafFilter.isEmpty || $0.name.localizedCaseInsensitiveContains(leafFilter) }
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(shown) { database in
+                            let chosen = draft.databases.contains(database.id)
+                            Toggle(isOn: Binding { chosen } set: { on in
+                                if on { draft.databases.insert(database.id) } else { draft.databases.remove(database.id) }
+                            }) { Text(verbatim: database.name).font(Theme.body).lineLimit(2) }
+                            .toggleStyle(.checkbox).disabled(!chosen && draft.databases.count >= Notion.maxDatabases)
+                        }
+                    }
+                }
+            }
+            HStack(spacing: 8) {
+                box { Field("Database link (optional)", text: $draft.target).textFieldStyle(.plain).onSubmit(runTest) }
+                Button("Find", action: runTest).buttonStyle(QuietButtonStyle()).disabled(!canTest || draft.target.isEmpty)
+            }
+        } else { note("The databases stay hidden until this account’s turn.") }
+        SettingRow(title: "Only what’s mine", note: "Switch off to hear about every new page, even without a person field.") {
+            Toggle("Only what’s mine", isOn: Binding { !draft.takesAll } set: { draft.takesAll = !$0 }).labelsHidden().toggleStyle(SwitchStyle())
+        }
+        when
     }
 
     @ViewBuilder private func connection(_ forge: Forge) -> some View {
@@ -250,7 +305,7 @@ struct WatchEditor: View {
 
     // MARK: Testing
 
-    private var canTest: Bool { !isTesting && (draft.source != nil || (draft.kind == .json && Fetcher.webURL(draft.target) != nil)) }
+    private var canTest: Bool { !isTesting && ((draft.kind == .notion && !draft.headers.isEmpty) || draft.source != nil || (draft.kind == .json && Fetcher.webURL(draft.target) != nil)) }
 
     @ViewBuilder private var test: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -320,6 +375,19 @@ struct WatchEditor: View {
             defer { if !Task.isCancelled { testing = nil } }
             @MainActor func current() -> Bool { !Task.isCancelled && self.draft.acceptsTest(of: draft) }
             guard current() else { return }
+            if draft.kind == .notion {
+                guard let token = GitHub.token(in: draft.headers) else { return }
+                let choices = await checker.notion.discover(token: token, link: draft.target)
+                guard current() else { return }
+                switch choices {
+                case .success(let catalog):
+                    self.draft.found(catalog)
+                    self.draft.target = ""
+                    leafFilter = ""
+                case .failure(let problem): result = .unreadable(problem.reason)
+                }
+                return
+            }
             if draft.kind == .json {
                 do {
                     let reply = try await Fetcher.shared.get(draft.target, headers: draft.headers)

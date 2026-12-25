@@ -8,11 +8,13 @@ public struct Checker: Sendable {
     private let onlineProbe: String
     /// Where Wispr Flow keeps its notes.
     public let wispr: URL
+    public let notion: Notion
     private let mailbox: any MailLine
 
     /// The addresses, the folder and the way to the mail can lead to something made up in tests.
     public init(fetcher: Fetcher = Fetcher(), priceHost: String = "https://query1.finance.yahoo.com",
-                onlineProbe: String = "http://captive.apple.com/hotspot-detect.html", wispr: URL = Wispr.folder, mail: any MailLine = Gmail()) {
+                onlineProbe: String = "http://captive.apple.com/hotspot-detect.html", wispr: URL = Wispr.folder, mail: any MailLine = Gmail(), notion: Notion? = nil) {
+        self.notion = notion ?? Notion(fetcher: fetcher)
         (self.fetcher, self.priceHost, self.onlineProbe, self.wispr, self.mailbox) = (fetcher, priceHost, onlineProbe, wispr, mail)
     }
 
@@ -21,6 +23,7 @@ public struct Checker: Sendable {
     /// `known` is what the watch remembers from last time.
     public func check(_ source: WatchSource, headers: [String: String] = [:], etag: String? = nil, known: WatchState = WatchState()) async -> CheckResult {
         let result = await look(source, headers, etag, known)
+        if case .notion = source { return result }    // Never discard Notion’s Retry-After.
         guard case .down = result, let address = source.address, let host = Fetcher.webURL(address)?.host(), !Self.isLocal(host) else { return result }
         return await isOnline() ? result : .offline
     }
@@ -65,6 +68,7 @@ public struct Checker: Sendable {
             case .gitlab(let server, let comments): return try await gitlab(server, headers, known, comments != false)
             case .github(let server, let comments): return try await github(server, headers, known, comments != false)
             case .mail(let address, let picks): return await mail(address, picks, headers, known)
+            case .notion(let picks): return await notion.check(picks, headers: headers, known: known)
             case .wispr: return Wispr.check(in: wispr, etag: etag, known: known)
             case .command(let line, let pick): return await command(line, pick)
             case .file, .hook: return .same

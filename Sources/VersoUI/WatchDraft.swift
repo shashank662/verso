@@ -11,7 +11,7 @@ extension Forge {
 /// A watch while it is being filled in.
 struct WatchDraft: Identifiable, Equatable {
     enum Kind: String, CaseIterable, Identifiable {
-        case price, site, page, json, feed, mail, gitlab, github, wispr, command, file, hook
+        case price, site, page, json, feed, mail, gitlab, github, notion, wispr, command, file, hook
         var id: Self { self }
         var forge: Forge? { Forge(rawValue: rawValue) }
         var title: String {
@@ -24,6 +24,7 @@ struct WatchDraft: Identifiable, Equatable {
             case .mail: "Gmail"
             case .gitlab: "GitLab"
             case .github: "GitHub"
+            case .notion: "Notion"
             case .wispr: "Wispr Flow"
             case .command: "Command"
             case .file: "File or folder"
@@ -40,6 +41,7 @@ struct WatchDraft: Identifiable, Equatable {
             case .mail: "Something important lands in your inbox"
             case .gitlab: "Your pipelines finish, or somebody needs you"
             case .github: "Your workflows finish, or somebody needs you"
+            case .notion: "Assignments, changes and comments on your pages"
             case .wispr: "The notes of a meeting are ready, with your to-dos"
             case .command: "Whatever a shell command prints"
             case .file: "Something is added, or a log line appears"
@@ -56,6 +58,7 @@ struct WatchDraft: Identifiable, Equatable {
             case .mail: "envelope"
             case .gitlab: "arrow.triangle.branch"
             case .github: "arrow.triangle.pull"
+            case .notion: "rectangle.split.3x3"
             case .wispr: "waveform.badge.mic"
             case .command: "terminal"
             case .file: "folder"
@@ -69,7 +72,7 @@ struct WatchDraft: Identifiable, Equatable {
             case .site: [.outage]
             case .page: [.changes, .contains, .lacks]
             case .json, .command: [.changes, .above, .below, .moves, .contains, .lacks, .outage]
-            case .feed, .mail, .gitlab, .github, .wispr, .file, .hook: [.everything]
+            case .feed, .mail, .gitlab, .github, .notion, .wispr, .file, .hook: [.everything]
             }
         }
     }
@@ -110,7 +113,32 @@ struct WatchDraft: Identifiable, Equatable {
     var labels: [String] = []
     var headerText = ""
     /// An access token, or the app password for Gmail. Kept in the Keychain like every other header.
-    var token = ""
+    var token = "" {
+        didSet {
+            if kind == .notion, token != oldValue { catalog = nil; person = nil; databases = [] }
+        }
+    }
+    var catalog: Notion.Catalog?
+    var person: String?
+    var databases = Set<String>()
+
+    mutating func found(_ choices: Notion.Catalog) {
+        var result = choices
+        if let catalog, catalog.owner == choices.owner {
+            var ids = Set(result.databases.map(\.id))
+            let kept = catalog.databases.filter { databases.contains($0.id) && ids.insert($0.id).inserted }
+            result.databases = kept + result.databases
+        } else { databases = [] }
+        if let person, !result.people.contains(where: { $0.id == person }) { self.person = nil }
+        catalog = result
+    }
+
+    private var notion: WatchSource? {
+        guard !headers.isEmpty, let catalog, let me = catalog.owner ?? person, !databases.isEmpty, databases.count <= Notion.maxDatabases else { return nil }
+        let selected = catalog.databases.filter { databases.contains($0.id) }
+        guard selected.count == databases.count else { return nil }
+        return .notion(.init(person: me, personalToken: catalog.owner != nil, databases: selected, onlyMine: !takesAll, profile: time))
+    }
     var comments = true
     /// All new mail, and not only what is important.
     var takesAll = false
@@ -149,6 +177,12 @@ struct WatchDraft: Identifiable, Equatable {
             (takesAll, people, chosenTime) = (picks.isAll, picks.people.joined(separator: ", "), .some(picks.profile))
         case .gitlab(let server, let enabled): kind = .gitlab; comments = enabled != false; target = server; token = headers[Self.tokenHeader] ?? ""
         case .github(let server, let enabled): kind = .github; comments = enabled != false; target = server; token = GitHub.token(in: headers) ?? ""
+        case .notion(let picks):
+            kind = .notion; token = GitHub.token(in: headers) ?? ""
+            var choices = Notion.Catalog()
+            choices.databases = picks.databases
+            if picks.personalToken { choices.owner = picks.person } else { person = picks.person }
+            (catalog, databases, takesAll, chosenTime) = (choices, Set(picks.databases.map(\.id)), !picks.onlyMine, .some(picks.profile))
         case .wispr: kind = .wispr
         case .command(let line, let pick): kind = .command; command = line; self.pick = pick
         case .file(let path, let matching): kind = .file; target = path; self.matching = matching
@@ -167,7 +201,7 @@ struct WatchDraft: Identifiable, Equatable {
         if kind.forge != nil { savedServer = watch.source.address }
         headerText = headers.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: "\n")
         // All of Gmail is on one server.
-        (origin, isMissingSome) = (headers.isEmpty || kind == .mail ? nil : watch.source.address, watch.hasHeaders && headers.isEmpty)
+        (origin, isMissingSome) = (headers.isEmpty || kind == .mail || kind == .notion ? nil : watch.source.address, watch.hasHeaders && headers.isEmpty)
     }
 
     /// "Authorization: Bearer abc", one per line. Only the first colon separates, since values may contain more.
@@ -175,6 +209,7 @@ struct WatchDraft: Identifiable, Equatable {
         var result: [String: String] = [:]
         // Even if nobody has said yet that the address changed.
         if let origin, aside == nil, !Fetcher.isSameServer(origin, target) { return result }
+        if kind == .notion { return Notion.headers(token) }
         if kind == .mail { return Mail.password(token).map { [Self.passwordHeader: $0] } ?? [:] }
         if let forge = kind.forge {
             let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -211,8 +246,8 @@ struct WatchDraft: Identifiable, Equatable {
 
     /// What has to stay secret, in whichever field this kind has for it.
     private var secret: String {
-        get { kind.forge != nil || kind == .mail ? token : headerText }
-        set { if kind.forge != nil || kind == .mail { token = newValue } else { headerText = newValue } }
+        get { kind.forge != nil || kind == .mail || kind == .notion ? token : headerText }
+        set { if kind.forge != nil || kind == .mail || kind == .notion { token = newValue } else { headerText = newValue } }
     }
 
     /// A token or list of JSON values belongs only to the connection that requested it.
@@ -225,7 +260,7 @@ struct WatchDraft: Identifiable, Equatable {
     mutating func retryStarting(_ watch: Watch) {
         pendingID = watch.id
         labels = watch.labels
-        if kind != .mail, !headers.isEmpty { origin = watch.source.address; aside = nil }
+        if kind != .mail && kind != .notion, !headers.isEmpty { origin = watch.source.address; aside = nil }
     }
 
     /// To be called when the address was changed. What came with one server is taken out for any other. It is back as soon as
@@ -279,6 +314,7 @@ struct WatchDraft: Identifiable, Equatable {
         case .mail: Mail.address(cleanTarget).map { .mail(address: $0, picks: picks) }
         case .gitlab: address.map { .gitlab(server: $0, comments: comments ? nil : false) }
         case .github: address.map { .github(server: $0, comments: comments ? nil : false) }
+        case .notion: notion
         case .wispr: .wispr
         case .command: command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : .command(line: command.trimmingCharacters(in: .whitespacesAndNewlines), pick: pick.trimmingCharacters(in: .whitespaces))
         case .file: cleanTarget.isEmpty ? nil : .file(path: (cleanTarget as NSString).expandingTildeInPath, matching: matching.trimmingCharacters(in: .whitespaces))
@@ -308,6 +344,11 @@ struct WatchDraft: Identifiable, Equatable {
             case .site, .page, .feed, .gitlab, .github: return cleanTarget.isEmpty ? "Enter a web address" : "That isn’t a web address"
             case .mail: return cleanTarget.isEmpty ? "Enter your Gmail address" : "That isn’t a mail address"
             case .json: return address == nil ? (cleanTarget.isEmpty ? "Enter a web address" : "That isn’t a web address") : "Choose a value: press Test and pick one"
+            case .notion:
+                if headers.isEmpty { return "Enter your token" }
+                guard let catalog else { return "Press Test to see databases" }
+                if catalog.owner == nil && person == nil { return "Choose who you are" }
+                return "Choose a database"
             case .wispr: return nil
             case .command: return "Enter a command"
             case .file: return "Choose a file or folder"
@@ -335,6 +376,7 @@ struct WatchDraft: Identifiable, Equatable {
         case .mail: Mail.address(cleanTarget) ?? "Gmail"
         case .gitlab: "GitLab"
         case .github: "GitHub"
+        case .notion: "Notion"
         case .wispr: "Wispr Flow"
         case .json: path.split(separator: ".").last.map(String.init) ?? "Value"
         case .command: WatchJudge.clip(String(command.split(whereSeparator: \.isNewline).first ?? "Command"), to: 40)
@@ -355,6 +397,7 @@ extension WatchSource {
         case .mail: .mail
         case .gitlab: .gitlab
         case .github: .github
+        case .notion: .notion
         case .wispr: .wispr
         case .command: .command
         case .file: .file
@@ -383,6 +426,7 @@ extension Watch {
             case .mail(_, let picks): (picks.isAll ? "All new mail" : "Important mail") + (picks.profile == .personal ? ", after work" : picks.profile == .work ? ", during work" : "")
             case .gitlab: "Your pipelines and to-dos"
             case .github: "Your workflows and reviews"
+            case .notion(let picks): picks.onlyMine ? "Your open pages" : "New pages and your assignments"
             case .wispr: "When meeting notes are ready"
             default: "Every new entry"
             }
