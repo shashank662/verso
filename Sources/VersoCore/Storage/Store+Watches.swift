@@ -255,9 +255,18 @@ extension Store {
 
     public func clearAlerts(on page: Set<Int>, butOf waiting: Set<Int> = []) {
         guard !page.isEmpty else { return }
-        // A newer alert may have pushed one of these off the recent list. It was on the page, so it goes with the others.
+        // Take the boundary from the page that was drawn, even if a newer alert has pushed a row off it.
+        // A script can arrive late with an old date. Its id still puts it after the page.
         write {
-            try db.run("DELETE FROM alerts WHERE id IN (SELECT value FROM json_each(?)) AND \(Self.availableAlerts)", Self.json(page), availableWatchIDs(except: waiting))
+            try db.run("""
+                WITH page AS MATERIALIZED (SELECT id, created_at FROM alerts WHERE id IN (SELECT value FROM json_each(?)))
+                DELETE FROM alerts WHERE \(Self.availableAlerts) AND (
+                    id IN (SELECT id FROM page) OR (
+                        (seen = 1 OR silent = 1) AND id < (SELECT MAX(id) FROM page)
+                        AND (created_at, id) < (SELECT created_at, id FROM page ORDER BY created_at, id LIMIT 1)
+                    )
+                )
+                """, Self.json(page), availableWatchIDs(except: waiting))
             try loadAlerts()
         }
     }

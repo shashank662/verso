@@ -168,6 +168,43 @@ final class WatchStoreTests: HomeTest {
         #expect(try store.db.first("SELECT COUNT(*) FROM alerts") { $0.int(0) } == 5 * Store.perWatch + 2 - page.count)
     }
 
+    @Test func clearDoesNotBringUpAnOlderPage() throws {
+        let store = try openStore()
+        let watches = try (0..<10).map { i in try #require(store.addWatch(name: "Log \(i)", source: .hook(key: "log\(i)"), rule: .everything)) }
+        try store.db.transaction {
+            for i in 0..<400 {
+                try store.db.run("INSERT INTO alerts (watch_id, title, body, created_at, seen) VALUES (?, 'Log', '', ?, 1)", watches[i % 10], thisSecond)
+            }
+        }
+        try store.loadAlerts()
+        #expect(store.alerts.count == 200)
+        store.clearAlerts(on: Set(store.alerts.map(\.id)))
+        #expect(store.alerts.isEmpty)
+        try expectScreenMatchesDisk(store)
+    }
+
+    @Test func clearKeepsOtherUnreadAlertsAndLateArrivals() throws {
+        let store = try openStore()
+        let privateWatch = try #require(store.addWatch(name: "Private", source: page, rule: .changes))
+        func add(_ title: String, _ time: Int, seen: Bool = true, watch: Int? = nil) throws -> Int {
+            try store.db.insert("INSERT INTO alerts (watch_id, title, body, created_at, seen) VALUES (?, ?, '', ?, ?)", watch, title, time, seen)
+        }
+        _ = try add("Old", 1)
+        _ = try add("Unread", 2, seen: false)
+        _ = try add("Waiting", 3, watch: privateWatch)
+        let shown = try add("Shown", 4, seen: false)
+        let hidden = try add("Now private", 5, watch: privateWatch)
+        _ = try add("Backdated", 0)
+        _ = try add("New", 6)
+        try store.loadAlerts()
+        store.clearAlerts(on: [], butOf: [privateWatch])
+        store.clearAlerts(on: [Int.max], butOf: [privateWatch])
+        #expect(store.alerts.count == 7)
+        store.clearAlerts(on: [shown, hidden], butOf: [privateWatch])
+        #expect(store.alerts.map(\.title) == ["New", "Now private", "Waiting", "Unread", "Backdated"])
+        try expectScreenMatchesDisk(store)
+    }
+
     @Test func moreUnansweredAlertsThanFit() throws {
         let store = try openStore()
         for i in 0...Store.unreadLimit / Store.perWatch {
