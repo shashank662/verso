@@ -65,21 +65,22 @@ public final class Preferences {
 
     @ObservationIgnored private let store: Store
 
-    /// Only a complete list is evidence that nobody owns a picture. This includes the
-    /// single-character format, and a first launch interrupted before saving any settings.
-    var knownPictures: Set<String>? {
+    private static let recoveryKey = "icon.recoveredAt"
+
+    /// An old backup can predate a whole character. Only a complete saved list can
+    /// tell us about unclaimed pictures, and only ones made since the last repair.
+    var knownPictures: (files: Set<String>, since: Date)? {
+        guard store.recoveryNote == nil, !store.isReadOnly else { return nil }
         do {
-            if let text = try store.readSetting("icon.personas") {
-                let list = try JSONDecoder().decode([Persona].self, from: Data(text.utf8))
-                guard !list.isEmpty else { return nil }
-                return Set(list.flatMap(\.files))
+            guard let text = try store.readSetting("icon.personas") else { return nil }
+            let list = try JSONDecoder().decode([Persona].self, from: Data(text.utf8))
+            guard !list.isEmpty else { return nil }
+            var since = Date.distantPast
+            if let saved = try store.readSetting(Self.recoveryKey) {
+                guard let seconds = Double(saved), seconds.isFinite else { return nil }
+                since = Date(timeIntervalSince1970: seconds)
             }
-            var files = Set<String>()
-            if let file = try store.readSetting("icon.file") { files.insert(file) }
-            if let text = try store.readSetting("icon.poses") {
-                files.formUnion(try JSONDecoder().decode([String: String].self, from: Data(text.utf8)).values)
-            }
-            return files
+            return (Set(list.flatMap(\.files)), since)
         } catch { return nil }
     }
 
@@ -332,6 +333,10 @@ public final class Preferences {
 
     public init(store: Store) {
         self.store = store
+        // A crash can delay or skip pickUp entirely. Save the boundary before that can happen.
+        if store.recoveryNote != nil, !store.isReadOnly {
+            store.set(Self.recoveryKey, String(Date.now.timeIntervalSince1970))
+        }
         func flag(_ key: String, _ standard: Bool) -> Bool { store.setting(key).map { $0 == "1" } ?? standard }
         func decoded<T: Decodable>(_ key: String) -> T? { store.setting(key).flatMap { try? JSONDecoder().decode(T.self, from: Data($0.utf8)) } }
         if let known: [Persona] = decoded("icon.personas"), !known.isEmpty { personas = known } else {

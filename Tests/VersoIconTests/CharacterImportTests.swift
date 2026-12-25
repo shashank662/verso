@@ -369,3 +369,66 @@ extension CharacterImportTests {
         #expect(prefs.persona.sample == nil)
     }
 }
+
+extension CharacterImportTests {
+    @Test func cleanupLeavesUnfamiliarNamesAndUndoAlone() async throws {
+        pictures.replace(.done, with: source) { _ in }
+        await pictures.finishPictures()
+        let held = try #require(prefs.poses["done"])
+        prefs.poses = [:]
+        pictures.keepForUndo([held])
+        let mine = ["my drawing.psd", "idle-1234abcd.png", "hello-1234567.png", "done-12345678.png.bak",
+                    "other-12345678.png", "done-12345678.rest.png", "idle-12345678.txt", "idle-12345678.PNG"]
+        for name in mine { try Data([1]).write(to: home.icon.appending(path: name)) }
+        await pictures.tidy(now: .now.addingTimeInterval(3700))
+        #expect(try Set(FileManager.default.contentsOfDirectory(atPath: home.icon.path)) == Set(mine + [held]))
+    }
+
+    @Test func cleanupNeedsASavedListAndAllItsPictures() async throws {
+        let name = try await Controller.importPicture(source, pose: .done, into: home.icon, background: .keep).get().file
+        let url = home.icon.appending(path: name)
+        let later = Date.now.addingTimeInterval(3700)
+        await pictures.tidy(now: later)
+        #expect(FileManager.default.fileExists(atPath: url.path))
+        prefs.iconFile = "missing.png"
+        await pictures.tidy(now: later)
+        #expect(FileManager.default.fileExists(atPath: url.path))
+        prefs.iconFile = nil
+        await pictures.tidy(now: later)
+        try checkFiles()
+    }
+
+    @Test(arguments: [true, false])
+    func restoredListsProtectLaterPicturesEvenAfterAnotherStart(_ hasList: Bool) async throws {
+        let home = Home(root: self.home.root.appending(path: "recovery", directoryHint: .isDirectory))
+        let files = FileManager.default
+        do {
+            let original = try Store(home: home), prefs = Preferences(store: original)
+            if hasList { #expect(prefs.add(Persona(name: "Pip"))) }
+            try home.backUp(force: true)
+            let imports = CharacterImports(prefs, in: home.icon)
+            imports.replace(.idle, with: source) { _ in }
+            imports.replace(.done, with: source) { _ in }
+            await imports.finishPictures()
+        }
+        let before = try Set(files.contentsOfDirectory(atPath: home.icon.path))
+        #expect(before.count == 2)
+        for end in ["-wal", "-shm"] { try? files.removeItem(atPath: home.database.path + end) }
+        try Data("not a database".utf8).write(to: home.database)
+        do {
+            let restored = try Store(home: home)
+            #expect(restored.recoveryNote != nil)
+            let prefs = Preferences(store: restored)
+            #expect(prefs.add(Persona(name: "Finch")))
+            // A crash may prevent even the first clean-up from running.
+            if hasList { await CharacterImports(prefs, in: home.icon).tidy(now: .now.addingTimeInterval(3700)) }
+            #expect(try Set(files.contentsOfDirectory(atPath: home.icon.path)) == before)
+        }
+        let again = try Store(home: home)
+        #expect(again.recoveryNote == nil)
+        let prefs = Preferences(store: again)
+        #expect(prefs.persona(named: "Finch") != nil)
+        await CharacterImports(prefs, in: home.icon).tidy(now: .now.addingTimeInterval(3700))
+        #expect(try Set(files.contentsOfDirectory(atPath: home.icon.path)) == before)
+    }
+}

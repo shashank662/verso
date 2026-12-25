@@ -125,14 +125,20 @@ final class CharacterImports {
 
     /// A crash between moving the file and saving its name can leave a complete but unclaimed picture.
     func tidy(now: Date = .now) async {
-        guard let owned = prefs.knownPictures else { return }
+        guard let (owned, since) = prefs.knownPictures else { return }
+        let kept = owned.union(held.values.joined())
         await Task.detached(priority: .utility) { [home] in
             let files = FileManager.default, cutoff = now.addingTimeInterval(-3600)
             let keys: Set<URLResourceKey> = [.isRegularFileKey, .creationDateKey, .contentModificationDateKey]
             guard let urls = try? files.contentsOfDirectory(at: home, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles) else { return }
-            for url in urls where !owned.contains(url.lastPathComponent) {
-                guard let info = try? url.resourceValues(forKeys: keys), info.isRegularFile == true,
-                      let made = info.creationDate, let changed = info.contentModificationDate, max(made, changed) < cutoff else { continue }
+            let pictures = urls.filter { (try? $0.resourceValues(forKeys: keys).isRegularFile) == true }
+            guard owned.isSubset(of: pictures.map(\.lastPathComponent)) else { return }
+            for url in pictures where !kept.contains(url.lastPathComponent) {
+                guard let match = url.lastPathComponent.wholeMatch(of: /([a-z]+)-[0-9A-F]{8}(\.rest\.png|\.[a-z0-9]+)/),
+                      let pose = Pose(rawValue: String(match.1)),
+                      match.2 == Resting.mark ? pose == .idle || Pose.festive.contains(pose) : Controller.canBePicture(url),
+                      let info = try? url.resourceValues(forKeys: keys),
+                      let made = info.creationDate, made > since, let changed = info.contentModificationDate, max(made, changed) < cutoff else { continue }
                 try? files.removeItem(at: url)
             }
         }.value
