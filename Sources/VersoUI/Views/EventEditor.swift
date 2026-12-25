@@ -121,7 +121,10 @@ struct EventEditor: View {
             EventMenu(model: model, selected: book.writable.first { $0.id == fields.calendar }) { id in book.update(edit) { $0.calendar = id } }
                 .frame(maxWidth: 180, alignment: .leading)
             Spacer(minLength: 0)
-            Toggle("All day", isOn: Binding(get: { fields.allDay }, set: { yes in book.update(edit) { $0.setAllDay(yes, in: cal) } }))
+            Toggle("All day", isOn: Binding(get: { fields.allDay }, set: { yes in
+                let next = edit.settingAllDay(yes, in: cal)
+                book.update(edit) { $0 = next }
+            }))
                 .toggleStyle(SwitchStyle())
         }
         FlowLayout(spacing: 6) {

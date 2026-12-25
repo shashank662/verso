@@ -61,12 +61,20 @@ struct EventFields: Equatable, Sendable {
         }
     }
 
-    mutating func setAllDay(_ yes: Bool, in cal: Calendar) {
+    mutating func setAllDay(_ yes: Bool, in cal: Calendar, restoring times: (start: Date, end: Date)? = nil) {
         guard yes != allDay else { return }
         allDay = yes
         if yes {
             start = cal.startOfDay(for: start)
             end = max(start, cal.startOfDay(for: end - 1))
+        } else if let times {
+            func restore(_ time: Date, on day: Date) -> Date {
+                let days = cal.dateComponents([.day], from: cal.startOfDay(for: time), to: day).day ?? 0
+                return cal.date(byAdding: .day, value: days, to: time) ?? time
+            }
+            start = restore(times.start, on: start)
+            let midnight = times.end == cal.startOfDay(for: times.end)
+            end = restore(times.end, on: midnight ? cal.date(byAdding: .day, value: 1, to: end) ?? end : end)
         } else {
             start = Due(start, hasTime: false, calendar: cal).date(calendar: cal)
             end = Due(end, hasTime: false, calendar: cal).date(calendar: cal) + 3600

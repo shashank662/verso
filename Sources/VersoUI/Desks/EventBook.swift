@@ -8,6 +8,15 @@ final class EventEdit {
     let id = UUID()
     var original: Occurrence
     var fields: EventFields
+    // All-day events have no clock times. Keep them only as long as this editor is open.
+    private var times: (start: Date, end: Date)?
+    func settingAllDay(_ yes: Bool, in cal: Calendar) -> EventFields {
+        var next = fields
+        if yes && !fields.allDay { times = (fields.start, fields.end) }
+        next.setAllDay(yes, in: cal, restoring: times)
+        return next
+    }
+
     var failure: EventProblem?
     var saving = false
     var dirty: Bool { original.fields != fields }

@@ -38,6 +38,27 @@ struct EventTests {
         }
     }
 
+    @Test func allDayAndBack() throws {
+        let cal = Calendar.current.gregorian
+        let start = try #require(Due(text: "2026-12-23T14:30")).date(calendar: cal)
+        let fields = EventFields(calendar: "c", title: "Meeting", start: start, end: start + 1800)
+        let edit = EventEdit(Occurrence(id: .init(item: "one", start: start), account: "own", fields: fields))
+        edit.fields = edit.settingAllDay(true, in: cal)
+        edit.fields = edit.settingAllDay(false, in: cal)
+        #expect(!edit.dirty)
+        edit.fields = edit.settingAllDay(true, in: cal)
+        let tomorrow = try #require(cal.date(byAdding: .day, value: 1, to: start))
+        edit.fields.move(to: tomorrow, in: cal)
+        edit.fields = edit.settingAllDay(false, in: cal)
+        #expect(edit.fields.start == tomorrow && edit.fields.end == tomorrow + 1800)
+        let day = cal.startOfDay(for: start)
+        let trip = EventFields(calendar: "c", title: "Trip", start: day, end: day, allDay: true)
+        let whole = EventEdit(Occurrence(id: .init(item: "trip", start: day), account: "own", fields: trip))
+        whole.fields = whole.settingAllDay(false, in: cal)
+        #expect(whole.fields.start == Due(day, hasTime: false, calendar: cal).date(calendar: cal))
+        #expect(whole.fields.end == whole.fields.start + 3600)
+    }
+
     @Test func aConflictNeedsAnotherSave() {
         let now = Date.now
         let fields = EventFields(calendar: "c", title: "Coffee", start: now, end: now + 3600)
