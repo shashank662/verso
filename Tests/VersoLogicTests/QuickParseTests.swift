@@ -125,6 +125,14 @@ private func parser(at now: String = "2026-12-23 10:00", zone: String = "Asia/Ko
         ("standup every weekday at 9", "Standup", "2026-12-24T09:00", .weekdays),
         ("gym mon-fri 6am", "Gym", "2026-12-24T06:00", .weekdays),
         ("gym every monday to friday at 7", "Gym", "2026-12-24T07:00", .weekdays),
+        ("rent every year on 18 January", "Rent", "2027-01-18", .yearly(month: 1, day: 18)),
+        ("pay sip on 10 every month", "Pay sip", "2027-01-10", .monthly(day: 10)),
+        ("pay rent every month on 10", "Pay rent", "2027-01-10", .monthly(day: 10)),
+        ("pick kids from school every monday", "Pick kids from school", "2026-12-28", .weekly),
+        ("every monday from 4 jan swim", "Swim", "2027-01-04", .weekly),
+        ("class every monday from 4 jan", "Class", "2027-01-04", .weekly),
+        ("class every monday from 4 jan at 10am", "Class", "2027-01-04T10:00", .weekly),
+        ("class every day starting 4 jan", "Class", "2027-01-04", .daily),
         ("pay rent on the 1st every month", "Pay rent", "2027-01-01", .monthly(day: 1)),
         ("pay rent on the 1st of every month", "Pay rent", "2027-01-01", .monthly(day: 1)),
         ("pay rent every month on the 1st", "Pay rent", "2027-01-01", .monthly(day: 1)),
@@ -150,6 +158,10 @@ private func parser(at now: String = "2026-12-23 10:00", zone: String = "Asia/Ko
 
     /// Numbers and words that look a bit like dates. Nothing may be found, and nothing may be missing from the title.
     @Test(arguments: [
+        "pay rent every month end", "meeting first monday of every month", "take vitamin every day till 5 jan", "gym every alternate monday",
+        "gym every second monday at 9", "meeting every week on monday and thursday at 9",
+        "gym every monday and thursday at 7", "gym every monday, thursday at 7", "class every monday from 5 jan", "water every 2 days at 6",
+        "take pills daily at 8 until friday", "class every monday from 31 feb", "class every day from 31 feb", "pay on 32 every month", "meet every month on the first monday",
         "buy 2 shirts", "read chapter 5", "fix bug 404", "sat on the chair", "march to work", "may the force be with you", "update to 5.2", "update to 5.2.26", "pay 500",
         "call 9876543210", "call 1800 202 6161", "second draft", "2 may be enough", "fix 24/7 support", "buy 1/2 kg paneer", "pay 1/2 of the bill", "read page 3/4", "score was 30/40", "party 31/2",
         "watch clip at 45:30", "mount 10.0.0.0/24", "meet on the 2nd floor", "call bank for the 2nd time", "notes for 10th class", "wait for 3rd party", "look at 3 flats", "meet at 5 star hotel",
@@ -364,6 +376,7 @@ private func parser(at now: String = "2026-12-23 10:00", zone: String = "Asia/Ko
     }
 
     @Test(arguments: [
+        "Gym every monday and thursday at 7", "Class every monday from 4 jan", "Take vitamin every day till 5 jan", "Standup every weekday at 10:30am",
         "Fix the tomorrow page", "Show banner on friday for all users", "Crash from friday build", "Standup at 9 fails to load", "Show due today badge", "Back up database every night", "Sync data every friday",
         "Email digest every week", "Login blocked by 3rd party cookies", "Session expires after 30 minutes of inactivity", "Session expires in 30 minutes", "Retry failed jobs after 5 minutes",
         "Standup moved to 10:30",

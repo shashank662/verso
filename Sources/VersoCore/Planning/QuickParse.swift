@@ -321,9 +321,14 @@ public struct QuickParse {
                 break
             }
         }
-        if task { found.day = findDeadline(in: &words) }
-        else { findDate(in: &words, &found) }
-        let result = task ? (found.day, Repeat.never) : settle(found)
+        if task {
+            // A task has no repeat menu. Don't turn the time of a repeat into a one-off deadline.
+            guard !has(Self.recurrence, in: words), let due = findDeadline(in: &words) else { return (nil, .never) }
+            text = words
+            return (due, .never)
+        }
+        findDate(in: &words, &found)
+        let result = settle(found)
         if result.0 != nil { text = words }
         return result
     }
@@ -331,6 +336,7 @@ public struct QuickParse {
     private func findDate(in text: inout String, _ found: inout Found) {
         if findHeadStart(in: &text, &found) { return }
         findRhythm(in: &text, &found)
+        guard acceptsRhythm(in: &text, &found) else { found = Found(); return }
         findDelay(in: &text, &found)
         guard found.moment == nil else { return }
         if found.day == nil { findDay(in: &text, &found) }
@@ -382,6 +388,13 @@ public struct QuickParse {
 
     // MARK: How often
 
+    private static let ordinal = #"(?:first|second|third|fourth|last|\d{1,2}(?:st|nd|rd|th)?)"#
+    private static let recurrence = #"\b(?:every|each)\s(?:(?:alternate|other|\#(ordinal))\s)?(?:\#(weekday)|day|week|month|year|weekday|weekend|hour|minute|\#(part))s?\b"#
+
+    private func has(_ pattern: String, in text: String) -> Bool {
+        Self.regex(pattern)?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    }
+
     private func findRhythm(in text: inout String, _ found: inout Found) {
         let every = "(?:every|each)\\s"
         func take(_ pattern: String, _ read: ([String?]) -> Found?) -> Bool {
@@ -390,18 +403,40 @@ public struct QuickParse {
             return true
         }
         func monthly(_ groups: [String?]) -> Found? {
-            guard let day = Int(groups[1] ?? ""), (1...31).contains(day) else { return nil }
+            guard let day = Int(groups[1] ?? groups[2] ?? ""), (1...31).contains(day) else { return nil }
             return Found(day: nextMonthly(day), repeats: .monthly, dayOfMonth: day)
         }
+        let numbered = #"(?:(?:on|by)\s(?:the\s)?(\d{1,2})(?:st|nd|rd|th)?|(?:the\s)?\#(Self.nth))"#
         _ = take(#"(?:\#(every)mon(?:day)?\s?(?:to|through|-|–)\s?fri(?:day)?|mon-fri|(?:on\s)?weekdays)"#) { _ in Found(repeats: .weekdays) }
-            || take(#"(?:(?:on|by)\s)?(?:the\s)?\#(Self.nth)(?:\sof)?\s\#(every)month"#, monthly)
-            || take(#"(?:\#(every)month|monthly)\s(?:(?:on|by)\s)?(?:the\s)?\#(Self.nth)"#, monthly)
+            || take(#"\#(numbered)(?:\sof)?\s\#(every)month"#, monthly)
+            || take(#"(?:\#(every)month|monthly)\s\#(numbered)"#, monthly)
             || take(#"(?:(?:on|by)\s)?\#(every)\#(Self.nth)(?:\sof\s(?:the|every|each)\smonth|\#(Self.notCounting))"#, monthly)
             || take(#"(?:(?:on|from|starting)\s)?\#(every)(day|morning|afternoon|evening|night|weekday|weekend|week|month|year|\#(Self.weekday))s?"#) { rhythm($0[1]) }
             || take(#"(?:on\s)?\#(Self.fullWeekday)s"#) { rhythm($0[1]) }
             || take("(daily|weekly|monthly|yearly|annually)") { rhythm($0[1]) }
             // One word is a common slip, but "everyday shoes" are not bought every day.
             || take(#"everyday(?=\s(?:at|by|in|from|before|after|around|\d+|\#(Self.part))\b|\s@|\#(Self.end))"#) { _ in Found(repeats: .daily) }
+    }
+
+    /// A repeat has one start, no end and at most one chosen weekday. Check what is still there
+    /// before looking for a day, or "until Friday" becomes the first Friday.
+    private func acceptsRhythm(in text: inout String, _ found: inout Found) -> Bool {
+        func left(_ pattern: String) -> Bool { has(pattern, in: text) }
+        if left(Self.recurrence) { return false }
+        guard found.repeats != nil else { return true }
+        let ordinal = Self.ordinal
+        if left(#"\b(?:until|till|through|ending|ends)\b|\x03\s(?:end|start)\b"#)
+            || left(#"(?:\x03|\b\#(Self.weekday)s?)(?:,?\s(?:and|or|&)\s|,\s?)\#(Self.weekday)s?\b"#)
+            || left(#"\b(?:\#(Self.weekday)|end|last\sday)\s(?:of\s)?\x03|\x03\s(?:on\s)?(?:the\s)?\#(ordinal)\s\#(Self.weekday)\b"#)
+            || found.repeats == .monthly && left(#"\b(?:on|by)\s(?:the\s)?\#(ordinal)\s\x03|\x03\s(?:on|by)\s(?:the\s)?\#(ordinal)\b"#) { return false }
+        guard left(#"\b(?:from|starting)\s(?!\#(Self.anyTime))(?:\d|\#(Self.month)\b|\#(Self.nearDay)\b|\#(Self.weekday)\b)"#) else { return true }
+        var start = Found()
+        findDay(in: &text, &start, starting: true)
+        guard let first = start.day else { return false }
+        if let day = found.day, found.repeats == .weekly, first.daysAway(from: day.startOfDay(calendar: calendar), calendar: calendar) % 7 != 0 { return false }
+        if let requested = found.dayOfMonth, first.day != requested { return false }
+        found.day = first
+        return true
     }
 
     private func rhythm(_ word: String?) -> Found? {
@@ -460,10 +495,12 @@ public struct QuickParse {
         ]
     }
 
-    private func findDay(in text: inout String, _ found: inout Found) {
+    private func findDay(in text: inout String, _ found: inout Found, starting: Bool = false) {
+        // "From" introduces a repeat’s start even when the title comes after the date.
+        let lead = starting ? #"(?:from|starting)\s"# : ""
         let rules = dayRules, days = "(?:\(Self.nearDay)|\(rules.map(\.pattern).joined(separator: "|")))"
         func take<T>(_ pattern: String, _ read: ([String?]) -> T?) -> T? {
-            guard let (range, value) = look(for: Self.from + Self.notAfter + pattern, in: text, read) else { return nil }
+            guard let (range, value) = look(for: Self.from + Self.notAfter + lead + pattern, in: text, read) else { return nil }
             // "25 dec to 2 jan" starts on the 25th. The words stay, because there is nowhere else to keep the end.
             let isRange = look(for: #"^\s?(?:to|till|until|through|–|—|-)\s?"# + days + Self.to, in: String(text[range.upperBound...])) { _ in true } != nil
             if !isRange { remove(range, from: &text, leaving: Self.when) }
