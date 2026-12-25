@@ -25,16 +25,16 @@ enum WrapUp {
 
     /// `handled` is the last day it was asked or answered.
     static func isTime(now: Date, minutes: Int, handled: String, snoozedUntil: Date?, calendar: Calendar, choices: CalendarChoices = .init()) -> Bool {
-        guard calendar.isWorkday(now), !skips(now, calendar, choices) else { return false }
         // "In 15 minutes" is about that evening. Left over from another day, it must not stand in the way of today's question.
         if let snoozedUntil, handled == day(now, calendar), now < snoozedUntil.addingTimeInterval(patience) { return now >= snoozedUntil }
+        guard calendar.isWorkday(now), !skips(now, calendar, choices) else { return false }
         let start = start(on: now, minutes: minutes, calendar: calendar)
         return handled != day(now, calendar) && now >= start && now < start.addingTimeInterval(patience)
     }
 
     /// When to look next. Never in the past.
     static func next(after now: Date, minutes: Int, handled: String, snoozedUntil: Date?, calendar: Calendar, choices: CalendarChoices = .init()) -> Date {
-        if let snoozedUntil, snoozedUntil > now, !skips(snoozedUntil, calendar, choices) { return snoozedUntil }
+        if let snoozedUntil, snoozedUntil > now { return snoozedUntil }
         if isTime(now: now, minutes: minutes, handled: handled, snoozedUntil: snoozedUntil, calendar: calendar, choices: choices) { return now.addingTimeInterval(lookAgain) }
         for ahead in 0..<8 {
             guard let day = calendar.date(byAdding: .day, value: ahead, to: now) else { continue }

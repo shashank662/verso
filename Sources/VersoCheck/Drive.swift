@@ -1308,7 +1308,7 @@ enum Drive {
         controller.notes.first?.choices.first { $0.title == "In 15 minutes" }?.action()
         controller.notes.first.map { note in controller.dismiss(note) }
         expect(!asks, "it can wait")
-        let next = WrapUp.next(after: .now, minutes: prefs.wrapUpMinutes, handled: prefs.wrappedUpDay, snoozedUntil: Date.now.addingTimeInterval(900), calendar: calendar)
+        let next = WrapUp.next(after: .now, minutes: prefs.wrapUpMinutes, handled: prefs.wrappedUpDay, snoozedUntil: controller.wrapUpSnooze, calendar: calendar)
         expect(abs(next.timeIntervalSinceNow - 900) < 2, "for fifteen minutes")
 
         controller.wrapUp()
@@ -1319,8 +1319,29 @@ enum Drive {
         expect(!asks && controller.wrapUpSnooze == nil, "turning off the evening question takes it and its snooze away")
         controller.wrapUp()
         expect(asks, "asking by hand still works")
-        controller.notes.forEach(controller.dismiss)
+        func waitForQuestion(_ why: String) {
+            guard let note = controller.notes.first(where: \.isWrapUp) else { return expect(false, why) }
+            note.choices.first { $0.title == "In 15 minutes" }?.press { controller.dismiss(note) }
+            guard let until = controller.wrapUpSnooze else { return expect(false, why) }
+            expect(!asks && (controller.ringTimer?.fireDate ?? .distantFuture) <= until.addingTimeInterval(1), "the timer waits at most fifteen minutes")
+            controller.lookAtClock(now: until.addingTimeInterval(1))
+            expect(asks == calendar.isDate(until, inSameDayAs: .now), why)
+        }
+        waitForQuestion("a question asked by hand comes back with the switch off, until midnight")
         prefs.wrapsUp = true
+        let today = Due(.now, hasTime: false, calendar: calendar)
+        prefs.calendarChoices.daysOff = [DayOff(today, through: today, title: "Afternoon", part: .second)!]
+        await pause()
+        controller.wrapUp()
+        controller.lookAtClock()
+        expect(asks, "an afternoon off leaves the list opened by hand in place")
+        waitForQuestion("it comes back on an afternoon off too")
+        controller.lookAtClock()
+        expect(asks == calendar.isDate(Date.now.addingTimeInterval(900), inSameDayAs: .now), "it stays open after coming back")
+        let saturday = at(26, 12)
+        expect(WrapUp.isTime(now: saturday, minutes: 1140, handled: "2026-12-26", snoozedUntil: saturday, calendar: calendar), "a snooze can end on Saturday")
+        prefs.calendarChoices.daysOff = []
+        controller.notes.forEach(controller.dismiss)
         await pause()
 
         // Closing out
