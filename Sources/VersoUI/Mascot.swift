@@ -53,9 +53,8 @@ public final class MascotLayer: CALayer {
         return found
     }
 
-    /// Pin the same little gift or lamp as the other characters carry to the golden thread around his back.
     func wear(_ pose: Pose) {
-        guard let parts, let name = Cast.steps(for: pose).last?.thing, let image = Cast.things(for: [pose])[name] else { return }
+        guard let parts, let image = Keepsake(pose)?.draw() else { return }
         let pin = CALayer(), side = 23 * parts.unit
         pin.contents = image
         pin.contentsGravity = .resizeAspect
