@@ -22,6 +22,12 @@ let arguments = Array(CommandLine.arguments.dropFirst())
 let app = NSApplication.shared
 // Can never become the active app, so whoever is using this Mac keeps their focus. Only the real-keyboard test may.
 app.setActivationPolicy(arguments.first == "realkeys" ? .accessory : .prohibited)
+if arguments == ["quit-on-signal"] {
+    let delegate = Quitting()
+    app.delegate = delegate
+    withExtendedLifetime(delegate) { app.run() }
+    exit(1)
+}
 app.mainMenu = VersoApp.menu()
 VersoApp.keepItSimple()
 

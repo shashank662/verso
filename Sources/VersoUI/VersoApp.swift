@@ -57,15 +57,21 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
     }
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
-        // Being told to stop from outside, by an update or when logging out, ends the app properly, with everything saved.
-        for number in [SIGTERM, SIGINT] {
+        signals = Self.quitOnSignal()
+        controller?.start()
+    }
+
+    static func quitOnSignal() -> [any DispatchSourceSignal] {
+        [SIGTERM, SIGINT].map { number in
             signal(number, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
-            source.setEventHandler { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+            source.setEventHandler {
+                // AppKit can wait for a save in a nested run loop. Leave the main queue free for the reply.
+                RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+            }
             source.resume()
-            signals.append(source)
+            return source
         }
-        controller?.start()
     }
 
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {

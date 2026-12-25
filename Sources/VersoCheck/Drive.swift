@@ -1274,6 +1274,7 @@ enum Drive {
 
     /// "Logging out? Check and close out your tasks before leaving."
     static func leaving() async throws {
+        try await quittingDuringAnUpdate()
         try await typingAtSeven()
         let controller = try await makeController(demo: false)
         controller.start()

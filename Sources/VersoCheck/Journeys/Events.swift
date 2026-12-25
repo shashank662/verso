@@ -99,7 +99,45 @@ extension PretendCalendars: EventSource {
     }
 }
 
+/// A delayed reply needs the main queue even while AppKit is waiting for it.
+@MainActor final class Quitting: NSObject, NSApplicationDelegate {
+    private var signals: [any DispatchSourceSignal] = []
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        signals = VersoApp.quitOnSignal()
+        print("ready")
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        Task {
+            try? await Task.sleep(for: .milliseconds(100))
+            print("reply")
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+}
+
 extension Drive {
+    static func quittingDuringAnUpdate() async throws {
+        let child = Process(), pipe = Pipe()
+        child.executableURL = Bundle.main.executableURL
+        child.arguments = ["quit-on-signal"]
+        child.standardOutput = pipe
+        try child.run()
+        defer { if child.isRunning { kill(child.processIdentifier, SIGKILL) } }
+        let output = pipe.fileHandleForReading
+        var listener = pollfd(fd: output.fileDescriptor, events: Int16(POLLIN), revents: 0)
+        await eventually("the child listens for an update") { poll(&listener, 1, 0) > 0 }
+        guard listener.revents != 0, output.availableData == Data("ready\n".utf8) else { return expect(false, "ready to quit") }
+        guard child.isRunning else { return expect(false, "the child waits for a signal") }
+        child.terminate()
+        await eventually("an update can wait for a save and still quit", seconds: 4) { !child.isRunning }
+        if !child.isRunning {
+            expect(child.terminationStatus == 0 && output.readDataToEndOfFile() == Data("reply\n".utf8), "AppKit received the reply")
+        }
+    }
+
     static func events() async throws {
         let controller = try await makeController(demo: false, line: PretendLine()), mac = PretendCalendars()
         defer { finish(controller) }
