@@ -56,6 +56,12 @@ extension Store {
         let recheck = fresh || old.every != watch.every || old.headerVersion != watch.headerVersion || (old.paused && !watch.paused)
         if recheck { postponed[watch.id] = nil }
         var state = fresh ? WatchState() : old.state
+        // Different hours don't change which mail counts. What waited until after work may be due now.
+        if case .mail(let address, var picks) = old.source, case .mail(let other, let next) = watch.source,
+           address.lowercased() == other.lowercased(), old.rule == watch.rule {
+            picks.profile = next.profile
+            if picks == next { state = old.state }
+        }
         // Changing the switch leaves pipelines and to-dos alone.
         if fresh, let forge = old.source.forge, forge == watch.source.forge, old.source.address == watch.source.address, old.rule == watch.rule {
             state = old.state

@@ -45,6 +45,20 @@ final class MailWatchTests: HomeTest {
         #expect(try Store(home: home).alerts.map(\.watchID) == [other])
     }
 
+    @Test func anyTimeInsteadOfAfterWork() async throws {
+        let (store, engine, _) = try rig()
+        defer { engine.stop() }
+        engine.opens = { watch in if case .mail(_, let picks) = watch.source, picks.profile == .personal { .now.addingTimeInterval(3600) } else { nil } }
+        engine.start()
+        await eventually("the first look") { store.watches[0].state.value == "Nothing new" }
+        inbox.arrive("From this morning")
+        var watch = store.watches[0]
+        watch.source = .mail(address: "anna@example.com", picks: MailPicks())
+        #expect(store.updateWatch(watch))
+        await eventually("(it looks)") { store.watches[0].state.value == "1 important mail" }
+        #expect(said.all == [["From this morning"]], "it is taken for known, without a word: \(store.watches[0].state.seenItems ?? [])")
+    }
+
     @Test func aNewMailIsToldOnce() async throws {
         let (store, engine, id) = try rig()
         defer { engine.stop() }

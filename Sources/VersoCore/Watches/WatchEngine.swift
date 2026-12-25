@@ -190,7 +190,7 @@ public final class WatchEngine {
             let planned = watch.checkedAt.map { next.timeIntervalSince($0) } ?? watch.every
             let slack = min(30, max(0, min(planned, watch.every)) * 0.1)
             // Further ahead than any wait gets: it was booked while the clock was wrong.
-            let isNonsense = next > now.addingTimeInterval(3 * max(watch.every, 86400))
+            let isNonsense = (watch.checkedAt ?? .distantPast) > now || next > now.addingTimeInterval(3 * max(watch.every, 86400))
             if next <= now.addingTimeInterval(slack) || isNonsense { queue.append((watch.id, false)) }
         }
         pump()

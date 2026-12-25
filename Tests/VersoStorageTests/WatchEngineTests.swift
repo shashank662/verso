@@ -95,6 +95,16 @@ final class WatchEngineTests: HomeTest {
         #expect(again.said.all == [["Moved changed"]])
     }
 
+    @Test func bookedWithAWrongClock() async throws {
+        let store = try openStore(), server = try TestServer { _ in .text(#"{"v":1}"#) }
+        let engine = WatchEngine(store: store, checker: Checker(onlineProbe: server.url("/probe")), secrets: MemorySecrets())
+        defer { engine.stop() }
+        let id = try #require(store.addWatch(name: "Value", source: .json(url: server.url("/v"), path: "v"), rule: .changes, every: 60))
+        store.record(id, state: WatchState(), draft: nil, next: .now + 2 * 86400 + 60, now: .now + 2 * 86400)
+        engine.start()
+        await eventually("it checks after the clock is put right") { !server.requests.isEmpty }
+    }
+
     @Test func theTimerChecksOnItsOwn() async throws {
         let rig = try rig()
         defer { rig.engine.stop() }
