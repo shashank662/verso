@@ -28,8 +28,10 @@ struct CharacterColours: Hashable, Codable, Sendable {
                 light += dark ? 0.01 : -0.01
             }
         }
-        // Late can’t be mistaken for an ordinary date, even with a red accent.
-        let late = legible(dark ? 0.72 : 0.52, dark ? 0.17 : 0.2, highlight.isRed ? 350 : 22)
+        // Use the red farther from the accent so a late date stands out.
+        let crimson = 350.0, scarlet = 22.0
+        let red = highlight.distance(to: crimson) > highlight.distance(to: scarlet) ? crimson : scarlet
+        let late = legible(dark ? 0.72 : 0.52, dark ? 0.17 : 0.2, red)
         let good = legible(dark ? 0.78 : 0.5, 0.15, highlight.distance(to: 145) > 25 ? 150 : 175)
         let warn = legible(dark ? 0.80 : 0.53, 0.14, highlight.distance(to: 75) > 28 ? 65 : 48)
         return Palette.Side(ground: paper, raised: raised, hover: hover,

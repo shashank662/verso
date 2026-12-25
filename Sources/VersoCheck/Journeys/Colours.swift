@@ -119,7 +119,15 @@ extension Drive {
         controller.start()
         await model.findLocalCharacters()
         guard let choice = model.characterThemes.first(where: { $0.name == "Robin" }) else { return expect(false, "an unchosen folder has a theme") }
+        let menu = ColourMenu(model: model) {}
+        expect(menu.isSelected(nil), "the colours follow the figure at first")
+        prefs.chooseTheme(.tokyoNight)
+        expect(!menu.isSelected(nil), "another theme leaves the colour menu clear")
         prefs.chooseColours(choice)
+        expect(menu.isSelected(choice), "the menu ticks the kept colours")
+        prefs.chooseTheme(.tokyoNight)
+        expect(!menu.isSelected(choice), "a saved pin stays unticked under another theme")
+        prefs.chooseTheme(.character)
         await eventually("a guest lends its colours without moving in") { Look.shared.palette == choice.palette && prefs.personas.count == 1 }
         try Data(##"{"colours":{"accent":"#00CC33"}}"##.utf8).write(to: folder.appending(path: "character.json"))
         await model.findLocalCharacters()

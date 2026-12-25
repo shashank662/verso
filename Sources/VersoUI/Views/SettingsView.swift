@@ -419,8 +419,12 @@ struct ColourMenu: View {
         .padding(6).frame(width: 264).background(Theme.raised)
     }
 
+    func isSelected(_ choice: CharacterTheme?) -> Bool {
+        model.prefs.theme == .character && choice?.name == model.prefs.pinned?.name
+    }
+
     private func option(_ choice: CharacterTheme?) -> some View {
-        let selected = choice?.name == model.prefs.pinned?.name
+        let selected = isSelected(choice)
         let title = choice?.name ?? "Whoever is here"
         return Button {
             model.prefs.chooseColours(choice)

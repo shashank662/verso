@@ -47,6 +47,21 @@ extension CharacterColourTests {
         #expect(CharacterColours.sample(draw(96, 96) { $0.box(rgb(0x3066bb), 0, 0, 2, 24) }).accent == 0x3066bb)
     }
 
+    @Test func lateStandsOutFromEveryAccent() {
+        for hue in 0..<360 {
+            let accent = Oklab(lightness: 0.6, hue: Double(hue) * .pi / 180, chroma: 0.2).rgb
+            let tones = Tones(CharacterTheme(name: "Sample", colours: .init(ground: 0x555555, accent: accent)).palette)
+            for side in [tones.light, tones.dark] {
+                let a = Oklab(0xff000000 | side.accent), b = Oklab(0xff000000 | side.late)
+                #expect(hypot(hypot(a.a - b.a, a.b - b.b), a.lightness - b.lightness) >= 0.05, "Hue \(hue)")
+                #expect(Contrast.ratio(side.late, side.hover) >= 4.5)
+                for surface in [side.ground, side.raised] {
+                    #expect(Contrast.ratio(side.late, Contrast.mix(surface, side.late, Contrast.labelTint)) >= 4.5)
+                }
+            }
+        }
+    }
+
     @Test func bothHalvesReadOnAllThreeSurfaces() {
         let pairs = CharacterTraits.defaults.values.compactMap { traits -> CharacterColours? in
             guard let ground = traits.ground, let accent = traits.accent else { return nil }
