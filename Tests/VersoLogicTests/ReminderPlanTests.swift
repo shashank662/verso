@@ -111,7 +111,7 @@ import Testing
             }
             for ring in rings {
                 // macOS is given only the parts, and has to arrive at the same moment.
-                #expect(ring.parts.timeZone == nil && ring.parts.calendar == nil)
+                #expect(ring.parts.timeZone == nil && ring.parts.calendar?.identifier == .gregorian)
                 // Only a snooze into the second of two equal hours can't be told apart from the first.
                 let isSecond = [1800.0, 3600].contains { wall(ring.date - $0, c) == wall(ring.date, c) }
                 #expect(c.date(from: ring.parts).map { abs($0.timeIntervalSince(ring.date)) < 1 } == true || isSecond)

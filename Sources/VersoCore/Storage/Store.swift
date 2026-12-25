@@ -8,7 +8,11 @@ import Observation
 public final class Store {
     @ObservationIgnored public let home: Home
     @ObservationIgnored let db: Database
-    @ObservationIgnored public var calendar = Calendar.autoupdatingCurrent
+    @ObservationIgnored private var systemCalendar = Calendar.autoupdatingCurrent
+    public var calendar: Calendar {
+        get { systemCalendar.gregorian }
+        set { systemCalendar = newValue }
+    }
     /// Set when the database had to be restored from a backup, so the user can be told.
     @ObservationIgnored public let recoveryNote: String?
     /// A newer Verso made this database. Leave it and any work waiting for it untouched.

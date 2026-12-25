@@ -69,6 +69,7 @@ struct DueEditor: View {
             }
             .font(Theme.body)
         }
+        .environment(\.calendar, calendar)
         .padding(14).frame(width: 300)
     }
 

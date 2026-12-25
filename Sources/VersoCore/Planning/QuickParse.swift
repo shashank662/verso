@@ -18,18 +18,17 @@ public struct QuickParse {
     }
 
     let now: Date
-    let calendar: Calendar
-    /// Whether 3/4 means 3 April (most of the world) or March 4 (US).
-    let dayFirst: Bool
+    private let systemCalendar: Calendar
+    var calendar: Calendar { systemCalendar.gregorian }
+    private let locale: Locale
     /// Everybody known so far, so that "@anna" becomes Anna Berg. nil while tasks have no person, and then an "@" is only an "@".
     let people: [String]?
 
-    public init(now: Date = .now, calendar: Calendar = .current, locale: Locale = .current, people: [String]? = nil) {
+    public init(now: Date = .now, calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent, people: [String]? = nil) {
         self.now = now
-        self.calendar = calendar
+        systemCalendar = calendar
+        self.locale = locale
         self.people = people
-        let order = DateFormatter.dateFormat(fromTemplate: "Md", options: 0, locale: locale) ?? "d/M"
-        dayFirst = (order.firstIndex(of: "d") ?? order.startIndex) < (order.firstIndex(of: "M") ?? order.endIndex)
     }
 
     // MARK: Entry points
@@ -748,6 +747,8 @@ public struct QuickParse {
 
     /// 3/4 or 3/4/26, read the way this country writes it.
     private func inOrder(_ first: String?, _ second: String?, year: String?) -> Due? {
+        let order = DateFormatter.dateFormat(fromTemplate: "Md", options: 0, locale: locale) ?? "d/M"
+        let dayFirst = (order.firstIndex(of: "d") ?? order.startIndex) < (order.firstIndex(of: "M") ?? order.endIndex)
         let (day, month) = dayFirst ? (first, second) : (second, first)
         guard let year else { return Int(month ?? "").flatMap { upcoming(day: day, month: $0) } }
         return valid(year.count == 2 ? "20" + year : year, month, day)

@@ -304,6 +304,42 @@ final class HistoryTests: HomeTest {
         #expect(store.reminders.first?.due?.text == next)
     }
 
+    @Test(arguments: [Calendar.Identifier.gregorian, .buddhist, .persian, .islamicUmmAlQura, .indian, .hebrew])
+    func remindersSurviveEveryCalendar(_ id: Calendar.Identifier) throws {
+        let store = try openStore()
+        var system = Calendar(identifier: id)
+        system.locale = Locale(identifier: "en_GB")
+        system.firstWeekday = 3
+        system.timeZone = try #require(TimeZone(identifier: "Asia/Kolkata"))
+        store.calendar = system
+        let local = store.calendar
+        #expect(local.identifier == .gregorian && local.timeZone == system.timeZone)
+        #expect(local.firstWeekday == system.firstWeekday && local.locale == system.locale)
+        let start = try #require(Due(text: "2026-12-23T10:00")).date(calendar: local)
+        for offset in 1...400 {
+            let due = Due(start + days(Double(offset)), hasTime: false, calendar: local)
+            try #require(Due(text: due.text) == due)
+        }
+        let typed = QuickParse(now: start, calendar: system, locale: Locale(identifier: "en_GB")).reminder("dentist 25/12/2027 at 5pm")
+        #expect(typed.due?.text == "2027-12-25T17:00")
+        #expect(try home.backUp(now: start, calendar: system, force: true))
+        #expect(home.backupFiles().contains { $0.lastPathComponent == "verso-2026-12-23.sqlite" })
+    }
+
+    @Test(arguments: [(Calendar.Identifier.persian, 1406, 2, 31), (.islamicUmmAlQura, 1449, 2, 29), (.buddhist, 2571, 2, 29)])
+    func aSavedDateIsStillThere(_ id: Calendar.Identifier, _ year: Int, _ month: Int, _ day: Int) throws {
+        let store = try openStore(), system = Calendar(identifier: id)
+        let date = try #require(system.date(from: DateComponents(year: year, month: month, day: day, hour: 17)))
+        store.calendar = system
+        let due = Due(date, hasTime: true, calendar: store.calendar), now = date - days(1)
+        store.addReminder(title: "Pay", due: due, now: now)
+        let saved = try openStore()
+        #expect(saved.reminders.first?.due == due)
+        let ring = try #require(ReminderPlan.rings(for: saved.reminders, now: now, calendar: saved.calendar).first)
+        #expect(ring.date == date)
+        #expect(ring.parts.calendar?.identifier == .gregorian)
+    }
+
     @Test func reminders() throws {
         let store = try openStore()
         #expect(store.addReminder(title: " ") == nil)

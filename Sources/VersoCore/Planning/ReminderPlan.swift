@@ -34,7 +34,7 @@ public enum ReminderPlan {
         for reminder in reminders {
             func add(_ date: Date) {
                 var parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: date)
-                parts.calendar = nil
+                parts.calendar = calendar
                 let stamp = String(format: "%04d%02d%02dT%02d%02d%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0, parts.hour ?? 0, parts.minute ?? 0, parts.second ?? 0)
                 // The wording is part of the id, so an edited reminder replaces its old notification.
                 let wording = WatchJudge.fingerprint(reminder.title + "\u{0}" + reminder.notes).prefix(8)

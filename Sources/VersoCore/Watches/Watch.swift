@@ -228,7 +228,7 @@ public enum WatchJudge {
             if watch.rule == .outage { draft = recovered(watch, &state, now) }
             clearProblem(&state)
         case .found(let seen):
-            draft = found(seen, watch, &state, previousText, now, opened, calendar)
+            draft = found(seen, watch, &state, previousText, now, opened, calendar.gregorian)
         case .down(let reason, _):
             let wasReported = state.problemReported
             draft = failed(reason, isOutage: watch.rule == .outage, watch, &state, now)

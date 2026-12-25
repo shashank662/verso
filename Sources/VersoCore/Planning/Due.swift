@@ -118,6 +118,18 @@ public struct Due: Hashable, Sendable, Comparable {
 }
 
 public extension Calendar {
+    /// Stored dates use Gregorian years and months. Keep the Mac’s language, week and time zone,
+    /// even when its own calendar counts years differently.
+    var gregorian: Calendar {
+        guard identifier != .gregorian else { return self }
+        var result = Calendar(identifier: .gregorian)
+        result.locale = locale
+        result.timeZone = timeZone
+        result.firstWeekday = firstWeekday
+        result.minimumDaysInFirstWeek = minimumDaysInFirstWeek
+        return result
+    }
+
     /// Monday to Friday, whatever the region calls a weekend. (In India the system only counts Sunday.)
     func isWorkday(_ date: Date) -> Bool { (2...6).contains(component(.weekday, from: date)) }
 }
