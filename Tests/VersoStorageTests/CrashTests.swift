@@ -46,6 +46,18 @@ final class CrashTests: HomeTest {
         #expect(try FileManager.default.contentsOfDirectory(atPath: home.backups.path).filter { $0.hasSuffix(".partial") } == [])
     }
 
+    /// A program that is being started keeps whatever is open for a moment, the lock of the last backup included.
+    @Test func aBackupWaitsForTheLastOneToLetGo() async throws {
+        let store = try openStore()
+        store.addIdea("kept")
+        let other = Darwin.open(home.backups.path, O_RDONLY)
+        #expect(flock(other, LOCK_EX | LOCK_NB) == 0)
+        let backup = Task.detached { [home] in try home.backUp(force: true) }
+        try await Task.sleep(for: .milliseconds(150))
+        Darwin.close(other)
+        #expect(try await backup.value && home.backupFiles().count == 1)
+    }
+
     @Test func aBackupFromAWrongClockIsNotTheNewest() throws {
         let store = try openStore()
         store.addIdea("three months ago")

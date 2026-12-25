@@ -257,8 +257,14 @@ public final class Database {
         let folder = Darwin.open(URL(filePath: destination).deletingLastPathComponent().path, O_RDONLY | O_CLOEXEC)
         guard folder >= 0 else { throw DatabaseError(code: SQLITE_IOERR, message: "could not start the backup") }
         defer { Darwin.close(folder) }
-        // A disk that has no locks still gets its backups.
-        guard flock(folder, LOCK_EX | LOCK_NB) == 0 || errno != EWOULDBLOCK else { throw DatabaseError(code: SQLITE_BUSY, message: "a backup is already in progress") }
+        // A disk that has no locks still gets its backups. A program that is just being started holds on to the lock of the last backup
+        // for a moment, so one look is not enough.
+        var looks = 0
+        while flock(folder, LOCK_EX | LOCK_NB) != 0, errno == EWOULDBLOCK {
+            looks += 1
+            guard looks < 100 else { throw DatabaseError(code: SQLITE_BUSY, message: "a backup is already in progress") }
+            usleep(20_000)
+        }
         guard access(partial, F_OK) != 0 else { throw DatabaseError(code: SQLITE_BUSY, message: "a backup is already in progress") }
         defer { unlink(partial) }
         code = sqlite3_exec(source, "VACUUM INTO '\(partial.replacingOccurrences(of: "'", with: "''"))'", nil, nil, nil)
