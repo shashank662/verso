@@ -690,6 +690,16 @@ enum Drive {
         controller.toggleCapture()
         expect(controller.pill?.isOpen != true, "a stopped recorder stays away")
         await eventually("ready to finish later") { store.reminders.first?.title.lowercased() == "water plants" && store.reminders.first?.due != nil }
+
+        let menu = controller.iconWindow.icon.makeMenu()
+        menu.items.firstIndex { $0.title == "Hide for an hour" }.map(menu.performActionForItem)
+        model.voice.state = .recording(since: .now)
+        model.voice.onChange(true)
+        expect(controller.pill?.isOpen == true && !controller.iconWindow.isVisible, "a recording still has controls while the figure is hidden")
+        model.voice.state = .blocked
+        if let pill = controller.pill { expect(await Hands(window: pill).sees("Verso isn’t allowed"), "the microphone warning stays visible too") }
+        model.voice.dismissProblem()
+        await eventually("only the recorder goes away") { controller.pill?.isOpen != true && !controller.iconWindow.isVisible }
         finish(controller)
     }
 

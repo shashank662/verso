@@ -1376,7 +1376,7 @@ public final class Controller {
 
     /// Shows the recorder next to the icon while the panel is closed.
     private func updatePill() {
-        guard voice.state != .idle, panel?.isOpen != true, capture?.isOpen != true, iconWindow.isVisible, !iconWindow.icon.isHeld else {
+        guard !isStopped, voice.state != .idle, panel?.isOpen != true, capture?.isOpen != true, !iconWindow.icon.isHeld else {
             guard let pill, pill.isOpen else { return }
             pill.leave()
             showNote()
