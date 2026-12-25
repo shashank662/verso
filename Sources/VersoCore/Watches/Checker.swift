@@ -170,19 +170,19 @@ public struct Checker: Sendable {
             switch answer {
             case .failure(let refusal): return refusal.result
             case .success(let now) where now.content.currentUser?.username == name:
-                let observed = Date.now
-                let pending = GitLab.pending(now.content, known: memory == nil ? nil : known.seenItems, server: server)
-                var steps: [String: Pin.Pipeline] = [:], asked = Set<String>()
+                let observed = Date.now, served = now.date ?? observed
+                let pending = GitLab.pending(now.content, known: memory == nil ? nil : known.seenItems, server: server, parents: memory?.following(at: served) ?? [])
+                var steps: [String: Pin.Pipeline] = [:], asked = Set<String>(), deleted = Set<String>()
                 for start in stride(from: 0, to: min(pending.count, GitLab.perLook), by: GitLab.stepsPerQuestion) {
                     let part = Array(pending[start...].prefix(GitLab.stepsPerQuestion))
                     guard retry == nil, let question = GitLab.steps(part) else { break }
                     asked.formUnion(part.map(\.id))
-                    guard let reply = try? await GitLab.jobReply(question, server: server, get: get), (200..<300).contains(reply.status), let found = GitLab.steps(reply.body) else { break }
+                    guard let reply = try? await GitLab.jobReply(question, server: server, get: get), (200..<300).contains(reply.status), let found = GitLab.steps(reply.body, for: part, deleted: &deleted) else { break }
                     for pipeline in part { steps[pipeline.id] = found[pipeline.id] }
                 }
                 let changed = enabled ? GitLab.changed(now.content, memory) : []
                 let comments = await notes(Array(changed.prefix(GitLab.commentBatch)), server: server, user: name, get: get)
-                var finding = GitLab.finding(now.content, server: server, memory: memory, isWhole: now.isWhole, served: now.date ?? .now, pending: memory == nil ? [] : Set(pending.filter { !$0.known }.map(\.id)), asked: asked, steps: steps, comments: comments, enabled: enabled)
+                var finding = GitLab.finding(now.content, server: server, memory: memory, isWhole: now.isWhole, served: served, pending: memory == nil ? [] : Set(pending.filter { !$0.known }.map(\.id)), asked: asked, deleted: deleted, steps: steps, comments: comments, enabled: enabled)
                 finding.retryAfter = retry
                 for i in finding.conversations.indices { finding.conversations[i].observed = now.date == nil ? finding.conversations[i].served : observed }
                 return GitLab.gives(away: token, finding) ? .unreadable("Its answer can’t be used") : .found(finding)

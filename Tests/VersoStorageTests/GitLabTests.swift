@@ -331,8 +331,15 @@ struct GitLabTests {
         }
         let hangs = await first { serve("RUNNING", finished: (Date.now - GitLab.followUp - 60).formatted(.iso8601)) }
         #expect(hangs?.title == "quiz: pipeline passed, still deploying to production" && hangs?.level == .info)
-        let there = await first { serve("RUNNING", beside: #"{"name":"deploy-prod","status":"SUCCESS","kind":"BUILD"},"#) }
+        let other = Clock(server)
+        server.answer { _ in .text(Self.answer([])) }
+        await other.look()
+        let deploy = #"{"name":"deploy-prod","status":"SUCCESS","kind":"BUILD"},"#
+        serve("RUNNING", beside: deploy)
+        let there = await other.look().alert
         #expect(there?.title == "quiz: deployed to production" && there?.level == .good)
+        serve("SUCCESS", beside: deploy)
+        #expect(await other.look().alert == nil, "a test finishing later does not announce the deployment again")
     }
 
     @Test func asksForTheStepsOfFiveAtMost() throws {
@@ -769,5 +776,132 @@ extension GitLabTests {
         }
         #expect(said == (another ? ["Asha assigned you a merge request"] : []) + ["Asha approved “Keep the timer”"])
         #expect(watch.state.gitlab?.lastTodo == (another ? 10 : 9))
+    }
+
+    /// The parent's updatedAt never changes, even when its child finishes days later.
+    @Test(arguments: [4, 25, 3 * 24 * 60]) func manualChildStartedLater(_ minutes: Int) async throws {
+        let start = Date(timeIntervalSince1970: 1_766_484_000), end = start + 30
+        let server = try TestServer { _ in .text(Self.answer([]), headers: ["Date": Self.header(start)]) }
+        let clock = Clock(server)
+        await clock.look()
+        let parent = Self.pipeline(7, "SUCCESS", finished: end.formatted(.iso8601))
+        func look(_ minute: Int, _ child: String) async throws -> AlertDraft? {
+            let now = end + Double(minute * 60)
+            let after = try #require(clock.watch.state.gitlab?.askedAt) - GitLab.overlap
+            server.answer { request in
+                if request.path.contains("recent") {
+                    #expect(request.path.removingPercentEncoding?.contains(after.formatted(.iso8601)) == true)
+                    return .text(Self.answer(after <= end ? [parent] : []), headers: ["Date": Self.header(now)])
+                }
+                #expect(request.path.removingPercentEncoding?.contains(#"project(fullPath: "web/quiz")"#) == true)
+                if child.isEmpty { return .text("", status: 503) }
+                let steps = parent.replacing(#""nodes":[]"#, with: #""nodes":[{"name":"deploy-prod","status":"SUCCESS","kind":"BRIDGE","downstreamPipeline":{"status":"\#(child)"}}]"#)
+                return .text(#"{"data":{"p0":{"pipeline":\#(steps)}}}"#)
+            }
+            return await clock.look().alert
+        }
+        #expect(try await look(1, "MANUAL")?.title == "quiz: deploy-prod waits to be started")
+        if minutes > 15 { #expect(try await look(18, "MANUAL") == nil) }
+        #expect(try await look(minutes, "RUNNING") == nil)
+        #expect(try await look(minutes + 1, "") == nil)
+        let result = try await look(minutes + 5, minutes == 25 ? "SUCCESS" : "FAILED")
+        #expect(result?.title == (minutes == 25 ? "quiz: deployed to production" : "quiz: deploy to production failed"))
+        #expect(result?.body == "Fix the timer" && result?.link?.hasSuffix("/web/quiz/-/pipelines/7") == true)
+        let before = server.requests.count
+        #expect(try await look(minutes + 30, "FAILED") == nil)
+        #expect(server.requests.count == before + 1)
+    }
+
+    @Test(arguments: ["RUNNING", "SCHEDULED"]) func aChildOutlivesTheHour(_ status: String) async throws {
+        let start = Date(timeIntervalSince1970: 1_766_484_000)
+        let server = try TestServer { _ in .text(Self.answer([]), headers: ["Date": Self.header(start)]) }
+        let clock = Clock(server)
+        await clock.look()
+        let parent = Self.pipeline(7, "SUCCESS", finished: start.formatted(.iso8601))
+        func serve(_ seconds: Double, _ child: String) {
+            server.answer { request in
+                if request.path.contains("recent") {
+                    return .text(Self.answer(seconds <= GitLab.followUp ? [parent] : []), headers: ["Date": Self.header(start + seconds)])
+                }
+                let steps = parent.replacing(#""nodes":[]"#, with: #""nodes":[{"name":"deploy-prod","status":"SUCCESS","kind":"BRIDGE","downstreamPipeline":{"status":"\#(child)"}}]"#)
+                return .text(#"{"data":{"p0":{"pipeline":\#(steps)}}}"#)
+            }
+        }
+        serve(60, status)
+        #expect(await clock.look().alert == nil)
+        serve(GitLab.followUp, status)
+        let first = await clock.look().alert
+        #expect(first?.title == (status == "RUNNING" ? "quiz: pipeline passed, still deploying to production" : "quiz: deploy-prod is scheduled"))
+        serve(GitLab.followUp + 120, "RUNNING")
+        #expect(await clock.look().alert == nil)
+        serve(GitLab.followUp + 240, "FAILED")
+        #expect(await clock.look().alert?.title == "quiz: deploy to production failed")
+        #expect(await clock.look().alert == nil)
+    }
+
+    @Test func rememberedParentsHaveLimits() async throws {
+        let start = Date(timeIntervalSince1970: 1_766_484_000)
+        let server = try TestServer { _ in .text(Self.answer([]), headers: ["Date": Self.header(start)]) }
+        let clock = Clock(server)
+        await clock.look()
+        func serve(_ time: Date, _ ids: [Int], deleted: Bool = false) {
+            server.answer { request in
+                if request.path.contains("recent") {
+                    return .text(Self.answer(ids.map { Self.pipeline($0, "SUCCESS", finished: (start + Double($0)).formatted(.iso8601)) }), headers: ["Date": Self.header(time)])
+                }
+                let matches = (request.path.removingPercentEncoding ?? "").matches(of: /Ci::Pipeline\/(\d+)/)
+                #expect(matches.count <= GitLab.stepsPerQuestion)
+                let parts = matches.enumerated().map { i, match in
+                    if deleted { return #""p\#(i)":{"pipeline":null}"# }
+                    return #""p\#(i)":{"pipeline":{"id":"gid://gitlab/Ci::Pipeline/\#(match.1)","status":"SUCCESS","jobs":{"nodes":[{"name":"deploy-prod","kind":"BRIDGE","status":"SUCCESS","downstreamPipeline":{"status":"MANUAL"}}]}}}"#
+                }
+                return .text("{\"data\":{\(parts.joined(separator: ","))}}")
+            }
+        }
+        serve(start + 60, [1])
+        await clock.look()
+        serve(start + 180, Array(2...11))
+        await clock.look()
+        func asked() async -> [String] {
+            let before = server.requests.count
+            _ = await clock.look()
+            return server.requests.dropFirst(before).flatMap { request in
+                (request.path.removingPercentEncoding ?? "").matches(of: /Ci::Pipeline\/(\d+)/).map { String($0.1) }
+            }
+        }
+        serve(start + 2000, [])
+        let kept = await asked()
+        #expect(kept.count == 10 && !kept.contains("1"))
+        serve(start + 2100, Array(12...31))
+        let newest = await asked()
+        #expect(newest.count == GitLab.perLook && newest.allSatisfy { (Int($0) ?? 0) >= 12 })
+        serve(start + 8 * 86400, [])
+        #expect(await asked().isEmpty)
+        serve(start + 8 * 86400 + 120, [32])
+        await clock.look()
+        serve(start + 8 * 86400 + 240, [], deleted: true)
+        #expect(await asked() == ["32"])
+        #expect(await asked().isEmpty)
+    }
+
+    @Test func savedParents() throws {
+        let old = #"{"account":"sam","projects":[],"lastTodo":7}"#
+        var memory = try JSONDecoder().decode(GitLabMemory.self, from: Data(old.utf8))
+        #expect(memory.parents == nil && memory.lastTodo == 7)
+        let id = "gid://gitlab/Ci::Pipeline/7", start = Date(timeIntervalSince1970: 1_766_484_000)
+        memory.parents = [.init(id: id, project: "web/quiz", name: "Questions", since: start)]
+        #expect(try JSONDecoder().decode(GitLabMemory.self, from: JSONEncoder().encode(memory)) == memory)
+        var finding = Finding(value: "")
+        finding.gitlab = memory
+        for field in [id, "web/quiz", "Questions"] { #expect(GitLab.gives(away: field, finding)) }
+        for text in [#"{"data":{}}"#, #"{"data":{"p0":{}}}"#, #"{"data":{"p0":{"pipeline":null}},"errors":[{}]}"#] {
+            var deleted = Set<String>()
+            _ = GitLab.steps(Data(text.utf8), for: [(id, "web/quiz", true)], deleted: &deleted)
+            #expect(deleted.isEmpty)
+        }
+        var deleted = Set<String>()
+        let partial = #"{"data":{"p0":{"pipeline":{"id":"\#(id)","status":"SUCCESS","jobs":{"nodes":[]}}}},"errors":[{"path":["p0","pipeline","jobs"]}]}"#
+        let steps = GitLab.steps(Data(partial.utf8), for: [(id, "web/quiz", true)], deleted: &deleted)
+        #expect(steps?[id] == nil && deleted.isEmpty)
     }
 }

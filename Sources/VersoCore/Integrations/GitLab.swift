@@ -35,6 +35,15 @@ public struct GitLabMemory: Hashable, Codable, Sendable {
     var waiting: [String]?
     /// The first unanswered question about each pipeline's steps, in server time.
     var held: [String: Date]?
+    /// A child can finish days after its parent has stopped appearing in updatedAfter.
+    struct Parent: Hashable, Codable, Sendable {
+        let id: String, project: String, name: String, since: Date
+    }
+    var parents: [Parent]?
+
+    func following(at time: Date) -> [Parent] {
+        (parents ?? []).filter { time.timeIntervalSince($0.since) < GitLab.parentLifetime }
+    }
 }
 
 /// The user's own pipelines and to-dos on a GitLab server.
@@ -152,38 +161,58 @@ public enum GitLab {
     private static func number(_ id: String) -> Int { id.split(separator: "/").last.flatMap { Int($0) } ?? 0 }
 
     private static func all(_ content: Answer.Content) -> [(String, Answer.Pipeline)] { content.projects.flatMap { project in (project.pipelines?.all ?? []).map { (project.name ?? "GitLab", $0) } } }
-    /// What came in last is said first.
-    private static func finished(_ content: Answer.Content) -> [(String, Answer.Pipeline)] { all(content).filter { ["SUCCESS", "FAILED", "MANUAL"].contains($0.1.status) }.sorted { ($0.1.finishedAt ?? "") > ($1.1.finishedAt ?? "") } }
+    /// A remembered parent can be missing from the list. Its steps include the pipeline itself.
+    private static func finished(_ content: Answer.Content, parents: [GitLabMemory.Parent] = [], steps: [String: Pin.Pipeline] = [:]) -> [(String, Answer.Pipeline)] {
+        var list = all(content)
+        if !parents.isEmpty {
+            let listed = Set(list.map { $0.1.id })
+            for parent in parents where !listed.contains(parent.id) {
+                guard let result = steps[parent.id], let status = result.status else { continue }
+                list.append((parent.name, Answer.Pipeline(id: parent.id, status: status, ref: result.ref, duration: nil,
+                                                          finishedAt: result.finishedAt, path: result.path, commit: result.commit)))
+            }
+        }
+        return list.filter { ["SUCCESS", "FAILED", "MANUAL"].contains($0.1.status) }.sorted { ($0.1.finishedAt ?? "") > ($1.1.finishedAt ?? "") }
+    }
     /// When it is run again, or a step of it, it finishes at another time.
     private static func id(_ pipeline: Answer.Pipeline) -> String { "\(number(pipeline.id))-\(pipeline.status)-\(pipeline.finishedAt ?? "")" }
     private static func root(_ server: String) -> String { Fetcher.webURL(server).map { "\($0.scheme ?? "https")://\($0.host() ?? "")\($0.port.map { ":\($0)" } ?? "")" } ?? server }
 
     typealias Pending = (id: String, project: String, known: Bool)
 
+    private static func project(_ pipeline: Answer.Pipeline, root: String, server: String) -> String? {
+        let id = number(pipeline.id)
+        guard id > 0, pipeline.id == "gid://gitlab/Ci::Pipeline/\(id)",
+              let path = pipeline.path, let link = try? Pin.link(root + path, server: server), link.lookup != nil else { return nil }
+        return link.pin.project
+    }
+
     /// Only pipelines we can ask about should wait for a reply.
-    static func pending(_ content: Answer.Content, known: [String]?, server: String) -> [Pending] {
+    static func pending(_ content: Answer.Content, known: [String]?, server: String, parents: [GitLabMemory.Parent] = []) -> [Pending] {
         let seen = Set(known ?? []), root = root(server)
+        let following = Set(parents.map(\.id))
         // Learn even the first waiting step, so that we recognise the second one.
-        let list = finished(content).filter { known != nil || $0.1.status == "MANUAL" }
-        // Never let a long-standing approval crowd out a new finish.
-        let pending = list.filter { !seen.contains(id($0.1)) } + list.filter { $0.1.status == "MANUAL" && seen.contains(id($0.1)) }
-        var count = 0
-        return pending.compactMap { _, pipeline in
+        let list = finished(content).filter { !following.contains($0.1.id) && (known != nil || $0.1.status == "MANUAL") }
+        // Never let a long-standing approval or a remembered parent crowd out a new finish.
+        var result = [Pending](), manual = [Pending]()
+        for (_, pipeline) in list {
             let known = seen.contains(id(pipeline))
-            guard !known || count < perLook else { return nil }
-            guard let path = pipeline.path, let link = try? Pin.link(root + path, server: server),
-                  link.lookup != nil, pipeline.id.wholeMatch(of: /gid:\/\/gitlab\/Ci::Pipeline\/\d+/) != nil else { return nil }
-            count += 1
-            return (pipeline.id, link.pin.project, known)
+            guard !known || pipeline.status == "MANUAL", let path = project(pipeline, root: root, server: server) else { continue }
+            if known { manual.append((pipeline.id, path, true)) }
+            else { result.append((pipeline.id, path, false)) }
         }
+        for parent in parents where result.count < perLook { result.append((parent.id, parent.project, true)) }
+        return result + manual.prefix(max(0, perLook - result.count))
     }
 
     /// So many finished ones are looked into at once. After a night there can be more than a few.
     static let perLook = 20, stepsPerQuestion = 5
     /// Nobody waits longer than this for steps that don't come.
     static let patience: TimeInterval = 900
-    /// Nor longer than this for the pipeline that a trigger has started.
+    /// After an hour, say how far the child got and keep looking for its result.
     static let followUp: TimeInterval = 3600
+    static let parentLimit = 10
+    static let parentLifetime: TimeInterval = 7 * 86400
 
     /// A finish beyond this check's limit waits too, but its clock only starts when we ask.
     static func waits(_ id: String, since: Date?, asked: Bool, served: Date, held: inout [String: Date]) -> Bool {
@@ -231,20 +260,44 @@ public enum GitLab {
         return parts.isEmpty ? nil : "{ \(parts.joined(separator: " ")) }"
     }
 
-    /// The answer to that, by the id of the pipeline. nil if it isn't one. What GitLab knows nothing about is missing from it.
-    static func steps(_ body: Data) -> [String: Pin.Pipeline]? {
-        struct Reply: Decodable { struct Project: Decodable { var pipeline: Pin.Pipeline? }; var data: [String: Project?]? }
-        guard let data = (try? JSONDecoder().decode(Reply.self, from: body))?.data else { return nil }
-        return Dictionary(data.values.compactMap { project -> (String, Pin.Pipeline)? in
-            guard let pipeline = project?.pipeline, let id = pipeline.id, let jobs = pipeline.jobs?.nodes, !jobs.contains(where: { $0 == nil }) else { return nil }
-            return (id, pipeline)
-        }) { first, _ in first }
+    /// Only an explicit null without errors means a parent is gone. A missing alias is worth another look.
+    static func steps(_ body: Data, for batch: [Pending], deleted: inout Set<String>) -> [String: Pin.Pipeline]? {
+        struct Reply: Decodable { var data: [String: [String: Pin.Pipeline?]?]?, errors: [Answer.Problem]? }
+        guard let reply = try? JSONDecoder().decode(Reply.self, from: body), let data = reply.data else { return nil }
+        let partial = reply.errors?.isEmpty == false
+        let reliable = partial ? aliases(body) : nil
+        var steps = [String: Pin.Pipeline]()
+        for (i, request) in batch.enumerated() {
+            let key = "p\(i)"
+            guard let project = data[key] else { continue }
+            if partial, reliable?[key] == nil, request.known || reliable != nil { continue }
+            guard let pipeline = project?["pipeline"] ?? nil else {
+                if !partial, project == nil || project?.keys.contains("pipeline") == true { deleted.insert(request.id) }
+                continue
+            }
+            guard pipeline.id == request.id, let jobs = pipeline.jobs?.nodes, !jobs.contains(where: { $0 == nil }) else { continue }
+            steps[request.id] = pipeline
+        }
+        return steps
+    }
+
+    private enum Child { case manual, active }
+
+    private static func unfinished(_ steps: Pin.Pipeline?) -> Child? {
+        var child: Child?
+        for job in steps?.jobs?.all ?? [] where job.kind == "BRIDGE" {
+            if job.outcome == "MANUAL" { return .manual }
+            if active.contains(job.outcome) || job.outcome == "SCHEDULED" { child = .active }
+        }
+        return child
     }
 
     /// Sums up an answer: how things stand, and everything in it that is worth an alert once.
     /// A batch can answer for just some of the pipelines we asked about.
-    static func finding(_ content: Answer.Content, server: String, memory: GitLabMemory?, isWhole: Bool, served: Date, pending: Set<String> = [], asked: Set<String> = [], steps: [String: Pin.Pipeline] = [:], comments: [String: [Remark]] = [:], enabled: Bool = true) -> Finding {
-        let root = root(server), projects = content.projects, finished = finished(content)
+    static func finding(_ content: Answer.Content, server: String, memory: GitLabMemory?, isWhole: Bool, served: Date, pending: Set<String> = [], asked: Set<String> = [], deleted: Set<String> = [], steps: [String: Pin.Pipeline] = [:], comments: [String: [Remark]] = [:], enabled: Bool = true) -> Finding {
+        let root = root(server), projects = content.projects
+        var parents = memory?.following(at: served) ?? []
+        let finished = finished(content, parents: parents, steps: steps)
         let todos = content.currentUser?.todos?.all ?? []
         var running = all(content).count { active.contains($0.1.status) }
         let failed = finished.filter { $0.1.status == "FAILED" }.map(\.1)
@@ -281,18 +334,34 @@ public enum GitLab {
             let key = id(pipeline)
             if waits(key, since: memory?.held?[key], asked: asked.contains(pipeline.id), served: served, held: &held) { waiting.insert(pipeline.id) }
         }
-        // A successful trigger can finish long before the deployment. Keep the parent's
-        // finish new until there's a verdict, even when the parent itself never changes again.
-        for (_, pipeline) in finished where pipeline.status == "SUCCESS" && pending.contains(pipeline.id) {
-            guard let known = steps[pipeline.id], let end = Forge.date(pipeline.finishedAt), served.timeIntervalSince(end) < followUp,
-                  known.jobs?.all.contains(where: { $0.kind == "BRIDGE" && (active.contains($0.outcome) || $0.outcome == "SCHEDULED") }) == true,
-                  Pin.judge(known).word != "Deployed" else { continue }
-            waiting.insert(pipeline.id)
-            running += 1
-        }
         let legacy = needsOlderFields(server)
-        let news = finished.filter { !waiting.contains($0.1.id) }.map { news(about: $1, in: $0, root, steps[$1.id], legacy: legacy) }
-            + todos.filter { number($0.id) > last && !doubles($0) && !isKnown($0, by: failed) }.map(news)
+        var updates = [News]()
+        for (name, pipeline) in finished where !waiting.contains(pipeline.id) {
+            let result = steps[pipeline.id]
+            let following = parents.contains { $0.id == pipeline.id }
+            if following {
+                // A missed question or a partial list must not turn an unfinished deployment into a pass.
+                guard let result, result.status != nil, result.jobs?.pageInfo?.hasNextPage != true,
+                      result.jobs?.all.contains(where: \.unseen) != true else { continue }
+            }
+            if let child = unfinished(result), let result {
+                if pipeline.status == "SUCCESS", child == .active, let end = Forge.date(pipeline.finishedAt), served.timeIntervalSince(end) < followUp,
+                   Pin.judge(result).word != "Deployed" {
+                    running += 1
+                    if !following { waiting.insert(pipeline.id) }
+                    continue
+                }
+                // Starting a previously announced child isn't a second result.
+                if following && child == .active { continue }
+                if !following, let path = project(pipeline, root: root, server: server) {
+                    parents.append(.init(id: pipeline.id, project: path, name: Pin.clean(name, 60), since: served))
+                }
+            } else if following {
+                parents.removeAll { $0.id == pipeline.id }
+            }
+            updates.append(news(about: pipeline, in: name, root, result, legacy: legacy))
+        }
+        let news = updates + todos.filter { number($0.id) > last && !doubles($0) && !isKnown($0, by: failed) }.map(news)
         var details: [Detail] = []
         if running > 0 { details.append(Detail("Running now", "\(running)")) }
         details.append(Detail("Waiting for you", todos.isEmpty ? "nothing" : todos.count == 1 ? "1 to-do" : "\(todos.count) to-dos"))
@@ -303,6 +372,8 @@ public enum GitLab {
         var new = GitLabMemory(account: content.currentUser?.username ?? "")
         new.askedAt = isEverything && waiting.isEmpty ? served : memory?.askedAt
         new.held = held.isEmpty ? nil : held
+        parents.removeAll { deleted.contains($0.id) }
+        new.parents = parents.isEmpty ? nil : Array(parents.suffix(parentLimit))
         new.lastTodo = max(memory?.lastTodo ?? 0, through)
         if enabled {
             if complete {
@@ -385,10 +456,12 @@ public enum GitLab {
         }
         var item = News(id: id(pipeline), alert: alert)
         item.outstanding = outstanding
-        // A manual child can finish without a change to the parent's status or timestamp.
-        let manualChild = pipeline.status == "SUCCESS" && steps?.jobs?.all.contains { $0.kind == "BRIDGE" && $0.outcome == "MANUAL" } == true
-        if manualChild { item.id += "-MANUAL" }
-        if pipeline.status == "MANUAL" || manualChild, let jobs = steps?.jobs, jobs.pageInfo?.hasNextPage != true {
+        // The parent's timestamp doesn't change. Reserve its plain ID for the verdict.
+        // Tests still running after a confirmed deployment don't change that verdict.
+        let child = unfinished(steps)
+        if child == .manual { item.id += "-MANUAL" }
+        else if child == .active, verdict?.word != "Deployed" { item.id += "-RUNNING" }
+        if pipeline.status == "MANUAL" || child == .manual, let jobs = steps?.jobs, jobs.pageInfo?.hasNextPage != true {
             let names = jobs.all.filter { $0.outcome == "MANUAL" }.map(\.name).sorted()
             if !names.isEmpty {
                 item.waitingStep = WatchJudge.fingerprint(names.joined(separator: "\n"))
@@ -437,6 +510,7 @@ public enum GitLab {
             if has(request.title) || has(request.project) || has(request.number) || has(request.link) || has(request.key) || change.remarks.contains(where: has)
                 || change.approvals?.contains(where: { has($0.user) || has($0.name) || has($0.text) }) == true { return true }
         }
+        if finding.gitlab?.parents?.contains(where: { has($0.id) || has($0.project) || has($0.name) }) == true { return true }
         if finding.gitlab?.held?.keys.contains(where: has) == true || finding.github?.held?.keys.contains(where: has) == true { return true }
         if finding.gitlab?.waiting?.contains(where: has) == true || finding.github?.waiting?.contains(where: has) == true { return true }
         if finding.github?.following?.contains(where: { has($0.project) }) == true || finding.github?.remaining?.contains(where: has) == true { return true }
