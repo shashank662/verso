@@ -235,18 +235,11 @@ extension Store {
         if done != nil { remindersChanged() }
     }
 
-    /// Take the intersection again in case the list or the work hours changed since the page was drawn.
-    private func onPage(_ page: Set<Int>, except waiting: Set<Int>) -> Set<Int> {
-        Set(alerts.compactMap { alert in
-            guard page.contains(alert.id), alert.watchID.map(waiting.contains) != true else { return nil }
-            return alert.id
-        })
-    }
-
     public func markAlertsSeen(butOf waiting: Set<Int> = []) { markAlertsSeen(on: Set(alerts.map(\.id)), butOf: waiting) }
 
     public func markAlertsSeen(on page: Set<Int>, butOf waiting: Set<Int> = []) {
-        let ids = onPage(page, except: waiting).intersection(alerts.lazy.filter { !$0.seen }.map(\.id))
+        // The list or the work hours may have changed since the page was drawn.
+        let ids = Set(alerts.lazy.filter { !$0.seen && page.contains($0.id) && $0.watchID.map(waiting.contains) != true }.map(\.id))
         guard !ids.isEmpty else { return }
         let saved = write { try db.run("UPDATE alerts SET seen = 1 WHERE id IN (SELECT value FROM json_each(?))", Self.json(ids)) }
         // An older alert must stay on the page long enough to be read.
@@ -261,9 +254,12 @@ extension Store {
     public func clearAlerts(butOf waiting: Set<Int> = []) { clearAlerts(on: Set(alerts.map(\.id)), butOf: waiting) }
 
     public func clearAlerts(on page: Set<Int>, butOf waiting: Set<Int> = []) {
-        let ids = onPage(page, except: waiting)
-        guard !ids.isEmpty else { return }
-        write { try db.run("DELETE FROM alerts WHERE id IN (SELECT value FROM json_each(?))", Self.json(ids)); try loadAlerts() }
+        guard !page.isEmpty else { return }
+        // A newer alert may have pushed one of these off the recent list. It was on the page, so it goes with the others.
+        write {
+            try db.run("DELETE FROM alerts WHERE id IN (SELECT value FROM json_each(?)) AND \(Self.availableAlerts)", Self.json(page), availableWatchIDs(except: waiting))
+            try loadAlerts()
+        }
     }
 
     /// If a watch could not be read, neither could its privacy rules. Leave its alerts untouched until it can be read again.

@@ -158,7 +158,8 @@ final class WatchStoreTests: HomeTest {
         }
         #expect(store.alerts.contains { $0.id == down.id })
         let page = Set(store.alerts.map(\.id))
-        let later = try #require(store.record(site, state: WatchState(), draft: AlertDraft(title: "Back up", body: "")))
+        // The newest of all pushes an old one off the recent list, which still goes with its page.
+        let later = try #require(store.record(site, state: WatchState(), draft: AlertDraft(title: "Back up", body: ""), now: thisSecond + 90))
         store.markAlertsSeen(on: page)
         #expect(store.alerts.first { $0.id == later.id }?.seen == false)
         store.clearAlerts(on: page)
