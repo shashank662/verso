@@ -97,6 +97,8 @@ public final class Controller {
     struct NewerDatabase: Error {}
 
     init(home: Home, notifier: any Notifier, secrets: any Secrets, pushover: any PhoneLine, line: (any AssistantLine)? = nil, mail: (any MailLine)? = nil, notion: Notion? = nil, isTest: Bool = false) throws {
+        // Warm the small signed catalogue while the database opens. No picture is needed at launch.
+        Task.detached(priority: .userInitiated) { _ = CharacterTraits.defaults }
         store = try Store(home: home)
         // Reading an archive is safe. Running reminders, cleanup or sync against it requires a compatible app.
         guard !store.isReadOnly else { throw NewerDatabase() }
@@ -465,7 +467,10 @@ public final class Controller {
         observe({ [$0.prefs.staysWhenLocked] }) { if !$0.prefs.staysWhenLocked { $0.lockScreen.hide() } }
         iconWindow.icon.mayHop = allowsMotion
         observe({ [$0.prefs.motion] }) { $0.motionChanged() }
-        observe({ [$0.prefs.theme, $0.prefs.appearance, $0.prefs.accentFromIcon, $0.prefs.opacity] }) { $0.applyLook() }
+        observe({ controller in
+            let prefs = controller.prefs
+            return [prefs.theme, prefs.appearance, prefs.accentFromIcon, prefs.opacity, prefs.theme == .character ? controller.model.characterTheme : nil]
+        }) { $0.applyLook() }
         observe({ [$0.prefs.usesBubble, $0.prefs.hasSound] }) { $0.planReminders(rebuild: true) }
         observe({ [$0.prefs.wrapsUp] }) { controller in
             if !controller.prefs.wrapsUp {
@@ -766,8 +771,17 @@ public final class Controller {
     /// Theme, light or dark, and accent.
     private func applyLook() {
         let wasSolid = Look.shared.isSolid
-        Look.shared.use(prefs.theme, opacity: Glass.opacity(chosen: prefs.opacity))
-        let accent = (prefs.accentFromIcon ? iconAccent?.checked(on: Look.shared.tones) : nil) ?? Look.shared.accent
+        let palette = model.palette
+        if palette.id == .character, palette != Look.shared.palette, allowsMotion {
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = 0.18
+            for window in [panel, capture, pill, welcome, bubble] where window?.isOpen == true {
+                window?.contentView?.layer?.add(fade, forKey: "colours")
+            }
+        }
+        Look.shared.use(palette, opacity: Glass.opacity(chosen: prefs.opacity))
+        let accent = (prefs.theme != .character && prefs.accentFromIcon ? iconAccent?.checked(on: Look.shared.tones) : nil) ?? Look.shared.accent
         if model.accent != accent { model.accent = accent }
         let appearance: NSAppearance? = switch prefs.appearance {
         case .system: nil
@@ -776,7 +790,10 @@ public final class Controller {
         }
         if NSApp.appearance != appearance { NSApp.appearance = appearance }
         Look.shared.use(isDark: NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
-        for window in [panel, capture, pill, welcome] { if wasSolid != Look.shared.isSolid { window?.layGlass() } else { window?.surface?.repaint() } }
+        for window in [panel, capture, pill, welcome] {
+            window?.surface?.accent = accent
+            if wasSolid != Look.shared.isSolid { window?.layGlass() } else { window?.surface?.repaint() }
+        }
         if let balloon = bubble?.balloon {
             balloon.accent = accent
             balloon.tint = showing?.tint.map { NSColor($0) }
@@ -831,6 +848,13 @@ public final class Controller {
         return (frames, isResting, accent)
     }
 
+    /// The character theme is ready when the selection changes. Don't redraw the panel
+    /// again when its picture finishes decoding, or when a festive outfit arrives.
+    private func useIconAccent(_ accent: Accent?) {
+        iconAccent = accent
+        if prefs.theme != .character && prefs.accentFromIcon { applyLook() }
+    }
+
     private func loadIcon() {
         guard !isStopped else { return }
         smoothing?.stop()
@@ -844,8 +868,7 @@ public final class Controller {
             shownFile = nil
             faceIcon(animated: false)
             fitBubble()
-            iconAccent = nil
-            applyLook()
+            useIconAccent(nil)
             if voice.isRecording, !iconWindow.isPerforming { perform([.listening], else: nil) }
             return
         }
@@ -874,8 +897,7 @@ public final class Controller {
                 iconWindow.icon.showMascot()
                 shownFile = nil
                 faceIcon(animated: false)
-                iconAccent = nil
-                applyLook()
+                useIconAccent(nil)
                 say(SpeechNote(title: "Your icon couldn’t be opened", text: "Its file may be damaged, so I’m standing in for it.", lasts: 6))
                 return
             }
@@ -885,8 +907,7 @@ public final class Controller {
             planMoves()
             faceIcon(animated: false)
             fitBubble()
-            iconAccent = loaded.accent
-            applyLook()
+            useIconAccent(loaded.accent)
             if voice.isRecording, !iconWindow.isPerforming { perform([.listening], else: nil) }
         }
     }

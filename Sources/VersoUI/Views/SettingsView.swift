@@ -106,16 +106,9 @@ struct SettingsView: View {
                     }
                 }
                 section("Theme") {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 126), spacing: 10)], spacing: 10) {
-                        ForEach(Palette.all) { palette in
-                            ThemeCard(palette: palette, isOn: prefs.theme == palette.id) {
-                                prefs.theme = palette.id
-                                // A named theme is chosen for its colours. Verso's own is made to go with the icon.
-                                prefs.accentFromIcon = palette.id == .verso
-                            }
-                        }
-                    }
-                    Text(Palette.named(prefs.theme).credit.map { "\(Palette.named(prefs.theme).note) \($0)." } ?? Palette.named(prefs.theme).note)
+                    ThemeChoices(model: model)
+                    let chosen = model.palette
+                    Text(chosen.credit.map { "\(chosen.note) \($0)." } ?? chosen.note)
                         .font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
                     row("Light or dark") {
                         FilterChip(title: "Follow macOS", isOn: prefs.appearance == .system) { prefs.appearance = .system }
@@ -123,7 +116,7 @@ struct SettingsView: View {
                         FilterChip(title: "Dark", isOn: prefs.appearance == .dark) { prefs.appearance = .dark }
                     }
                     GlassRows(prefs: prefs)
-                    if prefs.iconFile != nil {
+                    if prefs.theme != .character, prefs.iconFile != nil {
                         row("Highlight colour") {
                             FilterChip(title: "From the theme", isOn: !prefs.accentFromIcon) { prefs.accentFromIcon = false }
                             FilterChip(title: "From my icon", isOn: prefs.accentFromIcon) { prefs.accentFromIcon = true }
@@ -375,6 +368,78 @@ private struct GlassRows: View {
     }
 }
 
+struct ThemeChoices: View {
+    let model: AppModel
+    @State private var choosing = false
+
+    var body: some View {
+        let prefs = model.prefs
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 126), spacing: 10)], spacing: 10) {
+            ThemeCard(palette: model.characterPalette, isOn: prefs.theme == .character) {
+                prefs.chooseTheme(.character)
+            }
+            .overlay(alignment: .bottomTrailing) {
+                Button { choosing = true } label: {
+                    Image(systemName: "chevron.down.circle").font(Theme.body).foregroundStyle(Theme.ink2)
+                        .frame(width: 24, height: 22).contentShape(.rect)
+                }
+                .buttonStyle(.plain).accessibilityLabel("Choose whose colours to use")
+                .help("Choose whose colours to use")
+                .popover(isPresented: $choosing, arrowEdge: .trailing) {
+                    ColourMenu(model: model) { choosing = false }
+                }
+            }
+            ForEach(Palette.all) { palette in
+                ThemeCard(palette: palette, isOn: prefs.theme == palette.id) { prefs.chooseTheme(palette.id) }
+            }
+        }
+    }
+}
+
+struct ColourMenu: View {
+    let model: AppModel
+    let close: () -> Void
+    @State private var hovered: String?
+
+    var body: some View {
+        let choices = model.characterThemes
+        VStack(spacing: 3) {
+            option(nil)
+            Divider()
+            ScrollView {
+                LazyVStack(spacing: 0) { ForEach(choices) { option($0) } }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: min(240, CGFloat(choices.count) * 24))
+        }
+        .padding(6).frame(width: 232).background(Theme.raised)
+    }
+
+    private func option(_ choice: CharacterTheme?) -> some View {
+        let selected = choice?.name == model.prefs.pinned?.name
+        let title = choice?.name ?? "Whoever is here"
+        return Button {
+            model.prefs.chooseColours(choice)
+            close()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark").opacity(selected ? 1 : 0).accessibilityHidden(true)
+                Text(title).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+                if let choice {
+                    Circle().fill(Theme.plain(Theme.hex(choice.colours.accent))).frame(width: 10, height: 10)
+                        .overlay(Circle().strokeBorder(Theme.line))
+                }
+            }
+            .padding(.horizontal, 5).frame(height: 24)
+            .background(hovered == title ? Theme.hover : .clear, in: .rect(cornerRadius: 5))
+            .contentShape(.rect).onHover { inside in hovered = inside ? title : nil }
+        }
+        .buttonStyle(.plain).font(Theme.body).foregroundStyle(Theme.ink)
+        .accessibilityLabel(title).accessibilityAddTraits(selected ? .isSelected : []).help(title)
+    }
+}
+
 /// A theme drawn in its own colours: the light half and the dark half, side by side.
 struct ThemeCard: View {
     let palette: Palette
@@ -390,12 +455,12 @@ struct ThemeCard: View {
                 HStack(spacing: 0) { half(tones.light); half(tones.dark) }
                     .frame(height: 58).clipShape(.rect(cornerRadius: 9))
                     .overlay(Outline(shape: RoundedRectangle(cornerRadius: 9), color: isOn ? accent.color : isHovering ? Theme.ink3 : Theme.line, width: isOn ? 2.5 : 1))
-                Text(palette.title).font(.system(size: 12.5, weight: isOn ? .semibold : .medium)).foregroundStyle(isOn ? Theme.ink : Theme.ink2)
+                Text(palette.title).lineLimit(1).truncationMode(.middle).padding(.trailing, palette.id == .character ? 24 : 0).font(.system(size: 12.5, weight: isOn ? .semibold : .medium)).foregroundStyle(isOn ? Theme.ink : Theme.ink2)
             }
             .contentShape(.rect)
         }
         .buttonStyle(.plain).onHover { isHovering = $0 }
-        .accessibilityLabel("Theme \(palette.title)").accessibilityAddTraits(isOn ? .isSelected : [])
+        .help(palette.title).accessibilityLabel("Theme \(palette.title)").accessibilityAddTraits(isOn ? .isSelected : [])
     }
 
     private func half(_ side: Palette.Side) -> some View {

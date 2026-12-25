@@ -193,6 +193,7 @@ public final class AppModel {
 
     var calendar: Calendar { store.calendar }
 
+    @ObservationIgnored var lastTheme: (choice: CharacterTheme, palette: Palette)?
     @ObservationIgnored private var characterScan = 0
     @ObservationIgnored private var shownScan = 0
     private(set) var localCharacters: [LocalCharacter] = []
@@ -210,6 +211,10 @@ public final class AppModel {
         guard scan > shownScan else { return }
         shownScan = scan
         localCharacters = found
+        if let pin = prefs.pinned, prefs.persona(named: pin.name) == nil {
+            let current = localGuests.first { $0.name == pin.name }.map { CharacterTheme(name: $0.name, colours: $0.colours) }
+            if pin != current { prefs.refreshPin(current) }
+        }
     }
 
     /// A watch draft can contain a token. Only the writing fields belong on disk.

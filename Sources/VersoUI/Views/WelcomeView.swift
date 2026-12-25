@@ -110,6 +110,8 @@ private struct WhoPage: View {
         VStack(alignment: .leading, spacing: 11) {
             Text("Hi, I’m Verso. I keep your ideas and tasks one click away.").font(Theme.small).foregroundStyle(Theme.ink2)
             CharacterPicker(model: model, isShort: true)
+            Text("Theme").font(Theme.strong)
+            ThemeChoices(model: model)
         }
     }
 }

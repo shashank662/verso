@@ -1365,7 +1365,7 @@ enum Drive {
                 }
                 expect(Contrast.ratio(side.ink3, side.hover) >= 4.5, "counts read on hover", place)
                 let look = Look.shared
-                look.use(palette.id, opacity: 1)
+                look.use(palette, opacity: 1)
                 look.use(isDark: name == "dark")
                 let ink = Theme.ink(on: Theme.hex(side.accent)) == .white ? UInt32(0xFFFFFF) : 0x1B1922
                 expect(Contrast.ratio(side.accent, ink) >= 4.5, "text on buttons reads", place)
@@ -1380,10 +1380,10 @@ enum Drive {
         let look = Look.shared
         func colors() -> [UInt32] { [look.tones.light, look.tones.dark].flatMap { [$0.ground, $0.raised, $0.hover, $0.ink, $0.ink2, $0.ink3, $0.accent, $0.late, $0.good, $0.warn] + $0.hues } }
         for palette in Palette.all {
-            look.use(palette.id, opacity: 1)
+            look.use(palette, opacity: 1)
             let solid = colors(), accent = look.accent
             for opacity in [0, 0.1, 0.2, 0.25, 0.31708204049330485, 0.5, Glass.clearest, 0.71, 0.9, 1] {
-                look.use(palette.id, opacity: opacity)
+                look.use(palette, opacity: opacity)
                 expect(look.opacity == opacity && colors() == solid && look.accent == accent, "opacity changes no colour", "\(palette.title) at \(opacity)")
             }
         }

@@ -57,3 +57,35 @@ struct PersonaSaveTests {
         }
     }
 }
+
+extension PersonaSaveTests {
+    @Test func existingThemesSurviveAndPinsFollowTheRightCharacter() throws {
+        try inFolder { folder in
+            let store = try Store(home: Home(root: folder)), prefs = Preferences(store: store)
+            #expect(prefs.theme == .character)
+            for id in Palette.ID.allCases {
+                prefs.chooseTheme(id)
+                #expect(Preferences(store: store).theme == id)
+            }
+            store.set("look.theme", "future")
+            #expect(Preferences(store: store).theme == .tokyoNight)
+            let name = try #require(CharacterTraits.defaults.keys.first { CharacterTraits.named($0)?.carry == .suit })
+            let first = Persona(name: name)
+            try #require(prefs.add(first))
+            prefs.chooseColours(first.characterTheme)
+            #expect(prefs.theme == .character && prefs.persona.name == Persona.spider)
+            try #require(prefs.change(name) { $0.name = "Finch" })
+            let renamed = Preferences(store: store)
+            #expect(renamed.pinned?.name == "Finch" && renamed.pinned?.colours == first.colours)
+            #expect(renamed.persona(named: "Finch")?.colours == first.colours)
+            try store.db.execute("PRAGMA query_only = ON")
+            prefs.chooseColours(nil)
+            prefs.chooseTheme(.flexoki)
+            #expect(!prefs.forget("Finch"))
+            #expect(prefs.pinned == renamed.pinned && prefs.theme == .character && store.problem != nil)
+            try store.db.execute("PRAGMA query_only = OFF")
+            #expect(prefs.forget("Finch"))
+            #expect(Preferences(store: store).pinned == nil)
+        }
+    }
+}

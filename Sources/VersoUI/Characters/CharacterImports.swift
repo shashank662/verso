@@ -102,10 +102,12 @@ final class CharacterImports {
     /// Characters saved by older versions don't have a sample yet. Work through them in the
     /// background, current one first, and only attach a result to the picture it came from.
     func sampleOldPictures() async {
-        for person in [prefs.persona] + prefs.personas.filter({ $0.name != prefs.persona.name }) {
+        let first = prefs.persona
+        for person in [first] + prefs.personas.filter({ $0.name != first.name }) {
             guard !Task.isCancelled else { return }
-            guard person.sample == nil, let file = person.file, !file.contains("/"),
-                  CharacterTraits.named(person.appearanceName)?.ground == nil else { continue }
+            guard person.sample == nil, let file = person.file, !file.contains("/") else { continue }
+            let defaults = CharacterTraits.named(person.appearanceName)
+            if (person.traits?.ground ?? defaults?.ground) != nil, (person.traits?.accent ?? defaults?.accent) != nil { continue }
             let colour = await Task.detached(priority: .utility) { [home] in
                 let frames = try? IconLoader.load(home.appending(path: file), size: 76, scale: 2, background: IconBackground(rawValue: person.background) ?? .keep)
                 return frames?.images.first.map(CharacterColours.sample)

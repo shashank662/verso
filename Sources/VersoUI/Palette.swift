@@ -3,11 +3,11 @@ import Observation
 import SwiftUI
 
 /// A set of colours for light and dark. Apart from Verso's own, these are published palettes, credited below.
-struct Palette: Identifiable, Sendable {
-    enum ID: String, CaseIterable, Sendable { case verso, catppuccin, rosePine, tokyoNight, flexoki, kanagawa, everforest }
+struct Palette: Identifiable, Sendable, Equatable {
+    enum ID: String, CaseIterable, Sendable { case character, verso, catppuccin, rosePine, tokyoNight, flexoki, kanagawa, everforest }
 
     /// One half of a palette, as published. `Tones` makes sure the text can be read.
-    struct Side: Sendable {
+    struct Side: Sendable, Equatable {
         var ground: UInt32, raised: UInt32, hover: UInt32
         var ink: UInt32, ink2: UInt32, ink3: UInt32
         var accent: UInt32, late: UInt32, good: UInt32, warn: UInt32
@@ -22,7 +22,10 @@ struct Palette: Identifiable, Sendable {
     let credit: String?
     let light: Side, dark: Side
 
-    static func named(_ id: ID) -> Palette { all.first { $0.id == id } ?? all[0] }
+    static func named(_ id: ID) -> Palette {
+        if id == .character { return CharacterTheme.spider.palette }
+        return all.first { $0.id == id } ?? all[0]
+    }
 
     static let all: [Palette] = [
         Palette(id: .verso, title: "Verso", note: "Quiet greys with indigo and gold. Takes its accent from your own icon.", credit: nil,
@@ -128,12 +131,12 @@ struct Tones: Sendable {
         dark = Self.checked(palette.dark, glass: Contrast.mix(palette.dark.ground, Self.glassOverWhite, 1 - Self.usualOpacity))
     }
 
-    @MainActor private static var known: [Palette.ID: Tones] = [:]
-    /// Worked out once for each theme.
+    @MainActor private static var known: [Palette.ID: (palette: Palette, tones: Tones)] = [:]
+    /// Only the last character stays here, even after hundreds of changes of picture.
     @MainActor static func of(_ palette: Palette) -> Tones {
-        if let tones = known[palette.id] { return tones }
+        if let cached = known[palette.id], cached.palette == palette { return cached.tones }
         let tones = Tones(palette)
-        known[palette.id] = tones
+        known[palette.id] = (palette, tones)
         return tones
     }
 
@@ -184,10 +187,10 @@ final class Look {
     private(set) var opacity = 1.0
     var isSolid: Bool { opacity > 0.995 }
 
-    func use(_ id: Palette.ID, opacity: Double) {
+    func use(_ choice: Palette, opacity: Double) {
         if self.opacity != opacity { self.opacity = opacity }
-        guard palette.id != id else { return }
-        palette = .named(id)
+        guard palette != choice else { return }
+        palette = choice
         tones = Tones.of(palette)
         shades = Shades(side)
     }

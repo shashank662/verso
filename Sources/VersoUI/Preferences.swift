@@ -29,6 +29,7 @@ struct Persona: Codable, Equatable, Identifiable {
     var originalName: String?
     var traits: CharacterTraits?
     var sample: CharacterColours?
+    var characterTheme: CharacterTheme { .init(name: name, colours: colours) }
     var colours: CharacterColours { (sample ?? .quiet).applying(CharacterTraits.named(appearanceName)).applying(traits) }
     var appearanceName: String { originalName ?? name }
     var fromSheet: Bool { file.map { Resting.applies(to: URL(filePath: $0)) } ?? false }
@@ -99,8 +100,19 @@ public final class Preferences {
     func persona(named name: String) -> Persona? { personas.first { $0.name.compare(name, options: .caseInsensitive) == .orderedSame } }
 
     /// A caller can discard the old pictures only after both the list and the selection are safe on disk.
-    private func savePersonas(_ list: [Persona], selected name: String) -> Bool {
-        guard let text = encoded(list), store.setTogether([("icon.personas", text), ("icon.persona", name)]) else { return false }
+    private func savePersonas(_ list: [Persona], selected name: String, renamed: (old: String, new: String)? = nil) -> Bool {
+        guard let text = encoded(list) else { return false }
+        var changes: [(String, String?)] = [("icon.personas", text), ("icon.persona", name)]
+        // A pin follows a rename. Removal releases the name before another character can take it.
+        var pin = pinned
+        if let pinned {
+            let target = renamed.flatMap { $0.old == pinned.name ? $0.new : nil } ?? pinned.name
+            if let owner = list.first(where: { $0.name == target }) { pin = owner.characterTheme }
+            else if persona(named: pinned.name) != nil { pin = nil }
+        }
+        if pin != pinned { changes.append(("look.character", pin.flatMap(encoded))) }
+        guard store.setTogether(changes) else { return false }
+        if pin != pinned { pinned = pin }
         personas = list
         personaName = name
         return true
@@ -129,7 +141,7 @@ public final class Preferences {
         if list[i].name != name, list[i].originalName == nil { list[i].originalName = name }
         guard list[i] != personas[i] else { return true }
         if let other = persona(named: list[i].name), other.name != name { return false }
-        return savePersonas(list, selected: persona.name == name ? list[i].name : persona.name)
+        return savePersonas(list, selected: persona.name == name ? list[i].name : persona.name, renamed: (name, list[i].name))
     }
 
     @discardableResult
@@ -172,13 +184,42 @@ public final class Preferences {
     var staysWhenLocked: Bool { didSet { store.set("icon.locked", staysWhenLocked ? "1" : "0") } }
     var place: IconPlace? { didSet { if place != oldValue { saveSoon("icon.place", encoded(place)) } } }
 
-    var theme: Palette.ID { didSet { store.set("look.theme", theme.rawValue) } }
+    private var chosenTheme: Palette.ID
+    private(set) var pinned: CharacterTheme?
+    var theme: Palette.ID {
+        get { chosenTheme }
+        set {
+            if newValue != chosenTheme, store.setTogether([("look.theme", newValue.rawValue)]) { chosenTheme = newValue }
+        }
+    }
+
+    func chooseTheme(_ id: Palette.ID) {
+        guard id != .character else { theme = id; return }
+        let fromIcon = id == .verso
+        guard store.setTogether([("look.theme", id.rawValue), ("look.accentFromIcon", fromIcon ? "1" : "0")]) else { return }
+        chosenTheme = id
+        useIconAccent = fromIcon
+    }
+
+    func refreshPin(_ character: CharacterTheme?) {
+        if store.setTogether([("look.character", character.flatMap(encoded))]) { pinned = character }
+    }
+
+    func chooseColours(_ character: CharacterTheme?) {
+        guard store.setTogether([("look.theme", Palette.ID.character.rawValue), ("look.character", character.flatMap(encoded))]) else { return }
+        pinned = character
+        chosenTheme = .character
+    }
     enum Appearance: String, CaseIterable { case system, light, dark }
     var appearance: Appearance { didSet { store.set("look.appearance", appearance.rawValue) } }
     /// The user's own opacity, or nil to match the Liquid Glass setting of macOS.
     var opacity: Double? { didSet { saveSoon("look.opacity", opacity.map { String($0) }) } }
     /// Buttons and highlights take their colour from the user's own icon instead of the theme.
-    var accentFromIcon: Bool { didSet { store.set("look.accentFromIcon", accentFromIcon ? "1" : "0") } }
+    private var useIconAccent: Bool
+    var accentFromIcon: Bool {
+        get { useIconAccent }
+        set { if store.setTogether([("look.accentFromIcon", newValue ? "1" : "0")]) { useIconAccent = newValue } }
+    }
 
     /// Verso says alerts and reminders itself, in a speech bubble. Otherwise they are macOS notifications.
     var usesBubble: Bool { didSet { store.set("alerts.bubble", usesBubble ? "1" : "0") } }
@@ -308,10 +349,11 @@ public final class Preferences {
         motion = store.setting("icon.motion").flatMap(Motion.init) ?? .always
         staysWhenLocked = flag("icon.locked", false)
         place = decoded("icon.place")
-        theme = store.setting("look.theme").flatMap(Palette.ID.init) ?? .tokyoNight
+        chosenTheme = store.setting("look.theme").map { Palette.ID(rawValue: $0) ?? .tokyoNight } ?? .character
+        pinned = decoded("look.character")
         appearance = store.setting("look.appearance").flatMap(Appearance.init) ?? .system
         opacity = store.setting("look.opacity").flatMap(Double.init).map { min(max($0, 0), 1) }
-        accentFromIcon = flag("look.accentFromIcon", false)
+        useIconAccent = flag("look.accentFromIcon", false)
         usesBubble = flag("alerts.bubble", true)
         bubbleOffset = decoded("alerts.offset")
         savedUntil = store.setting("alerts.until").flatMap(Double.init).map(Date.init(timeIntervalSince1970:))

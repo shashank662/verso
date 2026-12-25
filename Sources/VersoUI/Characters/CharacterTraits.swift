@@ -34,7 +34,11 @@ struct CharacterTraits: Codable, Equatable, Sendable {
         if Bundle.main.bundleURL.pathExtension == "app" {
             file = Bundle.main.url(forResource: "Characters", withExtension: "json")
         } else {
+            #if DEBUG
             file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../Support/Characters.json").standardizedFileURL
+            #else
+            file = URL(filePath: "Support/Characters.json")
+            #endif
         }
         guard let file, let data = try? IconLoader.bytes(file, limit: 64 * 1024),
               let entries = try? JSONSerialization.jsonObject(with: data) as? [String: [String: Any]] else { return [:] }
