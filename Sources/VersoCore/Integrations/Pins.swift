@@ -156,6 +156,11 @@ public struct Pin: Hashable, Codable, Sendable {
         }
     }
 
+    static func deploys(_ job: Job) -> Bool {
+        let step = Step(job)
+        return !step.excluded && !step.builds
+    }
+
     /// A manual step can fail without turning the pipeline red. A build can also be the whole deployment.
     static func judge(_ pipeline: Pipeline, legacy: Bool = false) -> State {
         let jobs = pipeline.jobs?.all ?? []
@@ -208,9 +213,10 @@ public struct Pin: Hashable, Codable, Sendable {
         let passed = successes.filter { !$0.job.unseen }
         if let step = running.first { return state("Deploying", .going, "", running, at: step.job.startedAt) }
         if let step = failed.first, passed.isEmpty { return state("Deploy failed", .bad, "\(step.name) failed", failed, at: step.job.finishedAt) }
-        // It may be the one that deploys, unless a step of this pipeline did.
+        // It may be the one that deploys, unless a step of this pipeline did or still waits to.
         if status == "SUCCESS", failed.isEmpty, !steps.contains(where: \.failed),
-           let trigger = successes.first(where: \.job.unseen) ?? (passed.allSatisfy(\.builds) ? steps.first(where: \.job.unseen) : nil) {
+           let trigger = successes.first(where: \.job.unseen)
+               ?? (passed.allSatisfy(\.builds) && !deciding.contains { $0.waits && !$0.builds } ? steps.first(where: \.job.unseen) : nil) {
             return state("Passed", .none, "\(trigger.name) started a pipeline Verso can’t see")
         }
         if let step = passed.first {
@@ -257,11 +263,14 @@ public struct Pin: Hashable, Codable, Sendable {
         if let step = before.first(where: \.failed) { return state(alone ? "Failed" : "Not deployed", .bad, "\(step.name) failed", deciding, at: step.job.finishedAt) }
         if status == "FAILED" { return state("Failed", .bad, at: pipeline.finishedAt) }
         let underway = before.first { active.contains($0.job.status) }
-        if active.contains(status) || status == "CREATED" || underway != nil {
+        // Only another pipeline can still run then, and it keeps nobody from starting the deployment.
+        let isReady = ["SUCCESS", "MANUAL"].contains(status) && deciding.contains(where: \.waits)
+        if active.contains(status) || status == "CREATED" || underway != nil && !isReady {
             return state(alone ? "Running" : "Building", .going, underway.map { "\($0.name) is running" } ?? "", deciding, at: underway?.job.startedAt)
         }
         if status == "SUCCESS", deciding.allSatisfy({ $0.builds && $0.job.status == "SUCCESS" }) { return pipeline.jobs == nil ? state("Passed") : state("Passed", .good, "No deploy step in it") }
-        if let step = before.first(where: { $0.waits && $0.builds && !$0.deploys }) ?? before.first(where: \.waits) {
+        // A way back can wait beside it.
+        if let step = before.first(where: { $0.waits && $0.builds && !$0.deploys }) ?? deciding.first(where: \.waits) ?? before.first(where: \.waits) {
             return state(alone ? "Waiting" : "Not deployed yet", .waiting, "\(step.name) waits to be started", deciding)
         }
         if let step = deciding.first(where: { $0.job.status == "SCHEDULED" }) { return state("Not deployed yet", .waiting, "\(step.name) is scheduled", deciding) }

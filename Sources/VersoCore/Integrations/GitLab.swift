@@ -281,15 +281,16 @@ public enum GitLab {
         return steps
     }
 
-    private enum Child { case manual, active }
+    private enum Child { case waiting, active }
 
-    private static func unfinished(_ steps: Pin.Pipeline?) -> Child? {
-        var child: Child?
-        for job in steps?.jobs?.all ?? [] where job.kind == "BRIDGE" {
-            if job.outcome == "MANUAL" { return .manual }
-            if active.contains(job.outcome) || job.outcome == "SCHEDULED" { child = .active }
-        }
-        return child
+    /// A pipeline that this one has started, or can still start. It can change the outcome long after this one has ended.
+    private static func child(of pipeline: Answer.Pipeline, _ steps: Pin.Pipeline?) -> Child? {
+        // Where the pipeline itself waits for somebody, it changes as soon as it goes on. Of more than a hundred jobs, some are out of sight.
+        guard pipeline.status != "MANUAL", let steps, let jobs = steps.jobs, jobs.pageInfo?.hasNextPage != true else { return nil }
+        let triggers = jobs.all.filter { $0.kind == "BRIDGE" }
+        // Tests that still run after a deployment don't change that it is there. Another place can still follow.
+        if Pin.judge(steps).word != "Deployed", triggers.contains(where: { active.contains($0.outcome) || $0.outcome == "SCHEDULED" }) { return .active }
+        return triggers.contains { ["MANUAL", "SCHEDULED"].contains($0.outcome) && Pin.deploys($0) } ? .waiting : nil
     }
 
     /// Sums up an answer: how things stand, and everything in it that is worth an alert once.
@@ -339,27 +340,33 @@ public enum GitLab {
         for (name, pipeline) in finished where !waiting.contains(pipeline.id) {
             let result = steps[pipeline.id]
             let following = parents.contains { $0.id == pipeline.id }
-            if following {
-                // A missed question or a partial list must not turn an unfinished deployment into a pass.
-                guard let result, result.status != nil, result.jobs?.pageInfo?.hasNextPage != true,
-                      result.jobs?.all.contains(where: \.unseen) != true else { continue }
-            }
-            if let child = unfinished(result), let result {
-                if pipeline.status == "SUCCESS", child == .active, let end = Forge.date(pipeline.finishedAt), served.timeIntervalSince(end) < followUp,
-                   Pin.judge(result).word != "Deployed" {
+            // Without an answer nobody knows how the deployment went. With another status, it has just been run again.
+            if following, result?.status != pipeline.status { continue }
+            var item = news(about: pipeline, in: name, root, result, legacy: legacy)
+            let child = child(of: pipeline, result)
+            // What is red, or needs the user, is said at once. Anything else can wait an hour for what is still running.
+            if child == .active, item.alert.level != .warning, item.outstanding != .needsYou {
+                if pipeline.status == "SUCCESS", let end = Forge.date(pipeline.finishedAt), served.timeIntervalSince(end) < followUp {
                     running += 1
                     if !following { waiting.insert(pipeline.id) }
                     continue
                 }
-                // Starting a previously announced child isn't a second result.
-                if following && child == .active { continue }
-                if !following, let path = project(pipeline, root: root, server: server) {
+                if following { continue }
+            }
+            if child != nil || following {
+                if child == nil {
+                    // This was the last look, so from now on the pipeline itself is known.
+                    parents.removeAll { $0.id == pipeline.id }
+                    var known = item
+                    known.isLate = true
+                    updates.append(known)
+                } else if !following, let path = project(pipeline, root: root, server: server) {
                     parents.append(.init(id: pipeline.id, project: path, name: Pin.clean(name, 60), since: served))
                 }
-            } else if following {
-                parents.removeAll { $0.id == pipeline.id }
+                // Its own ID stays the same whatever becomes of the other pipelines. Only different words are news.
+                item.id += "-" + WatchJudge.fingerprint(item.alert.title)
             }
-            updates.append(news(about: pipeline, in: name, root, result, legacy: legacy))
+            updates.append(item)
         }
         let news = updates + todos.filter { number($0.id) > last && !doubles($0) && !isKnown($0, by: failed) }.map(news)
         var details: [Detail] = []
@@ -456,15 +463,11 @@ public enum GitLab {
         }
         var item = News(id: id(pipeline), alert: alert)
         item.outstanding = outstanding
-        // The parent's timestamp doesn't change. Reserve its plain ID for the verdict.
-        // Tests still running after a confirmed deployment don't change that verdict.
-        let child = unfinished(steps)
-        if child == .manual { item.id += "-MANUAL" }
-        else if child == .active, verdict?.word != "Deployed" { item.id += "-RUNNING" }
-        if pipeline.status == "MANUAL" || child == .manual, let jobs = steps?.jobs, jobs.pageInfo?.hasNextPage != true {
+        let isWaiting = pipeline.status == "MANUAL"
+        if let jobs = steps?.jobs, jobs.pageInfo?.hasNextPage != true, isWaiting || jobs.all.contains(where: { $0.kind == "BRIDGE" && $0.outcome == "MANUAL" }) {
             let names = jobs.all.filter { $0.outcome == "MANUAL" }.map(\.name).sorted()
             if !names.isEmpty {
-                item.waitingStep = WatchJudge.fingerprint(names.joined(separator: "\n"))
+                if isWaiting { item.waitingStep = WatchJudge.fingerprint(names.joined(separator: "\n")) }
                 if let first = names.first, !alert.title.contains(first) {
                     alert.details.append(Detail("Waiting", WatchJudge.clip(names.joined(separator: ", "), to: 160)))
                     item.alert = alert

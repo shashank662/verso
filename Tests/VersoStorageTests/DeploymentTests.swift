@@ -164,6 +164,23 @@ struct DeploymentTests {
         #expect(judge("SUCCESS", [step("deploy"), step("release", "SKIPPED")]).mark == .good)
     }
 
+    /// A pipeline that has ended can still wait for somebody, whatever it has started elsewhere.
+    @Test func aDeploymentWaitsBesideOtherPipelines() {
+        func trigger(_ name: String, _ status: String, child: String?) -> Pin.Job {
+            var job = step(name, status)
+            (job.kind, job.downstreamPipeline) = ("BRIDGE", child.map { .init(status: $0) })
+            return job
+        }
+        for status in ["SUCCESS", "MANUAL"] {
+            for other in [trigger("trigger-e2e", "SUCCESS", child: "RUNNING"), trigger("trigger-audit-log", "SUCCESS", child: nil), step("rollback-prod", "MANUAL", manual: true)] {
+                let state = judge(status, [other, step("deploy-prod", "MANUAL", manual: true)])
+                #expect(state.word == "Not deployed yet" && state.mark == .waiting && state.note == "deploy-prod waits to be started", "\(status) \(other.name): \(state)")
+            }
+        }
+        #expect(judge("RUNNING", [step("test", "RUNNING"), step("deploy-prod", "MANUAL", manual: true)]).mark == .going)
+        #expect(judge("SUCCESS", [trigger("trigger-audit-log", "SUCCESS", child: nil), step("test")]).note.contains("can’t see"))
+    }
+
     @Test func theLastOfDeployingAndRollingBackCounts() {
         func at(_ name: String, _ minute: Int) -> Pin.Job {
             Pin.Job(name: name, status: "SUCCESS", stage: nil, manualJob: true, allowFailure: true, startedAt: nil, finishedAt: "2026-01-05T09:\(minute):00Z")
