@@ -263,6 +263,7 @@ public struct QuickParse {
     private static let noon = #"(?:12(?:[:.]00)?\s)?(noon|midday|midnight)"#
     /// A time that can't be anything else, and one that can only be a time next to a day.
     private static let clearTime = #"(?:\d{1,2}(?:[:.]\d{2})?\s?[ap]\.?m\b\.?|\d{1,2}:\d{2}|(?:12\s)?(?:noon|midday|midnight))"#
+    private static let timeOrEnd = "(?=\(gap)\(anyTime)|\(nothingMore))"
     private static let partHour = #"(?:\s\d{1,2}\b(?![:.]\d|\s?[ap]\.?m\b))?"#
     private static let anyTime = #"(?:(?:\#(timeLead)\s?)?\#(clearTime)|\#(timeLead)\s?\#(clock)|(?:(?:in\sthe|this|at)\s)?\#(part)\#(partHour))"#
 
@@ -460,13 +461,16 @@ public struct QuickParse {
         let isWhere = #"(?<!\b(?:page|chapter|part|step|episode|ep|lesson|phase|round|score|rated|version)\s)"#
         let isHowMuch = #"(?!\s?(?:kgs?|kilos?|g|gms?|grams?|mg|l|lt|ltrs?|lit(?:re|er)s?|ml|cups?|tsp|tbsp|spoons?|plates?|dozen|inch(?:es)?|cm|mm|km|miles?"#
             + #"|lbs?|oz|pounds?|hours?|hrs?|days?|price|off|of|marks|stars?|points?|done)\b)"#
+        // "1/2 tablet" needs more evidence than "1/2/27". With no year we need "on", "by", a clock or the end.
+        let fraction = #"\d{1,2}/\d{1,2}"#
+        let noYear = #"(?<=\b(?:on|by)\s\#(fraction))|\#(Self.timeOrEnd)|(?<=\#(Self.anyTime)\#(Self.gap)\#(fraction))"#
         return [
             (#"(\d{4})-(\d{1,2})-(\d{1,2})"#, "", { valid($0[1], $0[2], $0[3]) }),
             (#"(\d{1,2})[-.](\d{1,2})[-.](\d{4})"#, "", { inOrder($0[1], $0[2], year: $0[3]) }),
             (#"(?:the\s(?=\d+[snrt]))?(\d{1,2})(?:st|nd|rd|th)?[\s-](?:of\s)?\#(Self.month)(?:,?[\s-](20\d\d))?"#, "", { named($0[1], $0[2], $0[3]) }),
             (#"\#(Self.month)[\s-](\d{1,2})(?:st|nd|rd|th)?(?:,?\s(20\d\d))?\#(isHowMuch)"#, "", { named($0[2], $0[1], $0[3]) }),
             // Support that is there "24/7" is not a date.
-            (#"\#(isWhere)(?!24/7(?!/\d))(\d{1,2})/(\d{1,2})(?:/(\d{4}|\d{2}))?\#(isHowMuch)"#, "", { inOrder($0[1], $0[2], year: $0[3]) }),
+            (#"\#(isWhere)(?!24/7(?!/\d))(\d{1,2})/(\d{1,2})(?:/(\d{4}|\d{2})|\#(noYear))\#(isHowMuch)"#, "", { inOrder($0[1], $0[2], year: $0[3]) }),
         ]
     }
 
@@ -490,7 +494,7 @@ public struct QuickParse {
             // "Sunday Times" is a newspaper.
             (#"\#(Self.fullWeekday)(?!\stimes\b)"#, "", { next(weekday: $0[1]) }),
             // "sat" and "sun" are words too, so they need a time next to them or the last word.
-            (#"(sun|mon|tues?|wed|thurs?|thu|fri|sat)"#, "(?=\(Self.gap)\(Self.anyTime)|\(Self.nothingMore))", { next(weekday: $0[1]) }),
+            (#"(sun|mon|tues?|wed|thurs?|thu|fri|sat)"#, Self.timeOrEnd, { next(weekday: $0[1]) }),
             (#"(?:the\s)?\#(Self.nth)\#(Self.notCounting)"#, Self.end, { upcoming(day: $0[1], month: nil) }),
         ]
     }

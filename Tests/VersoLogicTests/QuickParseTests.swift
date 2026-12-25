@@ -31,6 +31,11 @@ private func parser(at now: String = "2026-12-23 10:00", zone: String = "Asia/Ko
     }
 
     @Test(arguments: [
+        ("take 1/2 tablet at 9pm", "Take 1/2 tablet", "2026-12-23T21:00"),
+        ("mix 1/3 water on 25/12", "Mix 1/3 water", "2026-12-25"),
+        ("on 4/3 collect keys", "Collect keys", "2027-03-04"),
+        ("5pm 4/3 collect keys", "Collect keys", "2027-03-04T17:00"),
+        ("4/3 at 5 collect keys", "Collect keys", "2027-03-04T17:00"),
         ("call mom tomorrow morning 10", "Call mom", "2026-12-24T10:00"),
         ("meet raj today evening 7", "Meet raj", "2026-12-23T19:00"),
         ("practice evening 7", "Practice", "2026-12-23T19:00"),
@@ -173,6 +178,7 @@ private func parser(at now: String = "2026-12-23 10:00", zone: String = "Asia/Ko
 
     /// Numbers and words that look a bit like dates. Nothing may be found, and nothing may be missing from the title.
     @Test(arguments: [
+        "give 10/10 rating to plumber", "visit 12/3 residency road", "mix 1/3 water", "take 1/2 tablet", "28/12 call mom",
         "pay rent every month end", "meeting first monday of every month", "take vitamin every day till 5 jan", "gym every alternate monday",
         "gym every second monday at 9", "meeting every week on monday and thursday at 9",
         "gym every monday and thursday at 7", "gym every monday, thursday at 7", "class every monday from 5 jan", "water every 2 days at 6",
@@ -505,7 +511,7 @@ private func parser(at now: String = "2026-12-23 10:00", zone: String = "Asia/Ko
     static let days = [
         ("tomorrow", "2026-12-24"), ("today", "2026-12-23"), ("day after tomorrow", "2026-12-25"), ("the day after tomorrow", "2026-12-25"), ("friday", "2026-12-25"), ("on friday", "2026-12-25"),
         ("by friday", "2026-12-25"), ("this friday", "2026-12-25"),
-        ("next friday", "2027-01-01"), ("on fri", "2026-12-25"), ("28 dec", "2026-12-28"), ("on dec 28th", "2026-12-28"), ("on the 28th", "2026-12-28"), ("28/12", "2026-12-28"), ("on 28/12/2026", "2026-12-28"),
+        ("next friday", "2027-01-01"), ("on fri", "2026-12-25"), ("28 dec", "2026-12-28"), ("on dec 28th", "2026-12-28"), ("on the 28th", "2026-12-28"), ("28/12", "2026-12-28"), ("28/12/26", "2026-12-28"), ("on 28/12/2026", "2026-12-28"),
         ("2026-12-28", "2026-12-28"), ("in 3 days", "2026-12-26"), ("next week", "2026-12-30"),
     ]
     static let times: [(String, Int?)] = [
@@ -525,6 +531,13 @@ private func parser(at now: String = "2026-12-23 10:00", zone: String = "Asia/Ko
                 for parts in [[title, day, time], [title, time, day], [day, time, title], [day, title, time], [time, day, title], [time, title, day]] {
                     for gap in [" ", ", "] {
                         let text = parts.filter { !$0.isEmpty }.joined(separator: gap)
+                        // A yearless fraction followed by the title needs a time directly beside it.
+                        if day == "28/12", text.hasPrefix(day + gap + title) {
+                            let parsed = p.reminder(text)
+                            #expect(parsed.title == day + gap + title)
+                            #expect(parsed.due == p.reminder(title + gap + time).due)
+                            continue
+                        }
                         let parsed = p.reminder(text)
                         #expect(parsed.due == expected && parsed.title == name, "\(text) → \(parsed.title), \(parsed.due?.text ?? "never")")
                     }
