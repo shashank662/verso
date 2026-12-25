@@ -1056,6 +1056,7 @@ public final class Controller {
     func forget(_ name: String) {
         guard !model.isDressing, let gone = prefs.persona(named: name), let index = prefs.personas.firstIndex(of: gone) else { return }
         let wasHere = prefs.persona.name == gone.name
+        let kept = prefs.pinned?.name == gone.name ? prefs.colourChoice : nil
         guard prefs.forget(gone.name) else { return }
         pictures.cancel(gone.name)
         refusedSheets[gone.name] = nil
@@ -1064,7 +1065,7 @@ public final class Controller {
         model.say("Removed \(WatchJudge.clip(gone.name, to: 30))") { [weak self] in
             guard let self, !isStopped else { return }
             let select = wasHere && prefs.persona.name == fallback && !model.isDressing
-            if prefs.restore(gone, at: index, select: select), select { showCharacter() }
+            if prefs.restore(gone, at: index, select: select, pin: kept == prefs.colourChoice), select { showCharacter() }
         }
         pictures.keepForUndo(gone.files)
     }

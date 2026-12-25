@@ -95,6 +95,22 @@ struct PersonaSaveTests {
 }
 
 extension PersonaSaveTests {
+    @Test func undoSavesTheCharacterAndItsColoursTogether() throws {
+        try inFolder { folder in
+            let store = try Store(home: Home(root: folder)), prefs = Preferences(store: store)
+            let blue = Persona(name: "Blue", sample: .init(ground: 0x112233, accent: 0x3366cc))
+            try store.db.execute("""
+                CREATE TRIGGER full BEFORE INSERT ON settings WHEN NEW.key = 'look.character'
+                BEGIN SELECT RAISE(ABORT, 'disk full'); END
+                """)
+            #expect(!prefs.restore(blue, at: 1, select: true, pin: true))
+            for saved in [prefs, Preferences(store: store)] {
+                #expect(saved.persona(named: blue.name) == nil && saved.pinned == nil)
+                #expect(saved.persona.name == Persona.spider)
+            }
+        }
+    }
+
     @Test func existingThemesSurviveAndPinsFollowTheRightCharacter() throws {
         try inFolder { folder in
             let store = try Store(home: Home(root: folder)), prefs = Preferences(store: store)

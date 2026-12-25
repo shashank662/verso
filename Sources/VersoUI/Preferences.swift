@@ -87,7 +87,7 @@ public final class Preferences {
     func persona(named name: String) -> Persona? { personas.first { $0.name.compare(name, options: .caseInsensitive) == .orderedSame } }
 
     /// A caller can discard the old pictures only after both the list and the selection are safe on disk.
-    private func savePersonas(_ list: [Persona], selected name: String, renamed: (old: String, new: String)? = nil) -> Bool {
+    private func savePersonas(_ list: [Persona], selected name: String, renamed: (old: String, new: String)? = nil, restoring: CharacterTheme? = nil) -> Bool {
         guard let text = encoded(list) else { return false }
         var changes: [(String, String?)] = [("icon.personas", text), ("icon.persona", name)]
         // Keep the original in the very transaction that replaces it, also after a failed attempt.
@@ -96,7 +96,7 @@ public final class Preferences {
             changes.append(("icon.leaving", encoded(leavingPictures.sorted())))
         }
         // A pin follows a rename. Removal releases the name before another character can take it.
-        var pin = pinned
+        var pin = pinned ?? restoring
         if let pinned {
             let target = renamed.flatMap { $0.old == pinned.name ? $0.new : nil } ?? pinned.name
             if let owner = list.first(where: { $0.name == target }) { pin = owner.characterTheme }
@@ -149,7 +149,7 @@ public final class Preferences {
         return persona.name == name || savePersonas(personas, selected: name)
     }
 
-    func restore(_ character: Persona, at index: Int, select: Bool) -> Bool {
+    func restore(_ character: Persona, at index: Int, select: Bool, pin: Bool) -> Bool {
         var restored = character, list = personas
         // Another folder may have used that name during the undo period.
         var suffix = 2
@@ -159,7 +159,7 @@ public final class Preferences {
             suffix += 1
         }
         list.insert(restored, at: min(index, list.count))
-        return savePersonas(list, selected: select ? restored.name : persona.name)
+        return savePersonas(list, selected: select ? restored.name : persona.name, restoring: pin ? restored.characterTheme : nil)
     }
 
     /// The last one can't go.
@@ -177,7 +177,9 @@ public final class Preferences {
     var staysWhenLocked: Bool { didSet { store.set("icon.locked", staysWhenLocked ? "1" : "0") } }
     var place: IconPlace? { didSet { if place != oldValue { saveSoon("icon.place", encoded(place)) } } }
 
-    private var chosenTheme: Palette.ID
+    /// Choosing “Whoever is here” can leave the pin nil and still supersede Undo.
+    @ObservationIgnored private(set) var colourChoice = 0
+    private var chosenTheme: Palette.ID { didSet { colourChoice += 1 } }
     private(set) var pinned: CharacterTheme?
     var theme: Palette.ID {
         get { chosenTheme }

@@ -79,8 +79,23 @@ extension Drive {
         await eventually("a pin stays while the figure changes") { Look.shared.palette == choice.palette && prefs.persona.name == Persona.spider }
         expect(model.renameCharacter(choice.name, "Renamed"), "rename the pinned character")
         await eventually("the pinned card keeps its original colours") { Look.shared.palette.title == "Renamed" && Look.shared.side == Tones(choice.palette).light }
+        let before = model.palette
         controller.forget("Renamed")
         await eventually("removing the pin returns to the present figure") { prefs.pinned == nil && Look.shared.palette.title == Persona.spider }
+        model.undo()
+        expect(model.palette == before && Preferences(store: controller.store).pinned?.name == "Renamed", "Undo brings the colours back too")
+        controller.forget("Renamed")
+        prefs.add(Persona(name: "Renamed"))
+        model.undo()
+        expect(prefs.pinned?.name == "Renamed 2" && prefs.pinned?.colours == choice.colours, "the pin follows the restored character’s new name")
+        controller.forget("Renamed 2")
+        prefs.chooseColours(.spider)
+        model.undo()
+        expect(prefs.pinned == .spider, "Undo leaves a later colour choice alone")
+        controller.forget(Persona.spider)
+        prefs.chooseColours(nil)
+        model.undo()
+        expect(prefs.pinned == nil, "choosing to follow the figure also supersedes Undo")
     }
 }
 
