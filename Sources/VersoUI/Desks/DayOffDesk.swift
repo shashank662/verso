@@ -132,7 +132,8 @@ import VersoCore
                 let fits = choices.replace(.greytHR, with: days)
                 guard !Task.isCancelled, fits, save(Connection(address: company.absoluteString, last: clock(), attempted: clock()), choices) else {
                     if new, await keep([:], at: company.absoluteString) { _ = save(nil, prefs.calendarChoices) }
-                    if !fits { message = "The dates couldn’t be saved. There’s room for \(DayOff.limit) days off." }
+                    if Task.isCancelled { message = "" }
+                    else if !fits { message = "The dates couldn’t be saved. There’s room for \(DayOff.limit) days off." }
                     return
                 }
                 editing = false

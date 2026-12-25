@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import Synchronization
 import WebKit
 @testable import VersoCore
 @testable import VersoUI
@@ -88,6 +89,31 @@ struct GreytHRTests {
         desk.connect(); await desk.finished()
         let missing = secrets.headers(for: DayOffDesk.secret, at: "https://acme.greythr.com")?.isEmpty == true
         #expect(missing && !desk.connected && desk.input == "acme" && !desk.message.isEmpty)
+    }
+
+    @Test func lockedWhileSavingAnExistingSignIn() async throws {
+        final class Saving: Secrets, Sendable {
+            let writes = Mutex(0), hold = DispatchSemaphore(value: 0)
+            func headers(for watch: Int, at address: String) -> [String: String]? { [:] }
+            func set(_ headers: [String: String], for watch: Int, at address: String) -> Bool {
+                if writes.withLock({ $0 += 1; return $0 }) == 2 { _ = hold.wait(timeout: .now() + 5) }
+                return true
+            }
+        }
+        let home = Home(root: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: home.root) }
+        let store = try Store(home: home), secrets = Saving()
+        let desk = DayOffDesk(store, Preferences(store: store), secrets)
+        desk.source = Portal()
+        desk.input = "acme"
+        desk.connect(); await desk.finished()
+        #expect(desk.connected && desk.message.isEmpty)
+        desk.connect()
+        while desk.busy && secrets.writes.withLock({ $0 }) < 2 { await Task.yield() }
+        desk.cancel()
+        secrets.hold.signal()
+        await desk.finished()
+        #expect(!desk.busy && desk.connected && desk.message.isEmpty)
     }
 
     @Test func visits() async throws {
