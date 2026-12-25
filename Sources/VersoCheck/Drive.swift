@@ -752,6 +752,7 @@ enum Drive {
         await eventually("movement can be turned off") { prefs.motion == .never }
         await hands.click("Verso", role: "AXButton")
         await eventually("Verso can say the alerts itself") { prefs.usesBubble }
+        expect(hands.find("macOS", role: "AXButton")?.label == "macOS", "the same choice as in First steps")
         if let field = hands.things().first(where: { $0.role == "AXButton" && $0.label.hasSuffix("⌘N") }) {
             await hands.click(field.frame)
             await pause(150)

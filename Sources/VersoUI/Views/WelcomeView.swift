@@ -127,7 +127,7 @@ private struct FitPage: View {
             // Permission is asked for when there is something to notify about, and not now.
             SettingRow(title: "Who tells you", note: prefs.usesBubble ? "I say it, and wait until you answer." : "macOS asks for permission the first time.") {
                 FilterChip(title: "Verso", isOn: prefs.usesBubble) { prefs.usesBubble = true }
-                FilterChip(title: "macOS", isOn: !prefs.usesBubble) { prefs.usesBubble = false }
+                FilterChip(title: SettingWords.macOS, isOn: !prefs.usesBubble) { prefs.usesBubble = false }
             }
             SettingRow(title: "Before you leave", note: "I ask about open tasks on workdays.") {
                 if prefs.wrapsUp {
@@ -203,7 +203,7 @@ private struct MorePage: View {
             SettingRow(title: "Ask assistants", note: here.isEmpty ? "Claude, ChatGPT, Antigravity and T3 Code can be asked from here once they are on this Mac." : "\(here.formatted(.list(type: .and))), without opening \(here.count == 1 ? "it" : "them").") {
                 if !here.isEmpty { Toggle("Ask assistants", isOn: $prefs.asks).labelsHidden().toggleStyle(SwitchStyle()) }
             }
-            SettingRow(title: "I lead a team", note: "Tasks can say who is on them.") { Toggle("I lead a team", isOn: $model.hasPeople).labelsHidden().toggleStyle(SwitchStyle()) }
+            SettingRow(title: SettingWords.people, note: SettingWords.leads) { Toggle(SettingWords.people, isOn: $model.hasPeople).labelsHidden().toggleStyle(SwitchStyle()) }
             SettingRow(title: "On your iPhone", note: model.phone.isOn ? "I tell you there while you’re away." : "I can tell you there while you’re away. It takes the app Pushover.") {
                 if model.phone.isOn { Text("Connected").font(Theme.small).foregroundStyle(Theme.good) } else { Button("Set up…") { model.setUpPhone() }.buttonStyle(QuietButtonStyle()).accessibilityLabel("Set up the iPhone") }
             }

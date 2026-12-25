@@ -1,6 +1,11 @@
 import VersoCore
 import SwiftUI
 
+enum SettingWords {
+    static let macOS = "macOS"
+    static let people = "Tasks have a person", leads = "For leads: who is on it."
+}
+
 struct SettingsView: View {
     @Bindable var model: AppModel
     @State private var languages: [Locale] = []
@@ -154,7 +159,7 @@ struct SettingsView: View {
                 section("Alerts and reminders") {
                     row("Who tells you", note: prefs.usesBubble ? "Drag a bubble to move it. Double-click its title to reset. Flick to dismiss." : model.canNotify ? "In the top right corner, also while Verso isn’t running." : nil) {
                         FilterChip(title: "Verso", isOn: prefs.usesBubble) { prefs.usesBubble = true }
-                        FilterChip(title: "macOS notifications", isOn: !prefs.usesBubble) { prefs.usesBubble = false; model.askToNotify() }
+                        FilterChip(title: SettingWords.macOS, isOn: !prefs.usesBubble) { prefs.usesBubble = false; model.askToNotify() }
                     }
                     if !prefs.usesBubble, !model.canNotify {
                         HStack { Text("Notifications are turned off for Verso in macOS.").font(Theme.small).foregroundStyle(Theme.late); Spacer(); Button("Open System Settings") { SystemSettings.open(.notifications) }.buttonStyle(QuietButtonStyle()) }
@@ -162,7 +167,7 @@ struct SettingsView: View {
                     row("Sound") { Toggle("Sound", isOn: $prefs.hasSound).labelsHidden().toggleStyle(SwitchStyle()) }
                 }
                 section("Tasks") {
-                    row("Tasks have a person", note: "For leads: who is on it.") { Toggle("Tasks have a person", isOn: $model.hasPeople).labelsHidden().toggleStyle(SwitchStyle()) }
+                    row(SettingWords.people, note: SettingWords.leads) { Toggle(SettingWords.people, isOn: $model.hasPeople).labelsHidden().toggleStyle(SwitchStyle()) }
                 }
                 section("Calendars") { CalendarRows(model: model) }
                 if !isAboutPhone { section("iPhone") { PhoneRows(phone: model.phone, focusRequest: model.focusRequest) } }
@@ -209,7 +214,7 @@ struct SettingsView: View {
                     row("Your data", note: dataNote) {
                         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.store.home.database]) }.buttonStyle(QuietButtonStyle())
                     }
-                    HStack { Spacer(); Button("Quit Verso") { NSApp.terminate(nil) }.buttonStyle(QuietButtonStyle(tint: Theme.late)) }
+                    HStack { Spacer(); Button("Quit Verso") { NSApp.terminate(nil) }.buttonStyle(QuietButtonStyle()) }
                 }
             }
             .padding(.horizontal, Theme.gutter).padding(.top, 2).padding(.bottom, 40)
@@ -277,7 +282,7 @@ struct CharacterPicker: View {
                 Button("Cancel") { renaming = nil }.buttonStyle(QuietButtonStyle())
             }.disabled(model.isDressing)
         }
-        Text(isShort ? "Somebody of your own? docs/characters.md shows how." : "For somebody new, drop a folder of sheets onto the icon. It has the name of the character and at least an “idle” in it.").font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+        Text(isShort ? "Drop a folder of pictures on me. See the README for tips." : "For somebody new, drop a folder of sheets onto the icon. It has the name of the character and at least an “idle” in it.").font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
     }
 
     private func rename(_ old: String) {

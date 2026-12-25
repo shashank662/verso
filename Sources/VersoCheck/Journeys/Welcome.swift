@@ -97,7 +97,7 @@ extension Drive {
         await eventually("(it is there)") { isInPlace(controller) && page(controller) == 1 }
         guard let window = controller.welcome else { return finish(controller) }
         let hands = Hands(window: window)
-        expect(hands.find("Character Spider", role: "AXButton") != nil && hands.find("Somebody of your own? docs/characters.md shows how.") != nil, "even on his own the spider is there with the hint")
+        expect(hands.find("Character Spider", role: "AXButton") != nil && hands.find("Drop a folder of pictures on me. See the README for tips.") != nil, "even on his own the spider is there with the hint")
         var places: [String: Set<String>] = [:]
         func look() { for name in ["Skip", "Back", "Next", "Start"] { if let frame = hands.find(name, role: "AXButton")?.frame { places[name == "Start" ? "Next" : name, default: []].insert("\(frame)") } } }
         look()
@@ -446,8 +446,9 @@ extension Drive {
         for number in 2...4 { await enter(controller); await turned(to: number, controller, "(on)") }
         expect(await hands.sees("Connect calendars") && hands.find("Add a Google account…") != nil, "calendars can be connected, and accounts added")
         for number in 5...5 { await enter(controller); await turned(to: number, controller, "(on)") }
-        expect(!prefs.hasPeople && isOn("I lead a team", hands) == false, "nobody is taken for a lead")
-        await flip("I lead a team", hands)
+        expect(!prefs.hasPeople && isOn("Tasks have a person", hands) == false, "nobody is taken for a lead")
+        expect(hands.find("For leads: who is on it.") != nil, "the same explanation as in Settings")
+        await flip("Tasks have a person", hands)
         expect(prefs.hasPeople, "but can say so")
         expect(await hands.sees("Claude, ChatGPT, Antigravity and T3 Code can be asked from here once they are on this Mac."), "without an assistant there is nothing to switch on")
         expect(isInPlace(controller), "(all of it is in its place)")
