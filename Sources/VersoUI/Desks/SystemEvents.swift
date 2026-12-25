@@ -33,19 +33,24 @@ extension SystemCalendars: EventSource {
         let store = open(.fullAccess)
         let calendars = store.calendars(for: .event).prefix(1000).filter { accounts.contains($0.source?.sourceIdentifier ?? "") }
         guard !calendars.isEmpty else { return EventPage() }
-        let predicate = store.predicateForEvents(withStart: range.start, end: range.end, calendars: calendars)
+        let now = Date.now, searching = !text.isEmpty
         var page = EventPage(), seen = Set<Occurrence.ID>(), remaining = 16_000_000, scanned = 0
-        store.enumerateEvents(matching: predicate) { event, stop in
-            scanned += 1
-            if Task.isCancelled || scanned > 100_000 { page.incomplete = true; stop.pointee = true; return }
-            guard let entry = Self.value(event), seen.insert(entry.id).inserted else { return }
-            let fields = entry.fields
-            guard text.isEmpty || fields.title.localizedCaseInsensitiveContains(text) || fields.place.localizedCaseInsensitiveContains(text) else { return }
-            remaining -= fields.title.utf8.count + fields.place.utf8.count + fields.link.utf8.count + fields.notes.utf8.count
-            guard remaining >= 0, page.events.count < EventPage.limit else { page.incomplete = true; stop.pointee = true; return }
-            page.events.append(entry)
+        for window in EventPage.windows(range, searching: searching, now: now) {
+            let predicate = store.predicateForEvents(withStart: window.start, end: window.end, calendars: calendars)
+            store.enumerateEvents(matching: predicate) { event, stop in
+                scanned += 1
+                if Task.isCancelled || scanned > 100_000 { page.incomplete = true; stop.pointee = true; return }
+                guard let entry = Self.value(event), !searching || entry.id.start >= window.start || window.start == range.start,
+                      seen.insert(entry.id).inserted else { return }
+                let fields = entry.fields
+                guard text.isEmpty || fields.title.localizedCaseInsensitiveContains(text) || fields.place.localizedCaseInsensitiveContains(text) else { return }
+                remaining -= fields.title.utf8.count + fields.place.utf8.count + fields.link.utf8.count + fields.notes.utf8.count
+                guard remaining >= 0, page.events.count < EventPage.limit else { page.incomplete = true; stop.pointee = true; return }
+                page.events.append(entry)
+            }
+            if page.incomplete { break }
         }
-        page.events.sort { $0.id.start < $1.id.start }
+        page.order(searching: searching, now: now)
         return page
     }
 

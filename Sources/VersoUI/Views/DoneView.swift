@@ -166,9 +166,11 @@ struct SearchView: View {
             let text = model.searchText.trimmingCharacters(in: .whitespaces)
             let query = eventQuery
             let ready = query != nil && query == completed
-            let events = ready ? eventResults.events.filter { !model.events.hidden($0) } : []
-            if query != nil && !ready { ProgressView().controlSize(.small) }
-            if ready && eventResults.incomplete { Text(EventProblem.tooMany.message).font(Theme.small) }
+            let sameSearch = query != nil && query?.text == completed?.text
+            let events = sameSearch ? eventResults.events.filter { query?.accounts.contains($0.account) == true && !model.events.hidden($0) } : []
+            if query != nil && !sameSearch { ProgressView().controlSize(.small) }
+            let incomplete = sameSearch && query?.accounts == completed?.accounts && eventResults.incomplete
+            if incomplete { Text(EventProblem.tooMany.message).font(Theme.small) }
             if let hits = store.search(text) {
                 let ideas = store.ideas.filter { hits.ideas.contains($0.id) }
                 let issues = store.issues.filter { hits.issues.contains($0.id) && $0.completedAt == nil }
@@ -183,7 +185,7 @@ struct SearchView: View {
                             group("Ideas", ideas) { idea in result(idea.body.isEmpty ? "Voice note" : idea.body, idea.kind == .voice ? "mic" : "lightbulb", idea.createdAt.formatted(date: .abbreviated, time: .shortened)) { model.ideaFilter = Filter(); model.findIdea = idea.id; model.show(.ideas) } }
                             group("Tasks", issues) { issue in result(issue.title, issue.kind.symbol, "\(issue.key) · \(store.columns.first { $0.id == issue.columnID }?.name ?? "")\(model.hasPeople && !issue.person.isEmpty ? " · \(issue.person)" : "")") { model.openProject(issue.projectID); model.show(.tasks); model.openIssue = issue.id } }
                             group("Reminders", reminders) { reminder in result(reminder.title, "bell", reminder.due?.label(now: model.now, calendar: model.calendar) ?? "No date") { model.reminderFilter = Filter(); model.show(.reminders); model.openReminder = reminder.id; model.findReminder = reminder.id } }
-                            group("Calendar", events) { event in
+                            group("Calendar", events, incomplete: incomplete) { event in
                                 let fields = event.fields
                                 result(fields.title, "calendar", Due(fields.start, hasTime: !fields.allDay, calendar: model.calendar).fixedLabel(now: model.now, calendar: model.calendar)) {
                                     model.events.open(event)
@@ -212,16 +214,17 @@ struct SearchView: View {
             try? await Task.sleep(for: .milliseconds(280))
             guard !Task.isCancelled else { return }
             let found = await model.events.read(query)
-            guard !Task.isCancelled, eventQuery == query else { return }
+            guard eventQuery == query, model.events.accept(query) else { return }
             eventResults = found
             completed = query
         }
     }
 
-    @ViewBuilder private func group<Item: Identifiable>(_ title: String, _ items: [Item], total: Int? = nil, @ViewBuilder row: @escaping (Item) -> some View) -> some View {
+    @ViewBuilder private func group<Item: Identifiable>(_ title: String, _ items: [Item], total: Int? = nil, incomplete: Bool = false, @ViewBuilder row: @escaping (Item) -> some View) -> some View {
         if !items.isEmpty {
             let count = total ?? items.count
-            Text(count > limit ? "\(title)  First \(limit) of \(count)" : "\(title)  \(count)").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.ink2).padding(.horizontal, Theme.gutter).frame(height: 30)
+            let number = String(count) + (incomplete ? "+" : "")
+            Text(count > limit ? "\(title)  First \(limit) of \(number)" : "\(title)  \(number)").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.ink2).padding(.horizontal, Theme.gutter).frame(height: 30)
             // Every list counts from 1. In one stack, two rows with the same number would leave one of them empty.
             ForEach(items.prefix(limit).map { (id: "\(title) \($0.id)", item: $0) }, id: \.id) { row($0.item) }
         }

@@ -145,6 +145,21 @@ struct EventPage: Sendable {
     var events: [Occurrence] = []
     var incomplete = false
     static let limit = 4000
+
+    /// Read the future first so a busy past cannot use up the whole allowance.
+    static func windows(_ range: DateInterval, searching: Bool, now: Date) -> [DateInterval] {
+        guard searching, range.start < now, now < range.end else { return [range] }
+        return [DateInterval(start: now, end: range.end), DateInterval(start: range.start, end: now)]
+    }
+
+    mutating func order(searching: Bool, now: Date) {
+        events.sort {
+            let a = $0.id.start, b = $1.id.start
+            if !searching { return a < b }
+            if (a < now) != (b < now) { return a >= now }
+            return a < now ? a > b : a < b
+        }
+    }
 }
 
 /// The stand-in and the Mac both check the original before making a change.

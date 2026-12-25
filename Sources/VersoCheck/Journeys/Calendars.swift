@@ -16,7 +16,7 @@ final class PretendCalendars: CalendarSource {
     var refuses = false, writes = 0
     var declined = Set<Occurrence.ID>()
     var uploaded: [Occurrence.ID: Date] = [:]
-    var removalDelay = Duration.zero
+    var removalDelay = Duration.zero, readDelay = Duration.zero
     var ranges: [DateInterval] = []
     private var changed: () -> Void = {}
 

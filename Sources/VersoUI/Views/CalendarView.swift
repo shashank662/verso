@@ -111,7 +111,6 @@ struct CalendarView: View {
     let model: AppModel
     @State private var page = EventPage()
     @State private var loading = false
-    @State private var loadedVersion = -1
     @State private var count = 14
 
     var body: some View {
@@ -155,7 +154,7 @@ struct CalendarView: View {
         let end = cal.date(byAdding: .day, value: count, to: first) ?? first
         let range = DateInterval(start: week, end: end)
         let query = book.request(range, accounts: visible ? privacy.allowed : [])
-        let items = loadedVersion != query.version ? [] : page.events.filter { privacy.allowed.contains($0.account) && !book.hidden($0) }
+        let items = page.events.filter { privacy.allowed.contains($0.account) && !book.hidden($0) }
         let days = (0..<count).compactMap { cal.date(byAdding: .day, value: $0, to: first) }
         let grouped = Self.group(items, on: days, calendar: cal)
         return VStack(spacing: 5) {
@@ -193,9 +192,8 @@ struct CalendarView: View {
         .task(id: query) {
             loading = true
             let next = await book.read(query)
-            guard !Task.isCancelled else { return }
+            guard book.accept(query) else { return }
             page = next
-            loadedVersion = query.version
             loading = false
         }
     }

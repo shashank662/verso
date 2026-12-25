@@ -15,7 +15,14 @@ extension PretendCalendars: EventSource {
             !declined.contains($0.id) && accounts.contains($0.account) && $0.fields.start < range.end && $0.fields.until(.current.gregorian) > range.start &&
             (text.isEmpty || $0.fields.title.localizedCaseInsensitiveContains(text) || $0.fields.place.localizedCaseInsensitiveContains(text))
         }
-        return EventPage(events: visible.sorted { $0.id.start < $1.id.start })
+        if readDelay > .zero { try? await Task.sleep(for: readDelay) }
+        var page = EventPage(events: visible)
+        page.order(searching: !text.isEmpty, now: .now)
+        if page.events.count > EventPage.limit {
+            page.events.removeSubrange(EventPage.limit...)
+            page.incomplete = true
+        }
+        return page
     }
 
     private func destination(_ id: String) throws(EventProblem) -> EventCalendar {
@@ -285,6 +292,84 @@ extension Drive {
         }
         mac.removalDelay = .zero
         await many(model, mac)
+        await readingEvents(controller, mac, hands)
+    }
+
+    private static func readingEvents(_ controller: Controller, _ mac: PretendCalendars, _ hands: Hands) async {
+        let model = controller.model, book = model.events, desk = model.calendars, cal = model.calendar
+        mac.fill(model, count: 30)
+        desk.chosen = .personal
+        await desk.look()
+        book.day = nil
+        let previous = RowButtonsForTests.usesMenus
+        RowButtonsForTests.usesMenus = true
+        defer { RowButtonsForTests.usesMenus = previous }
+        controller.showPanel(.calendar)
+        expect(await hands.sees("Review the sketches"), "the calendar is back")
+        await choose("Open", in: "More for this event", hands)
+        expect(MenuHand.titles.contains("Delete") && book.edit != nil, "the row menu can open or delete an event")
+        book.edit = nil
+        await pause(400)
+        var list: NSScrollView? { hands.lists.max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) } }
+        guard let scroll = list, let last = mac.entries.last else { return expect(false, "a long calendar") }
+        scroll.contentView.scroll(to: CGPoint(x: 0, y: 260))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        await pause(400)
+        book.delete(last, span: .one, model: model)
+        await pause(400)
+        let y = scroll.contentView.bounds.minY
+        mac.readDelay = .milliseconds(250)
+        model.settleEvents()
+        await eventually("the write finishes before the next read") { !book.busy }
+        expect(book.hidden(last), "the old list cannot bring a deleted row back")
+        var lowest = scroll.documentView?.frame.height ?? 0
+        for _ in 0..<40 { await pause(10); lowest = min(lowest, list?.documentView?.frame.height ?? 0) }
+        mac.readDelay = .zero
+        await eventually("the new page replaces the deleted row") { !book.hidden(last) }
+        expect(y > 0 && lowest > y && abs((list?.contentView.bounds.minY ?? -1) - y) < 60, "the list keeps its place after deleting", "offset \(y) → \(list?.contentView.bounds.minY ?? -1), height \(lowest)")
+
+        model.searchText = "workshop"
+        model.isSearching = true
+        // The same workshop may still be on the calendar while Search opens.
+        await eventually("the search has its own results") { hands.find("Calendar  23") != nil && hands.find("Workshop 10") != nil }
+        var gaps = 0
+        for _ in 0..<3 {
+            await desk.look()
+            for _ in 0..<12 { await pause(20); if hands.find("Workshop 10") == nil { gaps += 1 } }
+            await pause(500)
+        }
+        expect(gaps == 0, "a refresh keeps the search results in place", "\(gaps) gaps")
+
+        let today = cal.startOfDay(for: .now)
+        mac.entries = (-80...60).compactMap { i in
+            cal.date(byAdding: .day, value: i, to: today).map { day in
+                let start = day + 36000
+                return Occurrence(id: .init(item: "daily", start: start), account: PretendCalendars.office.id,
+                                  fields: EventFields(calendar: "office", title: "Standup", start: start, end: start + 900, repeats: .daily))
+            }
+        }
+        model.searchText = "standup"
+        expect(await hands.sees("Calendar  First 50 of 141"), "all matches count, even the past ones")
+        guard let tomorrow = mac.entries.first(where: { cal.isDateInTomorrow($0.id.start) }) else { return expect(false, "a meeting tomorrow") }
+        let next = Due(tomorrow.id.start, hasTime: true, calendar: cal).fixedLabel(now: .now, calendar: cal)
+        expect(hands.things().contains { $0.label.contains("Standup") && $0.label.contains(next) }, "tomorrow’s meeting is near the top")
+        model.isSearching = false
+        book.open(tomorrow)
+        guard let edit = book.edit else { return expect(false, "a daily meeting") }
+        book.update(edit) { $0.notes = "Unfinished" }
+        var asked = false
+        model.quitByHand = { asked = book.unfinished }
+        model.showsSettings = true
+        expect(VersoApp.quitQuestion().window.level.rawValue > NSWindow.Level.statusBar.rawValue, "the question is above the pinned panel")
+        expect(await hands.click("Quit Verso", role: "AXButton") && asked, "quitting in Settings asks about the unfinished series")
+        let calendar = edit.fields.calendar
+        book.update(edit) { $0.calendar = calendar == "team" ? "office" : "team" }
+        book.save(edit, span: .one)
+        expect(edit.onlyFollowing && !edit.saving && edit.dirty, "one date cannot change calendars by itself")
+        model.showsSettings = false
+        await choose("This and all that follow", in: "Save", hands)
+        expect(!MenuHand.titles.contains("Only this one"), "the menu offers only the whole series from here")
+        await eventually("the rest of the series changes calendar") { mac.entries.last?.fields.calendar == edit.fields.calendar && !edit.dirty }
     }
 
     private static func many(_ model: AppModel, _ mac: PretendCalendars) async {

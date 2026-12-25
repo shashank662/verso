@@ -154,6 +154,20 @@ struct EventTests {
         #expect(EventProblem.rejected.message != EventProblem.refused.message)
     }
 
+    @Test func theFutureComesFirstInSearch() {
+        let now = Date.now, range = DateInterval(start: now - 7200, end: now + 7200)
+        let windows = EventPage.windows(range, searching: true, now: now)
+        #expect(windows == [DateInterval(start: now, end: range.end), DateInterval(start: range.start, end: now)])
+        #expect(EventPage.windows(range, searching: false, now: now) == [range])
+        var page = EventPage(events: [-60.0, 60, -120, 0, 120].map { offset in
+            let time = now + offset
+            return Occurrence(id: .init(item: "event", start: time), account: "work",
+                              fields: EventFields(calendar: "c", title: "Meeting", start: time, end: time + 1))
+        })
+        page.order(searching: true, now: now)
+        #expect(page.events.map { $0.id.start.timeIntervalSince(now) } == [0, 60, 120, -60, -120])
+    }
+
     @Test func linksAndLimits() {
         var fields = EventFields(calendar: "one", title: "旅行", start: .now, end: .now)
         for bad in ["file:///tmp/x", "javascript:alert(1)", "ical://event", "https://user:password@example.com", ""] {

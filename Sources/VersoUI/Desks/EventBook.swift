@@ -111,6 +111,13 @@ final class EventBook {
         return await source.page(query.range, matching: query.text, accounts: query.accounts)
     }
 
+    /// A read already under way when Calendar confirmed a deletion can still contain that row.
+    func accept(_ query: Request) -> Bool {
+        guard !Task.isCancelled, query.version == version, query.revision == desk.revision else { return false }
+        if !removing.isEmpty { removing = removing.filter { !$0.value.finished } }
+        return true
+    }
+
     private func write(_ body: @escaping @MainActor () async -> Void) {
         let id = UUID()
         writes[id] = Task {
@@ -237,6 +244,7 @@ final class EventBook {
     /// Keep the original and its exceptions in Calendar until Undo is gone.
     private struct Deletion {
         let original: Occurrence, span: EventSpan, notice: UUID
+        var finished = false
         func includes(_ event: Occurrence) -> Bool {
             event.id == original.id || span == .following && original.id.item == event.id.item && event.id.start >= original.id.start
         }
@@ -262,9 +270,14 @@ final class EventBook {
         guard let source = desk.events else { return report(.refused) }
         removing[deletion.notice] = deletion
         write {
-            defer { self.removing[deletion.notice] = nil }
-            do { try await source.remove(deletion.original, span: deletion.span); self.changed() }
-            catch { self.report(error as? EventProblem ?? .refused) }
+            do {
+                try await source.remove(deletion.original, span: deletion.span)
+                self.removing[deletion.notice]?.finished = true
+                self.changed()
+            } catch {
+                self.removing[deletion.notice] = nil
+                self.report(error as? EventProblem ?? .refused)
+            }
         }
     }
 
