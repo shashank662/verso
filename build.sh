@@ -196,8 +196,9 @@ replaceApp() {
 
 # Personal pictures never enter a build. Only the archive pinned by this checkout can be unpacked.
 includeCharacters() {
-    local app=$1 option=$2 archive=Verso-Characters-v1.zip
-    local cache=build/$archive copy=$room/$archive
+    local app=$1 option=$2 version=v2
+    local archive=Verso-Characters-$version.zip
+    local cache=build/$archive copy=$room/$archive older=(build/Verso-Characters-*.zip(N))
     if [[ -e $cache || -L $cache ]]; then
         [[ -f $cache && ! -L $cache ]] || stop "$cache must be a regular file."
         cp "$cache" "$copy"
@@ -205,9 +206,11 @@ includeCharacters() {
         local PATH=$PATH
         [[ -n $trial ]] || PATH=$PATH:/opt/homebrew/bin:/usr/local/bin
         (( $+commands[gh] )) || stop "Install GitHub CLI and run gh auth login, or put the private release archive at $cache."
-        gh release download characters-v1 --repo github.com/shashank662/verso --pattern "$archive" --output "$copy" ||
+        gh release download characters-$version --repo github.com/shashank662/verso --pattern "$archive" --output "$copy" ||
             stop "Couldn’t download the private character pack. Check gh auth status and access to shashank662/verso."
     else
+        # The one from before doesn't fit this version, and nobody should lose their characters without a word.
+        (( ! $#older )) || print -r -- "There is a newer character pack. Add --characters to fetch it. Until then this copy of Verso comes without one."
         return 0
     fi
     local manifest=$PWD/Support/Characters.sha256
