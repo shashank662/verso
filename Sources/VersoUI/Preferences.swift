@@ -141,6 +141,19 @@ public final class Preferences {
         return persona.name == name || savePersonas(personas, selected: name)
     }
 
+    func restore(_ character: Persona, at index: Int, select: Bool) -> Bool {
+        var restored = character, list = personas
+        // Another folder may have used that name during the undo period.
+        var suffix = 2
+        while persona(named: restored.name) != nil {
+            restored.originalName = character.appearanceName
+            restored.name = "\(character.name) \(suffix)"
+            suffix += 1
+        }
+        list.insert(restored, at: min(index, list.count))
+        return savePersonas(list, selected: select ? restored.name : persona.name)
+    }
+
     /// The last one can't go.
     @discardableResult
     func forget(_ name: String) -> Bool {

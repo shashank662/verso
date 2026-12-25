@@ -56,6 +56,7 @@ public final class Controller {
     /// A folder can replace every slot. Only the last choice made while it was being read still matters.
     private var nextLook: (() -> Void)?
     private var changingPictures = 0
+    private var strippedCharacter: String?
     private var outfitDate = Date.now
     private var outfitPose: Pose?
     private var trying: (pose: Pose, day: String)?
@@ -257,6 +258,7 @@ public final class Controller {
         model.learnMoves = icon.onFolder
         // Quietly while somebody is setting up, where it can be seen anyway.
         model.happy = { [weak self] in if self?.welcome?.isOpen != true { self?.perform($0, else: .happy) } }
+        model.removeAnimations = { [weak self] in self?.removeAnimations() }
         model.removeResting = { [weak self] pose in
             guard let self, !isStopped else { return }
             if model.isDressing { nextLook = { [weak self] in self?.model.removeResting(pose) }; return }
@@ -265,6 +267,7 @@ public final class Controller {
         model.renameCharacter = { [weak self] old, name in
             guard let self, !self.model.isDressing, self.prefs.change(old, { $0.name = name }) else { return false }
             if old != name { pictures.cancel(old) }
+            if strippedCharacter == old { strippedCharacter = name }
             return true
         }
         model.usePose = { [weak self] in self?.usePose($0, $1) }
@@ -1007,17 +1010,35 @@ public final class Controller {
     }
 
     func forget(_ name: String) {
-        guard !model.isDressing, let gone = prefs.persona(named: name) else { return }
+        guard !model.isDressing, let gone = prefs.persona(named: name), let index = prefs.personas.firstIndex(of: gone) else { return }
         let wasHere = prefs.persona.name == gone.name
         guard prefs.forget(gone.name) else { return }
         pictures.cancel(gone.name)
-        pictures.discard(gone.files)
-        if wasHere {
-            stopTrying()
-            actLoad?.cancel(); actLoad = nil
-            iconWindow.endPerformance()
-            loadIcon()
+        refusedSheets[gone.name] = nil
+        if wasHere { showCharacter() }
+        let fallback = prefs.persona.name
+        model.say("Removed \(WatchJudge.clip(gone.name, to: 30))") { [weak self] in
+            guard let self, !isStopped else { return }
+            let select = wasHere && prefs.persona.name == fallback && !model.isDressing
+            if prefs.restore(gone, at: index, select: select), select { showCharacter() }
         }
+        pictures.keepForUndo(gone.files)
+    }
+
+    private func removeAnimations() {
+        let character = prefs.persona
+        guard !model.isDressing, !character.poses.isEmpty, prefs.change(character.name, { $0.poses = [:] }) else { return }
+        pictures.cancel(character.name, movesOnly: true)
+        actLoad?.cancel(); actLoad = nil
+        iconWindow.endPerformance()
+        strippedCharacter = character.name
+        model.say("Removed all animations") { [weak self] in
+            guard let self, !isStopped else { return }
+            // A new picture dropped meanwhile keeps its slot.
+            guard let name = strippedCharacter else { return }
+            prefs.change(name) { $0.poses.merge(character.poses) { current, _ in current } }
+        }
+        pictures.keepForUndo(Array(character.poses.values))
     }
 
     // MARK: Animations for occasions

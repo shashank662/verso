@@ -81,10 +81,7 @@ struct SettingsView: View {
                     HStack(spacing: 8) {
                         Button("Copy one prompt for all of them") { model.copy(Pose.promptForAll) }.buttonStyle(QuietButtonStyle())
                         if !prefs.poses.isEmpty {
-                            Button("Remove all") {
-                                for pose in Pose.allCases where prefs.poses[pose.rawValue] != nil { model.usePose(pose, nil) }
-                                for pose in Pose.festive where prefs.poses[pose.restKey] != nil { model.removeResting(pose) }
-                            }.buttonStyle(QuietButtonStyle(tint: Theme.late)).disabled(model.isDressing)
+                            Button("Remove all") { model.removeAnimations() }.buttonStyle(QuietButtonStyle(tint: Theme.late)).disabled(model.isDressing)
                         }
                     }
                     ForEach([("Big moments", Pose.moves), ("Everyday", Pose.everyday), ("Any alert", Pose.alerts), ("By kind of watch", Pose.watches)], id: \.0) { group in

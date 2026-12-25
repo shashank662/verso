@@ -8,6 +8,7 @@ typealias Alert = VersoCore.Alert
 
 /// A short message at the bottom of the panel, usually with a way back.
 struct Toast: Equatable, Identifiable {
+    static let undoTime: Duration = .seconds(7)
     let id = UUID()
     var text: String
     var undo: (@MainActor () -> Void)?
@@ -135,6 +136,7 @@ public final class AppModel {
     @ObservationIgnored var recordShortcut: (Bool) -> Void = { _ in }
     /// Shows on the icon that something went well. Plays the first of these that has an animation.
     @ObservationIgnored var happy: ([Pose]) -> Void = { _ in }
+    @ObservationIgnored var removeAnimations: () -> Void = {}
     @ObservationIgnored var removeResting: (Pose) -> Void = { _ in }
     @ObservationIgnored var usePose: (Pose, URL?) -> Void = { _, _ in }
     @ObservationIgnored var choosePose: (Pose) -> Void = { _ in }
@@ -269,7 +271,7 @@ public final class AppModel {
         toast = Toast(text: text, undo: undo)
         toastTimer?.cancel()
         toastTimer = Task {
-            try? await Task.sleep(for: .seconds(undo == nil ? 3 : 7))
+            try? await Task.sleep(for: undo == nil ? .seconds(3) : Toast.undoTime)
             if !Task.isCancelled { toast = nil }
         }
     }

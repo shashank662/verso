@@ -85,6 +85,7 @@ final class CharacterImports {
     }
     private var serial = 0
     private var pending: [Int: Pending] = [:]
+    private var held: [UUID: Set<String>] = [:]
 
     init(_ prefs: Preferences, in home: URL) {
         self.prefs = prefs
@@ -106,9 +107,22 @@ final class CharacterImports {
         }.value
     }
 
+    /// A second removal may replace the Undo line and share a file with the first.
+    /// Keep both sets safe until their own deadlines, even when a picture changes hands.
+    func keepForUndo(_ files: [String]) {
+        guard !files.isEmpty else { return }
+        let id = UUID()
+        held[id] = Set(files)
+        Task { [weak self] in
+            try? await Task.sleep(for: Toast.undoTime)
+            guard let self, let files = held.removeValue(forKey: id) else { return }
+            discard(Array(files))
+        }
+    }
+
     func discard(_ files: [String]) {
         guard !files.isEmpty else { return }
-        let kept = Set(prefs.personas.flatMap(\.files))
+        let kept = Set(prefs.personas.flatMap(\.files)).union(held.values.joined())
         for file in Set(files).subtracting(kept) {
             guard !file.isEmpty, file != ".", file != "..", !file.contains("/") else { continue }
             try? FileManager.default.removeItem(at: home.appending(path: file))
@@ -116,8 +130,11 @@ final class CharacterImports {
     }
 
     /// Renaming or removing a character frees its name for someone else.
-    func cancel(_ name: String? = nil) {
-        for drop in pending.values where name == nil || drop.name == name { drop.job.cancel() }
+    func cancel(_ name: String? = nil, movesOnly: Bool = false) {
+        if name == nil { held.removeAll() }
+        for drop in pending.values where name == nil || drop.name == name {
+            if !movesOnly || !drop.keys.contains(Pose.idle.rawValue) { drop.job.cancel() }
+        }
     }
 
     /// A folder can touch any of the slots, so finish earlier individual drops before reading it.

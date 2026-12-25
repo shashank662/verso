@@ -52,8 +52,17 @@ extension Drive {
         try drawSheets(in: home.characters.appending(path: "Sky"), ["idle"])
         controller.start()
         func files() -> Set<String> { Set((try? FileManager.default.contentsOfDirectory(atPath: home.icon.path)) ?? []) }
-        /// Every picture belongs to somebody, and everything somebody has is there.
-        func isTidy() -> Bool { Set(prefs.personas.flatMap(\.files)) == files() }
+        var waitingForUndo = Set<String>()
+        func remove(_ name: String) {
+            let before = prefs.persona(named: name)
+            controller.forget(name)
+            if let before, prefs.persona(named: name) == nil { waitingForUndo.formUnion(before.files) }
+        }
+        /// Every picture belongs to somebody or is still available through Undo.
+        func isTidy() -> Bool {
+            let owned = Set(prefs.personas.flatMap(\.files)), there = files()
+            return owned.isSubset(of: there) && there.subtracting(owned).isSubset(of: waitingForUndo)
+        }
         expect(prefs.personas.map(\.name) == [Persona.spider] && prefs.iconFile == nil && files().isEmpty, "it starts as a spider", "\(prefs.personas)")
 
         // Two characters on this Mac. Only one can move in at a time.
@@ -132,8 +141,17 @@ extension Drive {
         controller.iconWindow.endPerformance()
         controller.perform([.done], else: nil)
         await eventually("the new character can move") { controller.iconWindow.isPerforming }
+        let installed = prefs.personas, finchFiles = files()
+        model.removeAnimations()
+        expect(prefs.poses.isEmpty && files() == finchFiles && model.toast?.undo != nil, "Remove all keeps every drawing until Undo expires")
+        model.undo()
+        expect(prefs.personas == installed && Preferences(store: controller.store).personas == installed, "Undo restores every animation")
+        model.forget("Finch")
+        expect(prefs.persona(named: "Finch") == nil && files() == finchFiles && model.toast?.undo != nil, "the removed character can come back")
+        model.undo()
+        expect(prefs.personas == installed && prefs.persona.name == "Finch" && isTidy(), "Undo restores the character in the same place")
         controller.become("Pip")
-        controller.forget("Finch")
+        remove("Finch")
 
         try Data("broken".utf8).write(to: finch.appending(path: "idle.png"))
         controller.learnMoves(in: finch)
@@ -165,7 +183,7 @@ extension Drive {
         expect(controller.notes.count == 1 && controller.notes.first?.title == "5 pictures can’t be used" && ["Finch/bug.png", "Finch/mail.png", "Finch/trouble.png"].allSatisfy { summary.contains($0) } && summary.contains("and 2 more"), "one message names the pictures with their folders", summary)
         if let warning = controller.notes.first { checkSize(warning) }
         controller.dismissAll()
-        controller.forget("Finch")
+        remove("Finch")
 
         // Changing over while a picture is still being read
         controller.become("Ada")
@@ -181,11 +199,11 @@ extension Drive {
         expect(prefs.personas.count == 5, "is there only once")
 
         // Leaving
-        controller.forget("Hopper")
+        remove("Hopper")
         expect(prefs.persona(named: "Hopper") == nil && prefs.persona.name == Persona.spider && isTidy(), "whoever leaves takes everything along", "\(prefs.persona.name)")
-        for name in ["Ada", "Night Watch", "Spider"] { controller.forget(name) }
+        for name in ["Ada", "Night Watch", "Spider"] { remove(name) }
         expect(prefs.personas.map(\.name) == ["Pip"] && prefs.persona.name == "Pip" && isTidy(), "in any order", "\(prefs.personas.map(\.name))")
-        controller.forget("Pip")
+        remove("Pip")
         expect(prefs.personas.count == 1, "but somebody has to stay")
 
         // The menu, and the next start
@@ -265,7 +283,7 @@ extension Drive {
             await eventually("a failed write leaves the previous version in place") { !model.isDressing }
             expect(controller.store.problem == nil && controller.notes.first?.text.contains("save") == true && controller.notes.first?.text.contains("again") == true, "a failed save says what to do")
             controller.usePose(.done, nil)
-            controller.forget("Robin")
+            remove("Robin")
             expect(prefs.persona == taken && Preferences(store: controller.store).persona == taken && isTidy(), "failed refresh, clear and removal keep every file")
             try controller.store.db.execute("DROP TRIGGER no_pictures")
             controller.store.problem = nil
@@ -282,7 +300,7 @@ extension Drive {
             controller.learnMoves(in: extras)
             await eventually("the separate drop has finished") { !model.isDressing }
             await eventually("a late result never undoes a clear") { prefs.poses["idea"] != nil && prefs.poses["done"] == nil && isTidy() }
-            controller.forget("Robin")
+            remove("Robin")
             expect(model.localGuests.map(\.name) == ["Robin"] && isTidy() && FileManager.default.fileExists(atPath: home.characters.appending(path: "Robin/sheets/idle.png").path), "removing a copy leaves the default available")
 
             // Settings look again every time they open
@@ -299,6 +317,10 @@ extension Drive {
             try FileManager.default.removeItem(at: home.characters)
             await model.findLocalCharacters()
             expect(model.localGuests.isEmpty, "and who is gone leaves the list")
+        }
+
+        await eventually("after Undo expires every remaining file has an owner", seconds: 10) {
+            files() == Set(prefs.personas.flatMap(\.files))
         }
 
         // From an older version, with one picture and its animations
