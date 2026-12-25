@@ -25,7 +25,7 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
             let app = NSApplication.shared
             let alert = NSAlert()
             alert.messageText = "Move Verso to your Applications folder first"
-            alert.informativeText = "Verso can’t start with your Mac from here."
+            alert.informativeText = "Then open it from there. It couldn’t start with your Mac from here."
             alert.addButton(withTitle: "Quit")
             app.activate()
             alert.runModal()

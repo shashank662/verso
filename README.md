@@ -19,9 +19,9 @@ You need macOS 26 or later. No developer tools are needed.
 2. Drag **Verso** onto **Applications**, then eject the Verso disk.
 3. Open **Verso** from Applications. The first time, you’ll see a few short setup questions.
 
-**If macOS stops you**, Verso has no certificate from Apple’s paid developer program. Only continue if you trust the person who sent it. In **System Settings → Privacy & Security**, scroll to **Security** and click **Open Anyway**. Confirm and enter your Mac login password if asked. The button stays for about an hour. If it’s gone, try opening Verso again.
+**The first time, macOS stops Verso**, because it has no certificate from Apple’s paid developer program. Only go on if you trust the person who sent it. Click **Done**, not Move to Trash. In **System Settings → Privacy & Security**, scroll to **Security** and click **Open Anyway**. Confirm and enter your Mac login password if asked. The button stays for about an hour. If it’s gone, try opening Verso again. macOS may ask once more after an update.
 
-To **update**, quit Verso, drag in the new copy and choose **Replace**. To **remove** it, turn off **Start at login** in Verso’s Settings and remove the terminal command if you added it. Quit Verso and move it to the Trash. Your data stays in `~/Library/Application Support/Verso`.
+To **update**, quit Verso, drag in the new copy and choose **Replace**. Your version is at the end of Verso’s Settings. To **remove** it, turn off **Start at login** in Verso’s Settings and remove the terminal command if you added it. Quit Verso and move it to the Trash. Your data stays in `~/Library/Application Support/Verso`.
 
 ### To build it yourself
 
@@ -37,7 +37,7 @@ If anything is missing, it says what and how to get it. A minute or two later Ve
 
 **Private character pack.** For the 13 extra looks, use `./build.sh install --characters` in place of the last command. Sign in to GitHub CLI with access to this private repository first. The first build downloads about 791 MiB from the `characters-v2` release. It checks the archive against [the pinned checksum](Support/Characters.sha256) before putting the pictures inside the signed app. Later builds reuse the archive offline. For an offline first build, place the release file at `build/Verso-Characters-v2.zip` yourself.
 
-Choose a figure under **Settings → Character**. Personal folders take priority and saved characters keep their own pictures. The download contains 45 actions for each look, including both Miles Morales hood options. The app never needs a GitHub login to play them. A build without the archive or flag keeps the built-in spider and any characters on your Mac.
+Choose a figure under **Settings → Character**. Personal folders take priority and saved characters keep their own pictures. The download contains 45 actions for each look. The app never needs a GitHub login to play them. A build without the archive or flag keeps the built-in spider and any characters on your Mac.
 
 | | |
 |---|---|

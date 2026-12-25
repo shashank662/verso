@@ -5,6 +5,8 @@ import AppKit
 func colour(_ rgb: Int) -> NSColor {
     NSColor(srgbRed: CGFloat(rgb >> 16) / 255, green: CGFloat(rgb >> 8 & 255) / 255, blue: CGFloat(rgb & 255) / 255, alpha: 1)
 }
+/// The words stay in the upper 400 points. Below that the path bar may cover it.
+let size = CGSize(width: 640, height: 440)
 let ink = colour(0x251E42), purple = colour(0x5440CC), gold = colour(0xFFC44D)
 
 func words(_ text: String, _ size: CGFloat, _ weight: NSFont.Weight, _ colour: NSColor, _ x: CGFloat, _ y: CGFloat) {
@@ -35,19 +37,19 @@ func paper(_ pen: CGContext, label: NSColor?) {
     pen.setLineJoin(.round)
     pen.setLineCap(.round)
     pen.setFillColor(colour(0xFFF9ED).cgColor)
-    pen.fill(CGRect(x: 0, y: 0, width: 640, height: 400))
+    pen.fill(CGRect(origin: .zero, size: size))
 
     let hill = CGMutablePath()
     hill.move(to: point(0, 287))
     hill.addCurve(to: point(640, 296), control1: point(230, 344), control2: point(450, 260))
-    hill.addLine(to: point(640, 400))
-    hill.addLine(to: point(0, 400))
+    hill.addLine(to: point(640, size.height))
+    hill.addLine(to: point(0, size.height))
     paint(hill, colour(0xEBE8FA))
-    dots(638, 397, 17, colour(0xCDC6F1))
+    dots(638, size.height - 3, 21, colour(0xCDC6F1))
     pen.saveGState()
     pen.translateBy(x: 640, y: 0)
     pen.scaleBy(x: -1, y: 1)
-    dots(638, 397, 17, colour(0xCDC6F1))
+    dots(638, size.height - 3, 21, colour(0xCDC6F1))
     pen.restoreGState()
 
     let bubble = CGMutablePath()
@@ -103,25 +105,25 @@ func paper(_ pen: CGContext, label: NSColor?) {
         pen.strokeLineSegments(between: [a, b])
     }
     for (x, name) in [(CGFloat(160), "Verso"), (480, "Applications")] {
-        let tag = CGRect(x: x - 67, y: 249, width: 134, height: 35)
+        let tag = CGRect(x: x - 67, y: 253, width: 134, height: 35)
         paint(CGPath(roundedRect: tag, cornerWidth: 17.5, cornerHeight: 17.5, transform: nil), colour(0x757391))
-        if let label { words(name, 13, .medium, label, x, 266) }
+        if let label { words(name, 13, .regular, label, x, 271) }
     }
-    words("The first time, macOS asks you to allow it:", 15, .medium, ink, 320, 333)
-    words("System Settings → Privacy & Security → Open Anyway.", 16, .bold, purple, 320, 358)
+    words("The first time, macOS stops me. Click Done, then allow me in", 15, .medium, ink, 320, 336)
+    words("System Settings → Privacy & Security → Open Anyway", 16, .bold, purple, 320, 361)
 }
 
 func draw(_ scale: Int, label: NSColor? = nil) -> NSBitmapImageRep {
-    let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 640 * scale, pixelsHigh: 400 * scale, bitsPerSample: 8,
+    let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width) * scale, pixelsHigh: Int(size.height) * scale, bitsPerSample: 8,
                                   samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!.retagging(with: .sRGB)!
     let context = NSGraphicsContext(bitmapImageRep: bitmap)!.cgContext
-    context.translateBy(x: 0, y: CGFloat(400 * scale))
+    context.translateBy(x: 0, y: size.height * CGFloat(scale))
     context.scaleBy(x: CGFloat(scale), y: -CGFloat(scale))
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
     paper(context, label: label)
     NSGraphicsContext.restoreGraphicsState()
-    bitmap.size = CGSize(width: 640, height: 400)
+    bitmap.size = size
     return bitmap
 }
 

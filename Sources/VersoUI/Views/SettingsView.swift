@@ -200,7 +200,11 @@ struct SettingsView: View {
                     row("Your data", note: dataNote) {
                         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.store.home.database]) }.buttonStyle(QuietButtonStyle())
                     }
-                    HStack { Spacer(); Button("Quit Verso", action: model.quitByHand).buttonStyle(QuietButtonStyle()) }
+                    HStack {
+                        Text(Self.version).font(Theme.small).foregroundStyle(Theme.ink3)
+                        Spacer()
+                        Button("Quit Verso", action: model.quitByHand).buttonStyle(QuietButtonStyle())
+                    }
                 }
             }
             .padding(.horizontal, Theme.gutter).padding(.top, 2).padding(.bottom, 40)
@@ -208,6 +212,13 @@ struct SettingsView: View {
         }
         .task { languages = await Transcriber.languages() }
     }
+
+    /// Only a disk image counts its builds, so that somebody who was given one can say which it is.
+    private static let version: String = {
+        func entry(_ key: String) -> String? { Bundle.main.object(forInfoDictionaryKey: key) as? String }
+        let build = entry("CFBundleVersion") ?? "1"
+        return "Version \(entry("CFBundleShortVersionString") ?? "1.0")" + (build == "1" ? "" : " (\(build))")
+    }()
 
     private var dataNote: String {
         let here = "This Mac keeps your recordings and daily database backups. "
