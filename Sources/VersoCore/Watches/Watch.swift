@@ -578,6 +578,14 @@ public enum WatchJudge {
         number.formatted(.number.precision(.significantDigits(1...10)).locale(Locale(identifier: "en_US")))
     }
 
+    /// Small counts read more naturally as words in a sentence.
+    public static func inWords(_ number: Int) -> String {
+        let format = NumberFormatter()
+        format.locale = Locale(identifier: "en_US")
+        format.numberStyle = .spellOut
+        return format.string(from: NSNumber(value: number)) ?? String(number)
+    }
+
     public static func wait(_ seconds: TimeInterval) -> String {
         let minutes = seconds >= 60 && seconds.truncatingRemainder(dividingBy: 60) == 0
         let count = minutes ? seconds / 60 : seconds

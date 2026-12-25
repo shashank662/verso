@@ -103,7 +103,7 @@ struct WatchEditor: View {
             row("Ticker", note: "NSE stocks end in .NS and BSE in .BO, like RELIANCE.NS. Others: AAPL, BTC-USD, USDINR=X. Prices come from Yahoo Finance’s public feed, which has no guarantee and can lag.") {
                 box { Field("RELIANCE.NS", text: $draft.target).textFieldStyle(.plain).onSubmit(runTest) }
             }
-        case .site: row("Web address", note: "It counts as down after \(WatchJudge.failuresBeforeOutage) failed checks in a row.") { address }
+        case .site: row("Web address", note: "It counts as down after \(WatchJudge.inWords(WatchJudge.failuresBeforeOutage)) failed checks in a row.") { address }
         case .page: row("Web address", note: "Verso reads the page’s text the way it arrives. Text that a page adds later with scripts isn’t seen, so press Test to check.") { address }
         case .notion:
             row("Access token", note: isKept ? nil : draft.whereItWent ?? "Choose New token in Notion, then paste it here. Verso only reads.") {
@@ -250,7 +250,7 @@ struct WatchEditor: View {
             signIns = found
             if !github, draft.target.isEmpty, draft.sameConnection(as: requested), let host = found.first(where: { $0 != "gitlab.com" }) ?? found.first { draft.target = "https://\(host)" }
         }
-        SettingRow(title: "Comments and approvals", note: "On \(forge.request)s of yours. After \(Talk.commentsBeforeQuiet) comments I stay quiet about that one until you open it from here, or until the next day.") {
+        SettingRow(title: "Comments and approvals", note: "On \(forge.request)s of yours. After \(WatchJudge.inWords(Talk.commentsBeforeQuiet)) comments I stay quiet about that one until you open it from here, or until the next day.") {
             Toggle("Comments and approvals", isOn: $draft.comments).labelsHidden().toggleStyle(SwitchStyle())
         }
     }
