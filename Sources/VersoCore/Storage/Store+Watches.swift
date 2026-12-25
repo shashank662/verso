@@ -17,7 +17,13 @@ extension Store {
 
     func loadWatches() throws {
         watches = try db.query("SELECT id, name, source, rule, every, labels, paused, muted_until, state, checked_at, next_check_at, header_version FROM watches ORDER BY id") { row -> Watch? in
-            guard let source = Self.decode(WatchSource.self, row.text(2)), let rule = Self.decode(WatchRule.self, row.text(3)) else { return nil }
+            guard let source = Self.decode(WatchSource.self, row.text(2)), let rule = Self.decode(WatchRule.self, row.text(3)) else {
+                if !warnedAboutUnreadableWatch, problem == nil {
+                    problem = "One of your watches can’t be read. A newer Verso may have made it."
+                    warnedAboutUnreadableWatch = true
+                }
+                return nil
+            }
             let waits = postponed[row.int(0)]
             return Watch(id: row.int(0), name: row.text(1), source: source, rule: rule, every: row.double(4), labels: Self.unpacked(row.text(5)), paused: row.bool(6),
                          headerVersion: row.int(11), mutedUntil: row.optionalDate(7), state: Self.decode(WatchState.self, row.text(8)) ?? WatchState(),

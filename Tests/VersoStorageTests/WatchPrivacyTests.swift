@@ -3,6 +3,18 @@ import Testing
 
 @MainActor @Suite("Unreadable watches")
 final class WatchPrivacyTests: HomeTest {
+    @Test func aWatchThatCannotBeReadIsSaid() throws {
+        let store = try openStore()
+        let id = try #require(store.addWatch(name: "Server", source: .site(url: "https://example.com"), rule: .outage))
+        try store.db.run("UPDATE watches SET source = '{\"satellite\":{}}' WHERE id = ?", id)
+        let again = try openStore()
+        #expect(again.watches.isEmpty && again.problem != nil)
+        again.problem = nil
+        try again.reloadAll()
+        #expect(again.problem == nil)
+        #expect(try again.db.first("SELECT source FROM watches WHERE id = ?", id) { $0.text(0) } == #"{"satellite":{}}"#)
+    }
+
     @Test func aDamagedWatchCannotMakeItsAlertsPublic() throws {
         let store = try openStore()
         let id = try #require(store.addWatch(name: "Private", source: .hook(key: "private"), rule: .everything))

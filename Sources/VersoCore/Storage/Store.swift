@@ -38,6 +38,7 @@ public final class Store {
     @ObservationIgnored var postponed: [Int: (checked: Date, next: Date)] = [:]
     /// A failed write, shown to the user instead of being swallowed.
     public var problem: String?
+    @ObservationIgnored var warnedAboutUnreadableWatch = false
 
     /// Called after anything that can change what should ring, and when.
     @ObservationIgnored public var remindersChanged: () -> Void = {}
