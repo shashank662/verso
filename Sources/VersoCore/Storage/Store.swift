@@ -74,6 +74,9 @@ public final class Store {
             do { return (try openHealthy(home), nil) } catch let error as DatabaseError where error.isCorruption {}
         }
         let what = isMissing ? "missing" : "damaged", kept = isMissing ? "" : " The damaged file is kept next to it."
+        if !isMissing, try size(home.database.path) > 0, let repaired = try repair(home) {
+            return (repaired, "Verso rebuilt the indexes from your saved data. The damaged file is kept next to the new one.")
+        }
         try setAside(home)
         var trouble: (any Error)?
         for backup in home.backupFiles() {
@@ -90,6 +93,25 @@ public final class Store {
         // was gone, and a week later the good backups really would be.
         if let trouble { throw trouble }
         return (try openHealthy(home, isNew: true), "The database was \(what) and there was no backup to go back to, so this is a fresh start." + kept)
+    }
+
+    /// VACUUM would also copy damaged pages from the search tables. Instead let a clean schema
+    /// rebuild every index from the originals. Leave the old file in place until the copy checks out.
+    private static func repair(_ home: Home) throws -> Database? {
+        let copy = home.root.appending(path: ".repair-\(UUID()).sqlite")
+        defer { for file in files(copy) { try? FileManager.default.removeItem(at: file) } }
+        do {
+            let original = try Database(reading: home.database.path)
+            let version = try Schema.version(original)
+            original.close()
+            guard version > 0, version <= Schema.migrations.count else { return nil }
+            try Schema.rebuild(version, from: home.database.path, to: copy.path)
+        } catch let error as DatabaseError where error.isCorruption {
+            return nil
+        }
+        try setAside(home)
+        try FileManager.default.moveItem(at: copy, to: home.database)
+        return try openHealthy(home)
     }
 
     private static func openHealthy(_ home: Home, isNew: Bool = false) throws -> Database {

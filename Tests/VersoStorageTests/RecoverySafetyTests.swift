@@ -5,6 +5,53 @@ import Testing
 
 @MainActor @Suite("Recovery safety")
 final class RecoverySafetyTests: HomeTest {
+    /// Damages one page that only belongs to the search index, which can be built again from the words themselves.
+    @Test(arguments: ["search_data", "search_idx", "ideas_by_date"])
+    func aDamagedIndexCostsNoData(_ table: String) throws {
+        let store = try openStore()
+        for i in 0..<400 { store.addIdea("before the backup \(i) walrus otter seal penguin") }
+        try home.backUp()
+        store.addIdea("written after the backup")
+        try store.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        let pages = try store.db.query("SELECT pageno, pgsize FROM dbstat WHERE name = ? AND pagetype = 'leaf' ORDER BY pageno", table) { ($0.int(0), $0.int(1)) }
+        let page = try #require(pages.last, "no page of \(table)")
+        store.db.close()
+        let handle = try FileHandle(forUpdating: home.database)
+        // In the middle of the cells, so the tree itself stays in one piece.
+        try handle.seek(toOffset: UInt64((page.0 - 1) * page.1 + page.1 - 300))
+        try handle.write(contentsOf: Data((0..<120).map { UInt8(truncatingIfNeeded: $0 &* 37 &+ 5) }))
+        try handle.close()
+        let again = try openStore()
+        #expect(again.ideas.count == 401 && again.ideas.contains { $0.body == "written after the backup" })
+        #expect(again.search("written")?.ideas.count == 1)
+        try again.db.checkHealth()
+    }
+
+    @Test(arguments: ["DELETE FROM search_data WHERE id > 100", "UPDATE search_content SET c0 = 'other words' WHERE id = (SELECT MAX(id) FROM search_content)", "DELETE FROM search_docsize"])
+    func brokenSearchKeepsEveryWord(_ damage: String) throws {
+        let store = try openStore()
+        for i in 0..<50 { store.addIdea("before the backup \(i)") }
+        try home.backUp()
+        let issue = try #require(store.addIssue(title: "Trip", project: store.projects[0].id))
+        store.addStep(to: issue, title: "hotel")
+        store.comment(on: issue, "visa")
+        let id = try #require(store.addIdea("written after the backup"))
+        let gone = try #require(store.addIdea("gone"))
+        store.delete(.idea(gone))
+        store.db.close()
+        // App connections refuse direct writes to the search tables. Damage only the closed test file.
+        let result = try launch(URL(filePath: "/usr/bin/sqlite3"), ["-init", "/dev/null", home.database.path, damage])
+        try #require(result.status == 0, "\(result.err)")
+        let again = try openStore()
+        #expect(again.ideas.count == 51 && again.search("written")?.ideas == [id])
+        #expect(again.search("gone")?.ideas.isEmpty == true)
+        #expect(again.search("hotel visa")?.issues == [issue])
+        #expect(again.recoveryNote?.contains("rebuilt") == true)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: home.root.path).contains { $0.hasPrefix("damaged-") })
+        #expect(try #require(again.addIdea("next")) > gone)
+        #expect(try openStore().recoveryNote == nil)
+    }
+
     @Test(arguments: [-1, 0])
     func unknownVersionLeavesTheOriginalInPlace(_ version: Int) throws {
         let store = try openStore()
@@ -19,7 +66,7 @@ final class RecoverySafetyTests: HomeTest {
     @Test func migrationFailureDoesNotTriggerRecovery() throws {
         let store = try openStore()
         store.addIdea("after the backup")
-        // Repeating the last migration must fail because the table already exists.
+        // Repeating the last migration must fail because the column already exists.
         let version = Schema.migrations.count - 1
         store.db.version = version
         store.db.close()

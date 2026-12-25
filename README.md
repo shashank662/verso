@@ -178,7 +178,7 @@ Your codes for Pushover and the key are kept in the login Keychain, like the tok
 
 The pictures your Mac draws for smooth moves are in `~/Library/Caches/local.verso/`. They can go at any time, and it draws them again.
 
-If the database is ever damaged, Verso sets it aside, restores the newest good backup and tells you.
+If the database is damaged, Verso keeps the damaged file and tries to rebuild the indexes from your saved data. If that fails, it restores the newest good backup. It tells you what happened.
 
 If you were given the app and have no `build.sh`: turn off "Start at login" and remove the terminal command in Settings, quit, then delete the app and, if you like, this folder.
 

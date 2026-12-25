@@ -268,6 +268,53 @@ enum Schema {
         return current
     }
 
+    /// Copy only the tables this version created, in their original layout. A scan must not rely on
+    /// any of the old indexes. The sequence numbers also matter: retired ids must never be reused.
+    static func rebuild(_ version: Int, from original: String, to path: String) throws {
+        let db = try Database(opening: path)
+        defer { db.close() }
+        try db.execute("PRAGMA fullfsync = ON; PRAGMA foreign_keys = OFF")
+        try db.transaction {
+            for step in migrations.prefix(version) { try db.execute(step) }
+            try db.execute("PRAGMA user_version = \(version)")
+            try db.run("ATTACH DATABASE ? AS damaged", original)
+            func tables(_ schema: String) throws -> [String] {
+                try db.query("""
+                    SELECT name FROM pragma_table_list WHERE schema = ? AND type = 'table'
+                    AND (name NOT LIKE 'sqlite_%' OR name = 'sqlite_sequence') ORDER BY name = 'activity', name
+                    """, schema) { $0.text(0) }
+            }
+            let expected = try tables("main")
+            guard try tables("damaged") == expected else { throw DatabaseError(code: 11, message: "Some tables are missing.") }
+            // Insert steps and notes after tasks. Their triggers then pick up all the words.
+            for table in expected where table != "sqlite_sequence" {
+                try db.run("INSERT INTO main.\(table) SELECT * FROM damaged.\(table) NOT INDEXED")
+            }
+            try db.execute("""
+                DELETE FROM main.sqlite_sequence;
+                INSERT INTO main.sqlite_sequence SELECT * FROM damaged.sqlite_sequence;
+                DELETE FROM search WHERE rowid IN (
+                    SELECT id * 4 FROM ideas WHERE deleted_at IS NOT NULL
+                    UNION ALL SELECT id * 4 + 1 FROM issues WHERE deleted_at IS NOT NULL
+                    UNION ALL SELECT id * 4 + 2 FROM reminders WHERE deleted_at IS NOT NULL
+                );
+                """)
+            for table in expected {
+                let equal = try db.first("""
+                    SELECT (SELECT count(*) FROM main.\(table)) = (SELECT count(*) FROM damaged.\(table) NOT INDEXED)
+                    AND NOT EXISTS (SELECT * FROM damaged.\(table) NOT INDEXED EXCEPT SELECT * FROM main.\(table))
+                    """) { $0.bool(0) }
+                guard equal == true else { throw DatabaseError(code: 11, message: "Some rows could not be copied.") }
+            }
+        }
+        try db.execute("DETACH DATABASE damaged")
+        try db.checkHealth()
+        guard try db.first("PRAGMA integrity_check(1)", map: { $0.text(0) }) == "ok",
+              try db.first("PRAGMA foreign_key_check", map: { $0.text(0) }) == nil else {
+            throw DatabaseError(code: 11, message: "The rebuilt database failed its checks.")
+        }
+    }
+
     static func migrate(_ db: Database) throws {
         let current = try version(db)
         guard current <= migrations.count else { try db.execute("PRAGMA query_only = ON"); return }
