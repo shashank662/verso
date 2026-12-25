@@ -588,7 +588,8 @@ extension GitHub.Source {
 
         let finished = all.filter { ["SUCCESS", "FAILED", "MANUAL"].contains($0.status) }.sorted { ($0.ended ?? "") > ($1.ended ?? "") }
         let seen = Set(known ?? [])
-        let fresh = finished.indices.filter { old != nil && !finished[$0].known(seen) }
+        let new = finished.indices.filter { old != nil && !finished[$0].known(seen) }
+        let fresh = new + finished.indices.filter { old != nil && finished[$0].status == "MANUAL" && finished[$0].known(seen) }
         @Sendable func item(_ build: GitHub.Build, _ pipeline: Pin.Pipeline) -> News {
             let start = GitHub.date(build.started), end = GitHub.date(build.ended)
             let duration = start.flatMap { start in end.map { $0.timeIntervalSince(start) } }

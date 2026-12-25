@@ -549,3 +549,35 @@ struct GitLabTests {
         #expect(old.gitlab == nil)
     }
 }
+
+extension GitLabTests {
+    /// Two steps by hand, one after the other. The first has been done, and the second waits.
+    @Test func theSecondStepByHand() async throws {
+        let server = try TestServer { _ in .text(GitLabTests.answer([])) }, clock = Clock(server)
+        await clock.look()
+        func job(_ name: String, _ status: String) -> String { #"{"name":"\#(name)","status":"\#(status)","stage":{"name":"x"},"manualJob":true,"allowFailure":false}"# }
+        func serve(_ status: String, _ jobs: String...) {
+            let list = jobs.joined(separator: ",")
+            server.answer { request in
+                request.path.contains("recent") ? .text(GitLabTests.answer([GitLabTests.pipeline(7, status, finished: nil)]))
+                    : .text(#"{"data":{"p0":{"pipeline":{"id":"gid://gitlab/Ci::Pipeline/7","status":"\#(status)","jobs":{"nodes":[\#(list)]}}}}}"#)
+            }
+        }
+        serve("MANUAL", job("deploy_staging", "MANUAL"), job("deploy_prod", "CREATED"))
+        #expect(await clock.look().alert?.title == "quiz: deploy_staging waits to be started")
+        serve("RUNNING", job("deploy_staging", "RUNNING"), job("deploy_prod", "CREATED"))
+        #expect(await clock.look().alert == nil)
+        serve("MANUAL", job("deploy_staging", "SUCCESS"), job("deploy_prod", "MANUAL"))
+        let alert = await clock.look().alert
+        #expect(alert?.level == .info && alert?.title.contains("deploy_prod") == true && alert?.title.contains("staging") == true)
+        #expect(await clock.look().alert == nil)
+        // As it is told when this is the first that is seen of it.
+        let fresh = Clock(server)
+        server.answer { _ in .text(GitLabTests.answer([])) }
+        await fresh.look()
+        serve("MANUAL", job("deploy_staging", "SUCCESS"), job("deploy_prod", "MANUAL"))
+        let whole = await fresh.look().alert
+        let text = "\(whole?.title ?? "") \(whole?.details.map(\.value) ?? [])"
+        #expect(text.contains("deploy_prod"), "nor that production waits: \(String(describing: whole))")
+    }
+}

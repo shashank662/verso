@@ -124,6 +124,8 @@ public struct WatchState: Hashable, Codable, Sendable {
     public var problemReported = false
     public var etag: String?
     public var seenItems: [String]?
+    /// A workflow keeps its id through several approvals. Learn the first name silently for older watches.
+    var waitingSteps: [String: String]?
     /// How far into a watched file has been read, and when the file was last changed.
     public var fileOffset: Int?
     public var fileModified: Date?
@@ -392,9 +394,20 @@ public enum WatchJudge {
         let ids = all.filter { forge == nil || !$0.isTalk }.map(\.id)
         state.seenItems = ids + before.filter { !listed.contains($0) }.prefix(max(0, 400 - ids.count))
         if case .mail = watch.source { (state.lookedAt, state.mailOrder) = (now, seen.mailOrder) }
+        var advances = Set<String>()
+        if forge != nil {
+            let remembered = Set(state.seenItems ?? [])
+            var steps = changed ? [:] : (old.waitingSteps ?? [:]).filter { remembered.contains($0.key) }
+            for item in all {
+                guard let name = item.waitingStep else { continue }
+                if let previous = steps[item.id], name != previous { advances.insert(item.id) }
+                steps[item.id] = name
+            }
+            state.waitingSteps = steps.isEmpty ? nil : steps
+        }
         // The first look only learns what is already there.
         guard old.seenItems != nil else { return nil }
-        let fresh = all.filter { !known.contains($0.id) && !$0.isLate }
+        let fresh = all.filter { advances.contains($0.id) || !known.contains($0.id) && !$0.isLate }
         if case .mail = watch.source { return Mail.alert(for: fresh, inbox: seen.link) }
         guard let forge else { return fresh.first?.alert }
         // The same goes for somebody else's token.

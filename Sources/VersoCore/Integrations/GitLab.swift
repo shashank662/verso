@@ -7,6 +7,7 @@ public struct News: Hashable, Sendable {
     public var alert: AlertDraft
     /// It only comes into sight now but is old. From now on it is known, without a word.
     public var isLate = false
+    var waitingStep: String?
 
     // GitHub starts a build id with owner/project, GitLab with a number.
     var isPipeline: Bool { id.first?.isNumber == true || id.prefix { $0 != ":" }.contains("/") }
@@ -140,8 +141,11 @@ public enum GitLab {
     static func pending(_ content: Answer.Content, known: [String]?, server: String) -> [(id: String, project: String)] {
         guard let known else { return [] }    // the first look tells nothing
         let seen = Set(known), root = root(server)
-        return finished(content).compactMap { _, pipeline in
-            guard !seen.contains(id(pipeline)), let path = pipeline.path, let link = try? Pin.link(root + path, server: server),
+        let list = finished(content)
+        // Never let a long-standing approval crowd out a new finish.
+        let pending = list.filter { !seen.contains(id($0.1)) } + list.filter { $0.1.status == "MANUAL" && seen.contains(id($0.1)) }
+        return pending.compactMap { _, pipeline in
+            guard let path = pipeline.path, let link = try? Pin.link(root + path, server: server),
                   link.lookup != nil, pipeline.id.wholeMatch(of: /gid:\/\/gitlab\/Ci::Pipeline\/\d+/) != nil else { return nil }
             return (pipeline.id, link.pin.project)
         }
@@ -259,6 +263,9 @@ public enum GitLab {
         case ("Partly deployed", _) where verdict?.mark != .bad: alert.title = "\(name): partly deployed\(there), \(note)"
         case ("Partly deployed", _): (alert.title, alert.level) = ("\(name): deployed\(there), but \(note)", .warning)
         case ("Deployed", "FAILED"): (alert.title, alert.level) = ("\(name): deployed\(there), but \(note.hasSuffix("failed") ? note : "the \(forge.run) failed")", .warning)
+        case ("Deployed", "MANUAL"):
+            let next = note.hasSuffix("waits to be started") ? note : "the next step waits for you"
+            alert.title = "\(name): deployed\(there), \(next)"
         case ("Deployed", _): (alert.title, alert.level) = ("\(name): deployed\(there)", .good)
         case ("Deploy failed", _): (alert.title, alert.level) = ("\(name): deploy\(there) failed", .warning)
         case ("Not deployed", _) where verdict?.mark == .bad, ("Failed", "SUCCESS"): (alert.title, alert.level) = ("\(name): \(note)", .warning)
@@ -273,7 +280,18 @@ public enum GitLab {
         } else if alert.level == .warning, let first = failed.first, !alert.title.contains(first) {
             alert.details.insert(Detail(failed.count == 1 ? "Failed job" : "Failed jobs", WatchJudge.clip(failed.joined(separator: ", "), to: 160)), at: 0)
         }
-        return News(id: id(pipeline), alert: alert)
+        var item = News(id: id(pipeline), alert: alert)
+        if pipeline.status == "MANUAL", let jobs = steps?.jobs, jobs.pageInfo?.hasNextPage != true {
+            let names = jobs.all.filter { $0.status == "MANUAL" }.map(\.name).sorted()
+            if !names.isEmpty {
+                item.waitingStep = WatchJudge.fingerprint(names.joined(separator: "\n"))
+                if let first = names.first, !alert.title.contains(first) {
+                    alert.details.append(Detail("Waiting", WatchJudge.clip(names.joined(separator: ", "), to: 160)))
+                    item.alert = alert
+                }
+            }
+        }
+        return item
     }
 
     private static func news(about todo: Answer.Todo) -> News {
