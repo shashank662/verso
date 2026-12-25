@@ -1102,6 +1102,8 @@ extension Drive {
             let controller = try await makeController(demo: false, at: home)
             controller.prefs.wrapsUp = false
             controller.start()
+            // A real crash would end this backup before the next copy opened the same folder.
+            await controller.backup?.value
             await pause(120)
             return controller
         }

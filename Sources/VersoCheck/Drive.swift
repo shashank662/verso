@@ -1562,6 +1562,21 @@ enum Drive {
         let last = store.watches.first?.checkedAt
         controller.model.checkNow(id)
         await eventually("Check now wakes it even if Watch stayed open") { store.watches.first?.checkedAt != last }
+
+        controller.closePanel()
+        controller.sleep()
+        controller.iconWindow.icon.point(at: true)
+        controller.iconWindow.icon.point(at: false)
+        guard let due = store.addReminder(title: "Call back") else { return expect(false, "added a reminder") }
+        store.snooze(due, until: .now.addingTimeInterval(0.5))
+        controller.ringTimer?.invalidate()    // The run loop timer does not count time asleep.
+        controller.engine.sleep()
+        await pause(1100)
+        let checked = store.watches.first?.checkedAt
+        controller.wake()
+        expect(controller.notes.contains { $0.title == "Call back" }, "a real wake checks the clock even after an early hover")
+        controller.engine.checkNow(id)
+        await eventually("the engine woke too") { store.watches.first?.checkedAt != checked }
     }
 
 }

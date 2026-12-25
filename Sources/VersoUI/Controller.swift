@@ -88,6 +88,7 @@ public final class Controller {
     var patience = Duration.seconds(10)
     private var returnWatch: Task<Void, Never>?
     private var lastTidyDay = ""
+    private(set) var backup: Task<Void, Never>?
     /// What macOS said about notifications: nil if the user was never asked.
     private var permission: Bool?
     private var knowsPermission = false
@@ -412,7 +413,7 @@ public final class Controller {
             return
         }
         model.notesWaiting = open.count
-        welcome.appear(at: Placement.speech(size: WelcomeView.size, speaker: iconWindow.anchor, in: area(for: iconWindow)).box, outOf: iconWindow.figure, accent: model.accent)
+        welcome.appear(at: Placement.speech(size: WelcomeView.size, speaker: iconWindow.anchor, in: visibleArea).box, outOf: iconWindow.figure, accent: model.accent)
         if resumesTyping { giveKeyboard(welcome); resumesTyping = false }
     }
 
@@ -606,12 +607,7 @@ public final class Controller {
             Task { try? await Task.sleep(for: .seconds(1.5)); controller.celebrate(); controller.welcomeBack(); controller.lookAtClock() }
         }
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.willSleepNotification]) { $0.sleep() }
-        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.didWakeNotification]) { controller in
-            controller.releaseIfNeeded()
-            controller.resumeIfNeeded()
-            controller.tidyOncePerDay()
-            controller.celebrate()
-        }
+        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.didWakeNotification]) { $0.wake() }
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.accessibilityDisplayOptionsDidChangeNotification]) { $0.displayOptionsChanged() }
         on(.default, [.NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification]) { $0.powerChanged() }
         // Moving the Liquid Glass slider in System Settings changes an open window right away.
@@ -630,7 +626,20 @@ public final class Controller {
 
     /// A cancelled sleep has no matching wake notification. One sign of life is enough.
     private func resumeIfNeeded() {
-        guard isSleeping, !isStopped else { return }
+        if isSleeping { resume() }
+    }
+
+    /// A hover can arrive between the sleep notice and sleep itself. Always check again on a real wake.
+    func wake() {
+        guard !isStopped else { return }
+        releaseIfNeeded()
+        resume()
+        tidyOncePerDay()
+        celebrate()
+    }
+
+    private func resume() {
+        guard !isStopped else { return }
         isSleeping = false
         if !isCareful { model.pins?.wake() }
         phone.wake()    // before anything that came due in the meantime
@@ -672,7 +681,7 @@ public final class Controller {
         prefs.calendarChoices.forgetOldDays(at: now, calendar: calendar)
         store.tidy()
         let home = store.home
-        Task.detached(priority: .background) { [weak self] in
+        backup = Task.detached(priority: .background) { [weak self] in
             do { try home.backUp(now: now, calendar: calendar) } catch { await self?.backupFailed(error) }
         }
     }
@@ -1297,7 +1306,7 @@ public final class Controller {
 
     // MARK: The panel
 
-    private func area(for window: NSWindow) -> CGRect { (iconWindow.screen ?? NSScreen.main)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900) }
+    private var visibleArea: CGRect { (iconWindow.screen ?? NSScreen.main)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900) }
 
     func togglePanel() { panel?.isOpen == true ? closePanel() : showPanel() }
 
@@ -1343,7 +1352,7 @@ public final class Controller {
     }
 
     private func panelFrame() -> CGRect {
-        Placement.frame(size: prefs.panelSize ?? Preferences.usualPanel, beside: iconWindow.anchor, in: area(for: iconWindow))
+        Placement.frame(size: prefs.panelSize ?? Preferences.usualPanel, beside: iconWindow.anchor, in: visibleArea)
     }
 
     /// Somebody who points at the icon is probably about to click it. Building the panel takes longer than one frame, so it is
@@ -1505,7 +1514,7 @@ public final class Controller {
         content.layoutSubtreeIfNeeded()
         // AppKit rounds the window to whole points. Lay out for that same size.
         let size = CGRect(origin: .zero, size: content.fittingSize).integral.size
-        window.appear(at: Placement.frame(size: size, beside: iconWindow.anchor, in: area(for: iconWindow)), outOf: iconWindow.figure, accent: model.accent)
+        window.appear(at: Placement.frame(size: size, beside: iconWindow.anchor, in: visibleArea), outOf: iconWindow.figure, accent: model.accent)
     }
 
     // MARK: Speaking
@@ -1561,7 +1570,7 @@ public final class Controller {
         window.configure(prefs, note: note.id, icon: iconWindow)
         if isAnother, allowsMotion { window.part(thrown: push) }
         push = nil
-        window.say(host, accent: model.accent, tint: note.tint.map { NSColor($0) }, symbol: note.symbol, isNew: isSpoken, speaker: iconWindow.figure, in: area(for: iconWindow), avoiding: isCovered ? panel?.home : nil)
+        window.say(host, accent: model.accent, tint: note.tint.map { NSColor($0) }, symbol: note.symbol, isNew: isSpoken, speaker: iconWindow.figure, in: visibleArea, avoiding: isCovered ? panel?.home : nil)
         readIfNeeded(note)
         if isSpoken { speak(for: note.speakingTime) }
         // Somebody who dresses up for the day needs no scenery.
@@ -1577,6 +1586,7 @@ public final class Controller {
         }
     }
 
+    private static let awayAfter = 45.0
     private static let goodNewsLasts = 8.0, mailLasts = 20.0
     /// Good news is glad to be heard, and mail waits in the inbox anyway. Neither needs an answer. Anything else does.
     private func lasts(_ alert: Alert) -> Double? { alert.level == .good ? Self.goodNewsLasts : alert.level == .info && model.isMail(alert) ? Self.mailLasts : nil }
@@ -1598,7 +1608,7 @@ public final class Controller {
             }
             return
         }
-        guard isHere(), idleTime() < 45 else { waitForSomebody(); return }
+        guard isHere(), idleTime() < Self.awayAfter else { waitForSomebody(); return }
         store.markAlertsSeen(on: Set(note.alerts))
         removeNote(note)
     }
@@ -1610,7 +1620,7 @@ public final class Controller {
             while !Task.isCancelled {
                 guard let self else { return }
                 let isLocked = !isHere()
-                if !isLocked, idleTime() < 45 { somebodyIsBack(); return }
+                if !isLocked, idleTime() < Self.awayAfter { somebodyIsBack(); return }
                 try? await Task.sleep(for: patience * (isLocked ? 6 : 1), tolerance: patience / 2)
             }
         }
@@ -1624,7 +1634,7 @@ public final class Controller {
     private func fitBubble() {
         guard let bubble, bubble.isVisible else { return }
         bubble.configure(prefs, note: showing?.id, icon: iconWindow)
-        bubble.fit(speaker: iconWindow.figure, in: area(for: iconWindow), avoiding: panel?.isOpen == true ? panel?.home : nil)
+        bubble.fit(speaker: iconWindow.figure, in: visibleArea, avoiding: panel?.isOpen == true ? panel?.home : nil)
     }
 
     func resetBubblePosition() {
