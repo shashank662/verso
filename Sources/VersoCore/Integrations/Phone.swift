@@ -187,7 +187,18 @@ public final class Pushover: PhoneLine {
         guard let request = request(message, with: access) else { return .refused("It couldn’t be encrypted, so it wasn’t sent.") }
         let trip = Trip()
         do {
-            let (body, response) = try await session.data(for: request, delegate: trip)
+            let (bytes, response) = try await session.bytes(for: request, delegate: trip)
+            let limit = 64 * 1024
+            func tooLong() -> PhoneOutcome {
+                bytes.task.cancel()
+                return .failed("Pushover’s answer was too long to read.", mayHaveArrived: true)
+            }
+            guard response.expectedContentLength <= limit else { return tooLong() }
+            var body = Data()
+            for try await byte in bytes {
+                guard body.count < limit else { return tooLong() }
+                body.append(byte)
+            }
             return Self.outcome((response as? HTTPURLResponse)?.statusCode ?? 0, body, hiding: access)
         } catch { return Self.outcome(error, hasLeft: trip.hasLeft.withLock { $0 }, silence: session.configuration.timeoutIntervalForRequest) }
     }

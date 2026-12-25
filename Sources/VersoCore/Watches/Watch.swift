@@ -188,7 +188,12 @@ public struct Finding: Hashable, Sendable {
     var retryAfter: TimeInterval?
 
     public init(value: String, number: Double? = nil, details: [Detail] = [], link: String? = nil, etag: String? = nil, items: [FeedItem]? = nil) {
-        (self.value, self.number, self.details, self.link, self.etag, self.items) = (value, number, details, link, etag, items)
+        (self.value, self.number, self.link, self.etag, self.items) = (value, number, link, etag, items)
+        // A server can send an entire page where a single line, such as a share name, belongs.
+        self.details = details.map { detail in
+            let line = String(detail.value.unicodeScalars.prefix(800))
+            return Detail(detail.label, WatchJudge.clean(line, 200))
+        }
     }
 }
 
@@ -196,7 +201,12 @@ public struct FeedItem: Hashable, Sendable {
     public var id: String
     public var title: String
     public var link: String?
-    public init(id: String, title: String, link: String?) { (self.id, self.title, self.link) = (id, title, link) }
+    public init(id: String, title: String, link: String?) { (self.id, self.title, self.link) = (Self.key(id), title, link) }
+
+    /// An id can be a whole title or address. XML cannot contain a zero byte, so no real id can look like this key.
+    static func key(_ id: String) -> String {
+        id.utf8.count <= 256 ? id : "\0" + WatchJudge.fingerprint(id)
+    }
 }
 
 public enum CheckResult: Hashable, Sendable {
@@ -243,6 +253,8 @@ public enum WatchJudge {
 
     static func judge(_ watch: Watch, _ result: CheckResult, previousText: String?, now: Date, opened: [String: Date], calendar: Calendar, fresh: inout [News]) -> (WatchState, AlertDraft?) {
         var state = watch.state
+        // Older versions remembered long ids verbatim. Shorten those even on a 304.
+        if case .feed = watch.source { state.seenItems = state.seenItems?.map(FeedItem.key) }
         var draft: AlertDraft?
         state.offlineSince = nil
         switch result {

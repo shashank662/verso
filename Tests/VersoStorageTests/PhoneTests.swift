@@ -214,6 +214,16 @@ struct PushoverTests {
         #expect(server.requests.isEmpty, "and nothing at all was sent")
     }
 
+    @Test(arguments: [true, false])
+    func anOversizedAnswerLeavesDeliveryUncertain(_ hidesLength: Bool) async throws {
+        let reply = Reply(status: hidesLength ? 200 : 400, body: Data((#"{"status":1}"# + String(repeating: " ", count: 128 * 1024)).utf8),
+                          hidesLength: hidesLength, pieces: 4)
+        let server = try TestServer { _ in reply }
+        let outcome = await Pushover(address: server.url()).send(PhoneMessage(title: "x"), with: access)
+        guard case .failed(_, mayHaveArrived: true) = outcome else { Issue.record("A partial reply settled delivery"); return }
+        #expect(server.requests.count == 1)
+    }
+
     @Test func answers() async throws {
         func outcome(_ reply: Reply) async throws -> PhoneOutcome {
             let server = try TestServer { _ in reply }

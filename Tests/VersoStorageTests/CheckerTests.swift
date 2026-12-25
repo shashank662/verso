@@ -106,6 +106,14 @@ struct CheckerTests {
         #expect(server.count("/probe") == 0, "an answer is an answer")
     }
 
+    @Test func aVeryLongShareNameFitsInOneDetail() async throws {
+        let chart = Self.chart().replacing("Reliance Industries Limited", with: String(repeating: "n", count: 1_000_000))
+        let server = try TestServer { _ in .text(chart) }
+        guard case .found(let seen) = await checker(server).check(.price(symbol: "X")) else { Issue.record("no price"); return }
+        let name = try #require(seen.details.first { $0.label == "Name" }?.value)
+        #expect(name.count <= 200 && name.hasSuffix("…"))
+    }
+
     @Test func oddPriceAnswers() async throws {
         let server = try TestServer { _ in .text(Self.chart(price: "null")) }
         #expect(await checker(server).check(.price(symbol: "X")) == .unreadable("The price source changed its format"))

@@ -272,6 +272,26 @@ private let down = CheckResult.down("The server refused the connection")
         #expect(fresh.feed(["a"])?.title == "New in It")
     }
 
+    @Test func longEntryIDsStaySmallAndOldPostsStayQuiet() throws {
+        var bench = Bench(.feed(url: "https://x.com/feed"), .everything)
+        let long = String(repeating: "x", count: 1_000_000)
+        bench.watch.state.seenItems = ["short", long + "0"]
+        func entries(_ ids: [String]) -> CheckResult {
+            .found(Finding(value: "Feed", items: ids.map { FeedItem(id: $0, title: "Post", link: nil) }))
+        }
+        #expect(bench.check(.same) == nil)
+        #expect(try JSONEncoder().encode(bench.watch.state).count < 1024)
+        #expect(bench.check(entries(["short"])) == nil)
+        #expect(bench.check(entries([long + "0", "short"])) == nil)
+        for i in 1...5 {
+            let result = entries([long + String(i)])
+            #expect(bench.check(result) != nil)
+            #expect(bench.check(result) == nil)
+        }
+        #expect(bench.watch.state.seenItems?.contains("short") == true)
+        #expect(try JSONEncoder().encode(bench.watch.state).count < 1024)
+    }
+
     /// Some podcasts list every episode they ever made.
     @Test func longFeedsAreRememberedWhole() {
         let ids = (1...1500).map(String.init)
