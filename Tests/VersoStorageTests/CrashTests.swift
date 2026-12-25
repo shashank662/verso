@@ -27,6 +27,31 @@ private func writeUntilKilled(_ home: Home, after microseconds: UInt32) throws {
 
 @MainActor @Suite("Crashes, damage and backups")
 final class CrashTests: HomeTest {
+    @Test func aBackupFromAWrongClockIsNotTheNewest() throws {
+        let store = try openStore()
+        store.addIdea("three months ago")
+        try home.backUp(now: .now + days(3650))
+        let future = try #require(home.backupFiles().first)
+        store.addIdea("written since")
+        for age in (1...8).reversed() { try home.backUp(now: .now - days(Double(age))) }
+        #expect(!home.backupFiles().contains(future))
+        store.db.close()
+        try Data(repeating: 0xAB, count: 50_000).write(to: home.database)
+        for s in ["-wal", "-shm"] { try? FileManager.default.removeItem(atPath: home.database.path + s) }
+        let again = try openStore()
+        #expect(again.ideas.map(\.body).contains("written since"), "restored: \(again.recoveryNote ?? "")")
+    }
+
+    @Test func backupNamesUseTheLocalGregorianDay() throws {
+        let store = try openStore()
+        var calendar = Calendar(identifier: .buddhist)
+        calendar.timeZone = try #require(TimeZone(identifier: "Asia/Kolkata"))
+        let date = Date(timeIntervalSince1970: 1_767_211_200)
+        try home.backUp(now: date, calendar: calendar)
+        #expect(home.backupFiles().first?.lastPathComponent == "verso-2026-01-01.sqlite")
+        #expect(store.problem == nil)
+    }
+
     override var flushes: Bool { true }
 
     private func names(_ prefix: String) -> [String] {

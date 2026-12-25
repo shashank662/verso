@@ -40,17 +40,26 @@ public struct Home: Sendable {
     /// One copy a day, newest seven kept. Returns true when it made one.
     @discardableResult
     public func backUp(now: Date = .now, calendar: Calendar = .autoupdatingCurrent, force: Bool = false) throws -> Bool {
-        let day = Due(now, hasTime: false, calendar: calendar.gregorian).text
+        let day = Self.backupDay(now, calendar)
         let target = backups.appending(path: "verso-\(day).sqlite")
         if !force, FileManager.default.fileExists(atPath: target.path) { return false }
         try Database.snapshot(of: database.path, to: target.path)
-        for old in backupFiles().dropFirst(Self.backupsKept) { try? FileManager.default.removeItem(at: old) }
+        for old in backupFiles(now: now, calendar: calendar).dropFirst(Self.backupsKept) { try? FileManager.default.removeItem(at: old) }
         return true
     }
 
+    private static func backupDay(_ date: Date, _ calendar: Calendar) -> String {
+        Due(date, hasTime: false, calendar: calendar.gregorian).text
+    }
+
     /// Newest first. Only the ones made here, so a copy the user put in the folder is neither restored nor cleared away.
-    public func backupFiles() -> [URL] {
+    public func backupFiles(now: Date = .now, calendar: Calendar = .autoupdatingCurrent) -> [URL] {
+        let today = "verso-\(Self.backupDay(now, calendar)).sqlite"
         let files = (try? FileManager.default.contentsOfDirectory(at: backups, includingPropertiesForKeys: nil)) ?? []
-        return files.filter { $0.lastPathComponent.wholeMatch(of: /verso-\d{4}-\d\d-\d\d\.sqlite/) != nil }.sorted { $0.lastPathComponent > $1.lastPathComponent }
+        return files.filter { $0.lastPathComponent.wholeMatch(of: /verso-\d{4}-\d\d-\d\d\.sqlite/) != nil }.sorted {
+            // A clock that was ahead once mustn't keep its copy at the front for years.
+            let a = $0.lastPathComponent, b = $1.lastPathComponent
+            return (a > today) == (b > today) ? a > b : a <= today
+        }
     }
 }
