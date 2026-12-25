@@ -140,7 +140,7 @@ struct SearchView: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Theme.ink3)
-                Field("Search ideas, tasks, reminders, watches and everything done", text: $model.searchText).textFieldStyle(.plain).font(.system(size: 14.5)).focused($isFocused)
+                Field("Search ideas, tasks, reminders, watches and everything done", shorter: ["Search everything"], text: $model.searchText).textFieldStyle(.plain).font(.system(size: 14.5)).focused($isFocused)
                 if !model.searchText.isEmpty { IconButton(symbol: "xmark.circle.fill", name: "Clear", tint: Theme.ink3, size: 22) { model.searchText = "" } }
             }
             .padding(.leading, 14).padding(.trailing, 8).frame(height: 40)

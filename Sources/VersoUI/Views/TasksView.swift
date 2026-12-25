@@ -6,8 +6,13 @@ struct TasksView: View {
     @State private var isAddingProject = false
     @State private var isEditingBoard = false
 
+    static func prompts(people: Bool) -> [String] {
+        let example = people ? "@anna !high" : "!high #auth"
+        return ["Add a task. Try “Fix login \(example) by friday”", "Add a task. Try “Fix login \(example)”", "Add a task. Try “Fix \(example)”", "Add a task"]
+    }
+
     var body: some View {
-        let store = model.store
+        let store = model.store, prompts = Self.prompts(people: model.hasPeople)
         if let project = model.project {
             let all = store.issues.filter { $0.projectID == project.id }
             let detail = model.openIssue.flatMap(store.issue)
@@ -18,7 +23,7 @@ struct TasksView: View {
                     HStack(alignment: .top, spacing: 10) {
                         projectMenu(project)
                         VStack(alignment: .leading, spacing: 6) {
-                            Composer(prompt: "Add a task. Try “Fix login \(model.hasPeople ? "@anna !high" : "!high #auth") by friday”", text: $model.issueDraft, focusRequest: model.focusRequest) {
+                            Composer(prompt: prompts[0], shorter: Array(prompts.dropFirst()), text: $model.issueDraft, focusRequest: model.focusRequest) {
                                 if model.addIssue(model.parser.issue(model.issueDraft)) != nil { model.sent($model.issueDraft) }
                             } trailing: { EmptyView() }
                             if !model.issueDraft.isEmpty { ParsedPreview(parsed: model.parser.issue(model.issueDraft), isTask: true, model: model) }

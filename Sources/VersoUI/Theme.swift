@@ -162,13 +162,26 @@ struct Field: View {
     @Binding var text: String
     let axis: Axis
 
-    init(_ prompt: String, text: Binding<String>, axis: Axis = .horizontal) { (self.prompt, _text, self.axis) = (prompt, text, axis) }
+    let shorter: [String]
+
+    init(_ prompt: String, shorter: [String] = [], text: Binding<String>, axis: Axis = .horizontal) {
+        (self.prompt, self.shorter, _text, self.axis) = (prompt, shorter, text, axis)
+    }
+
+    /// Keep examples whole. VoiceOver always gets the full prompt.
+    var hint: some View {
+        ViewThatFits(in: .horizontal) {
+            Text(prompt)
+            ForEach(shorter, id: \.self) { Text($0) }
+        }
+        .lineLimit(1).foregroundStyle(Theme.ink3).allowsHitTesting(false).accessibilityHidden(true)
+    }
 
     var body: some View {
         TextField("", text: $text, axis: axis)
             .accessibilityLabel(prompt)
             .overlay(alignment: .topLeading) {
-                if text.isEmpty { Text(prompt).foregroundStyle(Theme.ink3).lineLimit(1).truncationMode(.tail).allowsHitTesting(false).accessibilityHidden(true) }
+                if text.isEmpty { hint }
             }
     }
 }
@@ -493,6 +506,7 @@ struct LabelButton: View {
 /// A field that grows with its text. Return sends, Option-Return starts a new line.
 struct Composer<Trailing: View>: View {
     let prompt: String
+    var shorter: [String] = []
     @Binding var text: String
     /// Changes whenever the field should take the keyboard.
     var focusRequest = 0
@@ -503,7 +517,7 @@ struct Composer<Trailing: View>: View {
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 6) {
-            Field(prompt, text: $text, axis: .vertical)
+            Field(prompt, shorter: shorter, text: $text, axis: .vertical)
                 .keepsText(text, when: isFocused)
                 .textFieldStyle(.plain).font(.system(size: 14.5)).lineLimit(1...7)
                 .focused($isFocused)
