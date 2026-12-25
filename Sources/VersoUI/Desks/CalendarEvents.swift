@@ -75,6 +75,8 @@ struct EventFields: Equatable, Sendable {
             start = restore(times.start, on: start)
             let midnight = times.end == cal.startOfDay(for: times.end)
             end = restore(times.end, on: midnight ? cal.date(byAdding: .day, value: 1, to: end) ?? end : end)
+            // A night cut to one day would end before it starts.
+            if end <= start { end = start + times.end.timeIntervalSince(times.start) }
         } else {
             start = Due(start, hasTime: false, calendar: cal).date(calendar: cal)
             end = Due(end, hasTime: false, calendar: cal).date(calendar: cal) + 3600

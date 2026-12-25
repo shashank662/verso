@@ -198,16 +198,21 @@ extension SystemCalendars: EventSource {
     static func replacement(_ rules: [EKRecurrenceRule]?, from old: EventFields?, to fields: EventFields, span: EventSpan,
                             in cal: Calendar) throws(EventProblem) -> [EKRecurrenceRule]? {
         let changes = EventChanges(fields, replacing: old)
-        if let old, span == .following, !cal.isDate(old.start, inSameDayAs: fields.start) {
+        // A new rhythm replaces the old one, days and all.
+        if let old, span == .following, !changes.repeats {
+            // An all-day event has no time zone. 9:00 in London stays on its Monday, but Monday evening in New York is already Tuesday here.
+            let next = fields.allDay || old.allDay ? Calendar.current.gregorian : cal
+            let parts: Set<Calendar.Component> = [.year, .month, .day]
+            guard cal.dateComponents(parts, from: old.start) != next.dateComponents(parts, from: fields.start) else { return nil }
             let rhythm = rhythm(rules, at: old.start, in: cal)
             guard rhythm != .other && rhythm != .weekdays else { throw .fixedDays }
-            if !changes.repeats, let rule = rules?.first {
+            if let rule = rules?.first {
                 if rhythm == .weekly, rule.daysOfTheWeek?.isEmpty == false,
-                   let day = EKWeekday(rawValue: cal.component(.weekday, from: fields.start)) {
+                   let day = EKWeekday(rawValue: next.component(.weekday, from: fields.start)) {
                     return [named(.weekly, weekdays: [day])]
                 }
                 if rhythm == .monthly, rule.daysOfTheMonth?.isEmpty == false {
-                    return [named(.monthly, day: cal.component(.day, from: fields.start))]
+                    return [named(.monthly, day: next.component(.day, from: fields.start))]
                 }
             }
         }

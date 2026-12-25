@@ -58,6 +58,12 @@ struct EventTests {
         whole.fields = whole.settingAllDay(false, in: cal)
         #expect(whole.fields.start == Due(day, hasTime: false, calendar: cal).date(calendar: cal))
         #expect(whole.fields.end == whole.fields.start + 3600)
+        // A party until two in the morning, cut to its first day.
+        let night = EventEdit(Occurrence(id: .init(item: "party", start: start), account: "own", fields: EventFields(calendar: "c", title: "Party", start: start, end: start + 12 * 3600)))
+        night.fields = night.settingAllDay(true, in: cal)
+        night.fields.end = night.fields.start
+        night.fields = night.settingAllDay(false, in: cal)
+        #expect(night.fields.start == start && night.fields.end == start + 12 * 3600)
     }
 
     @Test func aConflictNeedsAnotherSave() {
@@ -128,6 +134,31 @@ struct EventTests {
             #expect(throws: EventProblem.fixedDays) { try moving(rule, to: tuesday) }
             #expect(try moving(rule, to: monday + 900) == nil)
             #expect(try moving(rule, to: tuesday, span: .one) == nil)
+        }
+        // Whoever chooses another rhythm has replaced the old days.
+        let old = EventFields(calendar: "office", title: "Standup", start: monday, end: monday + 900, repeats: .weekdays)
+        for (rhythm, count) in [(EventRepeat.weekly, 1), (.never, 0)] {
+            var next = old
+            next.move(to: tuesday, in: cal)
+            next.repeats = rhythm
+            let rules = try SystemCalendars.replacement([named(.weekly, weekdays: [.monday, .tuesday, .wednesday, .thursday, .friday])], from: old, to: next, span: .following, in: cal)
+            #expect(rules?.count == count && rules?.first?.daysOfTheWeek == nil)
+        }
+    }
+
+    /// A rule counts its days in the event’s time zone, and an all-day event has none.
+    @Test func allDayFromAnotherTimeZone() throws {
+        let cal = Calendar.current.gregorian
+        let monday = try #require(Due(text: "2026-12-21T06:30")).date(calendar: cal)
+        for (hours, day, days) in [(-5, EKWeekday.monday, nil), (-8, .sunday, [.monday])] as [(Int, EKWeekday, [EKWeekday]?)] {
+            var there = cal
+            there.timeZone = try #require(TimeZone(secondsFromGMT: cal.timeZone.secondsFromGMT(for: monday) + hours * 3600))
+            let rule = named(.weekly, weekdays: [day])
+            let old = EventFields(calendar: "office", title: "Meeting", start: monday, end: monday + 1800, repeats: SystemCalendars.rhythm([rule], at: monday, in: there))
+            var next = old
+            next.setAllDay(true, in: cal)
+            let rules = try SystemCalendars.replacement([rule], from: old, to: next, span: .following, in: there)
+            #expect(old.repeats == .weekly && rules?.first?.daysOfTheWeek?.map(\.dayOfTheWeek) == days, "\(hours) hours")
         }
     }
 
