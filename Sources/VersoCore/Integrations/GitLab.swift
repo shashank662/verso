@@ -433,7 +433,8 @@ public enum GitLab {
             return job
         }
         let then = Pin.judge(stopped, legacy: legacy)
-        return [.bad, .waiting].contains(then.mark) ? then : now
+        // One that is red says so first, even if another step waits.
+        return then.mark == .bad || then.mark == .waiting && status == "MANUAL" ? then : now
     }
 
     static func news(about pipeline: Answer.Pipeline, in project: String, _ root: String, _ steps: Pin.Pipeline?, on forge: Forge = .gitlab, legacy: Bool = false) -> News {
@@ -452,7 +453,9 @@ public enum GitLab {
             alert.title = "\(name): \(forge.run) passed. \(note)"
         case ("Partly deployed", _) where verdict?.mark != .bad:
             alert.title = "\(name): partly deployed\(there), \(note)"
-            outstanding = verdict?.mark == .waiting ? .needsYou : .incomplete
+            // Something else can have failed. The details name it.
+            if pipeline.status == "FAILED" { alert.level = .warning }
+            else { outstanding = verdict?.mark == .waiting ? .needsYou : .incomplete }
         case ("Partly deployed", _): (alert.title, alert.level) = ("\(name): deployed\(there), but \(note)", .warning)
         case ("Deployed", "FAILED"): (alert.title, alert.level) = ("\(name): deployed\(there), but \(note.hasSuffix("failed") ? note : "the \(forge.run) failed")", .warning)
         case ("Deployed", "MANUAL"):

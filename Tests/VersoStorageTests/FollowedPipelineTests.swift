@@ -18,11 +18,11 @@ struct FollowedPipelineTests {
     }
 
     /// What is said at each look, and the watch afterwards.
-    private static func told(_ looks: [Look], known: WatchState? = nil) throws -> (titles: [String?], watch: Watch) {
+    private static func told(_ looks: [Look], known: WatchState? = nil) throws -> (titles: [String?], alerts: [AlertDraft?], watch: Watch) {
         var watch = Watch(id: 1, name: "GitLab", source: .gitlab(server: root), rule: .everything)
         if let known { watch.state = known } else { watch.state.seenItems = [] }
         watch.state.gitlab = GitLabMemory(account: "sam", askedAt: start)
-        let titles = try looks.map { look -> String? in
+        let alerts = try looks.map { look -> AlertDraft? in
             let now = start + look.minute * 60
             func pipeline(_ i: Int) -> String {
                 let end = look.finished.map { "\"\((start + $0 * 60 + Double(i)).formatted(.iso8601))\"" } ?? "null"
@@ -43,9 +43,9 @@ struct FollowedPipelineTests {
                                          asked: Set(pending.map(\.id)), deleted: deleted, steps: steps)
             let (state, alert) = WatchJudge.judge(watch, .found(finding), now: now)
             watch.state = state
-            return alert?.title
+            return alert
         }
-        return (titles, watch)
+        return (alerts.map { $0?.title }, alerts, watch)
     }
 
     @Test func theSameOutcomeIsSaidOnce() throws {
@@ -111,6 +111,11 @@ struct FollowedPipelineTests {
         // Half of it is there and the rest is on its way. Nobody has cancelled anything.
         let half = Look(minute: 1, status: "FAILED", jobs: [Self.job("test-api", "FAILED"), Self.job("deploy-web", "SUCCESS"), Self.trigger("deploy-api", "RUNNING")], finished: 1)
         #expect(try Self.told([half]).titles == ["quiz: pipeline failed"])
+        // Red and waiting at once.
+        let several = { (worker: String) in [Self.job("lint", "FAILED"), Self.job("deploy-web", "SUCCESS"), Self.job("deploy-api", "MANUAL"), Self.trigger("deploy-worker", worker)] }
+        let both = try Self.told([Look(minute: 1, status: "FAILED", jobs: several("RUNNING"), finished: 1), Look(minute: 5, status: "FAILED", jobs: several("SUCCESS"), finished: 1)])
+        #expect(both.titles == ["quiz: pipeline failed", "quiz: partly deployed, deploy-api waits to be started"])
+        #expect(both.alerts.allSatisfy { $0?.level == .warning && $0?.details.contains(Detail("Failed job", "lint")) == true })
         #expect(try Self.told([look(1, "RUNNING"), look(5, "SUCCESS")]).titles == ["quiz: test-api failed", "quiz: deployed to production, but test-api failed"])
     }
 
