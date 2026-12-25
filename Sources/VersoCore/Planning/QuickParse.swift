@@ -1168,10 +1168,18 @@ extension QuickParse {
         let phrases = ["(?<rhythm>\(rhythm))", "(?<day>\(dates))",
                        "(?<hour>\(pair)|\(clock)|\(Self.anyTime))", "(?<length>\(Self.lengthOfEvent))", Self.delay]
         // Commit to whole phrases so a list of dates can't backtrack through every combination.
-        let outsideName = #"(?<!\bthe\s)(?!\#(Self.timeName)|\#(Self.weekday)\s(?:on\s)?\#(Self.weekday)\b)"#
+        // In “Cafe May 27 Dec” and “Cafe May 5 to 6pm” the number belongs to what follows it, and “Every Day Cafe” is a name.
+        let afterMonth = #"\#(Self.month)\s\d{1,2}(?:\s\#(Self.month)|\#(Self.dash)\d{1,2}(?::\d{2})?\s?[ap]\.?m)\b"#
+        let outsideName = #"(?<!\b(?:the|with)\s)(?!\#(Self.timeName)|\#(Self.weekday)\s(?:on\s)?\#(Self.weekday)\b|\#(afterMonth)|(?<=^)\#(Self.every))"#
         let pattern = #"(?:(?:^|[,;]?\s)\#(outsideName)(?>\#(phrases.joined(separator: "|")))\#(Self.to))+"#
         let matches = Self.regex(pattern)?.matches(in: tail, range: NSRange(tail.startIndex..., in: tail)) ?? []
-        var end = tail.endIndex, hasDay = false, hasHour = false
+        // What was said before the place isn't looked for in it again: “dinner friday at Taj near Sunday market”.
+        // Only “Monday sync” at the very start may be a name.
+        var before = String(title), said = Found()
+        let isTrip = takeDays(from: &before) != nil
+        findDate(in: &before, &said)
+        var end = tail.endIndex, hasHour = said.minutes != nil
+        var hasDay = isTrip || said.day != nil && !has(#"^\#(Self.weekday)\b"#, in: String(title))
         for match in matches.reversed() {
             guard let range = Range(match.range, in: tail) else { continue }
             let hour = Range(match.range(withName: "hour"), in: tail)
@@ -1180,7 +1188,7 @@ extension QuickParse {
                 var rest = String(tail[range])
                 _ = eventTime(in: &rest, repeating: has(Self.taskRhythm, in: String(title)))
                 if rest.allSatisfy({ $0.isWhitespace || Self.isMark($0) || ",;".contains($0) }) {
-                    (end, hasDay, hasHour) = (range.lowerBound, date, hour != nil)
+                    (end, hasDay, hasHour) = (range.lowerBound, hasDay || date, hasHour || hour != nil)
                     continue
                 }
             }
@@ -1206,18 +1214,34 @@ extension QuickParse {
         // Only the last part of a long paste can hold a place. Never cross the omitted middle.
         let start = text.range(of: Self.pasteMark, options: .backwards)?.upperBound ?? text.startIndex
         let matches = Self.regex(pattern)?.matches(in: text, options: .withTransparentBounds, range: NSRange(start..., in: text)) ?? []
-        for match in matches {
-            guard let range = Range(match.range, in: text) else { continue }
+        let introductions = matches.compactMap { Range($0.range, in: text) }.reversed()
+        let phrase = #"^(?:least|most|all|once|first|last|risk|ease|random|a\stime)\b"#
+        // Of two places, the one right in front of the schedule counts, or else the last one.
+        var found: (range: Range<String.Index>, place: String, rest: Substring)?
+        for range in introductions {
             let tail = String(text[range.upperBound...])
             if has(time, in: tail), !has("^" + Self.timeName, in: tail) { continue }
-            guard !has(#"^(?:least|most|all|once|first|last|risk|ease|random|a\stime)\b"#, in: tail) else { return "" }
-            let end = endOfPlace(in: tail, after: text[..<range.lowerBound])
-            if end == tail.startIndex { continue }
-            let place = String(tail[..<end])
-            guard place.contains(where: \.isLetter) else { return "" }
-            text.replaceSubrange(range.lowerBound..., with: tail[end...])
-            return place
+            guard !has(phrase, in: tail) else { return "" }
+            var end = endOfPlace(in: tail, after: text[..<range.lowerBound])
+            guard tail[..<end].contains(where: \.isLetter) else { continue }
+            let hasSchedule = end < tail.endIndex
+            // “With Anna” isn't part of the place, unless a name in it could be taken for a date.
+            if let company = tail[..<end].firstRange(of: /\s(?:with|about)\s/.ignoresCase()),
+               !has(#"\d|\b(?:\#(Self.weekday)|\#(Self.month)|\#(Self.nearDay)|\#(Self.part)|\#(Self.noon)|\#(Self.every))\b"#, in: String(tail[company.lowerBound..<end])) { end = company.lowerBound }
+            if hasSchedule || found == nil { found = (range, String(tail[..<end]), tail[end...]) }
+            if hasSchedule { break }
         }
-        return ""
+        guard var found else { return "" }
+        // “The Bar at Marriott” is one place. In “at work about the party at Taj” it is the last one.
+        for range in introductions where range.upperBound <= found.range.lowerBound {
+            let name = String(text[range.upperBound..<found.range.lowerBound])
+            guard has(#"^\S+(?:\s\S+){0,2}$"#, in: name), !has(time, in: name), !has(phrase, in: name),
+                  !has(#"\b(?:about|for|with|to|from|on|in|by|and|or|before|after|until|till)\b"#, in: name) else { break }
+            found = (range, name + text[found.range] + found.place, found.rest)
+        }
+        // Nothing in front of the place may join what follows it: “pages 3-5 at Cafe May 27 Dec”.
+        let isLoose = has(#"(?:\d|\b\#(Self.month))$"#, in: String(text[..<found.range.lowerBound]))
+        text.replaceSubrange(found.range.lowerBound..., with: (isLoose ? String(Self.gone) : "") + found.rest)
+        return found.place
     }
 }
