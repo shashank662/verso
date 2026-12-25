@@ -704,7 +704,8 @@ public final class AppModel {
     }
 
     func delete(_ watch: Watch) {
-        let headers = headers(of: watch) ?? [:]
+        guard let watch = store.watches.first(where: { $0.id == watch.id }) else { return }
+        guard let headers = headers(of: watch) else { store.problem = "The Keychain can’t be read, so this watch stays. Try again in a moment."; return }
         // The token first: a watch without its token says so, but a token without its watch would stay in the Keychain for good.
         if watch.hasHeaders, !saveHeaders([:], of: watch, else: "so this watch stays") { return }
         store.deleteWatch(watch.id)
@@ -716,10 +717,9 @@ public final class AppModel {
         if editingWatch?.id == watch.id { editingWatch = nil }
         say("Stopped watching \(watch.name)") { [self] in
             // Comes back with what it knew, so it does not alert about old news.
-            guard let id = store.addWatch(name: watch.name, source: watch.source, rule: watch.rule, every: watch.every, labels: watch.labels, paused: true, headerVersion: watch.headerVersion, state: watch.state),
-                  let back = store.watches.first(where: { $0.id == id }) else { return }
+            guard let back = store.restoreWatch(watch.id) else { return }
             guard restoreHeaders(headers, of: back, else: "so this watch is paused") else { return }
-            if !watch.paused { resume(id) }
+            if !watch.paused { resume(back.id) }
         }
     }
 }

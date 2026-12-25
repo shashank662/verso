@@ -16,7 +16,7 @@ extension Store {
     }
 
     func loadWatches() throws {
-        watches = try db.query("SELECT id, name, source, rule, every, labels, paused, muted_until, state, checked_at, next_check_at, header_version FROM watches ORDER BY id") { row -> Watch? in
+        watches = try db.query("SELECT id, name, source, rule, every, labels, paused, muted_until, state, checked_at, next_check_at, header_version FROM watches WHERE deleted_at IS NULL ORDER BY id") { row -> Watch? in
             guard let source = Self.decode(WatchSource.self, row.text(2)), let rule = Self.decode(WatchRule.self, row.text(3)) else {
                 if !warnedAboutUnreadableWatch, problem == nil {
                     problem = "One of your watches can’t be read. A newer Verso may have made it."
@@ -79,7 +79,24 @@ extension Store {
     }
 
     public func deleteWatch(_ id: Int) {
-        write { try db.run("DELETE FROM watches WHERE id = ?", id); try loadWatches(); try loadAlerts() }
+        setWatchDeleted(id, at: .now)
+    }
+
+    /// Undo brings the same watch back paused, so its token can be put back before it runs.
+    public func restoreWatch(_ id: Int) -> Watch? {
+        guard !watches.contains(where: { $0.id == id }) else { return nil }
+        setWatchDeleted(id, at: nil)
+        return watches.first { $0.id == id }
+    }
+
+    private func setWatchDeleted(_ id: Int, at date: Date?) {
+        guard write({ () -> Void in
+            if let date { try db.run("UPDATE watches SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL", date, id) }
+            else { try db.run("UPDATE watches SET deleted_at = NULL, paused = 1 WHERE id = ? AND deleted_at IS NOT NULL", id) }
+            try loadWatches()
+            try loadAlerts()
+        }) != nil else { return }
+        postponed[id] = nil
         watchesChanged()
     }
 
@@ -139,7 +156,7 @@ extension Store {
     public func addTasks(from alert: Int, _ picks: [Int], project: Int, labels: [String] = [], now: Date = .now) -> [Int]? {
         guard let column = firstOpenColumn(of: project) else { return nil }
         return write {
-            guard let (title, date, saved) = try db.first("SELECT title, created_at, todos FROM alerts WHERE id = ?", alert, map: { ($0.text(0), $0.date(1), $0.text(2)) }),
+            guard let (title, date, saved) = try db.first("SELECT title, created_at, todos FROM alerts WHERE id = ? AND \(Self.availableAlerts)", alert, availableWatchIDs(), map: { ($0.text(0), $0.date(1), $0.text(2)) }),
                   var todos = Self.decode([Todo].self, saved) else { throw CheckProblem("That alert is no longer there") }
             var added: [Int] = []
             // The last one first, because new tasks go to the top. So they end up in their own order.

@@ -227,6 +227,9 @@ enum Schema {
         """
         -- Kept until the file is gone, so recovery never brings a discarded recording back.
         CREATE TABLE discarded_recordings (file TEXT PRIMARY KEY) WITHOUT ROWID;
+        """,
+        """
+        ALTER TABLE watches ADD COLUMN deleted_at REAL;
         """
     ]
 

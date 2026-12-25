@@ -28,6 +28,22 @@ final class WatchSetupTests {
 
     deinit { try? FileManager.default.removeItem(at: home.root) }
 
+    @Test func undoRestoresTheWatchWithItsMuteAndEverythingItCollected() throws {
+        let address = "https://example.test"
+        #expect(model.watchGitLab(address, token: "sample"))
+        var watch = try #require(store.watches.first)
+        watch.mutedUntil = Date(timeIntervalSince1970: 2_000_000_000)
+        #expect(store.updateWatch(watch))
+        let id = watch.id, draft = AlertDraft(title: "Notes", body: "", todos: [Todo("send the offer", whose: .mine)])
+        let alert = try #require(store.record(id, state: WatchState(), draft: draft, sample: 42, text: "compare this"))
+        model.delete(watch)
+        #expect(store.watches.isEmpty && store.alerts.isEmpty && model.headers(of: watch) == [:])
+        model.undo()
+        #expect(store.watches.first?.id == id && store.watches.first?.mutedUntil == watch.mutedUntil)
+        #expect(model.headers(of: watch) == ["PRIVATE-TOKEN": "sample"])
+        #expect(store.alerts == [alert] && store.samples(of: id) == [42] && store.fullText(of: id) == "compare this")
+    }
+
     /// The initial insert succeeds. Only the final change from paused to active fails.
     private func blockStart() throws {
         try store.db.execute("""

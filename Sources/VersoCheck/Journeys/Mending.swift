@@ -163,11 +163,11 @@ extension Drive {
             model.delete(first)
             expect(secrets.headers(for: first.id, at: "https://new.example") == [:], "one that is gone leaves none behind")
             model.undo()
-            expect(store.watches.last.map { model.headers(of: $0) == ["Authorization": "Bearer two"] && !$0.paused } ?? false, "and Undo brings both back")
+            expect(store.watches.first(where: { $0.id == first.id }).map { model.headers(of: $0) == ["Authorization": "Bearer two"] && !$0.paused } ?? false, "and Undo brings both back")
         }
         secrets.isLocked = true
         store.problem = nil
-        if let own = store.watches.last {
+        if let own = store.watches.first(where: \.hasHeaders) {
             model.edit(own)
             expect(model.editingWatch == nil && store.problem != nil, "with a locked Keychain the editor doesn’t open as if there were no token")
             store.problem = nil

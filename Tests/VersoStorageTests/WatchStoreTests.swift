@@ -4,6 +4,23 @@ import Testing
 
 @MainActor @Suite("Store: watches and alerts")
 final class WatchStoreTests: HomeTest {
+    @Test func deletingAHookMakesRoomForANewOneAndTidyClearsTheOldOne() throws {
+        let store = try openStore()
+        var event = InboxEvent(type: .notify, title: "Build")
+        event.hook = "build"
+        let old = try #require(store.receive(event).alert?.watchID)
+        store.record(old, state: WatchState(), draft: nil, sample: 1, text: "old")
+        store.deleteWatch(old)
+        #expect(store.hookWatch("build") == nil && store.alerts.isEmpty)
+        event.id = UUID().uuidString
+        let fresh = try #require(store.receive(event).alert?.watchID)
+        #expect(fresh != old && store.watches.count == 1)
+        store.tidy(now: .now + days(31))
+        #expect(try store.db.first("SELECT COUNT(*) FROM watches") { $0.int(0) } == 1)
+        #expect(store.fullText(of: old) == nil && store.samples(of: old).isEmpty)
+        #expect(try store.db.first("SELECT COUNT(*) FROM alerts WHERE watch_id = ?", old) { $0.int(0) } == 0)
+    }
+
     private let page = WatchSource.page(url: "http://127.0.0.1/a")
 
     @Test(arguments: [
