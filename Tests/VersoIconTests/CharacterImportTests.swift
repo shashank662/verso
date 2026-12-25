@@ -334,26 +334,6 @@ extension CharacterImportTests {
 }
 
 extension CharacterImportTests {
-    @Test func cleanupNeedsACompleteListAndAnHour() async throws {
-        let orphan = home.icon.appending(path: "done-0A1B2C3D.png")
-        try Data([1]).write(to: orphan)
-        pictures.replace(.idle, with: source) { _ in }
-        await pictures.finishPictures()
-        await pictures.tidy()
-        #expect(FileManager.default.fileExists(atPath: orphan.path))
-        let saved = store.setting("icon.personas")
-        for invalid in ["[", "[]"] {
-            store.set("icon.personas", invalid)
-            await pictures.tidy(now: .now.addingTimeInterval(3700))
-            #expect(FileManager.default.fileExists(atPath: orphan.path))
-        }
-        store.set("icon.personas", saved)
-        await pictures.tidy(now: .now.addingTimeInterval(3700))
-        try checkFiles()
-    }
-}
-
-extension CharacterImportTests {
     @Test func aFolderKeepsItsChoicesThroughRenameAndRefresh() async throws {
         let folder = home.root.appending(path: "Finch", directoryHint: .isDirectory)
         let sheets = folder.appending(path: "sheets", directoryHint: .isDirectory)
@@ -394,65 +374,50 @@ extension CharacterImportTests {
 }
 
 extension CharacterImportTests {
-    @Test func cleanupLeavesUnfamiliarNamesAndUndoAlone() async throws {
+    private func pictureFiles(_ home: Home) throws -> Set<String> { try Set(FileManager.default.contentsOfDirectory(atPath: home.icon.path)) }
+
+    @Test(arguments: [false, true])
+    func theNextStartFinishesARemovalUnlessItWasUndone(_ undone: Bool) async throws {
+        pictures.replace(.idle, with: source) { _ in }
         pictures.replace(.done, with: source) { _ in }
         await pictures.finishPictures()
-        let held = try #require(prefs.poses["done"])
+        let poses = prefs.poses, removed = try #require(poses["done"]), mine = "done-0A1B2C3D.png"
+        try Data([1]).write(to: home.icon.appending(path: mine))
+        let before = try pictureFiles(home)
         prefs.poses = [:]
-        pictures.keepForUndo([held])
-        let mine = ["my drawing.psd", "idle-1234abcd.png", "hello-1234567.png", "done-12345678.png.bak",
-                    "other-12345678.png", "done-12345678.rest.png", "idle-12345678.txt", "idle-12345678.PNG"]
-        for name in mine { try Data([1]).write(to: home.icon.appending(path: name)) }
-        await pictures.tidy(now: .now.addingTimeInterval(3700))
-        #expect(try Set(FileManager.default.contentsOfDirectory(atPath: home.icon.path)) == Set(mine + [held]))
+        pictures.keepForUndo([removed])
+        pictures.finishRemovals()
+        #expect(try pictureFiles(home) == before, "Undo is still possible")
+        if undone { prefs.poses = poses }
+        pictures.cancel()    // Verso ends before the line does
+
+        let next = Preferences(store: store)
+        #expect(next.leavingPictures == [removed])
+        CharacterImports(next, in: home.icon).finishRemovals()
+        #expect(try pictureFiles(home) == (undone ? before : before.subtracting([removed])), "a picture nobody removed stays")
+        #expect(Preferences(store: store).leavingPictures.isEmpty)
     }
 
-    @Test func cleanupNeedsASavedListAndAllItsPictures() async throws {
-        let name = try await Controller.importPicture(source, pose: .done, into: home.icon, background: .keep).get().file
-        let url = home.icon.appending(path: name)
-        let later = Date.now.addingTimeInterval(3700)
-        await pictures.tidy(now: later)
-        #expect(FileManager.default.fileExists(atPath: url.path))
-        prefs.iconFile = "missing.png"
-        await pictures.tidy(now: later)
-        #expect(FileManager.default.fileExists(atPath: url.path))
-        prefs.iconFile = nil
-        await pictures.tidy(now: later)
-        try checkFiles()
-    }
-
-    @Test(arguments: [true, false])
-    func restoredListsProtectLaterPicturesEvenAfterAnotherStart(_ hasList: Bool) async throws {
+    @Test func anOlderBackupKeepsThePicturesThatCameLater() async throws {
         let home = Home(root: self.home.root.appending(path: "recovery", directoryHint: .isDirectory))
-        let files = FileManager.default
         do {
             let original = try Store(home: home), prefs = Preferences(store: original)
-            if hasList { #expect(prefs.add(Persona(name: "Pip"))) }
             try home.backUp(force: true)
             let imports = CharacterImports(prefs, in: home.icon)
             imports.replace(.idle, with: source) { _ in }
             imports.replace(.done, with: source) { _ in }
             await imports.finishPictures()
         }
-        let before = try Set(files.contentsOfDirectory(atPath: home.icon.path))
+        let before = try pictureFiles(home)
         #expect(before.count == 2)
-        for end in ["-wal", "-shm"] { try? files.removeItem(atPath: home.database.path + end) }
+        for end in ["-wal", "-shm"] { try? FileManager.default.removeItem(atPath: home.database.path + end) }
         try Data("not a database".utf8).write(to: home.database)
-        do {
-            let restored = try Store(home: home)
-            #expect(restored.recoveryNote != nil)
-            let prefs = Preferences(store: restored)
-            #expect(prefs.add(Persona(name: "Finch")))
-            // A crash may prevent even the first clean-up from running.
-            if hasList { await CharacterImports(prefs, in: home.icon).tidy(now: .now.addingTimeInterval(3700)) }
-            #expect(try Set(files.contentsOfDirectory(atPath: home.icon.path)) == before)
+        for _ in 0..<2 {
+            let restored = Preferences(store: try Store(home: home))
+            #expect(restored.persona.file == nil)
+            CharacterImports(restored, in: home.icon).finishRemovals()
+            #expect(try pictureFiles(home) == before)
         }
-        let again = try Store(home: home)
-        #expect(again.recoveryNote == nil)
-        let prefs = Preferences(store: again)
-        #expect(prefs.persona(named: "Finch") != nil)
-        await CharacterImports(prefs, in: home.icon).tidy(now: .now.addingTimeInterval(3700))
-        #expect(try Set(files.contentsOfDirectory(atPath: home.icon.path)) == before)
     }
 }
 

@@ -203,12 +203,7 @@ public final class Store {
     // MARK: Settings
 
     public func setting(_ key: String) -> String? {
-        try? readSetting(key)
-    }
-
-    /// Cleanup must distinguish a missing setting from one we couldn't read.
-    package func readSetting(_ key: String) throws -> String? {
-        try db.first("SELECT value FROM settings WHERE key = ?", key) { $0.text(0) }
+        try? db.first("SELECT value FROM settings WHERE key = ?", key) { $0.text(0) }
     }
 
     public func set(_ key: String, _ value: String?) {

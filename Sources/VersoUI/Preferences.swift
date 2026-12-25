@@ -65,24 +65,8 @@ public final class Preferences {
 
     @ObservationIgnored private let store: Store
 
-    private static let recoveryKey = "icon.recoveredAt"
-
-    /// An old backup can predate a whole character. Only a complete saved list can
-    /// tell us about unclaimed pictures, and only ones made since the last repair.
-    var knownPictures: (files: Set<String>, since: Date)? {
-        guard store.recoveryNote == nil, !store.isReadOnly else { return nil }
-        do {
-            guard let text = try store.readSetting("icon.personas") else { return nil }
-            let list = try JSONDecoder().decode([Persona].self, from: Data(text.utf8))
-            guard !list.isEmpty else { return nil }
-            var since = Date.distantPast
-            if let saved = try store.readSetting(Self.recoveryKey) {
-                guard let seconds = Double(saved), seconds.isFinite else { return nil }
-                since = Date(timeIntervalSince1970: seconds)
-            }
-            return (Set(list.flatMap(\.files)), since)
-        } catch { return nil }
-    }
+    /// Pictures somebody removed whose files are still there, because Undo could bring them back.
+    var leavingPictures: Set<String> { didSet { if leavingPictures != oldValue { store.set("icon.leaving", encoded(leavingPictures.sorted())) } } }
 
     /// Everybody the icon can be, and who it is now. There is always at least one. Everything about a character is in one place,
     /// so changing over is a single step that either happens or doesn't.
@@ -333,12 +317,9 @@ public final class Preferences {
 
     public init(store: Store) {
         self.store = store
-        // A crash can delay or skip pickUp entirely. Save the boundary before that can happen.
-        if store.recoveryNote != nil, !store.isReadOnly {
-            store.set(Self.recoveryKey, String(Date.now.timeIntervalSince1970))
-        }
         func flag(_ key: String, _ standard: Bool) -> Bool { store.setting(key).map { $0 == "1" } ?? standard }
         func decoded<T: Decodable>(_ key: String) -> T? { store.setting(key).flatMap { try? JSONDecoder().decode(T.self, from: Data($0.utf8)) } }
+        leavingPictures = decoded("icon.leaving") ?? []
         if let known: [Persona] = decoded("icon.personas"), !known.isEmpty { personas = known } else {
             // From before there could be more than one.
             let file = store.setting("icon.file")

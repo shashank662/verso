@@ -172,7 +172,8 @@ public final class Controller {
 
     private func pickUp() {
         sampling = Task { [pictures] in await pictures.sampleOldPictures() }
-        Task { await pictures.tidy(); await model.findLocalCharacters() }
+        pictures.finishRemovals()
+        Task { await model.findLocalCharacters() }
         Task { await voice.pickUp() }
         model.ask.pickUp()
     }

@@ -60,16 +60,16 @@ extension Controller {
         let files = FileManager.default
         guard let staging = try? files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: folder, create: true) else { return .failure(.save) }
         defer { try? files.removeItem(at: staging) }
-        let deadline = ContinuousClock.now + limit
+        let clock = SuspendingClock(), deadline = clock.now + limit    // time asleep doesn't count
         let (answers, reply) = AsyncStream<PictureResult>.makeStream(bufferingPolicy: .bufferingOldest(1))
         let work = Task.detached(priority: .userInitiated) { _ = reply.yield(await prepare(staging)) }
         let timer = Task {
-            try await Task.sleep(until: deadline, clock: .continuous)
+            try await Task.sleep(until: deadline, clock: clock)
             reply.finish()
         }
         defer { work.cancel(); timer.cancel(); reply.finish() }
         var next = answers.makeAsyncIterator()
-        guard let result = await next.next(), !Task.isCancelled, ContinuousClock.now < deadline else { return .failure(.slow) }
+        guard let result = await next.next(), !Task.isCancelled, clock.now < deadline else { return .failure(.slow) }
         if case .success(let picture) = result {
             do { try files.moveItem(at: staging.appending(path: picture.file), to: folder.appending(path: picture.file)) }
             catch { return .failure(.save) }
@@ -153,26 +153,9 @@ final class CharacterImports {
         }
     }
 
-    /// A crash between moving the file and saving its name can leave a complete but unclaimed picture.
-    func tidy(now: Date = .now) async {
-        guard let (owned, since) = prefs.knownPictures else { return }
-        let kept = owned.union(held.values.joined())
-        await Task.detached(priority: .utility) { [home] in
-            let files = FileManager.default, cutoff = now.addingTimeInterval(-3600)
-            let keys: Set<URLResourceKey> = [.isRegularFileKey, .creationDateKey, .contentModificationDateKey]
-            guard let urls = try? files.contentsOfDirectory(at: home, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles) else { return }
-            let pictures = urls.filter { (try? $0.resourceValues(forKeys: keys).isRegularFile) == true }
-            guard owned.isSubset(of: pictures.map(\.lastPathComponent)) else { return }
-            for url in pictures where !kept.contains(url.lastPathComponent) {
-                guard let match = url.lastPathComponent.wholeMatch(of: /([a-z]+)-[0-9A-F]{8}(\.rest\.png|\.[a-z0-9]+)/),
-                      let pose = Pose(rawValue: String(match.1)),
-                      match.2 == Resting.mark ? pose == .idle || Pose.festive.contains(pose) : Controller.canBePicture(url),
-                      let info = try? url.resourceValues(forKeys: keys),
-                      let made = info.creationDate, made > since, let changed = info.contentModificationDate, max(made, changed) < cutoff else { continue }
-                try? files.removeItem(at: url)
-            }
-        }.value
-    }
+    /// Verso ended while Undo was still possible. Only pictures somebody removed are deleted. Others stay, even when nothing
+    /// seems to use them: an old backup doesn't know the characters that came after it.
+    func finishRemovals() { discard(Array(prefs.leavingPictures)) }
 
     /// A second removal may replace the Undo line and share a file with the first.
     /// Keep both sets safe until their own deadlines, even when a picture changes hands.
@@ -180,6 +163,7 @@ final class CharacterImports {
         guard !files.isEmpty else { return }
         let id = UUID()
         held[id] = Set(files)
+        prefs.leavingPictures.formUnion(files)
         Task { [weak self] in
             try? await Task.sleep(for: Toast.undoTime)
             guard let self, let files = held.removeValue(forKey: id) else { return }
@@ -189,11 +173,12 @@ final class CharacterImports {
 
     func discard(_ files: [String]) {
         guard !files.isEmpty else { return }
-        let kept = Set(prefs.personas.flatMap(\.files)).union(held.values.joined())
-        for file in Set(files).subtracting(kept) {
+        let decided = Set(files).subtracting(held.values.joined())
+        for file in decided.subtracting(prefs.personas.flatMap(\.files)) {
             guard !file.isEmpty, file != ".", file != "..", !file.contains("/") else { continue }
             try? FileManager.default.removeItem(at: home.appending(path: file))
         }
+        prefs.leavingPictures.subtract(decided)
     }
 
     /// Renaming or removing a character frees its name for someone else.
