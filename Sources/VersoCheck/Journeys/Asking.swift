@@ -602,6 +602,21 @@ extension Drive {
         let menu = controller.iconWindow.icon.makeMenu().items.map(\.title).filter { title in usual.contains { $0.title == title } }
         expect(menu == model.tabs.map(\.title), "the menu has the same order", "\(menu)")
 
+        // Closing a panel in the middle of a drag can swallow the end of the gesture.
+        let first = frame(.reminders), start = panel.convertPoint(fromScreen: CGPoint(x: first.midX, y: first.midY))
+        hands.mouse(.leftMouseDown, start)
+        await pause(60)
+        for i in 1...10 { hands.mouse(.leftMouseDragged, CGPoint(x: start.x + Double(i) * 9, y: start.y)); await pause(16) }
+        await pause(100)
+        expect(frame(.reminders).minX > first.minX + 60, "the tab is in hand")
+        controller.closePanel()
+        hands.mouse(.leftMouseUp, CGPoint(x: start.x + 90, y: start.y))
+        await pause(700)
+        controller.showPanel(.reminders)
+        await pause(900)
+        let reopened = model.tabs.map(frame)
+        expect(shown() == model.tabs && zip(reopened, reopened.dropFirst()).allSatisfy { abs($0.maxX - $1.minX) < 0.6 }, "the tabs reopen in their saved places")
+
         // After a restart
         controller.closePanel()
         let again = try await makeController(demo: false, at: controller.store.home, line: PretendLine())

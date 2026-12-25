@@ -130,6 +130,8 @@ struct PanelHeader: View {
             }
             .coordinateSpace(.named("tabs"))
         }
+        // A panel can close without the drag ever getting its mouse-up.
+        .onChange(of: model.isOpen) { if !model.isOpen { hold = nil } }
         .foregroundStyle(Theme.ink).font(Theme.body)
         .environment(\.accent, model.accent)
         .tint(model.accent.color)
@@ -139,7 +141,7 @@ struct PanelHeader: View {
 
     private func carry(_ tab: AppModel.Tab, by distance: CGFloat, _ fit: TabFit) {
         let order = hold?.order ?? model.tabs
-        guard let i = order.firstIndex(of: tab), i < fit.tabs.count, let first = fit.tabs.first else { return }
+        guard model.isOpen, let i = order.firstIndex(of: tab), i < fit.tabs.count, let first = fit.tabs.first else { return }
         let width = fit.tabs[i].width, start = hold?.start ?? fit.tabs[i].start
         // As far as the row goes, and no further.
         let x = min(max(start + distance, first.start), max(fit.end - width, first.start))
