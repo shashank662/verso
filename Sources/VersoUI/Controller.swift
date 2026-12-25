@@ -67,6 +67,7 @@ public final class Controller {
     private var iconAccent: Accent?
     private var tokens: [(NotificationCenter, any NSObjectProtocol)] = []
     private var lastLook = Date.now
+    private var missedSince: Date?
     private(set) var wrapUpSnooze: Date?
     /// Lets a window take typing. Tests replace this, so that nobody using this Mac loses their keyboard.
     var giveKeyboard: (NSWindow) -> Void = { $0.makeKey() }
@@ -124,7 +125,10 @@ public final class Controller {
     public func start(now: Date = .now) {
         outfitDate = now
         connect()
-        if prefs.usesBubble, let until = prefs.announcedUntil { lastLook = min(until, .now) } else { prefs.announcedUntil = lastLook }
+        if let until = prefs.announcedUntil {
+            if prefs.usesBubble { lastLook = min(until, .now) }
+            else { missedSince = min(until, .now) }
+        } else { prefs.announcedUntil = lastLook }
         applyLook()
         placeIcon()
         loadIcon()
@@ -178,6 +182,7 @@ public final class Controller {
         // What it has only just found is said after the next start.
         isLeaving = true
         engine.stop()
+        rememberNotes(until: lastLook)
         isStopped = true
         folderImport?.cancel()
         pictures.cancel()
@@ -187,7 +192,6 @@ public final class Controller {
         actLoad?.cancel()
         model.flush()
         model.saveDrafts()
-        prefs.announcedUntil = lastLook
         prefs.flush()
         if voice.isRecording { voice.stop() }
         model.ask.leave()
@@ -311,9 +315,7 @@ public final class Controller {
         }
         store.remindersChanged = { [weak self] in self?.planReminders() }
         model.calendars.changed = { [weak self] in self?.lookAtClock() }
-        model.calendars.lost = { [weak self] in
-            self?.say(SpeechNote(title: "I can’t see your calendars any more", text: "So I can’t tell you about birthdays. The settings say what to do, under Calendars.", mood: .warn, choices: [.init(title: "Settings", isMain: true) { [weak self] in self?.showPanel(settings: true) }]))
-        }
+        model.calendars.lost = { [weak self] in self?.warn(.calendars) }
         notifier.onResponse = { [weak self] in self?.respond(to: $0) }
         hotkeys.onPress = { [weak self] action in
             switch action {
@@ -326,7 +328,6 @@ public final class Controller {
     }
 
     private func greet() {
-        if let note = store.recoveryNote { say(SpeechNote(title: "Your data was repaired", text: note, mood: .warn)) }
         if let resume = model.resumeAfterCrash {
             say(SpeechNote(title: "Starting carefully", text: "After a few crashes I left the watchlist, calendars and custom icon off. Unfinished recordings and questions are waiting too.", mood: .warn, choices: [resume]))
         }
@@ -1387,7 +1388,7 @@ public final class Controller {
 
     func say(_ note: SpeechNote) {
         // The setup has a line of its own for what needs no answer. What went well can be seen in it.
-        if isSettingUp, note.alerts.isEmpty, note.choices.isEmpty, !note.isUrgent { model.remark = note.mood == .good ? nil : note; return }
+        if isSettingUp, note.warning == nil, note.alerts.isEmpty, note.choices.isEmpty, !note.isUrgent { model.remark = note.mood == .good ? nil : note; return }
         if note.lasts != nil, note.alerts.isEmpty {
             // A passing remark is about this moment. It goes first, briefly, and what needs an answer returns after it.
             notes.removeAll { $0.lasts != nil && $0.alerts.isEmpty }
@@ -1585,17 +1586,30 @@ public final class Controller {
 
     // MARK: What is still to be said
 
-    /// Notes about an alert or a reminder outlive the app: whatever has not been answered comes back after a restart.
-    private func rememberNotes() {
-        guard remembersNotes, !isStopped else { return }
-        prefs.unanswered = notes.flatMap { note in
-            note.alerts.map { Preferences.Unanswered(alert: $0) }
-                + note.reminders.map { Preferences.Unanswered(reminder: $0.id, rang: ($0.snoozedUntil ?? $0.due?.date(calendar: store.calendar)).map { Due($0, hasTime: true, calendar: store.calendar).text }) }
+    private func warn(_ warning: SpeechNote.Warning) {
+        guard !notes.contains(where: { $0.warning == warning }) else { return }
+        switch warning {
+        case .repaired(let text):
+            say(SpeechNote(title: "Your data was repaired", text: text, mood: .warn, warning: warning))
+        case .calendars:
+            say(SpeechNote(title: "I can’t see your calendars any more", text: "So I can’t tell you about birthdays. The settings say what to do, under Calendars.", mood: .warn,
+                           choices: [.init(title: "Settings", isMain: true) { [weak self] in self?.showPanel(settings: true) }], warning: warning))
         }
+    }
+
+    private func rememberNotes(until: Date? = nil) {
+        guard remembersNotes, !isStopped else { return }
+        let left = notes.flatMap { $0.unanswered(in: store.calendar) }
+        prefs.remember(left, until: missedSince == nil ? until : nil)
     }
 
     private func restoreNotes() {
         let left = prefs.unanswered
+        if let text = store.recoveryNote { warn(.repaired(text)) }
+        for warning in left.compactMap(\.warning) {
+            if case .repaired = warning, store.recoveryNote != nil { continue }
+            warn(warning)
+        }
         let alerts = left.compactMap { entry in store.alerts.first { $0.id == entry.alert && !$0.seen } }
         let reminders = left.compactMap { entry in store.reminders.first { $0.id == entry.reminder && !isOver($0.id, entry.rang ?? "") } }
         tell(alerts)
@@ -1801,8 +1815,8 @@ public final class Controller {
         let due = store.reminders.filter { reminder in rung.contains { $0.reminderID == reminder.id } }
         // macOS shows them, except when it can't, or when there were more than it takes on.
         let shown = speaksUp ? [] : Set(rung.filter(notifier.hasBooked).map(\.reminderID))
+        if now < lastLook { rememberNotes(until: now) }
         lastLook = now
-        if !due.isEmpty { prefs.announcedUntil = now }
         // Yesterday's question does not carry over into a new day.
         if notes.contains(where: \.isWrapUp), prefs.wrappedUpDay != WrapUp.day(now, store.calendar) { notes.removeAll { $0.isWrapUp }; showNote() }
         if prefs.wrapsUp, isHere(), WrapUp.isTime(now: now, minutes: prefs.wrapUpMinutes, handled: prefs.wrappedUpDay, snoozedUntil: wrapUpSnooze, calendar: store.calendar) {
@@ -1817,7 +1831,14 @@ public final class Controller {
         // Mail may have its turn now, or have had it.
         if notes.contains(where: { !$0.alerts.isEmpty }) { showNote() }
         guard !due.isEmpty else { return }
-        defer { rung.forEach { tellPhone(.init(reminder: $0.reminderID, rang: $0.rang)) } }
+        // Save all the notes together, with the time last. A crash before that leaves the previous time intact.
+        let wasRemembering = remembersNotes
+        remembersNotes = false
+        defer {
+            remembersNotes = wasRemembering
+            rung.forEach { tellPhone(.init(reminder: $0.reminderID, rang: $0.rang)) }
+            rememberNotes(until: now)
+        }
         perform([.reminder], else: .alert, telling: true)
         // A crash right after saying one can make it come up twice.
         let unsaid = due.filter { reminder in !shown.contains(reminder.id) && !notes.contains { $0.reminders.contains { $0.id == reminder.id && $0.due == reminder.due } } }
@@ -1978,10 +1999,20 @@ public final class Controller {
 
     func refreshPermission() async {
         let answer = await notifier.isAllowed()
-        guard !knowsPermission || answer != permission else { return }
+        guard !isStopped, !knowsPermission || answer != permission else { return }
         (permission, knowsPermission) = (answer, true)
         // Nobody is told off for something they were never asked.
         model.canNotify = answer != false
+        // What was booked before this start is no longer in memory. Only replay it if macOS couldn’t show it.
+        if let missedSince {
+            self.missedSince = nil
+            if speaksUp {
+                lastLook = min(lastLook, missedSince)
+                lookAtClock()
+                return
+            }
+            rememberNotes(until: lastLook)
+        }
         planReminders()
     }
 

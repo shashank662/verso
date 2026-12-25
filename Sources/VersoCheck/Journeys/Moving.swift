@@ -1071,6 +1071,9 @@ extension Drive {
 /// What is said must arrive, whatever happens in between.
 extension Drive {
     static func lasting() async throws {
+        try await lastingWarnings()
+        try await missedReminders()
+        try await interruptedRing()
         try await unansweredAlert()
         try await goodNewsOnReturn()
         let home = Home(root: FileManager.default.temporaryDirectory.appending(path: "verso-check-\(UUID().uuidString)", directoryHint: .isDirectory))
@@ -1245,6 +1248,64 @@ extension Drive {
         controller.phone.look()
         await eventually("the iPhone still gets the older alert") { line.got.last?.title == "The backup failed" }
         finish(controller)
+    }
+
+    private static func lastingWarnings() async throws {
+        let home = Home(root: FileManager.default.temporaryDirectory.appending(path: "verso-check-\(UUID().uuidString)", directoryHint: .isDirectory))
+        do {
+            let before = try Store(home: home)
+            before.set("welcomed", "1"); before.addIdea("From yesterday"); try home.backUp(); before.addIdea("Written this morning")
+        }
+        try Data("not a database".utf8).write(to: home.database)
+        for end in ["-wal", "-shm"] { try? FileManager.default.removeItem(atPath: home.database.path + end) }
+        var controller = try await makeController(demo: false, at: home)
+        controller.start(); await pause(200)
+        expect(controller.notes.map(\.title) == ["Your data was repaired"] && controller.store.ideas.map(\.body) == ["From yesterday"], "(it says that a backup was restored)", "\(controller.notes.map(\.title))")
+        controller.model.calendars.lost()
+        controller.stop(); controller.iconWindow.orderOut(nil); controller.bubble?.orderOut(nil)
+        controller = try await makeController(demo: false, at: home)
+        controller.start(); await pause(200)
+        expect(controller.notes.contains { $0.title == "Your data was repaired" }, "nobody has read it yet, so it is still said after a restart", "\(controller.notes.map(\.title))")
+        expect(controller.notes.contains { $0.title == "I can’t see your calendars any more" && $0.choices.first?.title == "Settings" }, "the calendar warning comes back with its button")
+        controller.dismissAll()
+        expect(Preferences(store: controller.store).unanswered.isEmpty, "clearing the warnings settles them")
+        finish(controller)
+    }
+
+    private static func interruptedRing() async throws {
+        let home = Home(root: FileManager.default.temporaryDirectory.appending(path: "verso-check-\(UUID().uuidString)", directoryHint: .isDirectory))
+        var controller = try await makeController(demo: false, at: home)
+        let store = controller.store
+        (controller.prefs.usesBubble, controller.prefs.wrapsUp, controller.prefs.celebrates) = (true, false, false)
+        controller.start(); await pause(200)
+        let due = Date.now.addingTimeInterval(-60)
+        store.addReminder(title: "Call back", due: Due(due, hasTime: true, calendar: store.calendar))
+        controller.lookAtClock(now: due.addingTimeInterval(-120))
+        try store.db.execute("CREATE TRIGGER ended BEFORE INSERT ON settings WHEN NEW.key = 'alerts.unanswered' BEGIN SELECT RAISE(ABORT, 'it has ended'); END")
+        controller.lookAtClock()
+        try store.db.execute("DROP TRIGGER ended")
+        controller.engine.stop(); controller.iconWindow.orderOut(nil); controller.bubble?.orderOut(nil)
+        controller = try await makeController(demo: false, at: home)
+        controller.start(); controller.lookAtClock(); await pause(300)
+        expect(controller.notes.contains { $0.title == "Call back" }, "a reminder that nobody was told about is said after the next start", "\(controller.notes.map(\.title)), announced until \(controller.prefs.announcedUntil.map { "\(Int($0.timeIntervalSince(due))) s after it was due" } ?? "never")")
+        finish(controller)
+    }
+
+    private static func missedReminders() async throws {
+        for allowed in [false, true] {
+            var controller = try await makeController(demo: false)
+            let home = controller.store.home, due = Date.now.addingTimeInterval(-600)
+            (controller.prefs.usesBubble, controller.prefs.wrapsUp) = (false, false)
+            controller.store.addReminder(title: "Missed", due: Due(due, hasTime: true, calendar: controller.store.calendar))
+            controller.prefs.announcedUntil = due.addingTimeInterval(-600)
+            controller = try await makeController(demo: false, at: home)
+            (controller.notifier as! FakeNotifier).allowed = allowed
+            controller.start()
+            await controller.refreshPermission()
+            controller.lookAtClock()
+            expect(controller.notes.count { $0.title == "Missed" } == (allowed ? 0 : 1), allowed ? "macOS already said it" : "Verso says the missed reminder once")
+            finish(controller)
+        }
     }
 
 }

@@ -35,6 +35,9 @@ struct SpeechNote: Identifiable, Equatable {
     var mentions: [Mention] = []
     /// The answer of an assistant this is about.
     var answer: Int?
+    /// These have no row to look up after a restart.
+    enum Warning: Codable, Hashable { case repaired(String), calendars }
+    var warning: Warning?
     /// About this very moment, so it doesn't wait until somebody is done with something else.
     var isUrgent: Bool { isWrapUp || !reminders.isEmpty || mentions.contains { $0.start != nil } }
     /// Has been said out loud. When it comes back, after the icon was moved for example, it is simply there again.
@@ -42,6 +45,15 @@ struct SpeechNote: Identifiable, Equatable {
     /// Was already waiting when the panel was opened. It waits on until the panel closes, instead of covering it.
     var isAside = false
     static func == (a: SpeechNote, b: SpeechNote) -> Bool { a.id == b.id }
+
+    func unanswered(in calendar: Calendar) -> [Preferences.Unanswered] {
+        if let warning { return [.init(warning: warning)] }
+        if !alerts.isEmpty { return alerts.map { .init(alert: $0) } }
+        return reminders.map { reminder in
+            let when = reminder.snoozedUntil ?? reminder.due?.date(calendar: calendar)
+            return .init(reminder: reminder.id, rang: when.map { Due($0, hasTime: true, calendar: calendar).text })
+        }
+    }
 
     var lineLimit: Int { reminders.count > 1 ? 6 : text.hasSuffix(Talk.quietMessage) ? 10 : 4 }
 

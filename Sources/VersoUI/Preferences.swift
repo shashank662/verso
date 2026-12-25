@@ -149,10 +149,30 @@ public final class Preferences {
     var bubbleOffset: CGSize? { didSet { if bubbleOffset != oldValue { save("alerts.offset", bubbleOffset) } } }
     /// Every reminder that was due before this has been announced. Kept, so that one that came due while Verso was not running
     /// is still said afterwards.
-    var announcedUntil: Date? { didSet { store.set("alerts.until", announcedUntil.map { String($0.timeIntervalSince1970) }) } }
+    private var savedUntil: Date?
+    var announcedUntil: Date? {
+        get { savedUntil }
+        set {
+            if store.setTogether([("alerts.until", newValue.map { String($0.timeIntervalSince1970) })]) { savedUntil = newValue }
+        }
+    }
     /// What Verso still has to say or is waiting for an answer to, so that quitting in the middle loses nothing.
-    struct Unanswered: Codable, Hashable { var alert: Int?; var reminder: Int?; var rang: String?; var mention: String?; var answer: Int? }
-    var unanswered: [Unanswered] { didSet { if unanswered != oldValue { save("alerts.unanswered", unanswered) } } }
+    struct Unanswered: Codable, Hashable { var alert: Int?; var reminder: Int?; var rang: String?; var mention: String?; var answer: Int?; var warning: SpeechNote.Warning? }
+    private(set) var unanswered: [Unanswered]
+
+    /// Never say that a reminder has rung if the note about it couldn’t be saved.
+    func remember(_ left: [Unanswered], until: Date? = nil) {
+        var changes: [(String, String?)] = []
+        if left != unanswered {
+            guard let text = encoded(left) else { store.problem = "I couldn’t save the waiting messages. Please try again."; return }
+            changes.append(("alerts.unanswered", text))
+        }
+        if let until, until != announcedUntil { changes.append(("alerts.until", String(until.timeIntervalSince1970))) }
+        guard !changes.isEmpty, store.setTogether(changes) else { return }
+        unanswered = left
+        if let until { savedUntil = until }
+    }
+
     var hasSound: Bool { didSet { store.set("alerts.sound", hasSound ? "1" : "0") } }
 
     /// Ask on weekdays whether everything is closed out, and at what time (minutes after midnight).
@@ -241,7 +261,7 @@ public final class Preferences {
         accentFromIcon = flag("look.accentFromIcon", false)
         usesBubble = flag("alerts.bubble", true)
         bubbleOffset = decoded("alerts.offset")
-        announcedUntil = store.setting("alerts.until").flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
+        savedUntil = store.setting("alerts.until").flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
         unanswered = decoded("alerts.unanswered") ?? []
         hasSound = flag("alerts.sound", true)
         wrapsUp = flag("wrapup.on", true)
