@@ -118,7 +118,8 @@ extension Drive {
         await eventually("(it has been read)", seconds: 10) { !model.isDressing }
         expect(prefs.persona.name == "Pip" && prefs.poses["idea"] != nil && prefs.persona(named: "Night Watch")?.poses["idea"] == nil && prefs.personas.count == 3 && isTidy(), "without a name that is known, to whoever is here", "\(prefs.personas.map(\.name))")
 
-        expect(controller.notes.first?.text.contains("news.png") == true, "only the missing move needs another picture")
+        let note = controller.notes.first?.text ?? ""
+        expect(note.contains("news.png") && note.contains(IconProblem.unreadable.message), "the one missing move is named with its reason", note)
         controller.dismissAll()
 
         // A new character can start with just idle and whatever other pictures work.

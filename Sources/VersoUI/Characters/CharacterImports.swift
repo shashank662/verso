@@ -214,11 +214,12 @@ final class CharacterImports {
             switch first.problem {
             case _ where !isOne && !files.isEmpty: text = "Replace \(pictures), then drop the folder again."
             case .save: (title, text) = ("Nothing has changed", "The pictures couldn’t be saved. Please try again.")
-            case .missingIdle(let reason): (title, text) = ("\(who) can’t move in yet", "The one picture I need is idle.png. " + WatchJudge.clip(reason.message, to: 90))
+            case .missingIdle(let reason): (title, text) = ("\(who) can’t move in yet", pictures + " — " + WatchJudge.clip(reason.message, to: 90))
             case _ where files.count == 1 && first.reason != nil:
                 if first.problem == .unchanged { title = "\(who) stays as before" }
+                let reason = WatchJudge.clip(first.reason?.message ?? "", to: 85)
                 let next = first.problem == .hops ? " I’ll hop instead." : ""
-                text = pictures + " — " + WatchJudge.clip(first.reason?.message ?? "", to: 85) + next
+                text = pictures + " — " + reason + (reason.hasSuffix(".") ? "" : ".") + next
             case .unchanged: (title, text) = ("\(who) stays as before", "Replace \(pictures), then try again.")
             case .hops: text = "I’ll hop instead until you replace \(pictures)."
             case .skipped: text = "Replace \(pictures), then try again."
