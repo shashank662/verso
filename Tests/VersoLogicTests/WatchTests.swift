@@ -275,6 +275,10 @@ private let down = CheckResult.down("The server refused the connection")
         #expect(bench.feed(["new"] + ids)?.title == "New in It")
         #expect(bench.feed(["new"] + ids) == nil)
         #expect(bench.watch.state.seenItems?.count == 1501)
+        #expect(bench.feed(Array(ids.prefix(10))) == nil)
+        #expect(bench.feed(ids) == nil)
+        for i in 1...10 { _ = bench.feed(["fresh-\(i)"] + ids) }
+        #expect(bench.watch.state.seenItems?.count == 1501)
         // And short ones don't pile up for ever.
         var short = Bench(.feed(url: "https://x.com/feed"), .everything)
         for i in 0..<100 { _ = short.feed((0..<10).map { "\(i * 10 + $0)" }) }

@@ -8,8 +8,8 @@ public struct GitHubMemory: Hashable, Codable, Sendable {
     /// What is said on the user's own pull requests. nil until the first complete look at them.
     public var talks: [String: Talk]?
     var waiting: [String]?
-    /// Since when finished builds wait for word of their jobs.
-    var heldSince: Date?
+    /// The first unanswered question about each build's jobs, in server time.
+    var held: [String: Date]?
 }
 
 private extension Pin.Person {
@@ -298,6 +298,7 @@ extension GitHub.Source {
         let answers = await many(runs.map(\.id)) { id -> GitHub.Jobs in
             try await ask("/repos/\(build.pin.project)/actions/runs/\(id)/jobs?per_page=100")
         }
+        for case .failure(.refused) in answers.values { throw .refused }
         for run in runs {
             guard let answer = try answers[run.id]?.get() else { throw .away }
             let list = answer.jobs.compactMap(\.value)
@@ -599,17 +600,18 @@ extension GitHub.Source {
             }
             return item
         }
-        let jobs = await many(Array(fresh.prefix(10))) { i in try await item(finished[i], steps(finished[i])) }
-        let served = await desk.served ?? now, isPatient = old?.heldSince.map { served.timeIntervalSince($0) <= GitLab.patience } ?? true
-        var news = [News](), isHeld = false
+        let jobs = await many(Array(fresh.prefix(30))) { i in try await item(finished[i], steps(finished[i])) }
+        let served = await desk.served ?? now
+        var news = [News](), held = [String: Date](), isHeld = false
         for (i, build) in finished.enumerated() {
+            if case .failure(.refused) = jobs[i] { throw .refused }
             let known = old == nil || build.known(seen)
-            if !known {
-                // Without its jobs, a failed deployment would pass for a good build. It comes with one of the next looks.
-                let isAway = if case .failure(.away) = jobs[i] { isPatient } else { jobs[i] == nil }
-                if isAway, build.status != "FAILED" { isHeld = true; continue }
-            }
-            var result = (try? jobs[i]?.get()) ?? item(build, build.pipeline)
+            var result: News
+            if case .success(let answer) = jobs[i] { result = answer }
+            else if !known, build.status != "FAILED", GitLab.waits(build.id, since: old?.held?[build.id], asked: jobs[i] != nil, served: served, held: &held) {
+                isHeld = true
+                continue
+            } else { result = item(build, build.pipeline) }
             result.isLate = known
             news.append(result)
         }
@@ -628,7 +630,7 @@ extension GitHub.Source {
         let remembered = unique(active + (old?.projects ?? []), limit: 20)
         var next = GitHubMemory(account: name, askedAt: whole && !isHeld ? now : old?.askedAt, projects: remembered,
                                reviews: heardReviews ? ids + (old?.reviews ?? []).filter { !ids.contains($0) }.prefix(100) : old?.reviews)
-        next.heldSince = isHeld ? old?.heldSince ?? served : nil
+        next.held = held.isEmpty ? nil : held
         var finding = GitHub.finding(server: server, running: all.count { $0.status == "RUNNING" }, reviews: ids.count, news: news)
         if comments {
             finding.conversations = try await conversations(old, now: now, next: &next)

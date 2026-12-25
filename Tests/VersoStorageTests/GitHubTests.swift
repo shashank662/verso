@@ -276,6 +276,24 @@ struct GitHubTests {
         }
     }
 
+    @Test func refusedJobsLeaveAllBuildsForTheNextLook() async throws {
+        let when = try now, memory = GitHubMemory(account: "sam", askedAt: when)
+        var replies = ["/user": user, repos: book, mine: runs([run(1), run(2, sha: "def")]), reviews: #"{"items":[]}"#, jobs(1): job("test")]
+        for status in ["401", "403"] {
+            replies[jobs(2)] = status
+            let api = source(replies)
+            await #expect(throws: Pin.Problem.refused) { try await api.look(memory, now: when, comments: false) }
+        }
+        var together = replies
+        together[mine] = runs([run(1), run(2)])
+        together[jobs(1)] = "503"
+        let api = source(together)
+        await #expect(throws: Pin.Problem.refused) { try await api.look(memory, now: when, comments: false) }
+        replies[jobs(2)] = job("deploy_prod", "failure")
+        let (found, _) = try await source(replies).look(memory, now: when, comments: false)
+        #expect(found.news?.map(\.alert.title).sorted() == ["book: deploy to production failed", "book: workflow passed"])
+    }
+
     @Test func aMissingJobGetsFifteenMinutesOnTheServer() async throws {
         let when = try now
         let answers = ["/user": user, repos: book, mine: runs([run(1)]), reviews: #"{"items":[]}"#, jobs(1): "503"]
@@ -289,9 +307,25 @@ struct GitHubTests {
             }
             let (found, saved) = try await api.look(memory, now: when + 120, comments: false)
             #expect(found.news?.count == (age > 900 ? 1 : 0))
-            #expect(saved.askedAt == (age > 900 ? when + 120 : when) && saved.heldSince == (age > 900 ? nil : first))
+            #expect(saved.askedAt == (age > 900 ? when + 120 : when) && saved.held == (age > 900 ? nil : ["team/book:abc:1.1:SUCCESS": first]))
             memory = saved
         }
+    }
+
+    @Test func eachBuildGetsItsOwnWait() async throws {
+        let when = try now, memory = GitHubMemory(account: "sam", askedAt: when)
+        var replies = ["/user": user, repos: book, mine: runs([run(1)]), reviews: #"{"items":[]}"#, jobs(1): "503"]
+        let first = try await source(replies).look(memory, now: when, comments: false)
+        #expect(first.finding.news == [])
+        replies[mine] = runs([run(1), run(2, sha: "def")])
+        replies[jobs(2)] = "503"
+        let second = try await source(replies).look(first.memory, now: when + 901, comments: false)
+        #expect(second.finding.news?.map(\.id) == ["team/book:abc:1.1:SUCCESS"])
+        #expect(second.memory.askedAt == when && second.memory.held == ["team/book:def:2.1:SUCCESS": when + 901])
+        replies[jobs(2)] = job("deploy_prod", "failure")
+        let last = try await source(replies).look(second.memory, now: when + 950, known: second.finding.news?.map(\.id), comments: false)
+        #expect(last.memory.held == nil)
+        #expect(last.finding.news?.filter { !$0.isLate }.map(\.alert.title) == ["book: deploy to production failed"])
     }
 
     @Test func partialAnswers() async throws {
@@ -308,14 +342,18 @@ struct GitHubTests {
             #expect(saved.askedAt == (isWhole ? next : when) && saved.projects == [repo], "\(path) \(answer.prefix(40))")
             if path == jobs(1) { #expect(found.news?.isEmpty == true) }
         }
-        let all = (1...11).map { run($0, sha: "a\($0)") }
+    }
+
+    @Test func aWholePageOfBuildsGetsItsJobsAtOnce() async throws {
+        let when = try now, next = when + 120
+        let memory = GitHubMemory(account: "sam", askedAt: when, projects: [repo])
+        let all = (1...30).map { run($0, sha: "a\($0)") }
         var replies = ["/user": user, authored: #"{"items":[]}"#, repos: "[]", mine: runs(all), reviews: #"{"items":[]}"#]
-        for i in 1...10 { replies[jobs(i)] = job("test") }
+        for i in 1...29 { replies[jobs(i)] = job("test") }
+        replies[jobs(30)] = job("deploy_prod", "failure")
         let (found, saved) = try await source(replies).look(memory, now: next)
-        #expect(saved.askedAt == when && found.news?.count == 10)
-        replies[jobs(11)] = job("deploy_prod", "failure")
-        let (last, complete) = try await source(replies).look(saved, now: next, known: found.news?.map(\.id))
-        #expect(last.news?.filter { !$0.isLate }.map(\.alert.title) == ["book: deploy to production failed"] && complete.askedAt == next)
+        #expect(saved.askedAt == next && found.news?.count == 30)
+        #expect(found.news?.last?.alert.title == "book: deploy to production failed")
     }
 
     @Test func trouble() async throws {

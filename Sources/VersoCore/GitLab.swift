@@ -28,8 +28,8 @@ public struct GitLabMemory: Hashable, Codable, Sendable {
     public var talks: [String: Talk]?
     /// Requests whose comments didn't arrive or didn't fit.
     var waiting: [String]?
-    /// Since when finished pipelines wait for word of their steps.
-    var heldSince: Date?
+    /// The first unanswered question about each pipeline's steps, in server time.
+    var held: [String: Date]?
 }
 
 /// The user's own pipelines and to-dos on a GitLab server.
@@ -136,10 +136,15 @@ public enum GitLab {
     private static func id(_ pipeline: Answer.Pipeline) -> String { "\(number(pipeline.id))-\(pipeline.status)-\(pipeline.finishedAt ?? "")" }
     private static func root(_ server: String) -> String { Fetcher.webURL(server).map { "\($0.scheme ?? "https")://\($0.host() ?? "")\($0.port.map { ":\($0)" } ?? "")" } ?? server }
 
-    static func pending(_ content: Answer.Content, known: [String]?) -> [Answer.Pipeline] {
+    /// Only pipelines we can ask about should wait for a reply.
+    static func pending(_ content: Answer.Content, known: [String]?, server: String) -> [(id: String, project: String)] {
         guard let known else { return [] }    // the first look tells nothing
-        let seen = Set(known)
-        return finished(content).map(\.1).filter { !seen.contains(id($0)) }
+        let seen = Set(known), root = root(server)
+        return finished(content).compactMap { _, pipeline in
+            guard !seen.contains(id(pipeline)), let path = pipeline.path, let link = try? Pin.link(root + path, server: server),
+                  link.lookup != nil, pipeline.id.wholeMatch(of: /gid:\/\/gitlab\/Ci::Pipeline\/\d+/) != nil else { return nil }
+            return (pipeline.id, link.pin.project)
+        }
     }
 
     /// So many finished ones are looked into at once. After a night there can be more than a few.
@@ -147,11 +152,17 @@ public enum GitLab {
     /// Nobody waits longer than this for steps that don't come.
     static let patience: TimeInterval = 900
 
+    /// A finish beyond this check's limit waits too, but its clock only starts when we ask.
+    static func waits(_ id: String, since: Date?, asked: Bool, served: Date, held: inout [String: Date]) -> Bool {
+        if let since, served.timeIntervalSince(since) > patience { return false }
+        held[id] = since ?? (asked ? served : nil)
+        return true
+    }
+
     /// A green pipeline can hide a failed deployment. Ask separately, five at a time, or the question gets too large.
-    static func steps(_ pending: [Answer.Pipeline], server: String) -> String? {
-        let parts = pending.prefix(5).enumerated().compactMap { i, pipeline -> String? in
-            guard let path = pipeline.path, let link = try? Pin.link(root(server) + path, server: server), link.lookup != nil, pipeline.id.wholeMatch(of: /gid:\/\/gitlab\/Ci::Pipeline\/\d+/) != nil else { return nil }
-            return "p\(i): project(fullPath: \(Pin.quote(link.pin.project))) { pipeline(id: \(Pin.quote(pipeline.id))) { \(Pin.fields) } }"
+    static func steps(_ pending: [(id: String, project: String)]) -> String? {
+        let parts = pending.prefix(5).enumerated().map { i, pipeline in
+            "p\(i): project(fullPath: \(Pin.quote(pipeline.project))) { pipeline(id: \(Pin.quote(pipeline.id))) { \(Pin.fields) } }"
         }
         return parts.isEmpty ? nil : "{ \(parts.joined(separator: " ")) }"
     }
@@ -160,13 +171,15 @@ public enum GitLab {
     static func steps(_ body: Data) -> [String: Pin.Pipeline]? {
         struct Reply: Decodable { struct Project: Decodable { var pipeline: Pin.Pipeline? }; var data: [String: Project?]? }
         guard let data = (try? JSONDecoder().decode(Reply.self, from: body))?.data else { return nil }
-        return Dictionary(data.values.compactMap { $0?.pipeline }.compactMap { pipeline in pipeline.id.map { ($0, pipeline) } }) { first, _ in first }
+        return Dictionary(data.values.compactMap { project -> (String, Pin.Pipeline)? in
+            guard let pipeline = project?.pipeline, let id = pipeline.id, let jobs = pipeline.jobs?.nodes, !jobs.contains(where: { $0 == nil }) else { return nil }
+            return (id, pipeline)
+        }) { first, _ in first }
     }
 
     /// Sums up an answer: how things stand, and everything in it that is worth an alert once.
-    /// `served` is the time on the server when it answered, and `steps` is what is known about how the pipelines went in detail. Of
-    /// those that are `pending`, so many of the first were asked about, and so many of these questions were answered.
-    static func finding(_ content: Answer.Content, server: String, memory: GitLabMemory?, isWhole: Bool, served: Date, pending: [Answer.Pipeline] = [], asked: Int = 0, answered: Int = 0, steps: [String: Pin.Pipeline] = [:], comments: [String: [Remark]] = [:], enabled: Bool = true) -> Finding {
+    /// A batch can answer for just some of the pipelines we asked about.
+    static func finding(_ content: Answer.Content, server: String, memory: GitLabMemory?, isWhole: Bool, served: Date, pending: Set<String> = [], asked: Set<String> = [], steps: [String: Pin.Pipeline] = [:], comments: [String: [Remark]] = [:], enabled: Bool = true) -> Finding {
         let root = root(server), projects = content.projects, finished = finished(content)
         let todos = content.currentUser?.todos?.all ?? [], running = all(content).count { active.contains($0.1.status) }
         let failed = finished.filter { $0.1.status == "FAILED" }.map(\.1)
@@ -179,8 +192,11 @@ public enum GitLab {
         }
         // Without its steps, one that failed to deploy would pass for a good one. So it comes with one of the next looks. What is red
         // already is told at once.
-        let isPatient = memory?.heldSince.map { served.timeIntervalSince($0) <= patience } ?? true
-        let waiting = Set(pending.dropFirst(isPatient ? answered : asked).filter { $0.status != "FAILED" }.map(\.id))
+        var held = [String: Date](), waiting = Set<String>()
+        for (_, pipeline) in finished where pending.contains(pipeline.id) && steps[pipeline.id] == nil && pipeline.status != "FAILED" {
+            let key = id(pipeline)
+            if waits(key, since: memory?.held?[key], asked: asked.contains(pipeline.id), served: served, held: &held) { waiting.insert(pipeline.id) }
+        }
         let news = finished.filter { !waiting.contains($0.1.id) }.map { news(about: $1, in: $0, root, steps[$1.id]) }
             + todos.filter { number($0.id) > last && !doubles($0) && !isKnown($0, by: failed) }.map(news)
         var details: [Detail] = []
@@ -192,7 +208,7 @@ public enum GitLab {
         let isEverything = isWhole && content.recent?.nodes != nil && content.currentUser?.todos?.nodes != nil && (memory?.projects.isEmpty != false || content.known?.nodes != nil)
         var new = GitLabMemory(account: content.currentUser?.username ?? "")
         new.askedAt = isEverything && waiting.isEmpty ? served : memory?.askedAt
-        new.heldSince = waiting.isEmpty ? nil : memory?.heldSince ?? served
+        new.held = held.isEmpty ? nil : held
         new.lastTodo = max(memory?.lastTodo ?? 0, todos.map { number($0.id) }.max() ?? 0)
         if enabled {
             if isWhole, let nodes = content.currentUser?.authoredMergeRequests?.nodes, !nodes.contains(where: { $0 == nil }) {
@@ -292,6 +308,7 @@ public enum GitLab {
             if has(request.title) || has(request.project) || has(request.number) || has(request.link) || has(request.key) || change.remarks.contains(where: has)
                 || change.approvals?.contains(where: { has($0.user) || has($0.name) || has($0.text) }) == true { return true }
         }
+        if finding.gitlab?.held?.keys.contains(where: has) == true || finding.github?.held?.keys.contains(where: has) == true { return true }
         if finding.gitlab?.waiting?.contains(where: has) == true || finding.github?.waiting?.contains(where: has) == true { return true }
         if has(finding.github?.account) || finding.github?.projects?.contains(where: has) == true { return true }
         return has(finding.gitlab?.account) || finding.gitlab?.projects.contains { has($0) } == true

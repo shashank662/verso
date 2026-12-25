@@ -3,7 +3,8 @@ import Foundation
 extension Watch {
     public func pinLogin(_ me: Pin.Person?) -> String? {
         if let name = me?.username, !name.isEmpty { return name }
-        guard !paused, let name = state.github?.account ?? state.gitlab?.account, !name.isEmpty else { return nil }
+        guard !paused, state.accountVersion == nil || state.accountVersion == headerVersion,
+              let name = state.github?.account ?? state.gitlab?.account, !name.isEmpty else { return nil }
         return name
     }
 }

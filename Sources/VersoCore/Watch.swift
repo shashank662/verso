@@ -129,6 +129,8 @@ public struct WatchState: Hashable, Codable, Sendable {
     public var fileModified: Date?
     public var gitlab: GitLabMemory?
     public var github: GitHubMemory?
+    /// The token that identified the account. Older watches didn't record it.
+    var accountVersion: Int?
     var mailOrder: MailOrder?
     /// When an inbox was looked into the last time.
     public var lookedAt: Date?
@@ -345,6 +347,7 @@ public enum WatchJudge {
         case .everything:
             if var news = seen.news {
                 (state.gitlab, state.github) = (seen.gitlab, seen.github)
+                if watch.source.forge != nil { state.accountVersion = watch.headerVersion }
                 // Somebody may have opened the request while the answer was on its way.
                 if var talks = state.talks {
                     for (key, date) in opened { talks[key]?.opened(date) }
@@ -365,8 +368,8 @@ public enum WatchJudge {
             var listed = Set<String>()
             let entries = items.filter { listed.insert($0.id).inserted }
             // Everything the feed lists has to be remembered, however long it is, or its tail would be news again on every check.
-            // Entries that have dropped out of a short feed are kept for a while, in case they return.
-            state.seenItems = entries.map(\.id) + before.filter { !listed.contains($0) }.prefix(max(0, 300 - entries.count))
+            // A short answer shouldn't make us forget the rest of a long feed.
+            state.seenItems = entries.map(\.id) + before.filter { !listed.contains($0) }.prefix(max(0, max(300, before.count) - entries.count))
             // The first look at a feed only learns what is already there.
             guard old.seenItems != nil else { return nil }
             let fresh = entries.filter { !known.contains($0.id) }.map { FeedItem(id: $0.id, title: clip($0.title, to: 200), link: $0.link) }

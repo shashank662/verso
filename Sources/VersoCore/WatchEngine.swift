@@ -217,9 +217,11 @@ public final class WatchEngine {
     private func announceFound() {
         patience?.cancel(); patience = nil
         guard !found.isEmpty else { return }
-        let alerts = found
+        // A watch or its old mailbox may have gone while another check was still running.
+        let saved = Set(store.alerts.map(\.id))
+        let alerts = found.filter { saved.contains($0.id) }
         found = []
-        announce(alerts)
+        if !alerts.isEmpty { announce(alerts) }
     }
 
     private func finished(_ started: Watch, _ result: CheckResult, _ number: Int) {

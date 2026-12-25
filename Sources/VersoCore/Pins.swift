@@ -132,7 +132,9 @@ public struct Pin: Hashable, Codable, Sendable {
         if let step = failed.first, passed.isEmpty { return state("Deploy failed", .bad, "\(step.name) failed", failed, at: step.job.finishedAt) }
         if let step = passed.first {
             // Somewhere else it went wrong. Started by hand, that doesn't even turn the pipeline red.
-            if let broken = failed.first ?? possible.first(where: { $0.job.status == "FAILED" && ($0.deploys || $0.place != nil) }) {
+            if let broken = failed.first ?? possible.first(where: { other in
+                other.job.status == "FAILED" && (other.deploys || other.place != nil) && !passed.contains { $0.place == other.place }
+            }) {
                 return state("Partly deployed", .bad, "\(broken.name) failed", passed, at: step.job.finishedAt)
             }
             let trouble = steps.first(where: \.failed), build = passed.first { $0.builds && !$0.deploys }
