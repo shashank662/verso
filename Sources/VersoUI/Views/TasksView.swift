@@ -46,7 +46,7 @@ struct TasksView: View {
                 }
             }
             .animation(Feel.smooth, value: model.openIssue)
-            .popover(isPresented: $isEditingBoard, arrowEdge: .bottom) { BoardEditor(project: project, model: model) }
+            .popover(isPresented: $isEditingBoard, arrowEdge: .bottom) { BoardEditor(project: project, model: model).id(project.id) }
         }
     }
 
@@ -277,6 +277,7 @@ struct BoardEditor: View {
     let model: AppModel
     @State private var newColumn = ""
     @State private var isDeleting = false
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         let store = model.store, columns = store.columns(of: project.id)
@@ -287,9 +288,9 @@ struct BoardEditor: View {
             ForEach(Array(columns.enumerated()), id: \.element.id) { i, column in
                 HStack(spacing: 2) {
                     box { AutosavingText(key: "column-\(column.id)", prompt: "Name", value: column.name, model: model, lines: 1...1) { store.renameColumn(column.id, name: $0) } }
-                    IconButton(symbol: "arrow.up", name: "Move left", size: 22) { store.moveColumn(column.id, by: -1) }.disabled(i == 0)
-                    IconButton(symbol: "arrow.down", name: "Move right", size: 22) { store.moveColumn(column.id, by: 1) }.disabled(i == columns.count - 1)
-                    IconButton(symbol: "minus.circle", name: column.isDone ? "The finished column can’t be removed" : "Remove. Its tasks move to the first column.", size: 22) { store.deleteColumn(column.id) }
+                    IconButton(symbol: "arrow.up", name: "Move left", size: 22) { if RowClick.accepts() { store.moveColumn(column.id, by: -1) } }.disabled(i == 0)
+                    IconButton(symbol: "arrow.down", name: "Move right", size: 22) { if RowClick.accepts() { store.moveColumn(column.id, by: 1) } }.disabled(i == columns.count - 1)
+                    IconButton(symbol: "minus.circle", name: column.isDone ? "The finished column can’t be removed" : "Remove. Its tasks move to the first column.", size: 22) { if RowClick.accepts() { store.deleteColumn(column.id) } }
                         .disabled(column.isDone || columns.count { !$0.isDone } < 2)
                 }
             }
@@ -297,9 +298,17 @@ struct BoardEditor: View {
             if store.projects.count > 1 {
                 Divider().padding(.vertical, 4)
                 if isDeleting {
-                    Text("Deletes \(store.openCount(inProject: project.id)) open tasks for good. Finished ones stay in Done.").font(Theme.small).foregroundStyle(Theme.late).fixedSize(horizontal: false, vertical: true)
-                    HStack { Button("Delete project") { store.deleteProject(project.id) }.buttonStyle(QuietButtonStyle(tint: Theme.late)); Button("Keep it") { isDeleting = false }.buttonStyle(QuietButtonStyle()) }
-                } else { Button("Delete project…") { isDeleting = true }.buttonStyle(.plain).font(.system(size: 12.5)).foregroundStyle(Theme.late) }
+                    let count = store.openCount(inProject: project.id)
+                    Text("Deletes \(count) open \(count == 1 ? "task" : "tasks") for good. Finished ones stay in Done.").font(Theme.small).foregroundStyle(Theme.late).fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Button("Delete \(project.name)") {
+                            guard RowClick.accepts(), model.project?.id == project.id else { return }
+                            store.deleteProject(project.id)
+                            if !store.projects.contains(where: { $0.id == project.id }) { dismiss() }
+                        }.buttonStyle(QuietButtonStyle(tint: Theme.late)).lineLimit(1).truncationMode(.middle).help("Delete \(project.name)")
+                        Button("Keep it") { isDeleting = false }.buttonStyle(QuietButtonStyle()).fixedSize()
+                    }
+                } else { Button("Delete project…") { if RowClick.accepts() { isDeleting = true } }.buttonStyle(.plain).font(.system(size: 12.5)).foregroundStyle(Theme.late) }
             }
         }
         .padding(16).frame(width: 320)

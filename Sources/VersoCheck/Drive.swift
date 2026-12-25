@@ -330,6 +330,8 @@ enum Drive {
     // MARK: Tasks
 
     static func tasks() async throws {
+        try await removingProjects()
+        try await removingRows()
         let (controller, hands) = try await open(.tasks)
         let store = controller.store, model = controller.model
         let columns = store.columns(of: store.projects[0].id)

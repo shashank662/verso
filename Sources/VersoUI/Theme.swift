@@ -104,6 +104,21 @@ extension EnvironmentValues {
 
 // MARK: Buttons
 
+/// After a row moves, the same spot may already belong to somebody else. Some pointing
+/// devices send separate single clicks, so remember the spot even when the count resets.
+@MainActor enum RowClick {
+    private static var last: (window: Int, point: CGPoint, time: TimeInterval)?
+
+    static func accepts() -> Bool {
+        guard let event = NSApp.currentEvent, event.type == .leftMouseUp || event.type == .leftMouseDown else { return true }
+        let point = event.locationInWindow
+        defer { last = (event.windowNumber, point, event.timestamp) }
+        if event.clickCount > 1 { return false }
+        guard let last, last.window == event.windowNumber, event.timestamp - last.time < NSEvent.doubleClickInterval else { return true }
+        return hypot(point.x - last.point.x, point.y - last.point.y) > 3
+    }
+}
+
 /// A small round button with a symbol. Always has a spoken name and a tooltip.
 struct IconButton: View {
     let symbol: String
@@ -289,7 +304,7 @@ struct TickButton: View {
 
     var body: some View {
         Button {
-            guard !isTicked else { return }
+            guard !isTicked, RowClick.accepts() else { return }
             withAnimation(Feel.bouncy) { isTicked = true }
             Task {
                 try? await Task.sleep(for: .milliseconds(260))

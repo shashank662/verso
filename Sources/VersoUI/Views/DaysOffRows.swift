@@ -33,7 +33,7 @@ struct DaysOffRows: View {
                     Text(day.source == .typed ? "By hand" : day.source == .calendar ? "Calendar" : "greytHR")
                         .font(Theme.small).foregroundStyle(Theme.ink2).fixedSize()
                     if day.source != .greytHR {
-                        IconButton(symbol: "xmark", name: "Remove \(day.title), \(when(day))") { model.calendars.remove(day) }
+                        IconButton(symbol: "xmark", name: "Remove \(day.title), \(when(day))") { if RowClick.accepts() { model.calendars.remove(day) } }
                     }
                 }
             }

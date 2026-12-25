@@ -536,6 +536,7 @@ struct PoseSlot: View {
                 if festival != nil, file == nil { IconButton(symbol: "plus", name: "Choose an animation", size: 22) { model.choosePose(pose) } }
                 if file != nil {
                     IconButton(symbol: "xmark", name: remove, size: 22) {
+                        guard RowClick.accepts() else { return }
                         if celebration != nil { model.usePose(pose, nil) } else { model.removeResting(pose) }
                     }
                 }

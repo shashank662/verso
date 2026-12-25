@@ -104,8 +104,8 @@ struct HistoryRow: View {
         .overlay(alignment: .topTrailing) {
             RowButtons(when: isHovering) {
                 if entry.kind == .issue { IconButton(symbol: "arrow.up.forward", name: "Open", action: open) }
-                IconButton(symbol: "arrow.uturn.backward", name: "Put back", action: putBack)
-                IconButton(symbol: "trash", name: "Remove from this list for good") { model.store.removeFromHistory(entry.id) }
+                IconButton(symbol: "arrow.uturn.backward", name: "Put back") { if RowClick.accepts() { putBack() } }
+                IconButton(symbol: "trash", name: "Remove from this list for good") { if RowClick.accepts() { model.store.removeFromHistory(entry.id) } }
             }
             .padding(.trailing, 12).padding(.top, 4)
         }

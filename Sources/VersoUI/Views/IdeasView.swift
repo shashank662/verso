@@ -96,7 +96,7 @@ struct IdeaRow: View {
         .fixedSize(horizontal: false, vertical: true)
         .overlay(alignment: .topTrailing) {
             RowButtons(when: isHovering, available: !isEditing) {
-                IconButton(symbol: idea.pinned ? "pin.slash" : "pin", name: idea.pinned ? "Unpin" : "Pin to the top") { model.store.setPinned(idea.id, !idea.pinned) }
+                IconButton(symbol: idea.pinned ? "pin.slash" : "pin", name: idea.pinned ? "Unpin" : "Pin to the top") { if RowClick.accepts() { model.store.setPinned(idea.id, !idea.pinned) } }
                 IconButton(symbol: "number", name: "Labels") { isEditingLabels = true }
                 Menu { menu } label: { Image(systemName: "ellipsis").frame(width: 26, height: 26).contentShape(.rect) }
                     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).foregroundStyle(Theme.ink2).fixedSize()

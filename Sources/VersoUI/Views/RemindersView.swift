@@ -111,7 +111,7 @@ struct ReminderRow: View {
                     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).foregroundStyle(Theme.ink2).fixedSize().help("Snooze").accessibilityLabel("Snooze")
                 }
                 LabelButton(labels: reminder.labels, known: model.store.allLabels) { labels in change { $0.labels = labels } }
-                IconButton(symbol: "trash", name: "Delete reminder") { model.delete(.reminder(reminder.id), name: "Reminder") }
+                IconButton(symbol: "trash", name: "Delete reminder") { if RowClick.accepts() { model.delete(.reminder(reminder.id), name: "Reminder") } }
             }
             .padding(.trailing, 12).padding(.top, 3)
         }
@@ -148,7 +148,7 @@ struct ReminderRow: View {
             HStack {
                 Button("Close") { model.flush(); model.openReminder = nil }.buttonStyle(QuietButtonStyle())
                 Spacer()
-                Button("Delete") { model.delete(.reminder(reminder.id), name: "Reminder"); model.openReminder = nil }.buttonStyle(QuietButtonStyle(tint: Theme.late))
+                Button("Delete") { if RowClick.accepts() { model.delete(.reminder(reminder.id), name: "Reminder"); model.openReminder = nil } }.buttonStyle(QuietButtonStyle(tint: Theme.late))
             }
         }
         .padding(.bottom, 4)

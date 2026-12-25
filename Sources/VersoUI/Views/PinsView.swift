@@ -24,7 +24,7 @@ struct PinOffer: View {
         }
         .buttonStyle(.plain).accessibilityLabel("Pin a \(forge.run) and see here if it’s deployed")
         .background(isHovering ? Theme.hover : Theme.raised, in: .rect(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.line))
-        .overlay(alignment: .trailing) { RowButtons(when: isHovering) { IconButton(symbol: "xmark", name: "Never mind \(forge.run)s", size: 22) { model.prefs.offersPins = false } }.padding(.trailing, 8) }
+        .overlay(alignment: .trailing) { RowButtons(when: isHovering) { IconButton(symbol: "xmark", name: "Never mind \(forge.run)s", size: 22) { if RowClick.accepts() { model.prefs.offersPins = false } } }.padding(.trailing, 8) }
         .onHover { isHovering = $0 }
     }
 }
@@ -80,7 +80,7 @@ private struct PinRow: View {
                 }
                 .buttonStyle(.plain).accessibilityLabel("Open " + row.spoken + extra).help("Open in \(forge.name)")
                 if let pin {
-                    Button { desk.toggle(pin, model: model) } label: {
+                    Button { if RowClick.accepts() { desk.toggle(pin, model: model) } } label: {
                         Image(systemName: pinned ? "pin.fill" : "pin").foregroundStyle(pinned ? model.accent.color : Theme.ink3)
                             .frame(width: 30, height: 34).contentShape(.rect)
                     }

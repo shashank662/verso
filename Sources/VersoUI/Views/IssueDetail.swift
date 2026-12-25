@@ -38,7 +38,7 @@ struct IssueDetail: View {
                 Text(issue.key).font(Theme.code).foregroundStyle(Theme.ink2).textSelection(.enabled)
                 columnMenu
                 Spacer()
-                IconButton(symbol: "trash", name: "Delete \(issue.key)") { model.delete(.issue(issue.id), name: issue.key); model.openIssue = nil }
+                IconButton(symbol: "trash", name: "Delete \(issue.key)") { if RowClick.accepts() { model.delete(.issue(issue.id), name: issue.key); model.openIssue = nil } }
             }
             .padding(.leading, 16).padding(.trailing, 12).frame(height: 48)
             ScrollView {
@@ -116,7 +116,7 @@ struct IssueDetail: View {
                     Toggle(isOn: Binding { step.done } set: { model.store.setStep(step.id, done: $0); reload() }) { Text(step.title).foregroundStyle(step.done ? Theme.ink3 : Theme.ink).fixedSize(horizontal: false, vertical: true) }
                         .toggleStyle(CheckStyle())
                     Spacer(minLength: 0)
-                    IconButton(symbol: "xmark", name: "Remove \(step.title)", tint: Theme.ink3, size: 20) { model.store.deleteStep(step.id); reload() }
+                    IconButton(symbol: "xmark", name: "Remove \(step.title)", tint: Theme.ink3, size: 20) { if RowClick.accepts() { model.store.deleteStep(step.id); reload() } }
                 }
             }
             Field("Add a step", text: draft(\.stepDrafts)).textFieldStyle(.plain).padding(.vertical, 5)
