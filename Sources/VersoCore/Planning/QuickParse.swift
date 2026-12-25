@@ -937,18 +937,35 @@ extension QuickParse {
     private static let dash = #"\s?(?:to|till|until|through|–|—|-)\s?"#
     private static let rangeLead = from + notAfter + #"(?:(?:from|on)\s)?"#
     private static let number = #"(\d{1,2})(?:st|nd|rd|th)?"#, year = #"(?:,?\s(20\d\d))?"#
-    /// “25 to 27 Dec” can't be anything else, whatever comes before it. “Call with May 3-4 pm” is about a person, “25 Dec 3-5” about hours.
+    /// “25 to 27 Dec” can't be anything else, whatever comes before it. “Call with May 3-4 pm” is about a person.
     private static let dayFirst = from + #"(?:(?:from|on|for)\s)?\#(number)(?:\s\#(month))?\#(dash)\#(number)\s\#(month)"# + year + to
-    private static let monthFirst = rangeLead + #"(?<!\b(?:[12]?\d|3[01])\s)\#(month)\s\#(number)\#(dash)(?:\#(month)\s)?\#(number)(?!\s[ap]\.?m\b)"# + year + to
-    private static let time = #"((?:12\s)?(?:noon|midday|midnight)\b|\d{1,2})(?::(\d{2}))?(?:\s?([ap])\.?m\b\.?)?"#
-    /// “Friday 9-5” names hours. “Pages 3-5” doesn’t.
-    private static let afterDay = #"(?<=\b(?:\#(weekdayName)|today|tomorrow)\s)(?=[\d:]{1,5}\#(dash)[\d:]{1,5}\#(end))"#
-    private static let pair = from + #"(?:(at|from|@|\#(afterDay))\s?)?\#(time)\#(dash)\#(time)"# + to
+    /// In “25 Dec 3-5” both numbers could be hours. “Hall 2 Dec 25-27 2026” still names three days.
+    private static let smallHour = #"(?:0?[1-9]|1[0-2])"#
+    /// A room or a gate can have a number of its own, even before “Jan 5-7”.
+    private static let numbered = #"\b(?:room|hall|gate|terminal|studio|phase|level|round|group|block|tower|lab|bay|hotel)\s"#
+    private static let afterNumber = #"(?!(?<!\#(numbered)\d{1,2}\s)(?<=\b(?:[12]?\d|3[01])\s)\p{L}+\s\#(smallHour)\#(dash)\#(smallHour)\b(?!,?\s20\d\d))"#
+    private static let monthFirst = rangeLead + afterNumber + #"\#(month)\s\#(number)\#(dash)(?:\#(month)\s)?\#(number)(?!\s[ap]\.?m\b)"# + year + to
+    private static let namedTime = #"(?:12(?:[:.]00)?\s)?(?:noon|midday|midnight)\b"#
+    private static let time = #"(\#(namedTime)|\d{1,2})(?::(\d{2}))?(?:\s?([ap])\.?m\b\.?)?"#
+    /// “Friday 9-5 with Sam” names hours. “Friday 3-5 pages” doesn’t.
+    private static let afterDay = #"(?<=\b(?:\#(weekdayName)|today|tom{1,2}or{1,2}ow|tmrw|tmr|tomo|tonight|\d{1,2}/\d{1,2}|\d{4}-\d{1,2}-\d{1,2}|on\s\d{1,2}\s\#(month))\s)"#
+    private static let endOfHours = #"(?=\#(end)|[,;]|\s(?:[-–—(]|(?:with|at|about|for|on|in|every|each)\b))"#
+    /// A bare number before noon needs a lead or a day, or “Terminal 2 until noon” loses its 2.
+    private static let beforeNoon = #"\d{1,2}\#(dash)\#(namedTime)"#
+    /// “With May 9 to noon next Tuesday” names a person and a day of its own.
+    private static let afterPerson = #"(?<=\bwith\s[\p{L}\p{M}]{1,40}\s)(?=\#(beforeNoon)\s(?:\#(nearDay)|(?:next\s)?\#(weekday))\b)"#
+    /// Otherwise one end must have minutes or an am or pm.
+    private static let pair = from + #"(?:(?:at|from|@)\s?|\#(afterPerson)|\#(afterDay)(?=\#(beforeNoon)|\d{1,2}\#(dash)\d{1,2}\#(endOfHours))"#
+        + #"|(?<=\b(?:\d{1,2}\s\#(month)|\#(month)\s\d{1,2})\s)(?=\#(beforeNoon))"#
+        + #"|(?!\#(beforeNoon)|\d{1,2}\#(dash)\d{1,2}\#(to)(?!\s[ap]\.?m\b)))\#(time)\#(dash)\#(time)"# + to
     private static let until = from + #"(?:till|until)\s"#
     private static let lengthOfEvent = from + #"for\s"# + duration + to
     /// Rhythms that Verso can't set. Whatever limits them must not become the length of one event.
-    private static let otherRhythm = #"\b(?:(?:every|each)\s(?:\w+\s)?(?:day|week|month|year|\#(part)|weekend|\#(weekday))s?|alternate|fortnightly|biweekly|(?:once|twice|thrice|times)\s(?:a|an|per|every|each|in)|per\s(?:day|week|month|year))\b"#
+    private static let unit = #"(?:day|weekday|weekend|week|month|year|hour|minute|\#(part)|\#(weekday))s?"#
+    private static let otherRhythm = #"\b(?:(?:(?:every|each)\s(?:\w+\s)?|alternate\s|per\s)\#(unit)|fortnightly|biweekly|(?:once|twice|thrice|times)\s(?:a|an|per|every|each|in)\s\#(unit))\b"#
     private static let adverbs = ["daily": "every day", "everyday": "every day", "weekly": "every week", "monthly": "every month", "yearly": "every year", "annually": "every year"]
+    /// “The daily for 15 minutes” names a meeting. “Walk daily for 15 minutes” repeats.
+    private static let adverb = from + #"(?<!\b(?:the|a|an|my|our|your|with)\s)(?:\#(frequency)|(?:\#(adverbs.keys.sorted().joined(separator: "|")))(?=,?\s(?:(?:with|until|till)\b|for\s\#(duration)\#(to))))"# + to
 
     /// In “25 to 27 Dec” and “Jan 5-10” one month does for both days.
     private func takeDays(from words: inout String) -> (Due, Due)? {
@@ -975,18 +992,28 @@ extension QuickParse {
 
     private func readEvent(_ text: String) -> Event {
         var words = Self.singleSpaced(text.filter { !Self.isMark($0) }).trimmingCharacters(in: .whitespacesAndNewlines)
-        // “Daily” in front of a length says how often. In “the daily for 15 minutes” it is a name.
-        let adverb = Self.from + #"(?<!\b(?:the|a|an|my|our|your)\s)(\#(Self.adverbs.keys.sorted().joined(separator: "|")))(?=\sfor\s\#(Self.duration)\#(Self.to))"#
+        let place = takePlace(from: &words)
+        // “Fri” needs a time beside it. Tell the scheduler before the range or length disappears.
+        let afterTime = #"(?:\#(Self.pair)|\#(Self.clearTime))(?:\s\#(Self.lengthOfEvent))?[,;]?\s(?!\#(Self.fullWeekday)\b)"#
+        let coming = #"(?<!\b(?:on|this|the)\s)(?=coming\s)"#
+        let lead = Self.from + #"(?:\#(afterTime)|\#(coming))(?=(?:coming\s)?\#(Self.weekday)\#(Self.to))"#
+        // Tag the added “on” so restoring it can never take a word out of the title.
+        let introduction = String(Self.label) + "on "
+        if let (range, _) = look(for: lead, in: words, { _ in true }) {
+            words.insert(contentsOf: introduction, at: range.upperBound)
+        }
+        // Removing the place can put “daily” next to its limit. Expand it before that limit is hidden.
         var often: (typed: String, phrase: String)?
-        if let (range, phrase) = look(for: adverb, in: words, { Self.adverbs[$0[1] ?? ""] }) {
+        let specific = #"\b(?:\#(Self.recurrence)|\#(Self.workdays)|\#(Self.pluralDay))\b"#
+        if let (range, phrase) = look(for: Self.adverb, in: words, { Self.adverbs[$0[0] ?? ""] }), !has(specific, in: words) {
             often = (String(words[range]), phrase)
             words.replaceSubrange(range, with: phrase)
         }
-        let place = takePlace(from: &words)
         var event = eventTime(in: &words)
         event.place = place
         // What wasn't understood stays as typed.
-        if let often, event.repeats == .never { event.title = event.title.replacing(often.phrase, with: often.typed, maxReplacements: 1) }
+        event.title = event.title.replacing(introduction, with: "")
+        if let often { event.title = event.title.replacing(often.phrase, with: often.typed, maxReplacements: 1) }
         event.title = tidy(event.title, or: text)
         return event
     }
@@ -1004,8 +1031,8 @@ extension QuickParse {
         let ranges = [until?.0, duration?.0].compactMap { $0 }.sorted { $0.lowerBound < $1.lowerBound }
         guard !ranges.isEmpty else { return [] }
         var masked = words
-        let limits = hide(ranges, in: &masked, as: Self.label)
-        // “Weekly” at the end of “class weekly for 3 weeks” only becomes clear once the limit is out of the way.
+        // Keep the space between two limits. Adjacent labels would be joined.
+        let limits = hide(ranges, in: &masked, as: Self.repeating)
         var probe = masked, found = Found()
         findRhythm(in: &probe, &found)
         guard repeating || found.repeats != nil || has(Self.otherRhythm, in: probe) else { return [] }
@@ -1022,7 +1049,7 @@ extension QuickParse {
 
         func result(_ start: Due, _ end: Due, _ repeats: Repeat) -> Event {
             var title = words
-            restore(limits, for: Self.label, in: &title)
+            restore(limits, for: Self.repeating, in: &title)
             return Event(title: title, place: "", start: start, end: end, repeats: repeats)
         }
         func appointment(_ start: Due, _ repeats: Repeat, minutes: Int = 60) -> Event {
@@ -1035,6 +1062,7 @@ extension QuickParse {
 
         var finish: Int?, vague = false, duration: Int?, days: Int?
         let original = words
+        var inserted: String?
         func fallback() -> Event {
             words = original
             let (due, repeats) = schedule(in: &words)
@@ -1044,28 +1072,35 @@ extension QuickParse {
             guard let phrase = groups[0], let day = understood(phrase, needsDay: true), !day.hasTime else { return nil }
             return day
         }
-        /// Hour, minutes, and “a” or “p”. Noon is 12pm and midnight 12am.
-        func clock(_ g: ArraySlice<String?>) -> [String?] {
-            guard let word = g.first ?? nil, let last = word.last, last.isLetter else { return Array(g) }
-            return ["12", nil, word.hasSuffix("midnight") ? "a" : "p"]
+        // Keep “midnight” as a start. The scheduler knows it belongs to the end of the named day.
+        func ending(_ hour: String?, _ minute: String?, _ half: String?) -> (Int, Bool)? {
+            if let hour, hour.last?.isLetter == true { return (hour.hasSuffix("midnight") ? 0 : 720, false) }
+            guard let value = minutes(hour, minute, half) else { return nil }
+            return (value, half == nil && hour?.first != "0" && (60..<780).contains(value))
         }
-        // “Pages 3-5” stays in the title. A date elsewhere still counts.
         if let (range, times) = look(for: Self.pair, in: words, { g -> (start: String, end: Int, vague: Bool)? in
-            let a = clock(g[2...4]), b = clock(g[5...7])
-            guard g[1] != nil || a[1] != nil || a[2] != nil || b[1] != nil || b[2] != nil,
-                  let end = minutes(b[0], b[1], b[2]), var start = minutes(a[0], a[1], a[2] ?? b[2]), start != end else { return nil }
-            if a[2] == nil, b[2] != nil, start > end { start = (start + 720) % 1440 }
-            let ambiguous = a[2] == nil && b[2] == nil && start < 780 && a[0]?.first != "0" && end < 780
-            let clock = ambiguous ? "\(start / 60):" : String(format: "%02d:", start / 60)
-            let vague = b[2] == nil && b[0]?.first != "0" && (60..<780).contains(end)
-            return ("at " + clock + String(format: "%02d", start % 60), end, vague)
+            let a = Array(g.suffix(6).prefix(3)), b = Array(g.suffix(3))
+            guard let hour = a[0], let (end, vague) = ending(b[0], b[1], b[2]) else { return nil }
+            if hour.last?.isLetter == true { return ("at " + hour, end, vague) }
+            // Only an ambiguous start borrows am or pm from the end.
+            let explicit = hour.first == "0" || (Int(hour) ?? 0) > 12
+            let suffix = b[0]?.last?.isLetter == true ? (end == 0 ? "a" : "p") : b[2]
+            let half = a[2] ?? (explicit ? nil : suffix)
+            guard var start = minutes(hour, a[1], half), start != end else { return nil }
+            if a[2] == nil, half != nil, start > end { start = (start + 720) % 1440 }
+            let h = start / 60, m = start % 60
+            if half != nil {
+                let clock = String(format: "%d:%02d", h % 12 == 0 ? 12 : h % 12, m) + (h < 12 ? "am" : "pm")
+                return ("at " + clock, end, vague)
+            }
+            return (String(format: !explicit && end < 780 ? "at %d:%02d" : "at %02d:%02d", h, m), end, vague)
         }) {
+            inserted = times.start
             words.replaceSubrange(range, with: times.start)
             (finish, vague) = (times.end, times.vague)
-        } else if let (range, t) = look(for: Self.until + Self.time + Self.to, in: words, { clock($0[1...3]) }), let end = minutes(t[0], t[1], t[2]) {
+        } else if let (range, t) = look(for: Self.until + Self.time + Self.to, in: words, { ending($0[1], $0[2], $0[3]) }) {
             remove(range, from: &words, leaving: Self.gone)
-            finish = end
-            vague = t[2] == nil && t[0]?.first != "0" && (60..<780).contains(end)
+            (finish, vague) = t
         } else if let (range, g) = look(for: Self.lengthOfEvent, in: words, { $0 }) {
             switch length(g[1], g[2], g[3], g[4]) {
             case .minutes(let n) where n > 0: duration = n
@@ -1075,7 +1110,20 @@ extension QuickParse {
             }
             if duration != nil || days != nil { remove(range, from: &words, leaving: Self.gone) }
         }
-        let (due, repeats) = schedule(in: &words)
+        let (scheduled, repeats) = schedule(in: &words)
+        var due = scheduled
+        // An unsupported repeat may still have a separate appointment after it, “with Priya 6pm”.
+        if due == nil, let limit = words.lastIndex(of: Self.repeating), has(Self.otherRhythm, in: words) {
+            let rest = words.index(after: limit)...
+            var tail = String(words[rest])
+            if !has(#"^\s*(?:\#(Self.anyTime)|from|starting)\#(Self.to)"#, in: tail),
+               case let (time?, .never) = schedule(in: &tail), time.hasTime {
+                due = time
+                words.replaceSubrange(rest, with: tail)
+            }
+        }
+        // A conflicting date or rhythm may have left the substitute time in the title.
+        if let inserted, words.contains(inserted) { return fallback() }
         var start = due ?? today
         if let lastDay { return !start.hasTime && start <= lastDay ? result(start, lastDay, repeats) : fallback() }
         if let days { return result(start, start.adding(days: start.hasTime ? days : days - 1, calendar: calendar), repeats) }
@@ -1098,40 +1146,73 @@ extension QuickParse {
         return appointment(start, repeats)
     }
 
-    /// A name can contain “Friday” or “Morning”. Only give back a continuous run at the end,
-    /// and only if the event reader can use every word of it.
+    /// A venue may itself start with a time. “Midnight Cafe” isn't an appointment at midnight.
+    private static let timeName = #"(?:\#(clearTime)|\#(part))\s(?:(?:club|hall|caf[eé]|room|market|lounge|bar|house|studio)\b"#
+        + #"|(?<=\b(?:\#(part)|\#(noon))\s)(?!(?:\#(weekday)|\#(nearDay)|\#(month)|with|at|by|for|in|on|to|from|next|this|until|till|about|every|each)\b)(?-i:\p{Lu}))"#
+
+    /// “Cafe Zoe 1pm with Anna tomorrow”: take the day at the end, then look for the missing hour.
+    /// A second day or hour can belong to the name, as in “Blue Monday Club” or “The 5pm Club”.
     private func endOfPlace(in tail: String, after title: Substring) -> String.Index {
-        guard tail.contains(where: \.isWhitespace) else { return tail.endIndex }
+        guard tail.contains(where: \.isWhitespace) || has("^" + Self.weekday + "$", in: tail) else { return tail.endIndex }
         let day = dayPattern
-        let date = Self.notAfter + #"(?:\#(Self.dayLead){0,3}|\#(Self.weakLead))\#(day)(?:\#(Self.dash)\#(day))?"#
+        let date = Self.notAfter + #"(?:\#(Self.dayLead){0,3}|\#(Self.weakLead)|coming\s)\#(day)(?:\#(Self.dash)\#(day))?"#
+        // Prefer “Dec 25-27” to “2 Dec” in “Hall 2 Dec 25-27”.
+        let room = #"(?<=\#(Self.numbered))\d{1,2}\s\#(Self.month)\s\#(Self.number)\#(Self.to)(?!\#(Self.dash)\d)"#
+        let dates = #"(?:\#(Self.dayFirst)|\#(Self.monthFirst)|(?!\#(room)|\d{1,2}\s\#(Self.monthFirst))\#(date)"#
+            + #"|(?!24/7)\d{1,2}/\d{1,2}(?=\s\#(Self.pair)))"#
         let pair = Self.pair + #"(?!\s\#(Self.month)\b)"#
         let clock = #"(?:(?=\#(Self.clearTime))\#(Self.clock)|\#(Self.clock)(?=\s(?:in\sthe\s\#(Self.part)|at\snight)))"#
-        let phrases = [Self.taskRhythm, Self.dayFirst, Self.monthFirst, pair, Self.lengthOfEvent, date, clock, Self.anyTime, Self.delay]
-        // Commit to each whole phrase so a pasted list of dates can't backtrack through every combination.
-        let pattern = #"(?:[,;]?\s(?>\#(phrases.joined(separator: "|"))))+"# + Self.end
-        guard let match = Self.regex(pattern)?.firstMatch(in: tail, range: NSRange(tail.startIndex..., in: tail)),
-              let range = Range(match.range, in: tail) else { return tail.endIndex }
-        var phrase = String(tail[range])
-        _ = eventTime(in: &phrase, repeating: has(Self.taskRhythm, in: String(title)))
-        return phrase.allSatisfy { $0.isWhitespace || Self.isMark($0) || ",;".contains($0) } ? range.lowerBound : tail.endIndex
+        // “Twice” in “at school twice daily” goes with the repeat, not the school.
+        let count = #"(?:(?:once|twice|thrice|(?:\d+|two|three)\stimes)\s)?"#
+        let rhythm = #"(?:\#(count)\#(Self.adverb)|\#(Self.taskRhythm)|\#(Self.otherRhythm))(?:\s(?:and|or|&)\s\#(Self.weekday)s?)?"#
+        let phrases = ["(?<rhythm>\(rhythm))", "(?<day>\(dates))",
+                       "(?<hour>\(pair)|\(clock)|\(Self.anyTime))", "(?<length>\(Self.lengthOfEvent))", Self.delay]
+        // Commit to whole phrases so a list of dates can't backtrack through every combination.
+        let outsideName = #"(?<!\bthe\s)(?!\#(Self.timeName)|\#(Self.weekday)\s(?:on\s)?\#(Self.weekday)\b)"#
+        let pattern = #"(?:(?:^|[,;]?\s)\#(outsideName)(?>\#(phrases.joined(separator: "|")))\#(Self.to))+"#
+        let matches = Self.regex(pattern)?.matches(in: tail, range: NSRange(tail.startIndex..., in: tail)) ?? []
+        var end = tail.endIndex, hasDay = false, hasHour = false
+        for match in matches.reversed() {
+            guard let range = Range(match.range, in: tail) else { continue }
+            let hour = Range(match.range(withName: "hour"), in: tail)
+            let date = match.range(withName: "day").location != NSNotFound
+            if match === matches.last, has("^" + Self.end, in: String(tail[range.upperBound...])) {
+                var rest = String(tail[range])
+                _ = eventTime(in: &rest, repeating: has(Self.taskRhythm, in: String(title)))
+                if rest.allSatisfy({ $0.isWhitespace || Self.isMark($0) || ",;".contains($0) }) {
+                    (end, hasDay, hasHour) = (range.lowerBound, date, hour != nil)
+                    continue
+                }
+            }
+            if !hasHour, let hour, !has(#"^\#(Self.part)$"#, in: String(tail[hour])) { return range.lowerBound }
+            if match.range(withName: "rhythm").location != NSNotFound || match.range(withName: "length").location != NSNotFound {
+                return range.lowerBound
+            }
+            if date && !hasDay {
+                // “Sat” without a time may be a word, and “Monday Club” a name.
+                let name = #"^(?:[,;]?\s)?(?:(?!\#(Self.fullWeekday)\b)\#(Self.weekday)\b|\#(Self.weekday)\b(?:(?-i:\s\p{Lu})|\s(?:club|hall|caf[eé])\b))"#
+                if !has(name, in: String(tail[range.lowerBound...])) {
+                    end = range.lowerBound
+                    hasDay = true
+                }
+            }
+        }
+        return end
     }
 
     private func takePlace(from text: inout String) -> String {
         let pattern = #"(?<!\b(?:look|looks|looking|looked|good|bad|aim|laugh|stare|glance))\s(?:at\s|@\s?)"#
         let time = #"^(?:\#(Self.clock)|\#(Self.noon)|\#(Self.part)|\#(Self.nearDay)|half|quarter|about|around)\b|^\d+[:.-]\d"#
-        let clearDay = #"(?:\#(Self.nearDay)|\#(Self.fullWeekday)(?!(?-i:\s\p{Lu}))|on\s(?:(?:this|next|coming)\s)?\#(Self.weekday)|\#(Self.number)\s\#(Self.month)|\#(Self.month)\s\#(Self.number))"#
         let matches = Self.regex(pattern)?.matches(in: text, range: NSRange(text.startIndex..., in: text)) ?? []
-        for match in matches.reversed() {
+        for match in matches {
             guard let range = Range(match.range, in: text) else { continue }
             let tail = String(text[range.upperBound...])
-            if has(time, in: tail) { continue }
+            if has(time, in: tail), !has("^" + Self.timeName, in: tail) { continue }
             guard !tail.contains(Self.pasteMark), !has(#"^(?:least|most|all|once|first|last|risk|ease|random|a\stime)\b"#, in: tail) else { return "" }
             let end = endOfPlace(in: tail, after: text[..<range.lowerBound])
+            if end == tail.startIndex { continue }
             let place = String(tail[..<end])
-            // With words after it, a date or time stays in the middle. Leave the place in the title then, or the event lands on another day.
-            // “The 5pm Club” and “Blue Monday Club” are names.
-            guard place.contains(where: \.isLetter), !has(#"(?<!\bthe)\s(?:\#(Self.clearTime)|\#(clearDay))\#(Self.to)"#, in: place),
-                  !has(Self.otherRhythm, in: place) else { return "" }
+            guard place.contains(where: \.isLetter) else { return "" }
             text.replaceSubrange(range.lowerBound..., with: tail[end...])
             return place
         }
