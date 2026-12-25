@@ -284,6 +284,7 @@ extension Drive {
 
         // The question at the end of the day
         func at(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date { calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))! }
+        expect(!WrapUp.isTime(now: at(24, 0, 5), minutes: 1430, handled: "2026-12-23", snoozedUntil: at(24, 0, 5), calendar: calendar), "a late snooze ends at midnight")
         expect(WrapUp.isTime(now: at(24, 19), minutes: 1140, handled: "2026-12-23", snoozedUntil: at(23, 19, 20), calendar: calendar), "a snooze from yesterday does not silence today")
         expect(!WrapUp.isTime(now: at(23, 19, 10), minutes: 1140, handled: "2026-12-23", snoozedUntil: at(23, 19, 20), calendar: calendar), "today’s is waited for")
         expect(WrapUp.isTime(now: at(23, 19, 25), minutes: 1140, handled: "2026-12-23", snoozedUntil: at(23, 19, 20), calendar: calendar), "and then asks again, even if the Mac was locked at that very moment")
