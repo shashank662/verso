@@ -6,25 +6,30 @@ public struct DayOff: Hashable, Codable, Sendable {
     public enum Part: String, Codable, CaseIterable, Sendable { case whole = "All day", first = "First half", second = "Second half" }
     public static let limit = 200, titleLimit = 100
     public let first: Due, last: Due, title: String, source: Source, part: Part
+    /// A holiday can itself be named “Leave”. Only the history page can withdraw a leave request.
+    public let isLeave: Bool
 
-    public init?(_ start: Due, through end: Due, title: String, source: Source = .typed, part: Part = .whole) {
+    public init?(_ start: Due, through end: Due, title: String, source: Source = .typed, part: Part = .whole, isLeave: Bool = false) {
         guard title.utf8.count <= 4 * Self.titleLimit else { return nil }
         let words = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty, words.count <= Self.titleLimit, !words.contains(where: \.isNewline),
               start <= end, !start.hasTime, !end.hasTime, (start == end || part == .whole),
               Due(text: start.text) == start, Due(text: end.text) == end else { return nil }
+        self.isLeave = source == .greytHR && isLeave
         (first, last, self.title, self.source, self.part) = (start, end, words, source, part)
     }
 
     public func includes(_ day: Due) -> Bool { first <= day && day <= last }
 
-    private enum Key: CodingKey { case first, last, title, source, part }
+    private enum Key: CodingKey { case first, last, title, source, part, isLeave }
     public init(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: Key.self)
+        let title = try fields.decode(String.self, forKey: .title)
         guard let first = Due(text: try fields.decode(String.self, forKey: .first)),
               let last = Due(text: try fields.decode(String.self, forKey: .last)),
-              let day = try DayOff(first, through: last, title: fields.decode(String.self, forKey: .title),
-                                   source: fields.decode(Source.self, forKey: .source), part: fields.decode(Part.self, forKey: .part))
+              let day = try DayOff(first, through: last, title: title,
+                                   source: fields.decode(Source.self, forKey: .source), part: fields.decode(Part.self, forKey: .part),
+                                   isLeave: fields.decodeIfPresent(Bool.self, forKey: .isLeave) ?? (title == "Leave"))
         else { throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid day off")) }
         self = day
     }
@@ -36,6 +41,7 @@ public struct DayOff: Hashable, Codable, Sendable {
         try fields.encode(title, forKey: .title)
         try fields.encode(source, forKey: .source)
         try fields.encode(part, forKey: .part)
+        if source == .greytHR { try fields.encode(isLeave, forKey: .isLeave) }
     }
 
     /// An exact title, never a search for a word in somebody else's plans.

@@ -10,8 +10,17 @@ import WebKit
 }
 
 struct DayOffReport {
-    let days: [DayOff]
-    let session: [String: String]
+    var days: [DayOff]
+    var session: [String: String]
+    var isWhole = true
+    var withdrawn = [DayOff]()
+
+    func updating(_ known: [DayOff]) -> [DayOff] {
+        guard !isWhole else { return days }
+        return days + known.filter { old in
+            old.isLeave && !withdrawn.contains { $0.first == old.first && $0.last == old.last }
+        }
+    }
 }
 
 enum PortalProblem: Error {
@@ -47,7 +56,6 @@ enum PortalProblem: Error {
             guard cookie.name.utf8.count + cookie.value.utf8.count + cookie.path.utf8.count <= 8192, kept.count < 64 else { throw PortalProblem.unavailable }
             kept.append(Cookie(name: cookie.name, value: cookie.value, path: cookie.path, expires: cookie.expiresDate, httpOnly: cookie.isHTTPOnly))
         }
-        guard !kept.isEmpty else { throw PortalProblem.expired }
         let data = try JSONEncoder().encode(kept)
         guard data.count <= 30000 else { throw PortalProblem.unavailable }
         return ["host": host, "session": data.base64EncodedString()]
@@ -68,6 +76,7 @@ enum PortalProblem: Error {
         return cookies
     }
 
+    private static let safari = "Version/26.0 Safari/605.1.15"
     private var windows = [NSWindow]()
     private var web: WKWebView?
     private var company: URL?
@@ -117,90 +126,142 @@ enum PortalProblem: Error {
         }
     }
 
-    private func visit(_ company: URL, _ session: [String: String]?) async throws -> DayOffReport {
-        let saved: [String: String]
-        if let session { saved = session }
-        else {
-            limit(300)
-            let configuration = WKWebViewConfiguration()
-            configuration.websiteDataStore = .nonPersistent()
-            let login = show(configuration)
-            login.load(URLRequest(url: company.appending(path: Self.login)))
-            while !windows.contains(where: { window in
-                guard let url = (window.contentView as? WKWebView)?.url else { return false }
-                return sameHost(url) && url.path.hasPrefix(Self.portal)
-            }) {
-                if let problem { throw problem }
-                try await Task.sleep(for: .milliseconds(300))
-            }
-            limit(15)
-            saved = try Self.session(await configuration.websiteDataStore.httpCookieStore.allCookies(), for: company)
-            try Task.checkCancellation()
-            closeWindows()
-        }
+    static func signIn(_ company: URL) -> URL {
+        var parts = URLComponents(url: company.appending(path: login), resolvingAgainstBaseURL: false)
+        parts?.percentEncodedQuery = "targetUrl=" + Page.holidays.path.replacingOccurrences(of: "/", with: "%2F")
+        return parts?.url ?? company.appending(path: login)
+    }
 
+    private func visit(_ company: URL, _ session: [String: String]?) async throws -> DayOffReport {
         limit(15)
-        let configuration = try await Self.restricted(to: company)
-        for cookie in try Self.cookies(saved, for: company) {
-            try Task.checkCancellation()
-            await configuration.websiteDataStore.httpCookieStore.setCookie(cookie)
-        }
+        let rules = try await Self.rules(for: company)
         try Task.checkCancellation()
-        let view = WKWebView(frame: .init(x: 0, y: 0, width: 850, height: 700), configuration: configuration)
+        let view: WKWebView
+        if let session {
+            let configuration = Self.configuration()
+            configuration.userContentController.add(rules)
+            for cookie in try Self.cookies(session, for: company) {
+                try Task.checkCancellation()
+                await configuration.websiteDataStore.httpCookieStore.setCookie(cookie)
+            }
+            try Task.checkCancellation()
+            view = WKWebView(frame: .init(x: 0, y: 0, width: 850, height: 700), configuration: configuration)
+            view.navigationDelegate = self
+        } else {
+            limit(300)
+            let login = show(Self.configuration())
+            login.load(URLRequest(url: Self.signIn(company)))
+            // Keep the tab that made it back from SSO, including its sessionStorage.
+            while web == nil {
+                if let problem { throw problem }
+                try await Task.sleep(for: .milliseconds(200))
+            }
+            guard let signedIn = web else { throw PortalProblem.cancelled }
+            view = signedIn
+            view.configuration.userContentController.add(rules)
+            for window in windows { window.orderOut(nil) }
+        }
         web = view
-        view.navigationDelegate = self
-        var days = [DayOff]()
+        var report = DayOffReport(days: [], session: [:])
         for page in Page.allCases {
             limit(25)
             expected = page
-            loaded = false
-            view.load(URLRequest(url: company.appending(path: page.path), timeoutInterval: 18))
+            if view.url?.path != page.path {
+                loaded = false
+                view.load(URLRequest(url: company.appending(path: page.path), timeoutInterval: 18))
+            }
             while !loaded {
                 if let problem { throw problem }
                 try await Task.sleep(for: .milliseconds(200))
             }
-            days += try await Self.readPage(page, in: view, company: company)
+            do {
+                let result = try await Self.readPage(page, in: view, company: company)
+                report.days += result.days
+                report.isWhole = result.isWhole
+                report.withdrawn = result.withdrawn
+            } catch { throw problem ?? error }
             try Task.checkCancellation()
             if let problem { throw problem }
         }
-        let cookies = await configuration.websiteDataStore.httpCookieStore.allCookies()
+        let cookies = await view.configuration.websiteDataStore.httpCookieStore.allCookies()
         if let problem { throw problem }
-        return try DayOffReport(days: days, session: Self.session(cookies, for: company))
+        report.session = try Self.session(cookies, for: company)
+        return report
     }
 
-    /// Navigation delegates don't see images, scripts, fetch or XHR. The content rules apply before those requests leave WebKit.
-    static func restricted(to company: URL) async throws -> WKWebViewConfiguration {
-        guard let host = company.host(), host.wholeMatch(of: /[a-z0-9.-]+/) != nil else { throw PortalProblem.unavailable }
-        let pattern = "^https://" + host.replacingOccurrences(of: ".", with: "[.]") + "/"
-        let rules = #"""
-        [{"trigger":{"url-filter":".*"},"action":{"type":"block"}},
-         {"trigger":{"url-filter":"\#(pattern)"},"action":{"type":"ignore-previous-rules"}}]
-        """#
+    static func configuration() -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
-        let list = try await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "VersoDaysOff", encodedContentRuleList: rules)
-        guard let list else { throw PortalProblem.unavailable }
-        configuration.userContentController.add(list)
+        configuration.applicationNameForUserAgent = Self.safari
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         return configuration
     }
 
-    private func sameHost(_ url: URL) -> Bool {
-        url.scheme == "https" && url.host() == company?.host() && url.user == nil && url.password == nil && url.port == nil
+    /// Navigation delegates don't see images, scripts, fetch or XHR. Only static assets may come from the CDNs.
+    static func contentRules(for company: URL) throws -> String {
+        guard let host = company.host(), host.wholeMatch(of: /[a-z0-9.-]+/) != nil else { throw PortalProblem.unavailable }
+        let pattern = "^https://" + host.replacingOccurrences(of: ".", with: "[.]") + "/"
+        let assets = ["linckia.cdn.greythr.com", "uas.cdn.greythr.com", "cafe.cdn.greytip.com", "cdn.ai.greythr.com", "edge.ai.greythr.com"]
+            .map { name in
+                let domain = name.replacingOccurrences(of: ".", with: "[.]")
+                return #"{"trigger":{"url-filter":"^https://\#(domain)/","resource-type":["script","style-sheet","font","image","svg-document"]},"action":{"type":"ignore-previous-rules"}}"#
+            }.joined(separator: ",")
+        return #"""
+        [{"trigger":{"url-filter":".*"},"action":{"type":"block"}},
+         {"trigger":{"url-filter":"\#(pattern)"},"action":{"type":"ignore-previous-rules"}},
+         \#(assets)]
+        """#
+    }
+
+    static func rules(for company: URL) async throws -> WKContentRuleList {
+        let list = try await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "VersoDaysOff", encodedContentRuleList: contentRules(for: company))
+        guard let list else { throw PortalProblem.unavailable }
+        return list
+    }
+
+    static func secure(_ url: URL, for company: URL) -> URL? {
+        guard url.host() == company.host(), url.user == nil, url.password == nil, url.port == nil,
+              url.scheme == "https" || url.scheme == "http" else { return nil }
+        var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        parts?.scheme = "https"
+        return parts?.url
     }
 
     func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-        guard let url = action.request.url, answer != nil else { return .cancel }
-        if view !== web { return url.scheme == "https" || url.absoluteString == "about:blank" ? .allow : .cancel }
-        guard sameHost(url), action.targetFrame?.isMainFrame == true, action.request.httpMethod == "GET",
-              expected?.path == url.path else {
-            if action.targetFrame?.isMainFrame == true { problem = sameHost(url) && url.path.hasPrefix(Self.login) ? .expired : .unavailable }
+        guard let url = action.request.url, let company, answer != nil else { return .cancel }
+        let secure = Self.secure(url, for: company)
+        if web == nil {
+            if url.scheme == "http", let secure {
+                var request = action.request
+                request.url = secure
+                view.load(request)
+                return .cancel
+            }
+            return url.scheme == "https" || url.absoluteString == "about:blank" ? .allow : .cancel
+        }
+        guard view === web, action.targetFrame?.isMainFrame == true else { return .cancel }
+        guard secure == url, action.request.httpMethod == "GET", expected?.path == url.path else {
+            problem = secure?.path.hasPrefix(Self.login) == true ? .expired : .unavailable
             return .cancel
         }
         return .allow
     }
 
-    func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) { if view === web { loaded = true } }
+    func webView(_ view: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        if view === web, response.isForMainFrame, (response.response as? HTTPURLResponse)?.statusCode == 401 {
+            problem = .expired
+            return .cancel
+        }
+        return .allow
+    }
+
+    func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
+        if web == nil, let company, let url = view.url, Self.secure(url, for: company) == url,
+           url.path.hasPrefix(Self.portal), windows.contains(where: { $0.contentView === view }) {
+            web = view
+        }
+        if view === web { loaded = true }
+    }
     func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         if view === web && problem == nil { problem = .unavailable }
     }
@@ -209,6 +270,7 @@ enum PortalProblem: Error {
     }
 
     private func show(_ configuration: WKWebViewConfiguration) -> WKWebView {
+        configuration.applicationNameForUserAgent = Self.safari
         let view = WKWebView(frame: .init(x: 0, y: 0, width: 620, height: 620), configuration: configuration)
         view.navigationDelegate = self; view.uiDelegate = self
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
@@ -257,21 +319,36 @@ extension GreyHR {
             if (t.nodeType === 3) item[1] += t.length;
           groups.set(key, item);
         }
-        return '!' + Array.from(groups, ([k, v]) => k + ' x' + v[0] + ', ' + v[1] + ' characters').join('\n');
+        const n = selector => root.querySelectorAll(selector).length;
+        const scripts = performance.getEntriesByType('resource').some(r => r.initiatorType === 'script' && r.responseEnd > 0)
+          || Array.from(document.scripts).some(s => !s.src && s.firstChild);
+        const counts = ['months ' + n('.holiday-calendar-month'), 'cards ' + n('gt-leave-workflow-card,.leave-workflow-card,section:has(gt-leave-range)'),
+          'ranges ' + n('gt-leave-range'), 'dates ' + n('.date,.holiday-date'), 'statuses ' + n('.leave-workflow-card-header-item-status'),
+          'scripts loaded ' + (scripts ? 'yes' : 'no')];
+        return '!' + counts.join(', ') + '\n' + Array.from(groups, ([k, v]) => k + ' x' + v[0] + ', ' + v[1] + ' characters').join('\n');
       };
       if (all.length > 20000) return shape();
       if (root.querySelector('input[type=password],form[action*="/auth/login"]')) return 'login';
-      if (root.querySelector('[aria-busy=true],.loading,.spinner,progress,.load-more,.pagination .next:not(.disabled),[rel=next]')) return shape();
+      const visible = e => e.checkVisibility({opacityProperty:true, visibilityProperty:true});
+      if (many(root, '[aria-busy=true],.loading,.spinner,progress').some(visible)) return shape();
       // Never assemble a page-sized string to check its length.
-      function words(node, limit = 120) {
+      function words(node, limit = 120, space = '') {
         if (!node) throw 0;
         const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
         let value = '', t;
         while (t = walker.nextNode()) {
           if (t.length > limit - value.length) throw 0;
-          value += t.data;
+          value += space + t.data;
         }
         return value.trim().replace(/\s+/g, ' ');
+      }
+      // The portal also lists holidays that need a separate application.
+      function restricted(item) {
+        const marked = /restricted|optional|(?:^|[^a-z])rh(?:[^a-z]|$)/i;
+        if (marked.test(words(item, 2048, ' ')) || marked.test(item.className)) return true;
+        if (many(item, '[class]').some(n => marked.test(n.getAttribute('class')))) return true;
+        return many(item, 'button,a,[role=button],[role=link]').some(n =>
+          /apply/i.test([words(n), n.title, n.getAttribute('aria-label'), n.getAttribute('href'), n.className].join(' ')));
       }
       function one(node, selector) {
         const nodes = many(node, selector);
@@ -298,8 +375,12 @@ extension GreyHR {
         return date(month(parts[2]), parts[1]);
       }
       try {
-        const days = [];
+        const days = [], withdrawn = [];
+        let isWhole = true;
+        const more = many(root, '.load-more,.pagination .next,[rel=next]').some(n => !n.matches(':disabled,.disabled,[aria-disabled=true]'));
         if (location.pathname.endsWith('/holiday-calendar')) {
+          if (more) throw 0;
+          let items = 0;
           const months = many(root, '.holiday-calendar-month'), seen = new Set();
           if (!months.length || months.length > 24 || months.length !== many(root, '.month-title').length) throw 0;
           for (const block of months) {
@@ -307,6 +388,8 @@ extension GreyHR {
             if (seen.has(m)) throw 0;
             seen.add(m);
             for (const item of many(block, '.month-holiday-list-item')) {
+              items++;
+              if (restricted(item)) continue;
               const d = date(m, words(one(item, '.holiday-date')));
               const name = words(one(item, item.querySelector('text-ellipsis') ? 'text-ellipsis' :
                 item.querySelector('.text-ellipsis') ? '.text-ellipsis' : 'span.text-secondary'), 100);
@@ -314,9 +397,11 @@ extension GreyHR {
               days.push([d, d, name, 'whole']);
             }
           }
-          if (!days.length && !root.querySelector('.holiday-calendar-empty,.holiday-calendar-month .no-holidays')) throw 0;
-          if (days.length !== many(root, '.holiday-date').length || days.length !== many(root, '.month-holiday-list-item').length) throw 0;
+          if (!items && !root.querySelector('.holiday-calendar-empty,.holiday-calendar-month .no-holidays')) throw 0;
+          if (items !== many(root, '.holiday-date').length || items !== many(root, '.month-holiday-list-item').length) throw 0;
         } else {
+          isWhole = !more && !many(root, 'button,a,[role=button]').some(n => !n.matches(':disabled,.disabled,[aria-disabled=true]')
+            && /^(load more|show more|next( page)?)$/i.test(n.getAttribute('aria-label') || n.innerText?.trim()));
           const ranges = many(root, 'gt-leave-range'), status = '.leave-workflow-card-header-item-status';
           const cards = many(root, 'gt-leave-workflow-card,.leave-workflow-card');
           if (cards.length && cards.length !== ranges.length) throw 0;
@@ -330,10 +415,16 @@ extension GreyHR {
             const badge = one(card, status);
             if (used.has(badge)) throw 0;
             used.add(badge);
-            const state = words(badge).toUpperCase(), dates = many(range, '.date').map(full);
+            const state = words(badge).toUpperCase();
+            if (/^(PENDING|APPLIED|SUBMITTED|AWAITING APPROVAL)$/.test(state)) continue;
+            const cancelled = /\b(REJECTED|CANCELLED|CANCELED|WITHDRAWN|LAPSED)\b/.test(state);
+            if (!cancelled && state !== 'APPROVED' && state !== 'ACCEPTED') { isWhole = false; continue; }
+            const dates = many(range, '.date').map(full);
             if (dates.length < 1 || dates.length > 2 || dates[0] > dates[dates.length-1]) throw 0;
-            if (/REJECT|CANCEL|WITHDRAW|LAPSE/.test(state) || /^(PENDING|APPLIED|SUBMITTED|AWAITING APPROVAL)$/.test(state)) continue;
-            if (state !== 'APPROVED') throw 0;
+            if (cancelled) {
+              withdrawn.push([dates[0], dates[dates.length-1], 'Leave', 'whole']);
+              continue;
+            }
             const sessions = many(card, '.session,.leave-session,[class*="session"],.half-day');
             const hint = [words(range, 300), ...sessions.map(n => words(n))].join(' ');
             const first = /\b(first|1st)\s*(half|session)\b|\bsession\s*1\b|\bforenoon\b/i.test(hint);
@@ -343,32 +434,45 @@ extension GreyHR {
             days.push([dates[0], dates[dates.length-1], 'Leave', first ? 'first' : second ? 'second' : 'whole']);
           }
         }
-        return JSON.stringify(days);
+        return JSON.stringify({days, withdrawn, isWhole});
       } catch { return shape(); }
     })()
     """#
 
+    private struct Rows: Decodable {
+        let days, withdrawn: [[String]]
+        let isWhole: Bool
+    }
+
+    struct PageRead {
+        let days, withdrawn: [DayOff]
+        let isWhole: Bool
+    }
+
     /// A page load only means the shell arrived. Wait for the scripts to settle, and require a recognisable empty state.
-    static func readPage(_ page: Page, in view: WKWebView, company: URL, patience: Duration = .seconds(12)) async throws -> [DayOff] {
+    static func readPage(_ page: Page, in view: WKWebView, company: URL, patience: Duration = .seconds(12)) async throws -> PageRead {
         let end = ContinuousClock.now + patience
-        var previous: String?, shape = ""
+        let heading = page == .holidays ? "Holiday calendar" : "Leave history"
+        var previous: String?, shape = heading + "\nPage did not finish loading."
         repeat {
             try Task.checkCancellation()
-            guard let url = view.url, url.scheme == "https", url.host() == company.host(), url.port == nil else { throw PortalProblem.unavailable }
+            guard let url = view.url, secure(url, for: company) != nil else { throw PortalProblem.unavailable }
             if url.path.hasPrefix(login) { throw PortalProblem.expired }
-            guard url.path == page.path else { throw PortalProblem.unavailable }
+            guard url.scheme == "https", url.path == page.path else { throw PortalProblem.unavailable }
             let text = try await view.evaluateJavaScript(inspect, in: nil, contentWorld: .defaultClient) as? String ?? ""
             guard text.utf8.count <= 128000 else { throw PortalProblem.unavailable }
             if text == "login" { throw PortalProblem.expired }
-            if text.hasPrefix("!") { shape = String(text.dropFirst()) }
-            if text.hasPrefix("["), text == previous, !view.isLoading, view.url == url {
-                guard let rows = try? JSONDecoder().decode([[String]].self, from: Data(text.utf8)), rows.count <= DayOff.limit else { throw PortalProblem.changed(shape) }
-                return try rows.map { row in
+            if text.hasPrefix("!") { shape = heading + "\n" + text.dropFirst() }
+            if text.hasPrefix("{"), text == previous, !view.isLoading, view.url == url {
+                guard let rows = try? JSONDecoder().decode(Rows.self, from: Data(text.utf8)),
+                      rows.days.count + rows.withdrawn.count <= DayOff.limit else { throw PortalProblem.changed(shape) }
+                func entry(_ row: [String]) throws -> DayOff {
                     guard row.count == 4, let first = Due(text: row[0]), let last = Due(text: row[1]),
                           let day = DayOff(first, through: last, title: page == .leave ? "Leave" : row[2], source: .greytHR,
-                                           part: row[3] == "first" ? .first : row[3] == "second" ? .second : .whole) else { throw PortalProblem.changed(shape) }
+                                           part: row[3] == "first" ? .first : row[3] == "second" ? .second : .whole, isLeave: page == .leave) else { throw PortalProblem.changed(shape) }
                     return day
                 }
+                return try PageRead(days: rows.days.map(entry), withdrawn: rows.withdrawn.map(entry), isWhole: rows.isWhole)
             }
             previous = text
             try await Task.sleep(for: .milliseconds(500), tolerance: .milliseconds(80))

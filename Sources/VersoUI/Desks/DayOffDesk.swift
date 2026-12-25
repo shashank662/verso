@@ -108,7 +108,6 @@ import VersoCore
                 try Task.checkCancellation()
                 guard !report.session.isEmpty, report.days.count <= DayOff.limit * 2, report.days.allSatisfy({ $0.source == .greytHR }) else { throw PortalProblem.unavailable }
                 let oldest = Due(clock(), hasTime: false, calendar: store.calendar).adding(days: -7, calendar: store.calendar)
-                let days = report.days.filter { $0.last >= oldest }
                 // A crash between the Keychain and SQLite must still leave a way to disconnect. This
                 // unfinished connection can never start a background visit, even after a restart.
                 let new = connection == nil
@@ -121,6 +120,7 @@ import VersoCore
                 // Someone may have added a day or dismissed a calendar entry while the Keychain was busy.
                 var choices = prefs.calendarChoices
                 choices.forgetOldDays(at: clock(), calendar: store.calendar)
+                let days = report.updating(choices.daysOff).filter { $0.last >= oldest }
                 let fits = choices.replace(.greytHR, with: days)
                 guard !Task.isCancelled, fits, save(Connection(address: company.absoluteString, last: clock(), attempted: clock()), choices) else {
                     if new, await keep([:], at: company.absoluteString) { _ = save(nil, prefs.calendarChoices) }

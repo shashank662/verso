@@ -41,6 +41,41 @@ struct GreyHRTests {
         let wrong = URL(string: "https://other.greythr.com")!
         let rejected = (try? GreyHR.cookies(saved, for: wrong)) == nil
         #expect(rejected)
+        // A successful first visit can stand on its own, even with no reusable cookies.
+        let none = try GreyHR.session([], for: url)
+        do { _ = try GreyHR.cookies(none, for: url); Testing.Issue.record("An empty session must ask for sign-in") }
+        catch PortalProblem.expired {}
+    }
+
+    @Test func assetsAndSignIn() async throws {
+        let rules = try GreyHR.contentRules(for: company)
+        _ = try await GreyHR.rules(for: company)
+        let list = try #require(JSONSerialization.jsonObject(with: Data(rules.utf8)) as? [[String: [String: Any]]])
+        func allowed(_ url: String, _ type: String) -> Bool {
+            var allowed = true
+            for rule in list {
+                guard let trigger = rule["trigger"], let pattern = trigger["url-filter"] as? String,
+                      url.range(of: pattern, options: .regularExpression) != nil else { continue }
+                if let types = trigger["resource-type"] as? [String], !types.contains(type) { continue }
+                allowed = rule["action"]?["type"] as? String == "ignore-previous-rules"
+            }
+            return allowed
+        }
+        #expect(allowed("https://example.invalid/api", "fetch"))
+        for host in ["linckia.cdn.greythr.com", "uas.cdn.greythr.com", "cafe.cdn.greytip.com", "cdn.ai.greythr.com", "edge.ai.greythr.com"] {
+            for kind in ["image", "svg-document", "script", "font", "style-sheet"] { #expect(allowed("https://\(host)/asset", kind)) }
+            for kind in ["document", "fetch", "raw", "ping", "websocket"] { #expect(!allowed("https://\(host)/api", kind)) }
+            for url in ["http://\(host)/", "https://\(host).invalid/", "https://\(host)@other.invalid/", "https://\(host):8080/"] {
+                #expect(!allowed(url, "script"))
+            }
+        }
+        #expect(!allowed("https://analytics.invalid/a", "image"))
+        #expect(GreyHR.configuration().applicationNameForUserAgent == "Version/26.0 Safari/605.1.15")
+        let login = GreyHR.signIn(company)
+        #expect(URLComponents(url: login, resolvingAgainstBaseURL: false)?.queryItems?.first?.value == GreyHR.Page.holidays.path)
+        let redirected = try #require(URL(string: login.absoluteString.replacingOccurrences(of: "https:", with: "http:")))
+        #expect(GreyHR.secure(redirected, for: company) == login)
+        #expect(GreyHR.secure(redirected, for: URL(string: "https://else.invalid")!) == nil)
     }
 
     @Test func failedSaveKeepsTheAddress() async throws {
@@ -102,8 +137,9 @@ struct GreyHRTests {
     }
 
     /// Even the initial navigation is simulated. Never send a request or show a window.
-    private func read(_ page: GreyHR.Page, _ html: String, path: String? = nil, fast: Bool = false) async throws -> [DayOff] {
-        let config = try await GreyHR.restricted(to: company)
+    private func read(_ page: GreyHR.Page, _ html: String, path: String? = nil, fast: Bool = false) async throws -> GreyHR.PageRead {
+        let config = GreyHR.configuration()
+        config.userContentController.add(try await GreyHR.rules(for: company))
         let view = WKWebView(frame: .zero, configuration: config)
         defer { view.stopLoading() }
         view.loadSimulatedRequest(URLRequest(url: company.appending(path: path ?? page.path)), responseHTML: html)
@@ -120,16 +156,44 @@ struct GreyHRTests {
             "<section><header class=leave-workflow-card-header-item-status>\(status)</header><gt-leave-range><i class=date>12 Oct 2026</i>\(end)</gt-leave-range><b class=session>\(session)</b><p>Sensitive reason</p></section>"
         }
         let holidays = try await read(.holidays, month("Oct 2026") + month("Jan 2027"))
-        #expect(holidays.map(\.first.text) == ["2026-10-02", "2027-01-02"])
+        #expect(holidays.days.map(\.first.text) == ["2026-10-02", "2027-01-02"])
         let leave = try await read(.leave, card("APPROVED", "First half") + card("Approved", "Session 2") + card("APPROVED", "", "<i class=date>14 Oct 2026</i>") + card("CANCELLED") + card("APPROVED - WITHDRAWN"))
-        #expect(leave.map(\.part) == [.first, .second, .whole] && leave.last?.last.text == "2026-10-14" && leave.allSatisfy { $0.title == "Leave" })
+        #expect(leave.days.map(\.part) == [.first, .second, .whole] && leave.days.last?.last.text == "2026-10-14" && leave.days.allSatisfy { $0.title == "Leave" })
+        let optional = ["<button>Apply</button>", "<a href='/apply'>Go</a>", "Restricted", "Optional", "RH", "<i class='holiday-rh'></i>"]
+        let restricted = optional.map { "<div class=month-holiday-list-item><b class=holiday-date>2</b><text-ellipsis>Spring</text-ellipsis>\($0)</div>" }.joined()
+        let optionalMonth = "<div class=holiday-calendar-month><div class=month-title>Jan 2027</div>\(restricted)</div>"
+        let general = try await read(.holidays, month("Oct 2026") + optionalMonth)
+        #expect(general.days == [holidays.days[0]])
+        let allOptional = try await read(.holidays, optionalMonth)
+        #expect(allOptional.days.isEmpty)
+        let accepted = try await read(.leave, "<div class=loading hidden></div><div class=spinner style='visibility:hidden'></div>" + card("Accepted"))
+        #expect(accepted.isWhole && accepted.days.count == 1 && accepted.days.first?.isLeave == true)
+        for more in ["<button>Load more</button>", "<a rel=next></a>", card("Unfamiliar"), card("Cancellation requested")] {
+            let part = try await read(.leave, card("Accepted") + more)
+            #expect(!part.isWhole && part.days == accepted.days && part.withdrawn.isEmpty)
+        }
+        let removed = try await read(.leave, "<div class=load-more></div>" + card("Withdrawn") + card("Cancelled") + card("Rejected"))
+        #expect(!removed.isWhole && removed.withdrawn.count == 3)
+        let other = try #require(DayOff(holidays.days[0].first, through: holidays.days[0].first, title: "Leave", source: .greytHR, isLeave: true))
+        let old = accepted.days + [other] + holidays.days
+        let partial = DayOffReport(days: [], session: [:], isWhole: false, withdrawn: removed.withdrawn)
+        #expect(partial.updating(old) == [other])
+        #expect(DayOffReport(days: [], session: [:]).updating(old).isEmpty)
+        #expect(try JSONDecoder().decode([DayOff].self, from: JSONEncoder().encode(old)) == old)
         let empty = try await read(.leave, "<div class=leave-workflow-empty></div>")
-        #expect(empty.isEmpty)
+        #expect(empty.days.isEmpty)
         for (page, html) in [(GreyHR.Page.holidays, "<div>Sensitive reason</div>"), (.holidays, month("Not 2026")), (.holidays, month("Oct 2026") + "<div class=holiday-date>2</div>"),
                             (.leave, card("APPROVED") + "<gt-leave-range></gt-leave-range>"), (.leave, card("APPROVED", "half day")),
                             (.leave, "<progress></progress>" + card("APPROVED")), (.leave, String(repeating: "<div></div>", count: 21000) + card("APPROVED"))] {
             do { _ = try await read(page, html, fast: true); Testing.Issue.record("Incomplete page accepted") }
             catch PortalProblem.changed(let structure) { #expect(!structure.contains("Sensitive reason") && structure.utf8.count < 20000) }
+        }
+        do {
+            _ = try await read(.leave, "<script>void 0</script><progress></progress>" + card("Accepted"), fast: true)
+            Testing.Issue.record("Visible spinner")
+        } catch PortalProblem.changed(let text) {
+            #expect(text.hasPrefix("Leave history") && text.contains("months 0, cards 1, ranges 1, dates 1, statuses 1, scripts loaded yes"))
+            #expect(!text.contains("Sensitive") && !text.contains("Accepted"))
         }
         do { _ = try await read(.leave, "", path: "/uas/portal/auth/login", fast: true); Testing.Issue.record("Expected sign-in") }
         catch PortalProblem.expired {}
