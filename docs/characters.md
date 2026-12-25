@@ -28,7 +28,7 @@ An image generator such as Gemini can draw all the animations. You need nothing 
 
 A new character can move in with just a working `idle`, but when you drop the whole folder again, Verso keeps the old pictures until all the new ones work.
 
-Several characters to choose from? Put their folders into `~/Library/Application Support/Verso/Characters/`. The next time you open Settings, they are in the list. After you have changed some of the sheets, click the character again to take over the new ones.
+Several characters to choose from? Put their folders into `~/Library/Application Support/Verso/Characters/`. The next time you open Settings, they are in the list. After you have changed some of the sheets, click the character again to take over the new ones. One that you have changed by hand, or that came in with an older version, keeps its pictures until you drop its folder onto the figure.
 
 If a frame is off, say so: "3 again, frame 5 has a third arm". To check sheets before you use them: `swift run VersoCheck check preview "My Character/"*.png`
 
