@@ -1406,7 +1406,7 @@ public final class Controller {
         }
         guard isHere(), idleTime() < 45 else { waitForSomebody(); return }
         note.alerts.forEach(store.markAlertSeen)
-        dismiss(note)
+        removeNote(note)
     }
 
     /// Looks now and then whether the Mac is in use again, however that happens. Much more rarely while it is locked.
@@ -1481,6 +1481,11 @@ public final class Controller {
     }
 
     func dismiss(_ note: SpeechNote) {
+        closedAnswers([note])
+        removeNote(note)
+    }
+
+    private func removeNote(_ note: SpeechNote) {
         model.calendars.settle(notes.first { $0.id == note.id }?.mentions ?? [])
         notes.removeAll { $0.id == note.id }
         showNote()
@@ -1490,6 +1495,7 @@ public final class Controller {
     /// assistant has answered still counts as new. What belongs to the other part of the day isn't mentioned, and comes when it is time.
     func dismissAll() {
         let all = open, gone = Set(all.map(\.id))
+        closedAnswers(all)
         model.calendars.settle(all.flatMap(\.mentions))
         all.flatMap(\.alerts).forEach(store.markAlertSeen)
         notes.removeAll { gone.contains($0.id) }

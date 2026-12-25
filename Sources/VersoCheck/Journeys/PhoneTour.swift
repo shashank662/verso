@@ -781,6 +781,15 @@ extension Drive {
         who.idle = { 500 }; phone.look(); await settled()
         expect(line.got.count == count, "or has put away")
 
+        who.idle = { 60 }
+        _ = answer("First question", "Yes.")
+        await settled()
+        who.idle = { 90 }
+        _ = answer("Second question", "No.")
+        await settled()
+        who.idle = { 500 }; phone.look(); await settled()
+        expect(Set(line.got.suffix(2).map(\.title)) == ["First question", "Second question"], "a new answer doesn’t settle the one it replaces")
+
         // Over a restart. The calendars are only read a moment after it.
         who.idle = { 0 }
         let home = store.home

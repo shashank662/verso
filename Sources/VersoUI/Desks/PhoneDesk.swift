@@ -520,8 +520,11 @@ extension Controller {
     func settlePhone(_ before: [SpeechNote]) {
         let alerts = Set(before.flatMap(\.alerts)).subtracting(notes.flatMap(\.alerts)), reminders = Set(before.flatMap { $0.reminders.map(\.id) }).subtracting(notes.flatMap { $0.reminders.map(\.id) })
         if !alerts.isEmpty || !reminders.isEmpty { phone.settle { alerts.contains($0.alert ?? 0) || reminders.contains($0.reminder ?? 0) } }
-        // Answers leave the list by themselves, and that only means something while there is somebody to see it.
-        let answers = Set(before.compactMap(\.answer)).subtracting(notes.compactMap(\.answer))
-        if !answers.isEmpty, phone.isSomebodyHere { phone.settle { answers.contains($0.answer ?? 0) } }
+    }
+
+    /// An answer can make way for the next one without ever being read. Only a deliberate dismissal counts here.
+    func closedAnswers(_ closed: [SpeechNote]) {
+        let answers = Set(closed.compactMap(\.answer))
+        if !answers.isEmpty { phone.settle { answers.contains($0.answer ?? 0) } }
     }
 }
