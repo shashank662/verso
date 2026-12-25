@@ -307,7 +307,12 @@ extension Drive {
             expect(model.isDressing, "a changed size is enough for another try")
             await eventually("a failed write leaves the previous version in place") { !model.isDressing }
             expect(controller.store.problem == nil && controller.notes.count == 1 && controller.notes.first?.title == "I couldn’t save Robin"
-                   && controller.notes.first?.text.contains("again") == true, "a failed save names the character and says what to do")
+                   && controller.notes.first?.text == "Choose Robin again.", "a failed save says to choose the character again")
+            controller.dismissAll()
+            controller.learnMoves(in: robinFolder)
+            await eventually("the dropped folder also fails to save") { !model.isDressing }
+            expect(controller.notes.first?.title == "I couldn’t save Robin" && controller.notes.first?.text == "Please drop the folder again.", "a failed drop asks for the folder again")
+            controller.dismissAll()
             controller.usePose(.done, nil)
             remove("Robin")
             expect(prefs.persona == taken && Preferences(store: controller.store).persona == taken && isTidy(), "failed refresh, clear and removal keep every file")

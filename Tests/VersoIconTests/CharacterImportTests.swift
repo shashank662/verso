@@ -422,6 +422,17 @@ extension CharacterImportTests {
 }
 
 extension CharacterImportTests {
+    @Test(arguments: [false, true])
+    func aRetryMatchesHowTheCharacterWasChosen(_ picked: Bool) throws {
+        for problem in [CharacterImports.Report.Problem.save, .slow] {
+            let files = problem == .slow ? ["idle.svg"] : []
+            let warning = CharacterImports.Warning(name: "Robin", problem: problem, files: files)
+            let note = try #require(CharacterImports.Warning.note(for: [warning], picked: picked))
+            #expect(note.title.contains(problem == .slow ? "too long to draw" : "save Robin"))
+            #expect(note.text.lowercased().contains(picked ? "choose robin again" : "drop the folder again"))
+        }
+    }
+
     @Test func aFailedSaveIsNamedEvenWithOtherBadPictures() throws {
         let failed = CharacterImports.Warning(name: "Sky", problem: .save, files: [])
         let bad = CharacterImports.Warning(name: "Pip", problem: .hops, files: ["done.png"])

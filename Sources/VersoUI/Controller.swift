@@ -1221,7 +1221,7 @@ public final class Controller {
             } else if let previewMove, current == prefs.persona.name {
                 perform([previewMove], else: nil)
             }
-            if let warning = CharacterImports.Warning.note(for: warnings) { say(warning) }
+            if let warning = CharacterImports.Warning.note(for: warnings, picked: pack != nil) { say(warning) }
             if arrived { await iconLoad?.value }
         }
     }

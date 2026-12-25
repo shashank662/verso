@@ -256,11 +256,12 @@ final class CharacterImports {
         var reason: CheckProblem?
 
         /// However many there are, it is one bubble, with what to do next in it.
-        static func note(for warnings: [Warning]) -> SpeechNote? {
+        static func note(for warnings: [Warning], picked: Bool = false) -> SpeechNote? {
             let unsaved = warnings.filter { $0.problem == .save }
             let slow = warnings.first { $0.problem == .slow }
             guard let first = unsaved.first ?? slow ?? warnings.first else { return nil }
             let isOne = warnings.count == 1, who = WatchJudge.clip(first.name, to: 20)
+            let retry = picked ? "choose \(who) again." : "drop the folder again."
             let files = warnings.flatMap { warning in warning.files.map { isOne ? $0 : "\(warning.name)/\($0)" } }
             let named = files.prefix(isOne ? 2 : 3).map { WatchJudge.clip($0, to: 30) }.joined(separator: ", ")
             let pictures = named + (files.count > (isOne ? 2 : 3) ? " and \(files.count - (isOne ? 2 : 3)) more" : "")
@@ -273,12 +274,12 @@ final class CharacterImports {
                 if slow != nil { text = Controller.PictureFailure.slow.message }
                 else if let file = files.first {
                     let extra = files.count > 1 ? " + \(files.count - 1)" : ""
-                    text = "Replace \(WatchJudge.clip(file, to: 22))\(extra), then drop the folder again."
-                } else { text = "Please drop the folder again." }
+                    text = "Replace \(WatchJudge.clip(file, to: 22))\(extra), then \(retry)"
+                } else { text = picked ? "Choose \(who) again." : "Please \(retry)" }
             case .slow:
                 title = "\(WatchJudge.clip(first.files.first ?? who, to: 16)) takes too long to draw"
-                text = "Try a simpler picture, then drop the folder again."
-            case _ where !isOne && !files.isEmpty: text = "Replace \(pictures), then drop the folder again."
+                text = "Try a simpler picture, then \(retry)"
+            case _ where !isOne && !files.isEmpty: text = "Replace \(pictures), then \(retry)"
             case .missingIdle(let reason): (title, text) = ("\(who) can’t move in yet", pictures + " — " + WatchJudge.clip(reason.message, to: 90))
             case _ where files.count == 1 && first.reason != nil:
                 if first.problem == .unchanged { title = "\(who) stays as before" }
