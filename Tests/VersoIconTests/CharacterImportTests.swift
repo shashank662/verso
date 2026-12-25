@@ -440,7 +440,7 @@ extension CharacterImportTests {
         let result = await Controller.stagePicture(into: home.icon, limit: .milliseconds(30)) { staging in
             let late = staging.appending(path: "late.png")
             try? Data([1]).write(to: late)
-            do { try await Task.sleep(for: .seconds(10)) } catch {}
+            do { try await Task.sleep(for: .seconds(300)) } catch {}
             signal.yield(Task.isCancelled)
             signal.finish()
             return .success((late.lastPathComponent, nil))

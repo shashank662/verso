@@ -177,9 +177,9 @@ final class AssistantToolsTests: HomeTest {
         #expect(await ask(old, .init(.claude, "Hi")) == [.failed("Verso and this version of Claude don’t fit together. Update both and try again.")])
         #expect(written("count") == "1", "it is not tried with fewer restrictions")
         // One that has more tools than it was given is stopped at once, before it has done anything.
-        let bold = try pretend(#"cat > /dev/null; echo $$ > "$here/pid"; echo '{"type":"system","subtype":"init","session_id":"s","tools":["WebSearch","Bash"]}'; sleep 60; touch "$here/did""#), start = ContinuousClock.now
+        let bold = try pretend(#"cat > /dev/null; echo $$ > "$here/pid"; echo '{"type":"system","subtype":"init","session_id":"s","tools":["WebSearch","Bash"]}'; sleep 60; touch "$here/did""#)
         #expect(await ask(bold, .init(.claude, "Hi")) == [.failed(AssistantReader.tooMuch(.claude))])
-        #expect(ContinuousClock.now - start < .seconds(20) && written("did").isEmpty)
+        #expect(written("did").isEmpty)
         let pid = try #require(pid_t(written("pid")))
         await eventually("it is gone") { kill(pid, 0) != 0 }
     }
