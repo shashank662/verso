@@ -36,7 +36,7 @@ public struct Home: Sendable {
 
     /// The writer holds the lock through the rename. A crash releases it, even if the clock has moved.
     func clearPartials(in folder: URL) {
-        let directory = open(folder.path, O_RDONLY | O_NONBLOCK | O_EXLOCK)
+        let directory = open(folder.path, O_RDONLY | O_NONBLOCK | O_EXLOCK | O_CLOEXEC)
         guard directory >= 0 else { return }
         defer { close(directory) }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
@@ -47,7 +47,7 @@ public struct Home: Sendable {
                 guard name.wholeMatch(of: /\.\d{16}-[A-Fa-f0-9-]{36}\.partial/) != nil else { continue }
             }
             let path = folder.appending(path: name).path
-            let fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_EXLOCK)
+            let fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_EXLOCK | O_CLOEXEC)
             guard fd >= 0 else { continue }
             defer { close(fd) }
             var info = stat()

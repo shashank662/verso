@@ -40,7 +40,7 @@ public enum Inbox {
         // Named by time first, so events are handled in the order they were sent. The rest only has to make the name unique.
         let name = String(format: "%016.0f-", now.timeIntervalSince1970 * 1e6) + UUID().uuidString
         let partial = folder.appending(path: ".\(name).partial"), final = folder.appending(path: "\(name).json")
-        let fd = open(partial.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+        let fd = open(partial.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw CheckProblem("Could not write to \(folder.path)") }
         // Keeps `clearPartials` away. Some network disks have no locks, and there it is written all the same.
         _ = flock(fd, LOCK_EX | LOCK_NB)

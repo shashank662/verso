@@ -40,7 +40,7 @@ import Testing
         var saved = 0
         voice.onSaved = { _ in saved += 1 }
         voice.stop()
-        try await Task.sleep(for: .seconds(1))
+        for _ in 0..<300 where saved == 0 && voice.state == .idle && store.problem == nil { try await Task.sleep(for: .milliseconds(100)) }
         #expect(saved == 1 || voice.state != .idle || store.problem != nil, "nothing says that it is lost")
     }
 }

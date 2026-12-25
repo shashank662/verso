@@ -252,8 +252,9 @@ public final class Database {
         sqlite3_busy_timeout(source, 3000)
         // Written under a temporary name and renamed, so a half-written backup never looks like a good one.
         let partial = destination + ".partial"
-        // SQLite must create the file itself. Lock its folder against cleanup until it is in place.
-        let folder = Darwin.open(URL(filePath: destination).deletingLastPathComponent().path, O_RDONLY)
+        // SQLite must create the file itself. Lock its folder against cleanup until it is in place. A lock belongs to whoever has the
+        // file open, so no other program may take it along.
+        let folder = Darwin.open(URL(filePath: destination).deletingLastPathComponent().path, O_RDONLY | O_CLOEXEC)
         guard folder >= 0 else { throw DatabaseError(code: SQLITE_IOERR, message: "could not start the backup") }
         defer { Darwin.close(folder) }
         // A disk that has no locks still gets its backups.
