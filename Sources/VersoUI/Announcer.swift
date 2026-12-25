@@ -36,7 +36,7 @@ extension Reminder {
     /// Whether that ring still means something. A daily reminder that was ticked off is already about tomorrow, and a button on
     /// this morning's notification must not tick tomorrow off as well.
     func isAbout(_ rang: String, calendar: Calendar) -> Bool {
-        guard let due else { return true }
+        guard let due else { return snoozedUntil != nil }
         return Due(due.date(calendar: calendar), hasTime: true, calendar: calendar).text <= rang
     }
 }
