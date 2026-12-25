@@ -7,6 +7,11 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
     private var controller: Controller?
     private var signals: [any DispatchSourceSignal] = []
 
+    /// Two copies still launching can see each other. They must agree on which one stays.
+    static func yields(to other: pid_t, launched: Bool, own: pid_t) -> Bool {
+        other != own && (launched || other < own)
+    }
+
     public static func main() {
         SmoothJob.runIfAsked()
         let app = NSApplication.shared
@@ -14,7 +19,7 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
         // A second copy would fight over the same data. The first one is brought forward instead. With its own data folder
         // it can do no harm, which is how a new build is tried out next to the installed one.
         if ProcessInfo.processInfo.environment["VERSO_HOME"] == nil, let id = Bundle.main.bundleIdentifier,
-           let other = NSRunningApplication.runningApplications(withBundleIdentifier: id).first(where: { $0.processIdentifier != getpid() && !$0.isTerminated }) {
+           let other = NSRunningApplication.runningApplications(withBundleIdentifier: id).first(where: { !$0.isTerminated && yields(to: $0.processIdentifier, launched: $0.isFinishedLaunching, own: getpid()) }) {
             other.activate()
             exit(0)
         }

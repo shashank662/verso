@@ -23,6 +23,13 @@ struct ControllerObservationTests {
         }
     }
 
+    @Test func onlyOneCopyStays() {
+        #expect(!VersoApp.yields(to: 90, launched: false, own: 80))
+        #expect(VersoApp.yields(to: 80, launched: false, own: 90))
+        #expect(VersoApp.yields(to: 90, launched: true, own: 80))
+        #expect(!VersoApp.yields(to: 80, launched: true, own: 80))
+    }
+
     @Test func capturesOnlyInheritLabelsFromTheListOnScreen() throws {
         let home = Home(root: FileManager.default.temporaryDirectory.appending(path: "verso-capture-\(UUID())", directoryHint: .isDirectory))
         defer { try? FileManager.default.removeItem(at: home.root) }
