@@ -687,6 +687,35 @@ private func parser(at now: String = "2026-12-23 10:00", zone: String = "Asia/Ko
         expectQuick { _ = parser().issue("x" + text) }
     }
 
+    @Test func readsTheEndsOfALongPaste() {
+        let p = QuickParse(now: moment("2026-12-23 10:00"), calendar: calendar(), people: ["Anna Berg"])
+        let middle = "details  #inside @other by monday\n" + String(repeating: "more details\n", count: 100)
+        let pasted = "check #top\n" + middle + "last line @anna #end by friday"
+        let task = p.issue(pasted)
+        #expect(task.title == "Check top\n" + middle + "last line")
+        #expect(task.person == "Anna Berg" && task.labels == ["top", "end"] && task.due == due("2026-12-25"))
+        #expect(p.issue("check by friday\n" + middle + "last line").due == due("2026-12-25"))
+        #expect(p.reminder(pasted).due == due("2026-12-25"))
+        #expect(p.idea(pasted).labels == ["top", "end"])
+        let uninterrupted = String(repeating: "a", count: 48_000)
+        #expect(p.issue(uninterrupted).title == uninterrupted)
+        let short = "check\n" + String(repeating: "a", count: 220) + " @anna #inside by friday " + String(repeating: "b", count: 220)
+        let parsed = p.issue(short)
+        #expect(parsed.labels == ["inside"] && parsed.person == "Anna Berg" && parsed.due == due("2026-12-25"))
+    }
+
+    @Test func pastingMoreTextCostsAtMostProportionallyMoreTime() {
+        let p = parser(), clock = ContinuousClock()
+        func fastest(_ count: Int) -> Duration {
+            let text = String(repeating: "every day ", count: count)
+            // Leave out the first call (compiling patterns) and pauses while other tests are running.
+            _ = p.issue(text)
+            return (0..<3).map { _ in clock.measure { _ = p.issue(text) } }.min() ?? .zero
+        }
+        let short = fastest(400), long = fastest(4800)
+        #expect(long <= short * 12)
+    }
+
     @Test func takesALongPaste() {
         let line = "The quick brown fox jumps over the lazy dog, then calls mom tomorrow about the #garden project.\n"
         let text = String(repeating: line, count: 200_000 / line.utf8.count)

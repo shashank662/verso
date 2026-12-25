@@ -33,15 +33,40 @@ public struct QuickParse {
 
     // MARK: Entry points
 
+    /// A paste can be a whole log. Look for instructions only on its first line and near the end.
+    /// Stand in for the rest with a word so labels beside it still know which end they're at.
+    private func readingEnds(of text: String, _ read: (String) -> Parsed) -> Parsed {
+        let head = 312, tail = 200
+        guard text.utf8.count > head + tail,
+              let limit = text.index(text.startIndex, offsetBy: head + tail, limitedBy: text.endIndex),
+              limit < text.endIndex else { return read(text) }
+        let first = text.prefix(head)
+        // A label or a name cut in two mustn't be read as a shorter one.
+        let boundary = first.firstIndex(where: \.isNewline) ?? first.lastIndex(where: \.isWhitespace)
+        let start = boundary.map { text.index(after: $0) } ?? text.startIndex
+        let end = text.suffix(tail).firstIndex(where: \.isWhitespace) ?? text.endIndex
+        let left = text[..<start], right = text[end...]
+        var word = "\u{5}x\u{5}"
+        while left.contains(word) || right.contains(word) { word += "\u{5}" }
+        var parsed = read(String(left) + word + right)
+        guard let gap = parsed.title.range(of: word) else { return Parsed(title: text) }
+        parsed.title.replaceSubrange(gap, with: text[start..<end])
+        return parsed
+    }
+
     /// Only labels are looked for in an idea. The rest stays as typed, indents and empty lines included.
-    public func idea(_ text: String) -> Parsed {
+    public func idea(_ text: String) -> Parsed { readingEnds(of: text, readIdea) }
+
+    private func readIdea(_ text: String) -> Parsed {
         var words = text.filter { !Self.isMark($0) }
         let labels = takeLabels(from: &words)
         putBack(labels.map(Taken.label), in: &words)
         return Parsed(title: tidy(words, or: text), labels: Store.cleanLabels(labels))
     }
 
-    public func reminder(_ text: String) -> Parsed {
+    public func reminder(_ text: String) -> Parsed { readingEnds(of: text, readReminder) }
+
+    private func readReminder(_ text: String) -> Parsed {
         var words = Self.singleSpaced(text.filter { !Self.isMark($0) })
         let labels = takeLabels(from: &words)
         let wasAsked = cut(#"^[\s\#(Self.marks)]*(?:please\s)?(?:remind\sme|reminder|remember)\b[:,]?"#, from: &words) { _ in true } != nil
@@ -52,7 +77,9 @@ public struct QuickParse {
         return Parsed(title: tidy(words, or: text), due: due, repeats: repeats, labels: Store.cleanLabels(labels))
     }
 
-    public func issue(_ text: String) -> Parsed {
+    public func issue(_ text: String) -> Parsed { readingEnds(of: text, readIssue) }
+
+    private func readIssue(_ text: String) -> Parsed {
         var words = Self.singleSpaced(text.filter { !Self.isMark($0) && $0 != Self.repeating })
         let labels = takeLabels(from: &words)
         var result = Parsed(title: "", labels: Store.cleanLabels(labels)), taken = labels.map(Taken.label)
@@ -210,7 +237,7 @@ public struct QuickParse {
     }
 
     /// Never inside a word, an address or a path: "a@b.com", "@5pm" and "@types/node" are nobody. Groups: with quotes, without.
-    private static let mention = from + #"@(?:["“”„]([^"“”„\n\#(marks)]+)["“”]|(\p{L}[\p{L}\p{M}\p{N}_]*(?:(?:-|['’](?!s\b))\p{L}[\p{L}\p{M}\p{N}_]*)*))"# + nameEnd
+    private static let mention = from + #"@(?:["“”„]([^"“”„\n\x05\#(marks)]+)["“”]|(\p{L}[\p{L}\p{M}\p{N}_]*(?:(?:-|['’](?!s\b))\p{L}[\p{L}\p{M}\p{N}_]*)*))"# + nameEnd
     private static let nameEnd = #"(?:(?=['’]s\b)|\#(to))"#
     /// An "@" is also short for "at".
     private static let timesAndPlaces: Set = ["today", "tonight", "tomorrow", "morning", "afternoon", "evening", "night", "noon", "midday", "midnight",
