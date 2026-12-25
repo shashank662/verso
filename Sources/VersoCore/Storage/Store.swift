@@ -61,6 +61,7 @@ public final class Store {
         }
         try reloadAll()
         if !isReadOnly {
+            Self.clearRepairs(home)
             home.clearPartials(in: home.inbox)
             home.clearPartials(in: home.backups)
         }
@@ -68,16 +69,25 @@ public final class Store {
 
     /// Opens the database. A damaged file is set aside, never deleted, and the newest good backup takes its place.
     private static func open(_ home: Home) throws -> (db: Database, note: String?) {
+        let finished = repaired(home)
+        let resuming = !FileManager.default.fileExists(atPath: home.database.path) && FileManager.default.fileExists(atPath: finished.path)
+        let rebuilt = "Verso rebuilt the indexes from your saved data. The damaged file is kept next to the new one."
+        if resuming {
+            // A stop just after moving the main file can leave its old log in the way.
+            try setAside(home)
+            try FileManager.default.moveItem(at: finished, to: home.database)
+        }
         let isMissing = !FileManager.default.fileExists(atPath: home.database.path)
-        let isFirstStart = try home.backupFiles().isEmpty && size(home.database.path + "-wal") == 0
+        let isFirstStart = try !resuming && home.backupFiles().isEmpty && size(home.database.path + "-wal") == 0
+            && !FileManager.default.contentsOfDirectory(atPath: home.root.path).contains { $0.hasPrefix("damaged-") && $0.hasSuffix(".sqlite") }
         // SQLite takes an empty or missing file for a new database, and deletes the log that is next to it. Unless this
         // is the first start, that would finish off what an accident such as a full disk began.
         if try size(home.database.path) > 0 || isFirstStart {
-            do { return (try openHealthy(home), nil) } catch let error as DatabaseError where error.isCorruption {}
+            do { return (try openHealthy(home, isNew: isFirstStart), resuming ? rebuilt : nil) } catch let error as DatabaseError where error.isCorruption {}
         }
         let what = isMissing ? "missing" : "damaged", kept = isMissing ? "" : " The damaged file is kept next to it."
         if !isMissing, try size(home.database.path) > 0, let repaired = try repair(home) {
-            return (repaired, "Verso rebuilt the indexes from your saved data. The damaged file is kept next to the new one.")
+            return (repaired, rebuilt)
         }
         try setAside(home)
         var trouble: (any Error)?
@@ -113,9 +123,21 @@ public final class Store {
         } catch let error as DatabaseError where error.isCorruption {
             return nil
         }
+        // Only the checked, closed database gets this name. Either side of the next move is safe to restart.
+        let finished = repaired(home)
+        guard rename(copy.path, finished.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         try setAside(home)
-        try FileManager.default.moveItem(at: copy, to: home.database)
+        try FileManager.default.moveItem(at: finished, to: home.database)
         return try openHealthy(home)
+    }
+
+    private static func repaired(_ home: Home) -> URL { home.root.appending(path: "repaired.sqlite") }
+
+    private static func clearRepairs(_ home: Home) {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: home.root.path)) ?? []
+        for name in names where name == repaired(home).lastPathComponent || name.wholeMatch(of: /\.repair-[A-Fa-f0-9-]{36}\.sqlite(?:-wal|-shm|-journal)?/) != nil {
+            unlink(home.root.appending(path: name).path)
+        }
     }
 
     private static func openHealthy(_ home: Home, isNew: Bool = false) throws -> Database {
@@ -125,8 +147,8 @@ public final class Store {
         if version > Schema.migrations.count { try db.execute("PRAGMA query_only = ON"); return db }
         try db.prepareForWriting()
         try db.checkHealth()
-        // Blank, although there are backups: what was in it has been lost.
-        if version == 0, !isNew, !home.backupFiles().isEmpty { throw DatabaseError(code: 11, message: "the database is blank") }
+        // Blank, although this is not the first start: what was in it has been lost.
+        if version == 0, !isNew { throw DatabaseError(code: 11, message: "the database is blank") }
         do {
             if version > 0, version < Schema.migrations.count { try home.backUp(force: true) }
             try Schema.migrate(db)

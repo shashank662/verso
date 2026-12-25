@@ -93,6 +93,54 @@ final class RecoverySafetyTests: HomeTest {
         #expect(try openStore().recoveryNote == nil)
     }
 
+    @Test(arguments: [false, true])
+    func aFinishedRepairSurvivesAStopBetweenMoves(_ backup: Bool) throws {
+        let store = try openStore()
+        if backup { try home.backUp() }
+        store.addIdea("only here")
+        store.db.close()
+        try FileManager.default.moveItem(at: home.database, to: file("repaired.sqlite"))
+        try Data([1]).write(to: file("damaged-1.sqlite"))
+        try Data([2]).write(to: file("verso.sqlite-wal"))
+        let again = try openStore()
+        #expect(again.ideas.map(\.body) == ["only here"])
+        #expect(again.recoveryNote?.contains("rebuilt") == true)
+        #expect(!FileManager.default.fileExists(atPath: file("repaired.sqlite").path))
+        #expect(try openStore().recoveryNote == nil)
+    }
+
+    @Test func anUnfinishedRepairIsClearedOnlyWhenTheDatabaseIsSafe() throws {
+        let store = try openStore()
+        store.addIdea("here")
+        store.db.close()
+        let copy = ".repair-\(UUID()).sqlite"
+        for name in [copy, copy + "-wal", copy + "-shm", copy + "-journal", "repaired.sqlite", ".repair-keep.sqlite"] {
+            try Data([1]).write(to: file(name))
+        }
+        let again = try openStore()
+        #expect(again.ideas.map(\.body) == ["here"] && again.recoveryNote == nil)
+        let names = try FileManager.default.contentsOfDirectory(atPath: home.root.path)
+        #expect(!names.contains { $0.hasPrefix(copy) || $0 == "repaired.sqlite" })
+        #expect(names.contains(".repair-keep.sqlite"))
+    }
+
+    @Test func aDamagedFileMeansThisIsNotTheFirstStart() throws {
+        try Data([1]).write(to: file("damaged-1.sqlite"))
+        #expect(try openStore().recoveryNote?.contains("fresh start") == true)
+        #expect(try openStore().recoveryNote == nil)
+    }
+
+    @Test func aBrokenRepairDoesNotHideTheBackup() throws {
+        let store = try openStore()
+        store.addIdea("backed up")
+        try home.backUp()
+        store.db.close()
+        try FileManager.default.moveItem(at: home.database, to: file("damaged-1.sqlite"))
+        try Data(repeating: 7, count: 4096).write(to: file("repaired.sqlite"))
+        let again = try openStore()
+        #expect(again.ideas.map(\.body) == ["backed up"] && again.recoveryNote?.contains("was restored") == true)
+    }
+
     @Test(arguments: [-1, 0])
     func unknownVersionLeavesTheOriginalInPlace(_ version: Int) throws {
         let store = try openStore()
