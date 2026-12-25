@@ -62,7 +62,7 @@ public struct Checker: Sendable {
             case .feed(let url):
                 let reply = try await fetcher.get(url, headers: headers, etag: etag)
                 return answer(reply) { reply in
-                    guard let items = FeedParser.parse(reply.body) else { return .unreadable("That address isn’t an RSS or Atom feed") }
+                    guard reply.status != 206, let items = FeedParser.parse(reply.body) else { return .unreadable("That address isn’t a complete RSS or Atom feed") }
                     return .found(Finding(value: items.first?.title ?? "No entries yet", etag: reply.etag, items: items))
                 }
             case .gitlab(let server, let comments): return try await gitlab(server, headers, known, comments != false)

@@ -47,6 +47,20 @@ struct CheckerTests {
         #expect(WatchJudge.delay(after: .down("Too many requests (HTTP 429)", retryAfter: 600), for: watch, state: state) >= 600)
     }
 
+    @Test func aBrokenFeedIsNotAShorterOne() async throws {
+        let items = (1...6).map { "<item><title>Post \($0)</title><guid>\($0)</guid></item>" }.joined()
+        let feed = "<rss><channel>\(items)</channel></rss>"
+        let server = try TestServer { _ in .text(feed.replacing("Post 4", with: "Post 4\u{8}")) }
+        var watch = Watch(id: 1, name: "Blog", source: .feed(url: server.url("/")), rule: .everything)
+        let broken = await checker(server).check(watch.source)
+        guard case .unreadable = broken else { Issue.record("A partial feed was accepted"); return }
+        watch.state = WatchJudge.judge(watch, broken, now: .now).0
+        server.answer { _ in .text(feed) }
+        let whole = await checker(server).check(watch.source)
+        let (state, alert) = WatchJudge.judge(watch, whole, now: .now)
+        #expect(state.seenItems?.count == 6 && alert == nil)
+    }
+
     @Test func prices() async throws {
         let server = try TestServer { $0.path.contains("/v8/finance/chart/RELIANCE.NS") ? .text(Self.chart()) : .text(#"{"chart":{"result":null,"error":{"code":"Not Found"}}}"#, status: 404) }
         guard case .found(let seen) = await checker(server).check(.price(symbol: " reliance.ns ")) else { Issue.record("no price"); return }
@@ -139,7 +153,7 @@ struct CheckerTests {
         guard case .found(let feed) = await checker.check(.feed(url: server.url("/feed"))) else { Issue.record("no feed"); return }
         #expect(feed.items?.map(\.id) == ["2", "1"] && feed.value == "New")
         #expect(await checker.check(.feed(url: server.url("/no-entries"))) == .found(Finding(value: "No entries yet", items: [])))
-        #expect(await checker.check(.feed(url: server.url("/words"))) == .unreadable("That address isn’t an RSS or Atom feed"))
+        #expect(await checker.check(.feed(url: server.url("/words"))) == .unreadable("That address isn’t a complete RSS or Atom feed"))
     }
 
     @Test func sites() async throws {

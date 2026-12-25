@@ -217,8 +217,8 @@ import Testing
         #expect(read(rss(items.replacingOccurrences(of: "https://x.com/?a=1&b=2", with: "<![CDATA[https://x.com/?a=1&b=2]]>"))) == two)
         #expect(read(rss("<item><title>A&nbsp;B &mdash; C</title><guid>1</guid></item>")) == [FeedItem(id: "1", title: "A B — C", link: nil)])
         #expect(read("\n\n  " + rss("<item><title>A</title><guid>1</guid></item>")) == [FeedItem(id: "1", title: "A", link: nil)])
-        // Cut off in the middle, what came through still counts.
-        #expect(read(String(rss("<item><title>A</title><guid>1</guid></item><item><title>B</ti").prefix { _ in true }.dropLast(20))) == [FeedItem(id: "1", title: "A", link: nil)])
+        // A cut-off first look would make the missing entries seem new on the next one.
+        #expect(read("<rss><channel><item><title>A</title><guid>1</guid></item><item><title>B</ti") == nil)
         #expect(read("<rss><channel><item><title>A</title>") == nil)
         let latin = Data("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><rss><channel><item><title>Caf".utf8) + Data([0xE9]) + Data(" & bar</title><guid>1</guid></item></channel></rss>".utf8)
         #expect(FeedParser.parse(latin) == [FeedItem(id: "1", title: "Café & bar", link: nil)])

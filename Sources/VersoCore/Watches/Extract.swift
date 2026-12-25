@@ -321,12 +321,10 @@ public final class FeedParser: NSObject, XMLParserDelegate {
     public static func parse(_ data: Data) -> [FeedItem]? {
         // A blank line at the top is a common mistake, and strictly not allowed.
         let data = Data(data.drop { [0x20, 0x09, 0x0A, 0x0D].contains($0) })
-        let (first, isWhole) = read(data)
-        guard let first, !isWhole else { return first }
-        // Another one is a bare "&", or HTML's "&nbsp;". Either stops the reader, so it gets a second try with those made harmless.
-        let second = read(escapingAmpersands(data)).items ?? []
-        let best = second.count > first.count ? second : first
-        return best.isEmpty ? nil : best
+        if let items = read(data) { return items }
+        // Repair bare ampersands and HTML entities, but never learn a partial list as the first look.
+        guard data.contains(0x26) else { return nil }
+        return read(escapingAmpersands(data))
     }
 
     /// Escapes every "&" that doesn't start something XML knows. Works on bytes, so the encoding of the feed doesn't matter.
@@ -340,13 +338,13 @@ public final class FeedParser: NSObject, XMLParserDelegate {
         return result
     }
 
-    private static func read(_ data: Data) -> (items: [FeedItem]?, isWhole: Bool) {
+    private static func read(_ data: Data) -> [FeedItem]? {
         let delegate = FeedParser()
         let parser = XMLParser(data: data)
         parser.shouldResolveExternalEntities = false
         parser.delegate = delegate
-        let finished = parser.parse()
-        return (delegate.isFeed ? delegate.items : nil, finished)
+        guard parser.parse(), parser.parserError == nil, delegate.isFeed, delegate.depth == 0 else { return nil }
+        return delegate.items
     }
 
     public func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?, attributes: [String: String]) {
