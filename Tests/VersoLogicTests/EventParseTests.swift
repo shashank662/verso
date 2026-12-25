@@ -100,6 +100,13 @@ struct EventParseTests {
             ("Meet at HQ with Sam to look at slides tomorrow 3pm", "Meet with Sam to look at slides", tomorrow+"T15:00", tomorrow+"T16:00", "HQ"),
             ("Arrive at Office at least 10 min early tomorrow", "Arrive at least 10 min early", tomorrow, tomorrow, "Office"),
             ("Dinner friday at Taj with Monday team", "Dinner with Monday team", "2026-12-25", "2026-12-25", "Taj"),
+            // Whatever stands between a day and its hour, both count.
+            ("Lunch at Cafe Zoe tomorrow - 1pm with Anna", "Lunch with Anna", tomorrow+"T13:00", tomorrow+"T14:00", "Cafe Zoe"),
+            ("Lunch at Cafe Zoe friday, maybe 1pm with Anna", "Lunch, maybe with Anna", "2026-12-25T13:00", "2026-12-25T14:00", "Cafe Zoe"),
+            ("Lunch at Cafe Zoe on 27 dec: 1pm with Anna", "Lunch with Anna", "2026-12-27T13:00", "2026-12-27T14:00", "Cafe Zoe"),
+            ("Meet at Office friday (2pm) with Raj", "Meet with Raj", "2026-12-25T14:00", "2026-12-25T15:00", "Office"),
+            ("Lunch at Blue Monday Club 1pm with Rishi", "Lunch with Rishi", today+"T13:00", today+"T14:00", "Blue Monday Club"),
+            ("Lunch at Cafe Zoe about 1pm tomorrow with Anna", "Lunch with Anna", tomorrow+"T13:00", tomorrow+"T14:00", "Cafe Zoe"),
             ("Pickup tomorrow 3pm at London, ON", "Pickup", tomorrow+"T15:00", tomorrow+"T16:00", "London, ON"),
             ("Meet at Terminal 2 check in tomorrow 5pm", "Meet", tomorrow+"T17:00", tomorrow+"T18:00", "Terminal 2 check in"),
             ("Monday sync at HQ tomorrow with Anna", "Monday sync with Anna", tomorrow, tomorrow, "HQ"),

@@ -992,7 +992,9 @@ extension QuickParse {
 
     private func readEvent(_ text: String) -> Event {
         let line = Self.singleSpaced(text.filter { !Self.isMark($0) }).trimmingCharacters(in: .whitespacesAndNewlines)
-        let (before, place, after) = findPlace(in: line)
+        let (before, found, after) = findPlace(in: line)
+        // In “at Cafe Zoe about 1pm” the “about” goes with the hour.
+        let place = after.isEmpty ? found : found.replacing(/\sabout$/.ignoresCase(), with: "")
         func read(_ words: String, at place: String) -> Event {
             var event = readSchedule(of: words)
             event.place = place
@@ -1202,7 +1204,12 @@ extension QuickParse {
                     continue
                 }
             }
-            if !hasHour, let hour, !has(#"^\#(Self.part)$"#, in: String(tail[hour])) { return range.lowerBound }
+            if !hasHour, let hour, !has(#"^\#(Self.part)$"#, in: String(tail[hour])) {
+                (end, hasHour) = (range.lowerBound, true)
+                // “Tomorrow - 1pm” or “friday, maybe 1pm”: the day can stand a little further in front.
+                if date || hasDay { return end }
+                continue
+            }
             if match.range(withName: "rhythm").location != NSNotFound || match.range(withName: "length").location != NSNotFound {
                 return range.lowerBound
             }
