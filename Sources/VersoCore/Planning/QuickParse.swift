@@ -444,12 +444,13 @@ public struct QuickParse {
         return true
     }
 
+    /// “Check in 2 hours before the flight” is not two hours from now.
+    private static let notBefore = #"(?!\sbefore\b(?!\s\#(clearTime)))"#
+    private static let delay = from + #"(?:(?:in|after|within)\s\#(duration)(?:['’]?\stime|\sfrom\snow)?\#(notBefore)|\#(duration)\s(?:from\snow|later))"# + to
+
     /// "in 20 minutes", "within 3 days", "2 hours from now".
     private func findDelay(in text: inout String, _ found: inout Found) {
-        // "Check in 2 hours before the flight" is not two hours from now.
-        let notBefore = #"(?!\sbefore\b(?!\s\#(Self.clearTime)))"#
-        let delay = Self.from + #"(?:(?:in|after|within)\s\#(Self.duration)(?:['’]?\stime|\sfrom\snow)?\#(notBefore)|\#(Self.duration)\s(?:from\snow|later))"# + Self.to
-        switch cut(delay, from: &text, leaving: Self.when, { $0[1] != nil ? length($0[1], $0[2], $0[3], $0[4]) : length($0[5], $0[6], $0[7], $0[8]) }) {
+        switch cut(Self.delay, from: &text, leaving: Self.when, { $0[1] != nil ? length($0[1], $0[2], $0[3], $0[4]) : length($0[5], $0[6], $0[7], $0[8]) }) {
         // To the nearest minute, so that "in 1 minute" is never over before it is saved.
         case .minutes(let n): found.moment = now.addingTimeInterval(Double(n) * 60 + 30)
         case .days(let n): found.day = today.adding(days: n, calendar: calendar)
@@ -934,23 +935,27 @@ extension QuickParse {
     public func event(_ text: String) -> Event { readingEnds(of: text, readEvent) }
 
     private static let dash = #"\s?(?:to|till|until|through|–|—|-)\s?"#
+    private static let rangeLead = from + notAfter + #"(?:(?:from|on)\s)?"#
+    private static let number = #"(\d{1,2})(?:st|nd|rd|th)?"#, year = #"(?:,?\s(20\d\d))?"#
+    private static let dayFirst = rangeLead + #"\#(number)(?:\s\#(month))?\#(dash)\#(number)\s\#(month)"# + year + to
+    private static let monthFirst = rangeLead + #"\#(month)\s\#(number)\#(dash)(?:\#(month)\s)?\#(number)"# + year + to
+    private static let time = #"(\d{1,2})(?::(\d{2}))?(?:\s?([ap])\.?m\b\.?)?"#
+    private static let pair = from + #"(?:(at|from|@)\s?)?\#(time)\#(dash)\#(time)"# + to
+    private static let until = from + #"(?:till|until)\s"#
+    private static let lengthOfEvent = from + #"for\s"# + duration + to
 
     /// In “25 to 27 Dec” and “Jan 5-10” one month does for both days.
     private func takeDays(from words: inout String) -> (Due, Due)? {
-        let lead = Self.from + Self.notAfter + #"(?:(?:from|on)\s)?"#
-        let number = #"(\d{1,2})(?:st|nd|rd|th)?"#, year = #"(?:,?\s(20\d\d))?"#
-        let dayFirst = lead + #"\#(number)(?:\s\#(Self.month))?\#(Self.dash)\#(number)\s\#(Self.month)"# + year + Self.to
-        let monthFirst = lead + #"\#(Self.month)\s\#(number)\#(Self.dash)(?:\#(Self.month)\s)?\#(number)"# + year + Self.to
         func span(_ start: String?, _ month: String?, _ end: String?, _ until: String?, _ year: String?) -> (Due, Due)? {
             guard let first = named(start, month ?? until, year), var last = named(end, until ?? month, String(first.year)) else { return nil }
             if last.month < first.month, year == nil, let next = named(end, until, String(first.year + 1)) { last = next }
             return first <= last ? (first, last) : nil
         }
-        if let dates = cut(dayFirst, from: &words, leaving: Self.when, { span($0[1], $0[2], $0[3], $0[4], $0[5]) })
-            ?? cut(monthFirst, from: &words, leaving: Self.when, { span($0[2], $0[1], $0[4], $0[3], $0[5]) }) { return dates }
+        if let dates = cut(Self.dayFirst, from: &words, leaving: Self.when, { span($0[1], $0[2], $0[3], $0[4], $0[5]) })
+            ?? cut(Self.monthFirst, from: &words, leaving: Self.when, { span($0[2], $0[1], $0[4], $0[3], $0[5]) }) { return dates }
 
         let day = dayPattern
-        let range = lead + #"(?<first>\#(day))\#(Self.dash)(?<last>\#(day))"# + Self.to
+        let range = Self.rangeLead + #"(?<first>\#(day))\#(Self.dash)(?<last>\#(day))"# + Self.to
         guard let match = Self.regex(range)?.firstMatch(in: words, range: NSRange(words.startIndex..., in: words)),
               let whole = Range(match.range, in: words), let left = Range(match.range(withName: "first"), in: words),
               let right = Range(match.range(withName: "last"), in: words),
@@ -965,23 +970,45 @@ extension QuickParse {
     private func readEvent(_ text: String) -> Event {
         var words = Self.singleSpaced(text.filter { !Self.isMark($0) }).trimmingCharacters(in: .whitespacesAndNewlines)
         let place = takePlace(from: &words)
-        let until = Self.from + #"(?:till|until)\s"#
-        let through = until + dayPattern + Self.to, lengthOfEvent = Self.from + #"for\s"# + Self.duration + Self.to
-        // Calendar can't save a last occurrence. Keep that request visible without stretching each meeting over weeks.
-        var limits = [String]()
-        if has(Self.taskRhythm, in: words) {
-            let limit = look(for: through, in: words) { _ in true } ?? look(for: lengthOfEvent, in: words) { g -> Bool? in
-                guard case .days = length(g[1], g[2], g[3], g[4]) else { return nil }
-                return true
+        var event = eventTime(in: &words)
+        event.place = place
+        event.title = tidy(event.title, or: text)
+        return event
+    }
+
+    /// Verso can't save a last occurrence. Keep that request visible without stretching each meeting over weeks.
+    private func hideRepeatLimits(in words: inout String, through: String, repeating: Bool) -> [String] {
+        let until = look(for: through, in: words) { _ in true }
+        let duration = look(for: Self.lengthOfEvent, in: words) { g -> Bool? in
+            switch length(g[1], g[2], g[3], g[4]) {
+            case .days: return true
+            case .minutes(let n) where n > 1440: return true
+            default: return nil
             }
-            if let limit { limits = hide([limit.0], in: &words, as: Self.label) }
-        } else if let (first, last) = takeDays(from: &words) {
-            return Event(title: tidy(words, or: text), place: place, start: first, end: last, repeats: .never)
+        }
+        let ranges = [until?.0, duration?.0].compactMap { $0 }.sorted { $0.lowerBound < $1.lowerBound }
+        guard !ranges.isEmpty else { return [] }
+        var masked = words
+        let limits = hide(ranges, in: &masked, as: Self.label)
+        // “Weekly” at the end of “class weekly for 3 weeks” only becomes clear once the limit is out of the way.
+        var probe = masked, found = Found()
+        findRhythm(in: &probe, &found)
+        guard repeating || found.repeats != nil else { return [] }
+        words = masked
+        return limits
+    }
+
+    private func eventTime(in words: inout String, repeating: Bool = false) -> Event {
+        let through = Self.until + dayPattern + Self.to
+        let limits = hideRepeatLimits(in: &words, through: through, repeating: repeating)
+        if limits.isEmpty, !has(Self.taskRhythm, in: words), let (first, last) = takeDays(from: &words) {
+            return result(first, last, .never)
         }
 
         func result(_ start: Due, _ end: Due, _ repeats: Repeat) -> Event {
-            restore(limits, for: Self.label, in: &words)
-            return Event(title: tidy(words, or: text), place: place, start: start, end: end, repeats: repeats)
+            var title = words
+            restore(limits, for: Self.label, in: &title)
+            return Event(title: title, place: "", start: start, end: end, repeats: repeats)
         }
         func appointment(_ start: Due, _ repeats: Repeat, minutes: Int = 60) -> Event {
             guard start.hasTime else { return result(start, start, repeats) }
@@ -992,8 +1019,6 @@ extension QuickParse {
         }
 
         var finish: Int?, vague = false, duration: Int?, days: Int?
-        let time = #"(\d{1,2})(?::(\d{2}))?(?:\s?([ap])\.?m\b\.?)?"#
-        let pair = Self.from + #"(?:(at|from|@)\s?)?\#(time)\#(Self.dash)\#(time)"# + Self.to
         let original = words
         func fallback() -> Event {
             words = original
@@ -1005,20 +1030,22 @@ extension QuickParse {
             return day
         }
         // “Pages 3-5” stays in the title. A date elsewhere still counts.
-        if let (range, g) = look(for: pair, in: words, { $0 }),
-           g[1] != nil || g[3] != nil || g[4] != nil || g[6] != nil || g[7] != nil,
-           let end = minutes(g[5], g[6], g[7]), var start = minutes(g[2], g[3], g[4] ?? g[7]), start != end {
+        if let (range, times) = look(for: Self.pair, in: words, { g -> (start: String, end: Int, vague: Bool)? in
+            guard g[1] != nil || g[3] != nil || g[4] != nil || g[6] != nil || g[7] != nil,
+                  let end = minutes(g[5], g[6], g[7]), var start = minutes(g[2], g[3], g[4] ?? g[7]), start != end else { return nil }
             if g[4] == nil, g[7] != nil, start > end { start = (start + 720) % 1440 }
             let ambiguous = g[4] == nil && g[7] == nil && start < 780 && g[2]?.first != "0" && end < 780
             let clock = ambiguous ? "\(start / 60):" : String(format: "%02d:", start / 60)
-            words.replaceSubrange(range, with: "at " + clock + String(format: "%02d", start % 60))
-            finish = end
-            vague = g[7] == nil && g[5]?.first != "0" && (60..<780).contains(end)
-        } else if let (range, g) = look(for: until + time + Self.to, in: words, { $0 }), let end = minutes(g[1], g[2], g[3]) {
+            let vague = g[7] == nil && g[5]?.first != "0" && (60..<780).contains(end)
+            return ("at " + clock + String(format: "%02d", start % 60), end, vague)
+        }) {
+            words.replaceSubrange(range, with: times.start)
+            (finish, vague) = (times.end, times.vague)
+        } else if let (range, g) = look(for: Self.until + Self.time + Self.to, in: words, { $0 }), let end = minutes(g[1], g[2], g[3]) {
             remove(range, from: &words, leaving: Self.gone)
             finish = end
             vague = g[3] == nil && g[1]?.first != "0" && (60..<780).contains(end)
-        } else if let (range, g) = look(for: lengthOfEvent, in: words, { $0 }) {
+        } else if let (range, g) = look(for: Self.lengthOfEvent, in: words, { $0 }) {
             switch length(g[1], g[2], g[3], g[4]) {
             case .minutes(let n) where n > 0: duration = n
             case .days(let n) where n > 0: days = n
@@ -1049,15 +1076,39 @@ extension QuickParse {
         return appointment(start, repeats)
     }
 
+    /// A name can contain “Friday” or “Morning”. Only give back a continuous run at the end,
+    /// and only if the event reader can use every word of it.
+    private func endOfPlace(in tail: String, after title: Substring) -> String.Index {
+        guard tail.contains(where: \.isWhitespace) else { return tail.endIndex }
+        let day = dayPattern
+        let date = Self.notAfter + #"(?:\#(Self.dayLead){0,3}|\#(Self.weakLead))\#(day)(?:\#(Self.dash)\#(day))?"#
+        let pair = Self.pair + #"(?!\s\#(Self.month)\b)"#
+        let clock = #"(?:(?=\#(Self.clearTime))\#(Self.clock)|\#(Self.clock)(?=\s(?:in\sthe\s\#(Self.part)|at\snight)))"#
+        let phrases = [Self.taskRhythm, Self.dayFirst, Self.monthFirst, pair, Self.lengthOfEvent, date, clock, Self.anyTime, Self.delay]
+        // Commit to each whole phrase so a pasted list of dates can't backtrack through every combination.
+        let pattern = #"(?:[,;]?\s(?>\#(phrases.joined(separator: "|"))))+"# + Self.end
+        guard let match = Self.regex(pattern)?.firstMatch(in: tail, range: NSRange(tail.startIndex..., in: tail)),
+              let range = Range(match.range, in: tail) else { return tail.endIndex }
+        var phrase = String(tail[range])
+        _ = eventTime(in: &phrase, repeating: has(Self.taskRhythm, in: String(title)))
+        return phrase.allSatisfy { $0.isWhitespace || Self.isMark($0) || ",;".contains($0) } ? range.lowerBound : tail.endIndex
+    }
+
     private func takePlace(from text: inout String) -> String {
         let pattern = #"(?<!\b(?:look|looks|looking|looked|good|bad|aim|laugh|stare|glance))\s(?:at\s|@\s?)"#
-        guard let match = Self.regex(pattern)?.matches(in: text, range: NSRange(text.startIndex..., in: text)).last,
-              let range = Range(match.range, in: text) else { return "" }
-        let tail = String(text[range.upperBound...])
-        guard !tail.contains(Self.pasteMark), tail.contains(where: \.isLetter),
-              !has(#"^(?:\#(Self.clock)|\#(Self.noon)|\#(Self.part)|\#(Self.nearDay)|half|quarter|least|most|all|once|first|last|risk|ease|random|about|around|a\stime)\b"#, in: tail),
-              !has(#"^\d+[:.-]\d|(?:^|\s)\#(Self.clearTime)\#(Self.to)"#, in: tail) else { return "" }
-        text.removeSubrange(range.lowerBound...)
-        return tail
+        let time = #"^(?:\#(Self.clock)|\#(Self.noon)|\#(Self.part)|\#(Self.nearDay)|half|quarter|about|around)\b|^\d+[:.-]\d"#
+        let matches = Self.regex(pattern)?.matches(in: text, range: NSRange(text.startIndex..., in: text)) ?? []
+        for match in matches.reversed() {
+            guard let range = Range(match.range, in: text) else { continue }
+            let tail = String(text[range.upperBound...])
+            if has(time, in: tail) { continue }
+            guard !tail.contains(Self.pasteMark), !has(#"^(?:least|most|all|once|first|last|risk|ease|random|a\stime)\b"#, in: tail) else { return "" }
+            let end = endOfPlace(in: tail, after: text[..<range.lowerBound])
+            let place = String(tail[..<end])
+            guard place.contains(where: \.isLetter) else { return "" }
+            text.replaceSubrange(range.lowerBound..., with: tail[end...])
+            return place
+        }
+        return ""
     }
 }

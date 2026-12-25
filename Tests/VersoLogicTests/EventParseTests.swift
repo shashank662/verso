@@ -12,6 +12,28 @@ struct EventParseTests {
         let today = "2026-12-23", tomorrow = "2026-12-24"
         let cases: [(String, String, String, String, String)] = [
             ("Lunch with Anna tomorrow 1pm at Cafe Zoe", "Lunch with Anna", tomorrow+"T13:00", tomorrow+"T14:00", "Cafe Zoe"),
+            ("Dinner at Mum's on Friday", "Dinner", "2026-12-25", "2026-12-25", "Mum's"),
+            ("Lunch at Cafe Zoe tomorrow", "Lunch", tomorrow, tomorrow, "Cafe Zoe"),
+            ("Lunch at 1pm at Cafe Zoe tomorrow", "Lunch", tomorrow+"T13:00", tomorrow+"T14:00", "Cafe Zoe"),
+            ("Lunch at Cafe Zoe tomorrow 1pm", "Lunch", tomorrow+"T13:00", tomorrow+"T14:00", "Cafe Zoe"),
+            ("Lunch at Cafe Zoe at 1pm tomorrow", "Lunch", tomorrow+"T13:00", tomorrow+"T14:00", "Cafe Zoe"),
+            ("Lunch 1pm tomorrow at Cafe Zoe for 2 hours", "Lunch", tomorrow+"T13:00", tomorrow+"T15:00", "Cafe Zoe"),
+            ("Meet 5 to 6pm at Library tomorrow", "Meet", tomorrow+"T17:00", tomorrow+"T18:00", "Library"),
+            ("Dinner at Taj 27 dec", "Dinner", "2026-12-27", "2026-12-27", "Taj"),
+            ("Dinner at TGI Friday's tomorrow", "Dinner", tomorrow, tomorrow, "TGI Friday's"),
+            ("Lunch at TGI Friday's", "Lunch", today, today, "TGI Friday's"),
+            ("Meet Sam at 5th Avenue tomorrow at 6pm", "Meet Sam", tomorrow+"T18:00", tomorrow+"T19:00", "5th Avenue"),
+            ("Gig at Studio 54 tomorrow 9pm", "Gig", tomorrow+"T21:00", tomorrow+"T22:00", "Studio 54"),
+            ("Yoga at The Morning Room", "Yoga", today, today, "The Morning Room"),
+            ("Lunch at Cafe Zoe today", "Lunch", today, today, "Cafe Zoe"),
+            ("Talk at Friday Hall monday", "Talk", "2026-12-28", "2026-12-28", "Friday Hall"),
+            ("Talk at Main Hall tomorrow morning", "Talk", tomorrow+"T09:00", tomorrow+"T10:00", "Main Hall"),
+            ("Talk at Main Hall tomorrow 5 to 6pm", "Talk", tomorrow+"T17:00", tomorrow+"T18:00", "Main Hall"),
+            ("Trip at Lake House from friday to sunday", "Trip", "2026-12-25", "2026-12-27", "Lake House"),
+            ("Trip at Studio 54 Dec 25 to Dec 27", "Trip", "2026-12-25", "2026-12-27", "Studio 54"),
+            ("Talk at Cafe Zoe tomorrow, 1pm", "Talk", tomorrow+"T13:00", tomorrow+"T14:00", "Cafe Zoe"),
+            ("Meeting at Cafe Zoe 31 feb", "Meeting", today, today, "Cafe Zoe 31 feb"),
+            ("Talk at The 5pm Club tomorrow", "Talk", tomorrow, tomorrow, "The 5pm Club"),
             ("Talk 3-4:30pm", "Talk", today+"T15:00", today+"T16:30", ""),
             ("Talk from 3 to 5", "Talk", today+"T15:00", today+"T17:00", ""),
             ("Talk from 3 to 5 tomorrow", "Talk", tomorrow+"T15:00", tomorrow+"T17:00", ""),
@@ -39,13 +61,7 @@ struct EventParseTests {
             ("Conference Jan 5-10", "Conference", "2027-01-05", "2027-01-10", ""),
             ("Wait for 0 min tomorrow", "Wait for 0 min", tomorrow, tomorrow, ""),
             ("Trip 28 to 25 dec tomorrow", "Trip 28 to 25 dec", tomorrow, tomorrow, ""),
-            ("Gym every monday until 5 jan", "Gym until 5 jan", "2026-12-28", "2026-12-28", ""),
-            ("Standup every weekday 10-10:15am until 5 jan", "Standup until 5 jan", tomorrow+"T10:00", tomorrow+"T10:15", ""),
-            ("Course every monday for 3 weeks", "Course for 3 weeks", "2026-12-28", "2026-12-28", ""),
-            ("Yoga every day for 2 weeks at 7am", "Yoga for 2 weeks", tomorrow+"T07:00", tomorrow+"T08:00", ""),
-            ("Class every monday at 1pm for 45 min", "Class", "2026-12-28T13:00", "2026-12-28T13:45", ""),
-            ("Walk every friday 4pm until 6pm", "Walk", "2026-12-25T16:00", "2026-12-25T18:00", ""),
-            ("Walk mon-fri 6am", "Walk", tomorrow+"T06:00", tomorrow+"T07:00", ""),
+            ("Read pages 3-5 tomorrow 6-8pm", "Read pages 3-5", tomorrow+"T18:00", tomorrow+"T20:00", ""),
             ("Trip 25 to 27 dec", "Trip", "2026-12-25", "2026-12-27", ""),
             ("Trip 25–27 december at Goa", "Trip", "2026-12-25", "2026-12-27", "Goa"),
             ("Trip from 25 Dec to 2 Jan", "Trip", "2026-12-25", "2027-01-02", ""),
@@ -76,20 +92,29 @@ struct EventParseTests {
             ("Talk at 11am at North Hall", "Talk", today+"T11:00", today+"T12:00", "North Hall"),
             ("Talk 23:40", "Talk", today+"T23:40", tomorrow+"T00:40", "")
         ]
+        let recurring: [(String, String, String, String, String, Repeat)] = [
+            ("Party at Anna's every friday", "Party", "2026-12-25", "2026-12-25", "Anna's", .weekly),
+            ("Class every monday at Library 5 to 6pm until 5 jan", "Class until 5 jan", "2026-12-28T17:00", "2026-12-28T18:00", "Library", .weekly),
+            ("Gym every monday until 5 jan", "Gym until 5 jan", "2026-12-28", "2026-12-28", "", .weekly),
+            ("Standup every weekday 10-10:15am until 5 jan", "Standup until 5 jan", tomorrow+"T10:00", tomorrow+"T10:15", "", .weekdays),
+            ("Course every monday for 3 weeks", "Course for 3 weeks", "2026-12-28", "2026-12-28", "", .weekly),
+            ("Yoga every day for 2 weeks at 7am", "Yoga for 2 weeks", tomorrow+"T07:00", tomorrow+"T08:00", "", .daily),
+            ("Class every monday at 1pm for 45 min", "Class", "2026-12-28T13:00", "2026-12-28T13:45", "", .weekly),
+            ("Walk every friday 4pm until 6pm", "Walk", "2026-12-25T16:00", "2026-12-25T18:00", "", .weekly),
+            ("Walk mon-fri 6am", "Walk", tomorrow+"T06:00", tomorrow+"T07:00", "", .weekdays),
+            ("Class weekly for 3 weeks", "Class for 3 weeks", today, today, "", .weekly),
+            ("Yoga every day for 48 hours", "Yoga for 48 hours", today, today, "", .daily),
+            ("Run every day for 3 days until 5 jan", "Run for 3 days until 5 jan", today, today, "", .daily)
+        ]
         let untouched = ["Office", "Look at houses", "Good at chess", "Meet at least twice", "Laugh at jokes", "Not at all", "Write to a@b.com", "Talk about Monday.com",
                          "Read pages 3-5", "Level 3", "Go to 5", "Check 24/7", "Study midnight blue", "The tomorrow page", "Black Friday", "Sunday Times",
                          "Trip 31 to 32 dec", "Trip 28 to 25 dec", "Talk 3-4:99pm", "Talk at 25:00", "Ask for 3 tickets", "Wait for 0 min", "Call at", "Check @", "Go at once"]
-        for (line, title, from, until, place) in cases + untouched.map({ ($0, $0, today, today, "") }) {
+        let once = cases + untouched.map { ($0, $0, today, today, "") }
+        for (line, title, from, until, place, repeats) in once.map({ ($0.0, $0.1, $0.2, $0.3, $0.4, Repeat.never) }) + recurring {
             let event = parser.event(line)
             #expect([event.title, event.start.text, event.end.text, event.place] == [title, from, until, place], "\(line)")
+            #expect(event.repeats == repeats, "\(line)")
         }
-        #expect(parser.event("Gym every monday until 5 jan").repeats == .weekly)
-        #expect(parser.event("Standup every weekday 10-10:15am until 5 jan").repeats == .weekdays)
-        #expect(parser.event("Course every monday for 3 weeks").repeats == .weekly)
-        #expect(parser.event("Yoga every day for 2 weeks at 7am").repeats == .daily)
-        #expect(parser.event("Class every monday at 1pm for 45 min").repeats == .weekly)
-        #expect(parser.event("Walk every friday 4pm until 6pm").repeats == .weekly)
-        #expect(parser.event("Walk mon-fri 6am").repeats == .weekdays)
         #expect(parser.event("Walk every weekday at 8am").repeats == .weekdays)
     }
 }
