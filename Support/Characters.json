@@ -1,0 +1,16 @@
+{
+  "Batman": {"colours": {"ground": "#4C5058", "accent": "#EABF3A"}, "farewell": "wing"},
+  "Captain America": {"colours": {"ground": "#275085", "accent": "#5AA3EC"}, "farewell": "star"},
+  "Doctor Strange": {"colours": {"ground": "#374F7C", "accent": "#F8962D"}, "farewell": "ring"},
+  "Hulk": {"colours": {"ground": "#5C4372", "accent": "#82D043"}, "farewell": "chip"},
+  "Iron Man": {"colours": {"ground": "#852E30", "accent": "#F2C02A"}, "farewell": "flare", "carry": "suit"},
+  "Miles Morales": {"colours": {"ground": "#5A4C4B", "accent": "#ED4042"}, "farewell": "goldBolt"},
+  "Miles Morales - hood down": {"colours": {"ground": "#564966", "accent": "#ED4A49"}, "farewell": "blueBolt"},
+  "Spider-Man": {"colours": {"ground": "#304E86", "accent": "#ED4A49"}, "farewell": "web"},
+  "Thanos": {"colours": {"ground": "#5F3F7A", "accent": "#E1B942"}, "farewell": "gem"},
+  "Thor": {"colours": {"ground": "#415262", "accent": "#6BC3F4"}, "farewell": "bolt"},
+  "Venom": {"colours": {"ground": "#4F4D60", "accent": "#D0CCF0"}, "farewell": "drop"},
+  "Wolverine": {"colours": {"ground": "#3E5071", "accent": "#F4CE23"}, "farewell": "cut"},
+  "Wonder Woman": {"colours": {"ground": "#7A393B", "accent": "#EDB345"}, "farewell": "goldStar"},
+  "Spider": {"farewell": "web"}
+}

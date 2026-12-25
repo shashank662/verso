@@ -240,7 +240,7 @@ final class SpeechWindow: FloatingPanel {
         stage = icon.stage?.frame
         offset = prefs.bubbleOffset
         prefersSide = !prefs.poses.isEmpty
-        farewell = Farewell(character: prefs.persona.appearanceName)
+        farewell = Farewell(character: prefs.persona.appearanceName, traits: prefs.persona.traits)
     }
 
     init() {

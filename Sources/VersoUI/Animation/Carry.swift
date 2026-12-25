@@ -5,8 +5,8 @@ import QuartzCore
 enum CarryStyle {
     case still, swing, powered
 
-    init(character: String) {
-        self = character.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "iron man" ? .powered : .swing
+    init(character: String, traits: CharacterTraits? = nil) {
+        self = (traits?.carry ?? CharacterTraits.named(character)?.carry) == .suit ? .powered : .swing
     }
 
     /// Velocity and rotation are both in screen coordinates, independent of the direction the picture faces.

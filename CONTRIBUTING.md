@@ -52,6 +52,8 @@ It takes no code. [Here’s how to make your own](docs/characters.md). Keep the 
 
 For the optional private build, `./build.sh --characters` fetches a versioned ZIP from the private GitHub release. Regular builds use the cached ZIP in the ignored `build/` directory if present. To build without it, move the archive out of that directory. The app reads the bundled pictures from `Contents/Resources/Characters` and only copies a character into personal storage when selected.
 
+Before making the repository public, remove the private character pack, its release links, and the private entries in `Support/Characters.json`.
+
 Keep release artwork separate from Git and the code licence. Each archive contains only `<look>/<pose>.png` playback files. Exclude editing sheets, personal imports and application data. When the pack changes, use a new release tag and filename, update the pin in `Support/Characters.sha256`, and test both build paths.
 
 ## The rules of the house

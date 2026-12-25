@@ -149,18 +149,23 @@ public enum IconLoader {
         let delays: [Double]
     }
 
-    static func read(_ url: URL) throws -> Picture {
+    static func bytes(_ url: URL, limit: Int) throws -> Data {
         guard url.isFileURL else { throw IconProblem.unreadable }
         // Opening a pipe must not wait for a writer. Check the open file and bound the read even if it grows.
-        let fd = open(url.resolvingSymlinksInPath().path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        let fd = open(url.path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw IconProblem.unreadable }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? handle.close() }
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw IconProblem.unreadable }
-        guard info.st_size <= maxFileBytes else { throw IconProblem.tooLarge }
+        guard info.st_size <= limit else { throw IconProblem.tooLarge }
         guard let data = try? handle.read(upToCount: Int(info.st_size) + 1) else { throw IconProblem.unreadable }
         guard data.count == info.st_size else { throw IconProblem.tooLarge }
+        return data
+    }
+
+    static func read(_ url: URL) throws -> Picture {
+        let data = try bytes(url.resolvingSymlinksInPath(), limit: maxFileBytes)
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
         if let source = CGImageSourceCreateWithData(data as CFData, options), let type = CGImageSourceGetType(source) as String?, type != "com.adobe.pdf" {
             try FileCheck.check(data, type: type)

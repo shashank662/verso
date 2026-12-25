@@ -4,7 +4,17 @@ Verso comes with a spider. The [private character build](../README.md#install) a
 
 Verso mirrors characters from sheets on the right half of the screen so they look towards the middle. Leave text out of the pictures or it will read backwards. If your character was drawn facing left, click **Turn around** under **Icon** in Settings.
 
-During a drag or throw, Iron Man faces the direction of flight. He keeps his last heading while hovering. Draw his `held` pose facing right so the back jet trails behind him.
+## Colours and movement
+
+In Settings, choose the first theme to follow the figure, or use its menu to keep one character’s colours. Verso takes them from the resting picture unless you put a `character.json` beside the sheets (also accepted above a `sheets/` folder).
+
+```json
+{ "colours": { "ground": "#3B0D0D", "accent": "#F2C02A" }, "farewell": "flare", "carry": "suit" }
+```
+
+Every field is optional. Use six hex digits per colour. Missing or invalid fields take their defaults from [Characters.json](../Support/Characters.json) by original name, then from the picture. Keep the file within 4 KiB. For the traces of a dismissed bubble, choose `leaf`, `flare`, `web`, `bolt`, `goldBolt`, `blueBolt`, `ring`, `wing`, `star`, `goldStar`, `chip`, `drop`, `cut` or `gem`.
+
+Characters normally `swing`. With `"carry": "suit"`, the figure faces the direction of flight during a drag or throw and keeps its last heading while hovering. Draw the `held` pose facing right so the back jet trails behind.
 
 ## Make your own
 

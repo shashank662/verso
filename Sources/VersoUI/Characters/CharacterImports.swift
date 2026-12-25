@@ -3,7 +3,7 @@ import VersoCore
 
 extension Controller {
     /// Sheets that belong together, and whose they are.
-    struct SheetSet: Sendable, Equatable { var name: String; var sheets: [Pose: URL]; var rests: [Pose: URL] = [:] }
+    struct SheetSet: Sendable, Equatable { var name: String; var sheets: [Pose: URL]; var rests: [Pose: URL] = [:]; var traits: CharacterTraits? }
 
     /// They are named after their occasions, the way they come from whoever made them. They can be in the folder itself, in
     /// "sheets" inside of it, or in one folder for each character.
@@ -19,7 +19,12 @@ extension Controller {
                     guard let (pose, resting) = Pose.sheet(url.deletingPathExtension().lastPathComponent) else { continue }
                     if resting { set.rests[pose] = set.rests[pose] ?? url } else { set.sheets[pose] = set.sheets[pose] ?? url }
                 }
-                if !set.sheets.isEmpty || !set.rests.isEmpty { return set }
+                if !set.sheets.isEmpty || !set.rests.isEmpty {
+                    if set.sheets[.idle] != nil {
+                        set.traits = CharacterTraits.read(in: place) ?? (owner == place ? nil : CharacterTraits.read(in: owner))
+                    }
+                    return set
+                }
             }
             return nil
         }
@@ -282,6 +287,7 @@ final class CharacterImports {
             }
         }
         if whole {
+            character.traits = set.traits
             character.importedAt = report.refused.isEmpty ? revision : nil
             character.sheetFingerprint = report.refused.isEmpty ? fingerprint : nil
         }

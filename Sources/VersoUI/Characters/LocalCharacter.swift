@@ -17,6 +17,7 @@ struct LocalCharacter: Identifiable, Sendable {
     func needsImport(over known: Persona?, in icons: URL) -> Bool {
         guard let known else { return true }
         guard !isBundled else { return false }
+        if sheets.traits != known.traits { return true }
         if let fingerprint, let previous = known.sheetFingerprint { return fingerprint != previous }
         // Older imports only had the creation date of the idle picture.
         let taken = known.importedAt ?? known.file.flatMap { try? icons.appending(path: $0).resourceValues(forKeys: [.creationDateKey]).creationDate }
@@ -32,6 +33,11 @@ struct LocalCharacter: Identifiable, Sendable {
             let date = info?.contentModificationDate ?? .distantPast
             newest = max(newest ?? .distantPast, date)
             hash.update(data: Data("\(file.lastPathComponent)\0\(info?.fileSize ?? -1)\0\(date.timeIntervalSinceReferenceDate.bitPattern)\0".utf8))
+        }
+        if let traits = set.traits {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            if let data = try? encoder.encode(traits) { hash.update(data: data) }
         }
         return (newest, Data(hash.finalize()).base64EncodedString())
     }

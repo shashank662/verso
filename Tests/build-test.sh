@@ -101,7 +101,7 @@ if [[ $1 == installing ]]; then
 fresh "first install"
 run install
 check "it works" '(( code == 0 )) && isInstalled && isTidy'
-check "with everything that belongs to it" '[[ -x $app/Contents/MacOS/Verso && -x $app/Contents/Helpers/verso && -f $app/Contents/Resources/AppIcon.icns && -f $app/Contents/Info.plist && ! -e $app/Contents/Resources/Characters ]]'
+check "with everything that belongs to it" '[[ -x $app/Contents/MacOS/Verso && -x $app/Contents/Helpers/verso && -f $app/Contents/Resources/AppIcon.icns && -f $app/Contents/Info.plist && ! -e $app/Contents/Resources/Characters ]] && cmp "$source/Support/Characters.json" "$app/Contents/Resources/Characters.json"'
 check "and starts it" '[[ $calls == *"open $app"* && $output == *"is installed"* ]]'
 check "in a few lines" '(( ${#${(f)output}} <= 4 ))'
 check "nothing else appears in the home folder" '[[ -z $(cd $home; ls -A | grep -vx -e Applications -e stand-ins) ]]'

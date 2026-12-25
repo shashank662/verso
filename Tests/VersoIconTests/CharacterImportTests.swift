@@ -329,3 +329,24 @@ extension CharacterImportTests {
         try checkFiles()
     }
 }
+
+extension CharacterImportTests {
+    @Test func aFolderKeepsItsChoicesThroughRenameAndRefresh() async throws {
+        let folder = home.root.appending(path: "Finch", directoryHint: .isDirectory)
+        let sheets = folder.appending(path: "sheets", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: sheets, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: restingSheet("idle.png"), to: sheets.appending(path: "idle.png"))
+        let file = folder.appending(path: "character.json")
+        try Data(##"{"carry":"suit","colours":{"accent":"#02CCAA"}}"##.utf8).write(to: file)
+        let first = try #require(LocalCharacter.inFolder(home.root).first)
+        let result = await pictures.install(first.sheets, for: first.name, revision: first.changed, fingerprint: first.fingerprint)
+        #expect(result.arrived && prefs.persona.traits?.accent == 0x02ccaa)
+        try Data(#"{"farewell":"ring"}"#.utf8).write(to: file)
+        let changed = try #require(LocalCharacter.inFolder(home.root, known: [first]).first)
+        #expect(changed.needsImport(over: prefs.persona, in: home.icon))
+        #expect(prefs.change(first.name) { $0.name = "Bird" })
+        let saved = Preferences(store: store).persona
+        #expect(saved.appearanceName == first.name && saved.traits?.carry == .suit)
+        #expect(changed.sheets.traits?.farewell == .ring && changed.sheets.traits?.carry == nil)
+    }
+}

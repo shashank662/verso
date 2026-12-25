@@ -1100,7 +1100,7 @@ public final class Controller {
             }
             if let act {
                 let rounds = seconds.map { max(1, Int(($0 / max(act.frames.length, 0.1)).rounded())) } ?? pose?.rounds
-                let travel: CarryStyle = pose == .held && !previewing ? CarryStyle(character: prefs.persona.appearanceName) : .still
+                let travel: CarryStyle = pose == .held && !previewing ? CarryStyle(character: prefs.persona.appearanceName, traits: prefs.persona.traits) : .still
                 iconWindow.perform(act, rounds: act.isGesture ? 1 : rounds, travel: travel)
             } else if let reaction, outfit == nil { iconWindow.icon.react(reaction) }
         }

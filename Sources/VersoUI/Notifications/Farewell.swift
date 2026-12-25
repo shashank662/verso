@@ -11,22 +11,22 @@ struct Farewell: Equatable {
         (self.mark, self.colors) = (mark, colors)
     }
 
-    init(character: String) {
-        switch character.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "iron man": self.init(.flare, [0x56E9FF, 0xFFF6BB, 0xFF9429])
-        case "spider-man", "spider": self.init(.web, [0xB4DCFF, 0xE94758, 0x598EFF])
-        case "miles morales": self.init(.bolt, [0xFFCA36, 0xFFF6BA, 0xEF3659])
-        case "miles morales - hood down": self.init(.bolt, [0x64ECFF, 0xFFD34E, 0x86BCFF])
-        case "thor": self.init(.bolt, [0x8CB9FF, 0xCAFCFF, 0x458AF9])
-        case "doctor strange": self.init(.ring, [0xFFD257, 0xFF8427, 0xFFAD43])
-        case "batman": self.init(.wing, [0x343447, 0x52587D, 0x1C2031])
-        case "captain america": self.init(.star, [0x4381E5, 0xF5F5FA, 0xED4557])
-        case "hulk": self.init(.chip, [0x89D45A, 0x53A852, 0xAC8BD8])
-        case "venom": self.init(.drop, [0x35365D, 0x8F89CF, 0x20202D])
-        case "wolverine": self.init(.cut, [0xC4D7EF, 0xFFCA41, 0x829EF0])
-        case "wonder woman": self.init(.star, [0xE99C27, 0xFFDF74, 0xFFF2AF])
-        case "thanos": self.init(.gem, [0xB47EFF, 0xFE616F, 0x51CCF2, 0xFEAB42, 0x5BDA8A, 0xFFDF5C])
-        default: self = .leaves
+    init(character: String, traits: CharacterTraits? = nil) {
+        switch traits?.farewell ?? CharacterTraits.named(character)?.farewell ?? .leaf {
+        case .flare: self.init(.flare, [0x56E9FF, 0xFFF6BB, 0xFF9429])
+        case .web: self.init(.web, [0xB4DCFF, 0xE94758, 0x598EFF])
+        case .goldBolt: self.init(.bolt, [0xFFCA36, 0xFFF6BA, 0xEF3659])
+        case .blueBolt: self.init(.bolt, [0x64ECFF, 0xFFD34E, 0x86BCFF])
+        case .bolt: self.init(.bolt, [0x8CB9FF, 0xCAFCFF, 0x458AF9])
+        case .ring: self.init(.ring, [0xFFD257, 0xFF8427, 0xFFAD43])
+        case .wing: self.init(.wing, [0x343447, 0x52587D, 0x1C2031])
+        case .star: self.init(.star, [0x4381E5, 0xF5F5FA, 0xED4557])
+        case .chip: self.init(.chip, [0x89D45A, 0x53A852, 0xAC8BD8])
+        case .drop: self.init(.drop, [0x35365D, 0x8F89CF, 0x20202D])
+        case .cut: self.init(.cut, [0xC4D7EF, 0xFFCA41, 0x829EF0])
+        case .goldStar: self.init(.star, [0xE99C27, 0xFFDF74, 0xFFF2AF])
+        case .gem: self.init(.gem, [0xB47EFF, 0xFE616F, 0x51CCF2, 0xFEAB42, 0x5BDA8A, 0xFFDF5C])
+        case .leaf: self = .leaves
         }
     }
 

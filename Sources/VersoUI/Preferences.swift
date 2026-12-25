@@ -27,6 +27,7 @@ struct Persona: Codable, Equatable, Identifiable {
     var sheetFingerprint: String?
     /// Preserve the original look when somebody gives the character a nickname.
     var originalName: String?
+    var traits: CharacterTraits?
     var appearanceName: String { originalName ?? name }
     var fromSheet: Bool { file.map { Resting.applies(to: URL(filePath: $0)) } ?? false }
 

@@ -239,6 +239,7 @@ build() {
     quietly xcrun strip -x $app/Contents/MacOS/Verso $app/Contents/Helpers/verso
     cp Support/Info.plist $app/Contents/Info.plist
     cp Support/AppIcon.icns $app/Contents/Resources/AppIcon.icns
+    cp Support/Characters.json $app/Contents/Resources/Characters.json
     includeCharacters "$app" "${1:-}"
     # Notes that Finder, iCloud or a browser left on the files. codesign refuses to work with some of them.
     xattr -cr $app
