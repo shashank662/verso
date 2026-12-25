@@ -163,6 +163,13 @@ import Testing
         #expect(label("2027-04-30", at: "2027-04-29 10:00", zone: "Africa/Cairo") == "Tomorrow")
     }
 
+    @Test func whatMayBeReadLaterNamesTheDay() {
+        let calendar = calendar("Asia/Kolkata", "en_IN"), now = moment("2026-12-23 10:00", calendar)
+        func fixed(_ text: String) -> String { due(text).fixedLabel(now: now, calendar: calendar, locale: Locale(identifier: "en_IN")) }
+        #expect(fixed("2026-12-22") == "22 Dec" && fixed("2026-12-24") == "24 Dec" && fixed("2030-02-01") == "1 Feb 2030")
+        #expect(fixed("2026-12-24T17:00").hasPrefix("24 Dec, 5:00"))
+    }
+
     @Test func followsTheCountry() {
         #expect(label("2026-12-30", at: "2026-12-23 10:00", "en_US") == "Dec 30")
         #expect(label("2026-12-23T17:00", at: "2026-12-23 10:00", "en_GB") == "Today, 17:00")

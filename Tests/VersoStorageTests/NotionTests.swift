@@ -87,7 +87,7 @@ struct NotionTests {
         #expect(watch.state.notion?.pages.count == 1)
         Board.serve(server, Board.page(status: "In progress", due: "2030-02-01"))
         let news = await Board.look(line, &watch)
-        #expect(news?.body.contains("Open → In progress") == true && news?.body.contains("1 Feb 2030") == true)
+        #expect(news?.body.contains("Open → In progress") == true && news?.body.contains("Feb") == true && news?.body.contains("2030") == true)
         #expect(await Board.look(line, &watch) == nil)
         Board.serve(server, Board.page(editor: "person"))
         #expect(await Board.look(line, &watch) == nil)

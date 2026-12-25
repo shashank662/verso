@@ -488,12 +488,7 @@ extension Notion {
         } catch { return .down("Couldn’t reach Notion. Verso will try again later") }
     }
 
-    /// "Due 26 Dec", or "Due 26 Dec, 17:00".
-    private static func due(_ page: Page) -> String? {
-        guard let due = page.deadline else { return nil }
-        let day = due.startOfDay(calendar: .current.gregorian).formatted(.dateTime.day().month(.abbreviated))
-        return "Due " + day + (due.hasTime ? ", " + Due.clock(due.date(calendar: .current.gregorian), calendar: .current.gregorian) : "")
-    }
+    private static func due(_ page: Page) -> String? { page.deadline.map { "Due " + $0.fixedLabel(now: .now, calendar: .current.gregorian) } }
 
     private static func changes(_ memory: Memory, closed: [Page], old: Memory?, picks: Picks) -> [News] {
         guard let old else { return [] }

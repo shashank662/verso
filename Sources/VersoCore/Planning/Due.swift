@@ -85,21 +85,27 @@ public struct Due: Hashable, Sendable, Comparable {
     /// "Today, 5:00 pm", "Tomorrow", "Fri, 9:00 am", "12 Jan", or "Late by 2 days".
     public func label(now: Date, calendar: Calendar, locale: Locale = .current) -> String {
         if isLate(at: now, calendar: calendar) { return lateness(at: now, calendar) }
-        let away = daysAway(from: now, calendar: calendar)
-        var style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
-        let moment = date(calendar: calendar)
-        let day: String
-        switch away {
-        case 0: day = "Today"
-        case 1: day = "Tomorrow"
-        case 2...6: day = moment.formatted(style.weekday(.abbreviated))
-        default:
-            style = style.day().month(.abbreviated)
-            if year != calendar.component(.year, from: now) { style = style.year() }
-            day = moment.formatted(style)
+        let day = switch daysAway(from: now, calendar: calendar) {
+        case 0: "Today"
+        case 1: "Tomorrow"
+        case 2...6: date(calendar: calendar).formatted(Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone).weekday(.abbreviated))
+        default: dayAndMonth(now: now, calendar: calendar, locale: locale)
         }
-        guard hasTime else { return day }
-        return day + ", " + Self.clock(moment, calendar: calendar, locale: locale)
+        return withClock(day, calendar: calendar, locale: locale)
+    }
+
+    /// The same without words like "Tomorrow", for what may be read days later: "12 Jan, 5:00 pm", or "12 Jan 2030" in another year.
+    public func fixedLabel(now: Date, calendar: Calendar, locale: Locale = .current) -> String {
+        withClock(dayAndMonth(now: now, calendar: calendar, locale: locale), calendar: calendar, locale: locale)
+    }
+
+    private func dayAndMonth(now: Date, calendar: Calendar, locale: Locale) -> String {
+        let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone).day().month(.abbreviated)
+        return date(calendar: calendar).formatted(year == calendar.component(.year, from: now) ? style : style.year())
+    }
+
+    private func withClock(_ day: String, calendar: Calendar, locale: Locale) -> String {
+        hasTime ? day + ", " + Self.clock(date(calendar: calendar), calendar: calendar, locale: locale) : day
     }
 
     public static func clock(_ date: Date, calendar: Calendar, locale: Locale = .current) -> String {

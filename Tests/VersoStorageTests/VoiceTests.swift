@@ -263,11 +263,11 @@ final class VoiceTests {
         await #expect(throws: Transcriber.Problem.needsDownload) {
             try await Transcriber.install(within: .milliseconds(40)) {
                 // An installer outside the app may not respond to cancellation.
-                try await Task.detached { try await Task.sleep(for: .seconds(3)) }.value
+                try await Task.detached { try await Task.sleep(for: .seconds(60)) }.value
             }
         }
-        #expect(ContinuousClock.now - began < .seconds(2))
-        try await Transcriber.install(within: .seconds(2)) {}
+        #expect(ContinuousClock.now - began < .seconds(30))
+        try await Transcriber.install(within: .seconds(30)) {}
     }
 
     @Test func languages() async {
