@@ -300,6 +300,8 @@ private struct EventRow: View {
             RowButtons(when: hovering, available: canDelete) {
                 IconButton(symbol: "trash", name: "Delete event") { if RowClick.accepts() { remove(.one) } }
             }
+            // As far from the edge as in the other lists.
+            .padding(.trailing, -6)
         }
         .onHover { hovering = $0 }
         .rowMenu("More for this event", available: !hidden) {
