@@ -70,6 +70,7 @@ struct DaysOffRows: View {
                     Button("Connect…") { desk.editing = true }.accessibilityLabel("Connect greytHR")
                 }
             }
+            .padding(.top, 4)
         }
         if desk.editing && !desk.connected && !desk.message.isEmpty { Text(desk.message).font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true) }
         if !desk.shape.isEmpty { Button("Copy what I saw") { model.copy(desk.shape) } }

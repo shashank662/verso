@@ -19,6 +19,7 @@ Pictures of characters stay in Verso’s data folder. Keep them out of this repo
 - After a change to `build.sh`, run `Tests/build-test.sh`. It uses a folder of its own. Never try `install` or `uninstall` out on somebody's real home folder.
 - `swift test` runs the unit tests. `swift run VersoCheck drive` walks through the real windows with throwaway data, and `drive <name>` through one part of them (names are in `Sources/VersoCheck/Drive.swift`).
 - Run both before you call something done. For a bug, write the check that fails first.
+- Asked to review a change, or done with one of your own: go through `docs/reviewing.md`.
 
 ## Where things are
 

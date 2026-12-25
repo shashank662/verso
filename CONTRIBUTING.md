@@ -66,4 +66,4 @@ Keep release artwork separate from Git and the code licence. Each archive contai
 
 ## Before you send something
 
-Run `swift test` and `swift run VersoCheck drive`. For a bug, write the check that fails first. A test never needs a permission, the network or somebody's real data: use a stand-in, and names you made up, in pictures too. Say what you tried and what you couldn't. Whatever you send is under the [MIT licence](LICENSE), like everything else here.
+Run `swift test` and `swift run VersoCheck drive`, and hold your change against [the review list](docs/reviewing.md). For a bug, write the check that fails first. A test never needs a permission, the network or somebody's real data: use a stand-in, and names you made up, in pictures too. Say what you tried and what you couldn't. Whatever you send is under the [MIT licence](LICENSE), like everything else here.
