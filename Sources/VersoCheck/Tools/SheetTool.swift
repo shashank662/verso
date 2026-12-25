@@ -124,7 +124,8 @@ enum SheetTool {
         }
         if resting {
             let feet = cells.prefix(7).compactMap { cell -> CGPoint? in
-                guard let ink = pixels.content(in: cell), let feet = pixels.content(in: (ink.x, ink.y.upperBound - max(1, ink.y.count / 10)..<ink.y.upperBound)) else { return nil }
+                guard let ink = pixels.content(in: cell) else { return nil }
+                let feet = pixels.feet(of: ink)
                 return CGPoint(x: Double(feet.x.lowerBound + feet.x.upperBound) / 2 - Double(cell.x.lowerBound), y: Double(feet.y.upperBound - cell.y.lowerBound))
             }
             if let first = feet.first, feet.contains(where: { abs($0.x - first.x) > Double(w) / 120 || abs($0.y - first.y) > Double(h) / 60 }) {

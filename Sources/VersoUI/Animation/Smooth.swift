@@ -136,7 +136,7 @@ struct SmoothJob: Codable, Hashable, Sendable {
             guard [frame.origin.x, frame.origin.y, frame.size.width, frame.size.height, stance.height, stance.bottom, stance.middle].allSatisfy({ abs($0) < 2048 }),
                   frame.size.width > 0, frame.size.height > 0, stance.height > 0 else { return nil }
             if let occasion {
-                guard (1...16).contains(line.beats.count), line.beats.allSatisfy({ $0 > 0 && $0 <= 3600 }), line == Timeline.move(line.beats, rounds: occasion.rounds) else { return nil }
+                guard (1...IconLoader.maxDrawings).contains(line.beats.count), line.beats.allSatisfy({ $0 > 0 && $0 <= 3600 }), line == Timeline.move(line.beats, rounds: occasion.rounds) else { return nil }
             } else if line != .gesture { return nil }
             let keys = line.pictures
             guard keys == Set(archive.png.keys), frame.width * frame.height * Double(keys.count) <= 4_194_304 else { return nil }

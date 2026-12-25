@@ -71,7 +71,7 @@ enum Resting {
             place = fit
         } else {
             guard let area = first.content(in: (0..<first.width, 0..<first.height)) else { return nil }
-            let feet = first.content(in: (area.x, area.y.upperBound - max(1, area.y.count / 10)..<area.y.upperBound)) ?? area
+            let feet = first.feet(of: area)
             let shrink = side / CGFloat(max(first.width, first.height))
             width = max(1, Int((CGFloat(first.width) * shrink).rounded())); height = max(1, Int((CGFloat(first.height) * shrink).rounded()))
             let ratio = Double(max(first.width, first.height)) / Double(max(width, height)), foot = CGPoint(x: Double(feet.x.lowerBound + feet.x.upperBound) / 2, y: Double(area.y.upperBound))

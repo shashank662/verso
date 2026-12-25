@@ -39,6 +39,15 @@ enum SpriteSheet {
             return copy.withUnsafeMutableBytes { Self.context($0.baseAddress, width, height)?.makeImage() }
         }
 
+        /// Every move and outfit stands on the same lowest tenth of the figure.
+        static func footRows(_ rows: Range<Int>) -> Range<Int> {
+            rows.upperBound - max(1, rows.count / 10)..<rows.upperBound
+        }
+
+        func feet(of area: (x: Range<Int>, y: Range<Int>, count: Int)) -> (x: Range<Int>, y: Range<Int>, count: Int) {
+            content(in: (area.x, Self.footRows(area.y))) ?? area
+        }
+
         /// The area that has anything in it. Specks that are almost transparent do not count.
         func content(in area: (x: Range<Int>, y: Range<Int>), threshold: UInt8 = 40) -> (x: Range<Int>, y: Range<Int>, count: Int)? {
             var left = Int.max, right = -1, top = Int.max, bottom = -1, count = 0
@@ -364,7 +373,7 @@ enum SpriteSheet {
         /// Where the figure stands: the middle of its lowest part, measured from the corner of its cell.
         func feet(_ cell: (x: Range<Int>, y: Range<Int>)) -> (x: Double, y: Double) {
             guard let content = pixels.content(in: cell) else { return (0, 0) }
-            let low = content.y.upperBound - max(1, content.y.count / 10)..<content.y.upperBound
+            let low = Pixels.footRows(content.y)
             var sum = 0.0, count = 0.0
             for y in low { for x in content.x where pixels.bytes[(y * pixels.width + x) * 4 + 3] > 40 { sum += Double(x); count += 1 } }
             return ((count > 0 ? sum / count : 0) - Double(cell.x.lowerBound), Double(content.y.upperBound - cell.y.lowerBound))

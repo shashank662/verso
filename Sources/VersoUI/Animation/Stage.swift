@@ -19,7 +19,7 @@ struct Stance: Sendable, Equatable, Codable {
             middle = (CGFloat(area.x.lowerBound) + carry.foot.x * CGFloat(area.x.count)) / frames.scale
             return
         }
-        let feet = pixels.content(in: (area.x, area.y.upperBound - max(1, area.y.count / 10)..<area.y.upperBound)) ?? area
+        let feet = pixels.feet(of: area)
         height = CGFloat(area.y.count) / frames.scale
         bottom = CGFloat(pixels.height - area.y.upperBound) / frames.scale
         middle = CGFloat(feet.x.lowerBound + feet.x.upperBound) / 2 / frames.scale

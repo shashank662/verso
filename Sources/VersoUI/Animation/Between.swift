@@ -135,7 +135,7 @@ extension SmoothJob {
             let act = try Act.load(source, pose: occasion, size: size, scale: 2, takingOverFrom: stance, like: url, cartoon: cartoon)
             let originals = act.frames.images
             let beats = originals.count == 1 ? [2.5 / Double(occasion.rounds ?? 1)] : act.frames.durations
-            guard beats.count <= 16, beats.allSatisfy({ $0 > 0 && $0 <= 3600 }) else { throw IconProblem.unreadable }
+            guard beats.count <= IconLoader.maxDrawings, beats.allSatisfy({ $0 > 0 && $0 <= 3600 }) else { throw IconProblem.unreadable }
             line = Timeline.move(beats, rounds: occasion.rounds)
             // Grow in whole pixels. Never scale a move to fit the resting picture, or the other way round.
             let place = CGRect(x: (act.frame.minX * 2).rounded(), y: (act.frame.minY * 2).rounded(), width: act.frame.width * 2, height: act.frame.height * 2)

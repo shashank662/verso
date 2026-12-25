@@ -101,6 +101,7 @@ public enum IconLoader {
     static let maxAnimationPixels = 1_600_000_000
     static let maxSourceFrames = 3_000
     static let maxFrames = 90
+    static let maxDrawings = 16
     static let maxDecodedBytes = 16 * 1024 * 1024
     static let maxSide = 2048.0
     static let stillDetail = 1024
@@ -130,7 +131,7 @@ public enum IconLoader {
         var side = requested
         // Short sequences have a script. Keep every beat and the same size in points,
         // reducing only the pixel density when even the padded rows would be too large.
-        if survey.shots.count <= 16, stamp(at: requested).bytes * survey.shots.count > maxDecodedBytes {
+        if survey.shots.count <= maxDrawings, stamp(at: requested).bytes * survey.shots.count > maxDecodedBytes {
             let budget = maxDecodedBytes / max(1, survey.shots.count)
             var low = 1, high = requested
             while low < high {
@@ -208,7 +209,7 @@ public enum IconLoader {
 
     /// Check before repeated pictures are joined and long animations are thinned out.
     static func drawingSize(_ url: URL) -> Int? {
-        guard let file = try? read(url), let source = file.source, CGImageSourceGetCount(source) <= 16,
+        guard let file = try? read(url), let source = file.source, CGImageSourceGetCount(source) <= maxDrawings,
               file.delays.count == 1 || file.delays.allSatisfy({ Float($0) >= 0.06 }),
               let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = info[kCGImagePropertyPixelWidth] as? Int, let height = info[kCGImagePropertyPixelHeight] as? Int else { return nil }

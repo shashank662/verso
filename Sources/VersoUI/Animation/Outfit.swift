@@ -152,7 +152,8 @@ struct Outfit: Sendable {
             guard let first = body.first, let last = body.max() else { return nil }
             let ground = last / w + 1, tall = ground - first / w
             var left = w, right = 0
-            for p in body where p / w >= ground - max(1, tall / 10) { left = min(left, p % w); right = max(right, p % w) }
+            let low = Pixels.footRows(ground - tall..<ground)
+            for p in body where low.contains(p / w) { left = min(left, p % w); right = max(right, p % w) }
             foot = CGPoint(x: Double(left + right + 1) / 2, y: Double(ground))
             height = Double(tall)
             calm = !parts.contains { $0.bottom < ground - tall / 9 && $0.count > max(4, body.count / 1800) }
@@ -200,7 +201,7 @@ struct Outfit: Sendable {
             guard idle.count == 3, let first = Pixels(idle[0]), let last = Pixels(idle[2]), first.width == last.width, first.height == last.height,
                   let area = first.content(in: (0..<first.width, 0..<first.height)) else { return nil }
             open = first; closed = last
-            let feet = first.content(in: (area.x, area.y.upperBound - max(1, area.y.count / 10)..<area.y.upperBound)) ?? area
+            let feet = first.feet(of: area)
             foot = CGPoint(x: Double(feet.x.lowerBound + feet.x.upperBound) / 2, y: Double(area.y.upperBound))
             height = Double(area.y.count)
             var xs: [Int] = [], ys: [Int] = []
