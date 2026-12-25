@@ -31,6 +31,10 @@ private func parser(at now: String = "2026-12-23 10:00", zone: String = "Asia/Ko
     }
 
     @Test(arguments: [
+        ("send monthly report tomorrow", "Send monthly report", "2026-12-24"),
+        ("cancel yearly subscription tomorrow at 10", "Cancel yearly subscription", "2026-12-24T10:00"),
+        ("submit weekly status report by friday 5pm", "Submit weekly status report", "2026-12-25T17:00"),
+        ("read daily news at 8am", "Read daily news", "2026-12-24T08:00"),
         ("call mom tomorrow at 6", "Call mom", "2026-12-24T18:00"),
         ("remind me tomorrow to call the bank", "Call the bank", "2026-12-24"),
         ("remind me to call mom in 5 minutes", "Call mom", "2026-12-23T10:05"),
@@ -126,6 +130,9 @@ private func parser(at now: String = "2026-12-23 10:00", zone: String = "Asia/Ko
         ("gym mon-fri 6am", "Gym", "2026-12-24T06:00", .weekdays),
         ("gym every monday to friday at 7", "Gym", "2026-12-24T07:00", .weekdays),
         ("rent every year on 18 January", "Rent", "2027-01-18", .yearly(month: 1, day: 18)),
+        ("file weekly on monday", "File", "2026-12-28", .weekly),
+        ("take pills daily starting tomorrow", "Take pills", "2026-12-24", .daily),
+        ("run daily at 6am", "Run", "2026-12-24T06:00", .daily),
         ("pay sip on 10 every month", "Pay sip", "2027-01-10", .monthly(day: 10)),
         ("pay rent every month on 10", "Pay rent", "2027-01-10", .monthly(day: 10)),
         ("pick kids from school every monday", "Pick kids from school", "2026-12-28", .weekly),

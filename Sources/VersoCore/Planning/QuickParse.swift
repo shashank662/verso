@@ -413,9 +413,8 @@ public struct QuickParse {
             || take(#"(?:(?:on|by)\s)?\#(every)\#(Self.nth)(?:\sof\s(?:the|every|each)\smonth|\#(Self.notCounting))"#, monthly)
             || take(#"(?:(?:on|from|starting)\s)?\#(every)(day|morning|afternoon|evening|night|weekday|weekend|week|month|year|\#(Self.weekday))s?"#) { rhythm($0[1]) }
             || take(#"(?:on\s)?\#(Self.fullWeekday)s"#) { rhythm($0[1]) }
-            || take("(daily|weekly|monthly|yearly|annually)") { rhythm($0[1]) }
-            // One word is a common slip, but "everyday shoes" are not bought every day.
-            || take(#"everyday(?=\s(?:at|by|in|from|before|after|around|\d+|\#(Self.part))\b|\s@|\#(Self.end))"#) { _ in Found(repeats: .daily) }
+            // "Weekly report" and "everyday shoes" describe things, not how often to be reminded.
+            || take(#"(daily|weekly|monthly|yearly|annually|everyday)(?=\s(?:at|by|on|in|from|before|after|around|starting|until|till|\#(Self.part)|\#(Self.weekday)|\#(Self.month))\b|\s[@\d]|\#(Self.end))"#) { rhythm($0[1]) }
     }
 
     /// A repeat has one start, no end and at most one chosen weekday. Check what is still there
@@ -441,7 +440,7 @@ public struct QuickParse {
 
     private func rhythm(_ word: String?) -> Found? {
         switch word {
-        case "day", "daily": Found(repeats: .daily)
+        case "day", "daily", "everyday": Found(repeats: .daily)
         case "weekday": Found(repeats: .weekdays)
         case "week", "weekly": Found(repeats: .weekly)
         case "weekend": Found(day: weekend, repeats: .weekly)
