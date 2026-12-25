@@ -4,21 +4,26 @@ import Foundation
 /// Sheets that stay on this Mac. Choosing one imports a copy, so removing a character leaves the originals alone.
 struct LocalCharacter: Identifiable, Sendable {
     let sheets: Controller.SheetSet
+    /// When its resting sheet was last changed.
+    let changed: Date?
     let portrait: CGImage
     var name: String { sheets.name }
     var id: String { name }
 
-    static func inFolder(_ folder: URL) -> [LocalCharacter] {
+    /// Settings look every time they open. Whoever is `known` and hasn't changed isn't cut out again.
+    static func inFolder(_ folder: URL, known: [LocalCharacter] = []) -> [LocalCharacter] {
         var seen = Set(Cast.allCases.map { $0.name.lowercased() } + [Persona.spider.lowercased()])
         return Controller.sheetSets(in: folder, childrenOnly: true).compactMap { set in
             // A folder of extra moves must never be applied to the current character by mistake.
-            guard let idle = set.sheets[.idle], !seen.contains(set.name.lowercased()),
-                  let image = IconLoader.thumbnail(idle, side: 640),
+            guard let idle = set.sheets[.idle], !seen.contains(set.name.lowercased()) else { return nil }
+            let changed = try? idle.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            if let same = known.first(where: { $0.sheets == set && $0.changed == changed }) { seen.insert(set.name.lowercased()); return same }
+            guard let image = IconLoader.thumbnail(idle, side: 640),
                   var pixels = SpriteSheet.Pixels(image), SpriteSheet.removeBackdrop(&pixels) else { return nil }
             SpriteSheet.removeLines(&pixels)
             guard let grid = SpriteSheet.grid(of: pixels), let portrait = SpriteSheet.cut(pixels, grid).first else { return nil }
             seen.insert(set.name.lowercased())
-            return LocalCharacter(sheets: set, portrait: portrait)
+            return LocalCharacter(sheets: set, changed: changed, portrait: portrait)
         }
     }
 }

@@ -176,8 +176,8 @@ public final class AppModel {
     }
 
     func findLocalCharacters() async {
-        let folder = store.home.characters
-        localCharacters = await Task.detached(priority: .utility) { LocalCharacter.inFolder(folder) }.value
+        let folder = store.home.characters, known = localCharacters
+        localCharacters = await Task.detached(priority: .utility) { LocalCharacter.inFolder(folder, known: known) }.value
     }
 
     /// A watch draft can contain a token. Only the writing fields belong on disk.

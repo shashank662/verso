@@ -110,6 +110,21 @@ extension Drive {
             expect(model.localGuests.isEmpty && isTidy(), "a chosen guest appears only once")
             controller.forget("Robin")
             expect(model.localGuests.map(\.name) == ["Robin"] && isTidy() && FileManager.default.fileExists(atPath: home.characters.appending(path: "Robin/sheets/idle.png").path), "removing a copy leaves the default available")
+
+            // Settings look again every time they open
+            let robin = model.localCharacters.first?.portrait
+            try FileManager.default.moveItem(at: try sheets("later/Wren", ["idle"]).appending(path: "Wren"), to: home.characters.appending(path: "Wren"))
+            controller.showPanel(settings: true)
+            await eventually("somebody added later is there once Settings open", seconds: 10) { model.localGuests.map(\.name) == ["Robin", "Wren"] }
+            expect(robin != nil && model.localCharacters.first?.portrait === robin, "and nobody is cut out twice")
+            controller.closePanel()
+            let idle = home.characters.appending(path: "Robin/sheets/idle.png")
+            try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(60)], ofItemAtPath: idle.path)
+            await model.findLocalCharacters()
+            expect(model.localGuests.count == 2 && model.localCharacters.first?.portrait !== robin, "unless there is a new picture")
+            try FileManager.default.removeItem(at: home.characters)
+            await model.findLocalCharacters()
+            expect(model.localGuests.isEmpty, "and who is gone leaves the list")
         }
 
         // From an older version, with one picture and its animations

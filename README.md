@@ -166,7 +166,7 @@ Your codes for Pushover and the key are kept in the login Keychain, like the tok
 | `Voice/` | Recordings, as ordinary `.m4a` files |
 | `Backups/` | One copy a day, the last seven |
 | `Icon/` | Your own characters and animations |
-| `Characters/` | Optional local defaults. Put each character’s sheets in a named folder here, with at least an `idle.png` sprite sheet. On the next launch it appears alongside the built-in characters. Choosing it imports a copy. |
+| `Characters/` | Optional: more characters for the list. One folder for each, named after the character, with at least an `idle.png` sprite sheet in it. It is in the list the next time you open Settings, next to the built-in ones. Choosing it takes a copy. |
 
 The pictures your Mac draws for smooth moves are in `~/Library/Caches/local.verso/`. They can go at any time, and it draws them again.
 

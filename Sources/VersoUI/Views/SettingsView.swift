@@ -253,6 +253,8 @@ struct CharacterPicker: View {
             if prefs.persona(named: Persona.spider) == nil { CharacterFace(name: Persona.spider, isHere: false, isGuest: true, load: { nil }) { model.chooseSpider() } }
         }
         .disabled(model.isDressing).opacity(model.isDressing ? 0.55 : 1)
+        // Somebody may have been put into the folder since.
+        .task { await model.findLocalCharacters() }
         if let old = renaming {
             HStack(spacing: 8) {
                 Field("Name", text: $newName).textFieldStyle(.plain).font(Theme.body).padding(.horizontal, 10).frame(height: 30).background(Theme.raised, in: .rect(cornerRadius: 8)).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line)).onSubmit { rename(old) }
