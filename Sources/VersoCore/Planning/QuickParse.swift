@@ -53,7 +53,7 @@ public struct QuickParse {
     }
 
     public func issue(_ text: String) -> Parsed {
-        var words = Self.singleSpaced(text.filter { !Self.isMark($0) })
+        var words = Self.singleSpaced(text.filter { !Self.isMark($0) && $0 != Self.repeating })
         let labels = takeLabels(from: &words)
         var result = Parsed(title: "", labels: Store.cleanLabels(labels)), taken = labels.map(Taken.label)
         result.person = takePerson(from: &words, &taken)
@@ -73,7 +73,7 @@ public struct QuickParse {
 
     /// Stand-ins for what was taken out of the text: a word, a label (or a person), a date. Control characters, because nobody types
     /// them and they never melt into the letter next to them.
-    private static let gone: Character = "\u{1}", label: Character = "\u{2}", when: Character = "\u{3}"
+    private static let gone: Character = "\u{1}", label: Character = "\u{2}", when: Character = "\u{3}", repeating: Character = "\u{4}"
     private static let marks = #"\x01\x02\x03"#
     private static func isMark(_ c: Character) -> Bool { c == gone || c == label || c == when }
 
@@ -317,28 +317,41 @@ public struct QuickParse {
         var words = text, found = Found()
         // An ordinal counting weeks is not a date, even when it follows a month or comes with a time.
         if has(Self.from + #"(?:\#(Self.month)\s\#(Self.nth)\sweek|\#(Self.nth)\sweek\sof\s\#(Self.month))\b"#, in: words) { return (nil, .never) }
-        if let (prefix, weekday) = look(for: Self.from + Self.weekday + #",?\s(?=\d|\#(Self.month)\b|the\s\d)"#, in: words, { $0[1] }) {
-            let rest = String(words[prefix.upperBound...])
-            for rule in dates {
-                guard let (_, groups) = look(for: "^" + rule.pattern + Self.to, in: rest, { $0 }) else { continue }
-                guard let date = rule.read(groups), isWeekday(weekday, on: date) else { return (nil, .never) }
-                break
+        // Don't fall back to "31st" or a clock time when the whole date is impossible.
+        for rule in dates {
+            let pattern = Self.from + #"(?:(\#(Self.weekdayName)),?\s)?"# + rule.pattern + Self.to
+            let invalid = look(for: pattern, in: words) { groups -> Bool? in
+                // The extra capture for the weekday shifts the numbered groups one place.
+                guard let date = rule.read(Array(groups.dropFirst())) else { return true }
+                if let weekday = groups[1], !isWeekday(weekday, on: date) { return true }
+                return nil
             }
+            if invalid != nil { return (nil, .never) }
         }
         if task {
             // A task has no repeat menu, so the time or start of a repeat is no deadline. One that is only mentioned, as in
             // "check that every day adds up by friday", takes nothing away from it.
-            let repeating: Character = "\u{E000}"
-            var phrases = [String]()
-            while let (range, _) = look(for: Self.recurrence, in: words, { $0[0] }) {
+            let repeating = Self.repeating
+            var phrases = [String](), masked = "", copied = words.startIndex
+            for match in Self.regex(Self.taskRhythm)?.matches(in: words, range: NSRange(words.startIndex..., in: words)) ?? [] {
+                guard let range = Range(match.range, in: words) else { continue }
                 phrases.append(String(words[range]))
-                words.replaceSubrange(range, with: String(repeating))
+                masked += words[copied..<range.lowerBound]
+                masked.append(repeating)
+                copied = range.upperBound
             }
+            if !phrases.isEmpty { words = masked + words[copied...] }
             guard let due = findDeadline(in: &words) else { return (nil, .never) }
             let link = #"(?:\#(Self.gap)(?:and|or|&|to|through|from|till|until|starting|on|at|of|the|\#(Self.weekdayName))\b){0,4}"#
             guard phrases.isEmpty || !has(#"\#(repeating)(?:\#(Self.gap)\#(Self.anyTime))?\#(link)[\s,\x02]*\x03|\x03[\s,\x02]*(?:of\s)?\#(repeating)|\#(repeating)\s(?:from|starting|until|till|through|ending)\b"#, in: words) else { return (nil, .never) }
-            for phrase in phrases { if let place = words.firstIndex(of: repeating) { words.replaceSubrange(place...place, with: phrase) } }
-            text = words
+            if phrases.isEmpty { text = words } else {
+                var rest = phrases.makeIterator()
+                text = ""
+                for c in words {
+                    if c == repeating, let phrase = rest.next() { text += phrase }
+                    else { text.append(c) }
+                }
+            }
             return (due, .never)
         }
         findDate(in: &words, &found)
@@ -403,14 +416,19 @@ public struct QuickParse {
     // MARK: How often
 
     private static let ordinal = #"(?:first|second|third|fourth|last|\d{1,2}(?:st|nd|rd|th)?)"#
-    private static let recurrence = #"\b(?:every|each)\s(?:(?:alternate|other|\#(ordinal))\s)?(?:\#(weekday)|day|week|month|year|weekday|weekend|hour|minute|\#(part))s?\b"#
+    private static let every = #"(?:every|each)\s"#
+    private static let workdays = #"(?:\#(every)mon(?:day)?\s?(?:to|through|-|–)\s?fri(?:day)?|mon-fri|(?:on\s)?weekdays)"#
+    private static let pluralDay = #"(?:on\s)?\#(fullWeekday)s"#
+    private static let frequency = #"(daily|weekly|monthly|yearly|annually|everyday)(?=\s(?:at|by|on|in|from|before|after|around|starting|until|till|\#(part)|\#(weekday)|\#(month))\b|\s[@\d]|\#(end))"#
+    private static let recurrence = #"\b\#(every)(?:(?:alternate|other|\#(ordinal))\s)?(?:\#(weekday)|day|week|month|year|weekday|weekend|hour|minute|\#(part))s?\b"#
+    private static let taskRhythm = from + #"(?:\#(workdays)|\#(pluralDay)|\#(frequency)|\#(recurrence))"# + to
 
     private func has(_ pattern: String, in text: String) -> Bool {
         Self.regex(pattern)?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
     }
 
     private func findRhythm(in text: inout String, _ found: inout Found) {
-        let every = "(?:every|each)\\s"
+        let every = Self.every
         func take(_ pattern: String, _ read: ([String?]) -> Found?) -> Bool {
             guard let seen = cut(Self.from + pattern + Self.to, from: &text, leaving: Self.when, read) else { return false }
             found = seen
@@ -421,14 +439,14 @@ public struct QuickParse {
             return Found(day: nextMonthly(day), repeats: .monthly, dayOfMonth: day)
         }
         let numbered = #"(?:(?:on|by)\s(?:the\s)?(\d{1,2})(?:st|nd|rd|th)?|(?:the\s)?\#(Self.nth))"#
-        _ = take(#"(?:\#(every)mon(?:day)?\s?(?:to|through|-|–)\s?fri(?:day)?|mon-fri|(?:on\s)?weekdays)"#) { _ in Found(repeats: .weekdays) }
+        _ = take(Self.workdays) { _ in Found(repeats: .weekdays) }
             || take(#"\#(numbered)(?:\sof)?\s\#(every)month"#, monthly)
             || take(#"(?:\#(every)month|monthly)\s\#(numbered)"#, monthly)
             || take(#"(?:(?:on|by)\s)?\#(every)\#(Self.nth)(?:\sof\s(?:the|every|each)\smonth|\#(Self.notCounting))"#, monthly)
             || take(#"(?:(?:on|from|starting)\s)?\#(every)(day|morning|afternoon|evening|night|weekday|weekend|week|month|year|\#(Self.weekday))s?"#) { rhythm($0[1]) }
-            || take(#"(?:on\s)?\#(Self.fullWeekday)s"#) { rhythm($0[1]) }
+            || take(Self.pluralDay) { rhythm($0[1]) }
             // "Weekly report" and "everyday shoes" describe things, not how often to be reminded.
-            || take(#"(daily|weekly|monthly|yearly|annually|everyday)(?=\s(?:at|by|on|in|from|before|after|around|starting|until|till|\#(Self.part)|\#(Self.weekday)|\#(Self.month))\b|\s[@\d]|\#(Self.end))"#) { rhythm($0[1]) }
+            || take(Self.frequency) { rhythm($0[1]) }
     }
 
     /// A repeat has one start, no end and at most one chosen weekday. Check what is still there
@@ -483,15 +501,16 @@ public struct QuickParse {
             (#"\#(Self.month)[\s-](\d{1,2})(?:st|nd|rd|th)?(?:,?\s(20\d\d))?\#(isHowMuch)"#, "", { named($0[2], $0[1], $0[3]) }),
             // Support that is there "24/7" is not a date.
             (#"\#(isWhere)(?!24/7(?!/\d))(\d{1,2})/(\d{1,2})(?:/(\d{4}|\d{2})|\#(noYear))\#(isHowMuch)"#, "", { inOrder($0[1], $0[2], year: $0[3]) }),
+            (#"(?:the\s)?\#(Self.nth)(?:\sof)?\s(this|next|the)\smonth"#, "", { groups in
+                let month = groups[2] == "next" ? today.adding(months: 1, calendar: calendar) : today
+                return groups[2] == "next" ? valid(String(month.year), String(month.month), groups[1]) : upcoming(day: groups[1], month: nil)
+            }),
+            (#"(?:the\s)?\#(Self.nth)\#(Self.notCounting)(?![\s-](?:\#(Self.month)\b|(?:next|this|the)\smonth\b))"#, Self.timeOrEnd, { upcoming(day: $0[1], month: nil) }),
         ]
     }
 
     private var dayRules: [DayRule] {
         dates.map { (#"(?:(?:\#(Self.weekdayName)),?\s)?"# + $0.pattern, $0.alone, $0.read) } + [
-            (#"(?:the\s)?\#(Self.nth)(?:\sof)?\s(this|next|the)\smonth"#, "", { groups in
-                let month = groups[2] == "next" ? today.adding(months: 1, calendar: calendar) : today
-                return groups[2] == "next" ? valid(String(month.year), String(month.month), groups[1]) : upcoming(day: groups[1], month: nil)
-            }),
             (#"next\sweek\s(?:on\s)?\#(Self.weekday)"#, "", { next(weekday: $0[1], skippingThisWeek: true) }),
             (#"\#(Self.weekday)\snext\sweek"#, "", { next(weekday: $0[1], skippingThisWeek: true) }),
             (#"(?:the\s)?next\s(week|month|weekend|\#(Self.weekday))"#, "", { groups in
@@ -507,7 +526,6 @@ public struct QuickParse {
             (#"\#(Self.fullWeekday)(?!\stimes\b)"#, "", { next(weekday: $0[1]) }),
             // "sat" and "sun" are words too, so they need a time next to them or the last word.
             (#"(sun|mon|tues?|wed|thurs?|thu|fri|sat)"#, Self.timeOrEnd, { next(weekday: $0[1]) }),
-            (#"(?:the\s)?\#(Self.nth)\#(Self.notCounting)"#, Self.timeOrEnd, { upcoming(day: $0[1], month: nil) }),
         ]
     }
 
@@ -637,6 +655,8 @@ public struct QuickParse {
 
     /// A task often mentions a day without being due then ("fix the tomorrow page"), so it has to say "by" or end with the date.
     private func findDeadline(in text: inout String) -> Due? {
+        var found = Found()
+        if findHeadStart(in: &text, &found) { return settle(found).0 }
         let (gap, time) = (Self.gap, Self.anyTime), by = #"(?:by|before|until|till)\s"#
         // "Session expires after 30 minutes" is about the session, so only days and longer count.
         let inDays = #"in\s\#(Self.duration)(?<=days|day|weeks|week|months|month|years|year)"#

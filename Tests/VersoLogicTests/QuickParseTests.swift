@@ -24,6 +24,26 @@ private func parser(at now: String = "2026-12-23 10:00", zone: String = "Asia/Ko
         }
     }
 
+    @Test(arguments: [
+        "call the bank on 31st april", "birthday on 29th feb 2027", "renew by 30th feb",
+        "deploy at 5pm on 32 dec", "renew by 2026-02-30 5pm", "call on 31/2 at noon",
+        "call on feb 30 at 5pm", "call on 31st of next month at noon", "renew on 32nd at noon",
+    ])
+    func anImpossibleDateLeavesEvenTheTimeAlone(_ text: String) {
+        let p = parser(at: "2027-01-10 10:00")
+        #expect(p.reminder(text) == QuickParse.Parsed(title: text))
+        #expect(p.issue(text) == QuickParse.Parsed(title: text))
+    }
+
+    @Test(arguments: ["fix 24/7 support", "order 1/2 kg", "install 1.2.30"])
+    func aNumberInTheTitleDoesNotHideTheTime(_ text: String) {
+        let p = parser()
+        for parsed in [p.reminder(text + " at 5pm"), p.issue(text + " at 5pm")] {
+            #expect(parsed.title.lowercased() == text)
+            #expect(parsed.due == due("2026-12-23T17:00"))
+        }
+    }
+
     @Test(arguments: ["exam on Tuesday, 18 January at 10am", "file by friday 9 jan", "trip Monday 31 Feb at 6"])
     func conflictingDates(_ text: String) {
         #expect(parser().reminder(text) == QuickParse.Parsed(title: text))
@@ -240,6 +260,37 @@ private func parser(at now: String = "2026-12-23 10:00", zone: String = "Asia/Ko
         let parsed = parser().reminder(text)
         #expect(parsed.title == title)
         #expect(parsed.due?.text == date)
+    }
+
+    @Test(arguments: [
+        ("submit report 2 days before friday", "Submit report", "2026-12-30"),
+        ("send slides an hour before 5pm", "Send slides", "2026-12-25T16:00"),
+        ("finish draft a week before 31 jan", "Finish draft", "2027-01-24"),
+        ("send slides the day before friday", "Send slides", "2026-12-31"),
+        ("party saturday 3rd at 8pm", "party saturday 3rd at 8pm", nil),
+        ("party friday 13th", "party friday 13th", nil),
+        ("tea sunday 27th", "Tea", "2026-12-27"),
+        ("party sunday 3rd at 8pm", "Party", "2027-01-03T20:00"),
+        ("party on friday the 1st", "Party", "2027-01-01"),
+        ("party monday 1st feb", "Party", "2027-02-01"),
+    ])
+    func tasksAndRemindersAgree(_ text: String, _ title: String, _ date: String?) {
+        let p = parser(at: "2026-12-25 15:20")
+        for parsed in [p.issue(text), p.reminder(text)] {
+            #expect(parsed.title == title)
+            #expect(parsed.due?.text == date)
+        }
+    }
+
+    @Test(arguments: ["daily", "on weekdays", "mon-fri", "mondays", "weekly", "everyday", "monthly", "annually"])
+    func aRepeatingTimeIsNotADeadline(_ repeatWord: String) {
+        let p = parser(), text = "yoga \(repeatWord) at 6:30am"
+        #expect(p.reminder(text).repeats != .never)
+        #expect(p.issue(text) == QuickParse.Parsed(title: text))
+    }
+
+    @Test func aWordDescribingTheNewsIsNotARepeat() {
+        #expect(parser().issue("read daily news at 8am").due == due("2026-12-24T08:00"))
     }
 
     @Test func readsDatesTheLocalWay() {
