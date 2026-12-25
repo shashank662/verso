@@ -149,16 +149,4 @@ private struct HowEarly: View {
             }
         }
     }
-
-}
-
-private struct DayTime: View {
-    let name: String
-    /// After midnight.
-    @Binding var minutes: Int
-    let calendar: Calendar
-    var body: some View {
-        DatePicker(name, selection: Binding { WrapUp.start(on: .now, minutes: minutes, calendar: calendar) } set: { minutes = calendar.component(.hour, from: $0) * 60 + calendar.component(.minute, from: $0) }, displayedComponents: .hourAndMinute)
-            .labelsHidden().datePickerStyle(.field).fixedSize()
-    }
 }

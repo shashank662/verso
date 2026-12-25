@@ -163,7 +163,7 @@ struct SettingsView: View {
                 section("Before you leave") {
                     row("Ask me to close out my tasks", note: "Monday to Friday, unless you have the day or afternoon off. Skipped when nothing is open or your Mac is asleep or locked.") {
                         if prefs.wrapsUp {
-                            WrapUpTime(name: "Time", minutes: $prefs.wrapUpMinutes, calendar: model.calendar)
+                            DayTime(name: "Time", minutes: $prefs.wrapUpMinutes, calendar: model.calendar)
                         }
                         Toggle("Ask me to close out my tasks", isOn: $prefs.wrapsUp).labelsHidden().toggleStyle(SwitchStyle())
                     }

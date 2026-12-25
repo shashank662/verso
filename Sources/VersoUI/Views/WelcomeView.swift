@@ -133,7 +133,7 @@ private struct FitPage: View {
             }
             SettingRow(title: "Before you leave", note: "I ask about open tasks on workdays.") {
                 if prefs.wrapsUp {
-                    WrapUpTime(name: "Time", minutes: $prefs.wrapUpMinutes, calendar: model.calendar)
+                    DayTime(name: "Time", minutes: $prefs.wrapUpMinutes, calendar: model.calendar)
                 }
                 Toggle("Before you leave", isOn: $prefs.wrapsUp).labelsHidden().toggleStyle(SwitchStyle())
             }

@@ -125,7 +125,8 @@ struct DaysOffRows: View {
             if end < start || end < today {
                 Text("Choose a last day on or after today and the first day.").font(Theme.small).foregroundStyle(Theme.late)
             } else if day == nil {
-                Text("Give it a name of up to \(DayOff.titleLimit) letters.").font(Theme.small).foregroundStyle(Theme.late)
+                let isEmpty = draft.wrappedValue.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                Text("Give it a name of up to \(DayOff.titleLimit) letters.").font(Theme.small).foregroundStyle(isEmpty ? Theme.ink2 : Theme.late)
             }
         }.padding(10).background(Theme.raised, in: .rect(cornerRadius: 12))
     }

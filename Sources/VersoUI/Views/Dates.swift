@@ -42,7 +42,7 @@ struct ParsedPreview: View {
     }
 }
 
-struct WrapUpTime: View {
+struct DayTime: View {
     let name: String
     /// After midnight.
     @Binding var minutes: Int
