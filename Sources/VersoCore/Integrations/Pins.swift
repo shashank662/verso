@@ -51,7 +51,8 @@ public struct Pin: Hashable, Codable, Sendable {
 
         var outcome: String {
             guard kind == "BRIDGE", let child = downstreamPipeline?.status, !child.isEmpty else { return status }
-            return child
+            // It has been started and is about to begin.
+            return child == "CREATED" ? "PENDING" : child
         }
         var unseen: Bool { kind == "BRIDGE" && status == "SUCCESS" && downstreamPipeline?.status?.isEmpty != false }
     }
@@ -74,14 +75,15 @@ public struct Pin: Hashable, Codable, Sendable {
             let keys = Set(words)
             // Tidying up after a deployment takes nothing away from it.
             removes = !keys.isDisjoint(with: Self.removal) && keys.isDisjoint(with: Self.leftovers)
-            asks = !keys.isDisjoint(with: ["approve", "approval", "gate"])
-            gate = !keys.isDisjoint(with: Self.gates) || zip(words, words.dropFirst()).contains { $0 == "pre" && ["deploy", "deployment"].contains($1) }
-            deploys = !keys.isDisjoint(with: ["deploy", "deployment", "redeploy"])
+            asks = !keys.isDisjoint(with: ["approve", "approval", "approvals", "gate"])
+            // “trigger-deploy” only starts something. Of a job that starts another pipeline we know how that went.
+            gate = !keys.isDisjoint(with: job.kind == "BRIDGE" ? Self.gates.subtracting(["trigger"]) : Self.gates) || zip(words, words.dropFirst()).contains { $0 == "pre" && ["deploy", "deployment"].contains($1) }
+            deploys = !keys.isDisjoint(with: Self.deployments)
                 || (keys.contains("helm") && !keys.isDisjoint(with: ["upgrade", "install"]))
                 || (keys.contains("apply") && !keys.isDisjoint(with: ["terraform", "terragrunt", "kubectl", "kubernetes", "k8s"]))
                 || (keys.contains("sync") && !keys.isDisjoint(with: ["argo", "argocd"]))
                 || (keys.isSuperset(of: ["docker", "compose", "up"]))
-            fallback = !keys.isDisjoint(with: ["release", "publish", "rollout", "promote", "ship", "upload", "pages"])
+            fallback = !keys.isDisjoint(with: Self.releases)
             builds = !deploys && !fallback && !keys.isDisjoint(with: ["build", "compile", "package", "image", "docker"])
             // An environment by itself is a common name for a manual deployment. An arbitrary action
             // mentioning that environment (e.g. npm-install-prod) tells us far less.
@@ -90,9 +92,11 @@ public struct Pin: Hashable, Codable, Sendable {
             plainDeploy = words.count == target.count + 1 && (target.isEmpty || Self.place(target) != nil &&
                 (target.count == 1 || target.count == 2 && ["pre", "non"].contains(target.first)))
             // A GitHub workflow can name the place for a deploy job. “Dev CI / build” alone proves nothing.
-            let workflow = deploys || fallback ? Self.place(Self.words(job.workflow ?? "")) : nil
+            let flow = Self.words(job.workflow ?? ""), workflow = deploys || fallback ? Self.place(flow) : nil
             place = Self.place(words) ?? parts.dropLast().reversed().compactMap { Self.place(Self.words($0)) }.first ?? Self.place(stage) ?? workflow
-            let otherWork = !keys.isDisjoint(with: Self.never) || !deploys && stage.contains(where: Self.never.contains)
+            // An upload in a workflow called “Tests” isn’t a release. One in “Test and release” may be.
+            let onlyTests = flow.contains(where: Self.never.contains) && Self.deployments.union(Self.releases).isDisjoint(with: flow)
+            let otherWork = !keys.isDisjoint(with: Self.never) || !deploys && (onlyTests || stage.contains(where: Self.never.contains))
             related = !otherWork && (deploys || fallback || gate || place != nil)
             excluded = otherWork || gate || !(deploys || fallback || builds || bare)
         }
@@ -105,9 +109,11 @@ public struct Pin: Hashable, Codable, Sendable {
 
         static let removal: Set<String> = ["destroy", "delete", "remove", "rollback", "revert", "uninstall", "undo", "down", "stop", "undeploy", "teardown"]
         static let leftovers: Set<String> = ["old", "previous", "stale", "unused", "image", "images", "cache", "caches", "container", "containers", "artifact", "artifacts", "branch", "branches", "tag", "tags", "tmp", "temp"]
-        static let gates: Set<String> = ["approve", "approval", "gate", "prepare", "preparation", "preflight", "prep", "post", "wait", "dry", "dryrun",
-                                          "should", "can", "skip", "no", "setup", "determine", "decide", "cancel", "lock", "trigger", "config"]
-        static let never: Set<String> = Set(["test", "tests", "e2e", "lint", "check", "validate", "verify", "scan", "audit", "smoke", "sanity", "regression", "coverage", "notify", "notification", "cleanup", "plan", "status", "diff", "template", "init"]).union(removal)
+        static let deployments: Set<String> = ["deploy", "deployment", "redeploy"]
+        static let releases: Set<String> = ["release", "publish", "rollout", "promote", "ship", "upload", "pages"]
+        static let gates: Set<String> = ["approve", "approval", "approvals", "gate", "prepare", "preparation", "preflight", "prep", "post", "wait", "dry", "dryrun",
+                                          "should", "can", "skip", "no", "setup", "determine", "decide", "cancel", "lock", "trigger", "config", "configs"]
+        static let never: Set<String> = Set(["test", "tests", "e2e", "lint", "check", "checks", "validate", "verify", "scan", "audit", "smoke", "sanity", "regression", "coverage", "notify", "notification", "notifications", "cleanup", "plan", "status", "diff", "template", "init"]).union(removal)
 
         static func place(_ words: [String]) -> String? {
             var previous = ""
@@ -178,18 +184,15 @@ public struct Pin: Hashable, Codable, Sendable {
             !step.plainDeploy && skipped.contains { $0.place == step.place }
         }
         let running = deciding.filter { active.contains($0.job.status) }, failed = deciding.filter { $0.job.status == "FAILED" }
-        let trigger = steps.first { $0.job.unseen }
         let successes = deciding.filter { $0.job.status == "SUCCESS" && !blocked($0) && (!$0.builds || stands($0)) }
-        let passed = legacy || trigger != nil ? [] : successes
+        // GitLab calls a trigger successful once it has started the other pipeline. That alone proves nothing.
+        let passed = successes.filter { !$0.job.unseen }
         if let step = running.first { return state("Deploying", .going, "", running, at: step.job.startedAt) }
         if let step = failed.first, passed.isEmpty { return state("Deploy failed", .bad, "\(step.name) failed", failed, at: step.job.finishedAt) }
-        if status == "SUCCESS", failed.isEmpty, !steps.contains(where: \.failed) {
-            if let trigger {
-                return state("Passed", .none, "\(trigger.name) started a pipeline Verso can’t see")
-            }
-            if !successes.isEmpty && legacy {
-                return state("Passed", .none, "This GitLab can’t confirm the deployment")
-            }
+        // It may be the one that deploys, unless a step of this pipeline did.
+        if status == "SUCCESS", failed.isEmpty, !steps.contains(where: \.failed),
+           let trigger = successes.first(where: \.job.unseen) ?? (passed.allSatisfy(\.builds) ? steps.first(where: \.job.unseen) : nil) {
+            return state("Passed", .none, "\(trigger.name) started a pipeline Verso can’t see")
         }
         if let step = passed.first {
             func isSamePlace(_ other: Step) -> Bool { passed.contains { $0.place == other.place } }
@@ -214,8 +217,9 @@ public struct Pin: Hashable, Codable, Sendable {
                 default: other.related && canBeSamePlace(other)
                 }
             }) {
-                if active.contains(status), ["CREATED", "SCHEDULED"].contains(missing.job.status) {
-                    return state("Deploying", .going, "\(missing.name) comes next", passed, at: step.job.finishedAt)
+                let runs = active.contains(missing.job.status)
+                if runs || active.contains(status) && ["CREATED", "SCHEDULED"].contains(missing.job.status) {
+                    return state("Deploying", .going, "\(missing.name) \(runs ? "is running" : "comes next")", passed, at: step.job.finishedAt)
                 }
                 let cancelled = missing.job.status.hasPrefix("CANCEL"), skipped = missing.job.status == "SKIPPED"
                 let why = cancelled ? "was cancelled" : skipped ? "was skipped" : "waits to be started"
@@ -226,6 +230,8 @@ public struct Pin: Hashable, Codable, Sendable {
             let trouble = steps.first(where: \.failed), build = passed.first { $0.builds && !$0.deploys }
             let note = trouble.map { "\($0.name) failed" } ?? build.map { "\($0.name) passed" } ?? deciding.first(where: \.waits).map { "\($0.name) waits to be started" } ?? ""
             let mark: State.Mark = status == "MANUAL" ? .waiting : active.contains(status) ? .going : .good
+            // An old GitLab doesn’t say which jobs are triggers.
+            if legacy, mark == .good { return status == "SUCCESS" ? state("Passed", .none, "This GitLab can’t confirm the deployment") : state("Failed", .bad, note) }
             return state("Deployed", mark, note, passed, at: step.job.finishedAt)
         }
         let alone = deciding.isEmpty
@@ -239,6 +245,7 @@ public struct Pin: Hashable, Codable, Sendable {
         if let step = before.first(where: { $0.waits && $0.builds && !$0.deploys }) ?? before.first(where: \.waits) {
             return state(alone ? "Waiting" : "Not deployed yet", .waiting, "\(step.name) waits to be started", deciding)
         }
+        if let step = deciding.first(where: { $0.job.status == "SCHEDULED" }) { return state("Not deployed yet", .waiting, "\(step.name) is scheduled", deciding) }
         if ["MANUAL", "SCHEDULED"].contains(status) { return state(alone ? "Waiting" : "Not deployed yet", .waiting, "", deciding) }
         if let step = skipped.first(where: { skipped in
             steps.contains { $0.deploys && !$0.plainDeploy && $0.place == skipped.place && $0.job.status == "SUCCESS" }

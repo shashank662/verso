@@ -294,12 +294,14 @@ struct GitLabTests {
         let server = try TestServer { _ in .text(Self.answer([])) }
         let clock = Clock(server)
         await clock.look()
-        func serve(_ status: String) {
+        // The parent finishes once and never changes again.
+        let justNow = (Date.now - 60).formatted(.iso8601)
+        func serve(_ status: String, finished: String = justNow, beside other: String = "") {
             server.answer { request in
-                if request.path.contains("recent") { return .text(Self.answer([Self.pipeline(7, "SUCCESS")])) }
+                if request.path.contains("recent") { return .text(Self.answer([Self.pipeline(7, "SUCCESS", finished: finished)])) }
                 #expect(request.path.contains("downstreamPipeline") && request.path.contains("kind"))
-                let next = status.isEmpty ? "null" : #"{"status":"\#(status)"}"#
-                return .text(#"{"data":{"p0":{"pipeline":{"id":"gid://gitlab/Ci::Pipeline/7","status":"SUCCESS","jobs":{"nodes":[{"name":"deploy-prod","status":"SUCCESS","kind":"BRIDGE","downstreamPipeline":\#(next)}]}}}}}"#)
+                let next = status.isEmpty ? "null" : #"{"status":"\#(status)"}"#, name = other.isEmpty ? "deploy-prod" : "trigger-e2e"
+                return .text(#"{"data":{"p0":{"pipeline":{"id":"gid://gitlab/Ci::Pipeline/7","status":"SUCCESS","jobs":{"nodes":[\#(other){"name":"\#(name)","status":"SUCCESS","kind":"BRIDGE","downstreamPipeline":\#(next)}]}}}}}"#)
             }
         }
         serve("MANUAL")
@@ -318,6 +320,19 @@ struct GitLabTests {
         serve("")
         let alert = await hidden.look().alert
         #expect(alert?.level == .info && alert?.title.contains("started a pipeline") == true)
+
+        // Nobody waits for ever for a pipeline that hangs, nor for tests that a finished deployment has started.
+        func first(_ serving: () -> Void) async -> AlertDraft? {
+            let clock = Clock(server)
+            server.answer { _ in .text(Self.answer([])) }
+            await clock.look()
+            serving()
+            return await clock.look().alert
+        }
+        let hangs = await first { serve("RUNNING", finished: (Date.now - GitLab.followUp - 60).formatted(.iso8601)) }
+        #expect(hangs?.title == "quiz: pipeline passed, still deploying to production" && hangs?.level == .info)
+        let there = await first { serve("RUNNING", beside: #"{"name":"deploy-prod","status":"SUCCESS","kind":"BUILD"},"#) }
+        #expect(there?.title == "quiz: deployed to production" && there?.level == .good)
     }
 
     @Test func asksForTheStepsOfFiveAtMost() throws {

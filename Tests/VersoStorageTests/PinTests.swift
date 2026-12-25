@@ -145,6 +145,43 @@ struct PinTests {
         #expect(state.word == "Not deployed" && state.mark == .bad)
     }
 
+    private func trigger(_ name: String, _ child: String? = nil) -> Pin.Job {
+        var job = step(name)
+        (job.kind, job.downstreamPipeline) = ("BRIDGE", child.map { .init(status: $0) })
+        return job
+    }
+
+    @Test func aTriggerSpeaksOnlyForWhatItStarted() {
+        let unseen = "started a pipeline Verso can’t see"
+        for (jobs, word, mark, note) in [
+            ([step("deploy-prod"), trigger("trigger-e2e")], "Deployed", Pin.State.Mark.good, ""),
+            ([step("deploy-prod"), trigger("trigger-e2e", "RUNNING")], "Deployed", .good, ""),
+            ([step("deploy-prod"), trigger("downstream")], "Deployed", .good, ""),
+            ([step("deploy-web-prod"), trigger("deploy-api-prod")], "Passed", .none, "deploy-api-prod " + unseen),
+            ([step("build-prod"), trigger("downstream")], "Passed", .none, "downstream " + unseen),
+            ([step("test"), trigger("downstream")], "Passed", .none, "downstream " + unseen),
+            ([trigger("trigger-deploy-prod", "SUCCESS")], "Deployed", .good, ""),
+            ([trigger("trigger-deploy-prod", "FAILED")], "Deploy failed", .bad, "trigger-deploy-prod failed"),
+            ([trigger("trigger-deploy-prod", "CREATED")], "Deploying", .going, ""),
+            ([trigger("deploy-prod", "SCHEDULED")], "Not deployed yet", .waiting, "deploy-prod is scheduled"),
+            ([step("deploy-prod"), trigger("warm-up-prod", "RUNNING")], "Deploying", .going, "warm-up-prod is running"),
+        ] {
+            let state = verdict(jobs)
+            #expect(state.word == word && state.mark == mark && state.note == note, "\(jobs.map(\.name)): \(state)")
+        }
+        // A deployment stays one when an unrelated step fails after it, whatever else was started.
+        let after = verdict([step("deploy-prod"), trigger("downstream"), step("e2e", "FAILED")], "FAILED")
+        #expect(after.word == "Deployed" && after.note == "e2e failed")
+    }
+
+    @Test func anOldGitLabNeverCallsAFailureADeployment() {
+        func old(_ jobs: [Pin.Job], _ status: String) -> Pin.State { Pin.judge(.init(status: status, jobs: .init(nodes: jobs)), legacy: true) }
+        let passed = old([step("deploy-prod")], "SUCCESS"), failed = old([step("deploy-prod"), step("e2e", "FAILED")], "FAILED")
+        #expect(passed.word == "Passed" && passed.mark == .none && passed.note == "This GitLab can’t confirm the deployment")
+        #expect(failed.word == "Failed" && failed.mark == .bad && failed.note == "e2e failed")
+        #expect(old([step("deploy-prod", "FAILED")], "FAILED").word == "Deploy failed")
+    }
+
     @Test func olderGitLabIsAskedOnlyOnceAboutTriggers() async throws {
         let server = try TestServer { request in
             if request.path.contains("downstreamPipeline") {

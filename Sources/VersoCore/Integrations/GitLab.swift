@@ -179,6 +179,8 @@ public enum GitLab {
     static let perLook = 20, stepsPerQuestion = 5
     /// Nobody waits longer than this for steps that don't come.
     static let patience: TimeInterval = 900
+    /// Nor longer than this for the pipeline that a trigger has started.
+    static let followUp: TimeInterval = 3600
 
     /// A finish beyond this check's limit waits too, but its clock only starts when we ask.
     static func waits(_ id: String, since: Date?, asked: Bool, served: Date, held: inout [String: Date]) -> Bool {
@@ -271,10 +273,11 @@ public enum GitLab {
         // A successful trigger can finish long before the deployment. Keep the parent's
         // finish new until there's a verdict, even when the parent itself never changes again.
         for (_, pipeline) in finished where pipeline.status == "SUCCESS" && pending.contains(pipeline.id) {
-            if steps[pipeline.id]?.jobs?.all.contains(where: { $0.kind == "BRIDGE" && (active.contains($0.outcome) || $0.outcome == "SCHEDULED") }) == true {
-                waiting.insert(pipeline.id)
-                running += 1
-            }
+            guard let known = steps[pipeline.id], let end = Forge.date(pipeline.finishedAt), served.timeIntervalSince(end) < followUp,
+                  known.jobs?.all.contains(where: { $0.kind == "BRIDGE" && (active.contains($0.outcome) || $0.outcome == "SCHEDULED") }) == true,
+                  Pin.judge(known).word != "Deployed" else { continue }
+            waiting.insert(pipeline.id)
+            running += 1
         }
         let legacy = needsOlderFields(server)
         let news = finished.filter { !waiting.contains($0.1.id) }.map { news(about: $1, in: $0, root, steps[$1.id], legacy: legacy) }
@@ -349,6 +352,7 @@ public enum GitLab {
         case ("Not deployed", _) where verdict?.mark == .bad, ("Failed", "SUCCESS"): (alert.title, alert.level) = ("\(name): \(note)", .warning)
         case ("Not deployed", "SUCCESS"): alert.title = "\(name): not deployed. \(note)"
         case ("Not deployed yet", _) where !note.isEmpty: alert.title = "\(name): \(note)"
+        case ("Deploying", "SUCCESS"): alert.title = "\(name): \(forge.run) passed, still deploying\(there)"
         case (_, "SUCCESS"): (alert.title, alert.level) = ("\(name): \(forge.run) passed", .good)
         case (_, "FAILED"): (alert.title, alert.level) = ("\(name): \(forge.run) failed", .warning)
         default: alert.title = "\(name): \(forge.run) waits for you to start the next step"
