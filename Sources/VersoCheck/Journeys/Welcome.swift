@@ -331,6 +331,7 @@ extension Drive {
         expect(await hands.sees("+2"), "and it says that there is more")
 
         // A reminder is about right now
+        typing = []
         let due = Date.now.addingTimeInterval(-30)
         store.addReminder(title: "Take the bread out", due: Due(due, hasTime: true, calendar: store.calendar))
         controller.lookAtClock(now: due.addingTimeInterval(-120)); controller.lookAtClock()
@@ -342,6 +343,7 @@ extension Drive {
             await words.click("Done", role: "AXButton")
         }
         await eventually("answered, the questions are back") { isBack() && store.reminders.isEmpty }
+        expect(typing == [setup], "the next Return belongs to the questions again")
         controller.wrapUp()
         expect(!setup.isOpen && controller.bubble?.isVisible == true && controller.notes.first?.isWrapUp == true, "nor does the question before leaving")
         controller.notes.first.map(controller.dismiss)

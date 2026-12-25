@@ -380,6 +380,7 @@ public final class Controller {
         showWelcome(false)
         leavingSetup?.orderOut(nil)
         leavingSetup = window
+        resumesTyping = false
         (welcome, model.remark) = (nil, nil)
         if let farewell { say(farewell) } else { showNote() }
         // It is still on its way back. After that, what it takes up is given back.
@@ -398,6 +399,7 @@ public final class Controller {
         }
         model.notesWaiting = open.count
         welcome.appear(at: Placement.speech(size: WelcomeView.size, speaker: iconWindow.anchor, in: area(for: iconWindow)).box, outOf: iconWindow.figure, accent: model.accent)
+        if resumesTyping { giveKeyboard(welcome); resumesTyping = false }
     }
 
     /// Something else takes the place over his head, or a hand has hold of him. `showNote` brings back what was there.
@@ -410,10 +412,6 @@ public final class Controller {
     /// Somebody goes through the setup with the keyboard, and only did something else in between. Without it, their next Return
     /// would end up in another app.
     private var resumesTyping = false
-    private func resumeTyping() {
-        if resumesTyping, let welcome, welcome.isOpen { giveKeyboard(welcome) }
-        resumesTyping = false
-    }
 
     /// Calls `apply` whenever one of these values changes, for as long as the app runs. Only what `read` looks at counts:
     /// whatever `apply` looks at besides does not wake it up. The observed objects keep both closures, so
@@ -719,7 +717,6 @@ public final class Controller {
         faceIcon()
         updatePill()
         showNote()
-        resumeTyping()
     }
 
     private func rememberPlace() {
@@ -1168,6 +1165,7 @@ public final class Controller {
     }
 
     private func hide(for time: Duration) {
+        resumesTyping = false
         closePanel()
         closeCapture()
         clearScenery()
@@ -1200,6 +1198,7 @@ public final class Controller {
         if settings { model.isSearching = false; model.showsSettings = true }
         else if alerts || ((tab == nil || tab == .watch) && model.alerts.contains(where: { !$0.seen })) { model.showAlerts() }
         else if let tab { model.show(tab) }
+        resumesTyping = false
         model.isOpen = true
         applyLook()
         // Not repeated after the panel closes, when it would be old news. The rest waits until then.
@@ -1336,7 +1335,6 @@ public final class Controller {
         updatePill()
         // Something may have been waiting for its place.
         showNote()
-        resumeTyping()
     }
 
     func showCapture(_ kind: AppModel.CaptureKind = .idea) {
@@ -1432,6 +1430,8 @@ public final class Controller {
         let isCovered = panel?.isOpen == true, isFree = capture?.isOpen != true && pill?.isOpen != true && iconWindow.isVisible && !iconWindow.icon.isHeld
         // While somebody is setting up, only what is about right now goes first. The rest is said afterwards.
         let open = open, next = open.first { isSettingUp ? $0.isUrgent : !isCovered || !$0.isAside }
+        // A reminder interrupts the questions even when somebody is typing through them.
+        if isSettingUp, isFree, next != nil, welcome?.isOpen == true { resumesTyping = welcome?.isKeyWindow == true }
         showWelcome(isSettingUp && isFree && next == nil)
         guard let note = next, isFree else { hideBubble(); return }
         model.notesWaiting = open.count - 1
