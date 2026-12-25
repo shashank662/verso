@@ -109,7 +109,11 @@ extension Store {
                 guard try db.run("UPDATE ideas SET done_at = NULL WHERE id = ? AND deleted_at IS NULL", entry.itemID) == 1 else { return false }
             case .reminder:
                 guard try db.first("SELECT origin FROM history WHERE id = ?", entry.id, map: { $0.text(0) }) != "repeating" else { return false }
-                guard try db.run("UPDATE reminders SET completed_at = NULL WHERE id = ? AND completed_at IS NOT NULL AND deleted_at IS NULL", entry.itemID) == 1 else { return false }
+                // With its task finished it would stay out of sight, so from now on it stands alone.
+                guard try db.run("""
+                    UPDATE reminders SET completed_at = NULL, issue_id = (SELECT id FROM issues WHERE id = reminders.issue_id AND completed_at IS NULL)
+                    WHERE id = ? AND completed_at IS NOT NULL AND deleted_at IS NULL
+                    """, entry.itemID) == 1 else { return false }
             case .issue:
                 guard let issue = issue(entry.itemID), issue.completedAt != nil else { return false }
                 let origin = try db.first("SELECT origin FROM history WHERE id = ?", entry.id) { Int($0.text(0)) } ?? nil

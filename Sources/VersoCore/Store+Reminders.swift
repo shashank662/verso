@@ -13,7 +13,8 @@ extension Store {
         }
     }
 
-    /// Even while the task is finished, its reminder follows the fields that were copied and left alone.
+    /// Even while the task is finished, its reminder follows the fields that were copied and left alone. One that was made to
+    /// repeat has a rhythm of its own.
     func updateReminders(for old: Issue, title: String, due: Due?, now: Date) throws -> Bool {
         let linked = "WHERE issue_id = ? AND deleted_at IS NULL AND completed_at IS NULL"
         var changed = 0
@@ -21,11 +22,12 @@ extension Store {
             changed += try db.run("UPDATE reminders SET title = ? \(linked) AND title = ?", "\(old.key) \(title)", old.id, "\(old.key) \(old.title)")
         }
         if let deadline = old.due, deadline != due {
+            let copied = linked + " AND due = ? AND repeats = 'never'"
             if let due {
                 let snooze = ReminderPlan.lateStart(of: due, now: now, calendar: calendar)
-                changed += try db.run("UPDATE reminders SET due = ?, snoozed_until = ? \(linked) AND due = ?", due.text, snooze, old.id, deadline.text)
+                changed += try db.run("UPDATE reminders SET due = ?, snoozed_until = ? \(copied)", due.text, snooze, old.id, deadline.text)
             } else {
-                changed += try db.run("UPDATE reminders SET deleted_at = ? \(linked) AND due = ?", now, old.id, deadline.text)
+                changed += try db.run("UPDATE reminders SET deleted_at = ? \(copied)", now, old.id, deadline.text)
             }
         }
         if changed > 0 { try loadReminders() }

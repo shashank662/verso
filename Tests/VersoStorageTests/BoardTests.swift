@@ -123,6 +123,18 @@ final class BoardTests: HomeTest {
         try expectScreenMatchesDisk(store)
     }
 
+    @Test func aReminderPutBackAfterItsTaskIsFinishedIsOnTheList() throws {
+        let store = try openStore(), id = try #require(store.addIssue(title: "Pack", project: store.projects[0].id))
+        for isFinished in [false, true] {
+            let ring = try #require(store.addReminder(title: "Bags \(isFinished)", issue: id))
+            store.completeReminder(ring)
+            if isFinished { store.finishIssue(id) }
+            #expect(store.putBack(try #require(store.history(kind: .reminder).first)))
+            #expect(store.reminders.first { $0.id == ring }.map { $0.issueID == (isFinished ? nil : id) } == true)
+        }
+        try expectScreenMatchesDisk(store)
+    }
+
     @Test func aTaskTakesItsReminderAlongUnlessEditedByHand() throws {
         let store = try openStore()
         let now = try #require(store.calendar.date(bySettingHour: 12, minute: 0, second: 0, of: thisSecond))
@@ -132,7 +144,8 @@ final class BoardTests: HomeTest {
         let ring = try #require(store.addReminder(title: "ME-1 Pack", due: due, issue: id))
         store.snooze(ring, until: now + 600)
         store.addReminder(title: "By hand", due: Due(now + days(2), hasTime: true, calendar: store.calendar), issue: id)
-        let other = try #require(store.reminders.first { $0.id != ring })
+        store.addReminder(title: "Every day", due: due, repeats: .daily, issue: id)
+        let others = store.reminders.filter { $0.id != ring }
         var calls = 0
         store.remindersChanged = { calls += 1 }
         task.title = " Unpack "
@@ -145,7 +158,7 @@ final class BoardTests: HomeTest {
         task.due = nil
         store.updateIssue(task)
         store.unfinishIssue(task)
-        #expect(store.reminders == [other])
+        #expect(others.count == 2 && store.reminders == others)
         try expectScreenMatchesDisk(store)
     }
 
