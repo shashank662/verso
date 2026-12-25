@@ -61,8 +61,6 @@ public final class Preferences {
 
     @ObservationIgnored private let store: Store
 
-    /// Everybody the icon can be, and who it is now. There is always at least one. Everything about a character is in one place,
-    /// so changing over is a single step that either happens or doesn't.
     /// Only a complete list is evidence that nobody owns a picture. This includes the
     /// single-character format, and a first launch interrupted before saving any settings.
     var knownPictures: Set<String>? {
@@ -81,6 +79,8 @@ public final class Preferences {
         } catch { return nil }
     }
 
+    /// Everybody the icon can be, and who it is now. There is always at least one. Everything about a character is in one place,
+    /// so changing over is a single step that either happens or doesn't.
     private(set) var personas: [Persona]
     private(set) var personaName: String
     var persona: Persona {

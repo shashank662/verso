@@ -9,6 +9,25 @@ extension Drive {
         for name in names { _ = try Sheets.save(sheet, folder.appending(path: "\(name).png")) }
     }
 
+    /// Limit only this process, while there is no controller running.
+    private static func outOfSpace(_ home: Home, gif: URL) async throws {
+        let sheet = home.root.appending(path: "done.png")
+        _ = try Sheets.save(Sheets.draw(4, 2, count: 7, size: CGSize(width: 2048, height: 1024)), sheet)
+        var old = rlimit()
+        guard getrlimit(RLIMIT_FSIZE, &old) == 0 else { return expect(false, "read the file size limit") }
+        let previous = signal(SIGXFSZ, SIG_IGN)
+        defer { signal(SIGXFSZ, previous) }
+        var small = rlimit(rlim_cur: 4000, rlim_max: old.rlim_max)
+        guard setrlimit(RLIMIT_FSIZE, &small) == 0 else { return expect(false, "limit the file size") }
+        defer { setrlimit(RLIMIT_FSIZE, &old) }
+        for (url, pose) in [(sheet, Pose.done), (gif, .idle)] {
+            let result = await Controller.importPicture(url, pose: pose, into: home.icon, background: .keep)
+            guard case .failure(.save) = result else { return expect(false, "a full disk gives a save error", "\(result)") }
+        }
+        let left = try FileManager.default.contentsOfDirectory(atPath: home.icon.path)
+        expect(left.isEmpty, "no partial pictures remain")
+    }
+
     private static func changingPictures() async throws {
         let controller = try await makeController(demo: false), prefs = controller.prefs, home = controller.store.home
         defer { finish(controller) }
@@ -16,6 +35,7 @@ extension Drive {
         prefs.wrapsUp = false
         let icon = controller.iconWindow.icon, gif = home.root.appending(path: "picture.gif")
         try Pictures.gif(at: gif)
+        try await outOfSpace(home, gif: gif)
         let folder = home.root.appending(path: "Extras", directoryHint: .isDirectory)
         try drawSheets(in: folder, ["done", "news"])
         controller.start()
@@ -27,6 +47,10 @@ extension Drive {
             !icon.showsTarget && prefs.iconFile != nil && !(icon.art is MascotLayer)
         }
         expect(prefs.poses["hello"] == nil && prefs.poses["done"] != nil && controller.notes.isEmpty, "only the last choice follows the folder, quietly")
+        // Follow the actual import path, which prepares Retina pictures even on the smaller screen.
+        let art = icon.art, width = (art.contents as! CGImage?)?.width ?? 0
+        icon.viewDidChangeBackingProperties()
+        expect(icon.art === art && art.contentsScale == 2 && Double(width) >= prefs.iconSize * 2 - 1, "a change of screen keeps the same sharp picture")
         let menu = icon.makeMenu().items.first { $0.title == "Character" }?.submenu
         guard let item = menu?.item(withTitle: Persona.restoreSpider) else { return expect(false, "the menu offers the spider") }
         _ = item.target?.perform(item.action)
