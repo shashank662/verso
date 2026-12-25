@@ -66,11 +66,11 @@ extension Drive {
         keychain.hold()
         let replace = Task { await model.save(other) }
         await eventually("the replacement is on its way") { keychain.waiting }
-        model.isOpen = false
+        model.cancelWatch()
         keychain.release()
-        expect(!(await replace.value) && model.editingWatch == other, "a closed panel keeps the draft")
+        expect(!(await replace.value) && model.editingWatch == nil, "Cancel takes a save back")
         expect(await model.headers(of: watch) == draft.headers, "and the old token stays")
-        model.isOpen = true
+        model.edit(other)
         keychain.hold()
         let retry = Task { await model.save(other) }
         await eventually("the replacement is being saved") { keychain.waiting }

@@ -28,6 +28,66 @@ final class WatchSetupTests {
 
     deinit { try? FileManager.default.removeItem(at: home.root) }
 
+    /// Takes until it is told to go on, like a Keychain that is busy.
+    private final class SlowSecrets: Secrets, Sendable {
+        let hold = DispatchSemaphore(value: 0)
+        func headers(for watch: Int, at address: String) -> [String: String]? { [:] }
+        func set(_ headers: [String: String], for watch: Int, at address: String) -> Bool { _ = hold.wait(timeout: .now() + 60); return true }
+    }
+
+    @Test(arguments: ["closed", "alerts", "typing", "cancelled"])
+    func aSaveIsOnlyTakenBackByTypingOnOrCancel(_ meanwhile: String) async throws {
+        let slow = SlowSecrets(), prefs = Preferences(store: store)
+        let model = AppModel(store: store, engine: WatchEngine(store: store, checker: Checker(wispr: home.root, mail: NoMail()), secrets: slow), prefs: prefs,
+                             voice: VoiceDesk(store: store, prefs: prefs), ask: AskDesk(store: store, prefs: prefs, line: DeadLine()),
+                             phone: PhoneDesk(line: NoPhone(), secrets: slow, saved: store.setting, save: store.set))
+        (model.tab, model.isOpen) = (.watch, true)
+        model.edit(WatchDraft(kind: .site))
+        model.editingWatch?.target = "https://one.example"
+        let draft = try #require(model.editingWatch)
+        let saving = Task { await model.save(draft) }
+        while store.watches.isEmpty { await Task.yield() }
+        switch meanwhile {
+        case "closed": model.isOpen = false
+        case "alerts": model.showAlerts()
+        case "typing": model.editingWatch?.name = "Another name"
+        default: model.cancelWatch()
+        }
+        slow.hold.signal()
+        let isKept = ["closed", "alerts"].contains(meanwhile)
+        #expect(await saving.value == isKept && store.watches.count == (isKept ? 1 : 0))
+        #expect(model.interruptedWatch == nil && (model.editingWatch?.name == "Another name") == (meanwhile == "typing"))
+        if meanwhile == "alerts" { #expect(model.watchPage == .alerts, "nobody is taken away from what they are reading") }
+    }
+
+    @Test func replacedDraftsCanBeExchanged() throws {
+        func fill(_ kind: WatchDraft.Kind, _ target: String) throws -> WatchDraft {
+            model.edit(WatchDraft(kind: kind))
+            model.editingWatch?.target = target
+            let draft = try #require(model.editingWatch)
+            model.showAlerts()
+            return draft
+        }
+        let first = try fill(.site, "https://a.example"), second = try fill(.feed, "https://b.example")
+        #expect(model.interruptedWatch == second)
+        for draft in [first, second, first] {
+            #expect(model.toast?.undo != nil)
+            model.undo()
+            #expect(model.interruptedWatch == draft)
+        }
+    }
+
+    @Test func anOpenMenuDoesNotBringBackOldSettings() throws {
+        let id = try #require(store.addWatch(name: "Before", source: .site(url: "https://example.test"), rule: .outage, headerVersion: 1))
+        let row = try #require(store.watches.first)
+        #expect(model.change(row) { ($0.name, $0.headerVersion) = ("After", 2) })
+        #expect(model.change(row) { $0.mutedUntil = Date(timeIntervalSince1970: 2_000_000_000) })
+        let now = try #require(store.watches.first)
+        #expect(now.name == "After" && now.headerVersion == 2 && now.mutedUntil != nil)
+        store.deleteWatch(id)
+        #expect(!model.change(row) { $0.mutedUntil = nil } && store.watches.isEmpty)
+    }
+
     @Test func undoRestoresTheWatchWithItsMuteAndEverythingItCollected() async throws {
         let address = "https://example.test"
         #expect(await model.watch(.gitlab, server: address, token: "sample"))

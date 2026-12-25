@@ -135,11 +135,7 @@ struct WatchRow: View {
         model.resumeAfterCrash == nil && !watch.source.isInstant && !watch.paused && (model.engine.waits(watch) == nil || model.rest(watch.source) != nil)
     }
 
-    private func pauseOrResume() {
-        guard var current = model.store.watches.first(where: { $0.id == watch.id }) else { return }
-        current.paused.toggle()
-        model.store.updateWatch(current)
-    }
+    private func pauseOrResume() { model.change(watch) { $0.paused.toggle() } }
 
     private var status: (color: Color, text: String) {
         if model.openingWatch == watch.id { return (Theme.ink2, "Opening…") }
@@ -213,11 +209,7 @@ struct WatchRow: View {
         .onHover { isHovering = $0 }
         .rowMenu("More for \(watch.name)") { menu }
         .popover(isPresented: $isEditingLabels, arrowEdge: .bottom) {
-            LabelEditor(labels: watch.labels, known: model.store.allLabels) { labels in
-                guard var current = model.store.watches.first(where: { $0.id == watch.id }) else { return false }
-                current.labels = labels
-                return model.store.updateWatch(current)
-            }
+            LabelEditor(labels: watch.labels, known: model.store.allLabels) { labels in model.change(watch) { $0.labels = labels } }
         }
         .onChange(of: watch.checkedAt, initial: true) { samples = watch.state.number == nil ? [] : model.store.samples(of: watch.id) }
         .accessibilityElement(children: .contain)
@@ -243,7 +235,7 @@ struct WatchRow: View {
         if let link = watch.source.link, let url = URL(string: link) {
             Button(url.isFileURL ? "Show in Finder" : "Open") { if url.isFileURL { NSWorkspace.shared.activateFileViewerSelecting([url]) } else { model.visit(url) } }
         }
-        if let muted = watch.mutedUntil, muted > model.now { Button("Unmute") { var changed = watch; changed.mutedUntil = nil; model.store.updateWatch(changed) } } else {
+        if let muted = watch.mutedUntil, muted > model.now { Button("Unmute") { model.change(watch) { $0.mutedUntil = nil } } } else {
             Button("Mute for 1 hour") { mute(3600) }
             Button("Mute for a day") { mute(86400) }
         }
@@ -251,7 +243,9 @@ struct WatchRow: View {
         Button("Stop watching", role: .destructive) { model.delete(watch) }
     }
 
-    private func mute(_ seconds: Double) { var changed = watch; changed.mutedUntil = .now.addingTimeInterval(seconds); model.store.updateWatch(changed); model.say("Still watching, but quietly") }
+    private func mute(_ seconds: Double) {
+        if model.change(watch, { $0.mutedUntil = .now.addingTimeInterval(seconds) }) { model.say("Still watching, but quietly") }
+    }
 }
 
 /// The last measurements as a line, with the latest marked.

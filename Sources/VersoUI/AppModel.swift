@@ -317,8 +317,10 @@ public final class AppModel {
     }
 
     func undo() {
-        toast?.undo?()
-        toast = nil
+        guard let used = toast else { return }
+        used.undo?()
+        // It may have offered the way back in turn.
+        if toast?.id == used.id { toast = nil }
     }
 
     func show(_ tab: Tab) {
@@ -631,11 +633,13 @@ public final class AppModel {
     func interruptWatch() {
         guard let draft = editingWatch else { return }
         defer { (editingWatch, watchBefore) = (nil, nil) }
-        guard draft != watchBefore else { return }
-        if let previous = interrupted {
-            say("Earlier watch draft replaced") { [weak self] in self?.interrupted = previous }
-        }
-        interrupted = (draft, watchBefore)
+        if draft != watchBefore { keep((draft, watchBefore)) }
+    }
+
+    /// There is room for one. Whichever goes can be exchanged for the other.
+    private func keep(_ next: (draft: WatchDraft, before: WatchDraft?)) {
+        if let previous = interrupted { say("Earlier watch draft replaced") { [weak self] in self?.keep(previous) } }
+        interrupted = next
     }
 
     func continueWatch() {
@@ -655,6 +659,7 @@ public final class AppModel {
     func cancelWatch() {
         guard let draft = editingWatch else { return }
         let before = watchBefore
+        if savingWatches.contains(draft.session) { cancelledWatches.insert(draft.session) }
         (editingWatch, watchBefore) = (nil, nil)
         guard draft != before else { return }
         say("Changes discarded") { [weak self] in
@@ -666,11 +671,20 @@ public final class AppModel {
 
     private static let watchChanged = "That watch changed. Open it again to see the latest settings."
     private(set) var savingWatches = Set<UUID>()
+    @ObservationIgnored private var cancelledWatches = Set<UUID>()
     private(set) var openingWatch: Int?
     private(set) var changingWatches = Set<Int>()
 
     /// Checks can finish during a Keychain command. Only an edit invalidates the request.
     private func unchanged(_ watch: Watch) -> Bool { store.watches.contains { $0.isSetUp(like: watch) } }
+
+    /// From how it is now. The menu of a row can stay open while something else changes the watch.
+    @discardableResult
+    func change(_ watch: Watch, _ edit: (inout Watch) -> Void) -> Bool {
+        guard var now = store.watches.first(where: { $0.id == watch.id }) else { return false }
+        edit(&now)
+        return store.updateWatch(now)
+    }
 
     /// The same tab can be showing a different draft, or a list behind Settings.
     private func watchPageStillHere() -> () -> Bool {
@@ -686,17 +700,22 @@ public final class AppModel {
     @discardableResult
     func save(_ draft: WatchDraft, activate: Bool = false) async -> Bool {
         guard let source = draft.source, let rule = draft.rule, savingWatches.insert(draft.session).inserted else { return false }
-        let stillHere = watchPageStillHere()
         var writing: Int?
         defer {
             savingWatches.remove(draft.session)
+            cancelledWatches.remove(draft.session)
             if let writing {
                 changingWatches.remove(writing)
                 if deferredRemoval.remove(writing) != nil { Task { await removeToken(writing) } }
             }
         }
+        // The panel may close and other pages may open while the Keychain thinks. Only typing on, or Cancel, takes it back.
+        let shown = editingWatch
+        func isWanted() -> Bool {
+            activate || !cancelledWatches.contains(draft.session) && (editingWatch?.session != draft.session || editingWatch == shown)
+        }
         func current(_ watch: Watch) -> Bool {
-            guard !Task.isCancelled, activate || stillHere() else { return false }
+            guard !Task.isCancelled, isWanted() else { return false }
             guard unchanged(watch) else {
                 store.problem = Self.watchChanged
                 return false
@@ -753,9 +772,10 @@ public final class AppModel {
             }
             guard saved, valid, !watch.paused || resume(id) else {
                 // A failed start (or failed rollback) leaves a paused row. The next click must edit it.
-                if !activate, unchanged(watch), editingWatch?.session == draft.session || editingWatch == nil && stillHere() {
-                    if editingWatch == nil { editingWatch = draft }
-                    editingWatch?.retryStarting(watch)
+                if !activate, unchanged(watch) {
+                    if editingWatch?.session == draft.session { editingWatch?.retryStarting(watch) }
+                    else if interrupted?.draft.session == draft.session { interrupted?.draft.retryStarting(watch) }
+                    else if editingWatch == nil { editingWatch = draft; editingWatch?.retryStarting(watch) }
                 }
                 return false
             }
@@ -766,7 +786,10 @@ public final class AppModel {
             reveal(&watchFilter, watch, labels: watch?.labels ?? [])
             happy([.guarding])
         }
-        if !activate { editingWatch = nil; watchPage = .list }
+        if !activate {
+            if editingWatch?.session == draft.session { (editingWatch, watchPage) = (nil, .list) }
+            if interrupted?.draft.session == draft.session { interrupted = nil }
+        }
         askToNotify()
         engine.checkAfterSave(id)
         return true
@@ -868,9 +891,8 @@ public final class AppModel {
 
     @discardableResult
     private func resume(_ id: Int) -> Bool {
-        guard var watch = store.watches.first(where: { $0.id == id }) else { return false }
-        watch.paused = false
-        return store.updateWatch(watch)
+        guard let watch = store.watches.first(where: { $0.id == id }) else { return false }
+        return change(watch) { $0.paused = false }
     }
 
     /// The request headers of a watch. nil when the Keychain can't be read right now.

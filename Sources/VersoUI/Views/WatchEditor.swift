@@ -73,8 +73,10 @@ struct WatchEditor: View {
     private func save() {
         let request = draft
         Task {
-            guard model.isOpen, model.tab == .watch, !model.showsSettings, !model.isSearching, model.editingWatch == request else { return }
-            if await model.save(request), request.id <= 0, let forge = request.source?.forge {
+            var isHere: Bool { model.isOpen && model.tab == .watch && !model.showsSettings && !model.isSearching }
+            guard isHere, model.editingWatch == request else { return }
+            // Whoever has gone elsewhere meanwhile stays there.
+            if await model.save(request), request.id <= 0, isHere, model.watchPage == .list, model.editingWatch == nil, let forge = request.source?.forge {
                 model.pickPipeline(request.source?.address, pipelines: forge == .gitlab)
             }
         }
