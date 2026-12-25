@@ -24,6 +24,14 @@ import VersoCore
     private(set) var busy = false
     private(set) var message = ""
     private(set) var shape = ""
+    /// Both Settings and the welcome window can disappear while someone is typing.
+    struct Draft {
+        var first: Date
+        var last: Date
+        var title = ""
+        var part = DayOff.Part.whole
+    }
+    var day: Draft?
     var input = ""
     var editing = false
     var connected: Bool { connection != nil }

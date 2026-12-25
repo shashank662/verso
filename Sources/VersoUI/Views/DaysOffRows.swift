@@ -5,26 +5,22 @@ struct DaysOffRows: View {
     let model: AppModel
     private enum Input { case title, company }
     @FocusState private var focused: Input?
-    @State private var adding = false
-    @State private var first = Date.now
-    @State private var last = Date.now
-    @State private var title = ""
-    @State private var part = DayOff.Part.whole
     @State private var count = 2
 
     var body: some View {
         @Bindable var prefs = model.prefs
+        @Bindable var desk = model.daysOff
         let today = Due(model.now, hasTime: false, calendar: model.calendar)
         let days = prefs.calendarChoices.daysOff.filter { $0.last >= today }.sorted { ($0.first, $0.title) < ($1.first, $1.title) }
         VStack(alignment: .leading, spacing: 5) {
             SettingRow(title: "Days off") {
                 if days.count > count { Button("Show more") { count += 8 }.accessibilityLabel("Show more days") }
                 else if count > 2 { Button("Show less") { count = 2 } }
-                if !adding {
-                    Button("Add…") { first = .now; last = first; adding = true }.accessibilityLabel("Add a day off")
+                if desk.day == nil {
+                    Button("Add…") { desk.day = .init(first: model.now, last: model.now) }.accessibilityLabel("Add a day off")
                 }
             }
-            if adding { editor }
+            if let day = Binding($desk.day) { editor(day, today: today) }
             ForEach(days.prefix(count), id: \.self) { day in
                 HStack(spacing: 6) {
                     Text(when(day)).font(Theme.smallStrong).fixedSize()
@@ -50,6 +46,7 @@ struct DaysOffRows: View {
         @Bindable var desk = model.daysOff
         if desk.editing && !desk.connected {
             field("Company address", text: $desk.input, input: .company).disabled(desk.busy)
+                .onSubmit { if desk.valid && !desk.busy { connect() } }
             HStack {
                 Text("Company name or full URL").font(Theme.small).foregroundStyle(Theme.ink2)
                 Spacer()
@@ -100,31 +97,34 @@ struct DaysOffRows: View {
         return day.part == .whole ? start : start + " · " + day.part.rawValue
     }
 
-    private var editor: some View {
+    private func editor(_ draft: Binding<DayOffDesk.Draft>, today: Due) -> some View {
+        let first = draft.wrappedValue.first, last = draft.wrappedValue.last
         let start = Due(first, hasTime: false, calendar: model.calendar), end = Due(last, hasTime: false, calendar: model.calendar)
-        let day = DayOff(start, through: end, title: title, part: start == end ? part : .whole)
+        let day = DayOff(start, through: end, title: draft.wrappedValue.title, part: start == end ? draft.wrappedValue.part : .whole)
+        let valid = day != nil && end >= today && end >= start
+        func save() {
+            if valid, let day, model.calendars.add(day) { model.daysOff.day = nil }
+        }
         return VStack(alignment: .leading, spacing: 8) {
-            field("Name of the day off", text: $title, input: .title)
+            field("Name of the day off", text: draft.title, input: .title).onSubmit(save)
             HStack {
-                DatePicker("First day", selection: $first, displayedComponents: .date)
-                    .onChange(of: first) { if last < first { last = first } }
-                DatePicker("Last day", selection: $last, displayedComponents: .date)
+                DatePicker("First day", selection: draft.first, displayedComponents: .date)
+                    .onChange(of: first) { if last < first { draft.last.wrappedValue = first } }
+                DatePicker("Last day", selection: draft.last, displayedComponents: .date)
             }.datePickerStyle(.field).font(Theme.small)
             HStack {
                 if start == end {
-                    Picker("Time off", selection: $part) {
+                    Picker("Time off", selection: draft.part) {
                         ForEach(DayOff.Part.allCases, id: \.self) { Text($0.rawValue) }
                     }.labelsHidden().fixedSize()
                 }
                 Spacer()
-                Button("Cancel") { adding = false; title = ""; part = .whole }
-                Button("Save day") {
-                    if let day, model.calendars.add(day) { adding = false; title = ""; part = .whole }
-                }.disabled(day == nil || end < Due(model.now, hasTime: false, calendar: model.calendar))
+                Button("Cancel") { model.daysOff.day = nil }
+                Button("Save day", action: save).disabled(!valid)
             }
-            if end < start || end < Due(model.now, hasTime: false, calendar: model.calendar) {
+            if end < start || end < today {
                 Text("Choose a last day on or after today and the first day.").font(Theme.small).foregroundStyle(Theme.late)
-            } else if day == nil && !title.isEmpty {
+            } else if day == nil {
                 Text("Give it a name of up to \(DayOff.titleLimit) letters.").font(Theme.small).foregroundStyle(Theme.late)
             }
         }.padding(10).background(Theme.raised, in: .rect(cornerRadius: 12))

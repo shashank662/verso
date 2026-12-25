@@ -5,6 +5,21 @@ import Testing
 
 /// Lines that aren't as wide as a number of pixels had notches in them on an ordinary display.
 @Suite("Outlines") struct OutlineTests {
+    @Test @MainActor func disabledButtonsLookDifferent() throws {
+        func picture(_ view: some View) throws -> Data {
+            let renderer = ImageRenderer(content: view.environment(\.accent, Accent()).padding(4))
+            renderer.scale = 2
+            return try #require(renderer.nsImage?.tiffRepresentation)
+        }
+        let button = Button("Save day") {}
+        for style in [QuietButtonStyle(), QuietButtonStyle(tint: Theme.late)] {
+            let quiet = button.buttonStyle(style)
+            #expect(try picture(quiet) != picture(quiet.disabled(true)))
+        }
+        let primary = button.buttonStyle(PrimaryButtonStyle())
+        #expect(try picture(primary) != picture(primary.disabled(true)))
+    }
+
     @Test func wholePixels() {
         let widths = [0.5, 1, 1.4, 1.5, 2.5]
         #expect(widths.map { whole($0, at: 1) } == [1, 1, 1, 1, 2])

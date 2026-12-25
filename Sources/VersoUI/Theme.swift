@@ -204,15 +204,16 @@ struct Field: View {
 }
 
 struct QuietButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
     var tint = Theme.ink
     @State private var isHovering = false
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(tint)
+            .foregroundStyle(isEnabled ? tint : Theme.ink3)
             .padding(.horizontal, 12).frame(height: 28)
             // Filled like the chips. On clear glass an outline alone can hardly be seen.
-            .background(configuration.isPressed || isHovering ? Theme.hover : Theme.raised, in: .capsule)
+            .background(isEnabled && (configuration.isPressed || isHovering) ? Theme.hover : Theme.raised, in: .capsule)
             .overlay(Capsule(style: .circular).strokeBorder(Theme.line))
             .contentShape(.capsule)
             .onHover { isHovering = $0 }

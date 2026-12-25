@@ -106,7 +106,26 @@ extension Drive {
         expect(hands.find("Skip", role: "AXButton") == nil && hands.find("Start", role: "AXButton") != nil && hands.find("Page \(pages.count) of \(pages.count)") != nil, "nor anything after the last")
         for number in (1..<pages.count).reversed() { await click("Back", controller); await turned(to: number, controller, "Back goes back to page \(number)"); look() }
         expect(places.count == 3 && places.values.allSatisfy { $0.count == 1 }, "and the buttons never move", "\(places)")
-        for number in 2...pages.count { await click("Next", controller); await turned(to: number, controller, "(on to page \(number))") }
+        for number in 2...pages.count {
+            await click("Next", controller)
+            await turned(to: number, controller, "(on to page \(number))")
+            if number == 4 {
+                let portal = PretendPortal()
+                controller.model.daysOff.source = portal
+                await hands.click("Add a day off")
+                await hands.click("Name of the day off")
+                _ = await hands.ready(with: "")
+                await hands.type("A long weekend")
+                await hands.press("\r", code: 36)
+                await eventually("Return saves the day without leaving the page") { page(controller) == 4 && controller.prefs.calendarChoices.daysOff.first?.title == "A long weekend" }
+                await hands.click("Connect greytHR")
+                await hands.click("Company address")
+                _ = await hands.ready(with: "")
+                await hands.type("example")
+                await hands.press("\r", code: 36)
+                await eventually("Return signs in without leaving the page") { page(controller) == 4 && portal.reads == 1 }
+            }
+        }
         // What is said there is how it is
         expect(await hands.sees("⌃⌥⌘N writes something down from any app."), "the shortcut is the one that is set")
         controller.prefs.shortcuts["capture"] = Shortcut(keyCode: 40, modifiers: NSEvent.ModifierFlags([.control, .option]).rawValue)

@@ -2,7 +2,7 @@ import AppKit
 @testable import VersoCore
 @testable import VersoUI
 
-@MainActor private final class PretendPortal: DayOffSource {
+@MainActor final class PretendPortal: DayOffSource {
     var reads = 0, expired = false
     func address(_ input: String) -> URL? { GreytHR().address(input) }
     func read(_ company: URL, session: [String: String]?) async throws -> DayOffReport {
@@ -48,9 +48,16 @@ extension Drive {
         expect(await hands.click("Add a day off"), "adding a day without connecting anything")
         expect(await hands.click("Name of the day off"), "there is a field for the name")
         _ = await hands.ready(with: "")
+        await hands.press("\r", code: 36)
+        expect(prefs.calendarChoices.daysOff.isEmpty && hands.find("Give it a name") != nil, "an empty name has an explanation")
         await hands.type("A long weekend")
+        model.show(.ideas)
+        await pause(300)
+        model.showsSettings = true
+        guard let field = await hands.waitFor("A long weekend") else { return expect(false, "the unfinished day survives a look at Ideas") }
+        await hands.click(field.label.isEmpty ? "A long weekend" : field.label)
         await pictures("editor")
-        expect(await hands.click("Save day"), "saving a day by hand")
+        await hands.press("\r", code: 36)
         await eventually("the day is there") { prefs.calendarChoices.daysOff.first?.title == "A long weekend" }
         expect(model.rest(.wispr) != nil && model.rest(.site(url: "https://example.invalid")) == nil, "meeting notes rest and sites carry on")
         let git = PretendGitLab(), desk = try git.connect(controller), pin = git.pin(0)
@@ -70,7 +77,7 @@ extension Drive {
         _ = await hands.ready(with: "")
         await hands.type("example")
         await pictures("connect")
-        expect(await hands.click("Sign in", role: "AXButton"), "signing in through the stand-in")
+        await hands.press("\r", code: 36)
         await eventually("one complete look") { portal.reads == 1 && model.daysOff.connected && prefs.calendarChoices.daysOff.count == 2 }
         expect(await hands.sees("Connected, looked today"), "the time of the last visit")
         await pictures("connected")
