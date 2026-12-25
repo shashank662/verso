@@ -240,7 +240,8 @@ struct AnswerText: View {
     @State private var isOpen = false
 
     var body: some View {
-        let preview = text.rowPreview
+        // An answer is there to be read, so only one far longer than assistants write is cut.
+        let preview = text.cut(to: 20_000)
         VStack(alignment: .leading, spacing: 7) {
             // While an answer grows, only its last part changes.
             let blocks = Markdown.blocks(isOpen ? text : preview)

@@ -129,7 +129,7 @@ struct IdeaRow: View {
                 .takesFocus($isFocused) { isSettled = true }
         } else if !idea.body.isEmpty {
             let preview = idea.body.rowPreview
-            let isLong = preview.count > 420 || preview.count(where: \.isNewline) >= 6
+            let isLong = preview.count > 420 || preview.count(where: \.isNewline) > 6
             Text(Self.linked(isOpen ? idea.body : preview)).font(Theme.body).lineSpacing(2.5).lineLimit(isOpen || !isLong ? nil : 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)

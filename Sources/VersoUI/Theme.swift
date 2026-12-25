@@ -590,8 +590,10 @@ struct LabelButton: View {
 extension String {
     /// Line limits do not stop SwiftUI from measuring the whole string. Older notes and transcripts
     /// can be much longer than the part that fits in a row.
-    var rowPreview: String {
-        let head = unicodeScalars.prefix(1_500)
+    var rowPreview: String { cut(to: 1_500) }
+
+    func cut(to limit: Int) -> String {
+        let head = unicodeScalars.prefix(limit)
         return head.endIndex == endIndex ? self : String(head) + "…"
     }
 }
@@ -712,7 +714,7 @@ extension View {
     func keepsText(_ text: String, when isFocused: Bool) -> some View {
         task(id: isFocused) {
             guard isFocused, !text.isEmpty else { return }
-            // Wait for the field editor only. Once it is there, a fresh selection belongs to the user.
+            // macOS does it once. Whatever is selected after that was selected by hand.
             for wait in [0, 25, 60] {
                 try? await Task.sleep(for: .milliseconds(wait))
                 if Task.isCancelled || Keyboard.unselect(text) { break }
@@ -767,12 +769,13 @@ enum Feel {
 /// The few things about typing that SwiftUI leaves to AppKit.
 @MainActor
 enum Keyboard {
-    /// Clears the selection in the field that holds exactly this text, if all of it is selected.
+    /// Clears the selection in the field that holds exactly this text, if all of it is selected. Returns whether it was.
     static func unselect(_ text: String) -> Bool {
         for window in NSApp.windows where ((window as? FloatingPanel)?.isOpen ?? window.isVisible) {
             guard let field = window.firstResponder as? NSTextView, field.string == text else { continue }
             let length = (text as NSString).length
-            if length > 0, field.selectedRange() == NSRange(location: 0, length: length) { field.setSelectedRange(NSRange(location: length, length: 0)) }
+            guard length > 0, field.selectedRange() == NSRange(location: 0, length: length) else { continue }
+            field.setSelectedRange(NSRange(location: length, length: 0))
             return true
         }
         return false
