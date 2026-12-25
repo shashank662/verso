@@ -413,7 +413,7 @@ public struct QuickParse {
             (#"(?:the\s(?=\d+[snrt]))?(\d{1,2})(?:st|nd|rd|th)?[\s-](?:of\s)?\#(Self.month)(?:,?[\s-](20\d\d))?"#, "", { named($0[1], $0[2], $0[3]) }),
             (#"\#(Self.month)[\s-](\d{1,2})(?:st|nd|rd|th)?(?:,?\s(20\d\d))?\#(isHowMuch)"#, "", { named($0[2], $0[1], $0[3]) }),
             // Support that is there "24/7" is not a date.
-            (#"\#(isWhere)(?!24/7)(\d{1,2})/(\d{1,2})(?:/(\d{4}|\d{2}))?\#(isHowMuch)"#, "", { inOrder($0[1], $0[2], year: $0[3]) }),
+            (#"\#(isWhere)(?!24/7(?!/\d))(\d{1,2})/(\d{1,2})(?:/(\d{4}|\d{2}))?\#(isHowMuch)"#, "", { inOrder($0[1], $0[2], year: $0[3]) }),
             (#"(?:the\s)?\#(Self.nth)(?:\sof)?\s(this|next|the)\smonth"#, "", { groups in
                 let month = groups[2] == "next" ? today.adding(months: 1, calendar: calendar) : today
                 return groups[2] == "next" ? valid(String(month.year), String(month.month), groups[1]) : upcoming(day: groups[1], month: nil)
