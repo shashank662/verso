@@ -24,7 +24,8 @@ struct CalendarRows: View {
             }
             // Private mail waits for the end of work as well, whether or not there are calendars.
             let hasCalendars = desk.access == .full && !desk.accounts.isEmpty
-            if hasCalendars || model.hasTimedWatches { WorkHours(model: model) }
+            WorkHours(model: model)
+            DaysOffRows(model: model)
             if hasCalendars { HowEarly(model: model) }
         }
         // Somebody may just have been to System Settings. This page outlives the window for a while, so it looks each time that opens.

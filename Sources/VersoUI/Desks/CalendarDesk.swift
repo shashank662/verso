@@ -49,6 +49,7 @@ final class CalendarDesk {
 
     @ObservationIgnored private let store: Store
     @ObservationIgnored private let prefs: Preferences
+    @ObservationIgnored private var holidays: [(account: String, day: DayOff)] = []
     @ObservationIgnored private var occasions: [Occasion] = []
     /// The day and the time zone they were read for. nil when they have to be read again in any case.
     @ObservationIgnored private var readFor: String?
@@ -101,11 +102,21 @@ final class CalendarDesk {
         let mine = round, now = clock(), calendar = store.calendar, place = place
         let access = await source.access()
         let found = access == .full ? await source.look(in: Occasion.windows(from: now, calendar: calendar)) : ([], [])
-        let events = found.1, occasions = await Task.detached(priority: .utility) { Occasion.all(in: events, now: now, calendar: calendar) }.value
+        let events = found.1
+        let (occasions, days) = await Task.detached(priority: .utility) {
+            let end = Occasion.windows(from: now, calendar: calendar).first?.end ?? now
+            let days = events.lazy.filter { $0.start < end }.compactMap { event in
+                DayOff(event: event, calendar: calendar).map { (event.account, $0) }
+            }.prefix(DayOff.limit + 1)
+            return (Occasion.all(in: events, now: now, calendar: calendar), Array(days))
+        }.value
         // Something newer is on its way, or it is read again later.
-        guard mine == round, !isStopped, !isAsleep else { return }
+        guard mine == round, !isStopped, !isAsleep, place == self.place else { keepUp(); return }
         (readFor, readAt) = (place, .now)
-        if access == .full { prefs.calendarChoices.recognise(found.0) }
+        holidays = days
+        var choices = prefs.calendarChoices
+        if access == .full { choices.recognise(found.0) }
+        save(choices)
         let isLost = access != .full && prefs.readsCalendars && prefs.calendarChoices.accounts.values.contains { $0.profile != nil }
         prefs.readsCalendars = access == .full
         if access != self.access || found.0 != accounts || occasions != self.occasions {
@@ -152,10 +163,43 @@ final class CalendarDesk {
             if all[account.id] == nil { all = all.filter { id, choice in accounts.contains { $0.id == id } || !choice.mayBe(account) } }
             all[account.id] = .init(account, profile, saysEverything: all[account.id]?.saysEverything ?? false)
         }
-        prefs.calendarChoices.accounts = all
+        var choices = prefs.calendarChoices
+        choices.accounts = all
+        save(choices)
     }
 
-    func forget(_ id: String) { prefs.calendarChoices.accounts[id] = nil }
+    func forget(_ id: String) {
+        var choices = prefs.calendarChoices
+        choices.accounts[id] = nil
+        save(choices)
+    }
+
+    private func save(_ new: CalendarChoices) {
+        var choices = new
+        let today = Due(clock(), hasTime: false, calendar: store.calendar)
+        choices.forgetOldDays(at: clock(), calendar: store.calendar)
+        let past = choices.daysOff.filter { $0.source == .calendar && $0.last < today }
+        let days = holidays.filter { choices.accounts[$0.account]?.profile == .work }.map(\.day)
+        guard holidays.count <= DayOff.limit, choices.replace(.calendar, with: past + days) else {
+            store.problem = "There are too many days off to read. Verso can keep \(DayOff.limit)."
+            return
+        }
+        prefs.saveCalendar(choices)
+    }
+
+    func add(_ day: DayOff) -> Bool {
+        var choices = prefs.calendarChoices
+        choices.forgetOldDays(at: clock(), calendar: store.calendar)
+        if !choices.daysOff.contains(day) { choices.daysOff.append(day) }
+        return prefs.saveCalendar(choices)
+    }
+
+    func remove(_ day: DayOff) {
+        var choices = prefs.calendarChoices
+        choices.daysOff.removeAll { $0 == day }
+        if day.source == .calendar && !choices.dismissedDays.contains(day) { choices.dismissedDays.append(day) }
+        prefs.saveCalendar(choices)
+    }
 
     // MARK: What to say
 
@@ -281,7 +325,7 @@ actor SystemCalendars: CalendarSource {
         guard let start = event.startDate, let calendar = event.calendar, let account = calendar.source?.sourceIdentifier else { return nil }
         // Called off, or turned down by the user.
         if event.status == .canceled || event.hasAttendees && event.attendees?.contains(where: { $0.isCurrentUser && $0.participantStatus == .declined }) == true { return nil }
-        return CalendarEvent(id: event.calendarItemExternalIdentifier ?? event.eventIdentifier ?? "", title: event.title ?? "", start: start, isAllDay: event.isAllDay,
+        return CalendarEvent(id: event.calendarItemExternalIdentifier ?? event.eventIdentifier ?? "", title: event.title ?? "", start: start, end: event.endDate, isAllDay: event.isAllDay,
                              isYearly: event.hasRecurrenceRules && event.recurrenceRules?.contains { $0.frequency == .yearly && $0.interval == 1 } == true,
                              account: account, calendar: calendar.title, isFromBirthdays: calendar.type == .birthday)
     }

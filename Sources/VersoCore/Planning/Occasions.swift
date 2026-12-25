@@ -35,6 +35,8 @@ public struct CalendarEvent: Hashable, Sendable {
     public var title: String
     /// For one that takes all day, when that day starts.
     public var start: Date
+    /// Exclusive, as in EventKit.
+    public var end: Date?
     public var isAllDay: Bool
     public var isYearly: Bool
     /// The id of the account, and the name of the calendar.
@@ -42,7 +44,8 @@ public struct CalendarEvent: Hashable, Sendable {
     /// macOS makes a calendar of its own from the dates of birth in Contacts.
     public var isFromBirthdays: Bool
 
-    public init(id: String, title: String, start: Date, isAllDay: Bool = false, isYearly: Bool = false, account: String, calendar: String = "", isFromBirthdays: Bool = false) {
+    public init(id: String, title: String, start: Date, end: Date? = nil, isAllDay: Bool = false, isYearly: Bool = false, account: String, calendar: String = "", isFromBirthdays: Bool = false) {
+        self.end = end
         (self.id, self.title, self.start, self.isAllDay, self.isYearly) = (id, title, start, isAllDay, isYearly)
         (self.account, self.calendar, self.isFromBirthdays) = (account, calendar, isFromBirthdays)
     }
@@ -79,6 +82,9 @@ public struct CalendarChoices: Codable, Hashable, Sendable {
     public var ahead = 1
     /// How many minutes before an event.
     public var lead = 10
+    public var daysOff: [DayOff] = []
+    public var dismissedDays: [DayOff] = []
+    public var restsOnDaysOff = true
 
     public init() {}
 
@@ -97,6 +103,17 @@ public struct CalendarChoices: Codable, Hashable, Sendable {
         let saved = try decoder.container(keyedBy: CodingKeys.self)
         func read<T: Decodable>(_ key: CodingKeys, _ usual: T, _ isFine: (T) -> Bool = { _ in true }) -> T { (try? saved.decode(T.self, forKey: key)).flatMap { isFine($0) ? $0 : nil } ?? usual }
         func isTime(_ minutes: Int) -> Bool { (0..<24 * 60).contains(minutes) }
+        func days(_ key: CodingKeys) -> [DayOff] {
+            guard var list = try? saved.nestedUnkeyedContainer(forKey: key), let count = list.count, count <= DayOff.limit else { return [] }
+            var known = Set<DayOff>()
+            return (0..<count).compactMap { _ in
+                guard let item = try? list.superDecoder(), let day = try? DayOff(from: item), known.insert(day).inserted else { return nil }
+                return day
+            }
+        }
+        daysOff = days(.daysOff)
+        dismissedDays = days(.dismissedDays).filter { $0.source == .calendar }
+        restsOnDaysOff = read(.restsOnDaysOff, true)
         accounts = read(.accounts, accounts)
         workdays = read(.workdays, workdays) { $0.isSubset(of: 1...7) }
         (from, until, free) = (read(.from, from, isTime), read(.until, until, isTime), read(.free, free, isTime))
@@ -106,13 +123,6 @@ public struct CalendarChoices: Codable, Hashable, Sendable {
 
     /// Without a day for it, or when it ends the moment it starts, there is no work.
     public var hasWork: Bool { from != until && !workdays.isEmpty }
-
-    /// When work starts and ends that begins on this day.
-    func hours(on day: Due, _ calendar: Calendar) -> Range<Date>? {
-        guard hasWork, workdays.contains(calendar.component(.weekday, from: day.startOfDay(calendar: calendar))) else { return nil }
-        let start = day.at(from, calendar), end = (until > from ? day : day.adding(days: 1, calendar: calendar)).at(until, calendar)
-        return start < end ? start..<end : nil    // all of it can fall into an hour that a clock change leaves out
-    }
 }
 
 extension Due {

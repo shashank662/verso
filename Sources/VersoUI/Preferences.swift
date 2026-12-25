@@ -189,7 +189,23 @@ public final class Preferences {
     var skippedDays: Set<String> { didSet { save("days.skipped", skippedDays.sorted()) } }
 
     /// Whose calendar is whose, when work is, and what to hear about.
-    var calendarChoices: CalendarChoices { didSet { if calendarChoices != oldValue { save("calendar.choices", calendarChoices) } } }
+    private var choices: CalendarChoices
+    var calendarChoices: CalendarChoices {
+        get { choices }
+        set { _ = saveCalendar(newValue) }
+    }
+
+    /// Only update the screen after the whole change has reached the disk.
+    @discardableResult func saveCalendar(_ new: CalendarChoices, togetherWith other: [(String, String?)] = []) -> Bool {
+        if new == choices && other.isEmpty { return true }
+        guard new.daysOff.count <= DayOff.limit, new.dismissedDays.count <= DayOff.limit, let text = encoded(new) else {
+            store.problem = "There’s room for \(DayOff.limit) days off. Remove one and try again."
+            return false
+        }
+        guard store.setTogether([("calendar.choices", text)] + other) else { return false }
+        if choices != new { choices = new }
+        return true
+    }
     /// They could be read the last time, so somebody may count on hearing about birthdays.
     var readsCalendars: Bool { didSet { if readsCalendars != oldValue { store.set("calendar.read", readsCalendars ? "1" : "0") } } }
     /// The profile somebody picked by hand. It only counts on that day.
@@ -272,7 +288,7 @@ public final class Preferences {
         dressesUp = flag("days.dress", true)
         celebratedDay = store.setting("days.last") ?? ""
         skippedDays = decoded("days.skipped") ?? []
-        calendarChoices = decoded("calendar.choices") ?? CalendarChoices()
+        choices = decoded("calendar.choices") ?? CalendarChoices()
         readsCalendars = flag("calendar.read", false)
         dayProfile = decoded("calendar.profile")
         heard = decoded("calendar.heard") ?? [:]

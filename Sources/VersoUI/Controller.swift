@@ -640,6 +640,7 @@ public final class Controller {
         let day = Due(now, hasTime: false, calendar: calendar).text
         guard day != lastTidyDay else { return }
         lastTidyDay = day
+        prefs.calendarChoices.forgetOldDays(at: now, calendar: calendar)
         store.tidy()
         let home = store.home
         Task.detached(priority: .background) { [weak self] in
@@ -1805,7 +1806,7 @@ public final class Controller {
         var next = min(ReminderPlan.nextChange(for: store.reminders, issues: store.issues, now: .now, calendar: store.calendar), rings.first?.date ?? .distantFuture)
         // One that came due a moment ago, just before its timer. The new timer must not skip it.
         if let due = ReminderPlan.rings(for: store.reminders, now: min(lastLook, .now), calendar: store.calendar, limit: 1).first, due.date <= .now { next = .now }
-        if prefs.wrapsUp { next = min(next, WrapUp.next(after: .now, minutes: prefs.wrapUpMinutes, handled: prefs.wrappedUpDay, snoozedUntil: wrapUpSnooze, calendar: store.calendar)) }
+        if prefs.wrapsUp { next = min(next, WrapUp.next(after: .now, minutes: prefs.wrapUpMinutes, handled: prefs.wrappedUpDay, snoozedUntil: wrapUpSnooze, calendar: store.calendar, choices: prefs.calendarChoices)) }
         next = min(next, model.calendars.next(showing: notes.flatMap(\.mentions)), model.nextTurn)
         ringTimer?.invalidate()
         let timer = Timer(fire: next.addingTimeInterval(0.2), interval: 0, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.lookAtClock() } }
@@ -1850,8 +1851,8 @@ public final class Controller {
         if now < lastLook { rememberNotes(until: now) }
         lastLook = now
         // Yesterday's question does not carry over into a new day.
-        if notes.contains(where: \.isWrapUp), prefs.wrappedUpDay != WrapUp.day(now, store.calendar) { notes.removeAll { $0.isWrapUp }; showNote() }
-        if prefs.wrapsUp, isHere(), WrapUp.isTime(now: now, minutes: prefs.wrapUpMinutes, handled: prefs.wrappedUpDay, snoozedUntil: wrapUpSnooze, calendar: store.calendar) {
+        if notes.contains(where: \.isWrapUp), prefs.wrappedUpDay != WrapUp.day(now, store.calendar) || WrapUp.skips(now, store.calendar, prefs.calendarChoices) { notes.removeAll { $0.isWrapUp }; showNote() }
+        if prefs.wrapsUp, isHere(), WrapUp.isTime(now: now, minutes: prefs.wrapUpMinutes, handled: prefs.wrappedUpDay, snoozedUntil: wrapUpSnooze, calendar: store.calendar, choices: prefs.calendarChoices) {
             wrapUpSnooze = nil
             // Already done for today: nothing to ask.
             if model.openToday(at: now).isEmpty { prefs.wrappedUpDay = WrapUp.day(now, store.calendar) } else { wrapUp(now: now) }
@@ -1887,6 +1888,11 @@ public final class Controller {
         let isClear = model.openToday(at: now).isEmpty
         var note = SpeechNote(title: isClear ? "Nothing left open" : "Logging out?", text: isClear ? "" : "Check and close out your tasks before leaving.", lasts: isClear ? 4 : nil, isWrapUp: true)
         if !isClear {
+            let tomorrow = Due(now, hasTime: false, calendar: store.calendar).adding(days: 1, calendar: store.calendar)
+            if let off = prefs.calendarChoices.daysOff.first(where: { $0.includes(tomorrow) && $0.part == .whole }) {
+                let name = tomorrow.date(calendar: store.calendar).formatted(Date.FormatStyle(calendar: store.calendar, timeZone: store.calendar.timeZone).weekday(.wide))
+                note.text += " \(name) is off: \(WatchJudge.clip(off.title, to: 40))."
+            }
             note.choices = [
                 .init(title: "I’m done for today", isMain: true) {},
                 .init(title: "In 15 minutes") { [weak self] in

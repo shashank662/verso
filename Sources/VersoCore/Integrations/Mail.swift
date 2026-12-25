@@ -140,8 +140,8 @@ extension CalendarChoices {
         if let chosen { return chosen == profile ? nil : today.adding(days: 1, calendar: calendar).startOfDay(calendar: calendar) }
         // Where there is no time for work, there is no reason to wait for one or the other.
         guard hasWork else { return nil }
-        let shifts = (-1...8).compactMap { hours(on: today.adding(days: $0, calendar: calendar), calendar) }
-        guard let shift = shifts.first(where: { $0.contains(now) }) else { return profile == .personal ? nil : shifts.map(\.lowerBound).filter { $0 > now }.min() }
+        let shifts = (-1...0).compactMap { hours(on: today.adding(days: $0, calendar: calendar), calendar) }
+        guard let shift = shifts.first(where: { $0.contains(now) }) else { return profile == .personal ? nil : nextShift(after: now, calendar: calendar) }
         return profile == .work ? nil : shift.upperBound
     }
 }

@@ -54,6 +54,38 @@ private struct Seeded: RandomNumberGenerator {
     private var wait: Double { desk.next(showing: shown.flatMap { $0 }).timeIntervalSinceNow }
     private var isNow: Bool { wait <= 0 }
 
+    @Test func workDaysCanBeDismissed() async throws {
+        now = at("2026-12-22T10:00")
+        await source.put([event("Leave", "2026-12-22"), event("PTO", "2026-12-23", in: Source.job)])
+        await desk.look()
+        let off = try #require(prefs.calendarChoices.daysOff.first)
+        #expect(prefs.calendarChoices.daysOff == [off] && off.title == "PTO")
+        desk.claim([Source.job], .personal)
+        #expect(prefs.calendarChoices.daysOff.isEmpty)
+        desk.claim([Source.job], .work)
+        #expect(prefs.calendarChoices.daysOff == [off])
+        desk.remove(off)
+        await desk.look()
+        #expect(prefs.calendarChoices.daysOff.isEmpty)
+        let again = Preferences(store: store)
+        #expect(again.calendarChoices.dismissedDays == [off] && again.calendarChoices.daysOff.isEmpty)
+        try store.db.run("CREATE TRIGGER fail BEFORE INSERT ON settings BEGIN SELECT RAISE(ABORT,'full'); END")
+        #expect(!desk.add(off) && prefs.calendarChoices.daysOff.isEmpty && store.problem != nil)
+    }
+
+    @Test func evenings() throws {
+        var choices = CalendarChoices()
+        let day = try #require(Due(text: "2026-12-23"))
+        choices.daysOff = [try #require(DayOff(day, through: day, title: "Leave", part: .second))]
+        func asks(_ date: String) -> Bool {
+            WrapUp.isTime(now: at(date), minutes: 19 * 60, handled: "", snoozedUntil: nil, calendar: store.calendar, choices: choices)
+        }
+        #expect(asks("2026-12-22T19:00") && !asks("2026-12-23T19:00") && asks("2026-12-24T19:00"))
+        #expect(WrapUp.next(after: at("2026-12-22T20:00"), minutes: 19 * 60, handled: "", snoozedUntil: nil, calendar: store.calendar, choices: choices) == at("2026-12-24T19:00"))
+        choices.daysOff = [try #require(DayOff(day, through: day, title: "Leave", part: .first))]
+        #expect(asks("2026-12-23T19:00"))
+    }
+
     @Test func itWaitsForExactlyWhatChanges() async {
         // Nothing at all for work, so whatever has to go leaves nothing in its place. 22 December is a Tuesday.
         await source.put([event("Om bday", "2026-12-22"), event("Physio", "2026-12-22T09:35")])
