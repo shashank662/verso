@@ -425,6 +425,7 @@ extension Drive {
         icon.icon.point(at: false)
         controller.perform([.strike], else: nil)
         await eventually("(performing)") { icon.isPerforming }
+        expect(icon.playing?.frames.scale == 2, "a move keeps Retina detail across displays")
         expect(abs((icon.stage?.opacity ?? 0) - 0.4) < 0.01, "an animation is just as see-through", "\(icon.stage?.opacity ?? -1)")
         icon.icon.point(at: true)
         expect(icon.stage?.opacity == 1, "and follows the pointer too")
@@ -469,10 +470,20 @@ extension Drive {
         model.prefs.poses["listening"] = nil
 
         // Nobody around
+        defer { MotionPolicy.lowPowerForTests = nil }
         controller.idleTime = { 400 }
         controller.usePose(.doze, calm)
         await eventually("he nods off when nobody has touched the Mac for a while") { icon.isPerforming }
         await pause(300)
+        MotionPolicy.lowPowerForTests = true
+        controller.powerChanged()
+        expect(!icon.isPerforming && !icon.icon.mayHop, "Low Power Mode wakes him and stops hops")
+        controller.perform([.strike], else: .happy)
+        await pause(300)
+        expect(!icon.isPerforming, "a new move waits for power")
+        MotionPolicy.lowPowerForTests = false
+        controller.powerChanged()
+        await eventually("the doze can start again") { icon.isPerforming }
         controller.idleTime = { 0 }
         await eventually("and is awake as soon as somebody is back", seconds: 5) { !icon.isPerforming && !icon.icon.isAway }
         controller.idleTime = { 400 }

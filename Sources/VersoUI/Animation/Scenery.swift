@@ -24,7 +24,7 @@ struct Dice {
 @MainActor
 struct Scenery {
     /// Seconds from the first flake to the last. Tests are in more of a hurry.
-    static var length = 3.6
+    static var length = Pose.longest
 
     let size: CGSize
     /// The figure. It stands on the ground.
@@ -56,8 +56,8 @@ struct Scenery {
         case .dussehra: embers(); arrows()
         case .diwali: fireworks([0xFFD166, 0xFF7A59, 0x7CE3A1, 0xFF6BCB], every: 1); lamps()
         }
-        let fade = CAKeyframeAnimation(keyPath: "opacity"), end = NSNumber(value: 1 - 0.7 / Self.length)
-        (fade.values, fade.keyTimes, fade.duration, fade.beginTime) = ([0, 1, 1, 0], [0, NSNumber(value: 0.35 / Self.length), end, 1], Self.length, begins)
+        let fade = CAKeyframeAnimation(keyPath: "opacity"), end = NSNumber(value: 1 - min(0.7 / Self.length, 0.5))
+        (fade.values, fade.keyTimes, fade.duration, fade.beginTime) = ([0, 1, 1, 0], [0, NSNumber(value: min(0.35 / Self.length, 0.25)), end, 1], Self.length, begins)
         (fade.fillMode, fade.isRemovedOnCompletion) = (.both, false)
         root.add(fade, forKey: "fade")
         return root
@@ -572,7 +572,7 @@ final class SceneryWindow: FloatingPanel {
         let view = NSView(frame: CGRect(origin: .zero, size: place.size))
         view.wantsLayer = true
         contentView = view
-        view.layer?.addSublayer(Self.scene(festival, size: place.size, figure: figure.offsetBy(dx: -place.minX, dy: -place.minY), begins: CACurrentMediaTime() + 0.05, seed: UInt64.random(in: 1...9999)))
+        view.layer?.addSublayer(Self.scene(festival, size: place.size, figure: figure.offsetBy(dx: -place.minX, dy: -place.minY), begins: CACurrentMediaTime(), seed: UInt64.random(in: 1...9999)))
     }
 
     static func scene(_ festival: Festival, size: CGSize, figure: CGRect, begins: CFTimeInterval, seed: UInt64) -> CALayer {
@@ -588,7 +588,7 @@ final class SceneryWindow: FloatingPanel {
         orderFrontRegardless()
         CATransaction.flush()
         end = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(Scenery.length + 0.3))
+            try? await Task.sleep(for: .seconds(Scenery.length))
             guard !Task.isCancelled else { return }
             self?.vanish()
             done()

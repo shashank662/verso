@@ -269,7 +269,7 @@ import Testing
             let length = (pose.beats.isEmpty ? 6 * 0.14 + 0.45 : pose.beats.reduce(0, +)) * Double(rounds)
             #expect(length <= Pose.longest, "\(pose) takes \(length) s")
         } }
-        #expect(Pose.longest <= 4 && Scenery.length <= 4)
+        #expect(Pose.longest <= 3.4 && Scenery.length <= Pose.longest)
     }
 
     @Test(arguments: Pose.allCases) @MainActor func everyMoveIsWhole(_ pose: Pose) throws {

@@ -68,7 +68,7 @@ final class IconWindow: FloatingPanel {
         icon.isAway = true
         onStageChanged()
         // It may be in the middle of a sentence.
-        if talkingUntil > .now, !Motion.isReduced { stage.speak(for: talkingUntil.timeIntervalSinceNow, act) }
+        if talkingUntil > .now, icon.mayHop, !Motion.isReduced { stage.speak(for: talkingUntil.timeIntervalSinceNow, act) }
         guard let length else { return }
         performance = Task { [weak self] in
             try? await Task.sleep(for: .seconds(length))
@@ -396,7 +396,7 @@ final class IconView: NSView {
     /// Catches the eye once. Works for any picture.
     func react(_ mood: MascotLayer.Mood) {
         let isHop = mood == .alert || mood == .happy
-        if isHop, !mayHop || Motion.isReduced { return }
+        guard mayHop, !Motion.isReduced else { return }
         if let mascot = art as? MascotLayer { mascot.show(mood); return }
         guard isHop else { return }
         bob.add(Hop.animation(height: size * (mood == .alert ? 0.16 : 0.10), foot: foot), forKey: "hop")
@@ -407,6 +407,7 @@ final class IconView: NSView {
     var isTalking: Bool { bob.animation(forKey: "talk") != nil }
 
     func stopReacting() {
+        if !mayHop { (art as? MascotLayer)?.stopMoving() }
         bob.removeAnimation(forKey: "hop")
         bob.removeAnimation(forKey: "talk")
     }

@@ -134,12 +134,19 @@ final class MotionPolicy {
         observers = []
     }
 
-    private func update() {
+    static var lowPowerForTests: Bool?
+
+    /// Reduce Motion can still show one drawing on stage. Nothing runs in the background
+    /// when the Mac is hot or saving power.
+    static func allowsMotion(_ setting: Preferences.Motion, still: Bool = false) -> Bool {
         let info = ProcessInfo.processInfo
+        return setting != .never && (still || !Motion.isReduced)
+            && !(lowPowerForTests ?? info.isLowPowerModeEnabled) && info.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
+    }
+
+    private func update() {
         let wanted = motion == .always || (motion == .hover && isHovering)
-        let allowed = isScreenOn && isSessionActive && isVisible && !Motion.isReduced
-            && !info.isLowPowerModeEnabled && info.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
-        let now = wanted && allowed
+        let now = wanted && isScreenOn && isSessionActive && isVisible && Self.allowsMotion(motion)
         if now != isMoving { isMoving = now; onChange(now) }
     }
 }

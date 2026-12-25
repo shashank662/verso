@@ -451,7 +451,7 @@ public final class Controller {
             controller.lockScreen.refresh(controller.iconWindow)
         }
         observe({ [$0.prefs.staysWhenLocked] }) { if !$0.prefs.staysWhenLocked { $0.lockScreen.hide() } }
-        iconWindow.icon.mayHop = prefs.motion != .never
+        iconWindow.icon.mayHop = allowsMotion
         observe({ [$0.prefs.motion] }) { $0.motionChanged() }
         observe({ [$0.prefs.theme, $0.prefs.appearance, $0.prefs.accentFromIcon, $0.prefs.opacity] }) { $0.applyLook() }
         observe({ [$0.prefs.usesBubble, $0.prefs.hasSound] }) { $0.planReminders(rebuild: true) }
@@ -521,14 +521,21 @@ public final class Controller {
         if reducedMotion != Motion.isReduced { motionChanged() }
     }
 
+    var allowsMotion: Bool { MotionPolicy.allowsMotion(prefs.motion) }
+
+    func powerChanged() {
+        planMoves()
+        if iconWindow.icon.mayHop != allowsMotion { motionChanged() }
+    }
+
     private func motionChanged() {
         reducedMotion = Motion.isReduced
         motion?.motion = prefs.motion
         lockScreen.motion?.motion = prefs.motion
-        iconWindow.icon.mayHop = prefs.motion != .never
+        iconWindow.icon.mayHop = allowsMotion
         // A new act may already be loading. It checks the current setting before taking the stage.
         speakingUntil = .distantPast
-        iconWindow.endPerformance()
+        if !isCarried || prefs.motion == .never { iconWindow.endPerformance() }
         iconWindow.icon.stopReacting()
         clearScenery()
         keepVigil()
@@ -589,7 +596,7 @@ public final class Controller {
             controller.celebrate()
         }
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.accessibilityDisplayOptionsDidChangeNotification]) { $0.displayOptionsChanged() }
-        on(.default, [.NSProcessInfoPowerStateDidChange]) { $0.planMoves() }
+        on(.default, [.NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification]) { $0.powerChanged() }
         // Moving the Liquid Glass slider in System Settings changes an open window right away.
         glassWatch = UserDefaults.standard.observe(\.NSGlassTintAmount) { [weak self] _, _ in Task { @MainActor in self?.applyLook() } }
         // macOS changing between light and dark, for example at sunset.
@@ -873,7 +880,7 @@ public final class Controller {
     }
 
     private var canSmooth: Bool {
-        smoothing != nil && !isStopped && mayDecorate
+        smoothing != nil && !isStopped && allowsMotion
     }
 
     private var gesture: Outfit.Fitting? {
@@ -992,11 +999,18 @@ public final class Controller {
         if outfit != nil, iconWindow.icon.isHeld || !iconWindow.isVisible { return }
         wakeUp()
         let pose = outfit == nil ? poses.first { prefs.poses[$0.rawValue] != nil } : nil
-        guard pose != nil || outfit != nil, prefs.motion != .never, !isCareful else {
+        // A hand can carry him across screens even while automatic movement is paused.
+        func canPlay() -> Bool {
+            if pose == .held, !previewing, isCarried { return prefs.motion != .never }
+            return MotionPolicy.allowsMotion(prefs.motion, still: pose != .doze)
+        }
+        guard canPlay() else { return }
+        guard pose != nil || outfit != nil, !isCareful else {
             if let reaction, outfit == nil { iconWindow.icon.react(reaction) }
             return
         }
-        let folder = store.home.icon, size = prefs.iconSize, scale = iconWindow.screen?.backingScaleFactor ?? 2
+        // Like standby, an act can cross displays while it is playing.
+        let folder = store.home.icon, size = prefs.iconSize, scale: CGFloat = 2
         let job = moveJob(pose), idle = prefs.iconFile.map { folder.appending(path: $0) }, cartoon = prefs.isCartoon
         let stance = pose?.isOneWay == true ? iconWindow.icon.screenStance : iconWindow.icon.stance
         let name = pose.flatMap { prefs.poses[$0.rawValue] }
@@ -1016,7 +1030,7 @@ public final class Controller {
             actLoad = nil
             if let outfit, outfit !== gesture || iconWindow.icon.isHeld || size != prefs.iconSize { return }
             if let job, act?.smooth == nil, job == moveJob(pose) { smoothing?.request(job) }
-            guard prefs.motion != .never else { return }
+            guard canPlay() else { return }
             // The recording may have ended while its animation was being read.
             if !previewing {
                 if pose == .listening, !voice.isRecording { return }
@@ -1441,7 +1455,7 @@ public final class Controller {
         noteTimer?.cancel()
         returnWatch?.cancel()
         showing = note
-        let isSpoken = !note.isSaid && mayDecorate
+        let isSpoken = !note.isSaid && allowsMotion
         if let i = notes.firstIndex(of: note) { notes[i].isSaid = true }
         let host = ClickThroughHost(rootView: SpeechBubble(note: note, model: model, isSpoken: isSpoken, close: { [weak self] in self?.dismiss(note) }, clearAll: { [weak self] in self?.dismissAll() },
                                                            dragged: { [weak self] in self?.bubbleDragged(note, isOver: $0) },
@@ -1450,7 +1464,7 @@ public final class Controller {
                                                            resized: { [weak self] in self?.fitBubble() }))
         // The next one pops up while the last one is still on its way out.
         window.configure(prefs, note: note.id, icon: iconWindow)
-        if isAnother, mayDecorate { window.part(thrown: push) }
+        if isAnother, allowsMotion { window.part(thrown: push) }
         push = nil
         window.say(host, accent: model.accent, tint: note.tint.map { NSColor($0) }, symbol: note.symbol, isNew: isSpoken, speaker: iconWindow.figure, in: area(for: iconWindow), avoiding: isCovered ? panel?.home : nil)
         readIfNeeded(note)
@@ -1530,7 +1544,7 @@ public final class Controller {
         let isOver = !notes.contains { $0.id == showing?.id }, push = push
         (showing, self.push) = (nil, nil)
         guard let bubble, bubble.isVisible else { return }
-        if isOver, mayDecorate { bubble.part(thrown: push) } else { bubble.leave() }
+        if isOver, allowsMotion { bubble.part(thrown: push) } else { bubble.leave() }
         // Its picture is still fading away. After that, what it takes up is given back.
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(600))
@@ -1976,7 +1990,7 @@ public final class Controller {
     private func keepVigil() {
         vigil?.cancel()
         wakeUp()
-        guard prefs.poses[Pose.doze.rawValue] != nil, prefs.motion != .never else { return }
+        guard prefs.poses[Pose.doze.rawValue] != nil, allowsMotion else { return }
         vigil = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
@@ -2032,12 +2046,8 @@ public final class Controller {
         say(SpeechNote(title: title, text: text, lasts: 3, festival: festival))
     }
 
-    private var mayDecorate: Bool {
-        prefs.motion != .never && !Motion.isReduced && !ProcessInfo.processInfo.isLowPowerModeEnabled
-    }
-
     private func decorate(_ festival: Festival) {
-        guard mayDecorate, iconWindow.isVisible, !iconWindow.icon.isHeld else { return }
+        guard allowsMotion, iconWindow.isVisible, !iconWindow.icon.isHeld else { return }
         clearScenery()
         let window = SceneryWindow(festival, around: iconWindow.figure, in: (iconWindow.screen ?? NSScreen.main)?.frame ?? iconWindow.frame)
         scenery = window
