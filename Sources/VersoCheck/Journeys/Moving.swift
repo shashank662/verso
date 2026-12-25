@@ -176,7 +176,14 @@ extension Drive {
         suit.setFrameOrigin(CGPoint(x: screen.midX, y: screen.midY))
         again.placeIcon(slides: true)
         await eventually("the return uses the suit after a rename", seconds: 1) { suit.stage?.thruster != nil }
-        suit.face(!suit.icon.isTurned, animated: true)
+        if let stage = suit.stage {
+            stage.lean(.pi / 4)
+            suit.face(false, animated: true)
+            expect(stage.turn.transform.m11 == -1, "the suit keeps looking left across the screen midpoint")
+            stage.lean(-.pi / 4)
+            suit.face(true, animated: true)
+            expect(stage.turn.transform.m11 == 1 && stage.turn.animation(forKey: "turn") == nil, "the suit faces right without folding")
+        }
         expect(suit.icon.turn.animation(forKey: "turn") == nil, "landing cannot reveal a half-turned picture")
         again.placeIcon()
         await pause(80)

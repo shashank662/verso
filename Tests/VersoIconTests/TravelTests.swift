@@ -85,27 +85,59 @@ struct TravelTests {
     @MainActor @Test func backThrusterTurnsOffAtRestAndOnStageReuse() throws {
         let stage = Stage(), icon = IconView(size: 100), place = CGRect(x: 200, y: 200, width: 100, height: 100)
         let frames = IconFrames(images: [drawing(flame: true), drawing(flame: true, step: 4)], durations: [0.1, 0.1], scale: 2)
-        let act = Act(frames: frames, frame: CGRect(x: -30, y: -30, width: 160, height: 160), stance: Stance(height: 96, bottom: 32, middle: 80), body: nil, isOneWay: false)
+        let act = Act(frames: frames, frame: CGRect(x: -30, y: -30, width: 160, height: 160), stance: Stance(height: 96, bottom: 32, middle: 83), body: nil, isOneWay: false)
         defer { stage.clear() }
         _ = stage.play(act, at: place, like: icon, rounds: nil, travel: .powered)
         if Motion.isReduced { #expect(stage.thruster == nil); return }
         let nozzle = try #require(stage.thruster?.layer), root = try #require(stage.contentView?.layer)
         #expect(nozzle.isHidden)
+        icon.turn.face(true, animated: false)
+        stage.face(like: icon, act, animated: true)
+        #expect(stage.turn.transform.m11 == -1)
         for angle in [Double.pi / 4, -.pi / 4] {
             stage.lean(angle)
+            let facing: CGFloat = angle > 0 ? -1 : 1
+            #expect(stage.turn.transform.m11 == facing)
             icon.turn.face(angle < 0, animated: false)
             stage.face(like: icon, act, animated: true)
+            #expect(stage.turn.transform.m11 == facing)
             #expect(!nozzle.isHidden && nozzle.transform.m11 * angle > 0)
+            #expect(nozzle.position.x == 3 * facing)
             #expect(stage.turn.animation(forKey: "turn") == nil)
             #expect(root.bounds.contains(stage.picture.convert(stage.picture.bounds, to: root)))
             #expect(root.bounds.contains(nozzle.convert(nozzle.bounds, to: root)))
+            stage.lean(-angle * 0.01)
+            #expect(stage.turn.transform.m11 == facing)
         }
         stage.lean(0)
         #expect(nozzle.isHidden)
+        _ = stage.play(act, at: place, like: icon, rounds: nil, travel: .powered)
+        #expect(stage.turn.transform.m11 == -1 && stage.thruster?.layer.isHidden == true)
         _ = stage.play(act, at: place, like: icon, rounds: nil, travel: .swing)
         #expect(stage.thruster == nil && nozzle.superlayer == nil)
         _ = stage.play(act, at: place, like: icon, rounds: 1)
         #expect(stage.thruster == nil)
+    }
+
+    @Test func turnedProfileCanMarkWhereTheBootsEnd() throws {
+        try inFolder { folder in
+            let idle = folder.appending(path: "stand.rest.png"), move = folder.appending(path: "held.png")
+            try SpriteSheet.write(SpriteSheet.restingSequence((0...2).map { drawing(lid: $0) }), to: idle)
+            let profile = draw(160, 240) { pen in
+                pen.box(rgb(0xC11929), 30, 20, 100, 160)
+                pen.box(rgb(0xFF7526), 45, 180, 12, 40)
+            }
+            for mark in ["Verso boots 0.8", "Verso boots nan", "Verso boots 0.1", "Another 0.8"] {
+                let output = try #require(CGImageDestinationCreateWithURL(move as CFURL, "public.png" as CFString, 1, nil))
+                CGImageDestinationAddImage(output, profile, [kCGImagePropertyPNGDictionary: [kCGImagePropertyPNGDescription: mark]] as CFDictionary)
+                try #require(CGImageDestinationFinalize(output))
+                let fit = Outfit.Carry(move: move, idle: idle)
+                if mark == "Verso boots 0.8" {
+                    let carry = try #require(fit)
+                    #expect(carry.height == 0.8 && carry.foot.x == 0.5 && abs(carry.foot.y - 0.2) < 0.001)
+                } else { #expect(fit == nil) }
+            }
+        }
     }
 
     @Test func unrelatedMotionKeepsTheOrdinaryFit() throws {

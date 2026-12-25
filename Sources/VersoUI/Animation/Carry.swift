@@ -22,11 +22,13 @@ enum CarryStyle {
 @MainActor
 final class BackThruster {
     let layer = CALayer()
+    private(set) var facesLeft: Bool?
     private let flame = CALayer()
-    private let scale: CGFloat
+    private let scale: CGFloat, center: CGFloat
 
     init(at origin: CGPoint, height: CGFloat) {
         scale = height / 100
+        center = origin.x
         layer.bounds = CGRect(x: 0, y: -50, width: 78, height: 64)
         layer.anchorPoint = CGPoint(x: 0, y: 50.0 / 64)
         layer.position = origin
@@ -71,6 +73,9 @@ final class BackThruster {
         let power = min(1, max(0, (abs(angle) - 0.04) / 0.55))
         layer.isHidden = power == 0
         guard power > 0 else { return }
+        // Hold the last heading through a hover or a little hand tremor.
+        facesLeft = angle > 0
+        layer.position.x = angle > 0 ? -center : center
         layer.setAffineTransform(CGAffineTransform(scaleX: angle > 0 ? scale : -scale, y: scale))
         layer.opacity = Float(min(1, 3 * power))
         flame.opacity = Float(power)

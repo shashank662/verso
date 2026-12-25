@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ImageIO
 
 /// Measurements only. They survive a drag of the size slider, but none of the original pictures do.
 struct Outfit: Sendable {
@@ -62,7 +63,20 @@ struct Outfit: Sendable {
         let height: Double, foot: CGPoint
 
         init?(move: URL, idle: URL) {
-            guard Resting.applies(to: idle), let reference = try? Outfit.pictures(idle),
+            guard Resting.applies(to: idle) else { return nil }
+            // A profile may show only one eye. A centered drawing can mark the boot line
+            // as a fraction of the first frame's visible height, measured from the top.
+            let prefix = "Verso boots "
+            if let source = CGImageSourceCreateWithURL(move as CFURL, nil),
+               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+               let png = properties[kCGImagePropertyPNGDictionary] as? [CFString: Any],
+               let mark = png[kCGImagePropertyPNGDescription] as? String, mark.hasPrefix(prefix),
+               mark.utf8.count <= 24, let fraction = Double(mark.dropFirst(prefix.count)), (0.65...1).contains(fraction) {
+                height = fraction
+                foot = CGPoint(x: 0.5, y: 1 - fraction)
+                return
+            }
+            guard let reference = try? Outfit.pictures(idle),
                   let face = Face(reference), face.concentrated,
                   let first = IconLoader.thumbnail(move, side: 384), let pixels = Pixels(first),
                   let shape = Shape(pixels), let area = pixels.content(in: (0..<pixels.width, 0..<pixels.height)) else { return nil }

@@ -4,6 +4,8 @@ Verso comes with a spider. The [private character build](../README.md#install) a
 
 Verso mirrors characters from sheets on the right half of the screen so they look towards the middle. Leave text out of the pictures or it will read backwards. If your character was drawn facing left, click **Turn around** under **Icon** in Settings.
 
+During a drag or throw, Iron Man faces the direction of flight. He keeps his last heading while hovering. Draw his `held` pose facing right so the back jet trails behind him.
+
 ## Make your own
 
 An image generator such as Gemini can draw all the animations. You need nothing but the prompt below.
@@ -103,6 +105,8 @@ SHEETS
 | christmas, newyear, sankranti, flag, holi, eid, rakhi, ganesh, dussehra, diwali | That day. `flag` is for Republic Day and Independence Day. Unless you add a resting sheet, the last calm picture of each is what your character wears from three days before, so keep the hat on until the end |
 
 Seven drawings are enough for a move. On Macs that support it, your Mac draws the pictures in between, even for the small gesture that goes with a notification on a special day.
+
+If you make your own animated `held.png`, Verso normally matches the eyes to the idle sheet to keep the character the same size. For a centered side view with flames below the feet, you can set the PNG Description to `Verso boots 0.84` if the soles are 84% of the way down the visible drawing in frame one. Measure from the top of the head to the end of the flames, ignoring transparent margins. Verso accepts fractions from 0.65 to 1.
 
 No animation is ever shown for longer than about three seconds, whatever its file says.
 

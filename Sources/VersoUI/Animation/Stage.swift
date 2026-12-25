@@ -123,8 +123,8 @@ final class Stage: FloatingPanel {
     var opacity: Float { get { hook.opacity } set { hook.opacity = newValue } }
 
     func face(like icon: IconView, _ act: Act, animated: Bool) {
-        // The suit banks in screen coordinates. Flipping at the display midpoint would flatten it for a frame.
-        if thruster != nil { turn.face(false, animated: false); return }
+        // Once airborne, follow the bank even when the icon crosses the middle of the screen.
+        if let thruster { turn.face(thruster.facesLeft ?? icon.isTurned, animated: false); return }
         let shift = act.isOneWay ? icon.screenStance.middle - (act.frame.minX + act.stance.middle) : nil
         turn.face(icon.isTurned, animated: animated, shift: shift)
     }
@@ -134,6 +134,9 @@ final class Stage: FloatingPanel {
         CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
         hook.setValue(angle, forKeyPath: "transform.rotation.z")
         thruster?.lean(angle)
+        if let left = thruster?.facesLeft, left != (turn.transform.m11 < 0) {
+            turn.face(left, animated: false)
+        }
     }
 
     /// Starts playing. Everything is handed to the window server at once, so this process sleeps while it runs.
