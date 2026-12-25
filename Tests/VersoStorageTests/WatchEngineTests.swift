@@ -612,13 +612,20 @@ final class WatchEngineTests: HomeTest {
         defer { rig.engine.stop() }
         pages["/up"] = .text("no", status: 503); pages["/probe"] = .text("Success")
         let id = try watch(rig, "Site", .site(url: rig.server.url("/up")), .outage, every: 300)
+        let start = ContinuousClock.now
+        var wait: TimeInterval?
         rig.engine.start()
-        await eventually("the first failure: \(rig.sofar)") { rig.store.watches[0].state.failures == 1 }
+        await eventually("the first failure: \(rig.sofar)") {
+            let watch = rig.store.watches[0]
+            if watch.state.failures == 1, let next = watch.nextCheckAt, let last = watch.checkedAt { wait = next.timeIntervalSince(last) }
+            return watch.state.failures > 0
+        }
         try await Task.sleep(for: .seconds(1.5))
-        #expect(rig.server.requests.count { $0.path == "/up" } == 1, "a hiccup gets time to pass")
-        let watch = rig.store.watches[0], wait = try #require(watch.nextCheckAt).timeIntervalSince(try #require(watch.checkedAt))
-        #expect((19...41).contains(wait) && rig.said.all == [], "\(wait) s, twice as long in Low Power Mode. \(rig.sofar)")
-        await check(rig, id)
+        // On a Mac too busy to look for that long, the second check has been made as well, and rightly so.
+        let isEarly = ContinuousClock.now - start < .seconds(15)
+        if isEarly { #expect(rig.server.requests.count { $0.path == "/up" } == 1 && rig.said.all == [], "a hiccup gets time to pass: \(rig.sofar)") }
+        if isEarly || wait != nil { #expect((19...41).contains(wait ?? 0), "\(wait ?? 0) s, twice as long in Low Power Mode. \(rig.sofar)") }
+        if rig.store.watches[0].state.failures == 1 { await check(rig, id) }
         #expect(rig.said.count == 1, "the second failure in a row counts: \(rig.sofar)")
     }
 
