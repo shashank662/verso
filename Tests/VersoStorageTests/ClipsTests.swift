@@ -92,7 +92,8 @@ import Testing
         let next = try await Clips(home: home)
         #expect(try await next.list() == [kept])
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
-        for url in [home.clips, folder] {
+        try await store.pictureCleanup?.value
+        for url in [home.clips, home.notebook, folder] {
             let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
             #expect(attributes[.posixPermissions] as? Int == 0o700)
         }
@@ -111,5 +112,65 @@ import Testing
         await #expect(throws: CheckProblem.self) { try await Clips(home: self.home) }
         #expect(db.version == 2)
         #expect(try db.first("SELECT text FROM clips") { $0.text(0) } == entry.text)
+    }
+
+    @Test func dailyBackupKnowsOnlyWhatWasKept() async throws {
+        let store = try openStore(), clips = try await Clips(home: home)
+        let kept = try await clips.add(text: "savedforever")
+        let pin = try await store.pin(kept, from: clips)
+        let copy = try await clips.add(text: "onlyontheclipboard")
+        let image = try await clips.add(kind: .image, picture: bytes, words: "picturewordsonly")
+        try home.backUp()
+        let backup = try #require(home.backupFiles().first)
+        let contents = try Data(contentsOf: backup)
+        #expect(contents.range(of: Data(kept.text.utf8)) != nil)
+        #expect(contents.range(of: Data(copy.text.utf8)) == nil && contents.range(of: Data(image.words.utf8)) == nil)
+        #expect(try await clips.clip(kept.id) == nil)
+        try await store.unpin(pin, into: clips)
+        #expect(try store.block(pin) == nil)
+        #expect(try await clips.list().first?.text == kept.text)
+    }
+
+    @Test func aFailedMoveAlwaysLeavesTheSourceAndAFiledBlockStaysPut() async throws {
+        let store = try openStore(), clips = try await Clips(home: home)
+        let chapter = try store.addChapter("C", to: store.addBook("B")), page = try store.addPage("P", to: chapter)
+        let image = try await clips.add(kind: .image, app: "Camera", picture: bytes, width: 2, height: 1, words: "Label")
+        await #expect(throws: CheckProblem.self) { try await store.file(image, from: clips, to: -1) }
+        #expect(try await clips.picture(image.id) == bytes)
+        let pin = try await store.pin(image, from: clips)
+        #expect(try await store.picture(ofBlock: pin) == bytes)
+        #expect(try await clips.list().isEmpty)
+        await #expect(throws: CheckProblem.self) { try await store.pin(image, from: clips) }
+        try await clips.prune(.init(pictureBytes: 1))
+        await #expect(throws: CheckProblem.self) { try await store.unpin(pin, into: clips) }
+        #expect(try await store.picture(ofBlock: pin) == bytes)
+        try await clips.prune(.init())
+        try await store.unpin(pin, into: clips)
+        let again = try #require(try await clips.list().first)
+        #expect(again.words == "Label" && again.app == "Camera")
+        let filed = try await store.file(again, from: clips, to: page)
+        try store.setBlockPinned(filed, true)
+        try await store.unpin(filed, into: clips)
+        #expect(try store.pins().isEmpty)
+        #expect(try store.blocks(of: page).map(\.id) == [filed])
+        #expect(try await clips.list().isEmpty)
+        #expect(try await store.picture(ofBlock: filed) == bytes)
+    }
+
+    @Test func failureBetweenCommitsLeavesBothCopies() async throws {
+        let store = try openStore(), clips = try await Clips(home: home)
+        let clip = try await clips.add(kind: .image, picture: bytes)
+        let other = try Database(opening: database.path)
+        try other.execute("CREATE TRIGGER fail BEFORE DELETE ON clips BEGIN SELECT raise(ABORT, 'stop'); END")
+        let id = try await store.pin(clip, from: clips)
+        #expect(store.problem != nil)
+        #expect(try await store.picture(ofBlock: id) == bytes)
+        #expect(try await clips.picture(clip.id) == bytes)
+        try other.execute("DROP TRIGGER fail")
+        try store.db.execute("CREATE TRIGGER fail BEFORE DELETE ON blocks BEGIN SELECT raise(ABORT, 'stop'); END")
+        await #expect(throws: DatabaseError.self) { try await store.unpin(id, into: clips) }
+        let again = try #require(try await clips.list().first)
+        #expect(try await clips.picture(again.id) == bytes)
+        #expect(try await store.picture(ofBlock: id) == bytes)
     }
 }

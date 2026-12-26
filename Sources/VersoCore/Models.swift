@@ -189,3 +189,52 @@ public struct Clip: Identifiable, Hashable, Sendable {
     public let createdAt: Date
     public let words: String
 }
+
+public struct Book: Identifiable, Hashable, Sendable {
+    public let id: Int
+    public let title: String
+    public let position: Int
+    public let createdAt: Date
+}
+
+public struct Chapter: Identifiable, Hashable, Sendable {
+    public let id, bookID: Int
+    public let title: String
+    public let position: Int
+}
+
+public struct Page: Identifiable, Hashable, Sendable {
+    public let id, chapterID: Int
+    public let title: String
+    public let pinned: Bool
+    public let position: Int
+    public let createdAt, updatedAt: Date
+}
+
+public struct Block: Identifiable, Hashable, Sendable {
+    public let id: Int
+    public let pageID: Int?
+    public let kind: Clip.Kind
+    /// For a picture, the words recognised in it.
+    public let body, language: String
+    public let file: String?
+    public let width, height: Int
+    public let app: String
+    public let pinned: Bool
+    public let position: Int
+    public let createdAt: Date
+}
+
+public enum NotebookItem: Hashable, Sendable {
+    case book(Int), chapter(Int), page(Int), block(Int)
+}
+
+public enum NotebookPin: Identifiable, Hashable, Sendable {
+    case page(Page), block(Block)
+    public var id: NotebookItem {
+        switch self {
+        case .page(let page): .page(page.id)
+        case .block(let block): .block(block.id)
+        }
+    }
+}

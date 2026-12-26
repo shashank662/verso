@@ -33,6 +33,11 @@ public final class Store {
     public internal(set) var chats: [Chat] = []
     /// Changes whenever the history does, so a view showing it knows to look again.
     public internal(set) var historyVersion = 0
+    public internal(set) var notebookVersion = 0
+    @ObservationIgnored var filingClips = Set<Int>()
+    @ObservationIgnored var returningPins = Set<Int>()
+    @ObservationIgnored var savingPictures = 0
+    @ObservationIgnored var pictureCleanup: Task<Void, Error>?
     /// Checks whose outcome could not be saved. They still wait their turn, although the rows know nothing of it, or a full
     /// disk would turn into one request after another. Kept apart, because a failed write reads all rows again.
     @ObservationIgnored var postponed: [Int: (checked: Date?, next: Date)] = [:]
@@ -61,6 +66,9 @@ public final class Store {
         }
         try reloadAll()
         if !isReadOnly {
+            if recoveryNote == nil {
+                pictureCleanup = Task.detached(priority: .utility) { try Pictures.cleanNotebook(home) }
+            }
             Self.clearRepairs(home)
             home.clearPartials(in: home.inbox)
             home.clearPartials(in: home.backups)
@@ -125,7 +133,7 @@ public final class Store {
         }
         // Only the checked, closed database gets this name. Either side of the next move is safe to restart.
         let finished = repaired(home)
-        guard rename(copy.path, finished.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        guard Darwin.rename(copy.path, finished.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         try setAside(home)
         try FileManager.default.moveItem(at: finished, to: home.database)
         return try openHealthy(home)
@@ -186,6 +194,7 @@ public final class Store {
         try loadAlerts()
         try loadChats()
         historyVersion += 1
+        notebookVersion += 1
     }
 
     /// Runs a write, all or nothing. A failure is kept for the interface to show, and what is on screen goes back
@@ -424,7 +433,7 @@ public final class Store {
             try db.run("UPDATE reminders SET issue_id = NULL WHERE (deleted_at IS NULL OR deleted_at >= ?) AND issue_id IN (SELECT id FROM issues WHERE deleted_at < ?)", cutoff, cutoff)
             // A locked Keychain can outlast the month. Keep the id until its token is gone.
             try db.run("DELETE FROM watches WHERE deleted_at < ? AND header_version = 0", cutoff)
-            for table in ["ideas", "reminders", "issues", "chats"] { try db.run("DELETE FROM \(table) WHERE deleted_at < ?", cutoff) }
+            for table in ["ideas", "reminders", "issues", "chats", "books", "chapters", "pages", "blocks"] { try db.run("DELETE FROM \(table) WHERE deleted_at < ?", cutoff) }
             try db.run("DELETE FROM alerts WHERE (seen = 1 OR silent = 1) AND id NOT IN (SELECT id FROM alerts ORDER BY created_at DESC, id DESC LIMIT ?)", Self.unreadLimit)
             try db.run("DELETE FROM samples WHERE at < ?", now.addingTimeInterval(-90 * 86400))
             try db.run("DELETE FROM received WHERE at < ?", cutoff)

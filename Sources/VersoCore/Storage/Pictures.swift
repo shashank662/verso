@@ -48,4 +48,14 @@ enum Pictures {
     static func remove(_ name: String, in folder: URL) {
         if valid(name) { unlink(folder.appending(path: name).path) }
     }
+
+    static func cleanNotebook(_ home: Home) throws {
+        try prepare(home.notebook)
+        let names = try FileManager.default.contentsOfDirectory(atPath: home.notebook.path).filter(valid)
+        guard !names.isEmpty else { return }
+        let db = try Database(reading: home.database.path)
+        guard try Schema.version(db) == Schema.migrations.count else { return }
+        let kept = Set(try db.query("SELECT file FROM blocks WHERE file IS NOT NULL") { $0.text(0) })
+        for name in names where !kept.contains(name) { remove(name, in: home.notebook) }
+    }
 }
