@@ -211,7 +211,7 @@ struct SearchView: View {
                                 model.show(.watch)
                             } }
                             if !pages.isEmpty { Correction(text: notebook.corrected) }
-                            group("Notebook", pages) { hit in
+                            group("Notebook", pages, incomplete: pages.count == limit) { hit in
                                 NotebookResult(desk: model.notebook, search: notebook, hit: hit).padding(.bottom, 5)
                             }
                             group("Asked", chats) { chat in result(chat.title, "bubble.left", chat.assistant.title) { model.ask.show(chat.id); model.show(.ask) } }

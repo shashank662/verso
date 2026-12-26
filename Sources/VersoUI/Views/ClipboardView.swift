@@ -18,7 +18,7 @@ struct ClipboardView: View {
         ScrollView {
             LazyVStack(spacing: 5) {
                 if !pins.isEmpty {
-                    SectionHeader(title: "Pinned", count: pins.count, isFolded: fold("Pinned"))
+                    SectionHeader(title: "Pinned", count: morePins ? nil : pins.count, isFolded: fold("Pinned"))
                     if !folded.contains("Pinned") {
                         ForEach(pins) { pin in
                             CopyRow(desk: desk, pin: pin, location: locations[pin.id] ?? "")
@@ -28,7 +28,7 @@ struct ClipboardView: View {
                 }
                 status
                 ForEach(days, id: \.title) { day in
-                    SectionHeader(title: day.title, count: day.rows.count, isFolded: fold(day.title))
+                    SectionHeader(title: day.title, count: moreCopies && day.rows.last?.id == copies.last?.id ? nil : day.rows.count, isFolded: fold(day.title))
                     if !folded.contains(day.title) {
                         ForEach(day.rows) { clip in CopyRow(desk: desk, clip: clip) }
                     }
@@ -190,7 +190,10 @@ private struct CopyRow: View {
         .padding(.horizontal, Theme.gutter)
     }
 
-    private func copy() { desk.run { try await desk.copy(id) } }
+    private func copy() {
+        guard RowClick.accepts() else { return }
+        desk.run { try await desk.copy(id) }
+    }
 
     private func toggle() {
         guard RowClick.accepts() else { return }
@@ -200,9 +203,9 @@ private struct CopyRow: View {
     }
 
     @ViewBuilder private var menu: some View {
-        if case .page = pin { Button("Open page", action: copy) } else { Button("Copy", action: copy) }
+        if case .page = pin { Button("Open in book", action: copy) } else { Button("Copy", action: copy) }
         Button(pin == nil ? "Pin" : "Unpin", action: toggle)
-        if let block, block.pageID != nil { Button("Open page") { desk.perform { try desk.open(.block(block.id)) } } }
+        if let block, block.pageID != nil { Button("Open in book") { desk.perform { try desk.open(.block(block.id)) } } }
         else if clip != nil || block != nil { Button("To book…") { desk.destination = id } }
         if kind == .image { Button("Preview picture") { desk.preview = id } }
         if kind == .link { Button("Open link") { desk.run { try await desk.openLink(id) } } }
@@ -215,10 +218,12 @@ private struct CopyRow: View {
         if let clip, !clip.bundleID.isEmpty {
             Button("Never keep copies from \(clip.app.isEmpty ? clip.bundleID : clip.app)") { desk.exclude(clip.bundleID, name: clip.app) }
         }
-        Divider()
-        Button("Delete", role: .destructive) {
-            if let clip { desk.run { try await desk.removeCopy(clip.id) } }
-            if let pin { desk.remove(pin.id) }
+        if pin?.inBook != true {
+            Divider()
+            Button("Delete", role: .destructive) {
+                if let clip { desk.run { try await desk.removeCopy(clip.id) } }
+                if let pin { desk.remove(pin.id) }
+            }
         }
     }
 }

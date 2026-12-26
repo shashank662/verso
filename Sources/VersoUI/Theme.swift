@@ -695,7 +695,7 @@ struct EmptyNote: View {
 /// A group heading that folds its rows away.
 struct SectionHeader: View {
     let title: String
-    let count: Int
+    let count: Int?
     var tint = Theme.ink2
     @Binding var isFolded: Bool
     var body: some View {
@@ -703,14 +703,14 @@ struct SectionHeader: View {
             HStack(spacing: 6) {
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).rotationEffect(.degrees(isFolded ? -90 : 0)).foregroundStyle(Theme.ink3)
                 Text(title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(tint)
-                Text(count, format: .number).font(Theme.small).foregroundStyle(Theme.ink3).monospacedDigit()
+                if let count { Text(count, format: .number).font(Theme.small).foregroundStyle(Theme.ink3).monospacedDigit() }
                 Spacer()
             }
             .padding(.horizontal, Theme.gutter).frame(height: 30)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(title), \(count)")
+        .accessibilityLabel(count.map { "\(title), \($0)" } ?? title)
         .accessibilityHint(isFolded ? "Unfolds the list" : "Folds the list")
     }
 }
