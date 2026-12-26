@@ -7,11 +7,13 @@ import VersoCore
 /// A promised value lets us tell the difference between ignoring a copy and reading it, then dropping it.
 private final class Promise: NSObject, NSPasteboardItemDataProvider {
     private let count = Mutex(0)
+    var conceal = false
     var reads: Int { count.withLock { $0 } }
 
     func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
         count.withLock { $0 += 1 }
         item.setString("promised", forType: type)
+        if conceal { pasteboard?.addTypes([.init("org.nspasteboard.ConcealedType")], owner: nil) }
     }
 }
 
@@ -252,6 +254,72 @@ struct ClipWatchTests {
         watch.poll()
         await watch.pending?.value
         #expect(desk.copies.map(\.text) == ["now"])
+    }
+
+    @Test func aWriterCanFillTheBoardAfterClearingIt() async {
+        let desk = Clipboard(), watch = desk.watch
+        watch.set(enabled: true)
+        desk.board.clearContents()
+        watch.poll()
+        await watch.pending?.value
+        let count = desk.board.changeCount
+        desk.board.setString("ready", forType: .string)
+        #expect(desk.board.changeCount == count)
+        watch.poll()
+        await watch.pending?.value
+        #expect(desk.copies.map(\.text) == ["ready"])
+    }
+
+    @Test func aPrivateMarkCanArriveWithThePromisedText() async {
+        let desk = Clipboard(), watch = desk.watch, promise = Promise()
+        watch.set(enabled: true)
+        promise.conceal = true
+        desk.board.clearContents()
+        #expect(desk.board.writeObjects([desk.promised(promise)]))
+        let owner = desk.board.changeCount
+        watch.poll()
+        await watch.pending?.value
+        #expect(desk.board.changeCount == owner)
+        #expect(promise.reads == 1 && desk.copies.isEmpty)
+    }
+
+    @Test func aSlowProviderLeavesTheNextCopyForLaterAndDoesNotBlockWriting() async {
+        for fromVerso in [true, false] {
+            let desk = Clipboard(), watch = desk.watch, slow = DelayedPromise()
+            watch.set(enabled: true)
+            let item = NSPasteboardItem(), started = slow.started.stream
+            item.setDataProvider(slow, forTypes: [.string])
+            watch.reader.deadline = { for await _ in started {} }
+            await desk.write(item)
+            #expect(watch.reader.busy)
+            watch.reader.deadline = { try? await Task.sleep(for: .seconds(2)) }
+            if fromVerso {
+                #expect(await watch.put(desk.item("pin")) {})
+            } else {
+                await desk.write(desk.item("new"))
+            }
+            #expect(desk.copies.isEmpty)
+            slow.release.signal()
+            while watch.reader.busy { await Task.yield() }
+            await watch.pending?.value
+            #expect(desk.board.string(forType: .string) == (fromVerso ? "pin" : "new"))
+            #expect(desk.copies.map(\.text) == (fromVerso ? [] : ["new"]))
+        }
+    }
+
+    @Test func spreadsheetCellsWinOverTheirPicture() async throws {
+        let desk = Clipboard(), watch = desk.watch
+        watch.set(enabled: true)
+        let png = try encode([draw(30, 20)], as: "public.png")
+        let table = "Name\tCount\nTea\t12\nCoffee\t4"
+        for text in [table, "My picture.png"] {
+            let item = desk.item(text)
+            item.setString(#"{\rtf1\ansi Table}"#, forType: .rtf)
+            item.setData(png, forType: .png)
+            await desk.write(item)
+        }
+        #expect(desk.copies.map(\.text) == [table, ""])
+        #expect(desk.copies.last?.picture == png)
     }
 
     @Test func aPictureWinsOverItsAddress() async throws {

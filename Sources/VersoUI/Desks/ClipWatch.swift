@@ -53,7 +53,14 @@ final class ClipWatch {
     @ObservationIgnored private var resume: Task<Void, Never>?
     @ObservationIgnored private(set) var pending: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
-    @ObservationIgnored private var queued = 0
+    // Retain the source and its exclusions across retries, even if the frontmost app has changed.
+    private struct Change {
+        let count: Int
+        let previous, current: App
+        let excluded: Set<String>
+    }
+    @ObservationIgnored private var reading: Int?
+    @ObservationIgnored private var waiting: Change?
     @ObservationIgnored private var active: App = (nil, nil)
     @ObservationIgnored private var beforeMenuAction: Int?
     @ObservationIgnored var prepare: (NSPasteboard.ContentsOptions) -> Void
@@ -143,6 +150,7 @@ final class ClipWatch {
         resume?.cancel()
         resume = nil
         generation &+= 1
+        waiting = nil
         guard enabled, asleep.isEmpty, isHere() else { state = .off; return }
         if let until, until > now() {
             state = .paused(until: until)
@@ -183,7 +191,7 @@ final class ClipWatch {
         let last = active
         active = frontmost()
         let current: App = fromVerso ? ("Verso", Bundle.main.bundleIdentifier ?? "local.verso") : active
-        let previous = fromVerso ? current : last
+        let previous = fromVerso || last.bundleID == current.bundleID ? current : last
         guard count != seen || state != .watching else { return }
         let permission = access()
         if State(permission) != state {
@@ -192,31 +200,45 @@ final class ClipWatch {
         }
         guard count != seen else { return }
         guard isHere() else { refresh(); return }
-        // At an app switch either app might have written the item. Only a declared source can disambiguate it.
-        let ambiguous = previous.bundleID != current.bundleID
-        let app = ambiguous ? previous : current
-        if queued >= 4 {
-            if ignores(previous.bundleID) || ignores(current.bundleID) { seen = count }
+        guard permission == .alwaysAllow || (permission == .default && !asked) else { seen = count; return }
+        guard count != reading else { return }
+        if waiting?.count != count {
+            waiting = Change(count: count, previous: previous, current: current, excluded: excluded)
+        }
+        guard let change = waiting else { return }
+        if reader.busy {
+            reader.whenFree = { [weak self] in self?.poll() }
             return
         }
-        seen = count
-        guard permission == .alwaysAllow || (permission == .default && !asked) else { return }
-        let blocked = ignores(previous.bundleID) || ignores(current.bundleID)
-        queued += 1
-        pending = Task { [weak self, pending, generation, excluded] in
+        guard reading == nil else { return }
+        waiting = nil
+        reading = count
+        pending = Task { [weak self, pending, generation] in
             await pending?.value
             guard let self else { return }
             defer {
-                queued -= 1
-                if queued == 3 { poll() }
+                reading = nil
+                if let waiting, waiting.count != count { poll() }
             }
             guard generation == self.generation, isHere(), access() == permission,
                   permission != .default || !asked else { return }
-            let forbidden = excluded.union(self.excluded)
+            if reader.busy {
+                if waiting == nil { waiting = change }
+                reader.whenFree = { [weak self] in self?.poll() }
+                return
+            }
+            let previous = change.previous, current = change.current
+            let forbidden = change.excluded.union(excluded)
+            let blocked = [previous.bundleID, current.bundleID].compactMap { $0?.lowercased() }.contains(where: forbidden.contains)
             let result = await reader.read(board.name.rawValue, count: count, permission: permission == .default,
-                                           excluding: forbidden, app: app,
-                                           blocked: blocked || ignores(previous.bundleID) || ignores(current.bundleID))
+                                           excluding: forbidden, app: previous, blocked: blocked)
             guard generation == self.generation, isHere() else { return }
+            // A writer may still be between clearContents and setString, with no further change of owner.
+            if case .empty = result {
+                if waiting == nil { waiting = change }
+                return
+            }
+            seen = count
             if permission == .default {
                 if case .asked = result { asked = true }
                 refresh()
@@ -243,8 +265,9 @@ final class ClipWatch {
         guard item.setData(Data(), forType: PasteReader.marker), isHere() else { return false }
         let count = board.changeCount
         poll()
-        await pending?.value
-        guard isHere(), count == board.changeCount, !reader.busy else { return false }
+        // A promised value may never arrive. Don't make an explicit Copy wait for its provider.
+        if !reader.busy { await pending?.value }
+        guard isHere(), count == board.changeCount else { return false }
         prepare(local ? .currentHostOnly : [])
         guard board.writeObjects([item]) else { return false }
         pending = Task { [weak self, pending] in
@@ -258,8 +281,9 @@ final class ClipWatch {
 /// Keep all AppKit pasteboard objects local to the queue. A provider may never return.
 /// A timeout releases the caller, but never starts a second worker behind a wedged one.
 final class PasteReader: Sendable {
-    enum Result: Sendable { case asked, copy(Copied, declared: Bool) }
+    enum Result: Sendable { case asked, empty, copy(Copied, declared: Bool) }
     @MainActor private(set) var busy = false
+    @MainActor var whenFree: (@MainActor @Sendable () -> Void)? = nil
     @MainActor var deadline: @Sendable () async -> Void = { try? await Task.sleep(for: .seconds(2)) }
     private let queue = DispatchQueue(label: "local.verso.paste")
 
@@ -279,6 +303,9 @@ final class PasteReader: Sendable {
                 self.busy = false
                 if let result { reply.yield(result) }
                 reply.finish()
+                let retry = self.whenFree
+                self.whenFree = nil
+                retry?()
             }
         }
         for await result in results { return result }
@@ -289,9 +316,18 @@ final class PasteReader: Sendable {
                                  app: ClipWatch.App, blocked: Bool, explicit: Bool) -> Result? {
         let board = NSPasteboard(name: .init(name))
         func allowed(_ types: [TypeName]) -> Bool { safe(explicit ? types.filter { $0 != marker } : types) }
-        guard board.changeCount == count, let types = board.types, allowed(types),
-              !blocked || types.contains(source), let items = board.pasteboardItems, let first = items.first,
-              items.count <= 1024, items.allSatisfy({ allowed($0.types) }), board.changeCount == count else { return nil }
+        guard board.changeCount == count else { return nil }
+        guard let types = board.types, !types.isEmpty else { return .empty }
+        guard allowed(types), !blocked || types.contains(source) else { return nil }
+        guard let items = board.pasteboardItems, let first = items.first else { return .empty }
+        guard items.count <= 1024, items.allSatisfy({ allowed($0.types) }), board.changeCount == count else { return nil }
+        // A provider can add a concealed type while fulfilling a promise without changing owners.
+        func stillAllowed() -> Bool {
+            guard board.changeCount == count, let latest = board.types, allowed(latest),
+                  let fresh = board.pasteboardItems, fresh.count == items.count,
+                  fresh.allSatisfy({ allowed($0.types) }) else { return false }
+            return board.changeCount == count
+        }
         var declared: String?
         for item in items where item.types.contains(source) {
             guard let data = item.data(forType: source), data.count <= 512,
@@ -313,11 +349,11 @@ final class PasteReader: Sendable {
         if explicit, first.types.contains(.fileURL) {
             guard items.count == 1, let raw = first.data(forType: .fileURL), raw.count <= 8192,
                   let url = URL(dataRepresentation: raw, relativeTo: nil), url.isFileURL, url.host?.isEmpty != false,
-                  let file = readPicture(url), board.changeCount == count else { return nil }
+                  let file = readPicture(url), stillAllowed() else { return nil }
             return .copy(file, declared: declared != nil)
         }
         guard !explicit || (items.count == 1 && pictures.contains(where: first.types.contains)),
-              let bytes = contents(items, explicit: explicit), board.changeCount == count,
+              let bytes = contents(items, explicit: explicit), stillAllowed(),
               let copy = bytes.decode(origin) else { return nil }
         return .copy(copy, declared: declared != nil)
     }
@@ -353,7 +389,17 @@ final class PasteReader: Sendable {
     }
 
     static func preferred(_ item: NSPasteboardItem) -> TypeName? {
-        ([.fileURL] + pictures + [.string, .URL, .rtf]).first { item.types.contains($0) }
+        ([.fileURL, .string] + pictures + [.URL, .rtf]).first { item.types.contains($0) }
+    }
+
+    private static func pictureLabel(_ data: Data) -> Bool {
+        guard let raw = String(data: data, encoding: .utf8) else { return false }
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { return true }
+        if !text.contains(where: \.isWhitespace), Fetcher.webLink(text) != nil { return true }
+        guard !text.contains(where: \.isNewline), !text.contains("\t") else { return false }
+        let ext = (text as NSString).pathExtension
+        return !ext.isEmpty && UTType(filenameExtension: ext)?.isDeclared == true
     }
 
     enum Contents: Sendable {
@@ -385,12 +431,20 @@ final class PasteReader: Sendable {
         }
     }
 
+    private static func pictureData(_ item: NSPasteboardItem, _ type: TypeName) -> Contents? {
+        guard let data = item.data(forType: type), data.count <= (type == .tiff ? Copied.tiffLimit : Copied.pictureLimit) else { return nil }
+        return .picture(data)
+    }
+
     static func contents(_ items: [NSPasteboardItem], explicit: Bool) -> Contents? {
         guard let first = items.first, let type = explicit ? pictures.first(where: first.types.contains) : preferred(first) else { return nil }
-        if pictures.contains(type) {
-            guard let data = first.data(forType: type), data.count <= (type == .tiff ? Copied.tiffLimit : Copied.pictureLimit) else { return nil }
-            return .picture(data)
+        // Spreadsheets advertise both the cells and a picture of them. A picture's own label is different.
+        if type == .string, items.count == 1, let picture = pictures.first(where: first.types.contains) {
+            guard let text = first.data(forType: type), text.count <= Copied.textLimit else { return nil }
+            guard pictureLabel(text) else { return .text([text]) }
+            return pictureData(first, picture)
         }
+        if pictures.contains(type) { return pictureData(first, type) }
         // AppKit has no length query. Check each representation as it arrives, before parsing or combining it.
         var parts: [Data] = [], left = Copied.textLimit - (items.count - 1)
         for item in items {
