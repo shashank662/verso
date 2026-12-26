@@ -218,8 +218,8 @@ private struct BookDrop: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
-            .onDrag { NSItemProvider(object: desk.beginDrag(item) as NSString) }
-            .onDrop(of: [.plainText], delegate: Target(desk: desk, item: item, parent: parent, height: height, after: $after))
+            .onDrag { desk.dragProvider(item) }
+            .onDrop(of: [NotebookDesk.dragType], delegate: Target(desk: desk, item: item, parent: parent, height: height, after: $after))
             .overlay(alignment: after == true ? .bottom : .top) {
                 if after != nil { Rectangle().fill(accent.color).frame(height: 2).allowsHitTesting(false) }
             }
@@ -237,10 +237,10 @@ private struct BookDrop: ViewModifier {
         }
         func performDrop(info: DropInfo) -> Bool {
             after = nil
-            guard let provider = info.itemProviders(for: [.plainText]).first else { return false }
+            guard let provider = info.itemProviders(for: [NotebookDesk.dragType]).first else { return false }
             let below = info.location.y >= height / 2
-            provider.loadObject(ofClass: NSString.self) { [desk, item, parent] object, _ in
-                guard let token = object as? String else { return }
+            _ = provider.loadDataRepresentation(for: NotebookDesk.dragType) { [desk, item, parent] data, _ in
+                guard let data, data.count == 36, let token = String(data: data, encoding: .utf8) else { return }
                 Task { @MainActor in _ = desk.drop(token, on: item, parent: parent, after: below) }
             }
             return true

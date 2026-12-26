@@ -69,8 +69,7 @@ struct ClipboardView: View {
             .multilineTextAlignment(.center).lineSpacing(2).frame(maxWidth: 335).padding(.vertical, pins.isEmpty ? 20 : 8)
         } else if case .paused(let until) = desk.watch.state {
             Banner(text: "Paused until \(until.formatted(date: .omitted, time: .shortened))", tint: Theme.ink2, button: "Resume", action: desk.resume)
-        } else if let help = desk.watch.state.help {
-            let instruction = desk.watch.state == .denied ? "macOS doesn't let me see copies. Allow it under Paste from Other Apps." : "Copy something, then choose Always Allow."
+        } else if let instruction = desk.watch.state.instruction, let help = desk.watch.state.help {
             Banner(text: instruction, button: "System Settings…") {
                 if let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension") { model.browse(url) }
             }.help(help).accessibilityHint(help)

@@ -108,6 +108,10 @@ struct ClipWatchTests {
         #expect(promise.reads == 1)
         desk.permission = .ask
         await desk.write(desk.promised(promise))
+        #expect(watch.state.instruction == "Choose Always Allow for Verso under Paste from Other Apps.")
+        desk.permission = .default
+        watch.poll()
+        #expect(watch.state.instruction == "Copy something, then choose Always Allow.")
         desk.permission = .alwaysDeny
         await desk.write(desk.promised(promise))
         #expect(watch.state == .denied && watch.state.help != nil)

@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import VersoCore
 
 extension NotebookItem {
@@ -279,6 +280,18 @@ extension NotebookDesk {
     private func place(_ item: NotebookItem, by target: NotebookItem, after: Bool, parent: Int?) throws {
         let next = after ? try store.neighbour(of: target, following: true) : target
         if next != item { try store.move(item, to: parent, before: next?.number) }
+    }
+
+    nonisolated static let dragType = UTType(exportedAs: "local.verso.notebook-row", conformingTo: .data)
+
+    func dragProvider(_ item: NotebookItem) -> NSItemProvider {
+        let provider = NSItemProvider()
+        let data = Data(beginDrag(item).utf8)
+        provider.registerDataRepresentation(for: Self.dragType, visibility: .ownProcess) { reply in
+            reply(data, nil)
+            return nil
+        }
+        return provider
     }
 
     func beginDrag(_ item: NotebookItem) -> String {

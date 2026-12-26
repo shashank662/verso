@@ -6,12 +6,30 @@ import VersoCore
 @MainActor @Observable
 final class ClipWatch {
     enum State: Equatable {
-        case off, needsPermission, denied, paused(until: Date), watching
+        case off, needsPermission, askEveryTime, denied, paused(until: Date), watching
+
+        init(_ permission: NSPasteboard.AccessBehavior) {
+            switch permission {
+            case .alwaysAllow: self = .watching
+            case .alwaysDeny: self = .denied
+            case .default: self = .needsPermission
+            default: self = .askEveryTime
+            }
+        }
+
+        var instruction: String? {
+            switch self {
+            case .needsPermission: "Copy something, then choose Always Allow."
+            case .askEveryTime: "Choose Always Allow for Verso under Paste from Other Apps."
+            case .denied: "macOS doesn't let me see copies. Allow it under Paste from Other Apps."
+            default: nil
+            }
+        }
 
         var help: String? {
-            guard self == .needsPermission || self == .denied else { return nil }
+            guard instruction != nil else { return nil }
             let settings = "Choose Always Allow for Verso in System Settings → Privacy & Security → Paste from Other Apps."
-            return self == .denied ? settings : settings + " If Verso isn’t listed, copy something first."
+            return self == .needsPermission ? settings + " If Verso isn’t listed, copy something first." : settings
         }
     }
 
@@ -138,18 +156,14 @@ final class ClipWatch {
         until = nil
         seen = board.changeCount
         active = frontmost()
-        switch access() {
-        case .alwaysAllow: state = .watching
-        case .alwaysDeny: state = .denied
-        default: state = .needsPermission
-        }
+        state = State(access())
         schedule()
     }
 
     private func schedule() {
         timer?.invalidate()
         timer = nil
-        guard state == .watching || state == .needsPermission || state == .denied else { return }
+        guard state == .watching || state.instruction != nil else { return }
         let interval: TimeInterval = lowPower() ? 3 : 1
         let tick = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.poll() }
@@ -172,7 +186,7 @@ final class ClipWatch {
         let previous = fromVerso ? current : last
         guard count != seen || state != .watching else { return }
         let permission = access()
-        if (permission == .alwaysAllow) != (state == .watching) || (permission == .alwaysDeny) != (state == .denied) {
+        if State(permission) != state {
             refresh()
             return
         }
