@@ -10,6 +10,7 @@ final class NotebookSearch {
     }
     private(set) var completed: Request?
     private(set) var hits: [NotebookHit] = []
+    private(set) var corrections: [String: [String]] = [:]
     private(set) var corrected: String?
     private(set) var words: [String] = []
     private(set) var places: [NotebookItem: String] = [:]
@@ -21,6 +22,7 @@ final class NotebookSearch {
         generation &+= 1
         completed = nil
         hits = []
+        corrections = [:]
         corrected = nil
         words = []
         places = [:]
@@ -32,10 +34,10 @@ final class NotebookSearch {
         request != nil && completed?.text == request?.text
     }
 
-    func find(_ request: Request?, in desk: NotebookDesk) async {
+    func find(_ request: Request?, in desk: NotebookDesk, searchEverything: Bool = false) async {
         await find(request, home: desk.store.home) { text in
             try await Task.sleep(for: .milliseconds(130))
-            return try await desk.store.searchNotebook(text, clips: desk.clips)
+            return try await desk.store.searchNotebook(text, clips: desk.clips, searchEverything: searchEverything)
         }
     }
 
@@ -55,6 +57,7 @@ final class NotebookSearch {
             selected = hits.firstIndex { $0.id == chosen } ?? 0
             corrected = nil
             failure = nil
+            corrections = result.corrections
             places = locations
             let typed = request.text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
             words = typed.flatMap { result.corrections[$0] ?? [$0] }

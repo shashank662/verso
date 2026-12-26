@@ -81,6 +81,31 @@ import Testing
         #expect(try await store.searchNotebook("cold", limit: 1).hits.first?.pinned == true)
     }
 
+    @Test func oneCorrectionAcrossBooksCopiesCurrentItemsAndHistory() async throws {
+        let store = try openStore(), clips = try await Clips(home: home)
+        let live = try #require(store.addIdea("deployment guide"))
+        let done = try #require(store.addIdea("deployment notes"))
+        #expect(store.finishIdea(done))
+        let pin = try store.addBlock(to: nil, body: "deployment script")
+        let clip = try await clips.add(text: "deployment command")
+        let text = "deplyoment"
+        let result = try await store.searchNotebook(text, clips: clips, searchEverything: true)
+        let changes = result.corrections
+        #expect(changes == [text: ["deployment"]])
+        #expect(Set(result.hits.map(\.id)) == [.item(.block(pin)), .clip(clip.id)])
+        #expect(store.search(text, corrections: changes)?.ideas.contains(live) == true)
+        #expect(store.history(search: text, corrections: changes).map(\.itemID) == [done])
+        #expect(store.historyCount(search: text, corrections: changes) == 1)
+        #expect(store.search(text, corrections: [:])?.ideas.isEmpty == true)
+        #expect(store.history(search: text, corrections: [:]).isEmpty)
+        #expect(store.historyCount(search: text, corrections: [:]) == 0)
+        let exact = try #require(store.addIdea("deplyoment as typed"))
+        let unchanged = try await store.searchNotebook(text, clips: clips, searchEverything: true)
+        #expect(unchanged.corrections.isEmpty && unchanged.hits.isEmpty)
+        #expect(store.search(text, corrections: unchanged.corrections)?.ideas == [exact])
+        #expect(try await store.searchNotebook(text, clips: clips).hits.count == 2)
+    }
+
     @Test func existingSearchAndHistoryShareTheCorrection() throws {
         let store = try openStore()
         let idea = try #require(store.addIdea("deployment timer")), other = try #require(store.addIdea("timekeeper"))

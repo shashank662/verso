@@ -103,11 +103,14 @@ struct SearchIndex {
         }
     }
 
-    static func notebook(_ path: String, clips: Database?, words: [String], limit: Int) throws -> NotebookResults {
+    static func notebook(_ path: String, clips: Database?, words: [String], limit: Int, known: [String]?) throws -> NotebookResults {
         let db = try Database(reading: path)
         var indexes = [SearchIndex(db: db, table: "notebook", vocabulary: "notebook_words")]
         if let clips { indexes.append(SearchIndex(db: clips, table: "clip_index", vocabulary: "clip_words")) }
-        let changes = try corrections(words, in: indexes)
+        // Search everything shares one spelling decision across current items, history, books and copies.
+        var dictionaries = indexes
+        if known != nil { dictionaries.append(SearchIndex(db: db, table: "search", vocabulary: "search_words")) }
+        let changes = try corrections(words, in: dictionaries, known: known ?? [])
         guard let query = query(words, changes) else { return NotebookResults(hits: [], corrections: [:]) }
         let hits = try indexes.flatMap { try $0.hits(query, limit) }.sorted {
             if $0.pinned != $1.pinned { return $0.pinned }
@@ -119,8 +122,8 @@ struct SearchIndex {
 }
 
 extension ClipArchive {
-    func search(_ path: String, words: [String], limit: Int) throws -> NotebookResults {
-        try SearchIndex.notebook(path, clips: db, words: words, limit: limit)
+    func search(_ path: String, words: [String], limit: Int, known: [String]?) throws -> NotebookResults {
+        try SearchIndex.notebook(path, clips: db, words: words, limit: limit, known: known)
     }
 }
 
@@ -128,21 +131,25 @@ extension Store {
     /// Also used by history, whose results are still paged by date.
     public func corrections(for text: String) -> [String: [String]] { corrections(Self.words(text)) }
 
-    func corrections(_ words: [String]) -> [String: [String]] {
-        guard !words.isEmpty, words.count <= 12 else { return [:] }
-        let known = (hasPeople ? people.flatMap(People.words) : []) + projects.map { $0.key.lowercased() }
-        let index = SearchIndex(db: db, table: "search", vocabulary: "search_words")
-        return (try? SearchIndex.corrections(words, in: [index], known: known)) ?? [:]
+    private var knownPrefixes: [String] {
+        (hasPeople ? people.flatMap(People.words) : []) + projects.map { $0.key.lowercased() }
     }
 
-    public func searchNotebook(_ text: String, clips: Clips? = nil, limit: Int = 50) async throws -> NotebookResults {
+    func corrections(_ words: [String]) -> [String: [String]] {
+        guard !words.isEmpty, words.count <= 12 else { return [:] }
+        let index = SearchIndex(db: db, table: "search", vocabulary: "search_words")
+        return (try? SearchIndex.corrections(words, in: [index], known: knownPrefixes)) ?? [:]
+    }
+
+    public func searchNotebook(_ text: String, clips: Clips? = nil, limit: Int = 50, searchEverything: Bool = false) async throws -> NotebookResults {
         guard text.utf8.count <= 4096 else { throw CheckProblem("Search for a few words at a time.") }
         let words = Self.words(text), path = home.database.path, count = min(200, max(0, limit))
         guard !words.isEmpty, count > 0 else { return NotebookResults(hits: [], corrections: [:]) }
+        let known = searchEverything ? knownPrefixes : nil
         if let clips {
             guard clips.home.root == home.root else { throw CheckProblem("The clipboard belongs to a different notebook.") }
-            return try await clips.archive.search(path, words: words, limit: count)
+            return try await clips.archive.search(path, words: words, limit: count, known: known)
         }
-        return try await Task.detached { try SearchIndex.notebook(path, clips: nil, words: words, limit: count) }.value
+        return try await Task.detached { try SearchIndex.notebook(path, clips: nil, words: words, limit: count, known: known) }.value
     }
 }

@@ -125,6 +125,7 @@ struct NotebookResult: View {
     var body: some View {
         let opens = switch hit.id { case .item(.page), .item(.chapter), .item(.book): true; default: false }
         Button {
+            guard RowClick.accepts() else { return }
             desk.run { try await desk.copy(hit.id) }
         } label: {
             HStack(spacing: 9) {

@@ -47,7 +47,9 @@ extension Drive {
                     for _ in 0..<3 {
                         guard let row = await hands.waitFor(button, role: "AXButton"),
                               let list = hands.lists.max(by: { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }) else { break }
-                        let delta = panel.frame.minY + 26 - row.frame.minY
+                        // At 440 the privacy note wraps onto a second line. Keep the heading in view.
+                        let margin: CGFloat = width == 440 ? 12 : 26
+                        let delta = panel.frame.minY + margin - row.frame.minY
                         if abs(delta) < 2 { break }
                         let clip = list.contentView
                         clip.scroll(to: CGPoint(x: 0, y: clip.bounds.minY + delta))
@@ -73,7 +75,7 @@ extension Drive {
         expect(!desk.options.enabled && desk.watch.timer == nil, "keeping copies starts off")
         await look("off")
         expect(await hands.click("Keep what I copy", role: "AXButton"), "switch it on here")
-        await eventually("macOS may ask") { desk.watch.state == .needsPermission }
+        expect(await hands.sees("Choose Always Allow for Verso under Paste from Other Apps."), "Ask every time needs a settings change")
         expect(await hands.sees("System Settings…"), "permission explains where to allow paste")
         await look("permission")
         desk.permission = { .alwaysDeny }
@@ -211,11 +213,28 @@ extension Drive {
         board.clearContents()
         await hands.enter()
         await eventually("Return copies the same item after refresh") { board.string(forType: .string) == worker.text }
+        func doubleClickResult() async {
+            await eventually("ready to click the result") { desk.search.completed == desk.request(desk.query) || model.isSearching }
+            let version = clips.version
+            await doubleClick(worker.text)
+            expect(clips.version == version + 1, "a double click copies one search result once")
+        }
+        await doubleClickResult()
         await hands.key("f", code: 3, .command)
         await eventually("search everything") { model.isSearching }
         model.searchText = "kubctl restrat"
         expect(await hands.sees("Notebook  3"), "the notebook has its own group")
         await look("everything")
+        await doubleClickResult()
+
+        if let idea = store.addIdea("Cypress checklist"), store.finishIdea(idea) {
+            model.searchText = "cypress"
+            let heading = await hands.waitFor("Done  1")?.frame
+            let extra = try store.addBlock(to: nil, body: "Cypress notes")
+            expect(await hands.sees("Notebook  1"), "new notebook matches arrive")
+            expect(heading != nil && hands.find("Done  1")?.frame == heading, "the Done row stays under the pointer")
+            try store.delete(.block(extra))
+        } else { expect(false, "a finished idea for search") }
 
         part = "notebook settings"
         controller.showPanel(settings: true)

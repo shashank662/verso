@@ -466,10 +466,10 @@ public final class Store {
 
     /// Finds items containing every word, matching the start of words: "quiz pre" finds "preload the quiz".
     /// nil means there was nothing to search for.
-    public func search(_ text: String) -> Hits? {
+    public func search(_ text: String, corrections supplied: [String: [String]]? = nil) -> Hits? {
         let words = Self.words(text)
         guard !words.isEmpty else { return nil }
-        let changes = corrections(words)
+        let changes = supplied ?? corrections(words)
         var hits = found(words, changes)
         hits.corrections = changes
         // Task keys such as "ME-12" are built from two columns, so the index does not know them. The number is what
