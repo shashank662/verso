@@ -13,7 +13,7 @@ extension Store {
         savingPictures += 1
         defer { savingPictures -= 1 }
         // Cleanup must finish before any new file can land ahead of its row.
-        try await pictureCleanup?.value
+        _ = await pictureCleanup?.result
         let folder = home.notebook
         return try await Task.detached {
             try Pictures.prepare(folder)

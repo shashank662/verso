@@ -3,7 +3,7 @@ import Foundation
 
 /// Picture names are made here. A damaged row can never name a file outside its folder.
 enum Pictures {
-    static let limit = 25 * 1024 * 1024
+    static let limit = Copied.pictureLimit
 
     static func prepare(_ folder: URL) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -49,13 +49,20 @@ enum Pictures {
         if valid(name) { unlink(folder.appending(path: name).path) }
     }
 
-    static func cleanNotebook(_ home: Home) throws {
+    static func cleanNotebook(_ home: Home, now: Date = .now) throws {
         try prepare(home.notebook)
         let names = try FileManager.default.contentsOfDirectory(atPath: home.notebook.path).filter(valid)
         guard !names.isEmpty else { return }
         let db = try Database(reading: home.database.path)
         guard try Schema.version(db) == Schema.migrations.count else { return }
         let kept = Set(try db.query("SELECT file FROM blocks WHERE file IS NOT NULL") { $0.text(0) })
-        for name in names where !kept.contains(name) { remove(name, in: home.notebook) }
+        // A restored backup may predate a picture that is still wanted.
+        let cutoff = now.addingTimeInterval(-30 * 86400).timeIntervalSince1970
+        for name in names where !kept.contains(name) {
+            var info = stat()
+            guard lstat(home.notebook.appending(path: name).path, &info) == 0,
+                  info.st_mode & S_IFMT == S_IFREG, Double(info.st_mtimespec.tv_sec) < cutoff else { continue }
+            remove(name, in: home.notebook)
+        }
     }
 }

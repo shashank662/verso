@@ -59,7 +59,6 @@ extension Schema {
 
         CREATE VIRTUAL TABLE notebook USING fts5(text, parts, info, pinned UNINDEXED, stamp UNINDEXED,
             tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3');
-        INSERT INTO notebook(notebook, rank) VALUES('secure-delete', 1);
         CREATE VIRTUAL TABLE notebook_words USING fts5vocab(notebook, 'row');
         CREATE VIRTUAL TABLE search_words USING fts5vocab(search, 'row');
         \(index("books", 0, "title", stamp: "created_at", children: "chapters", key: "book_id"))

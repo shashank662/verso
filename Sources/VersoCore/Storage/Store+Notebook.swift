@@ -142,6 +142,7 @@ extension Store {
     func insertBlock(_ page: Int?, _ kind: Clip.Kind, _ body: String, _ language: String, _ file: String?,
                      _ width: Int, _ height: Int, _ app: String, _ pinned: Bool, _ now: Date) throws -> Int {
         guard body.utf8.count <= Clips.textLimit, language.utf8.count <= 256 else { throw CheckProblem("Use a shorter block.") }
+        if page == nil, kind != .image, body.allSatisfy(\.isWhitespace) { throw CheckProblem("Write something to pin.") }
         return try changeNotebook {
             if let page { try touch(page, now) }
             return try db.insert("""
@@ -170,6 +171,7 @@ extension Store {
         guard body.utf8.count <= Clips.textLimit, (language?.utf8.count ?? 0) <= 256 else { throw CheckProblem("Use a shorter block.") }
         try changeNotebook {
             guard let block = try block(id), ((kind ?? block.kind) == .image) == (block.file != nil) else { throw Self.missing }
+            if block.pageID == nil, block.kind != .image, body.allSatisfy(\.isWhitespace) { throw CheckProblem("Write something to pin.") }
             try db.run("UPDATE blocks SET body = ?, kind = ?, language = ? WHERE id = ?", body, (kind ?? block.kind).rawValue, language ?? block.language, id)
             if let page = block.pageID { try touch(page, now) }
         }

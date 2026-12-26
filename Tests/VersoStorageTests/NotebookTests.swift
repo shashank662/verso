@@ -92,6 +92,46 @@ import Testing
         #expect(try rebuilt.first("SELECT seq FROM sqlite_sequence WHERE name = 'blocks'") { $0.int(0) } == pin)
     }
 
+    @Test func unnamedPicturesSurviveARecentRestore() async throws {
+        let store = try openStore()
+        try await store.pictureCleanup?.value
+        let name = try Pictures.save(Data([1]), in: home.notebook)
+        let other = try openStore()
+        try await other.pictureCleanup?.value
+        #expect(try Pictures.read(name, in: home.notebook) == Data([1]))
+        try Pictures.cleanNotebook(home, now: .now + days(31))
+        #expect(!FileManager.default.fileExists(atPath: home.notebook.appending(path: name).path))
+        store.pictureCleanup = Task { throw CheckProblem("Was unavailable") }
+        let id = try await store.addPicture(Data([2]), width: 1, height: 1, to: nil)
+        #expect(try await store.picture(ofBlock: id) == Data([2]))
+    }
+
+    @Test func loosePinsNeedContent() throws {
+        let store = try openStore()
+        #expect(throws: CheckProblem.self) { try store.addBlock(to: nil, body: "  \n") }
+        let id = try store.addBlock(to: nil, body: "Keep")
+        #expect(throws: CheckProblem.self) { try store.editBlock(id, body: " ") }
+        #expect(try store.block(id)?.body == "Keep")
+    }
+
+    @Test func branchesKeepTheirIndex() throws {
+        let store = try openStore()
+        let book = try store.addBook("Notes"), chapter = try store.addChapter("One", to: book)
+        let page = try store.addPage("First", to: chapter)
+        #expect(try store.db.first("SELECT v FROM notebook_config WHERE k = 'secure-delete'") { $0.int(0) } != 1)
+        try store.db.run("""
+            WITH RECURSIVE series(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM series WHERE x < 5000)
+            INSERT INTO blocks(page_id,kind,body,position,created_at)
+            SELECT ?, 'text', 'kubectl rollout restart deploy/sample' || x, x, 1 FROM series
+            """, page)
+        let item = NotebookItem.book(book)
+        try store.delete(item)
+        #expect(try store.db.first("SELECT count(*) FROM notebook") { $0.int(0) } == 0)
+        try store.restore(item)
+        try store.move(item)
+        #expect(try store.db.first("SELECT count(*) FROM notebook") { $0.int(0) } == 5003)
+    }
+
     @Test func picturesStayThroughUndoAndLeaveAfterTidy() async throws {
         let store = try openStore(), bytes = Data([11, 12, 13])
         let pin = try await store.addPicture(bytes, width: 1, height: 1, to: nil)

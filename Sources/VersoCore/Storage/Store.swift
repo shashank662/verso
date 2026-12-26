@@ -425,6 +425,7 @@ public final class Store {
     /// Clears out what was deleted over 30 days ago, along with old alerts and measurements. Finished items stay for as long as they are in Done.
     public func tidy(now: Date = .now) {
         let cutoff = now.addingTimeInterval(-30 * 86400)
+        var expiredPictures: [String] = []
         let done: Void? = write {
             try retireOrphans(now: now)
             // Retire the recording with the row, even if the app exits before it can remove the file.
@@ -433,6 +434,11 @@ public final class Store {
             try db.run("UPDATE reminders SET issue_id = NULL WHERE (deleted_at IS NULL OR deleted_at >= ?) AND issue_id IN (SELECT id FROM issues WHERE deleted_at < ?)", cutoff, cutoff)
             // A locked Keychain can outlast the month. Keep the id until its token is gone.
             try db.run("DELETE FROM watches WHERE deleted_at < ? AND header_version = 0", cutoff)
+            expiredPictures = try db.query("""
+                SELECT t.file FROM blocks t LEFT JOIN pages p ON p.id = t.page_id
+                LEFT JOIN chapters c ON c.id = p.chapter_id LEFT JOIN books b ON b.id = c.book_id
+                WHERE t.file IS NOT NULL AND (t.deleted_at < ? OR p.deleted_at < ? OR c.deleted_at < ? OR b.deleted_at < ?)
+                """, cutoff, cutoff, cutoff, cutoff) { $0.text(0) }
             for table in ["ideas", "reminders", "issues", "chats", "books", "chapters", "pages", "blocks"] { try db.run("DELETE FROM \(table) WHERE deleted_at < ?", cutoff) }
             try db.run("DELETE FROM alerts WHERE (seen = 1 OR silent = 1) AND id NOT IN (SELECT id FROM alerts ORDER BY created_at DESC, id DESC LIMIT ?)", Self.unreadLimit)
             try db.run("DELETE FROM samples WHERE at < ?", now.addingTimeInterval(-90 * 86400))
@@ -443,7 +449,10 @@ public final class Store {
             try loadChats()
         }
         // Only once the rows are really gone, so a failed write never orphans a recording.
-        if done != nil { removeDiscardedRecordings() }
+        if done != nil {
+            removeDiscardedRecordings()
+            for name in expiredPictures { Pictures.remove(name, in: home.notebook) }
+        }
     }
 
     // MARK: Search
