@@ -140,6 +140,7 @@ struct SettingsView: View {
                         .onDisappear { model.ask.showsAssistants = false }
                     }
                 }
+                section("Notebook") { NotebookSettings(desk: model.notebook) }
                 section("Tabs") {
                     FlowLayout(spacing: 6) {
                         ForEach(model.availableTabs) { tab in
