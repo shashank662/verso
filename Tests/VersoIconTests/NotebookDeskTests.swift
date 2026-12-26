@@ -229,6 +229,16 @@ final class NotebookDeskTests {
         #expect(try store.page(page)?.pinned == true)
     }
 
+    @Test func typingAtAPortionBoundaryKeepsKeystrokesInOrder() {
+        let first = String(repeating: "a", count: NotebookText.size)
+        var text = NotebookText(first + "rest")
+        text.replace(text.part + "B")
+        text.replace(text.part + "C")
+        #expect(text.whole == first + "BCrest")
+        text.replace(String(repeating: "x", count: Copied.textLimit))
+        #expect(text.part.count == NotebookText.size && text.whole.hasSuffix("xrest"))
+    }
+
     @Test func editingOnePartOfAMegabyteKeepsBothEnds() throws {
         let first = String(repeating: "x", count: NotebookText.size)
         let rest = String(repeating: "y", count: Copied.textLimit - first.utf8.count - 4)

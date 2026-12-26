@@ -45,20 +45,29 @@ struct NotebookText {
     var hasNext: Bool { !after.isEmpty }
     var whole: String { before + part + after }
 
-    init(_ text: String = "") { replace(text) }
+    init(_ text: String = "") {
+        after = text
+        next()
+    }
 
     mutating func replace(_ text: String) {
-        let end = text.index(text.startIndex, offsetBy: Self.size, limitedBy: text.endIndex) ?? text.endIndex
-        part = String(text[..<end])
-        if end < text.endIndex { after = String(text[end...]) + after }
+        // Leave room to type at the end of a full portion. Pushing each new character
+        // into the next portion would put consecutive keystrokes in reverse order.
+        guard let start = text.index(text.endIndex, offsetBy: -2 * Self.size, limitedBy: text.startIndex) else {
+            part = text
+            return
+        }
+        let split = text.index(start, offsetBy: Self.size)
+        before += text[..<split]
+        part = String(text[split...])
     }
 
     mutating func next() {
         guard hasNext else { return }
         before += part
-        let rest = after
-        after = ""
-        replace(rest)
+        let end = after.index(after.startIndex, offsetBy: Self.size, limitedBy: after.endIndex) ?? after.endIndex
+        part = String(after[..<end])
+        after.removeSubrange(..<end)
     }
 
     mutating func previous() {
