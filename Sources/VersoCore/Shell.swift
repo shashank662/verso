@@ -42,9 +42,12 @@ public enum Shell {
         spawn("/bin/zsh", ["-lc", line], input: nil, timeout: timeout, QOS_CLASS_UTILITY, leash)
     }
 
+    /// A token in the shell's settings counts for every company server in gh, whichever one was asked for.
+    private static let ambient = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"].map { "-u " + $0 }.joined(separator: " ")
+
     // cat keeps the reading end of the command's pipe open after we leave. A warning must not end it either.
     static func finishArguments(_ tool: String, _ arguments: [String]) -> [String] {
-        [tool.hasPrefix("/") ? "-fc" : "-lc", #"set -o pipefail; "$@" 2>/dev/null | /bin/cat"#, "verso", tool] + arguments
+        [tool.hasPrefix("/") ? "-fc" : "-lc", #"set -o pipefail; /usr/bin/env \#(ambient) "$@" 2>/dev/null | /bin/cat"#, "verso", tool] + arguments
     }
 
     /// A sign-in may be halfway through replacing its token. Let the command finish even if Verso quits.

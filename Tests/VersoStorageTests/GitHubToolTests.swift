@@ -86,6 +86,24 @@ final class GitHubToolTests: HomeTest {
         #expect(try String(contentsOf: file("asked"), encoding: .utf8) == "auth token --hostname work.example:8443 --user sam-2\n")
     }
 
+    /// gh would hand out such a token for any company server.
+    @Test func aTokenInTheShellsSettingsStaysOut() async throws {
+        let names = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"]
+        try """
+        #!/bin/sh
+        env | grep -cE '^(\(names.joined(separator: "|")))='
+        """.write(to: file("gh"), atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file("gh").path)
+        let process = Process(), out = Pipe()
+        process.executableURL = URL(filePath: "/bin/zsh")
+        process.arguments = Shell.finishArguments(file("gh").path, [])
+        process.environment = Dictionary(uniqueKeysWithValues: names.map { ($0, "someOtherServers") })
+        process.standardOutput = out
+        try process.run()
+        process.waitUntilExit()
+        #expect(String(decoding: try out.fileHandleForReading.readToEnd() ?? Data(), as: UTF8.self) == "0\n")
+    }
+
     @Test func onlyTheAccountThatWasAskedFor() async throws {
         try """
         #!/bin/sh
