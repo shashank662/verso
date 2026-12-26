@@ -813,8 +813,9 @@ public enum GitHubTool {
         await questions.token(host, user: user)
     }
 
+    /// Accounts that a company manages end in an underscore and its short name.
     static func valid(_ user: String) -> Bool {
-        user.utf8.count <= 39 && user.wholeMatch(of: /[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*/) != nil
+        user.utf8.count <= 39 && user.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9_\-]*/) != nil
     }
 
     /// Two accounts on one host take turns. A caller can leave, but gh may be replacing a credential.

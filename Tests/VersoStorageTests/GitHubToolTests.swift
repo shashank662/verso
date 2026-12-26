@@ -46,7 +46,8 @@ final class GitHubToolTests: HomeTest {
         let calls = GitHubTool.Questions(tool: file("gh").path)
         #expect(await calls.token("work.example", user: "sam") == "gho_justForTesting")
         #expect(await calls.token("work.example", user: "other") == nil)
-        for bad in ["", "sam' -x", "-sam", "sam--two", "sam/", String(repeating: "a", count: 40)] {
+        #expect(await calls.token("work.example", user: "sam_corp") == "gho_justForTesting")    // managed by a company
+        for bad in ["", "sam' -x", "-sam", "sam two", "sam/", String(repeating: "a", count: 40)] {
             #expect(await calls.token("work.example", user: bad) == nil)
         }
         #expect(await calls.token("work.example", user: nil) == "gho_someOtherPerson")

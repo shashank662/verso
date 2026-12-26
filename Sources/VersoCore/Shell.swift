@@ -46,8 +46,8 @@ public enum Shell {
     static func finish(_ tool: String, _ arguments: [String]) async -> Output {
         await withCheckedContinuation { continuation in
             Thread.detachNewThread {
-                // cat keeps the reading end of the command's pipe open after we leave.
-                let words = [tool.hasPrefix("/") ? "-fc" : "-lc", #"set -o pipefail; "$@" | /bin/cat"#, "verso", tool] + arguments
+                // cat keeps the reading end of the command's pipe open after we leave. A warning must not end it either.
+                let words = [tool.hasPrefix("/") ? "-fc" : "-lc", #"set -o pipefail; "$@" 2>/dev/null | /bin/cat"#, "verso", tool] + arguments
                 continuation.resume(returning: spawn("/bin/zsh", words, input: nil, timeout: nil, QOS_CLASS_UTILITY, Leash()))
             }
         }
