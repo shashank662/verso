@@ -7,6 +7,31 @@ import Testing
     private var folder: URL { home.clips.appending(path: "Pictures") }
     private let bytes = Data([20, 22, 24])
 
+    @Test func shortListsLeaveTheWholeCopyAvailable() async throws {
+        let clips = try await Clips(home: home), store = try openStore()
+        let full = String(repeating: "abcdefghij ", count: 200)
+        let original = try await clips.add(text: full)
+        let second = try await clips.add(text: "Next")
+        let row = try #require(try await clips.previews(after: second, limit: 1).first)
+        #expect(row.id == original.id && row.text == String(full.prefix(220)) && row.bytes == full.utf8.count)
+        #expect(try await clips.clip(original.id)?.text == full)
+        try await clips.setLanguage(.swift, for: original.id)
+        #expect(try await store.searchNotebook("swift", clips: clips).hits.map(\.id) == [.clip(original.id)])
+        let copy = try #require(try await clips.clip(original.id))
+        let block = try await store.pin(copy, from: clips)
+        guard case .block(let pin) = try store.pins(previews: true).first else { Testing.Issue.record("Missing pin"); return }
+        #expect(pin.body == row.text && pin.language == "swift")
+        #expect(try store.block(block)?.body == full)
+        let book = try store.addBook("Home"), chapter = try store.addChapter("House", to: book)
+        let page = try store.addPage("Notes", to: chapter)
+        try store.move(.block(block), to: page)
+        let long = try store.addBlock(to: page, body: String(repeating: "z", count: 6000))
+        #expect(try await Store.blockPreviews(in: home, page: page, limit: 1, through: nil).count == 1)
+        let shown = try await Store.blockPreviews(in: home, page: page, limit: 1, through: long)
+        #expect(shown.count == 2 && shown.last?.body.count == 4001)
+        #expect(try store.block(long)?.body.count == 6000)
+    }
+
     @Test func newestFirstEvenWhenTheClockHasNotTicked() async throws {
         let clips = try await Clips(home: home)
         let first = try await clips.add(text: "first", now: thisSecond)

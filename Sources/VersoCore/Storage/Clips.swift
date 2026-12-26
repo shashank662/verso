@@ -25,7 +25,7 @@ public final class Clips {
     public private(set) var limits: Limits
     let archive: ClipArchive
     @ObservationIgnored private var writing = 0
-    nonisolated static let undoSeconds = 5
+    public nonisolated static let undoSeconds = 5
     @ObservationIgnored var waitForUndo: @Sendable () async -> Void = { try? await Task.sleep(for: .seconds(Clips.undoSeconds)) }
 
     public init(home: Home, limits: Limits = .init(), now: Date = .now) async throws {
@@ -37,6 +37,11 @@ public final class Clips {
 
     public func list(after last: Clip? = nil, limit: Int = 50) async throws -> [Clip] {
         try await archive.list(last, limit)
+    }
+
+    /// Keep large pieces of code out of the scrolling list. Fetch the full row by id for every action.
+    public func previews(after last: Clip? = nil, limit: Int) async throws -> [Clip] {
+        try await archive.list(last, limit, previews: true)
     }
 
     public func clip(_ id: Int) async throws -> Clip? { try await archive.clip(id) }
@@ -61,6 +66,11 @@ public final class Clips {
         let copy = try await archive.recopy(id, now)
         version += 1
         return copy
+    }
+
+    public func setLanguage(_ language: CodeKind.Language?, for id: Int) async throws {
+        try await archive.setLanguage(language, id)
+        version += 1
     }
 
     public func setWords(_ words: String, for id: Int) async throws {
@@ -184,11 +194,12 @@ actor ClipArchive {
              bundleID: r.text(5), file: r.optionalText(6), width: r.int(7), height: r.int(8), bytes: r.int(9), createdAt: r.date(10), words: r.text(11))
     }
 
-    func list(_ last: Clip?, _ limit: Int) throws -> [Clip] {
-        try db.query("""
-            SELECT \(Self.fields) FROM clips WHERE ? IS NULL OR (created_at, id) < (?, ?)
+    func list(_ last: Clip?, _ limit: Int, previews: Bool = false) throws -> [Clip] {
+        let fields = previews ? "id, kind, substr(text, 1, 220), language, app, bundle_id, file, width, height, bytes, created_at, substr(words, 1, 100)" : Self.fields
+        return try db.query("""
+            SELECT \(fields) FROM clips WHERE ? IS NULL OR (created_at, id) < (?, ?)
             ORDER BY created_at DESC, id DESC LIMIT ?
-            """, last?.id, last?.createdAt, last?.id, min(100, max(0, limit)), map: Self.row)
+            """, last?.id, last?.createdAt, last?.id, min(previews ? 1000 : 100, max(0, limit)), map: Self.row)
     }
 
     func clip(_ id: Int) throws -> Clip? {
@@ -270,6 +281,15 @@ actor ClipArchive {
         }
         discard(removed)
         return copy
+    }
+
+    func setLanguage(_ language: CodeKind.Language?, _ id: Int) throws {
+        let name = language?.rawValue ?? ""
+        try db.transaction {
+            guard try db.run("UPDATE clips SET language = ?, kind = ? WHERE id = ? AND file IS NULL",
+                             name, language == nil ? "text" : "code", id) == 1 else { throw CheckProblem("That copy is no longer here.") }
+            try db.run("UPDATE clip_index SET info = ? || ' ' || (SELECT app FROM clips WHERE id = ?) WHERE rowid = ?", name, id, id)
+        }
     }
 
     func setWords(_ words: String, _ id: Int) throws -> Bool {

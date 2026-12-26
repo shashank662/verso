@@ -70,10 +70,22 @@ extension Store {
                      page, min(100, max(0, limit)), max(0, offset)) { $0.block }
     }
 
-    public func pins(offset: Int = 0, limit: Int = 50) throws -> [NotebookPin] {
-        try db.query("""
+    /// A long page can contain many megabytes. Only an editor or an explicit “Show all” needs a whole block.
+    @concurrent public static func blockPreviews(in home: Home, page: Int, limit: Int, through id: Int?) async throws -> [Block] {
+        let db = try Database(reading: home.database.path)
+        return try db.query("""
+            SELECT id, page_id, kind, substr(body, 1, 4001), language, file, width, height, app, pinned, position, created_at
+            FROM live_blocks WHERE page_id = ? ORDER BY position, id
+            LIMIT max(?, (SELECT count(*) FROM live_blocks WHERE page_id = ? AND
+                (position, id) <= (SELECT position, id FROM live_blocks WHERE page_id = ? AND id = ?)))
+            """, page, max(0, limit), page, page, id) { $0.block }
+    }
+
+    public func pins(offset: Int = 0, limit: Int = 50, previews: Bool = false) throws -> [NotebookPin] {
+        let fields = previews ? "id, page_id, kind, substr(body, 1, 220), language, file, width, height, app, pinned, position, created_at" : Self.blockFields
+        return try db.query("""
             SELECT \(Self.pageFields), NULL, NULL, NULL, NULL, NULL, 0 AS type, updated_at AS stamp FROM live_pages WHERE pinned = 1
-            UNION ALL SELECT \(Self.blockFields), 1, created_at FROM live_blocks WHERE pinned = 1
+            UNION ALL SELECT \(fields), 1, created_at FROM live_blocks WHERE pinned = 1
             ORDER BY stamp DESC, type, id DESC LIMIT ? OFFSET ?
             """, min(100, max(0, limit)), max(0, offset)) { $0.int(12) == 0 ? .page($0.page) : .block($0.block) }
     }
