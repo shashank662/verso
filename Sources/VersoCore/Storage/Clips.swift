@@ -49,12 +49,12 @@ public final class Clips {
 
     @discardableResult
     public func add(kind: Clip.Kind = .text, text: String = "", language: String = "", app: String = "", bundleID: String = "",
-                    picture: Data? = nil, width: Int = 0, height: Int = 0, words: String = "", now: Date = .now) async throws -> Clip {
+                    picture: Data? = nil, width: Int = 0, height: Int = 0, words: String = "", needsWords: Bool = false, now: Date = .now) async throws -> Clip {
         guard writing < 4 else { throw CheckProblem("Let the last copies finish saving and try again.") }
         writing += 1
         defer { writing -= 1 }
         let entry = Clip(id: 0, kind: kind, text: text, language: language, app: app, bundleID: bundleID, file: nil,
-                         width: width, height: height, bytes: picture?.count ?? text.utf8.count, createdAt: now, words: words)
+                         width: width, height: height, bytes: picture?.count ?? text.utf8.count, createdAt: now, words: words, needsWords: needsWords && picture != nil && words.isEmpty)
         let stored = try await archive.add(entry, picture)
         version += 1
         return stored
@@ -72,6 +72,8 @@ public final class Clips {
         try await archive.setLanguage(language, id)
         version += 1
     }
+
+    public func unreadPictures() async throws -> [Int] { try await archive.unreadPictures() }
 
     public func setWords(_ words: String, for id: Int) async throws {
         if try await archive.setWords(words, id) { version += 1 }
@@ -94,8 +96,8 @@ public final class Clips {
     }
 
     public func clear() async throws {
+        defer { version += 1 }
         try await archive.clear()
-        version += 1
     }
 
     public func prune(_ limits: Limits? = nil, now: Date = .now) async throws {
@@ -167,6 +169,9 @@ actor ClipArchive {
             SELECT COUNT(*) FROM sqlite_schema WHERE name IN
             ('clips', 'clip_index', 'clip_words', 'clip_added', 'clip_read', 'clip_removed')
             """, map: { $0.int(0) }) == 6 else { throw DatabaseError(code: SQLITE_CORRUPT, message: "The clipboard is incomplete.") }
+        if try db.first("SELECT 1 FROM pragma_table_info('clips') WHERE name = 'needs_words'", map: { $0.int(0) }) == nil {
+            try db.execute("ALTER TABLE clips ADD COLUMN needs_words INTEGER NOT NULL DEFAULT 0")
+        }
         try db.execute("INSERT INTO clip_index(clip_index) VALUES('integrity-check')")
         return db
     }
@@ -178,7 +183,7 @@ actor ClipArchive {
             id INTEGER PRIMARY KEY AUTOINCREMENT, digest BLOB NOT NULL UNIQUE, kind TEXT NOT NULL,
             text TEXT NOT NULL, language TEXT NOT NULL, app TEXT NOT NULL, bundle_id TEXT NOT NULL,
             file TEXT UNIQUE, width INTEGER NOT NULL, height INTEGER NOT NULL, bytes INTEGER NOT NULL,
-            created_at REAL NOT NULL, words TEXT NOT NULL
+            created_at REAL NOT NULL, words TEXT NOT NULL, needs_words INTEGER NOT NULL DEFAULT 0
         );
         CREATE INDEX clips_by_date ON clips (created_at DESC, id DESC);
         CREATE VIRTUAL TABLE clip_index USING fts5(text, parts, info, pinned UNINDEXED, stamp UNINDEXED,
@@ -196,15 +201,15 @@ actor ClipArchive {
         PRAGMA user_version = 1;
         """
 
-    private static let fields = "id, kind, text, language, app, bundle_id, file, width, height, bytes, created_at, words"
+    private static let fields = "id, kind, text, language, app, bundle_id, file, width, height, bytes, created_at, words, needs_words"
 
     private static func row(_ r: Row) -> Clip {
         Clip(id: r.int(0), kind: Clip.Kind(rawValue: r.text(1)) ?? .text, text: r.text(2), language: r.text(3), app: r.text(4),
-             bundleID: r.text(5), file: r.optionalText(6), width: r.int(7), height: r.int(8), bytes: r.int(9), createdAt: r.date(10), words: r.text(11))
+             bundleID: r.text(5), file: r.optionalText(6), width: r.int(7), height: r.int(8), bytes: r.int(9), createdAt: r.date(10), words: r.text(11), needsWords: r.bool(12))
     }
 
     func list(_ last: Clip?, _ limit: Int, previews: Bool = false) throws -> [Clip] {
-        let fields = previews ? "id, kind, substr(text, 1, 220), language, app, bundle_id, file, width, height, bytes, created_at, substr(words, 1, 100)" : Self.fields
+        let fields = previews ? "id, kind, substr(text, 1, 220), language, app, bundle_id, file, width, height, bytes, created_at, substr(words, 1, 100), needs_words" : Self.fields
         return try db.query("""
             SELECT \(fields) FROM clips WHERE ? IS NULL OR (created_at, id) < (?, ?)
             ORDER BY created_at DESC, id DESC LIMIT ?
@@ -265,11 +270,12 @@ actor ClipArchive {
             let (stored, removed) = try db.transaction {
                 if let old { try db.run("DELETE FROM clips WHERE id = ?", old.id) }
                 if now == nil { try correctClock(entry.createdAt) }
+                let words = entry.words.isEmpty ? old?.words ?? "" : entry.words
                 let id = try db.insert("""
-                    INSERT INTO clips (id, digest, kind, text, language, app, bundle_id, file, width, height, bytes, created_at, words)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO clips (id, digest, kind, text, language, app, bundle_id, file, width, height, bytes, created_at, words, needs_words)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, entry.id == 0 ? nil : entry.id, digest, entry.kind.rawValue, entry.text, entry.language, entry.app, entry.bundleID, file,
-                    entry.width, entry.height, entry.bytes, entry.createdAt, entry.words.isEmpty ? old?.words ?? "" : entry.words)
+                    entry.width, entry.height, entry.bytes, entry.createdAt, words, words.isEmpty && entry.needsWords)
                 let removed = try trim(limits, now ?? entry.createdAt, batch: pruning > 0 ? 8 : -1)
                 guard let saved = try clip(id) else { throw CheckProblem("That copy is outside the clipboard limits.") }
                 return (saved, removed)
@@ -313,9 +319,13 @@ actor ClipArchive {
         }
     }
 
+    func unreadPictures() throws -> [Int] {
+        try db.query("SELECT id FROM clips WHERE needs_words = 1 ORDER BY id LIMIT 1000") { $0.int(0) }
+    }
+
     func setWords(_ words: String, _ id: Int) throws -> Bool {
         guard words.utf8.count <= Clips.textLimit else { throw CheckProblem("The words are too long.") }
-        return try db.run("UPDATE clips SET words = ? WHERE id = ? AND file IS NOT NULL", words, id) == 1
+        return try db.run("UPDATE clips SET words = ?, needs_words = 0 WHERE id = ? AND file IS NOT NULL", words, id) == 1
     }
 
     func remove(_ id: Int, undoAt now: Date?, wait: @escaping @Sendable () async -> Void) throws {

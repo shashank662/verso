@@ -140,15 +140,15 @@ extension Store {
     }
 
     func insertBlock(_ page: Int?, _ kind: Clip.Kind, _ body: String, _ language: String, _ file: String?,
-                     _ width: Int, _ height: Int, _ app: String, _ pinned: Bool, _ now: Date) throws -> Int {
+                     _ width: Int, _ height: Int, _ app: String, _ pinned: Bool, _ now: Date, needsWords: Bool = false) throws -> Int {
         guard body.utf8.count <= Clips.textLimit, language.utf8.count <= 256 else { throw CheckProblem("Use a shorter block.") }
         if page == nil, kind != .image, body.allSatisfy(\.isWhitespace) { throw CheckProblem("Write something to pin.") }
         return try changeNotebook {
             if let page { try touch(page, now) }
             return try db.insert("""
-                INSERT INTO blocks (page_id, kind, body, language, file, width, height, app, pinned, position, created_at)
-                SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(max(position), 0) + 1, ? FROM blocks WHERE page_id IS ?
-                """, page, kind.rawValue, body, language, file, width, height, app, pinned || page == nil, now, page)
+                INSERT INTO blocks (page_id, kind, body, language, file, width, height, app, pinned, position, created_at, needs_words)
+                SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(max(position), 0) + 1, ?, ? FROM blocks WHERE page_id IS ?
+                """, page, kind.rawValue, body, language, file, width, height, app, pinned || page == nil, now, needsWords, page)
         }
     }
 

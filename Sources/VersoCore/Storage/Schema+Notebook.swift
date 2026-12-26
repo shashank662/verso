@@ -37,6 +37,7 @@ extension Schema {
             body TEXT NOT NULL,
             language TEXT NOT NULL DEFAULT '',
             file TEXT UNIQUE,
+            needs_words INTEGER NOT NULL DEFAULT 0,
             width INTEGER NOT NULL DEFAULT 0,
             height INTEGER NOT NULL DEFAULT 0,
             app TEXT NOT NULL DEFAULT '',
@@ -47,6 +48,7 @@ extension Schema {
             CHECK (page_id IS NOT NULL OR pinned = 1),
             CHECK ((kind = 'image') = (file IS NOT NULL))
         );
+        CREATE INDEX unread_blocks ON blocks(id) WHERE needs_words = 1;
         CREATE INDEX blocks_on_page ON blocks (page_id, position);
         CREATE INDEX pinned_blocks ON blocks (created_at DESC) WHERE pinned = 1 AND deleted_at IS NULL;
 

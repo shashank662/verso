@@ -143,13 +143,11 @@ extension NotebookDesk {
         switch id {
         case .clip(let key):
             guard let clips, let copy = try await clips.clip(key) else { throw CheckProblem("That copy is no longer here.") }
-            let block = try await store.file(copy, from: clips, to: page)
-            if copy.kind == .image, copy.words.isEmpty, let data = try? await store.picture(ofBlock: block) {
-                read(data, for: .item(.block(block)))
-            }
+            try await store.file(copy, from: clips, to: page)
+            if copy.needsWords { readPictures() }
         case .item(.block(let key)):
             if let page { try store.move(.block(key), to: page) }
-            else if let clips { try await store.unpin(key, into: clips) }
+            else if let clips { try await store.unpin(key, into: clips); readPictures() }
             else { throw CheckProblem("Open the clipboard and try again.") }
         default: return
         }
@@ -200,8 +198,8 @@ extension NotebookDesk {
                   let width = copy.width, let height = copy.height else {
                 throw CheckProblem("Choose a PNG, JPEG, TIFF or HEIC picture up to 25 MB.")
             }
-            let id = try await store.addPicture(picture, width: width, height: height, to: page)
-            read(picture, for: .item(.block(id)))
+            let id = try await store.addPicture(picture, width: width, height: height, to: page, needsWords: options.readsPictures)
+            readPictures()
             if pageID == page { reveal = .block(id) }
             model?.say("Picture added")
         }

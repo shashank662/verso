@@ -36,7 +36,8 @@ final class NotebookDesk {
     @ObservationIgnored private var opening: Task<Void, Never>?
     @ObservationIgnored private var running = false
     @ObservationIgnored private var pruned = Date.distantPast
-    @ObservationIgnored private(set) var reading: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private(set) var reading: Task<Void, Never>?
+    @ObservationIgnored private var morePictures = false
     @ObservationIgnored var words = PictureWords.shared
     @ObservationIgnored private(set) var saving: Task<Void, Never>?
     @ObservationIgnored private var queued = 0
@@ -82,6 +83,7 @@ final class NotebookDesk {
                 if clips.recovered { store.problem = "The clipboard was damaged. New copies will start here." }
                 if clips.limits != self.options.limits { prune(force: true) }
                 configure()
+                readPictures()
             } catch {
                 guard !Task.isCancelled else { return }
                 self?.failed = true
@@ -119,7 +121,9 @@ final class NotebookDesk {
             model?.unsaved[key] = .init(text: value) { [store] in store.setTogether([(key, value)]) }
         }
         let limitsChanged = next.limits != options.limits
+        let resumeReading = next.readsPictures && !options.readsPictures
         options = next
+        if resumeReading { readPictures() }
         if !next.readsPictures { cancelReading() }
         configure()
         if limitsChanged { prune(force: true) }
@@ -161,31 +165,51 @@ final class NotebookDesk {
             do {
                 let clip = try await clips.add(kind: Clip.Kind(rawValue: copy.kind.rawValue) ?? .text, text: copy.text,
                     language: copy.language ?? "", app: copy.app ?? "", bundleID: copy.bundleID ?? "",
-                    picture: copy.picture, width: copy.width ?? 0, height: copy.height ?? 0)
-                if let picture = copy.picture, generation == self.generation { read(picture, for: .clip(clip.id)) }
+                    picture: copy.picture, width: copy.width ?? 0, height: copy.height ?? 0, needsWords: options.readsPictures)
+                if clip.needsWords, generation == self.generation { readPictures() }
             } catch { report(error) }
         }
     }
 
     private func cancelReading() {
-        for job in reading.values { job.cancel() }
-        reading.removeAll()
+        reading?.cancel()
+        reading = nil
     }
 
-    func read(_ data: Data, for id: NotebookHit.ID) {
-        guard running, options.readsPictures, reading.count < 4 else { return }
-        let job = UUID()
-        reading[job] = Task { [weak self, words] in
-            defer { self?.reading[job] = nil }
-            guard let text = await words.read(data), !text.isEmpty, let self, !Task.isCancelled, running else { return }
+    /// An empty result is final. Interrupted recognition stays on disk for the next wake or launch.
+    func readPictures() {
+        guard running, options.readsPictures else { return }
+        morePictures = true
+        guard reading == nil else { return }
+        reading = Task { [weak self] in
+            guard let self else { return }
+            defer { if !Task.isCancelled { reading = nil } }
             do {
-                switch id {
-                case .clip(let key): try await clips?.setWords(text, for: key)
-                case .item(.block(let key)):
-                    if let block = try store.block(key), block.kind == .image, block.body.isEmpty { try store.editBlock(key, body: text) }
-                default: break
+                while morePictures, !Task.isCancelled {
+                    morePictures = false
+                    guard await words.available else { return }
+                    if let clips {
+                        for id in try await clips.unreadPictures() {
+                            guard !Task.isCancelled, await words.available else { return }
+                            guard let data = try? await clips.picture(id), let text = await words.read(data),
+                                  !Task.isCancelled else { continue }
+                            try await clips.setWords(text, for: id)
+                        }
+                    }
+                    var cursor = 0
+                    while !Task.isCancelled {
+                        let ids = try store.unreadPictures(after: cursor)
+                        guard let last = ids.last else { break }
+                        for id in ids {
+                            guard !Task.isCancelled, await words.available else { return }
+                            guard let data = try? await store.picture(ofBlock: id), let text = await words.read(data),
+                                  !Task.isCancelled else { continue }
+                            try store.setPictureWords(text, for: id)
+                        }
+                        cursor = last
+                    }
                 }
-            } catch { report(error) }
+            } catch { if !Task.isCancelled { report(error) } }
         }
     }
 
@@ -196,7 +220,7 @@ final class NotebookDesk {
         cancelReading()
         preview = nil
         thumbnails.removeAllObjects()
-        do { try await clips.clear(); model?.say("Cleared unpinned copies") }
+        do { try await clips.clear(); readPictures(); model?.say("Cleared unpinned copies") }
         catch { report(error) }
     }
 

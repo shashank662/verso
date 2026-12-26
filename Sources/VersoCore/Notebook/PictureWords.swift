@@ -14,6 +14,8 @@ public actor PictureWords {
         self.recognise = recognise ?? Self.vision
     }
 
+    public var available: Bool { !lowPower() }
+
     public func read(_ picture: Data) async -> String? {
         guard !Task.isCancelled, !lowPower(), picture.count <= Copied.pictureLimit else { return nil }
         // An actor can take the next call while Vision is still busy. Wait for the whole request.

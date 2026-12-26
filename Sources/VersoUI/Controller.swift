@@ -556,6 +556,7 @@ public final class Controller {
     var allowsMotion: Bool { MotionPolicy.allowsMotion(prefs.motion) }
 
     func powerChanged() {
+        model.notebook.readPictures()
         planMoves()
         if iconWindow.icon.mayHop != allowsMotion { motionChanged() }
     }

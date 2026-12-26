@@ -188,6 +188,7 @@ public struct Clip: Identifiable, Hashable, Sendable {
     public let width, height, bytes: Int
     public let createdAt: Date
     public let words: String
+    public let needsWords: Bool
 }
 
 public struct Book: Identifiable, Hashable, Sendable {

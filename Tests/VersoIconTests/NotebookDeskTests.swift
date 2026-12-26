@@ -218,6 +218,32 @@ final class NotebookDeskTests {
         #expect(search.hits.isEmpty && search.completed == nil)
     }
 
+    @Test func resumeUnreadPicturesAfterLowPowerAndFinishBlankOnes() async throws {
+        let clips = try #require(desk.clips)
+        let data = try encode([draw(12, 16)], as: "public.png")
+        desk.words = PictureWords(lowPower: { true }, recognise: { _ in Testing.Issue.record("Read on low power"); return "" })
+        desk.change { $0.enabled = true }
+        desk.receive(try #require(Copied(picture: data)))
+        await desk.saving?.value
+        await desk.reading?.value
+        let clip = try #require(try await clips.list().first)
+        #expect(clip.needsWords)
+        try await desk.file(.clip(clip.id), to: nil)
+        await desk.reading?.value
+        #expect(try store.unreadPictures().count == 1)
+        let next = try await clips.add(kind: .image, picture: data, needsWords: true)
+        let reopened = try await Clips(home: home)
+        #expect(try await reopened.unreadPictures() == [next.id])
+        desk.words = PictureWords(lowPower: { false }, recognise: { _ in "" })
+        desk.readPictures()
+        await desk.reading?.value
+        #expect(try await clips.unreadPictures().isEmpty)
+        #expect(try store.unreadPictures().isEmpty)
+        desk.words = PictureWords(lowPower: { false }, recognise: { _ in Testing.Issue.record("Read twice"); return "" })
+        desk.readPictures()
+        await desk.reading?.value
+    }
+
     @Test func picturesAndPrivatePaste() async throws {
         let data = try encode([draw(120, 40)], as: "public.png")
         let item = NSPasteboardItem()
@@ -235,7 +261,7 @@ final class NotebookDeskTests {
         desk.change { $0.enabled = true }
         desk.receive(try #require(Copied(picture: data)))
         await desk.saving?.value
-        for job in desk.reading.values { await job.value }
+        await desk.reading?.value
         let row = try #require(try await clips.list().first)
         #expect(row.words == "Visible words")
         try await desk.copy(.clip(row.id))
