@@ -18,7 +18,7 @@ public struct Copied: Sendable {
     public let width, height: Int?
 
     public init?(text: String, fileNames: Bool = false, app: String? = nil, bundleID: String? = nil) {
-        guard text.utf8.count <= Self.textLimit, !text.allSatisfy(\.isWhitespace), !text.utf8.contains(0) else { return nil }
+        guard text.utf8.count <= Self.textLimit, !text.allSatisfy(\.isWhitespace), !text.utf8.contains(0), !Self.containsSecret(text) else { return nil }
         switch fileNames ? .text : CodeKind.guess(text) {
         case .text: (kind, language) = (.text, nil)
         case .link: (kind, language) = (.link, nil)

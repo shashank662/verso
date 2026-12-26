@@ -44,6 +44,14 @@ struct PictureWordsTests {
         #expect(text?.lowercased().contains("notebook") == true)
     }
 
+    @Test func aKeyBeyondThePreviewSuppressesAllRecognisedWords() async throws {
+        let data = try encode([draw(90, 40)], as: "public.png")
+        let reader = PictureWords(lowPower: { false }) { _ in
+            String(repeating: "x", count: 4010) + "\nntn_" + String(repeating: "X", count: 43)
+        }
+        #expect(await reader.read(data) == "")
+    }
+
     @Test func readsOneAtATime() async throws {
         let data = try png(draw(10, 10)), busy = Mutex(false)
         let words = PictureWords(lowPower: { false }) { _ in

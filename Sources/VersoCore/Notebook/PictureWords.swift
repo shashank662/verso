@@ -23,7 +23,7 @@ public actor PictureWords {
             await last?.value
             guard !Task.isCancelled, !lowPower(), Copied.header(picture) != nil,
                   let words = try? await recognise(picture), !Task.isCancelled, !lowPower() else { return nil }
-            return String(words.prefix(Self.limit))
+            return Copied.containsSecret(words) ? "" : String(words.prefix(Self.limit))
         }
         last = Task.detached(priority: .utility) { _ = await job.value }
         let center = NotificationCenter.default
@@ -43,7 +43,6 @@ public actor PictureWords {
             guard let best = line.topCandidates(1).first else { continue }
             if !text.isEmpty { text += "\n" }
             text += best.string
-            if text.utf8.count >= limit && text.count >= limit { break }
         }
         return text
     }

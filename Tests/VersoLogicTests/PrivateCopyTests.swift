@@ -1,0 +1,28 @@
+import Foundation
+import Testing
+@testable import VersoCore
+
+struct PrivateCopyTests {
+    @Test func skipTheWholeCopy() {
+        let fake = String(repeating: "X", count: 43)
+        let prefixes = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "glrt-", "glptt-",
+                        "gldt-", "glcbt-", "glagent-", "ntn_", "secret_", "xoxb-", "xoxp-", "sk-", "sk-proj-",
+                        "sk-ant-api03-", "AKIA", "ASIA", "AIza", "ya29.", "sk_live_", "rk_live_", "pk_live_", "npm_"]
+        var samples = prefixes.map { $0 + fake }
+        samples += ["aws_secret_access_key = example", "AWS_SECRET_ACCESS_KEY=example", "eyJfake.abc-123.no_signature",
+                    "-----BEGIN OPENSSH PRIVATE KEY-----", "-----BEGIN PRIVATE KEY-----",
+                    "https://demo:madeup@example.invalid/path", "abcd efgh ijkl mnop"]
+        for sample in samples {
+            #expect(Copied(text: sample) == nil)
+            #expect(Copied(text: "surrounding text\n\(sample)\nmore text") == nil)
+        }
+    }
+
+    @Test func harmlessLookalikes() {
+        let samples = ["593fb0489fa4b12a7b358578d192c13a8f223144", "e612cb1c-7419-46a0-9968-32363fad3205",
+                       ".sk-button:hover { background: #fff; }", ".task-management-dashboard-vertical",
+                       "a risk-free choice", "sk-", "secret_name", "github_pat_example", "https://user@example.invalid",
+                       "abcd efgh ijkl mnopq", "ABCD EFGH IJKL MNOP", "-----BEGIN PUBLIC KEY-----"]
+        for sample in samples { #expect(Copied(text: sample)?.text == sample) }
+    }
+}

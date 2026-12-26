@@ -87,7 +87,7 @@ Keep text, code and pictures on pages, grouped into chapters and books. Pin a bl
 
 **Keep what I copy** starts off. Turn it on in Notebook and choose **Always Allow** when macOS asks to paste from other apps. Click a copy to use it again, pin it or choose **To book…**. Pause for an hour, exclude apps or clear unpinned copies whenever you like.
 
-Copies stay on this Mac, out of Ask and iPhone alerts. Verso skips copies marked private or temporary, and excludes Passwords and Keychain Access to start with. Unpinned copies stay out of daily backups and leave after seven days or 200 copies, whichever comes first. Change both limits in **Settings → Notebook**. Pictures in that list share 500 MB. Pins and books are saved with your other notes in daily backups.
+Copies stay on this Mac, out of Ask and iPhone alerts. Passwords marked as private and well-known kinds of keys are skipped. Verso also skips temporary copies and excludes Passwords and Keychain Access to start with. Unpinned copies stay out of daily backups and leave after seven days or 200 copies, whichever comes first. Change both limits in **Settings → Notebook**. Pictures in that list share 500 MB. Pins and books are saved with your other notes in daily backups.
 
 ### If you lead a team
 

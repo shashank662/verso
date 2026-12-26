@@ -110,6 +110,21 @@ final class NotebookDeskTests {
         #expect(!NotebookDesk(store, board: board).options.enabled)
     }
 
+    @Test func excludeKeysFromTheWatchButLeaveHandwrittenPinsAlone() async throws {
+        let text = "example ghp_" + String(repeating: "X", count: 36)
+        desk.change { $0.enabled = true }
+        board.clearContents()
+        board.setString(text, forType: .string)
+        desk.watch.poll()
+        await desk.watch.pending?.value
+        await desk.saving?.value
+        let clips = try #require(desk.clips)
+        #expect(try await clips.list().isEmpty)
+        #expect(try await store.searchNotebook("example", clips: clips).hits.isEmpty)
+        let pin = try store.addBlock(to: nil, body: text)
+        #expect(try store.block(pin)?.body == text)
+    }
+
     @Test func keepingCopiesAndExclusions() async throws {
         let clips = try #require(desk.clips)
         desk.change { $0.enabled = true }

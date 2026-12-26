@@ -10,7 +10,7 @@ struct NotebookSettings: View {
     }
 
     var body: some View {
-        SettingRow(title: "Keep what I copy", note: "On this Mac only. Copies marked private are skipped.") {
+        SettingRow(title: "Keep what I copy", note: "Passwords marked as private and well-known kinds of keys are skipped.") {
             Toggle("Keep what I copy", isOn: option(\.enabled)).labelsHidden().toggleStyle(SwitchStyle())
         }
         SettingRow(title: "Keep unpinned copies for") {
