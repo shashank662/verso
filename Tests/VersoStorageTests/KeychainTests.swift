@@ -57,6 +57,18 @@ private final class PretendKeychain: @unchecked Sendable {
 
 @Suite("Keychain steps")
 struct KeychainStepTests {
+    @Test func replaceOnlyTheEntryThatWasRefused() {
+        let keychain = PretendKeychain(), app = keychain.open()
+        let old = GitHub.headers("gho_old"), next = GitHub.headers("ghu_new")
+        #expect(app.set(old, for: 1, at: "a.test"))
+        #expect(!app.replace(old, with: next, for: 1, at: "b.test"))
+        #expect(app.replace(old, with: next, for: 1, at: "a.test"))
+        #expect(!app.replace(old, with: old, for: 1, at: "a.test"))
+        #expect(keychain.open().headers(for: 1, at: "a.test") == next)
+        #expect(app.set([:], for: 1, at: "a.test"))
+        #expect(!app.replace(next, with: old, for: 1, at: "a.test") && keychain.items.isEmpty)
+    }
+
     /// Whatever step turns out to be the last: it is the old secret or the new one, never a mix of both, and the next time
     /// nothing is left over.
     @Test(arguments: PretendKeychain.Trouble.allCases)
