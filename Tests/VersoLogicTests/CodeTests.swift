@@ -29,6 +29,17 @@ struct CodeTests {
 
     @Test func ordinaryWords() {
         for text in [
+            "git push is failing for me", "docker build is broken again", "npm install fails on my machine",
+            "Select the best from below", "Create table reservations (5 people) for Friday", "class of 2020:",
+            "to: Anna\nsubject: lunch",
+            "git push was rejected", "git status is slow", "git clone failed", "git pull has stopped working",
+            "docker run is stuck", "docker compose was updated", "docker build fails", "docker logs are missing today",
+            "npm start is stuck", "npm install failed", "npm test was flaky", "npm run is confusing",
+            "brew install is broken", "pip install fails", "yarn install is slow", "helm install failed",
+            "kubectl get was interrupted", "terraform plan failed", "git commit is pending", "git diff was blank",
+            "Select the tickets from today", "Select a seat from below", "Select your meal from here",
+            "Create table plans (family) for tomorrow", "class of seniors:", "class starts now:",
+            "from: Jim\nto: Sam", "name: Lucy\ncity: Paris", "time: noon\nplace: home", "topic: books\nhost: Mia",
             "We need to switch (again) before Friday.", "if you can, return the book.", "class starts at 10",
             "from me to you", "git is handy for that.", "Select a book from the shelf.", "$ 25 for lunch", "Let us know what you think!", "Please copy {this} and [that].", "Home: 3 pm",
             "44 Green St, Apt 3B\nSan Francisco, CA 94103", "+1 (555) 123-4567", "hello@example.org",
@@ -38,6 +49,14 @@ struct CodeTests {
             "Traceback (most recent call last):\n  File \"main.py\", line 2\n    print(a)\nNameError: a",
             "Error: missing\n    at run (/app/main.js:6:3)", "12:10:55 GET /quiz 200 13ms", "[] is empty"
         ] { #expect(CodeKind.guess(text) == .text, "\(text)") }
+    }
+
+    @Test func apostrophesAndLifetimes() {
+        for language in [CodeKind.Language.html, .markdown, .yaml, .xml] {
+            #expect(CodeColour.scan("Don't 42", language: language).map(\.role) == [.number])
+        }
+        #expect(CodeColour.scan("fn get<'a>(x: &'a str) { let y = 'a'; }", language: .rust).map(\.role) == [.keyword, .keyword, .string])
+        #expect(CodeColour.scan("// Don't\nlet n = 1", language: .swift).map(\.role) == [.comment, .keyword, .number])
     }
 
     @Test func rolesAndOffsets() throws {

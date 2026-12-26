@@ -31,6 +31,12 @@ public enum CodeColour {
                 while i < letters.count && !at(end) { advance() }
                 if i < letters.count { for _ in end { advance() } }
                 role = .comment
+            } else if c == "'", i + 1 < letters.count,
+                      ((markup || language == .yaml) && i > 0 && letters[i-1].isLetter && letters[i+1].isLetter)
+                      || (language == .rust && (letters[i+1].isLetter || letters[i+1] == "_")
+                          && (i + 2 >= letters.count || letters[i+2] != "'")) {
+                advance()
+                continue
             } else if c == "\"" || c == "'" || c == "`" {
                 advance()
                 while i < letters.count {
