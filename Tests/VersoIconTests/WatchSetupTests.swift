@@ -245,6 +245,19 @@ final class WatchSetupTests {
         #expect(await model.headers(of: saved) == alices)
     }
 
+    @Test func anOlderEditKeepsTheTokenOfAReconnect() async throws {
+        var draft = WatchDraft(kind: .github)
+        draft.token = "gho_old"
+        #expect(await model.save(draft))
+        let watch = try #require(store.watches.first)
+        var older = WatchDraft(watch, headers: draft.headers)
+        #expect(await model.watch(.github, server: draft.target, token: "gho_new"))
+        older.name = "Renamed"
+        #expect(await model.save(older))
+        #expect(await model.headers(of: watch) == GitHub.headers("gho_new"))
+        #expect(store.watches.first?.name == "Renamed" && store.watches.first?.headerVersion == watch.headerVersion + 1)
+    }
+
     @Test func aWatchWhoseTokenIsGoneCanBeSavedWithoutOne() async throws {
         var draft = WatchDraft(kind: .site)
         draft.target = "https://work.example"

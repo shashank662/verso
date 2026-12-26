@@ -68,6 +68,10 @@ final class RestTests: HomeTest {
         #expect(!engine.isChecking(id))
         engine.checkAfterSave(id, newSignIn: true)
         #expect(engine.isChecking(id))
+        await eventually("asked once") { await line.calls == 1 }
+        // Another one while that is still waiting for its answer.
+        engine.checkAfterSave(id, newSignIn: true)
+        await eventually("asked again") { await line.calls == 2 }
         await line.release()
         await eventually("the check ends") { !engine.isChecking(id) }
         #expect(store.watches.first?.checkedAt != nil)

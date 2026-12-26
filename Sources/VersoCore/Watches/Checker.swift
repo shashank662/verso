@@ -128,8 +128,8 @@ public struct Checker: Sendable {
             return .found(finding)
         }
         catch {
+            if error.isRefusal, let wait = await source.retryAfter { return .down("GitHub didn’t answer", retryAfter: wait) }
             if error == .signIn {
-                if let wait = await source.retryAfter { return .down("GitHub didn’t answer", retryAfter: wait) }
                 guard let signIn else { return .unreadable(error.rawValue) }
                 if retry { await signIn.github.failed(signIn.watch); return .unreadable(error.rawValue) }
                 let next: String?

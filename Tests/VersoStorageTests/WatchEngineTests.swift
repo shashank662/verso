@@ -117,7 +117,8 @@ final class WatchEngineTests: HomeTest {
         #expect(rig.secrets.headers(for: id, at: server) == GitHub.headers("gho_old"))
     }
 
-    @Test func aRefusalThatAsksForAPauseGetsIt() async throws {
+    @Test(arguments: ["gho_old", "ghp_mine"])
+    func aRefusalThatAsksForAPauseGetsIt(_ token: String) async throws {
         let rig = try rig(), server = rig.server.url("")
         let id = try watch(rig, "Code", .github(server: server), .everything, headerVersion: 1)
         rig.secrets.set(GitHub.headers("gho_old"), for: id, at: server)
@@ -125,7 +126,7 @@ final class WatchEngineTests: HomeTest {
         rig.server.answer { _ in .text("", status: 401, headers: ["Retry-After": "3600"]) }
         var checker = rig.engine.checker
         checker.signIn = (rig.engine.github, rig.store.watches[0], false)
-        #expect(await checker.check(.github(server: server), headers: GitHub.headers("gho_old")) == .down("GitHub didn’t answer", retryAfter: 3600))
+        #expect(await checker.check(.github(server: server), headers: GitHub.headers(token)) == .down("GitHub didn’t answer", retryAfter: 3600))
         #expect(rig.server.requests.count == 1)
     }
 
