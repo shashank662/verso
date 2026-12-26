@@ -11,17 +11,17 @@ A little companion that floats on your Mac's screen. It keeps your ideas, tasks 
 
 ## Install
 
-### If you have the disk image
+### Download
 
-You need macOS 26 or later. No developer tools are needed.
+**[Download Verso for Mac](https://github.com/shashank662/verso/releases/latest/download/Verso-1.0.dmg)**, about 16 MB. You need macOS 26 or later, on Apple silicon or Intel. No developer tools are needed.
 
 1. Double-click `Verso-1.0.dmg`.
 2. Drag **Verso** onto **Applications**, then eject the Verso disk.
 3. Open **Verso** from Applications. The first time, you’ll see a few short setup questions.
 
-**The first time, macOS says Verso was “Not Opened”**, because it has no certificate from Apple’s paid developer program. Only go on if you trust the person who sent it. Click **Done**, not the blue button, which would throw Verso away. In **System Settings → Privacy & Security**, scroll to **Security** and click **Open Anyway**. Confirm and enter your Mac login password if asked. The button stays for about an hour. If it’s gone, try opening Verso again. macOS may ask once more after an update.
+**The first time, macOS says Verso was “Not Opened”**, because it has no certificate from Apple’s paid developer program. Only go on if you downloaded it from this page or trust the person who sent it. Click **Done**, not the blue button, which would throw Verso away. In **System Settings → Privacy & Security**, scroll to **Security** and click **Open Anyway**. Confirm and enter your Mac login password if asked. The button stays for about an hour. If it’s gone, try opening Verso again. macOS may ask once more after an update.
 
-To **update**, quit Verso, drag in the new copy and choose **Replace**. Your version is at the end of Verso’s Settings. To **remove** it, turn off **Start at login** in Verso’s Settings and remove the terminal command if you added it. Quit Verso and move it to the Trash. Your data stays in `~/Library/Application Support/Verso`, and tokens stay in the Keychain. To remove those, look for “Verso watch” in Keychain Access.
+To **update**, download it again, quit Verso, drag in the new copy and choose **Replace**. Your version is at the end of Verso’s Settings. To **remove** it, turn off **Start at login** in Verso’s Settings and remove the terminal command if you added it. Quit Verso and move it to the Trash. Your data stays in `~/Library/Application Support/Verso`, and tokens stay in the Keychain. To remove those, look for “Verso watch” in Keychain Access.
 
 If you built Verso yourself before, run `./build.sh uninstall` first, or you will have two. Your data stays.
 
@@ -37,7 +37,7 @@ cd verso
 
 If anything is missing, it says what and how to get it. A minute or two later Verso is on your screen, and the app in `~/Applications`.
 
-**Private character pack.** For the 13 extra looks, use `./build.sh install --characters` in place of the last command. Sign in to GitHub CLI with access to this private repository first. The first build downloads about 791 MiB from the `characters-v2` release. It checks the archive against [the pinned checksum](Support/Characters.sha256) before putting the pictures inside the signed app. Later builds reuse the archive offline. For an offline first build, place the release file at `build/Verso-Characters-v2.zip` yourself.
+**More characters.** The download comes with a spider. For the 13 extra looks, use `./build.sh install --characters` in place of the last command. You need [GitHub CLI](https://cli.github.com), signed in. The first build downloads about 791 MiB from the `characters-v2` release. It checks the archive against [the pinned checksum](Support/Characters.sha256) before putting the pictures inside the signed app. Later builds reuse the archive offline. For an offline first build, place the release file at `build/Verso-Characters-v2.zip` yourself.
 
 Choose a figure under **Settings → Character**. Personal folders take priority and saved characters keep their own pictures. The download contains 45 actions for each look. The app never needs a GitHub login to play them. A build without the archive or flag keeps the built-in spider and any characters on your Mac.
 
@@ -247,4 +247,4 @@ Theme palettes, each under its own open licence: [Catppuccin](https://github.com
 
 ## Licence
 
-The code uses the [MIT licence](LICENSE). What comes from others is listed under Credits. Your own pictures stay with your data. The optional private artwork is distributed separately and is excluded from the code licence.
+The code uses the [MIT licence](LICENSE). What comes from others is listed under Credits. Your own pictures stay with your data. The pictures in the character pack belong to their owners. They are distributed separately and are not under the code licence.

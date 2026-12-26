@@ -3,8 +3,8 @@
 #
 #   ./build.sh                     makes build/Verso.app
 #   ./build.sh install             puts it into ~/Applications and starts it. The same command updates it
-#   Add --characters to either command to fetch the private character pack once with gh.
-#   ./build.sh dmg                 makes a disk image to share, for Apple silicon and Intel, without the private pack
+#   Add --characters to either command to fetch the character pack once with gh.
+#   ./build.sh dmg                 makes a disk image to share, for Apple silicon and Intel, without the character pack
 #   ./build.sh uninstall           removes it again. What you wrote down stays
 #   ./build.sh uninstall --data    removes that as well, after asking
 
@@ -216,9 +216,9 @@ includeCharacters() {
     elif [[ $option == --characters ]]; then
         local PATH=$PATH
         [[ -n $trial ]] || PATH=$PATH:/opt/homebrew/bin:/usr/local/bin
-        (( $+commands[gh] )) || stop "Install GitHub CLI and run gh auth login, or put the private release archive at $cache."
+        (( $+commands[gh] )) || stop "Install GitHub CLI and run gh auth login, or put the release archive at $cache."
         gh release download characters-$version --repo github.com/shashank662/verso --pattern "$archive" --output "$copy" ||
-            stop "Couldn’t download the private character pack. Check gh auth status and access to shashank662/verso."
+            stop "Couldn’t download the character pack. Check gh auth status and your connection."
     else
         # The one from before doesn't fit this version, and nobody should lose their characters without a word.
         (( ! $#older )) || print -r -- "There is a newer character pack. Add --characters to fetch it. Until then this copy of Verso comes without one."
@@ -227,7 +227,7 @@ includeCharacters() {
     local manifest=$PWD/Support/Characters.sha256
     (cd "$room" && shasum -a 256 --check --status "$manifest") ||
         stop "The character pack failed its checksum. Remove any damaged $cache and retry with --characters."
-    unzip -q "$copy" -d "$app/Contents/Resources/Characters" || stop "Couldn’t unpack the private character pack."
+    unzip -q "$copy" -d "$app/Contents/Resources/Characters" || stop "Couldn’t unpack the character pack."
     if [[ ! -e $cache ]]; then mv -- "$copy" "$cache"; fi
 }
 
