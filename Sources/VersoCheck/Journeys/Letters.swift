@@ -108,7 +108,8 @@ extension Drive {
         controller.showPanel(settings: true)
         await pause(300)
         sees = await hands.sees("Personal alerts wait until it’s over. Work alerts wait until it starts."); expect(sees, "the settings have the hours")
-        expect(hands.find("The earliest time for personal alerts.") == nil, "and nothing about calendars that aren’t there")
+        // Private mail waits on days off, too, whether there are calendars or not.
+        expect(hands.find("The earliest time for personal alerts.") != nil, "and the time on days off")
         controller.closePanel()
 
         // A new one
