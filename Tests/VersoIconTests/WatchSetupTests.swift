@@ -32,6 +32,7 @@ final class WatchSetupTests {
     private final class SlowSecrets: Secrets, Sendable {
         let hold = DispatchSemaphore(value: 0)
         func headers(for watch: Int, at address: String) -> [String: String]? { [:] }
+        func replace(_ old: [String: String], with headers: [String: String], for watch: Int, at address: String) -> Bool { false }
         func set(_ headers: [String: String], for watch: Int, at address: String) -> Bool { _ = hold.wait(timeout: .now() + 60); return true }
     }
 
@@ -202,6 +203,96 @@ final class WatchSetupTests {
         #expect(store.watches.map(\.id) == [id])
         let watch = try #require(store.watches.first)
         #expect(await model.headers(of: watch) == GitHub.headers("replacement") && !watch.paused)
+    }
+
+    @Test(arguments: [WatchDraft.Kind.github, .site])
+    func anOpenEditorKeepsANewerToken(_ kind: WatchDraft.Kind) async throws {
+        var draft = WatchDraft(kind: kind)
+        draft.target = "https://work.example"
+        draft.token = "gho_old"
+        draft.headerText = "Authorization: Bearer gho_old"
+        #expect(await model.save(draft))
+        let watch = try #require(store.watches.first)
+        var edit = WatchDraft(watch, headers: draft.headers)
+        secrets.set(GitHub.headers("ghu_new"), for: watch.id, at: draft.target)
+        edit.name = "Renamed"
+        #expect(await model.save(edit))
+        #expect(await model.headers(of: watch) == GitHub.headers("ghu_new"))
+        #expect(store.watches.first?.headerVersion == watch.headerVersion)
+        edit.token = "ghp_mine"
+        edit.headerText = "Authorization: Bearer ghp_mine"
+        #expect(await model.save(edit))
+        #expect(await model.headers(of: watch) == GitHub.headers("ghp_mine"))
+        #expect(store.watches.first?.headerVersion == watch.headerVersion + 1)
+    }
+
+    @Test func anOlderEditNeverMixesTwoAccounts() async throws {
+        func draft(_ who: String, _ password: String) -> WatchDraft {
+            var draft = WatchDraft(kind: .mail)
+            (draft.target, draft.token) = (who + "@gmail.com", password)
+            return draft
+        }
+        #expect(await model.save(draft("alice", "aaaaaaaaaaaaaaaa")))
+        let watch = try #require(store.watches.first)
+        let alices = try #require(await model.headers(of: watch))
+        var older = WatchDraft(watch, headers: alices), other = older
+        (other.target, other.token) = ("bob@gmail.com", "bbbbbbbbbbbbbbbb")
+        #expect(await model.save(other))
+        older.name = "Renamed"
+        #expect(await model.save(older))
+        let saved = try #require(store.watches.first)
+        #expect(saved.source == watch.source)
+        #expect(await model.headers(of: saved) == alices)
+    }
+
+    /// Gmail and Notion have one address for everybody.
+    @Test(arguments: [(WatchSource.github(server: "https://work.example"), true), (.gitlab(server: "https://work.example"), true),
+                      (.notion(.init(person: "alice", personalToken: true, databases: [])), false), (.mail(address: "alice@gmail.com", picks: .init()), false), (.site(url: "https://work.example"), false)])
+    func onlyAForgeTellsByItsAddressWhatATokenIsFor(_ source: WatchSource, _ fits: Bool) {
+        let opened = WatchDraft.Opened(headers: ["a": "b"], version: 1)
+        #expect(opened.fits(Watch(id: 1, name: "", source: source, rule: .everything, headerVersion: 2), source) == fits)
+        #expect(opened.fits(Watch(id: 1, name: "", source: source, rule: .everything, headerVersion: 1), source))
+    }
+
+    @Test func anOlderEditKeepsTheTokenOfAReconnect() async throws {
+        var draft = WatchDraft(kind: .github)
+        draft.token = "gho_old"
+        #expect(await model.save(draft))
+        let watch = try #require(store.watches.first)
+        var older = WatchDraft(watch, headers: draft.headers)
+        #expect(await model.watch(.github, server: draft.target, token: "gho_new"))
+        older.name = "Renamed"
+        #expect(await model.save(older))
+        #expect(await model.headers(of: watch) == GitHub.headers("gho_new"))
+        #expect(store.watches.first?.name == "Renamed" && store.watches.first?.headerVersion == watch.headerVersion + 1)
+    }
+
+    @Test func aWatchWhoseTokenIsGoneCanBeSavedWithoutOne() async throws {
+        var draft = WatchDraft(kind: .site)
+        draft.target = "https://work.example"
+        draft.headerText = "Authorization: Bearer secret"
+        #expect(await model.save(draft))
+        let watch = try #require(store.watches.first)
+        secrets.set([:], for: watch.id, at: "")
+        #expect(await model.save(WatchDraft(watch, headers: [:])))
+        #expect(store.watches.first?.hasHeaders == false)
+    }
+
+    @Test func aRetryKeepsTheNewTokenEvenIfStartingFailsAgain() async throws {
+        var draft = WatchDraft(kind: .github)
+        draft.token = "gho_first"
+        try blockStart()
+        #expect(!(await model.save(draft)))
+        let paused = try #require(store.watches.first)
+        secrets.set(GitHub.headers("ghu_new"), for: paused.id, at: draft.target)
+        var retry = try #require(model.editingWatch)
+        retry.token = "ghp_mine"
+        #expect(!(await model.save(retry)))
+        #expect(await model.headers(of: paused) == GitHub.headers("ghu_new"))
+        try store.db.execute("DROP TRIGGER prevent_start")
+        #expect(await model.save(draft))
+        #expect(await model.headers(of: paused) == GitHub.headers("ghu_new"))
+        #expect(store.watches.first?.headerVersion == paused.headerVersion)
     }
 
     @Test func aNormalEditKeepsAnIntentionalPause() async throws {

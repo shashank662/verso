@@ -17,6 +17,9 @@ private final class WatchingSecrets: Secrets, Sendable {
         }
         return inner.headers(for: watch, at: address)
     }
+    func replace(_ old: [String: String], with headers: [String: String], for watch: Int, at address: String) -> Bool {
+        inner.replace(old, with: headers, for: watch, at: address)
+    }
     func set(_ headers: [String: String], for watch: Int, at address: String) -> Bool {
         return inner.set(headers, for: watch, at: address)
     }
@@ -86,5 +89,88 @@ struct PinDeskTests {
         while desk.asking { try await Task.sleep(for: .milliseconds(10)) }
         #expect(secrets.onMain.withLock { $0 } == 0)
         _ = engine
+    }
+}
+
+extension PinDeskTests {
+    @Test(arguments: ["pins", "people", "list", "search", "watch", "saved", "echo", "offline", "wait"])
+    func aRenewedSignInKeepsTheSameLists(_ operation: String) async throws {
+        let home = Home(root: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: home.root) }
+        let server = "https://work.example", secrets = MemorySecrets(), calls = Mutex([String]())
+        let store = try Store(home: home), prefs = Preferences(store: store)
+        var state = WatchState()
+        state.github = GitHubMemory(account: "sam")
+        let id = try #require(store.addWatch(name: "Work", source: .github(server: server), rule: .everything, headerVersion: 1, state: state))
+        secrets.set(GitHub.headers("gho_old"), for: id, at: server)
+        let engine = WatchEngine(store: store, secrets: secrets), desk = PinDesk(store, prefs, engine)
+        let fixed = Date.now
+        desk.clock = { fixed }
+        desk.picking = server
+        let account = try #require(desk.account(server)), key = PinDesk.ListKey(account: account, page: .init())
+        let pin = Pin(server: server, project: "team/book", ref: "main")
+        prefs.savePins([pin])
+        engine.github.ask = { host, user in
+            calls.withLock { $0.append(host) }
+            #expect(user == "sam")
+            return "ghu_new"
+        }
+        let sent = Mutex([String]())
+        desk.get = { address, headers in
+            let token = GitHub.token(in: headers) ?? ""
+            sent.withLock { $0.append(token) }
+            func reply(_ body: String) -> FetchReply { FetchReply(status: 200, body: Data(body.utf8)) }
+            if address.contains("search/issues") { return reply(#"{"items":[]}"#) }
+            if token == "gho_old" {
+                return FetchReply(status: 401, body: Data(), retryAfter: operation == "wait" ? 60 : nil)
+            }
+            if operation == "offline" { throw FetchFailure.offline }
+            if address.hasSuffix("/user") { return reply(#"{"login":"sam"}"#) }
+            if address.contains("user/repos") { return reply("[]") }
+            if operation == "echo" { return reply(#"{"workflow_runs":[],"message":"ghu%5Fnew"}"#) }
+            return reply(#"{"workflow_runs":[]}"#)
+        }
+        let previous = PinDesk.ListKey(account: account, page: .init(requests: true, author: .me))
+        await desk.load(previous)
+        let read = try #require(desk.lists[previous]?.read)
+        func look() async {
+            desk.look(manual: true)
+            while desk.asking { await Task.yield() }
+        }
+        switch operation {
+        case "people": await desk.people(account); #expect(desk.peopleProblem(account) == nil)
+        case "list": await desk.load(key); #expect(desk.lists[key] != nil && desk.lists[key]?.problem == nil)
+        case "search": await desk.load(key, text: "book"); #expect(desk.search?.text == "book" && desk.search?.list.problem == nil)
+        case "offline", "wait":
+            await look()
+            #expect(desk.problem(now: fixed) == Pin.Problem.away.words(on: .github))
+            #expect(secrets.headers(for: id, at: server) == GitHub.headers("gho_old"))
+            desk.clock = { fixed + 120 }
+            desk.look(automatically: true)
+            while desk.asking { await Task.yield() }
+            #expect(calls.withLock { $0.count } == 2)
+            return
+        case "saved":
+            secrets.set(GitHub.headers("ghu_new"), for: id, at: server)
+            await look()
+            #expect(calls.withLock { $0.isEmpty })
+            #expect(desk.word(pin) == "No workflow yet")
+            return
+        case "watch":
+            let watch = try #require(store.watches.first)
+            #expect(try await engine.github.renew(watch, refused: "gho_old", manual: false, get: desk.get) == "ghu_new")
+        case "echo":
+            await look()
+            #expect(desk.state(pin) == nil && desk.problem(now: fixed) == Pin.Problem.away.words(on: .github))
+            return
+        default: await look(); #expect(desk.word(pin) == "No workflow yet")
+        }
+        #expect(calls.withLock { $0 } == ["work.example"])
+        #expect(secrets.headers(for: id, at: server) == GitHub.headers("ghu_new"))
+        #expect(desk.account(server) == account && desk.lists[previous]?.read == read)
+        sent.withLock { $0 = [] }
+        await look()
+        #expect(!sent.withLock { $0.contains("gho_old") })
+        #expect(desk.word(pin) == "No workflow yet" && desk.problem(now: fixed) == nil)
     }
 }

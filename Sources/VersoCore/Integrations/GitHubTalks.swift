@@ -110,7 +110,7 @@ extension GitHub.Source {
         let answer: GitHub.Search
         do { answer = try await ask("/search/issues?q=\(query)&sort=updated&order=desc&per_page=20") }
         catch {
-            if error == .refused { throw error }
+            if error.isRefusal { throw error }
             (next.talks, next.waiting, next.askedAt) = (old?.talks, old?.waiting, old?.askedAt)
             return []
         }
@@ -148,7 +148,7 @@ extension GitHub.Source {
         var later = complete ? [] : (old?.waiting ?? []).filter { !keys.contains($0) }
         later += queue.dropFirst(5)
         for key in first {
-            if case .failure(.refused) = answers[key] { throw .refused }
+            if case .failure(let error) = answers[key], error.isRefusal { throw error }
             guard case .success(let conversation) = answers[key] else { later.append(key); continue }
             result.append(conversation)
             talks[key]?.updatedAt = requests[key]?.updatedAt

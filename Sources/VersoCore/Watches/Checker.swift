@@ -10,6 +10,7 @@ public struct Checker: Sendable {
     public let wispr: URL
     public let notion: Notion
     private let mailbox: any MailLine
+    package var signIn: (github: GitHubSignIn, watch: Watch, manual: Bool)?
 
     /// The addresses, the folder and the way to the mail can lead to something made up in tests.
     public init(fetcher: Fetcher = Fetcher(), priceHost: String = "https://query1.finance.yahoo.com",
@@ -106,13 +107,13 @@ public struct Checker: Sendable {
         return .found(Finding(value: "Up, \(took) ms", number: Double(took), details: [Detail("Answered in", "\(took) ms"), Detail("Status", "HTTP \(reply.status)")], link: url))
     }
 
-    private func github(_ server: String, _ headers: [String: String], _ known: WatchState, _ enabled: Bool) async throws -> CheckResult {
+    private func github(_ server: String, _ headers: [String: String], _ known: WatchState, _ enabled: Bool, retry: Bool = false) async throws -> CheckResult {
         guard let token = GitHub.token(in: headers) else { return .unreadable("It needs a token") }
         guard GitLab.isSafe(server) else { return .unreadable("The address has to start with https, or others could read the token on its way") }
         guard GitHub.isServer(server) else { return .unreadable("That isn’t a web address") }
         // Pins only need to know that the server is away. A watch can also tell when the Mac is offline.
         let failure = Mutex<(any Error)?>(nil)
-        let source = GitHub.Source(server: server, token: token) { address, headers in
+        let get: Pin.Source.Get = { address, headers in
             do { return try await fetcher.get(address, headers: headers) }
             catch {
                 // A missing job list is retried separately from the rest of the watch.
@@ -120,8 +121,26 @@ public struct Checker: Sendable {
                 throw error
             }
         }
-        do { return .found(try await source.look(known.github, now: .now, known: known.seenItems, comments: enabled).finding) }
+        let source = GitHub.Source(server: server, token: token, get: get)
+        do {
+            let finding = try await source.look(known.github, now: .now, known: known.seenItems, comments: enabled).finding
+            if let signIn { await signIn.github.worked(signIn.watch) }
+            return .found(finding)
+        }
         catch {
+            if error.isRefusal, let wait = await source.retryAfter { return .down("GitHub didn’t answer", retryAfter: wait) }
+            if error == .signIn {
+                guard let signIn else { return .unreadable(error.rawValue) }
+                if retry { await signIn.github.failed(signIn.watch); return .unreadable(error.rawValue) }
+                let next: String?
+                do { next = try await signIn.github.renew(signIn.watch, refused: token, manual: signIn.manual, get: get) }
+                catch {
+                    if let reason = failure.withLock({ $0 }) { throw reason }
+                    return .down("GitHub didn’t answer", retryAfter: (error as? GitHubSignIn.Unavailable)?.retryAfter)
+                }
+                guard let next, !Task.isCancelled else { return .unreadable(error.rawValue) }
+                return try await github(server, GitHub.headers(next), known, enabled, retry: true)
+            }
             if error == .refused { return .unreadable("GitHub doesn’t accept its token any more") }
             // Discussions have their own retry queue. A failed transfer matters here only if the look itself failed.
             if let reason = failure.withLock({ $0 }) { throw reason }

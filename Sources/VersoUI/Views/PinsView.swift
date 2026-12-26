@@ -294,7 +294,7 @@ struct PinPicker: View {
                 .onChange(of: page) { submitted = nil }
             filters
             if !remark.isEmpty { Text(remark).font(Theme.small).foregroundStyle(Theme.ink2).padding(.top, 10) }
-            if remark == Pin.Problem.refused.words(on: forge) { Button("Enter a new token…", action: editConnection).buttonStyle(QuietButtonStyle()) }
+            if [Pin.Problem.refused, .signIn].contains(where: { $0.words(on: forge) == remark }) { Button("Enter a new token…", action: editConnection).buttonStyle(QuietButtonStyle()) }
             ScrollView {
                 LazyVStack(spacing: 0) {
                     if branches {

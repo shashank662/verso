@@ -14,6 +14,7 @@ extension Watch {
 final class PinDesk {
     private let store: Store, prefs: Preferences
     private let secrets: any Secrets
+    private let github: GitHubSignIn
     @ObservationIgnored var get: Pin.Source.Get = { try await Fetcher.shared.get($0, headers: $1) }
     @ObservationIgnored private var work: Task<Void, Never>?
     @ObservationIgnored private var manual = false
@@ -33,6 +34,7 @@ final class PinDesk {
 
     init(_ store: Store, _ prefs: Preferences, _ engine: WatchEngine) {
         (self.store, self.prefs, secrets) = (store, prefs, engine.secrets)
+        github = engine.github
         engine.checkedForge = { [weak self] in self?.look(automatically: true) }
     }
 
@@ -63,7 +65,7 @@ final class PinDesk {
         }
     }
 
-    @ObservationIgnored private var sources = [Account: (start: Date, login: String?, source: GitHub.Source)]()
+    @ObservationIgnored private var sources = [Account: (start: Date, login: String?, revision: Int?, source: GitHub.Source)]()
     @ObservationIgnored private var waits = [Account: Date]()
 
     private func ready(_ key: Account) -> Bool {
@@ -78,35 +80,61 @@ final class PinDesk {
         waits[key] = max(waits[key] ?? .distantPast, clock() + min(seconds, 86400))
     }
 
-    private func source(_ watch: Watch) async -> (any PinSource)? {
-        let key = Account(server: watch.pinServer ?? "", id: watch.id, version: watch.headerVersion), start = clock()
+    private func fetch(_ key: Account) -> Pin.Source.Get {
         // The picker and pins borrow the same sign-in. A wait applies to both.
-        let fetch: Pin.Source.Get = { [weak self, get] address, headers in
+        { [weak self, get] address, headers in
             guard !Task.isCancelled, await self?.ready(key) == true else { throw FetchFailure.offline }
             let reply = try await get(address, headers)
             if let seconds = reply.retryAfter { await self?.wait(seconds, for: key) }
             return reply
         }
+    }
+
+    private func source(_ watch: Watch) async -> (any PinSource)? {
+        let key = Account(server: watch.pinServer ?? "", id: watch.id, version: watch.headerVersion), start = clock()
+        let fetch = fetch(key)
         guard case .github(let server, _) = watch.source else { return Pin.Source(watch, secrets: secrets, get: fetch) }
+        let revision = github.revision[key.id]
         let login = watch.pinLogin(directories[key]?.people?.me)
-        if let recent = sources[key], recent.login == login, start.timeIntervalSince(recent.start) < 5 { return recent.source }
+        if let recent = sources[key], recent.revision == revision, recent.login == login, start.timeIntervalSince(recent.start) < 5 { return recent.source }
         let token = await Task.detached(priority: .utility) { [secrets] in
             GitHub.token(in: secrets.headers(for: key.id, at: server)) ?? ""
         }.value
         guard !Task.isCancelled, !asleep, account(server) == key, let current = self.watch(server),
               current.pinLogin(directories[key]?.people?.me) == login else { return nil }
+        if github.revision[key.id] != revision { return await source(current) }
         // Another picker may already have finished reading the same sign-in.
-        if let recent = sources[key], recent.login == login, clock().timeIntervalSince(recent.start) < 5 { return recent.source }
+        if let recent = sources[key], recent.revision == revision, recent.login == login, clock().timeIntervalSince(recent.start) < 5 { return recent.source }
         let memory = current.state.github
         let source = GitHub.Source(server: server, token: token, login: login, projects: memory?.projects ?? []) { [questions = Questions()] in
             try await questions.ask($0, $1, with: fetch)
         }
-        sources[key] = (start, login, source)
+        sources[key] = (start, login, revision, source)
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(5))
             if self?.sources[key]?.start == start { self?.sources[key] = nil }
         }
         return source
+    }
+
+    /// No problem left means we can repeat the question once.
+    private func renew(_ watch: Watch, _ source: any PinSource, manual: Bool = false, retry: Bool) async -> Pin.Problem? {
+        guard let source = source as? GitHub.Source, let server = watch.pinServer, let key = account(server), key.id == watch.id else { return .away }
+        if retry { github.failed(watch); return .signIn }
+        do { return try await github.renew(watch, refused: source.token, manual: manual, get: fetch(key)) == nil ? .signIn : nil }
+        catch { return .away }
+    }
+
+    private func look(_ pins: [Pin], on watch: Watch, manual: Bool, retry: Bool = false) async -> Pin.Answers {
+        guard let source = await source(watch) else { return [:] }
+        var answers = await source.look(pins)
+        let refused = answers.keys.filter { if case .failure(.signIn) = answers[$0] { true } else { false } }
+        guard !refused.isEmpty else { return answers }
+        guard let problem = await renew(watch, source, manual: manual, retry: retry) else {
+            return await look(pins, on: watch, manual: manual, retry: true)
+        }
+        for pin in refused { answers[pin] = .failure(problem) }
+        return answers
     }
 
     var restsUntil: Date? { prefs.calendarChoices.restsUntil(at: clock(), calendar: store.calendar) }
@@ -158,10 +186,7 @@ final class PinDesk {
             await withTaskGroup(of: (Watch, Pin.Answers).self) { group in
                 for (server, pins) in groups {
                     guard !Task.isCancelled, manual || restsUntil == nil, let watch = watch(server) else { continue }
-                    group.addTask {
-                        guard let source = await self.source(watch) else { return (watch, [:]) }
-                        return (watch, await source.look(pins))
-                    }
+                    group.addTask { (watch, await self.look(pins, on: watch, manual: manual)) }
                 }
                 for await (started, answers) in group {
                     // A cancelled request can still answer, even after a new one has finished.
@@ -239,24 +264,30 @@ final class PinDesk {
         !Task.isCancelled && !asleep && picking == key.server && account(key.server) == key
     }
 
-    func people(_ key: Account) async {
+    func people(_ key: Account, retry: Bool = false) async {
         var directory = directories[key] ?? Directory()
         guard current(key), let watch = watch(key.server), clock().timeIntervalSince(directory.read) >= 300 else { return }
+        guard let source = await source(watch), current(key) else { return }
         do throws(Pin.Problem) {
-            guard let source = await source(watch), current(key) else { return }
             directory.people = try await source.people()
             directory.problem = directory.people?.me?.username.isEmpty == false ? nil : .away
-        } catch { directory.problem = error }
+        } catch {
+            directory.problem = error
+            if error == .signIn, current(key) {
+                directory.problem = await renew(watch, source, retry: retry)
+                if directory.problem == nil { return await people(key, retry: true) }
+            }
+        }
         guard current(key) else { return }
         directory.read = clock()
         directories[key] = directory
     }
 
-    func load(_ key: ListKey, text: String = "") async {
+    func load(_ key: ListKey, text: String = "", retry: Bool = false) async {
         let account = key.account, page = key.page
         let list = text.isEmpty ? lists[key] : search.flatMap { $0.key == key && $0.text == text ? $0.list : nil }
         guard clock().timeIntervalSince(list?.read ?? .distantPast) >= 60 else { return }
-        if !text.isEmpty { try? await Task.sleep(for: .milliseconds(400)) }
+        if !retry, !text.isEmpty { try? await Task.sleep(for: .milliseconds(400)) }
         guard current(account), let watch = watch(account.server) else { return }
         guard let source = await source(watch), current(account) else { return }
         var next = list ?? List()
@@ -270,7 +301,9 @@ final class PinDesk {
                     let answers = await source.look(Array(next.pins.prefix(Pin.likely)))
                     guard current(account) else { return }
                     keep(answers.filter { if case .success = $0.value { return true }; return false }, from: watch)
-                    for case .failure(let reason) in answers.values { next.problem = reason; break }
+                    for case .failure(let reason) in answers.values {
+                        if next.problem == nil || reason == .signIn { next.problem = reason }
+                    }
                 }
             } else if page.requests {
                 next.rows = try await source.requests(page.author, search: text)
@@ -287,6 +320,11 @@ final class PinDesk {
                 (next.rows, next.problem) = await source.jobs(next.rows)
             }
         } catch { next.problem = error }
+        guard current(account) else { return }
+        if next.problem == .signIn {
+            next.problem = await renew(watch, source, retry: retry)
+            if next.problem == nil { return await load(key, text: text, retry: true) }
+        }
         guard current(account) else { return }
         next.read = clock()
         if text.isEmpty { lists[key] = next } else { search = (key, text, next) }

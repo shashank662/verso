@@ -82,6 +82,7 @@ struct PhoneAccessTests {
 
     private final class LockedSecrets: Secrets {
         func headers(for watch: Int, at address: String) -> [String: String]? { nil }
+        func replace(_ old: [String: String], with headers: [String: String], for watch: Int, at address: String) -> Bool { false }
         func set(_ headers: [String: String], for watch: Int, at address: String) -> Bool { false }
     }
 }
@@ -304,6 +305,7 @@ struct PushoverTests {
                 Thread.sleep(forTimeInterval: 0.05)
                 return ["user": access.user, "token": access.token, "key": access.key]
             }
+            func replace(_ old: [String: String], with headers: [String: String], for watch: Int, at address: String) -> Bool { false }
             func set(_ headers: [String: String], for watch: Int, at address: String) -> Bool { false }
         }
         group.enter()

@@ -42,6 +42,24 @@ public enum Shell {
         spawn("/bin/zsh", ["-lc", line], input: nil, timeout: timeout, QOS_CLASS_UTILITY, leash)
     }
 
+    /// A token in the shell's settings counts for every company server in gh, whichever one was asked for.
+    private static let ambient = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"].map { "-u " + $0 }.joined(separator: " ")
+
+    // cat keeps the reading end of the command's pipe open after we leave. A warning must not end it either.
+    static func finishArguments(_ tool: String, _ arguments: [String]) -> [String] {
+        [tool.hasPrefix("/") ? "-fc" : "-lc", #"set -o pipefail; /usr/bin/env \#(ambient) "$@" 2>/dev/null | /bin/cat"#, "verso", tool] + arguments
+    }
+
+    /// A sign-in may be halfway through replacing its token. Let the command finish even if Verso quits.
+    static func finish(_ tool: String, _ arguments: [String], uptime: @escaping @Sendable () -> UInt64 = { DispatchTime.now().uptimeNanoseconds }) async -> Output {
+        await withCheckedContinuation { continuation in
+            Thread.detachNewThread {
+                let words = finishArguments(tool, arguments)
+                continuation.resume(returning: spawn("/bin/zsh", words, input: nil, timeout: nil, QOS_CLASS_UTILITY, Leash(), uptime: uptime))
+            }
+        }
+    }
+
     /// Runs a tool that comes with macOS and waits for it. For something that takes a moment only, since it blocks. What is given
     /// as `input` is not visible to anybody, unlike arguments, which every program on this Mac can read.
     static func call(_ tool: String, _ arguments: [String], input: String? = nil, timeout: TimeInterval = 15) -> Output {
@@ -71,7 +89,7 @@ public enum Shell {
                 // A thread of its own. This can take minutes, and the shared ones are few.
                 Thread.detachNewThread {
                     var rest = Data(), isEnough = false
-                    let output = spawn(tool, arguments, input: input, timeout: timeout, isUrgent ? QOS_CLASS_USER_INITIATED : QOS_CLASS_UTILITY, leash, folder: folder, environment: environment, discardOutput: heard == nil) { chunk in
+                    let output = spawn(tool, arguments, input: input, timeout: timeout, isUrgent ? QOS_CLASS_USER_INITIATED : QOS_CLASS_UTILITY, leash, folder: folder, environment: environment, discardOutput: heard == nil, heard: { chunk in
                         guard let heard else { return true }
                         rest.append(contentsOf: chunk)
                         while !isEnough, let end = rest.firstIndex(of: 10) {
@@ -80,7 +98,7 @@ public enum Shell {
                         }
                         if rest.count > 8 * 1024 * 1024 { rest = Data() }    // that is no line any more
                         return !isEnough
-                    }
+                    })
                     if let heard, !isEnough, !rest.isEmpty { _ = heard(String(decoding: rest, as: UTF8.self)) }
                     continuation.resume(returning: output)
                 }
@@ -88,8 +106,9 @@ public enum Shell {
         } onCancel: { leash.pull() }
     }
 
-    private static func spawn(_ program: String, _ words: [String], input: String?, timeout: TimeInterval, _ priority: qos_class_t, _ leash: Leash,
-                              folder: String = NSHomeDirectory(), environment own: [String: String]? = nil, discardOutput: Bool = false, reportLimit: Int? = nil, heard: ((ArraySlice<UInt8>) -> Bool)? = nil) -> Output {
+    private static func spawn(_ program: String, _ words: [String], input: String?, timeout: TimeInterval?, _ priority: qos_class_t, _ leash: Leash,
+                              folder: String = NSHomeDirectory(), environment own: [String: String]? = nil, discardOutput: Bool = false, reportLimit: Int? = nil,
+                              uptime: () -> UInt64 = { DispatchTime.now().uptimeNanoseconds }, heard: ((ArraySlice<UInt8>) -> Bool)? = nil) -> Output {
         var inPipe: [Int32] = [-1, -1]
         defer { for fd in inPipe where fd >= 0 { close(fd) } }
         var outPipe: [Int32] = [-1, -1], errPipe: [Int32] = [-1, -1]
@@ -146,12 +165,12 @@ public enum Shell {
         var out = Data(), err = Data()
         var status: Int32 = 0
         var exited = false, timedOut = false, isEnough = false, pause: UInt64 = 1
-        var deadline = DispatchTime.now().uptimeNanoseconds + UInt64(timeout * 1e9)
+        var deadline = timeout.map { uptime() + UInt64($0 * 1e9) } ?? UInt64.max
         var open: [Int32] = discardOutput ? [] : [outPipe[0], errPipe[0]]
         var buffer = [UInt8](repeating: 0, count: 32 * 1024)
 
         while !open.isEmpty || !exited {
-            let now = DispatchTime.now().uptimeNanoseconds
+            let now = uptime()
             if now >= deadline || leash.isCalledOff || isEnough {
                 if exited { break }    // finished, but something it left behind still holds the pipe
                 timedOut = true
@@ -166,7 +185,7 @@ public enum Shell {
             if inPipe[1] >= 0 { fds.append(pollfd(fd: inPipe[1], events: Int16(POLLOUT), revents: 0)) }
             // Wakes for output. Otherwise looks every 100 ms whether the command itself has ended, and sooner just after it closed
             // its output, because that is usually the end.
-            poll(&fds, nfds_t(fds.count), Int32(min(open.isEmpty ? pause : 100, (deadline - now) / 1_000_000 + 1)))
+            poll(&fds, nfds_t(fds.count), Int32(min(open.isEmpty ? pause : timeout == nil ? 1000 : 100, (deadline - now) / 1_000_000 + 1)))
             if open.isEmpty { pause = min(pause * 2, 100) }
             for entry in fds where entry.revents != 0 {
                 if entry.fd == inPipe[1] {
@@ -189,12 +208,12 @@ public enum Shell {
             // ECHILD: something else in this process collected it already, so there is nothing left to wait for.
             if !exited, case let ended = waitpid(pid, &status, WNOHANG), ended == pid || (ended == -1 && errno == ECHILD) {
                 exited = true
-                deadline = min(deadline, DispatchTime.now().uptimeNanoseconds + 500_000_000)
+                deadline = min(deadline, uptime() + 500_000_000)
             }
         }
         // Whatever it left running goes too, or a command that is checked every minute would leave one more behind each time.
         // Real background services put themselves into a group of their own and stay.
-        if !timedOut, kill(-pid, SIGTERM) == 0 {
+        if timeout != nil, !timedOut, kill(-pid, SIGTERM) == 0 {
             usleep(200_000)
             kill(-pid, SIGKILL)
         }

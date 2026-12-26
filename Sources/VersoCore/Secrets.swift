@@ -12,6 +12,8 @@ public protocol Secrets: AnyObject, Sendable {
     func headers(for watch: Int, at address: String) -> [String: String]?
     /// Returns false when they could not be saved. An empty dictionary removes them.
     @discardableResult func set(_ headers: [String: String], for watch: Int, at address: String) -> Bool
+    /// Replace only if the same entry is still there, in one turn.
+    func replace(_ old: [String: String], with headers: [String: String], for watch: Int, at address: String) -> Bool
 }
 
 struct SecretEntry: Codable, Hashable {
@@ -140,13 +142,26 @@ public final class KeychainSecrets: Secrets, @unchecked Sendable {
 
     @discardableResult
     public func set(_ headers: [String: String], for watch: Int, at address: String) -> Bool {
+        write(headers, for: watch, at: address, replacing: nil)
+    }
+
+    public func replace(_ old: [String: String], with headers: [String: String], for watch: Int, at address: String) -> Bool {
+        write(headers, for: watch, at: address, replacing: old)
+    }
+
+    private func write(_ headers: [String: String], for watch: Int, at address: String, replacing old: [String: String]?) -> Bool {
         inTurn(or: false) {
             guard !headers.isEmpty else {
+                guard old == nil else { return false }
                 known.withLock { $0[watch] = nil }
                 // The first one first, because the others mean nothing without it.
                 return remove("watch-\(watch)") && clear("a", of: watch) && clear("b", of: watch)
             }
             let entry = SecretEntry(headers, at: address), before = read(watch)
+            if let old {
+                guard !old.isEmpty, case .text(let text) = before.found, let data = Data(base64Encoded: text),
+                      let saved = try? JSONDecoder().decode(SecretEntry.self, from: data), saved.headers(at: address) == old else { return false }
+            }
             guard before.found != .notNow, let data = try? JSONEncoder().encode(entry) else { return false }
             let letters = Array(data.base64EncodedString()), set = before.set == "a" ? "b" : "a"
             let pieces = stride(from: 0, to: letters.count, by: Self.piece).map { String(letters[$0..<min($0 + Self.piece, letters.count)]) }
@@ -168,6 +183,13 @@ public final class MemorySecrets: Secrets, @unchecked Sendable {
     private let lock = NSLock()
     private var values: [Int: SecretEntry] = [:]
     public init() {}
+    public func replace(_ old: [String: String], with headers: [String: String], for watch: Int, at address: String) -> Bool {
+        lock.withLock {
+            guard !old.isEmpty, !headers.isEmpty, values[watch]?.headers(at: address) == old else { return false }
+            values[watch] = SecretEntry(headers, at: address)
+            return true
+        }
+    }
     public func headers(for watch: Int, at address: String) -> [String: String]? { lock.withLock { values[watch]?.headers(at: address) ?? [:] } }
     @discardableResult
     public func set(_ headers: [String: String], for watch: Int, at address: String) -> Bool {

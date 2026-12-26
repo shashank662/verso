@@ -175,7 +175,8 @@ public enum GitHub {
     }
 
     public struct Source: PinSource {
-        private let server: String, token: String, login: String?, projects: [String], get: Pin.Source.Get
+        package let token: String
+        private let server: String, login: String?, projects: [String], get: Pin.Source.Get
         private let desk = Desk()
 
         public init(server: String, token: String, login: String? = nil, projects: [String] = [], get: @escaping Pin.Source.Get) {
@@ -225,7 +226,7 @@ public enum GitHub {
             let reply = Task.isCancelled || waiting ? nil : try? await get(address, headers)
             await desk.leave(reply?.date, wait: reply?.retryAfter)
             guard let reply else { return .failure(.away) }
-            if reply.status == 401 { return .failure(.refused) }
+            if reply.status == 401 { return .failure(GitHubSignIn.fromGh(token) ? .signIn : .refused) }
             if reply.status == 403 {
                 if reply.rateLimited || reply.retryAfter != nil || reply.text.localizedCaseInsensitiveContains("rate limit") { return .failure(.away) }
                 // One project that is closed to this token says nothing about the others. It is as good as gone.
@@ -338,7 +339,7 @@ extension GitHub.Source {
         let answers = await many(runs.map(\.id)) { id -> GitHub.Jobs in
             try await ask("/repos/\(build.pin.project)/actions/runs/\(id)\(GitHub.jobsPath)")
         }
-        for case .failure(.refused) in answers.values { throw .refused }
+        for case .failure(let error) in answers.values where error.isRefusal { throw error }
         for run in runs {
             guard let answer = try answers[run.id]?.get() else { throw .away }
             let count = answer.totalCount ?? answer.jobs.count
@@ -390,7 +391,7 @@ extension GitHub.Source {
         let answers = await many(paths, work)
         var lists = [[T]]()
         for path in paths {
-            if case .failure(.refused) = answers[path] { throw .refused }
+            if case .failure(let error) = answers[path], error.isRefusal { throw error }
             if case .success(let list) = answers[path] { lists.append(list) }
         }
         guard paths.isEmpty || !lists.isEmpty else { throw .away }
@@ -451,7 +452,7 @@ extension GitHub.Source {
         for (i, answer) in answers {
             switch answer {
             case .success(let state): result[i].state = state
-            case .failure(let error): if problem != .refused { problem = error }
+            case .failure(let error): if problem?.isRefusal != true { problem = error }
             }
         }
         return (result, problem)
@@ -523,7 +524,7 @@ extension GitHub {
 }
 
 extension GitHub.Source {
-    private func account(_ known: String?) async throws(Pin.Problem) -> String {
+    func account(_ known: String?) async throws(Pin.Problem) -> String {
         if let known, !known.isEmpty {
             guard safe(known) else { throw .away }
             return known
@@ -621,7 +622,7 @@ extension GitHub.Source {
             if let since, let last = Forge.date(all.last?.createdAt), last <= since { return .init(all: all, cutShort: false) }
             let page: GitHub.Page
             do { page = try await ask(path + "&page=\(number)") }
-            catch { if error == .refused { throw error }; break }
+            catch { if error.isRefusal { throw error }; break }
             let extra = page.all.filter { seen.insert($0.id).inserted }
             guard !extra.isEmpty else { break }
             all += extra
@@ -647,7 +648,7 @@ extension GitHub.Source {
         var whole = remaining.isEmpty && !repos.contains { $0.value == nil }
         var groups = [String: [GitHub.Run]]()
         for path in first {
-            if case .failure(.refused) = answers[path] { throw .refused }
+            if case .failure(let error) = answers[path], error.isRefusal { throw error }
             guard case .success(let runs) = answers[path] else { whole = false; continue }
             if runs.cutShort { whole = false }
             groups[path] = runs.all
@@ -659,7 +660,7 @@ extension GitHub.Source {
         var later = [GitHubMemory.Run]()
         for key in missing {
             switch extra[key] {
-            case .failure(.refused): throw .refused
+            case .failure(let error) where error.isRefusal: throw error
             case .success(nil): break  // deleted
             case .success(let run?) where run.id == key.id && run.valid:
                 if run.headBranch != nil { groups[key.project, default: []].append(run) }
@@ -689,7 +690,7 @@ extension GitHub.Source {
             completeReviews = !answer.cutShort
             if answer.incompleteResults == true { whole = false }
         } catch {
-            if error == .refused || (all.isEmpty && !whole) { throw error }
+            if error.isRefusal || (all.isEmpty && !whole) { throw error }
             whole = false
         }
 
@@ -720,7 +721,7 @@ extension GitHub.Source {
         for build in all where build.status == "RUNNING" || build.hasManual { follow(build) }
         var news = [News](), held = [String: Date](), isHeld = false
         for (i, build) in finished.enumerated() {
-            if case .failure(.refused) = jobs[i] { throw .refused }
+            if case .failure(let error) = jobs[i], error.isRefusal { throw error }
             let known = familiar[i]
             var result: News
             if case .success(let answer) = jobs[i] { result = answer }
@@ -806,9 +807,69 @@ public enum GitHubTool {
         return answer.status == 0 && !answer.timedOut && token.wholeMatch(of: /[A-Za-z0-9_.\-]{16,}/) != nil ? token : nil
     }
 
-    public static func token(for host: String) async -> String? {
-        guard host.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9.\-]*(?::[0-9]+)?/) != nil else { return nil }
-        return await token(in: Shell.run("gh auth token --hostname '\(host)'", timeout: 20))
+    static let questions = Questions()
+    struct TimedOut: Error {}
+
+    public static func token(for host: String, user: String? = nil) async -> String? {
+        try? await questions.token(host, user: user)
+    }
+
+    /// Accounts that a company manages end in an underscore and its short name.
+    static func valid(_ user: String) -> Bool {
+        user.utf8.count <= 39 && user.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9_\-]*/) != nil
+    }
+
+    /// Two accounts on one host take turns. A caller can leave, but gh may be replacing a credential.
+    /// If gh never ends, this host waits until Verso starts again.
+    actor Questions {
+        private struct Request {
+            let user: String?
+            var listeners = [UUID: AsyncStream<String?>.Continuation]()
+        }
+        private var queue = [String: [Request]]()
+        private let tool: String
+        init(tool: String = "gh") { self.tool = tool }
+        var waiting: Int { queue.values.flatMap { $0 }.reduce(0) { $0 + $1.listeners.count } }
+
+        func token(_ host: String, user: String?, patience: Duration = .seconds(20)) async throws -> String? {
+            guard !Task.isCancelled, host.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9.\-]*(?::[0-9]+)?/) != nil,
+                  user.map(GitHubTool.valid) ?? true else { return nil }
+            let host = host.lowercased(), id = UUID()
+            let (answers, listener) = AsyncStream<String?>.makeStream()
+            if let i = queue[host]?.firstIndex(where: { $0.user == user }) {
+                queue[host]?[i].listeners[id] = listener
+            } else {
+                queue[host, default: []].append(Request(user: user, listeners: [id: listener]))
+                if queue[host]?.count == 1 { start(host) }
+            }
+            let timeout = Task {
+                try await Task.sleep(for: patience)
+                listener.finish()
+            }
+            defer {
+                timeout.cancel()
+                if let i = queue[host]?.firstIndex(where: { $0.user == user }) { queue[host]?[i].listeners[id] = nil }
+            }
+            for await answer in answers { return Task.isCancelled ? nil : answer }
+            try Task.checkCancellation()
+            throw TimedOut()
+        }
+
+        private func start(_ host: String) {
+            guard let request = queue[host]?.first else { queue[host] = nil; return }
+            let arguments = ["auth", "token", "--hostname", host] + (request.user.map { ["--user", $0] } ?? [])
+            Task {
+                let answer = await Shell.finish(tool, arguments)
+                let token = GitHubTool.token(in: answer)
+                guard let finished = queue[host]?.removeFirst() else { return }
+                for listener in finished.listeners.values {
+                    listener.yield(token)
+                    listener.finish()
+                }
+                while queue[host]?.first?.listeners.isEmpty == true { queue[host]?.removeFirst() }
+                start(host)
+            }
+        }
     }
 
     public static func signIns() async -> [SignIn] {

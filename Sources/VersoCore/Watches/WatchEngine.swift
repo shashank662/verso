@@ -8,6 +8,7 @@ public final class WatchEngine {
     private let store: Store
     public let checker: Checker
     public let secrets: any Secrets
+    package let github: GitHubSignIn
     /// Receives the alerts of one pass together, so a burst can be announced as one.
     public var announce: ([Alert]) -> Void = { _ in }
     /// A good moment to ask for pinned pipelines. The network is awake already.
@@ -71,6 +72,7 @@ public final class WatchEngine {
     private var connections: [String: Connection] = [:]
 
     public init(store: Store, checker: Checker = Checker(), secrets: any Secrets) {
+        github = GitHubSignIn(store, secrets)
         (self.store, self.checker, self.secrets) = (store, checker, secrets)
     }
 
@@ -226,6 +228,8 @@ public final class WatchEngine {
             if returning(watch) { known.catchingUp = true }
             started += 1
             let number = started
+            var checker = self.checker
+            if case .github = watch.source { checker.signIn = (github, watch, manual) }
             let work = Task.detached(priority: .utility) { [weak self, checker, secrets, known] in
                 let result: CheckResult
                 // Reading the Keychain can take a moment. Without the token we might report a stranger’s view as news.
@@ -368,7 +372,15 @@ public final class WatchEngine {
 
     /// Only an explicit request can interrupt a day off. Saving a watch still waits for its turn.
     public func checkNow(_ id: Int) { request(id, manual: true) }
-    public func checkAfterSave(_ id: Int) { request(id, manual: false) }
+    /// A new sign-in is tried out at once, also on a day off. Only a good check tells whose it is.
+    public func checkAfterSave(_ id: Int, newSignIn: Bool = false) {
+        if newSignIn {
+            // Whatever is under way still asks with the old one.
+            running.removeValue(forKey: id)?.work.cancel()
+            queue.removeAll { $0.id == id }
+        }
+        request(id, manual: newSignIn)
+    }
 
     private func request(_ id: Int, manual: Bool) {
         guard isActive, let watch = store.watches.first(where: { $0.id == id }), !watch.paused, !watch.source.isInstant,

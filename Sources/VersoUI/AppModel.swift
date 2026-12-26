@@ -728,7 +728,9 @@ public final class AppModel {
         }
         let name = draft.finalName, new = draft.headers
         let id: Int
-        let pendingID = draft.pendingID ?? (editingWatch?.session == draft.session ? editingWatch?.pendingID : nil)
+        var newSignIn = !new.isEmpty
+        let pending = editingWatch?.session == draft.session ? editingWatch : nil
+        let pendingID = draft.pendingID ?? pending?.pendingID
         let previous = pendingID ?? draft.id
         if previous > 0 {
             guard let old = store.watches.first(where: { $0.id == previous }) else {
@@ -749,9 +751,12 @@ public final class AppModel {
             (watch.name, watch.source, watch.rule, watch.every, watch.labels) = (name, source, rule, draft.every, draft.labels)
             // Apply any changes made since the failed start and unpause in the same transaction.
             if activate || pendingID != nil { watch.paused = false }
-            // The token first: with the new address but the old token, the next check would fail. A new name alone needs no Keychain.
-            let isKept = before == new && (new.isEmpty ? !old.hasHeaders : Fetcher.isSameServer(old.source.address ?? "", source.address ?? ""))
-            if !isKept {
+            // The sign-in may have been renewed while the editor was open.
+            let opened = draft.opened ?? pending?.opened
+            let sameServer = Fetcher.isSameServer(old.source.address ?? "", source.address ?? "")
+            let untouched = !new.isEmpty && opened?.headers == new
+            let isKept = untouched && opened?.fits(old, source) == true || before == new && (new.isEmpty ? !old.hasHeaders : sameServer)
+            if isKept { newSignIn = false } else {
                 watch.headerVersion = new.isEmpty ? 0 : old.headerVersion + 1
                 guard await saveHeaders(new, of: watch, else: "so this watch wasn’t changed") else { return false }
             }
@@ -777,9 +782,10 @@ public final class AppModel {
             guard saved, valid, !watch.paused || resume(id) else {
                 // A failed start (or failed rollback) leaves a paused row. The next click must edit it.
                 if !activate, unchanged(watch) {
-                    if editingWatch?.session == draft.session { editingWatch?.retryStarting(watch) }
-                    else if interrupted?.draft.session == draft.session { interrupted?.draft.retryStarting(watch) }
-                    else if editingWatch == nil { editingWatch = draft; editingWatch?.retryStarting(watch) }
+                    let kept = saved ? new : nil
+                    if editingWatch?.session == draft.session { editingWatch?.retryStarting(watch, saved: kept) }
+                    else if interrupted?.draft.session == draft.session { interrupted?.draft.retryStarting(watch, saved: kept) }
+                    else if editingWatch == nil { editingWatch = draft; editingWatch?.retryStarting(watch, saved: kept) }
                 }
                 return false
             }
@@ -795,7 +801,7 @@ public final class AppModel {
             if interrupted?.draft.session == draft.session { interrupted = nil }
         }
         askToNotify()
-        engine.checkAfterSave(id)
+        engine.checkAfterSave(id, newSignIn: newSignIn)
         return true
     }
 
