@@ -753,7 +753,7 @@ public final class AppModel {
             // The sign-in may have been renewed while the editor was open.
             let opened = draft.openedHeaders ?? pending?.openedHeaders
             let sameServer = Fetcher.isSameServer(old.source.address ?? "", source.address ?? "")
-            let isKept = sameServer && opened == new || before == new && (new.isEmpty ? !old.hasHeaders : sameServer)
+            let isKept = sameServer && !new.isEmpty && opened == new || before == new && (new.isEmpty ? !old.hasHeaders : sameServer)
             if !isKept {
                 watch.headerVersion = new.isEmpty ? 0 : old.headerVersion + 1
                 guard await saveHeaders(new, of: watch, else: "so this watch wasn’t changed") else { return false }

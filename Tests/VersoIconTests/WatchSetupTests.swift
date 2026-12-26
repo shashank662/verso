@@ -226,6 +226,17 @@ final class WatchSetupTests {
         #expect(store.watches.first?.headerVersion == watch.headerVersion + 1)
     }
 
+    @Test func aWatchWhoseTokenIsGoneCanBeSavedWithoutOne() async throws {
+        var draft = WatchDraft(kind: .site)
+        draft.target = "https://work.example"
+        draft.headerText = "Authorization: Bearer secret"
+        #expect(await model.save(draft))
+        let watch = try #require(store.watches.first)
+        secrets.set([:], for: watch.id, at: "")
+        #expect(await model.save(WatchDraft(watch, headers: [:])))
+        #expect(store.watches.first?.hasHeaders == false)
+    }
+
     @Test func aRetryKeepsTheNewTokenEvenIfStartingFailsAgain() async throws {
         var draft = WatchDraft(kind: .github)
         draft.token = "gho_first"
