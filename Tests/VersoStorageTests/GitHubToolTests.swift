@@ -24,7 +24,7 @@ final class GitHubToolTests: HomeTest {
         let tool = try script(), advanced = Mutex(false), seen = Mutex(false)
         let work = Task {
             await Shell.finish(tool, []) {
-                if advanced.withLock({ $0 }) { seen.withLock { $0 = true }; return 30_000_000_000 }
+                if advanced.withLock({ $0 }) { seen.withLock { $0 = true }; return 86_400_000_000_000 }
                 return 0
             }
         }

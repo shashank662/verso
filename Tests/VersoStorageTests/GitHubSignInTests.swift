@@ -17,7 +17,7 @@ final class GitHubSignInTests: HomeTest {
         return (store, try #require(store.watches.first), GitHubSignIn(store, secrets))
     }
 
-    @Test(arguments: ["rename", "pause", "server", "delete", "disconnect", "token"])
+    @Test(arguments: ["rename", "comments", "pause", "server", "delete", "disconnect", "token"])
     func onlyAChangeOfConnectionDiscardsTheAnswer(_ edit: String) async throws {
         let (store, watch, signIn) = try setup()
         let (answers, reply) = AsyncStream<String>.makeStream(), calls = Collector<String>()
@@ -35,6 +35,7 @@ final class GitHubSignInTests: HomeTest {
             next.every += 60
             next.mutedUntil = .now + 60
             store.updateWatch(next)
+        case "comments": next.source = .github(server: server, comments: false); store.updateWatch(next)
         case "pause": next.paused = true; store.updateWatch(next)
         case "server": next.source = .github(server: "https://other.example"); store.updateWatch(next)
         case "delete": store.deleteWatch(watch.id); secrets.set([:], for: watch.id, at: server)
@@ -45,7 +46,7 @@ final class GitHubSignInTests: HomeTest {
         reply.yield("ghu_new")
         reply.finish()
         let answer = try? await work.value
-        if edit == "rename" {
+        if ["rename", "comments", "pause"].contains(edit) {
             #expect(answer == "ghu_new")
             #expect(secrets.headers(for: watch.id, at: server) == GitHub.headers("ghu_new"))
             return
@@ -62,7 +63,7 @@ final class GitHubSignInTests: HomeTest {
         state.accountVersion = watch.headerVersion
         store.record(watch.id, state: state, draft: nil)
         signIn.ask = { _, _ in nil }
-        if blocked { _ = try await signIn.renew(watch, refused: "gho_old", manual: false, get: get) }
+        if blocked { _ = try await signIn.renew(watch, refused: "gho_old", manual: true, get: get) }
         var next = try #require(store.watches.first)
         next.headerVersion += 1
         store.updateWatch(next)
@@ -86,14 +87,30 @@ final class GitHubSignInTests: HomeTest {
             #expect(user == "sam")
             return calls.count == 1 ? "gho_old" : nil
         }
-        for second in [0, 599, 600, 601] {
+        // One bad answer can be the network, so it takes a while to count as a refusal.
+        for second in [0, 299] {
+            time = start + .seconds(second)
+            await #expect(throws: GitHubSignIn.Unavailable.self) { try await signIn.renew(watch, refused: "gho_old", manual: false, get: get) }
+        }
+        for second in [300, 899, 900, 901] {
             time = start + .seconds(second)
             #expect(try await signIn.renew(watch, refused: "gho_old", manual: false, get: get) == nil)
-            #expect(calls.count == (second < 600 ? 1 : 2))
+            #expect(calls.count == (second < 900 ? 3 : 4))
         }
         #expect(try await signIn.renew(watch, refused: "gho_old", manual: true, get: get) == nil)
-        #expect(calls.all == Array(repeating: "work.example:8443", count: 3))
+        #expect(calls.all == Array(repeating: "work.example:8443", count: 5))
         #expect(secrets.headers(for: watch.id, at: server) == GitHub.headers("gho_old"))
+    }
+
+    @Test func aGhThatNeverAnswersIsToldInTheEnd() async throws {
+        let (_, watch, signIn) = try setup()
+        let start = ContinuousClock.now
+        var time = start
+        signIn.now = { time }
+        signIn.ask = { _, _ in throw GitHubTool.TimedOut() }
+        await #expect(throws: GitHubSignIn.Unavailable.self) { try await signIn.renew(watch, refused: "gho_old", manual: true, get: get) }
+        time = start + .seconds(300)
+        #expect(try await signIn.renew(watch, refused: "gho_old", manual: false, get: get) == nil)
     }
 
     @Test func aManualCheckCanFindGhBusyAfterAnEarlierRefusal() async throws {
@@ -107,11 +124,8 @@ final class GitHubSignInTests: HomeTest {
             default: return "ghu_new"
             }
         }
-        #expect(try await signIn.renew(watch, refused: "gho_old", manual: false, get: get) == nil)
-        do {
-            _ = try await signIn.renew(watch, refused: "gho_old", manual: true, get: get)
-            Issue.record("Expected a timeout")
-        } catch is GitHubTool.TimedOut {}
+        #expect(try await signIn.renew(watch, refused: "gho_old", manual: true, get: get) == nil)
+        await #expect(throws: GitHubSignIn.Unavailable.self) { try await signIn.renew(watch, refused: "gho_old", manual: true, get: get) }
         #expect(try await signIn.renew(watch, refused: "gho_old", manual: false, get: get) == "ghu_new")
     }
 

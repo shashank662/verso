@@ -8,6 +8,8 @@ package final class GitHubSignIn {
     var now: () -> ContinuousClock.Instant = { .now }
     private var later = [Int: (version: Int, until: ContinuousClock.Instant)]()
     private var pending = [Connection: Task<String?, Error>]()
+    /// Since when gh has had nothing to offer. One bad answer can be the network it renews over.
+    private var silent = [Connection: ContinuousClock.Instant]()
     package private(set) var revision = [Int: Int]()
 
     init(_ store: Store, _ secrets: any Secrets) { (self.store, self.secrets) = (store, secrets) }
@@ -15,10 +17,10 @@ package final class GitHubSignIn {
     nonisolated static func fromGh(_ token: String) -> Bool { token.hasPrefix("gho_") || token.hasPrefix("ghu_") }
 
     private struct Connection: Hashable {
-        let id: Int, version: Int, source: WatchSource, paused: Bool, user: String?
+        let id: Int, version: Int, server: String?, user: String?
 
         init(_ watch: Watch) {
-            (id, version, source, paused) = (watch.id, watch.headerVersion, watch.source, watch.paused)
+            (id, version, server) = (watch.id, watch.headerVersion, watch.source.address)
             let previous = watch.state.accountVersion
             user = previous == nil || previous == version ? watch.state.github?.account : nil
         }
@@ -36,6 +38,14 @@ package final class GitHubSignIn {
     }
 
     struct Unavailable: Error { let retryAfter: TimeInterval? }
+
+    /// Passing trouble at first. After five minutes, or when somebody asks, it counts as an answer.
+    private func nothing(_ watch: Watch, _ key: Connection, final: Bool) throws {
+        let start = silent[key] ?? now()
+        silent[key] = start
+        guard final || now() - start >= .seconds(300) else { throw Unavailable(retryAfter: nil) }
+        failed(watch)
+    }
 
     package func renew(_ watch: Watch, refused token: String, manual: Bool, get: @escaping Pin.Source.Get) async throws -> String? {
         let key = Connection(watch), id = watch.id, user = key.user
@@ -62,10 +72,12 @@ package final class GitHubSignIn {
                 revision[id, default: 0] += 1
                 return savedToken
             }
-            let answer = try await ask(host, user)
+            let answer: String?, isBusy: Bool
+            do { (answer, isBusy) = (try await ask(host, user), false) }
+            catch { (answer, isBusy) = (nil, true) }
             guard current(key) else { return nil }
             guard let replacement = answer, !replacement.isEmpty, replacement != token else {
-                failed(watch)
+                try nothing(watch, key, final: manual && !isBusy)
                 return nil
             }
             if let user {
@@ -83,7 +95,8 @@ package final class GitHubSignIn {
                 secrets.replace(GitHub.headers(token), with: GitHub.headers(replacement), for: id, at: server)
             }.value
             guard current(key) else { return nil }
-            guard saved else { throw Unavailable(retryAfter: nil) }
+            guard saved else { try nothing(watch, key, final: false); return nil }
+            silent[key] = nil
             revision[id, default: 0] += 1
             return replacement
         }
