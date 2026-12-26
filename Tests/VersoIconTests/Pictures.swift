@@ -106,7 +106,8 @@ struct Pixels {
     /// 0 to 1 from the top left.
     func at(_ x: Double, _ y: Double) -> Pixel { self[Int(x * Double(width - 1) + 0.5), Int(y * Double(height - 1) + 0.5)] }
 
-    var all: [Pixel] { stride(from: 0, to: bytes.count, by: 4).map { Pixel(r: Int(bytes[$0]), g: Int(bytes[$0 + 1]), b: Int(bytes[$0 + 2]), a: Int(bytes[$0 + 3])) } }
+    private func pixel(_ i: Int) -> Pixel { Pixel(r: Int(bytes[i]), g: Int(bytes[i + 1]), b: Int(bytes[i + 2]), a: Int(bytes[i + 3])) }
+    var all: [Pixel] { stride(from: 0, to: bytes.count, by: 4).map(pixel) }
 
     /// The part anyone can see. nil when there is nothing.
     var visible: (left: Int, top: Int, right: Int, bottom: Int)? {
