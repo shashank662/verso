@@ -50,7 +50,8 @@ private func parser(at now: String = "2026-12-23 10:00", zone: String = "Asia/Ko
         #expect(parser().issue(text) == QuickParse.Parsed(title: text))
     }
 
-    @Test(arguments: [
+    /// With its type, or the compiler tries out every kind of list.
+    private static let written: [(String, String, String)] = [
         ("meeting 24th at 5pm", "Meeting", "2026-12-24T17:00"),
         ("dentist 28th at 11", "Dentist", "2026-12-28T11:00"),
         ("take 1/2 tablet at 9pm", "Take 1/2 tablet", "2026-12-23T21:00"),
@@ -151,7 +152,9 @@ private func parser(at now: String = "2026-12-23 10:00", zone: String = "Asia/Ko
         ("review PR #123 tomorrow", "Review PR #123", "2026-12-24"),
         ("call 10 people tomorrow", "Call 10 people", "2026-12-24"),
         ("30 min workout at 7am", "30 min workout", "2026-12-24T07:00"),
-    ])
+    ]
+
+    @Test(arguments: written)
     func understands(_ text: String, _ title: String, _ date: String) {
         let parsed = parser().reminder(text)
         #expect(parsed.title == title)
