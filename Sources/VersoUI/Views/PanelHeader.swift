@@ -8,7 +8,7 @@ struct TabFit: Equatable {
     /// What is said on one tab. The number is left out when there is nothing to count.
     struct Label: Equatable { var name: String; var number: String?; var priority = 0 }
 
-    static let letters: ClosedRange<CGFloat> = 11...13.5, gaps: ClosedRange<CGFloat> = 4.5...9
+    static let letters: ClosedRange<CGFloat> = 11...13.5, gaps: ClosedRange<CGFloat> = 1.5...9
     /// Between a name and its number.
     static let space: CGFloat = 4
     private(set) var letters: CGFloat, gap: CGFloat
@@ -30,7 +30,7 @@ struct TabFit: Equatable {
         (letters, gap) = (Self.letters.upperBound, Self.gaps.upperBound)
         var widths = names(letters)
         let all = widths.reduce(0, +)
-        gap = min(max((room - all) / sides, Self.gaps.lowerBound), gap)
+        gap = min(max((room - all) / sides, 4.5), gap)
         if all + sides * gap > room {
             // Small letters are set a little wider, so one calculation is not quite enough.
             for _ in 0..<5 {
@@ -51,6 +51,8 @@ struct TabFit: Equatable {
                 shown[i] = false
             }
         }
+        // Eight names at 11 points take 304 of the smallest panel’s 336 points.
+        if excess > 0 { gap = max(Self.gaps.lowerBound, gap - excess / sides) }
         var x = start
         for (i, width) in widths.enumerated() { tabs.append(Span(start: x, width: width + 2 * gap, hasNumber: shown[i])); x += width + 2 * gap }
     }
@@ -141,7 +143,7 @@ struct PanelHeader: View {
                 let place = isHeld && open < fit.tabs.count ? TabFit.place(of: (hold?.x ?? 0) + fit.tabs[open].width / 2, in: middles) : Double(open)
                 Thread(place: place, middles: middles, color: model.accent.color)
                     .animation(isHeld ? nil : Feel.quick, value: place)
-                    .opacity(model.showsSettings || model.isSearching ? 0 : 1)
+                    .opacity(model.showsSettings || model.isSearching || !order.contains(model.tab) ? 0 : 1)
                     .allowsHitTesting(false).accessibilityHidden(true)
             }
             .coordinateSpace(.named("tabs"))
@@ -222,6 +224,7 @@ struct PanelHeader: View {
         .contextMenu {
             Button("Move left") { shift(tab, by: -1) }.disabled(model.tabs.first == tab)
             Button("Move right") { shift(tab, by: 1) }.disabled(model.tabs.last == tab)
+            Button("Hide this tab") { model.showTab(tab, visible: false) }.disabled(model.tabs.count == 1)
             if !model.prefs.tabs.isEmpty { Divider(); Button("Back to the usual order") { model.arrange(AppModel.Tab.allCases) } }
         }
         .accessibilityLabel(count > 0 ? "\(tab.title), \(count)" : tab.title)

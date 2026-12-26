@@ -311,6 +311,7 @@ public final class Preferences {
     var askFolders: [String] { didSet { save("ask.folders", askFolders) } }
 
     /// The tabs from left to right, the way the user has put them. One that isn't in here comes last.
+    var hiddenTabs: Set<String> { didSet { save("panel.hidden", hiddenTabs.sorted()) } }
     var tabs: [String] { didSet { save("panel.tabs", tabs) } }
 
     var shortcuts: [String: Shortcut] { didSet { save("shortcuts", shortcuts) } }
@@ -387,6 +388,7 @@ public final class Preferences {
         asksWhom = store.setting("ask.who").flatMap(Assistant.init) ?? .claude
         askFolder = store.setting("ask.folder") ?? ""
         askFolders = decoded("ask.folders") ?? []
+        hiddenTabs = decoded("panel.hidden") ?? []
         tabs = decoded("panel.tabs") ?? []
         shortcuts = decoded("shortcuts") ?? Shortcut.standard
         // Every tab used to have a size of its own. The one that most of them had is what somebody is used to.

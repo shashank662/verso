@@ -40,12 +40,25 @@ public final class AppModel {
 
     var tab = Tab.ideas { didSet { if tab != oldValue { clearNotice(); tabChanged() } } }
     /// The tabs in the user's own order. Asking is left out where there is nobody to ask.
-    var tabs: [Tab] {
+    var availableTabs: [Tab] {
         var seen: Set<Tab> = ask.isAvailable ? [] : [.ask]
         if !calendars.showsPage { seen.insert(.calendar) }
         var order = prefs.tabs.compactMap(Tab.init)
         if !order.contains(.calendar), let index = order.firstIndex(of: .reminders) { order.insert(.calendar, at: index + 1) }
         return (order + Tab.allCases).filter { seen.insert($0).inserted }
+    }
+    var tabs: [Tab] {
+        let visible = availableTabs.filter { !prefs.hiddenTabs.contains($0.rawValue) }
+        return visible.isEmpty ? [.ideas] : visible
+    }
+
+    func showTab(_ item: Tab, visible: Bool) {
+        guard visible || tabs.count > 1 else { return }
+        var hidden = prefs.hiddenTabs
+        for shown in tabs { hidden.remove(shown.rawValue) }
+        if visible { hidden.remove(item.rawValue) } else { hidden.insert(item.rawValue) }
+        prefs.hiddenTabs = hidden
+        if !visible, tab == item { flush(); tab = tabs.first ?? .ideas }
     }
     /// Puts the tabs into another order.
     func arrange(_ order: [Tab]) {
@@ -329,7 +342,7 @@ public final class AppModel {
 
     func show(_ tab: Tab) {
         flush()
-        self.tab = tabs.contains(tab) ? tab : tabs.first ?? .ideas
+        self.tab = availableTabs.contains(tab) ? tab : tabs.first ?? .ideas
         showsSettings = false
         isSearching = false
         focusRequest += 1

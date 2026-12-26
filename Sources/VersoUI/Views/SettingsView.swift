@@ -140,6 +140,16 @@ struct SettingsView: View {
                         .onDisappear { model.ask.showsAssistants = false }
                     }
                 }
+                section("Tabs") {
+                    FlowLayout(spacing: 6) {
+                        ForEach(model.availableTabs) { tab in
+                            let shown = model.tabs.contains(tab)
+                            FilterChip(title: tab.title, isOn: shown) { model.showTab(tab, visible: !shown) }
+                                .disabled(shown && model.tabs.count == 1)
+                                .accessibilityLabel("Show " + tab.title)
+                        }
+                    }
+                }
                 section("Shortcuts that work in every app") {
                     ForEach(Shortcut.Action.allCases.filter { $0 != .ask || model.ask.isAvailable }, id: \.self) { action in
                         row(action.title, note: model.shortcutNote(for: action)) { ShortcutField(model: model, action: action) }
