@@ -310,8 +310,8 @@ public final class Preferences {
     var askFolder: String { didSet { store.set("ask.folder", askFolder) } }
     var askFolders: [String] { didSet { save("ask.folders", askFolders) } }
 
-    /// The tabs from left to right, the way the user has put them. One that isn't in here comes last.
     var hiddenTabs: Set<String> { didSet { save("panel.hidden", hiddenTabs.sorted()) } }
+    /// Tabs from left to right, including those temporarily hidden.
     var tabs: [String] { didSet { save("panel.tabs", tabs) } }
 
     var shortcuts: [String: Shortcut] { didSet { save("shortcuts", shortcuts) } }

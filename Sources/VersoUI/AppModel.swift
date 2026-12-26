@@ -39,11 +39,13 @@ public final class AppModel {
     let phone: PhoneDesk
     let player = Player()
 
-    var tab = Tab.ideas { didSet { if tab != oldValue { clearNotice(); tabChanged() } } }
+    var tab = Tab.ideas { didSet { if tab != oldValue { notebook.dismissOverlays(); clearNotice(); tabChanged() } } }
     /// The tabs in the user's own order. Asking is left out where there is nobody to ask.
     var availableTabs: [Tab] {
-        var seen: Set<Tab> = ask.isAvailable ? [] : [.ask]
-        if !calendars.showsPage { seen.insert(.calendar) }
+        tabOrder.filter { ($0 != .ask || ask.isAvailable) && ($0 != .calendar || calendars.showsPage) }
+    }
+    private var tabOrder: [Tab] {
+        var seen: Set<Tab> = []
         var order = prefs.tabs.compactMap(Tab.init)
         if !order.contains(.calendar), let index = order.firstIndex(of: .reminders) { order.insert(.calendar, at: index + 1) }
         if !order.contains(.notebook), let index = order.firstIndex(of: .watch) { order.insert(.notebook, at: index + 1) }
@@ -64,12 +66,13 @@ public final class AppModel {
     }
     /// Puts the tabs into another order.
     func arrange(_ order: [Tab]) {
-        // One that is hidden right now keeps its place at the end.
-        let names = (order + Tab.allCases.filter { !order.contains($0) }).map(\.rawValue)
+        // Reorder only visible slots. Hidden tabs retain their old position.
+        var visible = order.makeIterator()
+        let names = tabOrder.map { tab in (order.contains(tab) ? visible.next() ?? tab : tab).rawValue }
         if names != prefs.tabs { prefs.tabs = names == Tab.allCases.map(\.rawValue) ? [] : names }
     }
     /// The panel can be seen. Its views also exist shortly before it opens and for a while after it was closed.
-    var isOpen = false { didSet { if !isOpen { events.revealed = false; stopRecordingShortcut(); clearNotice() } } }
+    var isOpen = false { didSet { if !isOpen { notebook.dismissOverlays(); events.revealed = false; stopRecordingShortcut(); clearNotice() } } }
     /// How many more things there are to say after the one in the speech bubble.
     var notesWaiting = 0
     var watchPage = WatchPage.list { didSet { if watchPage != oldValue { clearNotice() } } }
@@ -77,9 +80,9 @@ public final class AppModel {
     var issueFilter = Filter<IssueGroup>()
     var reminderFilter = Filter<ReminderGroup>()
     var watchFilter = Filter<WatchGroup>()
-    var isSearching = false { didSet { if isSearching != oldValue { clearNotice() } } }
+    var isSearching = false { didSet { if isSearching != oldValue { notebook.dismissOverlays(); clearNotice() } } }
     var searchText = ""
-    var showsSettings = false { didSet { if showsSettings != oldValue { clearNotice() } } }
+    var showsSettings = false { didSet { if showsSettings != oldValue { notebook.dismissOverlays(); clearNotice() } } }
     /// Opening a task takes the keyboard away from the board first. Left to itself, macOS would pass it on to the task's
     /// title, and reading a task would turn into editing it.
     var openIssue: Int? { didSet { if openIssue != nil, oldValue != openIssue { Keyboard.rest() } } }

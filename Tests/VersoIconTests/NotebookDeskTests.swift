@@ -55,6 +55,31 @@ final class NotebookDeskTests {
         #expect(Preferences(store: store).hiddenTabs == model.prefs.hiddenTabs)
     }
 
+    @Test func hiddenTabKeepsItsSlotWhenOthersMove() {
+        model.prefs.tabs = ["ideas", "notebook", "tasks", "watch"]
+        model.showTab(.notebook, visible: false)
+        var order = model.tabs
+        order.swapAt(0, 1)
+        model.arrange(order)
+        model.showTab(.notebook, visible: true)
+        #expect(model.tabs.prefix(3) == [.tasks, .notebook, .ideas])
+    }
+
+    @Test func navigateAwayFromAPictureOrFiling() throws {
+        let page = try desk.newPage(in: nil, book: nil)
+        desk.preview = .clip(1)
+        desk.destination = .clip(2)
+        try desk.open(.page(page))
+        #expect(desk.preview == nil && desk.destination == nil)
+        desk.destination = .clip(3)
+        model.show(.ideas)
+        #expect(desk.destination == nil)
+        model.show(.notebook)
+        desk.preview = .clip(4)
+        model.isSearching = true
+        #expect(desk.preview == nil)
+    }
+
     @Test func optionsAndPauseSurviveRestart() async throws {
         #expect(!desk.options.enabled && desk.options.readsPictures && desk.options.limits == Clips.Limits())
         #expect(desk.watch.timer == nil && desk.options.ids == ["com.apple.passwords", "com.apple.keychainaccess"])
@@ -196,6 +221,31 @@ final class NotebookDeskTests {
         #expect(try store.block(id)?.body == "   let count = 2\n" && store.block(id)?.language == "swift")
     }
 
+    @Test func keepTheSameCopyWhileTheClipboardChangesAndIgnoreALateAnswer() async throws {
+        let clips = try #require(desk.clips), search = desk.search
+        model.isOpen = true
+        let first = try await clips.add(text: "word first", now: .now - 2)
+        try await clips.add(text: "word second", now: .now - 1)
+        try await clips.add(text: "word third")
+        await search.find(desk.request("word"), in: desk)
+        search.step(2)
+        let chosen = try #require(search.hits.last?.id)
+        #expect(chosen == .clip(first.id))
+        try await clips.recopy(first.id)
+        let refresh = try #require(desk.request("word"))
+        await search.find(refresh, home: home) { text in
+            #expect(search.shows(refresh) && search.hits.count == 3 && search.selected == 2)
+            return try await store.searchNotebook(text, clips: clips)
+        }
+        #expect(search.selected == 0 && search.hits.first?.id == chosen)
+        await search.find(desk.request("first"), home: home) { text in
+            let late = try await store.searchNotebook(text, clips: clips)
+            await search.find(desk.request("second"), in: desk)
+            return late
+        }
+        #expect(search.shows(desk.request("second")) && search.hits.map(\.preview) == ["word second"])
+    }
+
     @Test func movingAndFinding() async throws {
         let book = try store.addBook("Recipes"), chapter = try store.addChapter("Summer", to: book)
         let a = try store.addPage("Salad", to: chapter), b = try store.addPage("Juice", to: chapter)
@@ -218,7 +268,7 @@ final class NotebookDeskTests {
         #expect(hit.id == .item(.block(block)))
         try desk.open(.block(block))
         #expect(desk.pageID == b && desk.chapterID == other && desk.bookID == book)
-        #expect(search.completed != desk.request("carrots"))
+        #expect(!search.shows(desk.request("carrots")))
         await search.find(nil, in: desk)
         #expect(search.hits.isEmpty && search.completed == nil)
     }

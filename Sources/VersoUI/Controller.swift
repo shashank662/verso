@@ -1425,7 +1425,7 @@ public final class Controller {
             guard let model, model.tab == .notebook, !model.showsSettings, !model.isSearching else { return false }
             let desk = model.notebook
             guard desk.destination == nil, desk.preview == nil, let request = desk.request(desk.query),
-                  desk.search.completed == request, !desk.search.hits.isEmpty else { return false }
+                  desk.search.shows(request), !desk.search.hits.isEmpty else { return false }
             desk.search.step(step)
             return true
         }
@@ -1437,11 +1437,12 @@ public final class Controller {
 
     /// Escape steps back one level at a time, and only through what is on screen.
     private func escape() {
-        if model.notebook.preview != nil { model.notebook.preview = nil }
-        else if model.notebook.clearing { model.notebook.clearing = false }
-        else if model.notebook.destination != nil { model.notebook.destination = nil }
+        if model.showsSettings, model.notebook.clearing { model.notebook.clearing = false }
         else if model.showsSettings { model.showsSettings = false }
         else if model.isSearching { model.isSearching = false }
+        else if model.tab == .notebook, model.notebook.preview != nil { model.notebook.preview = nil }
+        else if model.tab == .notebook, model.notebook.destination != nil { model.notebook.destination = nil }
+        else if model.tab == .notebook, model.notebook.clearing { model.notebook.clearing = false }
         else if model.tab == .tasks, model.openIssue != nil { model.flush(); model.openIssue = nil }
         else if model.tab == .reminders, model.openReminder != nil { model.flush(); model.openReminder = nil }
         else if model.tab == .calendar, let edit = model.events.edit { model.flush(); if !edit.dirty && !edit.saving { model.events.edit = nil } }

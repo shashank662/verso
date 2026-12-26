@@ -33,7 +33,6 @@ struct NotebookView: View {
         .task(id: request) { await desk.search.find(request, in: desk) }
         .onDisappear { desk.search.reset() }
         .onChange(of: desk.inBooks) { model.clearNotice() }
-        .onChange(of: model.isOpen) { if !model.isOpen { desk.preview = nil; desk.destination = nil } }
     }
 
     private var bar: some View {
@@ -44,7 +43,7 @@ struct NotebookView: View {
             NotebookField(prompt: "Search the notebook", text: $desk.query, focus: $typing)
                 .onSubmit {
                     let search = desk.search
-                    if search.completed == desk.request(desk.query), search.hits.indices.contains(search.selected) {
+                    if search.shows(desk.request(desk.query)), search.hits.indices.contains(search.selected) {
                         let hit = search.hits[search.selected]
                         desk.run { try await desk.copy(hit.id) }
                     }
@@ -68,7 +67,7 @@ struct NotebookView: View {
 
     @ViewBuilder private func results(_ request: NotebookSearch.Request) -> some View {
         let search = desk.search
-        if search.completed != request { ProgressView().controlSize(.small).padding() }
+        if !search.shows(request) { ProgressView().controlSize(.small).padding() }
         else if let error = search.failure { Text(error).padding() }
         else {
             Correction(text: search.corrected)
@@ -78,10 +77,12 @@ struct NotebookView: View {
                     ScrollView {
                         LazyVStack(spacing: 5) {
                             ForEach(Array(search.hits.enumerated()), id: \.element.id) { index, hit in
-                                NotebookResult(desk: desk, search: search, hit: hit, selected: index == search.selected).id(index)
+                                NotebookResult(desk: desk, search: search, hit: hit, selected: index == search.selected)
                             }
                         }.padding(.bottom, 52)
-                    }.onChange(of: search.selected) { scroll.scrollTo(search.selected) }
+                    }.onChange(of: search.selected) {
+                        if search.hits.indices.contains(search.selected) { scroll.scrollTo(search.hits[search.selected].id) }
+                    }
                 }
             }
         }

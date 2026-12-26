@@ -30,6 +30,12 @@ extension String {
 }
 
 extension NotebookDesk {
+    func dismissOverlays() {
+        preview = nil
+        destination = nil
+        clearing = false
+    }
+
     func open(_ item: NotebookItem) throws {
         let missing = CheckProblem("That item is no longer here.")
         let book: Int, chapter: Int?, page: Int?
@@ -50,10 +56,11 @@ extension NotebookDesk {
             (book, chapter, page) = (c.bookID, c.id, id)
         }
         guard finishEditing() else { return }
+        dismissOverlays()
         (bookID, chapterID, pageID) = (book, chapter, page)
         inBooks = true
         query = ""
-        reveal = item
+        if case .block = item { reveal = item } else { reveal = nil }
         if model?.tab != .notebook || model?.isSearching == true { model?.show(.notebook) }
     }
 
@@ -99,7 +106,7 @@ extension NotebookDesk {
     }
 
     func edit(_ item: NotebookItem) {
-        if finishEditing() { editing = item; reveal = item }
+        if finishEditing() { editing = item }
     }
 
     func stage(_ text: String, for item: NotebookItem) {
