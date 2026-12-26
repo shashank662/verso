@@ -806,9 +806,65 @@ public enum GitHubTool {
         return answer.status == 0 && !answer.timedOut && token.wholeMatch(of: /[A-Za-z0-9_.\-]{16,}/) != nil ? token : nil
     }
 
-    public static func token(for host: String) async -> String? {
-        guard host.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9.\-]*(?::[0-9]+)?/) != nil else { return nil }
-        return await token(in: Shell.run("gh auth token --hostname '\(host)'", timeout: 20))
+    private static let questions = Questions()
+
+    public static func token(for host: String, user: String? = nil) async -> String? {
+        await questions.token(host, user: user)
+    }
+
+    static func valid(_ user: String) -> Bool {
+        user.utf8.count <= 39 && user.wholeMatch(of: /[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*/) != nil
+    }
+
+    /// Two accounts on one host take turns. A caller can leave, but gh may be replacing a credential.
+    actor Questions {
+        private struct Request {
+            let user: String?
+            var listeners = [UUID: AsyncStream<String>.Continuation]()
+        }
+        private var queue = [String: [Request]]()
+        private let tool: String
+        init(tool: String = "gh") { self.tool = tool }
+        var waiting: Int { queue.values.flatMap { $0 }.reduce(0) { $0 + $1.listeners.count } }
+
+        func token(_ host: String, user: String?, patience: Duration = .seconds(20)) async -> String? {
+            guard !Task.isCancelled, host.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9.\-]*(?::[0-9]+)?/) != nil,
+                  user.map(GitHubTool.valid) ?? true else { return nil }
+            let host = host.lowercased(), id = UUID()
+            let (answers, listener) = AsyncStream<String>.makeStream()
+            if let i = queue[host]?.firstIndex(where: { $0.user == user }) {
+                queue[host]?[i].listeners[id] = listener
+            } else {
+                queue[host, default: []].append(Request(user: user, listeners: [id: listener]))
+                if queue[host]?.count == 1 { start(host) }
+            }
+            let timeout = Task {
+                try await Task.sleep(for: patience)
+                listener.finish()
+            }
+            defer {
+                timeout.cancel()
+                if let i = queue[host]?.firstIndex(where: { $0.user == user }) { queue[host]?[i].listeners[id] = nil }
+            }
+            for await answer in answers { return Task.isCancelled ? nil : answer }
+            return nil
+        }
+
+        private func start(_ host: String) {
+            guard let request = queue[host]?.first else { queue[host] = nil; return }
+            let arguments = ["auth", "token", "--hostname", host] + (request.user.map { ["--user", $0] } ?? [])
+            Task {
+                let answer = await Shell.finish(tool, arguments)
+                let token = GitHubTool.token(in: answer)
+                guard let finished = queue[host]?.removeFirst() else { return }
+                for listener in finished.listeners.values {
+                    if let token { listener.yield(token) }
+                    listener.finish()
+                }
+                while queue[host]?.first?.listeners.isEmpty == true { queue[host]?.removeFirst() }
+                start(host)
+            }
+        }
     }
 
     public static func signIns() async -> [SignIn] {

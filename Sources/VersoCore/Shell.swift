@@ -42,6 +42,17 @@ public enum Shell {
         spawn("/bin/zsh", ["-lc", line], input: nil, timeout: timeout, QOS_CLASS_UTILITY, leash)
     }
 
+    /// A sign-in may be halfway through replacing its token. Let the command finish even if Verso quits.
+    static func finish(_ tool: String, _ arguments: [String]) async -> Output {
+        await withCheckedContinuation { continuation in
+            Thread.detachNewThread {
+                // cat keeps the reading end of the command's pipe open after we leave.
+                let words = [tool.hasPrefix("/") ? "-fc" : "-lc", #"set -o pipefail; "$@" | /bin/cat"#, "verso", tool] + arguments
+                continuation.resume(returning: spawn("/bin/zsh", words, input: nil, timeout: nil, QOS_CLASS_UTILITY, Leash()))
+            }
+        }
+    }
+
     /// Runs a tool that comes with macOS and waits for it. For something that takes a moment only, since it blocks. What is given
     /// as `input` is not visible to anybody, unlike arguments, which every program on this Mac can read.
     static func call(_ tool: String, _ arguments: [String], input: String? = nil, timeout: TimeInterval = 15) -> Output {
@@ -88,7 +99,7 @@ public enum Shell {
         } onCancel: { leash.pull() }
     }
 
-    private static func spawn(_ program: String, _ words: [String], input: String?, timeout: TimeInterval, _ priority: qos_class_t, _ leash: Leash,
+    private static func spawn(_ program: String, _ words: [String], input: String?, timeout: TimeInterval?, _ priority: qos_class_t, _ leash: Leash,
                               folder: String = NSHomeDirectory(), environment own: [String: String]? = nil, discardOutput: Bool = false, reportLimit: Int? = nil, heard: ((ArraySlice<UInt8>) -> Bool)? = nil) -> Output {
         var inPipe: [Int32] = [-1, -1]
         defer { for fd in inPipe where fd >= 0 { close(fd) } }
@@ -146,7 +157,7 @@ public enum Shell {
         var out = Data(), err = Data()
         var status: Int32 = 0
         var exited = false, timedOut = false, isEnough = false, pause: UInt64 = 1
-        var deadline = DispatchTime.now().uptimeNanoseconds + UInt64(timeout * 1e9)
+        var deadline = timeout.map { DispatchTime.now().uptimeNanoseconds + UInt64($0 * 1e9) } ?? UInt64.max
         var open: [Int32] = discardOutput ? [] : [outPipe[0], errPipe[0]]
         var buffer = [UInt8](repeating: 0, count: 32 * 1024)
 
@@ -194,7 +205,7 @@ public enum Shell {
         }
         // Whatever it left running goes too, or a command that is checked every minute would leave one more behind each time.
         // Real background services put themselves into a group of their own and stay.
-        if !timedOut, kill(-pid, SIGTERM) == 0 {
+        if timeout != nil, !timedOut, kill(-pid, SIGTERM) == 0 {
             usleep(200_000)
             kill(-pid, SIGKILL)
         }
