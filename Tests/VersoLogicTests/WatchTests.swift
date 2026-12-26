@@ -489,7 +489,8 @@ private let down = CheckResult.down("The server refused the connection")
     @Test func numbers() {
         #expect([1_250_000, 0.00042, 0, -10, 1234567.891, 99.5, 1e15].map(WatchJudge.plain) == ["1,250,000", "0.00042", "0", "-10", "1,234,567.891", "99.5", "1,000,000,000,000,000"])
         #expect([2.23, -2.25, 0, 11.4, -110, 9.99].map(WatchJudge.signedPercent) == ["+2.2%", "−2.2%", "+0.0%", "+11%", "−110%", "+10.0%"])
-        #expect([0, 59, 60, 3599, 3600, 3660, 47 * 3600, 48 * 3600, 10 * 86400, -5].map(WatchJudge.duration) == ["1 min", "1 min", "1 min", "59 min", "1 hr", "1 hr 1 min", "47 hr", "2 days", "10 days", "1 min"])
+        let times: [Double] = [0, 59, 60, 3599, 3600, 3660, 47 * 3600, 48 * 3600, 10 * 86400, -5]
+        #expect(times.map(WatchJudge.duration) == ["1 min", "1 min", "1 min", "59 min", "1 hr", "1 hr 1 min", "47 hr", "2 days", "10 days", "1 min"])
     }
 
     @Test func clipping() {

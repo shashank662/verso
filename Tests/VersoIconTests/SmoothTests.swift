@@ -97,7 +97,8 @@ struct SmoothTests {
                 if let rounds {
                     #expect(abs(line.length(rounds: rounds) * line.pace(rounds: rounds) - min(clock, 3.4)) < 0.000001)
                 } else { #expect(line.pace(rounds: nil) == 1) }
-                if rounds != 1 { #expect(abs(line.again.map(\.seconds).reduce(0, +) - beats.reduce(0, +)) < 0.000001) }
+                let again: Double = line.again.map(\.seconds).reduce(0, +), whole: Double = beats.reduce(0, +)
+                if rounds != 1 { #expect(abs(again - whole) < 0.000001) }
             }
         }
     }
