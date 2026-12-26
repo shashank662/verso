@@ -197,7 +197,7 @@ final class CrashTests: HomeTest {
         #expect(store.ideas.count == 302)
         #expect(store.ideas.contains { $0.body == "early" } && store.ideas.contains { $0.body == "late" })
         let note = try #require(store.recoveryNote)
-        let day = (Date.now - days(1)).formatted(.iso8601.year().month().day())
+        let day = (Date.now - days(1)).formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
         #expect(note.contains(day), "\(note)")
         try store.db.checkHealth()
         #expect(store.problem == nil)
