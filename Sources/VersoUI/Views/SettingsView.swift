@@ -372,7 +372,7 @@ struct LevelRow: View {
     var body: some View {
         let level = value()
         SettingRow(title: title, note: note(level)) {
-            Slider(value: Binding(get: value, set: set), in: range).frame(width: 150).accessibilityLabel(name)
+            Slider(value: Binding { value() } set: { set($0) }, in: range).frame(width: 150).accessibilityLabel(name)
             Text(says(level)).font(Theme.small).monospacedDigit().foregroundStyle(Theme.ink2).frame(width: 38, alignment: .trailing)
         }
     }
