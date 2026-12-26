@@ -5,13 +5,13 @@ import Testing
 struct PrivateCopyTests {
     @Test func skipTheWholeCopy() {
         let fake = String(repeating: "X", count: 43)
-        let prefixes = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "glrt-", "glptt-",
-                        "gldt-", "glcbt-", "glagent-", "ntn_", "secret_", "xoxb-", "xoxp-", "sk-", "sk-proj-",
+        let prefixes: [String] = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "glrt-", "glptt-",
+                        "gldt-", "glcbt-", "glagent-", "gloas-", "glwht-", "ntn_", "secret_", "xoxb-", "xoxp-", "sk-", "sk-proj-",
                         "sk-ant-api03-", "AKIA", "ASIA", "AIza", "ya29.", "sk_live_", "rk_live_", "pk_live_", "npm_"]
         var samples = prefixes.map { $0 + fake }
         samples += ["aws_secret_access_key = example", "AWS_SECRET_ACCESS_KEY=example", "eyJfake.abc-123.no_signature",
                     "-----BEGIN OPENSSH PRIVATE KEY-----", "-----BEGIN PRIVATE KEY-----",
-                    "https://demo:madeup@example.invalid/path", "abcd efgh ijkl mnop"]
+                    "https://demo:madeup@example.invalid/path", "redis://:fake@host.invalid", "abcd efgh ijkl mnop"]
         for sample in samples {
             #expect(Copied(text: sample) == nil)
             #expect(Copied(text: "surrounding text\n\(sample)\nmore text") == nil)
