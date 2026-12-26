@@ -124,6 +124,61 @@ import Testing
         }
     }
 
+    @Test func clearReplacesTheFileAndKeepsIdsDistinct() async throws {
+        let clips = try await Clips(home: home)
+        let before = try FileManager.default.attributesOfItem(atPath: database.path)[.systemFileNumber] as? NSNumber
+        let db = try Database(opening: database.path)
+        try db.run("""
+            WITH RECURSIVE series(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM series WHERE x < 1000)
+            INSERT INTO clips(digest,kind,text,language,app,bundle_id,width,height,bytes,created_at,words)
+            SELECT randomblob(32),'text','something long to index ' || x,'','','',0,0,30,1,'' FROM series
+            """)
+        db.close()
+        try await clips.clear()
+        let after = try FileManager.default.attributesOfItem(atPath: database.path)[.systemFileNumber] as? NSNumber
+        #expect(before != after && before != nil)
+        #expect(try await clips.list().isEmpty)
+        #expect(try await clips.add(text: "Later").id > 1000)
+        #expect(try home.clips.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
+    }
+
+    @Test func damageHasAnExpiryAndClearRemovesIt() async throws {
+        try Pictures.prepare(home.clips)
+        let bad = Data(repeating: 45, count: 4096)
+        let prior = home.clips.appending(path: "damaged-\(UUID()).sqlite")
+        try bad.write(to: prior)
+        try bad.write(to: database)
+        let clips = try await Clips(home: home)
+        func saved() throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: home.clips.path).filter { $0.hasPrefix("damaged-") } }
+        #expect(try saved().count == 1)
+        try await clips.prune(now: .now + days(8))
+        #expect(try saved().isEmpty)
+        try bad.write(to: prior)
+        try await clips.clear()
+        #expect(try saved().isEmpty)
+    }
+
+    @Test func repairOrDeleteAMissingPicture() async throws {
+        let clips = try await Clips(home: home)
+        let first = try await clips.add(kind: .image, picture: bytes)
+        try FileManager.default.removeItem(at: folder.appending(path: try #require(first.file)))
+        let second = try await clips.add(kind: .image, picture: bytes)
+        #expect(try await clips.picture(second.id) == bytes)
+        try FileManager.default.removeItem(at: folder.appending(path: try #require(second.file)))
+        try await clips.delete(second.id)
+        #expect(try await clips.list().isEmpty)
+        #expect(try await !clips.undoDelete(second.id))
+    }
+
+    @Test func earlierClockAndSeveralPortionsOfPruning() async throws {
+        let clips = try await Clips(home: home, limits: .init(count: 20))
+        for i in 0..<20 { try await clips.add(text: "copy \(i)", now: thisSecond + days(365)) }
+        let new = try await clips.add(text: "next", now: thisSecond)
+        #expect(try await clips.list().first == new)
+        try await clips.prune(.init(count: 1), now: thisSecond)
+        #expect(try await clips.list() == [new])
+    }
+
     @Test func newerClipboardAndOversizedCopiesAreLeftAlone() async throws {
         let clips = try await Clips(home: home)
         let entry = try await clips.add(text: "kept")

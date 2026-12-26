@@ -80,9 +80,10 @@ struct SearchIndex {
     }
 
     func hits(_ query: String, _ limit: Int) throws -> [NotebookHit] {
-        try db.query("""
-            SELECT rowid, substr(text, 1, 200), pinned, stamp, bm25(\(table)) AS score
-            FROM \(table) WHERE \(table) MATCH ? ORDER BY pinned DESC, score, stamp DESC, rowid DESC LIMIT ?
+        let date = table == "clip_index" ? "(SELECT created_at FROM clips WHERE id = clip_index.rowid)" : "stamp"
+        return try db.query("""
+            SELECT rowid, substr(text, 1, 200), pinned, \(date) AS moment, bm25(\(table)) AS score
+            FROM \(table) WHERE \(table) MATCH ? ORDER BY pinned DESC, score, moment DESC, rowid DESC LIMIT ?
             """, query, limit) { row in
             let key = row.int(0), id = key / 4
             let source: NotebookHit.ID
