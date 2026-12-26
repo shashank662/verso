@@ -188,6 +188,35 @@ final class NotebookDeskTests {
         #expect(try await clips.list().isEmpty)
     }
 
+    @Test func aChangedPageSurvivesFailedFiling() throws {
+        let id = try desk.newPage(in: nil, book: nil)
+        let original = try #require(try store.page(id))
+        try store.setPagePinned(id, true)
+        try desk.discardUnusedPage(original)
+        #expect(try store.page(id)?.pinned == true)
+        try store.setPagePinned(id, false)
+        try store.rename(.page(id), to: "Changed", now: original.updatedAt)
+        try desk.discardUnusedPage(original)
+        #expect(try store.page(id)?.title == "Changed")
+        try store.rename(.page(id), to: original.title, now: original.updatedAt + 1)
+        try desk.discardUnusedPage(original)
+        #expect(try store.page(id) != nil)
+        let block = try store.addBlock(to: id, body: "keep", now: original.updatedAt)
+        try desk.discardUnusedPage(original)
+        #expect(try store.block(block)?.body == "keep")
+    }
+
+    @Test func quitMustAskWhenATitleCannotBeSaved() throws {
+        let page = try desk.newPage(in: nil, book: nil)
+        let title = String(repeating: "x", count: 4097)
+        desk.stage(title, for: .page(page))
+        model.flush()
+        #expect(desk.hasUnsavedEdit && model.unsaved[NotebookItem.page(page).key]?.text == title)
+        desk.stage("Short", for: .page(page))
+        model.flush()
+        #expect(!desk.hasUnsavedEdit)
+    }
+
     @Test func failedFilingLeavesNoEmptyPageOrEditor() async throws {
         let clips = try #require(desk.clips)
         let copy = try await clips.add(text: "File me")
@@ -244,6 +273,24 @@ final class NotebookDeskTests {
         #expect(try store.page(page)?.pinned == true)
     }
 
+    @Test func sqlitePreviewAndLaterPartsReassembleTheOriginalScalars() async throws {
+        let page = try desk.newPage(in: nil, book: nil)
+        for cluster in ["e\u{301}", "👩‍👩‍👧‍👦", "\r\n"] {
+            let pad = String(repeating: "x", count: NotebookText.size - 1)
+            let original = pad + cluster + pad + cluster + "end"
+            let id = try store.addBlock(to: page, body: original)
+            let previews = try await Store.blockPreviews(in: home, page: page, limit: 10, through: nil)
+            let preview = try #require(previews.first { $0.id == id })
+            var joined = NotebookText(preview.body).part
+            var full = NotebookText(original)
+            #expect(joined == pad)
+            while full.hasNext { full.next(); joined += full.part }
+            #expect(joined.utf8.elementsEqual(original.utf8))
+            full.previous()
+            #expect(full.whole.utf8.elementsEqual(original.utf8))
+        }
+    }
+
     @Test func typingAtAPortionBoundaryKeepsKeystrokesInOrder() {
         let first = String(repeating: "a", count: NotebookText.size)
         var text = NotebookText(first + "rest")
@@ -293,9 +340,10 @@ final class NotebookDeskTests {
         try store.db.execute("PRAGMA query_only = ON")
         model.flush()
         #expect(store.problem != nil && model.unsaved[item.key]?.text == "   let count = 2\n")
-        #expect(!desk.finishEditing() && desk.editing == item)
+        #expect(!desk.finishEditing() && desk.editing == item && desk.hasUnsavedEdit)
         try store.db.execute("PRAGMA query_only = OFF")
         model.flush()
+        #expect(!desk.hasUnsavedEdit)
         #expect(try store.block(id)?.body == "   let count = 2\n")
         desk.stage("cancel", for: item)
         desk.finishEditing(cancel: true)

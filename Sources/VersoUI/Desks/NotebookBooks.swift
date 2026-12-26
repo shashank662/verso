@@ -50,14 +50,24 @@ struct NotebookText {
         next()
     }
 
+    // SQLite substr counts Unicode scalars. Keep the same boundary in the preview and the full block,
+    // moving a split inside a composed character to its start when possible.
+    private static func boundary(_ text: String, from start: String.Index, by offset: Int) -> String.Index? {
+        let scalars = text.unicodeScalars
+        guard let target = scalars.index(start, offsetBy: offset, limitedBy: offset > 0 ? text.endIndex : text.startIndex) else { return nil }
+        var cut = target
+        while cut > text.startIndex, String.Index(cut, within: text) == nil { cut = scalars.index(before: cut) }
+        return cut == text.startIndex && offset > 0 ? target : cut
+    }
+
     mutating func replace(_ text: String) {
         // Leave room to type at the end of a full portion. Pushing each new character
         // into the next portion would put consecutive keystrokes in reverse order.
-        guard let start = text.index(text.endIndex, offsetBy: -2 * Self.size, limitedBy: text.startIndex) else {
+        guard let start = Self.boundary(text, from: text.endIndex, by: -2 * Self.size) else {
             part = text
             return
         }
-        let split = text.index(start, offsetBy: Self.size)
+        let split = Self.boundary(text, from: text.endIndex, by: -Self.size) ?? start
         before += text[..<split]
         part = String(text[split...])
     }
@@ -65,21 +75,23 @@ struct NotebookText {
     mutating func next() {
         guard hasNext else { return }
         before += part
-        let end = after.index(after.startIndex, offsetBy: Self.size, limitedBy: after.endIndex) ?? after.endIndex
-        part = String(after[..<end])
-        after.removeSubrange(..<end)
+        let end = Self.boundary(after, from: after.startIndex, by: Self.size) ?? after.endIndex
+        part = String(after.unicodeScalars[..<end])
+        after.unicodeScalars.removeSubrange(..<end)
     }
 
     mutating func previous() {
         guard hasPrevious else { return }
         after = part + after
-        let start = before.index(before.endIndex, offsetBy: -Self.size, limitedBy: before.startIndex) ?? before.startIndex
+        let start = Self.boundary(before, from: before.endIndex, by: -Self.size) ?? before.startIndex
         part = String(before[start...])
         before.removeSubrange(start...)
     }
 }
 
 extension NotebookDesk {
+    var hasUnsavedEdit: Bool { model?.unsaved.keys.contains { $0.hasPrefix("notebook-") } == true }
+
     func dismissOverlays() {
         preview = nil
         destination = nil
@@ -155,10 +167,11 @@ extension NotebookDesk {
 
     func fileOnNewPage(_ id: NotebookHit.ID) async throws {
         let page = try createPage(in: chapterID, book: bookID, name: "New page")
+        guard let original = try store.page(page) else { throw CheckProblem("That page is no longer here.") }
         do {
             try await file(id, to: page, dismiss: false)
         } catch {
-            if try store.blocks(of: page, limit: 1).isEmpty { try store.delete(.page(page)) }
+            try discardUnusedPage(original)
             throw error
         }
         // The panel may have closed or the user may have left while a picture was being saved.
@@ -166,6 +179,13 @@ extension NotebookDesk {
         try open(.page(page))
         editing = .page(page)
         newTitle = editing
+    }
+
+    func discardUnusedPage(_ original: Page) throws {
+        // Filing can suspend while the page is renamed, moved, pinned or edited.
+        guard try store.page(original.id) == original, try store.blocks(of: original.id, limit: 1).isEmpty,
+              model?.unsaved[NotebookItem.page(original.id).key] == nil else { return }
+        try store.delete(.page(original.id))
     }
 
     func add(to page: Int, code: Bool) {

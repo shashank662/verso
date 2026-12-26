@@ -113,27 +113,36 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
         guard let controller else { return .terminateNow }
         let model = controller.model, manual = byHand
         model.flush()
-        guard model.events.busy else { return .terminateNow }
-        model.settleEvents()
+        guard model.events.busy || model.notebook.hasUnsavedEdit else { return .terminateNow }
+        if model.events.busy { model.settleEvents() }
         Task {
-            if await model.events.finish(byHand: manual) {
+            let eventsSaved = model.events.busy ? await model.events.finish(byHand: manual) : true
+            let notebook = model.notebook.hasUnsavedEdit
+            if eventsSaved && !notebook {
                 sender.reply(toApplicationShouldTerminate: true)
                 return
             }
             NSApp.activate()
-            let alert = Self.quitQuestion()
+            let alert = Self.quitQuestion(notebook: notebook)
             let quit = alert.runModal() == .alertSecondButtonReturn
-            if !quit { controller.showPanel(.calendar) }
+            if !quit {
+                if notebook {
+                    model.notebook.dismissOverlays()
+                    model.notebook.query = ""
+                    model.notebook.inBooks = true
+                }
+                controller.showPanel(notebook ? .notebook : .calendar)
+            }
             sender.reply(toApplicationShouldTerminate: quit)
         }
         return .terminateLater
     }
 
-    static func quitQuestion() -> NSAlert {
+    static func quitQuestion(notebook: Bool = false) -> NSAlert {
         let alert = NSAlert()
-        alert.messageText = "Keep editing your event?"
+        alert.messageText = notebook ? "Your notebook changes couldn’t be saved." : "Keep editing your event?"
         alert.informativeText = "Quitting will discard your unsaved changes."
-        alert.addButton(withTitle: "Keep editing")
+        alert.addButton(withTitle: notebook ? "Go back" : "Keep editing")
         alert.addButton(withTitle: "Discard changes and quit")
         alert.window.level = AppModel.abovePanel
         return alert

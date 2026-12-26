@@ -415,7 +415,7 @@ private struct BookBlock: View {
     }
 
     private var text: some View {
-        let display = reading?.part ?? String(block.body.prefix(NotebookText.size))
+        let display = reading?.part ?? NotebookText(block.body).part
         return Button { desk.edit(.block(block.id)) } label: {
             Group {
                 if display.isEmpty { Text(block.kind == .code ? "Code" : "Text").foregroundStyle(Theme.ink3) }
