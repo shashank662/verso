@@ -7,6 +7,8 @@ public struct Copied: Sendable {
     public enum Kind: String, Sendable { case text, code, link, image }
     public static let textLimit = 1024 * 1024, pictureLimit = 25 * 1024 * 1024
 
+    public static let tiffLimit = 250 * 1024 * 1024, pixelLimit = 50_000_000
+
     public let kind: Kind
     public let text: String
     public let language: String?
@@ -47,10 +49,10 @@ public struct Copied: Sendable {
 
     /// Vision also accepts data directly, so it needs the same check before decoding anything.
     static func header(_ data: Data) -> (source: CGImageSource, type: UTType)? {
-        guard data.count <= pictureLimit,
+        guard data.count <= tiffLimit,
               let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
               let name = CGImageSourceGetType(source) as String?, let type = UTType(name),
-              [.png, .jpeg, .heic, .tiff].contains(type),
+              [.png, .jpeg, .heic, .tiff].contains(type), type == .tiff || data.count <= pictureLimit,
               let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let w = info[kCGImagePropertyPixelWidth] as? Int, let h = info[kCGImagePropertyPixelHeight] as? Int,
               fits(width: w, height: h) else { return nil }
@@ -58,6 +60,6 @@ public struct Copied: Sendable {
     }
 
     static func fits(width: Int, height: Int) -> Bool {
-        width > 0 && height > 0 && width <= 50_000_000 / height
+        width > 0 && height > 0 && width <= pixelLimit / height
     }
 }

@@ -246,7 +246,7 @@ actor ClipArchive {
         guard entry.text.utf8.count <= Clips.textLimit, entry.words.utf8.count <= Clips.textLimit,
               entry.language.utf8.count <= 256, entry.app.utf8.count <= 4096, entry.bundleID.utf8.count <= 4096,
               (entry.kind == .image) == (picture != nil), entry.width >= 0, entry.height >= 0,
-              entry.height <= 50_000_000 / max(1, entry.width), entry.width <= 50_000_000,
+              entry.height <= Copied.pixelLimit / max(1, entry.width), entry.width <= Copied.pixelLimit,
               entry.kind == .image ? entry.text.isEmpty : entry.words.isEmpty && !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw CheckProblem("Choose a smaller picture or a piece of text.")
         }

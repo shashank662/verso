@@ -24,6 +24,10 @@ struct PictureWordsTests {
         var large = try png(image)
         large.count = Copied.pictureLimit + 1
         #expect(Copied.header(large) == nil)
+        var tiff = try encode([image], as: UTType.tiff.identifier)
+        tiff.count = Copied.pictureLimit + 1
+        let converted = try #require(Copied(picture: tiff))
+        #expect(converted.format == .png && (converted.picture?.count ?? Int.max) <= Copied.pictureLimit)
     }
 
     @Test func onThisMac() async throws {

@@ -213,9 +213,10 @@ extension NotebookDesk {
         let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { return nil }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        let limit = ["tiff", "tif"].contains(url.pathExtension.lowercased()) ? Copied.tiffLimit : Copied.pictureLimit
         var info = stat()
-        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size > 0, info.st_size <= Copied.pictureLimit,
-              let data = try? file.read(upToCount: Copied.pictureLimit + 1), data.count == info.st_size else { return nil }
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size > 0, info.st_size <= limit,
+              let data = try? file.read(upToCount: limit + 1), data.count == info.st_size else { return nil }
         return Copied(picture: data)
     }
 }

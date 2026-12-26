@@ -8,8 +8,8 @@ extension Store {
     }
 
     private func savePicture(_ picture: Data, width: Int, height: Int) async throws -> String {
-        guard !isReadOnly, savingPictures < 4, width >= 0, height >= 0, width <= 50_000_000,
-              height <= 50_000_000 / max(1, width) else { throw CheckProblem("The picture couldn’t be saved.") }
+        guard !isReadOnly, savingPictures < 4, width >= 0, height >= 0, width <= Copied.pixelLimit,
+              height <= Copied.pixelLimit / max(1, width) else { throw CheckProblem("The picture couldn’t be saved.") }
         savingPictures += 1
         defer { savingPictures -= 1 }
         // Cleanup must finish before any new file can land ahead of its row.
