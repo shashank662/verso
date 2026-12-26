@@ -16,14 +16,14 @@ public actor PictureWords {
 
     public var available: Bool { !lowPower() }
 
-    public func read(_ picture: Data) async -> String? {
+    public func read(_ picture: Data, patterns: [String] = []) async -> String? {
         guard !Task.isCancelled, !lowPower(), picture.count <= Copied.pictureLimit else { return nil }
         // An actor can take the next call while Vision is still busy. Wait for the whole request.
         let job = Task.detached(priority: .utility) { [last, lowPower, recognise] () -> String? in
             await last?.value
             guard !Task.isCancelled, !lowPower(), Copied.header(picture) != nil,
                   let words = try? await recognise(picture), !Task.isCancelled, !lowPower() else { return nil }
-            let isPrivate = Copied.containsSecret(words) || words.split(whereSeparator: \.isNewline).contains { Copied.containsSecret(String($0)) }
+            let isPrivate = Copied.isPrivate(words, patterns: patterns) || words.split(whereSeparator: \.isNewline).contains { Copied.containsSecret(String($0)) }
             return isPrivate ? "" : String(words.prefix(Self.limit))
         }
         last = Task.detached(priority: .utility) { _ = await job.value }

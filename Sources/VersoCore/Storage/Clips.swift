@@ -116,8 +116,8 @@ actor ClipArchive {
     private let folder: URL
     private var limits: Clips.Limits
     private var pruning = 0
-    private var deleted: (clip: Clip, data: Data?, until: Date)?
-    private var expiry: Task<Void, Never>?
+    // Independent five-second windows. Never persist the bytes of a deleted copy.
+    private var deleted: [Int: (clip: Clip, data: Data?, until: Date, expiry: Task<Void, Never>)] = [:]
 
     @concurrent static func open(_ home: Home, _ limits: Clips.Limits, _ now: Date) async throws -> ClipArchive {
         try Pictures.prepare(home.clips)
@@ -183,7 +183,7 @@ actor ClipArchive {
         return db
     }
 
-    deinit { expiry?.cancel() }
+    deinit { for entry in deleted.values { entry.expiry.cancel() } }
 
     static let schema = """
         CREATE TABLE clips (
@@ -345,26 +345,24 @@ actor ClipArchive {
         try db.run("DELETE FROM clips WHERE id = ?", id)
         if let name = original.file { Pictures.remove(name, in: folder) }
         if let now {
-            forget()
             guard original.file == nil || data != nil else { return }
-            deleted = (original, data, now + Double(Clips.undoSeconds))
-            expiry = Task { [weak self] in
+            let expiry = Task { [weak self] in
                 await wait()
-                if !Task.isCancelled { await self?.forget() }
+                await self?.expire(id)
             }
+            deleted[id] = (original, data, now + Double(Clips.undoSeconds), expiry)
         }
     }
 
-    private func forget() {
-        expiry?.cancel()
-        expiry = nil
-        deleted = nil
+    private func expire(_ id: Int) {
+        guard !Task.isCancelled else { return }
+        deleted.removeValue(forKey: id)?.expiry.cancel()
     }
 
     func undo(_ id: Int, _ now: Date) throws -> Bool {
-        guard let deleted, deleted.clip.id == id, now < deleted.until else { return false }
-        _ = try add(deleted.clip, deleted.data, restoringAt: now)
-        forget()
+        guard let entry = deleted[id], now < entry.until else { return false }
+        _ = try add(entry.clip, entry.data, restoringAt: now)
+        deleted.removeValue(forKey: id)?.expiry.cancel()
         return true
     }
 
@@ -396,7 +394,8 @@ actor ClipArchive {
         }
         guard rename(fresh, path) == 0 else { throw CheckProblem("The clipboard couldn’t be cleared.") }
         db.close()
-        forget()
+        for entry in deleted.values { entry.expiry.cancel() }
+        deleted.removeAll()
         db = try Self.database(path)
         try Self.removeDamaged(in: directory, before: .distantFuture)
         for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) where Pictures.valid(name) {

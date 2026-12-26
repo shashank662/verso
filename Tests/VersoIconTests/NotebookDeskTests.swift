@@ -717,8 +717,8 @@ extension NotebookDeskTests {
             await window.load()
         }
         await command(35, "p", .option)
-        #expect(window.rows.first?.pinned == true && window.selected == 1)
-        await command(115, "", [])
+        #expect(window.rows.first?.pinned == true && window.selected == 0)
+        #expect(window.current?.title == "newest")
         await command(35, "p", .command)
         #expect(try store.pins().isEmpty)
         #expect(window.current?.title == "newest")
@@ -740,9 +740,180 @@ extension NotebookDeskTests {
         #expect(window.rows.count == 100 && window.hasMorePins)
         window.morePins()
         #expect(window.rows.count == 102 && !window.hasMorePins && window.selected == 100)
+        await window.load()
+        #expect(window.rows.count == 102 && window.selected == 100)
         window.first = 90
         #expect(window.key(19, "2", [.command, .option]))
         await window.action?.value
         #expect(board.string(forType: .string) == "Pin 10")
+    }
+}
+
+extension NotebookDeskTests {
+    @Test func consecutiveDeletesFollowTheNeighbourAndUndoInReverse() async throws {
+        let clips = try #require(desk.clips), window = ClipWindow(desk, testing: true)
+        desk.change { $0.enabled = true }
+        defer { window.close() }
+        for name in ["one", "two", "three", "four", "five"] { try await clips.add(text: name) }
+        window.begin()
+        await window.load()
+        func press(_ code: Int, _ text: String = "") async {
+            #expect(window.key(code, text, .command))
+            await window.action?.value
+            await window.load()
+        }
+        await press(125)
+        await press(125)
+        await press(51)
+        #expect(window.current?.title == "two")
+        await press(51)
+        #expect(window.current?.title == "one")
+        await press(51)
+        #expect(window.current?.title == "four")
+        for name in ["one", "two", "three"] {
+            await press(6, "z")
+            #expect(window.rows.contains { $0.title == name })
+        }
+        #expect(!window.key(6, "z", .command))
+    }
+
+    @Test func earlyKeysBelongOnlyToTheRequestedListAndUseTheLastModifiers() async throws {
+        let clips = try #require(desk.clips), window = ClipWindow(desk, testing: true)
+        desk.change { $0.enabled = true }
+        defer { window.close() }
+        let formats = CopyFormats(html: Data("<b>word</b>".utf8))
+        try await clips.add(text: "word one", formats: formats)
+        try await clips.add(text: "word two", formats: formats)
+        try store.addBlock(to: nil, body: "pin")
+        var sends = 0, secure = false
+        window.paster = Paster(front: { PasteTarget(pid: 424242) }, secure: { secure }, permitted: { true },
+            key: { 9 }, post: { _, _ in sends += 1; return true })
+        window.begin()
+        #expect(window.key(36, "", []))
+        await window.load()
+        await window.action?.value
+        #expect(sends == 1 && board.string(forType: .string) == "word two")
+        window.begin()
+        window.first = 30
+        window.query = "word"
+        #expect(window.key(36, "", []))
+        #expect(window.key(19, "2", [.command, .option, .shift]))
+        await window.load()
+        await window.action?.value
+        #expect(sends == 1 && board.string(forType: .string) == "word one" && board.data(forType: .html) == nil)
+        let count = board.changeCount
+        window.begin()
+        window.query = "word"
+        #expect(window.key(36, "", []))
+        window.query = "pin"
+        await window.load()
+        window.query = "word"
+        await window.load()
+        await window.action?.value
+        #expect(window.open && count == board.changeCount)
+        window.query = ""
+        #expect(window.key(36, "", []))
+        window.close()
+        secure = true
+        window.begin()
+        secure = false
+        await window.load()
+        await window.action?.value
+        #expect(window.open && count == board.changeCount)
+        #expect(window.key(36, "", []))
+        await window.action?.value
+        #expect(board.changeCount != count && sends == 1)
+    }
+
+    @Test func pictureSpaceIsForTypingDuringSearch() async throws {
+        let clips = try #require(desk.clips), window = ClipWindow(desk, testing: true)
+        desk.change { $0.enabled = true }
+        defer { window.close() }
+        try await clips.add(kind: .image, picture: png(draw(12, 16)), words: "green notebook")
+        window.begin()
+        window.query = "green"
+        await window.load()
+        #expect(window.current?.kind == .image)
+        #expect(!window.key(49, " ", []) && !window.preview)
+        #expect(window.key(16, "y", .command) && window.preview)
+    }
+
+    @Test func recognisedWordsAreCheckedBeforeTruncatingForBothArchives() async throws {
+        let clips = try #require(desk.clips), data = try png(draw(12, 16))
+        await desk.reading?.value
+        desk.change { $0.patterns = ["excluded"] }
+        let clip = try await clips.add(kind: .image, picture: data, needsWords: true)
+        let pin = try await store.addPicture(data, width: 12, height: 16, to: nil, needsWords: true)
+        desk.words = PictureWords(lowPower: { false }, recognise: { _ in String(repeating: "a", count: 4100) + "excluded" })
+        desk.readPictures()
+        await desk.reading?.value
+        #expect(try await clips.clip(clip.id)?.words == "")
+        #expect(try store.block(pin)?.body == "")
+        #expect(try await clips.unreadPictures().isEmpty)
+        #expect(try store.unreadPictures().isEmpty)
+    }
+
+    @Test func positionsUseStableIdentifiersAndReadLegacyLabels() throws {
+        for (position, old, id) in [(ClipPosition.pointer, "At the pointer", "pointer"),
+                                    (.middle, "Middle of the screen", "middle"), (.last, "Where it was last", "last")] {
+            #expect(try JSONDecoder().decode(ClipPosition.self, from: JSONEncoder().encode(old)) == position)
+            #expect(try JSONEncoder().encode(position) == JSONEncoder().encode(id))
+        }
+    }
+}
+
+extension NotebookDeskTests {
+    @Test func undoHintAndCommandExpireTogether() async throws {
+        let clips = try #require(desk.clips), window = ClipWindow(desk, testing: true)
+        desk.change { $0.enabled = true }
+        defer { window.close() }
+        try await clips.add(text: "temporary")
+        window.begin()
+        await window.load()
+        #expect(window.key(51, "", .command))
+        await window.action?.value
+        #expect(window.message?.contains("Undo") == true)
+        window.expireDeletions(at: .now + 6)
+        #expect(window.message == nil && !window.key(6, "z", .command))
+    }
+
+    @Test func secureInputBeforeThePanelTakesFocusIsEnoughToStopPasting() async throws {
+        let clips = try #require(desk.clips), window = ClipWindow(desk, testing: true)
+        desk.change { $0.enabled = true }
+        defer { window.close() }
+        try await clips.add(text: "safe")
+        var secure = true, posts = 0
+        window.paster = Paster(front: { PasteTarget(pid: 424242) }, secure: { secure }, permitted: { true },
+                               key: { 9 }, post: { _, _ in posts += 1; return true })
+        window.begin()
+        secure = false
+        await window.load()
+        window.choose(0, [])
+        await window.action?.value
+        #expect(posts == 0 && board.string(forType: .string) == "safe")
+    }
+}
+
+extension NotebookDeskTests {
+    @Test func pinTwiceFollowsTheNewIDsEvenWithOtherPins() async throws {
+        let clips = try #require(desk.clips), window = ClipWindow(desk, testing: true)
+        desk.change { $0.enabled = true }
+        defer { window.close() }
+        try store.addBlock(to: nil, body: "existing")
+        let original = try await clips.add(text: "older")
+        try await clips.add(text: "newer")
+        window.begin()
+        await window.load()
+        #expect(window.key(125, "", []))
+        #expect(window.current?.id == .clip(original.id))
+        #expect(window.key(35, "p", .command))
+        await window.action?.value
+        #expect(window.current?.title == "older" && window.current?.pinned == true)
+        #expect(window.key(35, "p", .command))
+        await window.action?.value
+        let returned = try #require(try await clips.list().first)
+        #expect(returned.text == "older" && returned.id != original.id)
+        #expect(window.current?.id == .clip(returned.id) && window.selected == 1)
+        #expect(try store.pins().count == 1)
     }
 }

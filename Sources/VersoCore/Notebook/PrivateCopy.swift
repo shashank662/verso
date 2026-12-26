@@ -26,7 +26,8 @@ extension Copied {
     }
 
     /// Stop on the first match, an invalid rule or a timeout. A slow rule must never let a copy through.
-    public static func isPrivate(_ text: String, patterns: [String], budget: Duration = .milliseconds(100)) -> Bool {
+    public static func isPrivate(_ text: String, patterns: [String], budget: Duration = .milliseconds(100),
+                                 timedOut: () -> Void = {}) -> Bool {
         guard text.utf8.count <= textLimit, !text.utf8.contains(0), patterns.count <= patternLimit, !containsSecret(text) else { return true }
         let deadline = ContinuousClock.now + budget
         for pattern in patterns {
@@ -39,7 +40,8 @@ extension Copied {
                     stop.pointee = true
                 }
             }
-            if skip || ContinuousClock.now >= deadline { return true }
+            if ContinuousClock.now >= deadline { timedOut(); return true }
+            if skip { return true }
         }
         return false
     }

@@ -130,7 +130,9 @@ final class NotebookDesk {
             model?.unsaved[key] = .init(text: value) { [store] in store.setTogether([(key, value)]) }
         }
         let limitsChanged = next.limits != options.limits
-        let resumeReading = next.readsPictures && !options.readsPictures
+        let changedPatterns = next.patterns != options.patterns
+        let resumeReading = next.readsPictures && (!options.readsPictures || changedPatterns)
+        if changedPatterns { cancelReading() }
         let startCapture = next.enabled && !options.enabled
         options = next
         if startCapture { start() }
@@ -204,7 +206,7 @@ final class NotebookDesk {
                     if let clips {
                         for id in try await clips.unreadPictures() {
                             guard !Task.isCancelled, await words.available else { return }
-                            guard let data = try? await clips.picture(id), let text = await words.read(data),
+                            guard let data = try? await clips.picture(id), let text = await words.read(data, patterns: options.patterns ?? []),
                                   !Task.isCancelled else { continue }
                             try await clips.setWords(text, for: id)
                         }
@@ -215,7 +217,7 @@ final class NotebookDesk {
                         guard let last = ids.last else { break }
                         for id in ids {
                             guard !Task.isCancelled, await words.available else { return }
-                            guard let data = try? await store.picture(ofBlock: id), let text = await words.read(data),
+                            guard let data = try? await store.picture(ofBlock: id), let text = await words.read(data, patterns: options.patterns ?? []),
                                   !Task.isCancelled else { continue }
                             try store.setPictureWords(text, for: id)
                         }

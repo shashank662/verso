@@ -17,7 +17,7 @@ struct NotebookSettings: View {
             Picker("Clipboard position", selection: Binding(get: { desk.options.position ?? .pointer }, set: { value in
                 desk.change { $0.position = value }
             })) {
-                ForEach(ClipPosition.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                ForEach(ClipPosition.allCases, id: \.self) { Text($0.title).tag($0) }
             }.labelsHidden().fixedSize()
         }
         SettingRow(title: "Paste right away", note: "Turn off to copy with Return.") {
@@ -90,6 +90,10 @@ private struct CopyPatterns: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Never keep text that matches").font(Theme.body)
+            if desk.watch.patternTimedOut {
+                Text("A pattern took too long. A copy was skipped. Try a simpler expression.")
+                    .font(Theme.small).foregroundStyle(Theme.warn).fixedSize(horizontal: false, vertical: true)
+            }
             if patterns.count < Copied.patternLimit {
                 HStack {
                     Field("Regular expression", text: $draft).onSubmit(add)

@@ -21,21 +21,18 @@ struct Paster {
     var settings: () -> Void = {}
 
     static var system: Self {
-        Self(front: {
-            guard NSApp.keyWindow == nil, let app = NSWorkspace.shared.frontmostApplication, !app.isTerminated,
-                  app.bundleIdentifier != "local.verso", app.processIdentifier != getpid() else { return nil }
-            return PasteTarget(pid: app.processIdentifier, launched: app.launchDate)
-        }, secure: { IsSecureEventInputEnabled() }, permitted: {
+        Self(front: destination, secure: { IsSecureEventInputEnabled() }, permitted: {
             // macOS 26 gates posting separately. Preflight checks precisely that right without prompting.
             CGPreflightPostEventAccess()
         }, modifiersHeld: {
             !CGEventSource.flagsState(.combinedSessionState).isDisjoint(with: [.maskCommand, .maskShift, .maskControl, .maskAlternate, .maskSecondaryFn])
-        }, key: { commandV() }, post: { _, key in
+        }, key: { commandV() }, post: { pid, key in
             guard let down = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true),
                   let up = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: false) else { return false }
             down.flags = .maskCommand
             up.flags = .maskCommand
-            // The way the keyboard itself takes. Sent to one process, some apps never see it. The front app was checked just before.
+            // Some apps miss process-targeted events. Recheck after allocating both session events.
+            guard !IsSecureEventInputEnabled(), destination()?.pid == pid else { return false }
             down.post(tap: .cgSessionEventTap)
             up.post(tap: .cgSessionEventTap)
             return true
@@ -44,6 +41,12 @@ struct Paster {
                 NSWorkspace.shared.open(url)
             }
         })
+    }
+
+    private static func destination() -> PasteTarget? {
+        guard NSApp.keyWindow == nil, let app = NSWorkspace.shared.frontmostApplication, !app.isTerminated,
+              app.bundleIdentifier != "local.verso", app.processIdentifier != getpid() else { return nil }
+        return PasteTarget(pid: app.processIdentifier, launched: app.launchDate)
     }
 
     static func findV(_ translate: (CGKeyCode) -> String) -> CGKeyCode? {
@@ -89,6 +92,7 @@ struct Paster {
                 guard !secure() else { return protected }
                 guard permitted() else { return .permission }
                 if !modifiersHeld() {
+                    guard front() == target else { return changed }
                     return post(target.pid, code) ? .pasted : .stopped("Copied. Press ⌘V to paste.")
                 }
             }

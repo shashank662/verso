@@ -78,11 +78,12 @@ extension Store {
     }
 
     /// A pin on a page already has a home. Only a loose pin goes back to the clipboard.
-    public func unpin(_ id: Int, into clips: Clips, now: Date = .now) async throws {
+    @discardableResult
+    public func unpin(_ id: Int, into clips: Clips, now: Date = .now) async throws -> NotebookHit.ID {
         guard !isReadOnly, clips.home.root == home.root, let original = try block(id), original.pinned,
               returningPins.insert(id).inserted else { throw CheckProblem("That pin couldn’t be moved.") }
         defer { returningPins.remove(id) }
-        if original.pageID != nil { try setBlockPinned(id, false); return }
+        if original.pageID != nil { try setBlockPinned(id, false); return .item(.block(id)) }
         let data = try await original.file == nil ? nil : picture(ofBlock: id)
         guard try block(id) == original else { throw CheckProblem("That pin has changed.") }
         let unread = try db.first("SELECT needs_words FROM blocks WHERE id = ?", id) { $0.bool(0) } ?? false
@@ -94,5 +95,6 @@ extension Store {
             try db.run("DELETE FROM blocks WHERE id = ? AND page_id IS NULL AND pinned = 1", id)
         }
         if let name = original.file { Pictures.remove(name, in: home.notebook) }
+        return .clip(copy.id)
     }
 }

@@ -81,3 +81,17 @@ import Testing
         #expect(Shortcut.standard["clipboard"]?.carbonModifiers == UInt32(cmdKey | shiftKey))
     }
 }
+
+extension PasteTests {
+    @Test func destinationIsCheckedAfterTheFinalModifierCheck() async {
+        let target = self.target
+        var front = target, checks = 0, posts = 0
+        let paster = Paster(front: { front }, secure: { false }, permitted: { true }, modifiersHeld: {
+            checks += 1
+            if checks == 2 { front = PasteTarget(pid: 424241) }
+            return false
+        }, key: { 9 }, post: { _, _ in posts += 1; return true })
+        #expect(await paster.paste(into: target, current: { true }) != .pasted)
+        #expect(posts == 0)
+    }
+}

@@ -78,6 +78,7 @@ extension Drive {
         expect(await hands.ready(with: ""), "always ready for search")
         try await look("list")
         picker.command = true
+        expect(await hands.sees("⇧⌘3–5 take screenshots. Use ⇧↩ for plain text."), "screenshot shortcuts are reserved")
         try await look("command")
         picker.command = false
         await hands.press("\u{f701}", code: 125)

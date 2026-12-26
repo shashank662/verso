@@ -37,6 +37,7 @@ final class ClipWatch {
     private(set) var state = State.off
     private(set) var largePicture: Int?
     private(set) var skipUntil: Date?
+    private(set) var patternTimedOut = false
     private var patterns: [String] = []
     private var remote = false
 
@@ -114,6 +115,7 @@ final class ClipWatch {
     func set(enabled: Bool, pausedUntil: Date? = nil, excluding apps: Set<String> = [],
              patterns: [String] = [], remote: Bool = false) {
         let changed = self.patterns != patterns || self.remote != remote
+        if self.patterns != patterns { patternTimedOut = false }
         self.patterns = patterns
         self.remote = remote
         let ids = Set(apps.map { $0.lowercased() })
@@ -216,6 +218,9 @@ final class ClipWatch {
         if let until = skipUntil {
             if now() >= until { skipUntil = nil }
             else if count != skipAfter {
+                // A writer may clear first and publish its types later without changing owners again.
+                guard isHere(), access() == .alwaysAllow else { refresh(); return }
+                guard board.types?.isEmpty == false else { return }
                 skipUntil = nil
                 // A read started before Skip must not put the old change count back on completion.
                 generation &+= 1
@@ -285,6 +290,8 @@ final class ClipWatch {
             guard access() == .alwaysAllow else { return }
             let excludedApp = ignores(previous.bundleID) || ignores(current.bundleID)
             switch result {
+            case .slowPattern:
+                patternTimedOut = true
             case .tooLarge where !excludedApp:
                 largePicture = count
             case .copy(let copy, let declared) where !ignores(copy.bundleID) && (declared || !excludedApp):
@@ -332,9 +339,10 @@ final class ClipWatch {
 /// Keep all AppKit pasteboard objects local to the queue. A provider may never return.
 /// A timeout releases the caller, but never starts a second worker behind a wedged one.
 final class PasteReader: Sendable {
-    enum Result: Sendable { case asked, empty, tooLarge, copy(Copied, declared: Bool) }
+    enum Result: Sendable { case asked, empty, tooLarge, slowPattern, copy(Copied, declared: Bool) }
     @MainActor private(set) var busy = false
     @MainActor var whenFree: (@MainActor @Sendable () -> Void)? = nil
+    @MainActor var patternBudget: Duration = .milliseconds(100)
     @MainActor var deadline: @Sendable () async -> Void = { try? await Task.sleep(for: .seconds(2)) }
     private let queue = DispatchQueue(label: "local.verso.paste")
 
@@ -345,10 +353,10 @@ final class PasteReader: Sendable {
         let (results, reply) = AsyncStream<Result>.makeStream()
         let alarm = Task { [deadline] in await deadline(); reply.finish() }
         defer { alarm.cancel() }
-        queue.async {
+        queue.async { [patternBudget] in
             let result = autoreleasepool {
                 Self.snapshot(name, count: count, permission: permission, excluding: excluding,
-                              app: app, blocked: blocked, explicit: explicit, patterns: patterns, remote: remote)
+                              app: app, blocked: blocked, explicit: explicit, patterns: patterns, remote: remote, budget: patternBudget)
             }
             Task { @MainActor in
                 self.busy = false
@@ -364,7 +372,7 @@ final class PasteReader: Sendable {
     }
 
     private static func snapshot(_ name: String, count: Int, permission: Bool, excluding: Set<String>,
-                                 app: ClipWatch.App, blocked: Bool, explicit: Bool, patterns: [String], remote: Bool) -> Result? {
+                                 app: ClipWatch.App, blocked: Bool, explicit: Bool, patterns: [String], remote: Bool, budget: Duration) -> Result? {
         let board = NSPasteboard(name: .init(name))
         func allowed(_ types: [TypeName]) -> Bool { safe(explicit ? types.filter { $0 != marker } : types, remote: remote) }
         guard board.changeCount == count else { return nil }
@@ -405,8 +413,11 @@ final class PasteReader: Sendable {
         }
         guard !explicit || (items.count == 1 && pictures.contains(where: first.types.contains)),
               let bytes = contents(items, explicit: explicit), stillAllowed() else { return nil }
-        var large = false
-        guard let copy = bytes.decode(origin, patterns: patterns, tooLarge: { large = true }) else { return large ? .tooLarge : nil }
+        var large = false, slow = false
+        guard let copy = bytes.decode(origin, patterns: patterns, budget: budget, timedOut: { slow = true }, tooLarge: { large = true }) else {
+            if slow { return .slowPattern }
+            return large ? .tooLarge : nil
+        }
         return .copy(copy, declared: declared != nil)
     }
 
@@ -455,21 +466,46 @@ final class PasteReader: Sendable {
         return !ext.isEmpty && UTType(filenameExtension: ext)?.isDeclared == true
     }
 
+    // Decode declared HTML locally. An attributed HTML importer can load linked resources.
+    private static func markup(_ data: Data) -> String? {
+        if data.starts(with: [0xff, 0xfe]) || data.starts(with: [0xfe, 0xff]) {
+            return data.count.isMultiple(of: 2) ? String(data: data, encoding: .utf16) : nil
+        }
+        if data.starts(with: [0x3c, 0]) { return String(data: data, encoding: .utf16LittleEndian) }
+        if data.starts(with: [0, 0x3c]) { return String(data: data, encoding: .utf16BigEndian) }
+        let header = String(decoding: data.prefix(4096), as: UTF8.self)
+        if let match = header.firstMatch(of: /(?i)<meta\b[^>]*?\bcharset\s*=\s*["']?([a-z0-9._-]{1,64})/) {
+            let encoding = CFStringConvertIANACharSetNameToEncoding(String(match.1) as CFString)
+            guard encoding != kCFStringEncodingInvalidId else { return nil }
+            return String(data: data, encoding: String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(encoding)))
+        }
+        return String(data: data, encoding: .utf8)
+    }
+
     enum Contents: Sendable {
         case text([Data], CopyFormats), rich([Data], html: Bool, extra: CopyFormats), files([Data]), picture(Data, limit: Int)
 
-        func decode(_ app: ClipWatch.App, patterns: [String] = [], tooLarge: () -> Void) -> Copied? {
-            var parts: [String] = [], formats = CopyFormats()
-            func allowed(_ text: String) -> Bool { !Copied.isPrivate(text, patterns: patterns) }
-            // Never hand HTML to a browser or an attributed-string importer that can load remote resources.
+        func decode(_ app: ClipWatch.App, patterns: [String] = [], budget: Duration = .milliseconds(100),
+                    timedOut: () -> Void = {}, tooLarge: () -> Void) -> Copied? {
+            var parts: [String] = [], formats = CopyFormats(), keepFormats = true, namesOnly = false, privateWords = false
+            func allowed(_ text: String) -> Bool {
+                !Copied.isPrivate(text, patterns: patterns, budget: budget, timedOut: timedOut)
+            }
+            // Hidden metadata can disqualify the formatting, never an otherwise safe plain copy.
+            // Still examine every readable representation, even after discarding another one.
             func words(_ data: Data, html: Bool) -> String? {
                 guard data.count <= Copied.textLimit else { return nil }
                 if html {
-                    guard let raw = String(data: data, encoding: .utf8), allowed(raw),
-                          allowed(Extract.readableText(html: raw, separateTags: false)) else { return nil }
+                    guard let raw = PasteReader.markup(data), !raw.utf8.contains(0) else { return nil }
+                    if !allowed(raw) { keepFormats = false }
+                    let joined = Extract.readableText(html: raw, separateTags: false)
+                    if !allowed(joined) { privateWords = true }
                     return Extract.readableText(html: raw)
                 }
-                if let raw = String(data: data, encoding: .utf8), !allowed(raw) { return nil }
+                guard data.starts(with: #"{\rtf"#.utf8) else { return nil }
+                if let raw = String(data: data, encoding: .isoLatin1) {
+                    if !allowed(raw) { keepFormats = false }
+                } else { keepFormats = false }
                 return NSAttributedString(rtf: data, documentAttributes: nil)?.string
             }
             switch self {
@@ -484,7 +520,7 @@ final class PasteReader: Sendable {
                 formats = extra
             case .rich(let items, let html, let extra):
                 for data in items {
-                    guard let text = words(data, html: html), allowed(text) else { return nil }
+                    guard let text = words(data, html: html), !privateWords, allowed(text) else { return nil }
                     parts.append(text)
                 }
                 formats = extra
@@ -496,14 +532,16 @@ final class PasteReader: Sendable {
                     files.append(url)
                     parts.append(url.lastPathComponent)
                 }
-                formats = CopyFormats(files: files)
+                namesOnly = files.count > CopyFormats.fileLimit
+                if !namesOnly { formats = CopyFormats(files: files) }
             }
             for (data, html) in [(formats.rtf, false), (formats.html, true)] where !data.isEmpty {
-                guard let text = words(data, html: html), allowed(text) else { return nil }
+                guard let text = words(data, html: html) else { keepFormats = false; continue }
+                guard !privateWords, allowed(text) else { return nil }
             }
             let text = parts.joined(separator: "\n")
             guard parts.count == 1 || allowed(text) else { return nil }
-            return Copied(text: text, formats: formats, app: app.name, bundleID: app.bundleID)
+            return Copied(text: text, fileNames: namesOnly, formats: keepFormats ? formats : .init(), app: app.name, bundleID: app.bundleID)
         }
     }
 
@@ -527,7 +565,6 @@ final class PasteReader: Sendable {
             guard pictureLabel(text) else { return .text([text], formats(first)) }
             return pictureData(first, picture)
         }
-        if type == .fileURL && items.count > CopyFormats.fileLimit { return nil }
         if pictures.contains(type) { return pictureData(first, type) }
         // AppKit has no length query. Check each representation as it arrives, before parsing or combining it.
         var parts: [Data] = [], left = Copied.textLimit - (items.count - 1)

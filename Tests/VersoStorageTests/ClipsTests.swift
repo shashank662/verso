@@ -54,7 +54,7 @@ import Testing
         #expect(try await clips.clip(latest.id)?.words == "ticket")
     }
 
-    @Test func deleteScrubsBytesAndOnlyTheLastDeletionCanComeBack() async throws {
+    @Test func deleteScrubsBytesAndEachDeletionExpiresSeparately() async throws {
         let clips = try await Clips(home: home)
         // Only the dates passed below advance the clock, even when the main actor is busy.
         clips.waitForUndo = {
@@ -75,7 +75,9 @@ import Testing
         #expect(try await clips.undoDelete(image.id, now: thisSecond + 1))
         #expect(try await clips.picture(image.id) == bytes)
         try await clips.delete(entry.id, now: thisSecond)
+        try await clips.delete(image.id, now: thisSecond + 2)
         #expect(try await !clips.undoDelete(entry.id, now: thisSecond + 6))
+        #expect(try await clips.undoDelete(image.id, now: thisSecond + 6))
         try await clips.delete(image.id, now: thisSecond)
         try await clips.clear()
         #expect(try await !clips.undoDelete(image.id, now: thisSecond + 1))

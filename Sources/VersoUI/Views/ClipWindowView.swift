@@ -15,7 +15,7 @@ struct ClipWindowView: View {
                 Image(systemName: "magnifyingglass").foregroundStyle(focused ? accent.color : Theme.ink2)
                 Field("Search copies, pins and books", text: $picker.query)
                     .textFieldStyle(.plain).focused($focused)
-                    .onSubmit { picker.choose(picker.selected, []) }
+                    .onSubmit { picker.chooseWhenReady(nil, []) }
                     .onExitCommand { picker.close() }
                 if !picker.query.isEmpty {
                     IconButton(symbol: "xmark.circle.fill", name: "Clear search", size: 18) { picker.query = ""; focused = true }
@@ -66,6 +66,7 @@ struct ClipWindowView: View {
     @ViewBuilder private var footer: some View {
         if let message = picker.message { Text(message).multilineTextAlignment(.center) }
         else if picker.preview { Text("⌘Y  Back to the list") }
+        else if picker.command { Text("⇧⌘3–5 take screenshots. Use ⇧↩ for plain text.") }
         else if let spelling = picker.correction { Text("Showing results for “\(spelling)”").lineLimit(1) }
         else if case .paused(let until) = desk.watch.state { Text("Paused until \(until.formatted(date: .omitted, time: .shortened))") }
         else if desk.watch.skipUntil != nil { Text("Skipping the next copy") }

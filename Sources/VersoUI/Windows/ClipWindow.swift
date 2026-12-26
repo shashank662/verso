@@ -5,7 +5,25 @@ import SwiftUI
 import VersoCore
 
 enum ClipPosition: String, CaseIterable, Codable {
-    case pointer = "At the pointer", middle = "Middle of the screen", last = "Where it was last"
+    case pointer, middle, last
+
+    var title: String {
+        switch self {
+        case .pointer: "At the pointer"
+        case .middle: "Middle of the screen"
+        case .last: "Where it was last"
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let saved = try decoder.singleValueContainer().decode(String.self)
+        switch saved {
+        case "At the pointer": self = .pointer
+        case "Middle of the screen": self = .middle
+        case "Where it was last": self = .last
+        default: self = Self(rawValue: saved) ?? .pointer
+        }
+    }
 
     func frame(pointer: CGPoint, in screen: CGRect, last: CGPoint?) -> CGRect {
         let size = CGSize(width: min(360, screen.width), height: min(420, screen.height))
@@ -80,6 +98,7 @@ final class ClipWindow {
     private(set) var notice: FloatingPanel?
     private var target: PasteTarget?
     private var switched = false
+    private var protectedAtOpening = false
     private var last: CGPoint?
     private var monitors: [Any] = []
     private var activation: (any NSObjectProtocol)?
@@ -88,7 +107,13 @@ final class ClipWindow {
     private var session = 0
     private var lookup = 0
     private(set) var open = false
-    var query = "" { didSet { if query != oldValue { preview = false; message = nil } } }
+    private var queuedChoice: (number: Int?, flags: NSEvent.ModifierFlags)?
+    private var follow: NotebookHit.ID?
+    var query = "" {
+        didSet {
+            if query != oldValue { preview = false; message = nil; queuedChoice = nil; follow = nil; lookup &+= 1 }
+        }
+    }
     var command = false
     var first = 0
     var preview = false
@@ -97,7 +122,9 @@ final class ClipWindow {
     private(set) var selected = 0
     private(set) var loaded: String?
     private(set) var correction: String?
-    private var deleted: NotebookHit.ID?
+    private var deleted: [(id: NotebookHit.ID, until: Date)] = []
+    private static let undoHint = "Deleted   ⌘Z Undo"
+    @ObservationIgnored private var expiry: Task<Void, Never>?
     private var busy = false
     private(set) var hasMorePins = false
     private static let portion = 100
@@ -109,7 +136,7 @@ final class ClipWindow {
         paster = testing ? Paster() : .system
     }
 
-    isolated deinit { stopWatching(); action?.cancel(); dismiss?.cancel() }
+    isolated deinit { stopWatching(); action?.cancel(); dismiss?.cancel(); expiry?.cancel() }
 
     /// Warm the hosting view once when capture starts. No search or clipboard data until the key is pressed.
     func prepare() {
@@ -138,6 +165,7 @@ final class ClipWindow {
     func begin() {
         if open || action != nil || notice != nil { close() }
         guard desk.present() else { return }
+        protectedAtOpening = paster.secure()
         target = paster.front()
         switched = false
         open = true
@@ -198,7 +226,11 @@ final class ClipWindow {
         query = ""
         preview = false
         message = nil
-        deleted = nil
+        expiry?.cancel()
+        expiry = nil
+        deleted.removeAll()
+        queuedChoice = nil
+        follow = nil
         hasMorePins = false
     }
 
@@ -235,8 +267,17 @@ final class ClipWindow {
         do {
             let result: [ClipRow], spelling: String?, more: Bool
             if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                let pins = try desk.store.pins(limit: Self.portion, previews: true)
-                more = pins.count == Self.portion
+                let version = desk.store.notebookVersion
+                let limit = loaded == text ? rows.prefix(while: { $0.pinned }).count : 0
+                var pins = try desk.store.pins(limit: Self.portion, previews: true)
+                while pins.count < limit && pins.count.isMultiple(of: Self.portion) && !pins.isEmpty {
+                    await Task.yield()
+                    guard !Task.isCancelled, lookup == ticket, desk.present(), desk.store.notebookVersion == version else { return }
+                    let next = try desk.store.pins(offset: pins.count, limit: Self.portion, previews: true)
+                    guard !next.isEmpty else { break }
+                    pins += next
+                }
+                more = !pins.isEmpty && pins.count.isMultiple(of: Self.portion)
                 let copies = try await desk.clips?.previews(limit: 1000) ?? []
                 result = pins.map(ClipRow.init) + copies.map(ClipRow.init)
                 spelling = nil
@@ -249,17 +290,26 @@ final class ClipWindow {
                     .map { found.corrections[String($0)]?.first ?? String($0) }.joined(separator: " ")
             }
             guard !Task.isCancelled, lookup == ticket, text == query, desk.present() else { return }
-            let chosen = rows.indices.contains(selected) ? rows[selected].id : nil
+            let chosen = follow ?? (rows.indices.contains(selected) ? rows[selected].id : nil)
+            follow = nil
+            let neighbour = loaded == text && chosen != nil
             rows = result
             let index = rows.firstIndex { $0.id == chosen }
             if index == nil { preview = false }
-            selected = index ?? (text.isEmpty ? rows.firstIndex { !$0.pinned } ?? 0 : 0)
+            let start = text.isEmpty ? rows.firstIndex { !$0.pinned } ?? 0 : 0
+            selected = index ?? (neighbour ? max(0, min(selected, rows.count - 1)) : start)
             if text != loaded { first = 0 }
             loaded = text
             correction = spelling
             hasMorePins = more
+            if let choice = queuedChoice {
+                queuedChoice = nil
+                choose(choice.number.map { $0 - 1 } ?? selected, choice.flags)
+            }
         } catch {
             guard !Task.isCancelled, lookup == ticket, text == query else { return }
+            queuedChoice = nil
+            follow = nil
             rows = []
             loaded = text
             message = (error as? CheckProblem)?.message ?? "Try searching again."
@@ -287,16 +337,18 @@ final class ClipWindow {
             return true
         }
         if code == kVK_Return || code == kVK_ANSI_KeypadEnter {
-            if !repeating { choose(selected, mods) }
+            if !repeating { chooseWhenReady(nil, mods) }
         } else if mods.contains(.command), let digit = Self.number(code, character) {
-            if !repeating { choose(first + digit - 1, mods) }
+            if !repeating { chooseWhenReady(digit, mods) }
         } else if (mods == .option || mods == .command) && character == "p" {
             if !repeating { pin() }
         } else if (mods == .option || mods == .command) && code == kVK_Delete {
             if !repeating { remove() }
-        } else if mods == .command && character == "z" && deleted != nil {
+        } else if mods == .command && character == "z" {
+            expireDeletions(at: .now)
+            guard !deleted.isEmpty else { return false }
             if !repeating { undo() }
-        } else if mods == .command && character == "y" || code == kVK_Space && current?.kind == .image {
+        } else if mods == .command && character == "y" || code == kVK_Space && query.isEmpty && current?.kind == .image {
             if !repeating && current != nil { preview.toggle() }
         } else { return false }
         return true
@@ -324,6 +376,12 @@ final class ClipWindow {
         }
     }
 
+    func chooseWhenReady(_ number: Int?, _ flags: NSEvent.ModifierFlags) {
+        guard open, !busy else { return }
+        if loaded != query { queuedChoice = (number, flags) }
+        else { choose(number.map { first + $0 - 1 } ?? selected, flags) }
+    }
+
     func choose(_ index: Int, _ flags: NSEvent.ModifierFlags) {
         guard rows.indices.contains(index), loaded == query, !busy else { return }
         selected = index
@@ -336,6 +394,10 @@ final class ClipWindow {
             defer { if session == self.session { stopWatching() } }
             if written.missing > 0 || flags.contains(.option) || !desk.options.pasteRightAway {
                 show(written.message)
+                return
+            }
+            if protectedAtOpening {
+                show("Copied. Secure input was on. Press ⌘V to paste.")
                 return
             }
             let outcome = await paster.paste(into: switched ? nil : target) {
@@ -380,45 +442,70 @@ final class ClipWindow {
 
     private func pin() {
         guard let row = current else { return }
-        run { [self] in
+        run { [self, query] in
+            var moved = row.id
             switch row.id {
-            case .clip: try await desk.file(row.id, to: nil)
+            case .clip: moved = try await desk.file(row.id, to: nil)
             case .item(.block(let id)):
-                if row.pinned { try await desk.file(row.id, to: nil) }
+                if row.pinned { moved = try await desk.file(row.id, to: nil) }
                 else { try desk.store.setBlockPinned(id, true) }
             case .item(.page(let id)): try desk.store.setPagePinned(id, !row.pinned)
             default: throw CheckProblem("Choose a page or a block to pin.")
             }
-            if !Task.isCancelled { message = row.pinned ? "Unpinned" : "Pinned" }
+            guard !Task.isCancelled, self.query == query else { return }
+            follow = moved
+            message = row.pinned ? "Unpinned" : "Pinned"
+            await load()
         }
     }
 
     private func remove() {
         guard let row = current else { return }
         run { [self] in
+            let now = Date.now
             switch row.id {
             case .clip(let id):
                 guard let clips = desk.clips else { return }
-                try await clips.delete(id)
+                try await clips.delete(id, now: now)
             case .item(.block(let id)) where try desk.store.block(id)?.pageID == nil: try desk.store.delete(.block(id))
             default: throw CheckProblem("Delete filed items in the notebook.")
             }
             guard !Task.isCancelled else { return }
-            deleted = row.id
+            deleted.append((row.id, now + Double(Clips.undoSeconds)))
             preview = false
-            message = "Deleted   ⌘Z Undo"
+            message = Self.undoHint
+            expireDeletions(at: .now)
+            await load()
+        }
+    }
+
+    func expireDeletions(at now: Date) {
+        expiry?.cancel()
+        deleted.removeAll { $0.until <= now }
+        guard let next = deleted.first else {
+            if message == Self.undoHint { message = nil }
+            expiry = nil
+            return
+        }
+        expiry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(next.until.timeIntervalSince(now)))
+            if !Task.isCancelled { self?.expireDeletions(at: .now) }
         }
     }
 
     private func undo() {
-        guard let deleted else { return }
+        guard let last = deleted.last else { return }
         run { [self] in
-            switch deleted {
+            switch last.id {
             case .clip(let id):
                 guard try await desk.clips?.undoDelete(id) == true else { throw CheckProblem("That copy has expired.") }
             case .item(let item): try desk.store.restore(item)
             }
-            if !Task.isCancelled { self.deleted = nil; message = "Restored" }
+            guard !Task.isCancelled else { return }
+            deleted.removeAll { $0.id == last.id }
+            message = deleted.isEmpty ? "Restored" : Self.undoHint
+            expireDeletions(at: .now)
+            await load()
         }
     }
 }
