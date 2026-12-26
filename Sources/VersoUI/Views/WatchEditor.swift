@@ -419,7 +419,7 @@ struct WatchEditor: View {
             guard let source = draft.source else { return }
             var headers = draft.headers
             // The sign-in may have been renewed since the editor was opened.
-            if headers == draft.openedHeaders, let watch = model.store.watches.first(where: { $0.id == draft.pendingID ?? draft.id }), Fetcher.isSameServer(watch.source.address ?? "", source.address ?? ""),
+            if let opened = draft.opened, headers == opened.headers, let watch = model.store.watches.first(where: { $0.id == draft.pendingID ?? draft.id }), watch.headerVersion == opened.version, Fetcher.isSameServer(watch.source.address ?? "", source.address ?? ""),
                let saved = await model.headers(of: watch), !saved.isEmpty { headers = saved }
             let checked = await checker.check(source, headers: headers)
             if current() { result = checked }

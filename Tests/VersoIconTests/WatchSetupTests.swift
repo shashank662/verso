@@ -226,6 +226,25 @@ final class WatchSetupTests {
         #expect(store.watches.first?.headerVersion == watch.headerVersion + 1)
     }
 
+    @Test func anOlderEditNeverMixesTwoAccounts() async throws {
+        func draft(_ who: String, _ password: String) -> WatchDraft {
+            var draft = WatchDraft(kind: .mail)
+            (draft.target, draft.token) = (who + "@gmail.com", password)
+            return draft
+        }
+        #expect(await model.save(draft("alice", "aaaaaaaaaaaaaaaa")))
+        let watch = try #require(store.watches.first)
+        let alices = try #require(await model.headers(of: watch))
+        var older = WatchDraft(watch, headers: alices), other = older
+        (other.target, other.token) = ("bob@gmail.com", "bbbbbbbbbbbbbbbb")
+        #expect(await model.save(other))
+        older.name = "Renamed"
+        #expect(await model.save(older))
+        let saved = try #require(store.watches.first)
+        #expect(saved.source == watch.source)
+        #expect(await model.headers(of: saved) == alices)
+    }
+
     @Test func aWatchWhoseTokenIsGoneCanBeSavedWithoutOne() async throws {
         var draft = WatchDraft(kind: .site)
         draft.target = "https://work.example"
