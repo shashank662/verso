@@ -17,6 +17,9 @@ private final class WatchingSecrets: Secrets, Sendable {
         }
         return inner.headers(for: watch, at: address)
     }
+    func replace(_ old: [String: String], with headers: [String: String], for watch: Int, at address: String) -> Bool {
+        inner.replace(old, with: headers, for: watch, at: address)
+    }
     func set(_ headers: [String: String], for watch: Int, at address: String) -> Bool {
         return inner.set(headers, for: watch, at: address)
     }

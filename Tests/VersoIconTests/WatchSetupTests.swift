@@ -32,6 +32,7 @@ final class WatchSetupTests {
     private final class SlowSecrets: Secrets, Sendable {
         let hold = DispatchSemaphore(value: 0)
         func headers(for watch: Int, at address: String) -> [String: String]? { [:] }
+        func replace(_ old: [String: String], with headers: [String: String], for watch: Int, at address: String) -> Bool { false }
         func set(_ headers: [String: String], for watch: Int, at address: String) -> Bool { _ = hold.wait(timeout: .now() + 60); return true }
     }
 

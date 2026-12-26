@@ -51,6 +51,9 @@ final class FussySecrets: Secrets, @unchecked Sendable {
     var refuses = false
     var isLocked = false
     func headers(for watch: Int, at address: String) -> [String: String]? { isLocked ? nil : memory.headers(for: watch, at: address) }
+    func replace(_ old: [String: String], with headers: [String: String], for watch: Int, at address: String) -> Bool {
+        !refuses && !isLocked && memory.replace(old, with: headers, for: watch, at: address)
+    }
     @discardableResult func set(_ headers: [String: String], for watch: Int, at address: String) -> Bool { refuses || isLocked ? false : memory.set(headers, for: watch, at: address) }
 }
 

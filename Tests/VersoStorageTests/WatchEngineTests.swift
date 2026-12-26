@@ -688,6 +688,7 @@ final class WatchEngineTests: HomeTest {
     @Test func aLockedKeychainIsNotAnOutage() async throws {
         final class Locked: Secrets, @unchecked Sendable {
             func headers(for watch: Int, at address: String) -> [String: String]? { nil }
+            func replace(_ old: [String: String], with headers: [String: String], for watch: Int, at address: String) -> Bool { false }
             func set(_ headers: [String: String], for watch: Int, at address: String) -> Bool { false }
         }
         let rig = try rig(), engine = WatchEngine(store: rig.store, secrets: Locked())

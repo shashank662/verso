@@ -48,6 +48,9 @@ final class PhoneSecrets: Secrets, Sendable {
         }
         return fussy.headers(for: watch, at: address)
     }
+    func replace(_ old: [String: String], with headers: [String: String], for watch: Int, at address: String) -> Bool {
+        note(watch); return fussy.replace(old, with: headers, for: watch, at: address)
+    }
     func set(_ headers: [String: String], for watch: Int, at address: String) -> Bool { note(watch); return fussy.set(headers, for: watch, at: address) }
 }
 

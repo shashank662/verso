@@ -21,6 +21,7 @@ private final class SlowCodes: Secrets, PhoneLine {
         return ["user": first.user, "token": first.token, "key": number == 1 ? first.key : PhoneAccess.newKey()]
     }
 
+    func replace(_ old: [String: String], with headers: [String: String], for watch: Int, at address: String) -> Bool { false }
     func set(_ headers: [String: String], for watch: Int, at address: String) -> Bool { true }
     func send(_ message: PhoneMessage, with access: PhoneAccess) async -> PhoneOutcome {
         sent.withLock { $0.append((message.title, access)) }

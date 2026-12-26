@@ -95,6 +95,7 @@ struct GreytHRTests {
         final class Saving: Secrets, Sendable {
             let writes = Mutex(0), hold = DispatchSemaphore(value: 0)
             func headers(for watch: Int, at address: String) -> [String: String]? { [:] }
+            func replace(_ old: [String: String], with headers: [String: String], for watch: Int, at address: String) -> Bool { false }
             func set(_ headers: [String: String], for watch: Int, at address: String) -> Bool {
                 if writes.withLock({ $0 += 1; return $0 }) == 2 { _ = hold.wait(timeout: .now() + 5) }
                 return true

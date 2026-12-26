@@ -16,10 +16,6 @@ public protocol Secrets: AnyObject, Sendable {
     func replace(_ old: [String: String], with headers: [String: String], for watch: Int, at address: String) -> Bool
 }
 
-extension Secrets {
-    public func replace(_ old: [String: String], with headers: [String: String], for watch: Int, at address: String) -> Bool { false }
-}
-
 struct SecretEntry: Codable, Hashable {
     var server: String
     var headers: [String: String]
