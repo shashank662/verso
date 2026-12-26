@@ -104,6 +104,11 @@ public final class Database {
             throw error
         }
         sqlite3_busy_timeout(handle, patience)
+        if flags & SQLITE_OPEN_READWRITE != 0 {
+            let result = sqlite3_create_function_v2(handle, "code_parts", 1, SQLITE_UTF8 | SQLITE_DETERMINISTIC | SQLITE_INNOCUOUS,
+                                                    nil, codeParts, nil, nil, nil)
+            guard result == SQLITE_OK else { throw lastError(result) }
+        }
     }
 
     /// Another app's database, only to read from it. It can't be changed this way, not even by mistake, and its owner is never
@@ -205,14 +210,19 @@ public final class Database {
     }
 
     public func query<T>(_ sql: String, with arguments: [any SQLBindable], map: (Row) throws -> T) throws -> [T] {
+        var result: [T] = []
+        try forEachRow(sql, arguments) { result.append(try map($0)) }
+        return result
+    }
+
+    func forEachRow(_ sql: String, _ arguments: [any SQLBindable], _ body: (Row) throws -> Void) throws {
         let statement = try prepare(sql, arguments)
         defer { finish(statement) }
-        var result: [T] = []
         while true {
             let code = sqlite3_step(statement)
-            if code == SQLITE_DONE { return result }
+            if code == SQLITE_DONE { return }
             guard code == SQLITE_ROW else { throw lastError(code) }
-            result.append(try map(Row(statement: statement)))
+            try body(Row(statement: statement))
         }
     }
 
@@ -313,4 +323,26 @@ public final class Database {
             throw DatabaseError(code: SQLITE_IOERR, message: "could not move the backup into place")
         }
     }
+}
+
+/// Keep the original identifiers searchable too. unicode61 already splits punctuation and underscores.
+private func codeParts(_ context: OpaquePointer?, _ count: Int32, _ values: UnsafeMutablePointer<OpaquePointer?>?) {
+    guard let value = values?[0], let bytes = sqlite3_value_text(value) else { return }
+    let input = UnsafeBufferPointer(start: bytes, count: Int(sqlite3_value_bytes(value)))
+    var output = [UInt8]()
+    for i in input.indices where i > 0 && (65...90).contains(input[i]) {
+        let previous = input[i - 1]
+        if (97...122).contains(previous) || (48...57).contains(previous)
+            || ((65...90).contains(previous) && i + 1 < input.count && (97...122).contains(input[i + 1])) {
+            var end = i + 1
+            while end < input.count && (65...90).contains(input[end]) {
+                if end + 1 < input.count && (97...122).contains(input[end + 1]) { break }
+                end += 1
+            }
+            while end < input.count && ((97...122).contains(input[end]) || (48...57).contains(input[end])) { end += 1 }
+            output.append(contentsOf: input[i..<end])
+            output.append(32)
+        }
+    }
+    sqlite3_result_text(context, String(decoding: output, as: UTF8.self), -1, sqliteCopies)
 }

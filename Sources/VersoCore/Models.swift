@@ -178,3 +178,14 @@ public struct AlertDraft: Hashable, Sendable {
         (self.title, self.body, self.details, self.link, self.level, self.todos) = (title, body, details, link, level, todos)
     }
 }
+
+public struct Clip: Identifiable, Hashable, Sendable {
+    public enum Kind: String, Sendable { case text, code, link, image }
+    public let id: Int
+    public let kind: Kind
+    public let text, language, app, bundleID: String
+    public let file: String?
+    public let width, height, bytes: Int
+    public let createdAt: Date
+    public let words: String
+}

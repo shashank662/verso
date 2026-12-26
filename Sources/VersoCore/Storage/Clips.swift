@@ -1,0 +1,336 @@
+import CryptoKit
+import Foundation
+import Observation
+import SQLite3
+
+/// Its own file, never attached to a connection that writes backups, history or settings.
+@MainActor @Observable
+public final class Clips {
+    public struct Limits: Equatable, Sendable {
+        public let days: Int?
+        public let count, pictureBytes: Int
+
+        /// nil keeps copies until a size limit is reached.
+        public init(days: Int? = 7, count: Int = 200, pictureBytes: Int = 500_000_000) {
+            self.days = days.map { max(1, $0) }
+            self.count = max(1, min(1000, count))
+            self.pictureBytes = max(0, min(500_000_000, pictureBytes))
+        }
+    }
+
+    public nonisolated static let textLimit = 1024 * 1024
+    public let home: Home
+    public let recovered: Bool
+    public private(set) var version = 0
+    public private(set) var limits: Limits
+    let archive: ClipArchive
+    @ObservationIgnored private var writing = 0
+    nonisolated static let undoSeconds = 5
+    @ObservationIgnored var waitForUndo: @Sendable () async -> Void = { try? await Task.sleep(for: .seconds(Clips.undoSeconds)) }
+
+    public init(home: Home, limits: Limits = .init(), now: Date = .now) async throws {
+        self.home = home
+        self.limits = limits
+        archive = try await ClipArchive.open(home, limits, now)
+        recovered = archive.recovered
+    }
+
+    public func list(after last: Clip? = nil, limit: Int = 50) async throws -> [Clip] {
+        try await archive.list(last, limit)
+    }
+
+    public func clip(_ id: Int) async throws -> Clip? { try await archive.clip(id) }
+    public func picture(_ id: Int) async throws -> Data { try await archive.picture(id) }
+
+    @discardableResult
+    public func add(kind: Clip.Kind = .text, text: String = "", language: String = "", app: String = "", bundleID: String = "",
+                    picture: Data? = nil, width: Int = 0, height: Int = 0, words: String = "", now: Date = .now) async throws -> Clip {
+        guard writing < 4 else { throw CheckProblem("Let the last copies finish saving and try again.") }
+        writing += 1
+        defer { writing -= 1 }
+        let entry = Clip(id: 0, kind: kind, text: text, language: language, app: app, bundleID: bundleID, file: nil,
+                         width: width, height: height, bytes: picture?.count ?? text.utf8.count, createdAt: now, words: words)
+        let stored = try await archive.add(entry, picture)
+        version += 1
+        return stored
+    }
+
+    /// A copy made here keeps the original app, language and recognised words.
+    @discardableResult
+    public func recopy(_ id: Int, now: Date = .now) async throws -> Clip {
+        let copy = try await archive.recopy(id, now)
+        version += 1
+        return copy
+    }
+
+    public func setWords(_ words: String, for id: Int) async throws {
+        if try await archive.setWords(words, id) { version += 1 }
+    }
+
+    public func delete(_ id: Int, now: Date = .now) async throws {
+        try await remove(id, undoAt: now)
+    }
+
+    func remove(_ id: Int, undoAt now: Date?) async throws {
+        try await archive.remove(id, undoAt: now, wait: waitForUndo)
+        version += 1
+    }
+
+    @discardableResult
+    public func undoDelete(_ id: Int, now: Date = .now) async throws -> Bool {
+        guard try await archive.undo(id, now) else { return false }
+        version += 1
+        return true
+    }
+
+    public func clear() async throws {
+        try await archive.clear()
+        version += 1
+    }
+
+    public func prune(_ limits: Limits? = nil, now: Date = .now) async throws {
+        let chosen = limits ?? self.limits
+        try await archive.prune(chosen, now)
+        self.limits = chosen
+        version += 1
+    }
+}
+
+/// One writer. A large screenshot, its digest and its index never wait on the main actor.
+actor ClipArchive {
+    let db: Database
+    let recovered: Bool
+    private let folder: URL
+    private var limits: Clips.Limits
+    private var deleted: (clip: Clip, data: Data?, until: Date)?
+    private var expiry: Task<Void, Never>?
+
+    @concurrent static func open(_ home: Home, _ limits: Clips.Limits, _ now: Date) async throws -> ClipArchive {
+        try Pictures.prepare(home.clips)
+        let folder = home.clips.appending(path: "Pictures", directoryHint: .isDirectory)
+        try Pictures.prepare(folder)
+        let path = home.clips.appending(path: "clips.sqlite").path
+        let archive: ClipArchive
+        do {
+            archive = try ClipArchive(path, folder, limits, recovered: false)
+        } catch let error as DatabaseError where error.isCorruption {
+            let saved = home.clips.appending(path: "damaged-\(UUID()).sqlite").path
+            for suffix in ["", "-journal", "-wal", "-shm"] where FileManager.default.fileExists(atPath: path + suffix) {
+                try FileManager.default.moveItem(atPath: path + suffix, toPath: saved + suffix)
+            }
+            archive = try ClipArchive(path, folder, limits, recovered: true)
+        }
+        try await archive.heal(now)
+        return archive
+    }
+
+    private init(_ path: String, _ folder: URL, _ limits: Clips.Limits, recovered: Bool) throws {
+        self.folder = folder
+        self.limits = limits
+        self.recovered = recovered
+        let db = try Database(opening: path)
+        let version = try Schema.version(db)
+        guard version <= 1 else { throw CheckProblem("Update Verso to read the clipboard.") }
+        // A WAL could still hold the old text after a deletion. FTS also keeps old terms unless told otherwise.
+        try db.execute("""
+            PRAGMA journal_mode = DELETE;
+            PRAGMA synchronous = FULL;
+            PRAGMA fullfsync = ON;
+            PRAGMA secure_delete = ON;
+            PRAGMA temp_store = MEMORY;
+            PRAGMA cache_size = -1024;
+            """)
+        try db.checkHealth()
+        if version == 0 {
+            try db.transaction { try db.execute(Self.schema) }
+        }
+        guard try db.first("""
+            SELECT COUNT(*) FROM sqlite_schema WHERE name IN
+            ('clips', 'clip_index', 'clip_words', 'clip_added', 'clip_read', 'clip_removed')
+            """, map: { $0.int(0) }) == 6 else { throw DatabaseError(code: SQLITE_CORRUPT, message: "The clipboard is incomplete.") }
+        try db.execute("INSERT INTO clip_index(clip_index) VALUES('integrity-check')")
+        self.db = db
+    }
+
+    deinit { expiry?.cancel() }
+
+    private static let schema = """
+        CREATE TABLE clips (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, digest BLOB NOT NULL UNIQUE, kind TEXT NOT NULL,
+            text TEXT NOT NULL, language TEXT NOT NULL, app TEXT NOT NULL, bundle_id TEXT NOT NULL,
+            file TEXT UNIQUE, width INTEGER NOT NULL, height INTEGER NOT NULL, bytes INTEGER NOT NULL,
+            created_at REAL NOT NULL, words TEXT NOT NULL
+        );
+        CREATE INDEX clips_by_date ON clips (created_at DESC, id DESC);
+        CREATE VIRTUAL TABLE clip_index USING fts5(text, parts, info, pinned UNINDEXED, stamp UNINDEXED,
+            tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3');
+        INSERT INTO clip_index(clip_index, rank) VALUES('secure-delete', 1);
+        CREATE VIRTUAL TABLE clip_words USING fts5vocab(clip_index, 'row');
+        CREATE TRIGGER clip_added AFTER INSERT ON clips BEGIN
+            INSERT INTO clip_index(rowid, text, parts, info, pinned, stamp)
+            VALUES (new.id, new.text || new.words, code_parts(new.text || new.words), new.language || ' ' || new.app, 0, new.created_at);
+        END;
+        CREATE TRIGGER clip_read AFTER UPDATE OF words ON clips BEGIN
+            UPDATE clip_index SET text = new.words, parts = code_parts(new.words) WHERE rowid = new.id;
+        END;
+        CREATE TRIGGER clip_removed AFTER DELETE ON clips BEGIN DELETE FROM clip_index WHERE rowid = old.id; END;
+        PRAGMA user_version = 1;
+        """
+
+    private static let fields = "id, kind, text, language, app, bundle_id, file, width, height, bytes, created_at, words"
+
+    private static func row(_ r: Row) -> Clip {
+        Clip(id: r.int(0), kind: Clip.Kind(rawValue: r.text(1)) ?? .text, text: r.text(2), language: r.text(3), app: r.text(4),
+             bundleID: r.text(5), file: r.optionalText(6), width: r.int(7), height: r.int(8), bytes: r.int(9), createdAt: r.date(10), words: r.text(11))
+    }
+
+    func list(_ last: Clip?, _ limit: Int) throws -> [Clip] {
+        try db.query("""
+            SELECT \(Self.fields) FROM clips WHERE ? IS NULL OR (created_at, id) < (?, ?)
+            ORDER BY created_at DESC, id DESC LIMIT ?
+            """, last?.id, last?.createdAt, last?.id, min(100, max(0, limit)), map: Self.row)
+    }
+
+    func clip(_ id: Int) throws -> Clip? {
+        try db.first("SELECT \(Self.fields) FROM clips WHERE id = ?", id, map: Self.row)
+    }
+
+    func picture(_ id: Int) throws -> Data {
+        guard let clip = try clip(id), let file = clip.file else { throw CheckProblem("That picture is no longer here.") }
+        let data = try Pictures.read(file, in: folder)
+        guard data.count == clip.bytes else { throw CheckProblem("The picture is incomplete.") }
+        return data
+    }
+
+    private func heal(_ now: Date) throws {
+        let pictures = try db.query("SELECT id, file, bytes FROM clips WHERE file IS NOT NULL") { ($0.int(0), $0.text(1), $0.int(2)) }
+        var kept = Set<String>()
+        try db.transaction {
+            for (id, name, bytes) in pictures {
+                var info = stat()
+                if Pictures.valid(name), lstat(folder.appending(path: name).path, &info) == 0,
+                   info.st_mode & S_IFMT == S_IFREG, info.st_size == bytes, bytes > 0, bytes <= Pictures.limit {
+                    kept.insert(name)
+                } else {
+                    try db.run("DELETE FROM clips WHERE id = ?", id)
+                }
+            }
+        }
+        try prune(limits, now)
+        for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) where !kept.contains(name) {
+            Pictures.remove(name, in: folder)
+        }
+    }
+
+    func add(_ entry: Clip, _ picture: Data?, restoringAt now: Date? = nil) throws -> Clip {
+        guard entry.text.utf8.count <= Clips.textLimit, entry.words.utf8.count <= Clips.textLimit,
+              entry.language.utf8.count <= 256, entry.app.utf8.count <= 4096, entry.bundleID.utf8.count <= 4096,
+              (entry.kind == .image) == (picture != nil), entry.width >= 0, entry.height >= 0,
+              entry.height <= 50_000_000 / max(1, entry.width), entry.width <= 50_000_000,
+              entry.kind == .image ? entry.text.isEmpty : entry.words.isEmpty && !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw CheckProblem("Choose a smaller picture or a piece of text.")
+        }
+        if let picture, picture.count > min(limits.pictureBytes, Pictures.limit) { throw CheckProblem("Choose a smaller picture.") }
+        var hash = SHA256()
+        hash.update(data: Data([picture == nil ? 0 : 1]))
+        hash.update(data: picture ?? Data(entry.text.utf8))
+        let digest = Data(hash.finalize())
+        let old = try db.first("SELECT \(Self.fields) FROM clips WHERE digest = ?", digest, map: Self.row)
+        if old != nil && entry.id != 0 { throw CheckProblem("That copy is here already.") }
+        let file = try old?.file ?? picture.map { try Pictures.save($0, in: folder) }
+        do {
+            let (stored, removed) = try db.transaction {
+                if let old { try db.run("DELETE FROM clips WHERE id = ?", old.id) }
+                let id = try db.insert("""
+                    INSERT INTO clips (id, digest, kind, text, language, app, bundle_id, file, width, height, bytes, created_at, words)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, entry.id == 0 ? nil : entry.id, digest, entry.kind.rawValue, entry.text, entry.language, entry.app, entry.bundleID, file,
+                    entry.width, entry.height, entry.bytes, entry.createdAt, entry.words.isEmpty ? old?.words ?? "" : entry.words)
+                let removed = try trim(limits, now ?? entry.createdAt)
+                guard let saved = try clip(id) else { throw CheckProblem("That copy is outside the clipboard limits.") }
+                return (saved, removed)
+            }
+            discard(removed)
+            return stored
+        } catch {
+            if old == nil, let file { Pictures.remove(file, in: folder) }
+            throw error
+        }
+    }
+
+    func recopy(_ id: Int, _ now: Date) throws -> Clip {
+        let (copy, removed) = try db.transaction {
+            // Preserve a strict order even if two copies share the same tick.
+            try db.run("""
+                UPDATE clips SET created_at = max(?, (SELECT max(created_at) FROM clips) + 0.000001) WHERE id = ?
+                """, now, id)
+            guard let copy = try clip(id) else { throw CheckProblem("That copy is no longer here.") }
+            try db.run("UPDATE clip_index SET stamp = ? WHERE rowid = ?", copy.createdAt, id)
+            return (copy, try trim(limits, now))
+        }
+        discard(removed)
+        return copy
+    }
+
+    func setWords(_ words: String, _ id: Int) throws -> Bool {
+        guard words.utf8.count <= Clips.textLimit else { throw CheckProblem("The words are too long.") }
+        return try db.run("UPDATE clips SET words = ? WHERE id = ? AND file IS NOT NULL", words, id) == 1
+    }
+
+    func remove(_ id: Int, undoAt now: Date?, wait: @escaping @Sendable () async -> Void) throws {
+        guard let original = try clip(id) else { throw CheckProblem("That copy is no longer here.") }
+        let data = try now != nil && original.file != nil ? picture(id) : nil
+        try db.run("DELETE FROM clips WHERE id = ?", id)
+        if let name = original.file { Pictures.remove(name, in: folder) }
+        if let now {
+            forget()
+            deleted = (original, data, now + Double(Clips.undoSeconds))
+            expiry = Task { [weak self] in
+                await wait()
+                if !Task.isCancelled { await self?.forget() }
+            }
+        }
+    }
+
+    private func forget() {
+        expiry?.cancel()
+        expiry = nil
+        deleted = nil
+    }
+
+    func undo(_ id: Int, _ now: Date) throws -> Bool {
+        guard let deleted, deleted.clip.id == id, now < deleted.until else { return false }
+        _ = try add(deleted.clip, deleted.data, restoringAt: now)
+        forget()
+        return true
+    }
+
+    func clear() throws {
+        let files = try db.query("DELETE FROM clips RETURNING file") { $0.optionalText(0) }
+        forget()
+        discard(files.compactMap { $0 })
+    }
+
+    func prune(_ limits: Clips.Limits, _ now: Date) throws {
+        let files = try db.transaction { try trim(limits, now) }
+        self.limits = limits
+        discard(files)
+    }
+
+    private func trim(_ limits: Clips.Limits, _ now: Date) throws -> [String] {
+        let cutoff = limits.days.map { now - Double($0) * 86400 }
+        return try db.query("""
+            DELETE FROM clips WHERE id IN (
+                SELECT id FROM (
+                    SELECT id, created_at, file, row_number() OVER newest AS n,
+                           sum(CASE WHEN file IS NULL THEN 0 ELSE bytes END) OVER newest AS size
+                    FROM clips WINDOW newest AS (ORDER BY created_at DESC, id DESC)
+                ) WHERE created_at <= ? OR n > ? OR (file IS NOT NULL AND size > ?)
+            ) RETURNING file
+            """, cutoff, limits.count, limits.pictureBytes) { $0.optionalText(0) }.compactMap { $0 }
+    }
+
+    private func discard(_ names: [String]) {
+        for name in names { Pictures.remove(name, in: folder) }
+    }
+}
