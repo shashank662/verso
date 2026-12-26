@@ -261,6 +261,18 @@ struct ClipWatchTests {
         #expect(desk.copies.first?.kind == .image && desk.copies.first?.format == .png)
     }
 
+    @Test func copyFromTheEditMenuBelongsToVerso() async {
+        let desk = Clipboard(), watch = desk.watch
+        watch.set(enabled: true)
+        defer { watch.set(enabled: false) }
+        NotificationCenter.default.post(name: NSMenu.willSendActionNotification, object: nil)
+        desk.board.clearContents()
+        desk.board.setString("from a field", forType: .string)
+        NotificationCenter.default.post(name: NSMenu.didSendActionNotification, object: nil)
+        await watch.pending?.value
+        #expect(desk.copies.first?.app == "Verso")
+    }
+
     @Test func again() async {
         let desk = Clipboard(), watch = desk.watch
         watch.set(enabled: true)

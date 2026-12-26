@@ -299,6 +299,45 @@ final class NotebookDeskTests {
         await desk.reading?.value
     }
 
+    @Test func clipboardCanStartOnDemandAfterACarefulLaunch() async throws {
+        let other = NotebookDesk(store, board: board)
+        other.permission = { .alwaysAllow }
+        defer { other.stop() }
+        other.change { $0.enabled = true }
+        await other.ready()
+        #expect(other.clips != nil && other.watch.state == .watching)
+    }
+
+    @Test func ordinaryCopiesCanTravelAndNotebookCopiesStayHere() async throws {
+        var flags: [NSPasteboard.ContentsOptions] = []
+        desk.watch.prepare = { [board] options in flags.append(options); board.prepareForNewContents(with: options) }
+        model.copy("Ask answer")
+        await desk.putting?.value
+        #expect(board.types?.contains(PasteReader.marker) == true)
+        let id = try store.addBlock(to: nil, body: "pin")
+        try await desk.copy(.item(.block(id)))
+        #expect(flags == [[], .currentHostOnly])
+    }
+
+    @Test func pastePictureReadsTheFileAndWatchingOnlyKeepsItsName() async throws {
+        let url = home.root.appending(path: "view.png")
+        let real = try encode([draw(120, 40)], as: "public.png")
+        try real.write(to: url)
+        let item = NSPasteboardItem()
+        item.setString(url.absoluteString, forType: .fileURL)
+        item.setData(try encode([draw(16, 16)], as: "public.png"), forType: .png)
+        desk.change { $0.enabled = true }
+        board.clearContents()
+        board.writeObjects([item])
+        desk.watch.poll()
+        await desk.watch.pending?.value
+        await desk.saving?.value
+        #expect(try await desk.clips?.list().first?.text == "view.png")
+        #expect(await desk.watch.picture(excluding: [])?.picture == real)
+        try FileManager.default.removeItem(at: url)
+        #expect(await desk.watch.picture(excluding: []) == nil)
+    }
+
     @Test func picturesAndPrivatePaste() async throws {
         let data = try encode([draw(120, 40)], as: "public.png")
         let item = NSPasteboardItem()
@@ -309,7 +348,7 @@ final class NotebookDeskTests {
         #expect(await desk.watch.picture(excluding: []) == nil)
         let url = home.root.appending(path: "a.png")
         try data.write(to: url)
-        #expect(await NotebookDesk.decode(url, nil)?.width == 120)
+        #expect(await NotebookDesk.decode(url)?.width == 120)
         #expect(await NotebookPicture.thumbnail(data, 60)?.width == 60)
         let clips = try #require(desk.clips)
         desk.words = PictureWords(lowPower: { false }, recognise: { _ in "Visible words" })

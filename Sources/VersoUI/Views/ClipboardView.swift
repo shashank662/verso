@@ -52,7 +52,9 @@ struct ClipboardView: View {
     }
 
     @ViewBuilder private var status: some View {
-        if desk.failed {
+        if desk.options.enabled, !desk.running {
+            Banner(text: "The clipboard is off after a careful start.", button: "Start clipboard", action: desk.start)
+        } else if desk.failed {
             Banner(text: "The clipboard couldn’t open. Your books are still here.", button: "Try again", action: desk.start)
         } else if !desk.options.enabled {
             VStack(spacing: 12) {

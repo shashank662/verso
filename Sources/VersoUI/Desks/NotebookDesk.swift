@@ -34,7 +34,7 @@ final class NotebookDesk {
     private(set) var clips: Clips?
     private(set) var failed = false
     @ObservationIgnored private var opening: Task<Void, Never>?
-    @ObservationIgnored private var running = false
+    private(set) var running = false
     @ObservationIgnored private var pruned = Date.distantPast
     @ObservationIgnored private(set) var reading: Task<Void, Never>?
     @ObservationIgnored private var morePictures = false
@@ -122,7 +122,9 @@ final class NotebookDesk {
         }
         let limitsChanged = next.limits != options.limits
         let resumeReading = next.readsPictures && !options.readsPictures
+        let startCapture = next.enabled && !options.enabled
         options = next
+        if startCapture { start() }
         if resumeReading { readPictures() }
         if !next.readsPictures { cancelReading() }
         configure()
@@ -244,19 +246,19 @@ final class NotebookDesk {
         let count = board.changeCount
         putting = Task { [weak self] in
             guard let self, board.changeCount == count else { return }
-            await put(text, clip: nil)
+            await put(text, clip: nil, local: false)
         }
     }
 
-    private func put(_ text: String, clip: Int?) async {
+    private func put(_ text: String, clip: Int?, local: Bool = true) async {
         let item = NSPasteboardItem()
         guard item.setString(text, forType: .string) else { model?.say("Couldn’t copy that text"); return }
-        await put(item, clip: clip)
+        await put(item, clip: clip, local: local)
     }
 
-    private func put(_ item: NSPasteboardItem, clip: Int?) async {
+    private func put(_ item: NSPasteboardItem, clip: Int?, local: Bool = true) async {
         guard present() else { return }
-        let copied = await watch.put(item) { [weak self] in
+        let copied = await watch.put(item, local: local) { [weak self] in
             guard let self, let clip, let clips else { return }
             run { try await clips.recopy(clip) }
         }

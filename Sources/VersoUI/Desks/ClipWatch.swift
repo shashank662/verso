@@ -37,6 +37,8 @@ final class ClipWatch {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var queued = 0
     @ObservationIgnored private var active: App = (nil, nil)
+    @ObservationIgnored private var beforeMenuAction: Int?
+    @ObservationIgnored var prepare: (NSPasteboard.ContentsOptions) -> Void
     let reader = PasteReader()
 
     init(board: NSPasteboard, workspace: NotificationCenter = NSWorkspace.shared.notificationCenter,
@@ -48,6 +50,7 @@ final class ClipWatch {
              return (app?.localizedName, app?.bundleIdentifier)
          }, access: (() -> NSPasteboard.AccessBehavior)? = nil, receive: @escaping (Copied) -> Void) {
         self.board = board
+        prepare = { board.prepareForNewContents(with: $0) }
         self.workspace = workspace
         self.now = now
         self.isHere = isHere
@@ -105,6 +108,14 @@ final class ClipWatch {
         on(.default, .NSProcessInfoPowerStateDidChange) { $0.schedule() }
         on(.default, .NSSystemClockDidChange) { if $0.until != nil { $0.refresh() } }
         on(.default, NSApplication.didBecomeActiveNotification) { $0.poll() }
+        // The floating panel can take ⌘C while a different app is still frontmost.
+        on(.default, NSMenu.willSendActionNotification) { watch in
+            if watch.state == .watching { watch.beforeMenuAction = watch.board.changeCount }
+        }
+        on(.default, NSMenu.didSendActionNotification) { watch in
+            defer { watch.beforeMenuAction = nil }
+            if let count = watch.beforeMenuAction, count != watch.board.changeCount { watch.poll(fromVerso: true) }
+        }
     }
 
     /// A fresh start always leaves the current contents alone.
@@ -151,12 +162,14 @@ final class ClipWatch {
     /// Use the existing wake-up for housekeeping, even when nothing was copied.
     @ObservationIgnored var onPoll: (Date) -> Void = { _ in }
 
-    func poll() {
+    func poll(fromVerso: Bool = false) {
         guard timer != nil else { return }
         onPoll(now())
         let count = board.changeCount
-        let previous = active, current = frontmost()
-        active = current
+        let last = active
+        active = frontmost()
+        let current: App = fromVerso ? ("Verso", Bundle.main.bundleIdentifier ?? "local.verso") : active
+        let previous = fromVerso ? current : last
         guard count != seen || state != .watching else { return }
         let permission = access()
         if (permission == .alwaysAllow) != (state == .watching) || (permission == .alwaysDeny) != (state == .denied) {
@@ -212,13 +225,13 @@ final class ClipWatch {
     }
 
     /// Give a pending copy its turn before taking ownership. A newer change always wins.
-    func put(_ item: NSPasteboardItem, moveToTop: @escaping () -> Void) async -> Bool {
+    func put(_ item: NSPasteboardItem, local: Bool = true, moveToTop: @escaping () -> Void) async -> Bool {
         guard item.setData(Data(), forType: PasteReader.marker), isHere() else { return false }
         let count = board.changeCount
         poll()
         await pending?.value
         guard isHere(), count == board.changeCount, !reader.busy else { return false }
-        board.prepareForNewContents(with: .currentHostOnly)
+        prepare(local ? .currentHostOnly : [])
         guard board.writeObjects([item]) else { return false }
         pending = Task { [weak self, pending] in
             await pending?.value
@@ -283,6 +296,12 @@ final class PasteReader: Sendable {
             let name = id.isEmpty ? nil : NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.localizedName
             origin = (name, id.isEmpty ? nil : id)
         } else { origin = app }
+        if explicit, first.types.contains(.fileURL) {
+            guard items.count == 1, let raw = first.data(forType: .fileURL), raw.count <= 8192,
+                  let url = URL(dataRepresentation: raw, relativeTo: nil), url.isFileURL, url.host?.isEmpty != false,
+                  let file = readPicture(url), board.changeCount == count else { return nil }
+            return .copy(file, declared: declared != nil)
+        }
         guard !explicit || (items.count == 1 && pictures.contains(where: first.types.contains)),
               let bytes = contents(items, explicit: explicit), board.changeCount == count,
               let copy = bytes.decode(origin) else { return nil }
@@ -305,6 +324,18 @@ final class PasteReader: Sendable {
             let name = $0.rawValue.lowercased()
             return $0 == marker || privateTypes.contains(name) || name.hasPrefix("com.agilebits.onepassword.")
         }
+    }
+
+    static func readPicture(_ url: URL) -> Copied? {
+        guard url.isFileURL else { return nil }
+        let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        let limit = ["tiff", "tif"].contains(url.pathExtension.lowercased()) ? Copied.tiffLimit : Copied.pictureLimit
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size > 0, info.st_size <= limit,
+              let data = try? file.read(upToCount: limit + 1), data.count == info.st_size else { return nil }
+        return Copied(picture: data)
     }
 
     static func preferred(_ item: NSPasteboardItem) -> TypeName? {

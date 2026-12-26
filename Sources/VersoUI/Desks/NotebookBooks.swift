@@ -203,7 +203,7 @@ extension NotebookDesk {
 
     func addPicture(_ url: URL?, to page: Int) {
         run { [self] in
-            let decoded = if let url { await Self.decode(url, nil) } else { await watch.picture(excluding: options.ids) }
+            let decoded = if let url { await Self.decode(url) } else { await watch.picture(excluding: options.ids) }
             guard let copy = decoded, let picture = copy.picture,
                   let width = copy.width, let height = copy.height else {
                 throw CheckProblem("Choose a PNG, JPEG, TIFF or HEIC picture up to 25 MB.")
@@ -215,18 +215,7 @@ extension NotebookDesk {
         }
     }
 
-    @concurrent static func decode(_ url: URL?, _ pasted: Data?) async -> Copied? {
-        if let pasted { return Copied(picture: pasted) }
-        guard let url, url.isFileURL else { return nil }
-        let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-        guard fd >= 0 else { return nil }
-        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        let limit = ["tiff", "tif"].contains(url.pathExtension.lowercased()) ? Copied.tiffLimit : Copied.pictureLimit
-        var info = stat()
-        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size > 0, info.st_size <= limit,
-              let data = try? file.read(upToCount: limit + 1), data.count == info.st_size else { return nil }
-        return Copied(picture: data)
-    }
+    @concurrent static func decode(_ url: URL) async -> Copied? { PasteReader.readPicture(url) }
 }
 
 extension NotebookHit.ID {
