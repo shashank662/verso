@@ -90,7 +90,7 @@ struct PinDeskTests {
 }
 
 extension PinDeskTests {
-    @Test(arguments: ["pins", "people", "list", "search", "watch", "echo"])
+    @Test(arguments: ["pins", "people", "list", "search", "watch", "saved", "echo"])
     func aRenewedSignInKeepsTheSameLists(_ operation: String) async throws {
         let home = Home(root: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
         defer { try? FileManager.default.removeItem(at: home.root) }
@@ -135,6 +135,12 @@ extension PinDeskTests {
         case "people": await desk.people(account); #expect(desk.peopleProblem(account) == nil)
         case "list": await desk.load(key); #expect(desk.lists[key] != nil && desk.lists[key]?.problem == nil)
         case "search": await desk.load(key, text: "book"); #expect(desk.search?.text == "book" && desk.search?.list.problem == nil)
+        case "saved":
+            secrets.set(GitHub.headers("ghu_new"), for: id, at: server)
+            await look()
+            #expect(calls.withLock { $0.isEmpty })
+            #expect(desk.word(pin) == "No workflow yet")
+            return
         case "watch":
             let watch = try #require(store.watches.first)
             #expect(await engine.github.renew(watch, refused: "gho_old", manual: false, get: desk.get) == "ghu_new")

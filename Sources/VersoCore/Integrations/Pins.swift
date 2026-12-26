@@ -301,7 +301,7 @@ public struct Pin: Hashable, Codable, Sendable {
 extension Pin {
     public enum Problem: String, Error {
         case refused = "GitLab doesn’t accept its token"
-        case signIn = "GitHub needs you to sign in again. Run gh auth login"
+        case signIn = "Sign in again. Run gh auth login, then verso connect github"
         case away = "Couldn’t ask GitLab"
         case connect = "Connect that GitLab server first."
         case link = "Paste a link to a project, branch, merge request, pipeline or job."

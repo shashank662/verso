@@ -17,8 +17,8 @@ final class GitHubSignInTests: HomeTest {
         return (store, try #require(store.watches.first), GitHubSignIn(store, secrets))
     }
 
-    @Test(arguments: ["rename", "server", "delete", "disconnect", "token"])
-    func aLateAnswerChangesNothing(_ edit: String) async throws {
+    @Test(arguments: ["rename", "pause", "server", "delete", "disconnect", "token"])
+    func onlyAChangeOfConnectionDiscardsTheAnswer(_ edit: String) async throws {
         let (store, watch, signIn) = try setup()
         let (answers, reply) = AsyncStream<String>.makeStream(), calls = Collector<String>()
         signIn.ask = { host, user in
@@ -29,7 +29,13 @@ final class GitHubSignInTests: HomeTest {
         await eventually("gh was asked") { calls.count == 1 }
         var next = watch
         switch edit {
-        case "rename": next.name = "Other"; store.updateWatch(next)
+        case "rename":
+            next.name = "Other"
+            next.labels = ["Work"]
+            next.every += 60
+            next.mutedUntil = .now + 60
+            store.updateWatch(next)
+        case "pause": next.paused = true; store.updateWatch(next)
         case "server": next.source = .github(server: "https://other.example"); store.updateWatch(next)
         case "delete": store.deleteWatch(watch.id); secrets.set([:], for: watch.id, at: server)
         case "disconnect": secrets.set([:], for: watch.id, at: server)
@@ -38,14 +44,40 @@ final class GitHubSignInTests: HomeTest {
         let expected = secrets.headers(for: watch.id, at: server)
         reply.yield("ghu_new")
         reply.finish()
+        if edit == "rename" {
+            #expect(await work.value == "ghu_new")
+            #expect(secrets.headers(for: watch.id, at: server) == GitHub.headers("ghu_new"))
+            return
+        }
         #expect(await work.value == nil)
         #expect(secrets.headers(for: watch.id, at: server) == expected)
         #expect(secrets.headers(for: watch.id, at: "https://other.example") == [:])
     }
 
+    @Test(arguments: [true, false])
+    func reconnectForgetsTheOldAccountAndItsWait(_ blocked: Bool) async throws {
+        let (store, watch, signIn) = try setup()
+        var state = watch.state
+        state.accountVersion = watch.headerVersion
+        store.record(watch.id, state: state, draft: nil)
+        signIn.ask = { _, _ in nil }
+        if blocked { _ = await signIn.renew(watch, refused: "gho_old", manual: false, get: get) }
+        var next = try #require(store.watches.first)
+        next.headerVersion += 1
+        store.updateWatch(next)
+        secrets.set(GitHub.headers("ghu_after"), for: watch.id, at: server)
+        signIn.ask = { _, user in
+            #expect(user == nil)
+            return "gho_new"
+        }
+        let current = try #require(store.watches.first)
+        #expect(await signIn.renew(current, refused: "ghu_after", manual: false, get: get) == "gho_new")
+    }
+
     @Test func waitAfterTheSameOrMissingAnswer() async throws {
         let (_, watch, signIn) = try setup()
-        var time = Date.now
+        let start = ContinuousClock.now
+        var time = start
         signIn.now = { time }
         let calls = Collector<String>()
         signIn.ask = { host, user in
@@ -54,7 +86,7 @@ final class GitHubSignInTests: HomeTest {
             return calls.count == 1 ? "gho_old" : nil
         }
         for second in [0, 599, 600, 601] {
-            time = Date(timeIntervalSince1970: Double(second))
+            time = start + .seconds(second)
             #expect(await signIn.renew(watch, refused: "gho_old", manual: false, get: get) == nil)
             #expect(calls.count == (second < 600 ? 1 : 2))
         }

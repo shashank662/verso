@@ -376,6 +376,7 @@ extension GitHubWatchTests {
             let result = await c.checker.check(c.watch.source, headers: GitHub.headers(token))
             guard case .unreadable(let words) = result else { Issue.record("Expected a refusal"); continue }
             #expect(words.contains("gh auth login") == needsGh)
+            #expect(words.contains("verso connect github") == needsGh)
         }
     }
 }

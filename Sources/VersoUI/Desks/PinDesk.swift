@@ -119,7 +119,7 @@ final class PinDesk {
 
     private func renew(_ watch: Watch, _ source: any PinSource, manual: Bool = false, retry: Bool) async -> Bool {
         guard let source = source as? GitHub.Source, let server = watch.pinServer, let key = account(server), key.id == watch.id else { return false }
-        if retry { github.failed(watch.id); return false }
+        if retry { github.failed(watch); return false }
         return await github.renew(watch, refused: source.token, manual: manual, get: fetch(key)) != nil
     }
 

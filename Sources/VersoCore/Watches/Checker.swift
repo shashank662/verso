@@ -125,7 +125,7 @@ public struct Checker: Sendable {
         catch {
             if error == .signIn {
                 guard let signIn else { return .unreadable(error.rawValue) }
-                if retry { await signIn.github.failed(signIn.watch.id) }
+                if retry { await signIn.github.failed(signIn.watch) }
                 else if let next = await signIn.github.renew(signIn.watch, refused: token, manual: signIn.manual, get: { try await fetcher.get($0, headers: $1) }),
                         !Task.isCancelled {
                     return try await github(server, GitHub.headers(next), known, enabled, retry: true)
