@@ -204,6 +204,44 @@ final class WatchSetupTests {
         #expect(await model.headers(of: watch) == GitHub.headers("replacement") && !watch.paused)
     }
 
+    @Test(arguments: [WatchDraft.Kind.github, .site])
+    func anOpenEditorKeepsANewerToken(_ kind: WatchDraft.Kind) async throws {
+        var draft = WatchDraft(kind: kind)
+        draft.target = "https://work.example"
+        draft.token = "gho_old"
+        draft.headerText = "Authorization: Bearer gho_old"
+        #expect(await model.save(draft))
+        let watch = try #require(store.watches.first)
+        var edit = WatchDraft(watch, headers: draft.headers)
+        secrets.set(GitHub.headers("ghu_new"), for: watch.id, at: draft.target)
+        edit.name = "Renamed"
+        #expect(await model.save(edit))
+        #expect(await model.headers(of: watch) == GitHub.headers("ghu_new"))
+        #expect(store.watches.first?.headerVersion == watch.headerVersion)
+        edit.token = "ghp_mine"
+        edit.headerText = "Authorization: Bearer ghp_mine"
+        #expect(await model.save(edit))
+        #expect(await model.headers(of: watch) == GitHub.headers("ghp_mine"))
+        #expect(store.watches.first?.headerVersion == watch.headerVersion + 1)
+    }
+
+    @Test func aRetryKeepsTheNewTokenEvenIfStartingFailsAgain() async throws {
+        var draft = WatchDraft(kind: .github)
+        draft.token = "gho_first"
+        try blockStart()
+        #expect(!(await model.save(draft)))
+        let paused = try #require(store.watches.first)
+        secrets.set(GitHub.headers("ghu_new"), for: paused.id, at: draft.target)
+        var retry = try #require(model.editingWatch)
+        retry.token = "ghp_mine"
+        #expect(!(await model.save(retry)))
+        #expect(await model.headers(of: paused) == GitHub.headers("ghu_new"))
+        try store.db.execute("DROP TRIGGER prevent_start")
+        #expect(await model.save(draft))
+        #expect(await model.headers(of: paused) == GitHub.headers("ghu_new"))
+        #expect(store.watches.first?.headerVersion == paused.headerVersion)
+    }
+
     @Test func aNormalEditKeepsAnIntentionalPause() async throws {
         _ = try #require(store.addWatch(name: "Paused", source: .wispr, rule: .everything, paused: true))
         let paused = try #require(store.watches.first)
