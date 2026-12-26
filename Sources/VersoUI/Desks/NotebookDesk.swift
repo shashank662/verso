@@ -213,15 +213,26 @@ final class NotebookDesk {
         Task { do { try await operation() } catch { report(error) } }
     }
 
-    func put(_ text: String, clip: Int? = nil) {
-        let item = NSPasteboardItem()
-        guard item.setString(text, forType: .string) else { model?.say("Couldn’t copy that text"); return }
-        put(item, clip: clip)
+    @ObservationIgnored private(set) var putting: Task<Void, Never>?
+
+    func put(_ text: String) {
+        guard present() else { return }
+        let count = board.changeCount
+        putting = Task { [weak self] in
+            guard let self, board.changeCount == count else { return }
+            await put(text, clip: nil)
+        }
     }
 
-    private func put(_ item: NSPasteboardItem, clip: Int?) {
+    private func put(_ text: String, clip: Int?) async {
+        let item = NSPasteboardItem()
+        guard item.setString(text, forType: .string) else { model?.say("Couldn’t copy that text"); return }
+        await put(item, clip: clip)
+    }
+
+    private func put(_ item: NSPasteboardItem, clip: Int?) async {
         guard present() else { return }
-        let copied = watch.put(item) { [weak self] in
+        let copied = await watch.put(item) { [weak self] in
             guard let self, let clip, let clips else { return }
             run { try await clips.recopy(clip) }
         }
@@ -260,11 +271,11 @@ final class NotebookDesk {
         case .clip(let key):
             guard let clip = try await clips?.clip(key) else { throw missing }
             guard board.changeCount == before else { throw CheckProblem("The clipboard changed. Try copying again.") }
-            if clip.kind != .image { put(clip.text, clip: key); return }
+            if clip.kind != .image { await put(clip.text, clip: key); return }
             source = key
         case .item(.block(let key)):
             guard let block = try store.block(key) else { throw missing }
-            if block.kind != .image { put(block.body); return }
+            if block.kind != .image { await put(block.body, clip: nil); return }
         case .item(let item): try open(item); return
         }
         let data = try await picture(id)
@@ -272,7 +283,7 @@ final class NotebookDesk {
         let item = NSPasteboardItem()
         guard item.setData(data, forType: .init(type)) else { throw CheckProblem("Try copying the picture again.") }
         guard board.changeCount == before else { throw CheckProblem("The clipboard changed. Try copying again.") }
-        put(item, clip: source)
+        await put(item, clip: source)
     }
 
     @concurrent private static func pictureType(_ data: Data) async -> String? {

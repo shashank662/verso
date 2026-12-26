@@ -103,6 +103,7 @@ final class NotebookDeskTests {
         try await clips.setLanguage(nil, for: copy.id)
         #expect(try await clips.clip(copy.id)?.kind == .text)
         model.copy("own text")
+        await desk.putting?.value
         desk.watch.poll()
         await desk.watch.pending?.value
         await desk.saving?.value
@@ -224,7 +225,7 @@ final class NotebookDeskTests {
         item.setString("", forType: .init("org.nspasteboard.ConcealedType"))
         board.clearContents()
         board.writeObjects([item])
-        #expect(desk.watch.picture(excluding: []) == nil)
+        #expect(await desk.watch.picture(excluding: []) == nil)
         let url = home.root.appending(path: "a.png")
         try data.write(to: url)
         #expect(await NotebookDesk.decode(url, nil)?.width == 120)
@@ -238,6 +239,6 @@ final class NotebookDeskTests {
         let row = try #require(try await clips.list().first)
         #expect(row.words == "Visible words")
         try await desk.copy(.clip(row.id))
-        #expect(desk.watch.picture(excluding: []) == data)
+        #expect(await desk.watch.picture(excluding: [])?.picture == data)
     }
 }

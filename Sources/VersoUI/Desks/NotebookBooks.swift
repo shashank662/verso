@@ -194,9 +194,9 @@ extension NotebookDesk {
     }
 
     func addPicture(_ url: URL?, to page: Int) {
-        let pasted = url == nil ? watch.picture(excluding: options.ids) : nil
         run { [self] in
-            guard let copy = await Self.decode(url, pasted), let picture = copy.picture,
+            let decoded = if let url { await Self.decode(url, nil) } else { await watch.picture(excluding: options.ids) }
+            guard let copy = decoded, let picture = copy.picture,
                   let width = copy.width, let height = copy.height else {
                 throw CheckProblem("Choose a PNG, JPEG, TIFF or HEIC picture up to 25 MB.")
             }

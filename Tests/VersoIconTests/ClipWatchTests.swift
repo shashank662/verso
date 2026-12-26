@@ -15,6 +15,19 @@ private final class Promise: NSObject, NSPasteboardItemDataProvider {
     }
 }
 
+private final class DelayedPromise: NSObject, NSPasteboardItemDataProvider {
+    let started = AsyncStream<Void>.makeStream()
+    let release = DispatchSemaphore(value: 0)
+    let main = Mutex(false)
+
+    func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+        main.withLock { $0 = Thread.isMainThread }
+        started.continuation.finish()
+        if !Thread.isMainThread { release.wait() }
+        item.setString("late", forType: type)
+    }
+}
+
 @MainActor
 private final class Clipboard {
     let board = NSPasteboard(name: .init("verso-test-\(UUID().uuidString)"))
@@ -37,10 +50,11 @@ private final class Clipboard {
         return item
     }
 
-    func write(_ items: NSPasteboardItem...) {
+    func write(_ items: NSPasteboardItem...) async {
         board.clearContents()
         #expect(board.writeObjects(items))
         watch.poll()
+        await watch.pending?.value
     }
 
     func promised(_ promise: Promise) -> NSPasteboardItem {
@@ -59,25 +73,26 @@ struct ClipWatchTests {
                        "com.agilebits.onepassword", "de.petermaurer.TransientPasteboardType", "com.typeit4me.clipping"] {
             let item = desk.promised(promise)
             item.setString("", forType: .init(marker))
-            desk.write(item)
+            await desk.write(item)
         }
-        desk.write(desk.promised(promise), desk.item("", .init("org.nspasteboard.ConcealedType")))
+        await desk.write(desk.promised(promise), desk.item("", .init("org.nspasteboard.ConcealedType")))
         let hidden = desk.promised(promise)
         hidden.setString("test.hidden", forType: .init("org.nspasteboard.source"))
-        desk.write(hidden)
+        await desk.write(hidden)
         let first = desk.promised(promise), second = desk.promised(promise)
         first.setString("test.writer", forType: .init("org.nspasteboard.source"))
         second.setString("test.hidden", forType: .init("org.nspasteboard.source"))
-        desk.write(first, second)
+        await desk.write(first, second)
         desk.app = ("Hidden", "test.HIDDEN")
-        desk.write(desk.promised(promise))
-        #expect(promise.reads == 0 && watch.pending == nil)
+        await desk.write(desk.promised(promise))
+        #expect(promise.reads == 0 && desk.copies.isEmpty)
 
         let permitted = desk.item("from Writer")
         permitted.setString("test.writer", forType: .init("org.nspasteboard.source"))
-        desk.write(permitted)
+        await desk.write(permitted)
         desk.app = (nil, nil)
-        desk.write(desk.item("unknown"))
+        desk.workspace.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        await desk.write(desk.item("unknown"))
         await watch.pending?.value
         #expect(desk.copies.map(\.bundleID) == ["test.writer", nil])
         #expect(desk.copies.last?.app == nil)
@@ -88,18 +103,18 @@ struct ClipWatchTests {
         desk.permission = .default
         watch.set(enabled: true)
         #expect(watch.state == .needsPermission && watch.state.help != nil)
-        desk.write(desk.promised(promise))
-        desk.write(desk.promised(promise))
+        await desk.write(desk.promised(promise))
+        await desk.write(desk.promised(promise))
         #expect(promise.reads == 1)
         desk.permission = .ask
-        desk.write(desk.promised(promise))
+        await desk.write(desk.promised(promise))
         desk.permission = .alwaysDeny
-        desk.write(desk.promised(promise))
+        await desk.write(desk.promised(promise))
         #expect(watch.state == .denied && watch.state.help != nil)
         desk.permission = .alwaysAllow
         watch.poll()
         #expect(promise.reads == 1 && watch.state == .watching)
-        desk.write(desk.promised(promise))
+        await desk.write(desk.promised(promise))
         watch.poll()
         await watch.pending?.value
         #expect(promise.reads == 2 && desk.copies.map(\.text) == ["promised"])
@@ -108,7 +123,7 @@ struct ClipWatchTests {
     @Test func onlyWhileHere() async throws {
         let desk = Clipboard(), watch = desk.watch
         #expect(watch.timer == nil && watch.state == .off)
-        desk.write(desk.item("before"))
+        await desk.write(desk.item("before"))
         watch.set(enabled: true)
         watch.poll()
         let tick = try #require(watch.timer)
@@ -116,20 +131,20 @@ struct ClipWatchTests {
         let until = desk.now.addingTimeInterval(3600)
         watch.set(enabled: true, pausedUntil: until)
         #expect(!tick.isValid && watch.timer == nil && watch.state == .paused(until: until))
-        desk.write(desk.item("during"))
+        await desk.write(desk.item("during"))
         desk.now = until
         desk.saving = true
         watch.refresh()
         watch.poll()
         #expect(watch.timer?.timeInterval == 3)
         desk.here = false
-        desk.write(desk.item("locked"))
+        await desk.write(desk.item("locked"))
         #expect(watch.timer == nil)
-        desk.write(desk.item("asleep"))
+        await desk.write(desk.item("asleep"))
         desk.here = true
         watch.refresh()
         watch.poll()
-        desk.write(desk.item("after"))
+        await desk.write(desk.item("after"))
         await watch.pending?.value
         #expect(desk.copies.map(\.text) == ["after"])
         #expect(desk.copies.first?.app == "Writer")
@@ -142,23 +157,115 @@ struct ClipWatchTests {
         watch.set(enabled: true)
         desk.workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
         desk.workspace.post(name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
-        desk.write(desk.item("asleep"))
+        await desk.write(desk.item("asleep"))
         desk.workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
         #expect(watch.timer == nil)
-        desk.write(desk.item("somebody else"))
+        await desk.write(desk.item("somebody else"))
         desk.workspace.post(name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
         watch.poll()
-        desk.write(desk.item("mine"))
+        await desk.write(desk.item("mine"))
         watch.set(enabled: true)
         await watch.pending?.value
         #expect(desk.copies.map(\.text) == ["mine"])
+    }
+
+    @Test func switchingAppsAndCopyingBeforeTheNextTick() async {
+        let desk = Clipboard(), watch = desk.watch
+        watch.set(enabled: true, excluding: ["test.hidden"])
+        func switchTo(_ app: ClipWatch.App) async {
+            desk.app = app
+            desk.workspace.post(name: NSWorkspace.didActivateApplicationNotification, object: nil)
+            await watch.pending?.value
+        }
+        let hidden: ClipWatch.App = ("Hidden", "test.hidden")
+        await switchTo(hidden)
+        desk.board.clearContents()
+        desk.board.setString("private", forType: .string)
+        await switchTo(("Writer", "test.writer"))
+        watch.poll()
+        await watch.pending?.value
+        #expect(desk.copies.isEmpty)
+        desk.board.clearContents()
+        desk.board.setString("left Writer", forType: .string)
+        await switchTo(("Other", "test.other"))
+        #expect(desk.copies.first?.app == "Writer")
+        desk.board.clearContents()
+        desk.board.setString("before put", forType: .string)
+        #expect(await watch.put(desk.item("pin")) {})
+        #expect(desk.copies.map(\.text) == ["left Writer", "before put"])
+        desk.board.clearContents()
+        desk.board.setString("ambiguous", forType: .string)
+        await switchTo(hidden)
+        #expect(desk.copies.count == 2)
+    }
+
+    @Test func aChangeOfExclusionsKeepsUnrelatedWork() async {
+        let desk = Clipboard(), watch = desk.watch
+        watch.set(enabled: true)
+        let timer = watch.timer
+        for id in ["test.other", "test.writer"] {
+            desk.board.clearContents()
+            desk.board.setString(id, forType: .string)
+            watch.poll()
+            watch.set(enabled: true, pausedUntil: desk.now - 1, excluding: [id])
+            await watch.pending?.value
+        }
+        #expect(desk.copies.map(\.text) == ["test.other"])
+        #expect(watch.timer === timer)
+    }
+
+    @Test func aLateProviderCannotHoldTheAppOrStartASecondReader() async {
+        for permission in [NSPasteboard.AccessBehavior.alwaysAllow, .default] {
+            let desk = Clipboard(), watch = desk.watch, slow = DelayedPromise()
+            desk.permission = permission
+            watch.set(enabled: true)
+            let item = NSPasteboardItem(), started = slow.started.stream
+            item.setDataProvider(slow, forTypes: [.string])
+            watch.reader.deadline = { for await _ in started {} }
+            await desk.write(item)
+            #expect(!slow.main.withLock { $0 })
+            #expect(watch.reader.busy && desk.copies.isEmpty)
+            let refused = await watch.reader.read(desk.board.name.rawValue, count: desk.board.changeCount,
+                                                  permission: false, excluding: [], app: desk.app, blocked: false)
+            if case .some = refused { Issue.record("Started another read") }
+            slow.release.signal()
+            while watch.reader.busy { await Task.yield() }
+            #expect(desk.copies.isEmpty)
+        }
+    }
+
+    @Test func aNewOwnerCancelsAQueuedRead() async {
+        let desk = Clipboard(), watch = desk.watch
+        watch.set(enabled: true)
+        desk.board.clearContents()
+        desk.board.setString("then", forType: .string)
+        watch.poll()
+        desk.board.clearContents()
+        desk.board.setString("now", forType: .string)
+        await watch.pending?.value
+        #expect(desk.copies.isEmpty)
+        watch.poll()
+        await watch.pending?.value
+        #expect(desk.copies.map(\.text) == ["now"])
+    }
+
+    @Test func aPictureWinsOverItsAddress() async throws {
+        let desk = Clipboard(), watch = desk.watch
+        watch.set(enabled: true)
+        let item = desk.item("https://example.org", .URL)
+        item.setString("https://example.org", forType: .string)
+        var tiff = try encode([draw(40, 20)], as: "public.tiff")
+        tiff.count = Copied.pictureLimit + 1
+        item.setData(tiff, forType: .tiff)
+        await desk.write(item)
+        #expect(desk.copies.first?.kind == .image && desk.copies.first?.format == .png)
     }
 
     @Test func again() async {
         let desk = Clipboard(), watch = desk.watch
         watch.set(enabled: true)
         var moves = 0
-        #expect(watch.put(desk.item("already filed")) { moves += 1 })
+        #expect(await watch.put(desk.item("already filed")) { moves += 1 })
         watch.poll()
         await watch.pending?.value
         #expect(desk.board.string(forType: .string) == "already filed")
@@ -168,12 +275,12 @@ struct ClipWatchTests {
     @Test func plainWords() async {
         let desk = Clipboard(), watch = desk.watch
         watch.set(enabled: true)
-        desk.write(desk.item("file:///made/up/first%20name.txt", .fileURL), desk.item("file:///elsewhere/a.png", .fileURL))
+        await desk.write(desk.item("file:///made/up/first%20name.txt", .fileURL), desk.item("file:///elsewhere/a.png", .fileURL))
         let rich = desk.item("  let page = 42\n")
         rich.setString(#"{\rtf1\ansi Ignore this}"#, forType: .rtf)
-        desk.write(rich)
-        desk.write(desk.item(#"{\rtf1\ansi A \b book\b0 .}"#, .rtf))
-        desk.write(desk.item("https://example.org", .URL))
+        await desk.write(rich)
+        await desk.write(desk.item(#"{\rtf1\ansi A \b book\b0 .}"#, .rtf))
+        await desk.write(desk.item("https://example.org", .URL))
         await watch.pending?.value
         #expect(desk.copies.map(\.text) == ["first name.txt\na.png", "  let page = 42\n", "A book.", "https://example.org"])
         #expect(desk.copies.map(\.kind) == [.text, .code, .text, .link])
@@ -184,11 +291,11 @@ struct ClipWatchTests {
         let desk = Clipboard(), watch = desk.watch
         watch.set(enabled: true)
         let fits = String(repeating: "é", count: Copied.textLimit / 2)
-        desk.write(desk.item(fits + "a"))
-        desk.write(desk.item(fits), desk.item("more"))
-        desk.write(desk.item(" \n\t "))
-        desk.write(desk.item(""))
-        desk.write(desk.item(fits))
+        await desk.write(desk.item(fits + "a"))
+        await desk.write(desk.item(fits), desk.item("more"))
+        await desk.write(desk.item(" \n\t "))
+        await desk.write(desk.item(""))
+        await desk.write(desk.item(fits))
         await watch.pending?.value
         #expect(desk.copies.map { $0.text.utf8.count } == [Copied.textLimit])
     }
@@ -198,16 +305,18 @@ struct ClipWatchTests {
         watch.set(enabled: true)
         let image = NSPasteboardItem()
         image.setData(try encode([draw(30, 10)], as: "public.tiff"), forType: .tiff)
-        desk.write(image)
-        desk.write(desk.item("next"))
-        desk.write(desk.item("last"))
+        await desk.write(image)
+        await desk.write(desk.item("next"))
+        await desk.write(desk.item("last"))
         var countAtMove = 0
-        #expect(watch.put(desk.item("earlier pin")) { countAtMove = desk.copies.count })
+        #expect(await watch.put(desk.item("earlier pin")) { countAtMove = desk.copies.count })
         watch.poll()
         await watch.pending?.value
         #expect(desk.copies.map(\.text) == ["", "next", "last"])
         #expect(desk.copies.first?.format == .png && countAtMove == 3)
-        desk.write(desk.item("forgotten"))
+        desk.board.clearContents()
+        desk.board.setString("forgotten", forType: .string)
+        watch.poll()
         watch.set(enabled: false)
         watch.set(enabled: true)
         await watch.pending?.value
