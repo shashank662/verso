@@ -30,14 +30,19 @@ public struct Copied: Sendable {
     }
 
     public init?(picture data: Data, app: String? = nil, bundleID: String? = nil) {
-        guard let header = Self.header(data), !Task.isCancelled,
+        self.init(picture: data, app: app, bundleID: bundleID, tooLarge: {})
+    }
+
+    package init?(picture data: Data, app: String?, bundleID: String?, tooLarge: () -> Void) {
+        guard let header = Self.header(data, tooLarge: tooLarge), !Task.isCancelled,
               let image = CGImageSourceCreateImageAtIndex(header.source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
               CGImageSourceGetStatusAtIndex(header.source, 0) == .statusComplete, !Task.isCancelled else { return nil }
         if header.type == .tiff {
             let png = NSMutableData()
             guard let destination = CGImageDestinationCreateWithData(png, UTType.png.identifier as CFString, 1, nil) else { return nil }
             CGImageDestinationAddImage(destination, image, nil)
-            guard CGImageDestinationFinalize(destination), png.length <= Self.pictureLimit else { return nil }
+            guard CGImageDestinationFinalize(destination) else { return nil }
+            guard png.length <= Self.pictureLimit else { tooLarge(); return nil }
             (picture, format) = (png as Data, .png)
         } else {
             (picture, format) = (data, header.type)
@@ -48,14 +53,16 @@ public struct Copied: Sendable {
     }
 
     /// Vision also accepts data directly, so it needs the same check before decoding anything.
-    static func header(_ data: Data) -> (source: CGImageSource, type: UTType)? {
-        guard data.count <= tiffLimit,
-              let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+    static func header(_ data: Data, tooLarge: () -> Void = {}) -> (source: CGImageSource, type: UTType)? {
+        guard data.count <= tiffLimit else { tooLarge(); return nil }
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
               let name = CGImageSourceGetType(source) as String?, let type = UTType(name),
-              [.png, .jpeg, .heic, .tiff].contains(type), type == .tiff || data.count <= pictureLimit,
-              let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              [.png, .jpeg, .heic, .tiff].contains(type) else { return nil }
+        guard type == .tiff || data.count <= pictureLimit else { tooLarge(); return nil }
+        guard let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let w = info[kCGImagePropertyPixelWidth] as? Int, let h = info[kCGImagePropertyPixelHeight] as? Int,
-              fits(width: w, height: h) else { return nil }
+              w > 0, h > 0 else { return nil }
+        guard fits(width: w, height: h) else { tooLarge(); return nil }
         return (source, type)
     }
 

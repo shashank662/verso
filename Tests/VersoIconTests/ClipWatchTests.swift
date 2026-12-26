@@ -307,6 +307,36 @@ struct ClipWatchTests {
         }
     }
 
+    @Test func largePicturesGiveOneNoticeWhenSkipped() async throws {
+        let desk = Clipboard(), watch = desk.watch
+        watch.set(enabled: true)
+        func write(_ data: Data) async {
+            let item = NSPasteboardItem()
+            item.setData(data, forType: .init("public.jpeg"))
+            await desk.write(item)
+        }
+        await write(Data([1, 2, 3]))
+        #expect(watch.largePicture == nil)
+        // Change just the JPEG frame height and width to 5001 × 10000, without allocating those pixels.
+        var huge = try encode([draw(32, 32)], as: "public.jpeg")
+        let frame = try #require(huge.range(of: Data([0xff, 0xc0])))
+        let offset = frame.lowerBound + 5
+        huge.replaceSubrange(offset..<(offset + 4), with: [0x13, 0x89, 0x27, 0x10] as [UInt8])
+        await write(huge)
+        let first = try #require(watch.largePicture)
+        await write(Data(count: Copied.pictureLimit + 1))
+        let second = try #require(watch.largePicture)
+        watch.dismissLargePicture(first)
+        #expect(watch.largePicture == second)
+        watch.dismissLargePicture(second)
+        watch.poll()
+        await watch.pending?.value
+        #expect(watch.largePicture == nil && desk.copies.isEmpty)
+        await write(huge)
+        await desk.write(desk.item("next"))
+        #expect(watch.largePicture == nil && desk.copies.map(\.text) == ["next"])
+    }
+
     @Test func spreadsheetCellsWinOverTheirPicture() async throws {
         let desk = Clipboard(), watch = desk.watch
         watch.set(enabled: true)

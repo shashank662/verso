@@ -35,6 +35,12 @@ final class ClipWatch {
 
     typealias App = (name: String?, bundleID: String?)
     private(set) var state = State.off
+    private(set) var largePicture: Int?
+
+    func dismissLargePicture(_ count: Int) {
+        if largePicture == count { largePicture = nil }
+    }
+
     private let board: NSPasteboard
     private let workspace: NotificationCenter
     private let now: () -> Date
@@ -150,6 +156,7 @@ final class ClipWatch {
         resume?.cancel()
         resume = nil
         generation &+= 1
+        largePicture = nil
         waiting = nil
         guard enabled, asleep.isEmpty, isHere() else { state = .off; return }
         if let until, until > now() {
@@ -244,9 +251,16 @@ final class ClipWatch {
                 refresh()
                 return
             }
-            guard case .copy(let copy, let declared) = result, access() == .alwaysAllow, !ignores(copy.bundleID),
-                  declared || (!ignores(previous.bundleID) && !ignores(current.bundleID)) else { return }
-            receive(copy)
+            guard access() == .alwaysAllow else { return }
+            let excludedApp = ignores(previous.bundleID) || ignores(current.bundleID)
+            switch result {
+            case .tooLarge where !excludedApp:
+                largePicture = count
+            case .copy(let copy, let declared) where !ignores(copy.bundleID) && (declared || !excludedApp):
+                largePicture = nil
+                receive(copy)
+            default: break
+            }
         }
     }
 
@@ -281,7 +295,7 @@ final class ClipWatch {
 /// Keep all AppKit pasteboard objects local to the queue. A provider may never return.
 /// A timeout releases the caller, but never starts a second worker behind a wedged one.
 final class PasteReader: Sendable {
-    enum Result: Sendable { case asked, empty, copy(Copied, declared: Bool) }
+    enum Result: Sendable { case asked, empty, tooLarge, copy(Copied, declared: Bool) }
     @MainActor private(set) var busy = false
     @MainActor var whenFree: (@MainActor @Sendable () -> Void)? = nil
     @MainActor var deadline: @Sendable () async -> Void = { try? await Task.sleep(for: .seconds(2)) }
@@ -353,8 +367,9 @@ final class PasteReader: Sendable {
             return .copy(file, declared: declared != nil)
         }
         guard !explicit || (items.count == 1 && pictures.contains(where: first.types.contains)),
-              let bytes = contents(items, explicit: explicit), stillAllowed(),
-              let copy = bytes.decode(origin) else { return nil }
+              let bytes = contents(items, explicit: explicit), stillAllowed() else { return nil }
+        var large = false
+        guard let copy = bytes.decode(origin, tooLarge: { large = true }) else { return large ? .tooLarge : nil }
         return .copy(copy, declared: declared != nil)
     }
 
@@ -403,12 +418,14 @@ final class PasteReader: Sendable {
     }
 
     enum Contents: Sendable {
-        case text([Data]), rich([Data]), files([Data]), picture(Data)
+        case text([Data]), rich([Data]), files([Data]), picture(Data, limit: Int)
 
-        func decode(_ app: ClipWatch.App) -> Copied? {
+        func decode(_ app: ClipWatch.App, tooLarge: () -> Void) -> Copied? {
             var parts: [String] = []
             switch self {
-            case .picture(let data): return Copied(picture: data, app: app.name, bundleID: app.bundleID)
+            case .picture(let data, let limit):
+                guard data.count <= limit else { tooLarge(); return nil }
+                return Copied(picture: data, app: app.name, bundleID: app.bundleID, tooLarge: tooLarge)
             case .text(let items):
                 for data in items {
                     guard let text = String(data: data, encoding: .utf8) else { return nil }
@@ -432,8 +449,8 @@ final class PasteReader: Sendable {
     }
 
     private static func pictureData(_ item: NSPasteboardItem, _ type: TypeName) -> Contents? {
-        guard let data = item.data(forType: type), data.count <= (type == .tiff ? Copied.tiffLimit : Copied.pictureLimit) else { return nil }
-        return .picture(data)
+        guard let data = item.data(forType: type) else { return nil }
+        return .picture(data, limit: type == .tiff ? Copied.tiffLimit : Copied.pictureLimit)
     }
 
     static func contents(_ items: [NSPasteboardItem], explicit: Bool) -> Contents? {

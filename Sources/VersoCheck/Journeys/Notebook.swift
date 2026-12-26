@@ -90,6 +90,12 @@ extension Drive {
         await look("paused")
         await hands.click("Resume", role: "AXButton")
         await eventually("watching again") { desk.watch.state == .watching }
+        board.clearContents()
+        board.setData(Data(count: Copied.pictureLimit + 1), forType: .png)
+        desk.watch.poll()
+        await desk.watch.pending?.value
+        expect(await hands.sees("That picture was too large to keep."), "a skipped picture gets a quiet explanation")
+        await look("too-large")
         let command = "kubectl rollout restart deploy/api"
         board.clearContents()
         board.setString(command, forType: .string)

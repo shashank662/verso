@@ -73,6 +73,13 @@ struct ClipboardView: View {
             Banner(text: instruction, button: "System Settings…") {
                 if let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension") { model.browse(url) }
             }.help(help).accessibilityHint(help)
+        } else if model.isOpen, let count = desk.watch.largePicture {
+            Text("That picture was too large to keep.").font(Theme.small).foregroundStyle(Theme.ink2)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Theme.gutter).padding(.vertical, 6)
+                .task(id: count) {
+                    try? await Task.sleep(for: .seconds(5))
+                    desk.watch.dismissLargePicture(count)
+                }
         } else if loaded, copies.isEmpty {
             EmptyNote(title: "Ready for your next copy", text: "Copy some text, a link or a picture in another app. Click it here to copy it again.")
         }
