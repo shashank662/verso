@@ -53,11 +53,17 @@ public enum CodeColour {
                     }
                 }
                 role = .number
+            } else if language == .shell, c == "-", i + 1 < letters.count, letters[i + 1].isLetter || letters[i + 1] == "-",
+                      i == 0 || letters[i - 1].isWhitespace {
+                advance()
+                while i < letters.count && (letters[i].isLetter || letters[i] == "-") { advance() }
+                role = .keyword
             } else if c.isLetter || c == "_" {
                 advance()
                 while i < letters.count && (letters[i].isLetter || letters[i].isNumber || letters[i] == "_") { advance() }
                 let word = String(letters[start..<i])
                 if keywords.contains(language == .sql ? word.uppercased() : word) { role = .keyword }
+                else if language == .shell && (start == 0 || letters[start - 1].isNewline) { role = .name }
                 else {
                     var next = i
                     while next < letters.count && letters[next].isWhitespace { next += 1 }

@@ -49,6 +49,9 @@ struct CodeTests {
         #expect(CodeColour.scan("# let\nprint('a')", language: .python).map(\.role) == [.comment, .name, .string])
         #expect(CodeColour.scan("<!-- 1 -->", language: .html).map(\.role) == [.comment])
         #expect(CodeColour.scan("/*/", language: .c).first?.range.length == 3)
+        let shell = "kubectl rollout restart deploy/web -n staging\ngit status --short"
+        let parts = CodeColour.scan(shell, language: .shell)
+        #expect(parts.map { (shell as NSString).substring(with: $0.range) } == ["kubectl", "-n", "git", "--short"])
         let long = "'" + String(repeating: "🙂", count: 20_000) + "' let"
         let mark = try #require(CodeColour.scan(long, language: .swift).first)
         #expect(mark.range == NSRange(location: 0, length: 39_999))
