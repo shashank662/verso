@@ -57,7 +57,9 @@ private final class Stage {
         var bytes = [UInt8](repeating: 0, count: pixels * pixels * 4)
         texture.getBytes(&bytes, bytesPerRow: pixels * 4, from: MTLRegionMake2D(0, 0, pixels, pixels), mipmapLevel: 0)
         // The rows come from the bottom up.
-        let rows = (0..<pixels).reversed().flatMap { bytes[($0 * pixels * 4)..<(($0 + 1) * pixels * 4)] }
+        let row = pixels * 4
+        var rows: [UInt8] = []
+        for y in (0..<pixels).reversed() { rows += bytes[(y * row)..<((y + 1) * row)] }
         let image = CGImage(width: pixels, height: pixels, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: pixels * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
                             provider: CGDataProvider(data: Data(rows) as CFData)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
