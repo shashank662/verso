@@ -53,6 +53,7 @@ final class NotebookDesk {
     var chapterID: Int?
     var pageID: Int?
     var editing: NotebookItem?
+    var newTitle: NotebookItem?
     var reveal: NotebookItem?
     var drag: (token: String, item: NotebookItem)?
     var clearing = false

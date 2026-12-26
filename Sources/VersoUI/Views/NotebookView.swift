@@ -55,7 +55,7 @@ struct NotebookView: View {
             if desk.query.isEmpty {
                 if desk.inBooks {
                     FilterChip(title: "+ Page", isOn: false) {
-                        if desk.finishEditing() { desk.perform { _ = try desk.newPage(in: desk.chapterID, book: desk.bookID) } }
+                        if RowClick.accepts(), desk.finishEditing() { desk.perform { _ = try desk.newPage(in: desk.chapterID, book: desk.bookID) } }
                     }.fixedSize().accessibilityLabel("Add page")
                 } else if desk.options.enabled, desk.watch.state == .watching {
                     FilterChip(title: "Pause", symbol: "pause.fill", isOn: false) { desk.pause() }
@@ -221,8 +221,8 @@ private struct FileCopy: View {
         busy = true
         desk.run {
             defer { busy = false }
-            let target = try page ?? desk.newPage(in: desk.chapterID, book: desk.bookID)
-            try await desk.file(id, to: target)
+            if let page { try await desk.file(id, to: page) }
+            else { try await desk.fileOnNewPage(id) }
         }
     }
 }

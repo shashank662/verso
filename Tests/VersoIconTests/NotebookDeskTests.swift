@@ -173,6 +173,34 @@ final class NotebookDeskTests {
         #expect(try await clips.list().isEmpty)
     }
 
+    @Test func failedFilingLeavesNoEmptyPageOrEditor() async throws {
+        let clips = try #require(desk.clips)
+        let copy = try await clips.add(text: "File me")
+        let book = try store.addBook("Guide")
+        let chapter = try store.addChapter("Notes", to: book)
+        try desk.open(.chapter(chapter))
+        desk.destination = .clip(copy.id)
+        try await clips.delete(copy.id)
+        await #expect(throws: CheckProblem.self) { try await self.desk.fileOnNewPage(.clip(copy.id)) }
+        #expect(try store.pages(of: chapter).isEmpty)
+        #expect(desk.destination == .clip(copy.id) && desk.editing == nil)
+        let next = try await clips.add(text: "Try again")
+        desk.destination = .clip(next.id)
+        try await desk.fileOnNewPage(.clip(next.id))
+        let page = try #require(desk.pageID)
+        #expect(try store.blocks(of: page).first?.body == next.text)
+        #expect(desk.destination == nil && desk.editing == .page(page))
+    }
+
+    @Test func onlyLoosePinsCanBeDeletedFromTheClipboard() throws {
+        let page = try desk.newPage(in: nil, book: nil)
+        try store.setPagePinned(page, true)
+        let loose = try store.addBlock(to: nil, body: "Loose")
+        try store.addBlock(to: page, body: "Filed", pinned: true)
+        let pins = try store.pins()
+        #expect(pins.count == 3 && pins.filter { !$0.inBook }.map(\.id) == [.block(loose)])
+    }
+
     @Test func undoAndFiling() async throws {
         let clips = try #require(desk.clips)
         let copy = try await clips.add(text: "a sentence")
@@ -199,6 +227,36 @@ final class NotebookDeskTests {
         #expect(try store.page(page) == nil)
         model.undo()
         #expect(try store.page(page)?.pinned == true)
+    }
+
+    @Test func editingOnePartOfAMegabyteKeepsBothEnds() throws {
+        let first = String(repeating: "x", count: NotebookText.size)
+        let rest = String(repeating: "y", count: Copied.textLimit - first.utf8.count - 4)
+        var text = NotebookText(first + "🌻" + rest)
+        #expect(text.part == first && !text.hasPrevious && text.hasNext)
+        text.next()
+        #expect(text.part.first == "🌻" && text.part.count == NotebookText.size)
+        text.replace("edited")
+        text.previous()
+        #expect(text.part == first && text.whole == first + "edited" + rest.dropFirst(NotebookText.size - 1))
+        text.next()
+        #expect(text.part.hasPrefix("edited") && text.part.count == NotebookText.size)
+    }
+
+    @Test func blankTitlesAndUnchangedEditsLeaveTheOriginalAlone() throws {
+        let page = try desk.newPage(in: nil, book: nil)
+        let block = try store.addBlock(to: page, body: "hello")
+        let version = store.notebookVersion
+        for title in ["New page", "   \n"] {
+            desk.edit(.page(page))
+            desk.stage(title, for: .page(page))
+            #expect(desk.finishEditing())
+        }
+        desk.edit(.block(block))
+        desk.stage("hello", for: .block(block))
+        #expect(desk.finishEditing())
+        #expect(try store.page(page)?.title == "New page" && store.notebookVersion == version)
+        #expect(model.unsaved.isEmpty)
     }
 
     @Test func typingSurvivesAStorageFailure() throws {

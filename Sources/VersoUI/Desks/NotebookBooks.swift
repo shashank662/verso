@@ -12,6 +12,13 @@ extension NotebookItem {
 }
 
 extension NotebookPin {
+    var inBook: Bool {
+        switch self {
+        case .page: true
+        case .block(let block): block.pageID != nil
+        }
+    }
+
     var menuTitle: String {
         switch self {
         case .page(let page): return "Open " + String(page.title.prefix(54)).oneLine
@@ -26,6 +33,40 @@ extension String {
     var oneLine: String {
         replacingOccurrences(of: "\\\r\n", with: " ").replacingOccurrences(of: "\\\n", with: " ")
             .replacingOccurrences(of: "\\\r", with: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+}
+
+/// Lay out one portion of a long block. Saving always writes the complete text, including untouched portions.
+struct NotebookText {
+    static let size = 4000
+    private(set) var part = ""
+    private var before = "", after = ""
+    var hasPrevious: Bool { !before.isEmpty }
+    var hasNext: Bool { !after.isEmpty }
+    var whole: String { before + part + after }
+
+    init(_ text: String = "") { replace(text) }
+
+    mutating func replace(_ text: String) {
+        let end = text.index(text.startIndex, offsetBy: Self.size, limitedBy: text.endIndex) ?? text.endIndex
+        part = String(text[..<end])
+        if end < text.endIndex { after = String(text[end...]) + after }
+    }
+
+    mutating func next() {
+        guard hasNext else { return }
+        before += part
+        let rest = after
+        after = ""
+        replace(rest)
+    }
+
+    mutating func previous() {
+        guard hasPrevious else { return }
+        after = part + after
+        let start = before.index(before.endIndex, offsetBy: -Self.size, limitedBy: before.startIndex) ?? before.startIndex
+        part = String(before[start...])
+        before.removeSubrange(start...)
     }
 }
 
@@ -70,6 +111,7 @@ extension NotebookDesk {
             let id = try store.addBook("New book")
             try open(.book(id))
             editing = .book(id)
+            newTitle = editing
         }
     }
 
@@ -79,21 +121,42 @@ extension NotebookDesk {
             let id = try store.addChapter("New chapter", to: book)
             try open(.chapter(id))
             editing = .chapter(id)
+            newTitle = editing
         }
     }
 
     /// The very first copy can be filed without setting up a whole book first.
     func newPage(in chapter: Int?, book: Int?, name: String = "New page") throws -> Int {
+        let id = try createPage(in: chapter, book: book, name: name)
+        try open(.page(id))
+        editing = .page(id)
+        newTitle = editing
+        return id
+    }
+
+    private func createPage(in chapter: Int?, book: Int?, name: String) throws -> Int {
         let parent: Int
         if let chapter { parent = chapter }
         else {
             let book = try book ?? store.books(limit: 1).first?.id ?? store.addBook("My notebook")
             parent = try store.chapters(of: book, limit: 1).first?.id ?? store.addChapter("Notes", to: book)
         }
-        let id = try store.addPage(name, to: parent)
-        try open(.page(id))
-        editing = .page(id)
-        return id
+        return try store.addPage(name, to: parent)
+    }
+
+    func fileOnNewPage(_ id: NotebookHit.ID) async throws {
+        let page = try createPage(in: chapterID, book: bookID, name: "New page")
+        do {
+            try await file(id, to: page, dismiss: false)
+        } catch {
+            if try store.blocks(of: page, limit: 1).isEmpty { try store.delete(.page(page)) }
+            throw error
+        }
+        // The panel may have closed or the user may have left while a picture was being saved.
+        guard destination == id else { return }
+        try open(.page(page))
+        editing = .page(page)
+        newTitle = editing
     }
 
     func add(to page: Int, code: Bool) {
@@ -113,8 +176,19 @@ extension NotebookDesk {
         model?.unsaved[item.key] = .init(text: text) { [weak self] in
             guard let self else { return false }
             return perform {
-                if case .block(let id) = item { try store.editBlock(id, body: text) }
-                else { try store.rename(item, to: text) }
+                if case .block(let id) = item {
+                    if try store.block(id)?.body != text { try store.editBlock(id, body: text) }
+                } else {
+                    let title = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !title.isEmpty else { return }
+                    let old: String? = switch item {
+                    case .book(let id): try store.book(id)?.title
+                    case .chapter(let id): try store.chapter(id)?.title
+                    case .page(let id): try store.page(id)?.title
+                    case .block: nil
+                    }
+                    if title != old { try store.rename(item, to: title) }
+                }
             }
         }
     }
@@ -124,6 +198,7 @@ extension NotebookDesk {
         if cancel { model?.unsaved[current.key] = nil }
         else if model?.commit(current.key) == false { return false }
         editing = nil
+        newTitle = nil
         return true
     }
 
@@ -149,7 +224,7 @@ extension NotebookDesk {
         }
     }
 
-    func file(_ id: NotebookHit.ID, to page: Int?) async throws {
+    func file(_ id: NotebookHit.ID, to page: Int?, dismiss: Bool = true) async throws {
         switch id {
         case .clip(let key):
             guard let clips, let copy = try await clips.clip(key) else { throw CheckProblem("That copy is no longer here.") }
@@ -159,9 +234,9 @@ extension NotebookDesk {
             if let page { try store.move(.block(key), to: page) }
             else if let clips { try await store.unpin(key, into: clips); readPictures() }
             else { throw CheckProblem("Open the clipboard and try again.") }
-        default: return
+        default: throw CheckProblem("Choose a copy to file.")
         }
-        if destination == id { destination = nil }
+        if dismiss, destination == id { destination = nil }
         model?.say(page == nil ? (id.isClip ? "Pinned" : "Unpinned") : "Added to the page")
     }
 

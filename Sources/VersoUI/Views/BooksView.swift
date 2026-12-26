@@ -38,7 +38,7 @@ struct BooksView: View {
                     Text("Your first book").font(Theme.title)
                     Text("Keep notes, code and pictures together.\nAdd chapters and pages as you go.")
                         .font(Theme.body).multilineTextAlignment(.center).foregroundStyle(Theme.ink2)
-                    Button("New book", action: desk.newBook).buttonStyle(QuietButtonStyle(tint: accent.color))
+                    Button("New book") { if RowClick.accepts() { desk.newBook() } }.buttonStyle(QuietButtonStyle(tint: accent.color))
                 }.frame(maxWidth: .infinity)
             } else { ProgressView().controlSize(.small) }
         }
@@ -49,7 +49,7 @@ struct BooksView: View {
     }
 
     private func addPage() {
-        if desk.finishEditing() { desk.perform { _ = try desk.newPage(in: desk.chapterID, book: book?.id) } }
+        if RowClick.accepts(), desk.finishEditing() { desk.perform { _ = try desk.newPage(in: desk.chapterID, book: book?.id) } }
     }
 
     private func refresh(_ version: Int) async {
@@ -121,7 +121,7 @@ struct BooksView: View {
                                 }
                             }.buttonStyle(.plain)
                         }
-                        Button("+ Book") { choosing = false; desk.newBook() }.buttonStyle(.plain).foregroundStyle(accent.color)
+                        Button("+ Book") { if RowClick.accepts() { choosing = false; desk.newBook() } }.buttonStyle(.plain).foregroundStyle(accent.color)
                     } else {
                         ForEach(chapters) { chapter in
                             chapterRows(chapter, book: book.id)
@@ -137,7 +137,7 @@ struct BooksView: View {
                                 }
                             }.buttonStyle(.plain)
                         }
-                        Button("+ Chapter") { desk.newChapter(book.id) }.buttonStyle(.plain)
+                        Button("+ Chapter") { if RowClick.accepts() { desk.newChapter(book.id) } }.buttonStyle(.plain)
                             .font(Theme.smallStrong).foregroundStyle(accent.color).padding(.vertical, 6).accessibilityLabel("Add chapter")
                     }
                 }
@@ -268,6 +268,7 @@ private struct BookPage: View {
                 }
                 IconButton(symbol: page.pinned ? "pin.fill" : "pin", name: page.pinned ? "Unpin page" : "Pin page",
                            tint: page.pinned ? accent.color : Theme.ink2, size: 23) {
+                    guard RowClick.accepts() else { return }
                     desk.perform { try desk.store.setPagePinned(page.id, !page.pinned) }
                 }.padding(.trailing, 8 + 2 + 23)
             }
@@ -286,11 +287,11 @@ private struct BookPage: View {
                 .onChange(of: blocks) { reveal(proxy) }
             }
             HStack(spacing: 6) {
-                FilterChip(title: "+ Text", isOn: false) { desk.add(to: page.id, code: false) }.accessibilityLabel("Add text")
-                FilterChip(title: "+ Code", isOn: false) { desk.add(to: page.id, code: true) }.accessibilityLabel("Add code")
+                FilterChip(title: "+ Text", isOn: false) { if RowClick.accepts() { desk.add(to: page.id, code: false) } }.accessibilityLabel("Add text")
+                FilterChip(title: "+ Code", isOn: false) { if RowClick.accepts() { desk.add(to: page.id, code: true) } }.accessibilityLabel("Add code")
                 Menu {
-                    Button("Paste picture") { desk.addPicture(nil, to: page.id) }
-                    Button("Choose picture…") { desk.choose(for: page.id) }
+                    Button("Paste picture") { if RowClick.accepts() { desk.addPicture(nil, to: page.id) } }
+                    Button("Choose picture…") { if RowClick.accepts() { desk.choose(for: page.id) } }
                 } label: {
                     ViewThatFits(in: .horizontal) {
                         FilterChip.Label(title: "+ Picture").fixedSize()
@@ -329,17 +330,20 @@ private struct BookPage: View {
 
 private struct BlockRow: View {
     let desk: NotebookDesk, block: Block
+    @State private var reading: NotebookText?
 
     var body: some View {
         let item = NotebookItem.block(block.id)
         if desk.editing == item {
             if block.kind == .code {
-                BookBlock(desk: desk, block: block, editing: true)
+                BookBlock(desk: desk, block: block, reading: $reading, editing: true)
+                    .onDisappear { reading = nil }
             } else {
-                NotebookEditor(desk: desk, item: item, value: block.body, prompt: "Text")
+                NotebookEditor(desk: desk, item: item, value: block.body, prompt: "Text", initial: reading)
+                    .onDisappear { reading = nil }
             }
         } else {
-            BookBlock(desk: desk, block: block)
+            BookBlock(desk: desk, block: block, reading: $reading)
                 .bookActions(desk, item: item, parent: block.pageID)
         }
     }
@@ -347,12 +351,12 @@ private struct BlockRow: View {
 
 private struct BookBlock: View {
     let desk: NotebookDesk, block: Block
+    @Binding var reading: NotebookText?
     var editing = false
     @State private var hovering = false
     private enum Control { case text, pin, copy }
     @FocusState private var focused: Control?
     @Environment(\.accent) private var accent
-    @State private var expanded: String?
 
     var body: some View {
         let id = NotebookItem.block(block.id)
@@ -374,6 +378,7 @@ private struct BookBlock: View {
                 HStack(spacing: 2) {
                     IconButton(symbol: block.pinned ? "pin.fill" : "pin", name: block.pinned ? "Unpin block" : "Pin block",
                                tint: block.pinned ? accent.color : Theme.ink2, size: 23) {
+                        guard RowClick.accepts() else { return }
                         desk.perform { try desk.store.setBlockPinned(block.id, !block.pinned) }
                     }.focused($focused, equals: .pin)
                     IconButton(symbol: "doc.on.doc", name: "Copy block", size: 23) {
@@ -384,14 +389,24 @@ private struct BookBlock: View {
             if code {
                 Rectangle().fill(Theme.line).frame(height: 1)
                 if editing {
-                    NotebookEditor(desk: desk, item: id, value: block.body, prompt: "Code", code: true)
+                    NotebookEditor(desk: desk, item: id, value: block.body, prompt: "Code", code: true, initial: reading)
                 } else { text }
             }
-            if !editing, block.body.unicodeScalars.count > 4000, expanded == nil, block.kind != .image {
-                Button("Show all") { desk.perform { expanded = try desk.store.block(block.id)?.body } }.buttonStyle(.plain).font(Theme.smallStrong).foregroundStyle(accent.color)
+            if !editing, block.body.unicodeScalars.count > NotebookText.size, block.kind != .image {
+                HStack {
+                    if reading?.hasPrevious == true { Button("Previous part") { reading?.previous() } }
+                    if reading?.hasNext != false {
+                        Button("Next part") {
+                            desk.perform {
+                                if reading == nil, let full = try desk.store.block(block.id) { reading = NotebookText(full.body) }
+                                reading?.next()
+                            }
+                        }
+                    }
+                }.buttonStyle(.plain).font(Theme.smallStrong).foregroundStyle(accent.color)
             }
         }
-        .onChange(of: desk.store.notebookVersion) { expanded = nil }
+        .onChange(of: desk.store.notebookVersion) { reading = nil }
         .padding(.trailing, 8)
         .padding([.leading, .vertical], code ? 8 : 0)
         .background(code ? Theme.raised : .clear, in: .rect(cornerRadius: Theme.corner))
@@ -400,7 +415,7 @@ private struct BookBlock: View {
     }
 
     private var text: some View {
-        let display = expanded ?? String(block.body.prefix(4000))
+        let display = reading?.part ?? String(block.body.prefix(NotebookText.size))
         return Button { desk.edit(.block(block.id)) } label: {
             Group {
                 if display.isEmpty { Text(block.kind == .code ? "Code" : "Text").foregroundStyle(Theme.ink3) }
@@ -414,29 +429,44 @@ private struct BookBlock: View {
 private struct NotebookEditor: View {
     let desk: NotebookDesk, item: NotebookItem, value: String, prompt: String
     var code = false
+    var initial: NotebookText?
     @Environment(\.accent) private var accent
-    @State private var text = ""
+    @State private var text = NotebookText()
     @State private var settled = false
     @FocusState private var focused: Bool
 
+    private var isBlock: Bool { if case .block = item { true } else { false } }
+
     var body: some View {
-        Field(prompt, text: Binding(get: { text }, set: { text = $0; desk.stage($0, for: item) }), axis: .vertical)
-            .textFieldStyle(.plain).font(code ? Theme.code : Theme.body).focused($focused).keepsText(text, when: focused)
+        Field(desk.newTitle == item ? value : prompt, text: Binding(get: { text.part }, set: {
+            guard $0 != text.part else { return }
+            text.replace($0)
+            desk.stage(text.whole, for: item)
+        }), axis: .vertical)
+            .textFieldStyle(.plain).font(code ? Theme.code : Theme.body).focused($focused)
+            .keepsText(isBlock ? text.part : "", when: focused)
             .lineLimit((code ? 4 : 1)...14).padding(code ? 0 : 6).background(Theme.raised, in: .rect(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(code ? .clear : focused ? accent.color : Theme.line))
             .onAppear {
-                if let draft = desk.model?.unsaved[item.key] { text = draft.text }
+                if let draft = desk.model?.unsaved[item.key] { text = NotebookText(draft.text) }
                 else if case .block(let id) = item {
                     if !desk.perform({
                         guard let full = try desk.store.block(id) else { throw CheckProblem("That block is no longer here.") }
-                        text = full.body
+                        if let initial, initial.whole == full.body { text = initial }
+                        else { text = NotebookText(full.body) }
                     }) { desk.finishEditing(item) }
-                } else { text = value }
+                } else if desk.newTitle != item { text = NotebookText(value) }
             }
             .onSubmit { desk.finishEditing(item) }
             .onExitCommand { desk.finishEditing(item, cancel: true) }
             .onChange(of: focused) { if !focused, settled { desk.finishEditing(item) } }
             .takesFocus($focused) { settled = true }
             .onDisappear { desk.finishEditing(item) }
+        if text.hasPrevious || text.hasNext {
+            HStack {
+                if text.hasPrevious { Button("Previous part") { text.previous(); focused = true } }
+                if text.hasNext { Button("Next part") { text.next(); focused = true } }
+            }.buttonStyle(.plain).font(Theme.smallStrong).foregroundStyle(accent.color)
+        }
     }
 }
