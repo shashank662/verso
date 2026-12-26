@@ -807,10 +807,11 @@ public enum GitHubTool {
         return answer.status == 0 && !answer.timedOut && token.wholeMatch(of: /[A-Za-z0-9_.\-]{16,}/) != nil ? token : nil
     }
 
-    private static let questions = Questions()
+    static let questions = Questions()
+    struct TimedOut: Error {}
 
     public static func token(for host: String, user: String? = nil) async -> String? {
-        await questions.token(host, user: user)
+        try? await questions.token(host, user: user)
     }
 
     /// Accounts that a company manages end in an underscore and its short name.
@@ -819,21 +820,22 @@ public enum GitHubTool {
     }
 
     /// Two accounts on one host take turns. A caller can leave, but gh may be replacing a credential.
+    /// If gh never ends, this host waits until Verso starts again.
     actor Questions {
         private struct Request {
             let user: String?
-            var listeners = [UUID: AsyncStream<String>.Continuation]()
+            var listeners = [UUID: AsyncStream<String?>.Continuation]()
         }
         private var queue = [String: [Request]]()
         private let tool: String
         init(tool: String = "gh") { self.tool = tool }
         var waiting: Int { queue.values.flatMap { $0 }.reduce(0) { $0 + $1.listeners.count } }
 
-        func token(_ host: String, user: String?, patience: Duration = .seconds(20)) async -> String? {
+        func token(_ host: String, user: String?, patience: Duration = .seconds(20)) async throws -> String? {
             guard !Task.isCancelled, host.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9.\-]*(?::[0-9]+)?/) != nil,
                   user.map(GitHubTool.valid) ?? true else { return nil }
             let host = host.lowercased(), id = UUID()
-            let (answers, listener) = AsyncStream<String>.makeStream()
+            let (answers, listener) = AsyncStream<String?>.makeStream()
             if let i = queue[host]?.firstIndex(where: { $0.user == user }) {
                 queue[host]?[i].listeners[id] = listener
             } else {
@@ -849,7 +851,8 @@ public enum GitHubTool {
                 if let i = queue[host]?.firstIndex(where: { $0.user == user }) { queue[host]?[i].listeners[id] = nil }
             }
             for await answer in answers { return Task.isCancelled ? nil : answer }
-            return nil
+            try Task.checkCancellation()
+            throw TimedOut()
         }
 
         private func start(_ host: String) {
@@ -860,7 +863,7 @@ public enum GitHubTool {
                 let token = GitHubTool.token(in: answer)
                 guard let finished = queue[host]?.removeFirst() else { return }
                 for listener in finished.listeners.values {
-                    if let token { listener.yield(token) }
+                    listener.yield(token)
                     listener.finish()
                 }
                 while queue[host]?.first?.listeners.isEmpty == true { queue[host]?.removeFirst() }

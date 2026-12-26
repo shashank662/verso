@@ -93,7 +93,7 @@ struct PinDeskTests {
 }
 
 extension PinDeskTests {
-    @Test(arguments: ["pins", "people", "list", "search", "watch", "saved", "echo"])
+    @Test(arguments: ["pins", "people", "list", "search", "watch", "saved", "echo", "offline", "wait"])
     func aRenewedSignInKeepsTheSameLists(_ operation: String) async throws {
         let home = Home(root: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
         defer { try? FileManager.default.removeItem(at: home.root) }
@@ -121,7 +121,10 @@ extension PinDeskTests {
             sent.withLock { $0.append(token) }
             func reply(_ body: String) -> FetchReply { FetchReply(status: 200, body: Data(body.utf8)) }
             if address.contains("search/issues") { return reply(#"{"items":[]}"#) }
-            if token == "gho_old" { return FetchReply(status: 401, body: Data()) }
+            if token == "gho_old" {
+                return FetchReply(status: 401, body: Data(), retryAfter: operation == "wait" ? 60 : nil)
+            }
+            if operation == "offline" { throw FetchFailure.offline }
             if address.hasSuffix("/user") { return reply(#"{"login":"sam"}"#) }
             if address.contains("user/repos") { return reply("[]") }
             if operation == "echo" { return reply(#"{"workflow_runs":[],"message":"ghu%5Fnew"}"#) }
@@ -138,6 +141,15 @@ extension PinDeskTests {
         case "people": await desk.people(account); #expect(desk.peopleProblem(account) == nil)
         case "list": await desk.load(key); #expect(desk.lists[key] != nil && desk.lists[key]?.problem == nil)
         case "search": await desk.load(key, text: "book"); #expect(desk.search?.text == "book" && desk.search?.list.problem == nil)
+        case "offline", "wait":
+            await look()
+            #expect(desk.problem(now: fixed) == Pin.Problem.away.words(on: .github))
+            #expect(secrets.headers(for: id, at: server) == GitHub.headers("gho_old"))
+            desk.clock = { fixed + 120 }
+            desk.look(automatically: true)
+            while desk.asking { await Task.yield() }
+            #expect(calls.withLock { $0.count } == 2)
+            return
         case "saved":
             secrets.set(GitHub.headers("ghu_new"), for: id, at: server)
             await look()
@@ -146,7 +158,7 @@ extension PinDeskTests {
             return
         case "watch":
             let watch = try #require(store.watches.first)
-            #expect(await engine.github.renew(watch, refused: "gho_old", manual: false, get: desk.get) == "ghu_new")
+            #expect(try await engine.github.renew(watch, refused: "gho_old", manual: false, get: desk.get) == "ghu_new")
         case "echo":
             await look()
             #expect(desk.state(pin) == nil && desk.problem(now: fixed) == Pin.Problem.away.words(on: .github))

@@ -113,7 +113,7 @@ public struct Checker: Sendable {
         guard GitHub.isServer(server) else { return .unreadable("That isn’t a web address") }
         // Pins only need to know that the server is away. A watch can also tell when the Mac is offline.
         let failure = Mutex<(any Error)?>(nil)
-        let source = GitHub.Source(server: server, token: token) { address, headers in
+        let get: Pin.Source.Get = { address, headers in
             do { return try await fetcher.get(address, headers: headers) }
             catch {
                 // A missing job list is retried separately from the rest of the watch.
@@ -121,16 +121,20 @@ public struct Checker: Sendable {
                 throw error
             }
         }
+        let source = GitHub.Source(server: server, token: token, get: get)
         do { return .found(try await source.look(known.github, now: .now, known: known.seenItems, comments: enabled).finding) }
         catch {
             if error == .signIn {
                 guard let signIn else { return .unreadable(error.rawValue) }
-                if retry { await signIn.github.failed(signIn.watch) }
-                else if let next = await signIn.github.renew(signIn.watch, refused: token, manual: signIn.manual, get: { try await fetcher.get($0, headers: $1) }),
-                        !Task.isCancelled {
-                    return try await github(server, GitHub.headers(next), known, enabled, retry: true)
+                if retry { await signIn.github.failed(signIn.watch); return .unreadable(error.rawValue) }
+                let next: String?
+                do { next = try await signIn.github.renew(signIn.watch, refused: token, manual: signIn.manual, get: get) }
+                catch {
+                    if let reason = failure.withLock({ $0 }) { throw reason }
+                    return .down("GitHub didn’t answer", retryAfter: (error as? GitHubSignIn.Unavailable)?.retryAfter)
                 }
-                return .unreadable(error.rawValue)
+                guard let next, !Task.isCancelled else { return .unreadable(error.rawValue) }
+                return try await github(server, GitHub.headers(next), known, enabled, retry: true)
             }
             if error == .refused { return .unreadable("GitHub doesn’t accept its token any more") }
             // Discussions have their own retry queue. A failed transfer matters here only if the look itself failed.

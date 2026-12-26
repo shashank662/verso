@@ -117,19 +117,23 @@ final class PinDesk {
         return source
     }
 
-    private func renew(_ watch: Watch, _ source: any PinSource, manual: Bool = false, retry: Bool) async -> Bool {
-        guard let source = source as? GitHub.Source, let server = watch.pinServer, let key = account(server), key.id == watch.id else { return false }
-        if retry { github.failed(watch); return false }
-        return await github.renew(watch, refused: source.token, manual: manual, get: fetch(key)) != nil
+    /// No problem left means we can repeat the question once.
+    private func renew(_ watch: Watch, _ source: any PinSource, manual: Bool = false, retry: Bool) async -> Pin.Problem? {
+        guard let source = source as? GitHub.Source, let server = watch.pinServer, let key = account(server), key.id == watch.id else { return .away }
+        if retry { github.failed(watch); return .signIn }
+        do { return try await github.renew(watch, refused: source.token, manual: manual, get: fetch(key)) == nil ? .signIn : nil }
+        catch { return .away }
     }
 
     private func look(_ pins: [Pin], on watch: Watch, manual: Bool, retry: Bool = false) async -> Pin.Answers {
         guard let source = await source(watch) else { return [:] }
-        let answers = await source.look(pins)
-        if answers.values.contains(where: { if case .failure(.signIn) = $0 { true } else { false } }),
-           await renew(watch, source, manual: manual, retry: retry) {
+        var answers = await source.look(pins)
+        let refused = answers.keys.filter { if case .failure(.signIn) = answers[$0] { true } else { false } }
+        guard !refused.isEmpty else { return answers }
+        guard let problem = await renew(watch, source, manual: manual, retry: retry) else {
             return await look(pins, on: watch, manual: manual, retry: true)
         }
+        for pin in refused { answers[pin] = .failure(problem) }
         return answers
     }
 
@@ -268,8 +272,11 @@ final class PinDesk {
             directory.people = try await source.people()
             directory.problem = directory.people?.me?.username.isEmpty == false ? nil : .away
         } catch {
-            if error == .signIn, current(key), await renew(watch, source, retry: retry) { return await people(key, retry: true) }
             directory.problem = error
+            if error == .signIn, current(key) {
+                directory.problem = await renew(watch, source, retry: retry)
+                if directory.problem == nil { return await people(key, retry: true) }
+            }
         }
         guard current(key) else { return }
         directory.read = clock()
@@ -314,7 +321,10 @@ final class PinDesk {
             }
         } catch { next.problem = error }
         guard current(account) else { return }
-        if next.problem == .signIn, await renew(watch, source, retry: retry) { return await load(key, text: text, retry: true) }
+        if next.problem == .signIn {
+            next.problem = await renew(watch, source, retry: retry)
+            if next.problem == nil { return await load(key, text: text, retry: true) }
+        }
         guard current(account) else { return }
         next.read = clock()
         if text.isEmpty { lists[key] = next } else { search = (key, text, next) }
