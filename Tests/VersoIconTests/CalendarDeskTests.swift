@@ -40,7 +40,7 @@ private struct Seeded: RandomNumberGenerator {
         prefs.calendarChoices.accounts = ["own": .init(Source.own, .personal, saysEverything: true), "job": .init(Source.job, .work, saysEverything: true)]
         (desk.source, desk.clock) = (source, { [unowned self] in now })
     }
-    deinit { try? FileManager.default.removeItem(at: home.root) }
+    isolated deinit { desk.stop(); try? FileManager.default.removeItem(at: home.root) }
 
     private func at(_ time: String) -> Date { Due(text: time)!.date(calendar: store.calendar) }
     private func event(_ title: String, _ when: String, in account: CalendarAccount = Source.own) -> CalendarEvent {
