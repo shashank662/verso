@@ -1,9 +1,62 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import VersoCore
 
 @MainActor @Suite("Asking gh for a sign-in")
 final class GitHubToolTests: HomeTest {
+    private func script() throws -> String {
+        try """
+        #!/bin/sh
+        cd "$(dirname "$0")"
+        touch started
+        while [ ! -f release ]; do sleep 0.05; done
+        echo warning >&2 || exit 1
+        echo gho_justForTesting || exit 1
+        touch finished
+        """.write(to: file("gh"), atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file("gh").path)
+        return file("gh").path
+    }
+
+    @Test(arguments: [true, false])
+    func noDeadlineAndNoCancellationReachTheCommand(cancel: Bool) async throws {
+        let tool = try script(), advanced = Mutex(false), seen = Mutex(false)
+        let work = Task {
+            await Shell.finish(tool, []) {
+                if advanced.withLock({ $0 }) { seen.withLock { $0 = true }; return 30_000_000_000 }
+                return 0
+            }
+        }
+        defer { try? Data().write(to: file("release")) }
+        await eventually("gh started") { FileManager.default.fileExists(atPath: file("started").path) }
+        if cancel { work.cancel() }
+        else {
+            advanced.withLock { $0 = true }
+            await eventually("the old deadline passed") { seen.withLock { $0 } }
+        }
+        try Data().write(to: file("release"))
+        let result = await work.value
+        #expect(result.status == 0 && !result.timedOut)
+        #expect(FileManager.default.fileExists(atPath: file("finished").path))
+    }
+
+    @Test func quittingClosesBothPipesWhileGhStillHasSomethingToSay() async throws {
+        let process = Process(), out = Pipe(), err = Pipe()
+        process.executableURL = URL(filePath: "/bin/zsh")
+        process.arguments = Shell.finishArguments(try script(), [])
+        process.standardOutput = out
+        process.standardError = err
+        try process.run()
+        defer { try? Data().write(to: file("release")) }
+        await eventually("gh started") { FileManager.default.fileExists(atPath: file("started").path) }
+        try out.fileHandleForReading.close()
+        try err.fileHandleForReading.close()
+        try Data().write(to: file("release"))
+        await eventually("gh ended") { !process.isRunning }
+        #expect(FileManager.default.fileExists(atPath: file("finished").path))
+    }
+
     @Test(arguments: [false, true])
     func leavingDoesNotEndTheCommand(cancel: Bool) async throws {
         try """
