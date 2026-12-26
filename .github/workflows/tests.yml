@@ -14,14 +14,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  hello:
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    steps:
-      - run: uname -a
   tests:
-    runs-on: macos-26
-    timeout-minutes: 30
+    # An Intel Mac: whoever changes Verso has an Apple chip on the desk.
+    runs-on: macos-26-intel
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
