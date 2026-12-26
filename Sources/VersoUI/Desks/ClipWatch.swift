@@ -137,9 +137,13 @@ final class ClipWatch {
         timer = tick
     }
 
+    /// Use the existing wake-up for housekeeping, even when nothing was copied.
+    @ObservationIgnored var onPoll: (Date) -> Void = { _ in }
+
     func poll() {
         // Keep at most four snapshots while ImageIO is busy. Leave the next change for the first free slot.
         guard timer != nil, queued < 4 else { return }
+        onPoll(now())
         let count = board.changeCount
         guard count != seen || state != .watching else { return }
         let permission = access()
@@ -200,6 +204,23 @@ final class ClipWatch {
     }
 
     private func ignores(_ id: String?) -> Bool { id.map { excluded.contains($0.lowercased()) } ?? false }
+
+    /// An explicit paste is allowed even when keeping a history is off. Private items still stay private.
+    func picture(excluding apps: Set<String>) -> Data? {
+        guard isHere() else { return nil }
+        let count = board.changeCount
+        guard let types = board.types, Self.safe(types.filter { $0 != Self.marker }),
+              let items = board.pasteboardItems, items.count == 1, let item = items.first,
+              Self.safe(item.types.filter { $0 != Self.marker }),
+              let type = Self.pictures.first(where: item.types.contains) else { return nil }
+        if item.types.contains(Self.source) {
+            guard let data = item.data(forType: Self.source), data.count <= 512,
+                  let source = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !apps.contains(source.lowercased()) else { return nil }
+        }
+        guard let data = item.data(forType: type), data.count <= Copied.pictureLimit, count == board.changeCount else { return nil }
+        return data
+    }
 
     /// The caller knows which row to move. Never trust another program to supply a row id.
     func put(_ item: NSPasteboardItem, moveToTop: @escaping () -> Void) -> Bool {
