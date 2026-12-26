@@ -372,7 +372,15 @@ public final class WatchEngine {
 
     /// Only an explicit request can interrupt a day off. Saving a watch still waits for its turn.
     public func checkNow(_ id: Int) { request(id, manual: true) }
-    public func checkAfterSave(_ id: Int) { request(id, manual: false) }
+    /// A new sign-in is tried out at once, also on a day off. Only a good check tells whose it is.
+    public func checkAfterSave(_ id: Int, newSignIn: Bool = false) {
+        if newSignIn {
+            // Whatever is under way still asks with the old one.
+            running.removeValue(forKey: id)?.work.cancel()
+            queue.removeAll { $0.id == id }
+        }
+        request(id, manual: newSignIn)
+    }
 
     private func request(_ id: Int, manual: Bool) {
         guard isActive, let watch = store.watches.first(where: { $0.id == id }), !watch.paused, !watch.source.isInstant,

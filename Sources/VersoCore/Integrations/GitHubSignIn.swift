@@ -5,11 +5,12 @@ import Foundation
 package final class GitHubSignIn {
     private let store: Store, secrets: any Secrets
     var ask: @Sendable (String, String?) async throws -> String? = { try await GitHubTool.questions.token($0, user: $1) }
-    var now: () -> ContinuousClock.Instant = { .now }
-    private var later = [Int: (version: Int, until: ContinuousClock.Instant)]()
+    /// Sleep doesn't count: the network is often not back yet when the Mac wakes up.
+    var now: () -> SuspendingClock.Instant = { .now }
+    private var later = [Int: (version: Int, until: SuspendingClock.Instant)]()
     private var pending = [Connection: Task<String?, Error>]()
     /// Since when gh has had nothing to offer. One bad answer can be the network it renews over.
-    private var silent = [Connection: ContinuousClock.Instant]()
+    private var silent = [Connection: SuspendingClock.Instant]()
     package private(set) var revision = [Int: Int]()
 
     init(_ store: Store, _ secrets: any Secrets) { (self.store, self.secrets) = (store, secrets) }
@@ -51,11 +52,12 @@ package final class GitHubSignIn {
     }
 
     package func renew(_ watch: Watch, refused token: String, manual: Bool, get: @escaping Pin.Source.Get) async throws -> String? {
-        let key = Connection(watch), id = watch.id, user = key.user
+        let key = Connection(watch), id = watch.id
         guard !Task.isCancelled, Self.fromGh(token), watch.hasHeaders, current(key),
               case .github(let server, _) = watch.source, GitHub.isServer(server),
               let url = Fetcher.webURL(server), let name = url.host(),
-              user.map(GitHubTool.valid) ?? true else { return nil }
+              // gh may have another account by now. Without a name to ask for, somebody has to connect it again.
+              let user = key.user, GitHubTool.valid(user) else { return nil }
         if let work = pending[key] {
             let answer = try await work.value
             return current(key) && answer != token ? answer : nil
@@ -83,15 +85,13 @@ package final class GitHubSignIn {
                 try nothing(watch, key, final: manual && !isBusy)
                 return nil
             }
-            if let user {
-                let source = GitHub.Source(server: server, token: replacement, get: get)
-                do throws(Pin.Problem) {
-                    let login = try await source.account(nil)
-                    guard login.lowercased() == user.lowercased() else { failed(watch); return nil }
-                } catch {
-                    if error.isRefusal { failed(watch); return nil }
-                    throw Unavailable(retryAfter: await source.retryAfter)
-                }
+            let source = GitHub.Source(server: server, token: replacement, get: get)
+            do throws(Pin.Problem) {
+                let login = try await source.account(nil)
+                guard login.lowercased() == user.lowercased() else { failed(watch); return nil }
+            } catch {
+                if error.isRefusal { failed(watch); return nil }
+                throw Unavailable(retryAfter: await source.retryAfter)
             }
             guard current(key) else { return nil }
             let saved = await Task.detached(priority: .utility) { [secrets] in

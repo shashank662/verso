@@ -10,7 +10,7 @@ public struct Checker: Sendable {
     public let wispr: URL
     public let notion: Notion
     private let mailbox: any MailLine
-    var signIn: (github: GitHubSignIn, watch: Watch, manual: Bool)?
+    package var signIn: (github: GitHubSignIn, watch: Watch, manual: Bool)?
 
     /// The addresses, the folder and the way to the mail can lead to something made up in tests.
     public init(fetcher: Fetcher = Fetcher(), priceHost: String = "https://query1.finance.yahoo.com",
@@ -128,6 +128,7 @@ public struct Checker: Sendable {
             return .found(finding)
         }
         catch {
+            if error.isRefusal, let wait = await source.retryAfter { return .down("GitHub didn’t answer", retryAfter: wait) }
             if error == .signIn {
                 guard let signIn else { return .unreadable(error.rawValue) }
                 if retry { await signIn.github.failed(signIn.watch); return .unreadable(error.rawValue) }

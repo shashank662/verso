@@ -226,6 +226,47 @@ final class WatchSetupTests {
         #expect(store.watches.first?.headerVersion == watch.headerVersion + 1)
     }
 
+    @Test func anOlderEditNeverMixesTwoAccounts() async throws {
+        func draft(_ who: String, _ password: String) -> WatchDraft {
+            var draft = WatchDraft(kind: .mail)
+            (draft.target, draft.token) = (who + "@gmail.com", password)
+            return draft
+        }
+        #expect(await model.save(draft("alice", "aaaaaaaaaaaaaaaa")))
+        let watch = try #require(store.watches.first)
+        let alices = try #require(await model.headers(of: watch))
+        var older = WatchDraft(watch, headers: alices), other = older
+        (other.target, other.token) = ("bob@gmail.com", "bbbbbbbbbbbbbbbb")
+        #expect(await model.save(other))
+        older.name = "Renamed"
+        #expect(await model.save(older))
+        let saved = try #require(store.watches.first)
+        #expect(saved.source == watch.source)
+        #expect(await model.headers(of: saved) == alices)
+    }
+
+    /// Gmail and Notion have one address for everybody.
+    @Test(arguments: [(WatchSource.github(server: "https://work.example"), true), (.gitlab(server: "https://work.example"), true),
+                      (.notion(.init(person: "alice", personalToken: true, databases: [])), false), (.mail(address: "alice@gmail.com", picks: .init()), false), (.site(url: "https://work.example"), false)])
+    func onlyAForgeTellsByItsAddressWhatATokenIsFor(_ source: WatchSource, _ fits: Bool) {
+        let opened = WatchDraft.Opened(headers: ["a": "b"], version: 1)
+        #expect(opened.fits(Watch(id: 1, name: "", source: source, rule: .everything, headerVersion: 2), source) == fits)
+        #expect(opened.fits(Watch(id: 1, name: "", source: source, rule: .everything, headerVersion: 1), source))
+    }
+
+    @Test func anOlderEditKeepsTheTokenOfAReconnect() async throws {
+        var draft = WatchDraft(kind: .github)
+        draft.token = "gho_old"
+        #expect(await model.save(draft))
+        let watch = try #require(store.watches.first)
+        var older = WatchDraft(watch, headers: draft.headers)
+        #expect(await model.watch(.github, server: draft.target, token: "gho_new"))
+        older.name = "Renamed"
+        #expect(await model.save(older))
+        #expect(await model.headers(of: watch) == GitHub.headers("gho_new"))
+        #expect(store.watches.first?.name == "Renamed" && store.watches.first?.headerVersion == watch.headerVersion + 1)
+    }
+
     @Test func aWatchWhoseTokenIsGoneCanBeSavedWithoutOne() async throws {
         var draft = WatchDraft(kind: .site)
         draft.target = "https://work.example"
