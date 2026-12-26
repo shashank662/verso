@@ -8,6 +8,8 @@ struct CodeTests {
             ("https://api.example.org:8080/quiz?a=1&b=2\n", .link), ("http://localhost/test", .link),
             ("kubectl get pods -n quiz | grep Running", .code(.shell)), ("git status --short", .code(.shell)),
             ("kubectl rollout restart deployment/quiz", .code(.shell)),
+            ("cat src/main.swift | grep func", .code(.shell)), ("make clean && make", .code(.shell)),
+            ("class Example:\n    pass", .code(.python)), ("- name: one\n  port: 80", .code(.yaml)),
             ("#!/bin/zsh\nset -eu", .code(.shell)), ("curl -L https://example.org", .code(.shell)),
             ("const names = users.map(u => u.name);", .code(.javascript)), ("console.log('ready')", .code(.javascript)),
             ("export interface User { name: string }", .code(.typescript)), ("const id: number = 42", .code(.typescript)),
@@ -31,6 +33,8 @@ struct CodeTests {
         for text in [
             "git push is failing for me", "docker build is broken again", "npm install fails on my machine",
             "Select the best from below", "Create table reservations (5 people) for Friday", "class of 2020:",
+            "make well-known changes to the plan", "cat and/or dog food", "make dinner & drinks for six",
+            "class notes:\nbring them tomorrow", "- milk: 2\n- eggs: 12",
             "to: Anna\nsubject: lunch",
             "git push was rejected", "git status is slow", "git clone failed", "git pull has stopped working",
             "docker run is stuck", "docker compose was updated", "docker build fails", "docker logs are missing today",

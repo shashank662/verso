@@ -87,7 +87,7 @@ Keep text, code and pictures on pages, grouped into chapters and books. Pin a bl
 
 **Keep what I copy** starts off. Turn it on in Notebook and choose **Always Allow** when macOS asks to paste from other apps. Click a copy to use it again, pin it or choose **To book…**. Pause for an hour, exclude apps or clear unpinned copies whenever you like.
 
-Copies stay on this Mac, out of Ask and iPhone alerts. Passwords marked as private and well-known kinds of keys are skipped. Verso also skips temporary copies and excludes Passwords and Keychain Access to start with. Unpinned copies stay out of daily backups and leave after seven days or 200 copies, whichever comes first. Change both limits in **Settings → Notebook**. Pictures in that list share 500 MB. Pins and books are saved with your other notes in daily backups.
+Copies stay on this Mac, out of Ask and iPhone alerts. Passwords marked as private and well-known kinds of keys are skipped. Verso also skips temporary copies and excludes Passwords and Keychain Access to start with. Unpinned copies stay out of daily backups and leave after seven days or 200 copies, whichever comes first. Change both limits in **Settings → Notebook**. Pictures in that list share 500 MB. Daily backups include what you write in books and pins. Their pictures stay in `Notebook/` and need a separate backup.
 
 ### If you lead a team
 
@@ -211,6 +211,8 @@ Your codes for Pushover and the key are kept in the login Keychain, like the tok
 | | |
 |---|---|
 | `verso.sqlite` | Everything written down |
+| `Notebook/` | Pictures in books and pins |
+| `Clipboard/` | Unpinned copies and their pictures |
 | `Voice/` | Recordings, as ordinary `.m4a` files |
 | `Backups/` | One copy a day, the last seven |
 | `Icon/` | Your own characters and animations |

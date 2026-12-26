@@ -29,8 +29,8 @@ public enum CodeKind: Equatable, Sendable {
         for line in lines {
             if line.contains(/^(?:#!.*\b(?:ba|z|k)?sh\b|\$ [a-zA-Z.\/]|sudo \S+ [-.\/]|export \w+=)/) ||
                 line.contains(/^(?:kubectl|docker|npm|pnpm|yarn|brew|git|pip3?|systemctl|terraform|helm) (?:-|get|apply|rollout|describe|logs|run|build|install|push|pull|clone|commit|add|diff|status|checkout|switch|fetch|init|start|test|exec|compose|ps|restart|plan)\b(?:$| (?!is\b|was\b|has\b|failed\b|fails\b|does\b|can\b|will\b|for\b|the\b|a\b)(?:\S+|(?:origin|restart|status|undo|history|apply|get) [\w.\/:-]+|.*(?: --?[\w-]+|[|&]|\S\/\S).*)$)/) ||
-                line.contains(/^(?:curl|ssh|rsync|chmod|grep|make|cd|ls|cat|echo) (?:[-.\/"'$~]|\S+ [|&]|\w+[-.\/:])/) { return .code(.shell) }
-            if line.contains(/^(?:#!.*\bpython\d*|(?:async )?def \w+\s*\(|class [a-zA-Z_]\w*(?:\([^)]*\))?:\s*$|from [.\w]+ import |import \w+ as |print\(|if __name__ ==)/) { return .code(.python) }
+                line.contains(/^(?:curl|ssh|rsync|chmod|grep|make|cd|ls|cat|echo) (?:[-.\/"'$~]|\S+ (?:\||&&)|\w+[-.\/:]\S*(?:$| (?:-|[|>]|&&)))/) { return .code(.shell) }
+            if line.contains(/^(?:#!.*\bpython\d*|(?:async )?def \w+\s*\(|class (?:[A-Z_]\w*|\w+\([^)]*\)):\s*$|from [.\w]+ import |import \w+ as |print\(|if __name__ ==)/) { return .code(.python) }
             if line.contains(/^(?:(?:pub |async |unsafe )*fn \w+\s*[(<]|(?:pub )?use \w+::|let mut \w+|(?:println|vec)!\()/) { return .code(.rust) }
             if line.contains(/^(?:package main$|func (?:\(.+?\) )?\w+\([^)]*\)\s*(?:[\w*\[\]]+\s*)?\{|(?:\w+, )?\w+ := |fmt\.Print)/),
                !line.contains(":") || line.contains(":=") { return .code(.go) }
@@ -45,7 +45,8 @@ public enum CodeKind: Equatable, Sendable {
             }
             if line.contains(/^(?:- )?[a-z_][\w.-]*:(?:\s|$)/) {
                 keys += 1
-                if line.contains(/:(?:$| +(?:true|false|null|\d+|[\[{"'].*)$)/) || line.hasPrefix("- ") { structured = true }
+                if line.contains(/:(?:$| +(?:true|false|null|[\[{"'].*)$)/) ||
+                    (!line.hasPrefix("- ") && line.contains(/: +\d+$/)) { structured = true }
             }
         }
         if sample.contains(/^[.#@a-zA-Z][\w.:# >,+~-]*\{\s*[-\w]+\s*:\s*[^}]+[;}]/) { return .code(.css) }
