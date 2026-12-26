@@ -212,6 +212,9 @@ extension Drive {
         book.update(edit) { $0.title = "First draft"; $0.calendar = "office"; $0.notes = "文字" }
         model.flush()
         await eventually("a refused change keeps every field") { edit.failure == .rejected && edit.fields.notes == "文字" && mac.entries.last == added }
+        model.choose(.calendar, on: false)
+        expect(model.confirming == nil && model.tabs.contains(.calendar) && edit.dirty, "a refused save needs attention before switching off")
+        model.confirming = nil
         mac.refuses = false
         model.store.problem = nil
         book.save(edit, span: .one)
@@ -231,6 +234,8 @@ extension Drive {
         let current = mac.entries[6]
         book.delete(current, span: .one, model: model)
         expect(book.hidden(current) && mac.entries.contains(current), "the row disappears before the calendar changes")
+        model.choose(.calendar, on: false)
+        expect(model.confirming == nil && model.tabs.contains(.calendar) && model.store.problem == nil && book.hidden(current), "Undo survives an attempt to switch off")
         await hands.click("Undo")
         expect(!book.hidden(current) && mac.entries.contains(current), "Undo needs no write")
         mac.refuses = true
@@ -282,8 +287,12 @@ extension Drive {
         model.setFeature(.calendar, on: false)
         expect(!model.tabs.contains(.calendar) && !model.captureKinds.contains(.event), "Calendar can be hidden")
         model.setFeature(.calendar, on: true)
-        book.delete(sample, span: .one, model: model)
-        expect(await book.finish(byHand: true) && !mac.entries.contains(sample), "quit waits for the undoable delete")
+        controller.showPanel(.calendar)
+        await desk.look()
+        guard let reopened = mac.entries.first(where: { $0.editable && model.eventPrivacy.searchable.contains($0.account) }) else { return expect(false, "an editable event after reopening") }
+        book.delete(reopened, span: .one, model: model)
+        expect(book.hidden(reopened) && book.isNotice(model.toast?.id), "the live event is waiting for Undo")
+        expect(await book.finish(byHand: true) && !mac.entries.contains(reopened), "quit waits for the undoable delete")
         mac.removalDelay = .milliseconds(350)
         if let slow = mac.entries.first {
             book.delete(slow, span: .one, model: model)

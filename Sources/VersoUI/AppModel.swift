@@ -43,7 +43,7 @@ public final class AppModel {
     }
     var confirming: Feature?
     var featuresRequest = 0
-    var hasWatchDraft: Bool { editingWatch != watchBefore || interrupted != nil }
+    var hasWatchDraft: Bool { editingWatch != nil && editingWatch != watchBefore || interrupted != nil }
     @ObservationIgnored var featureChanged: (Feature, Bool) -> Void = { _, _ in }
     @ObservationIgnored var savedWhileOff: (Feature) -> Void = { _ in }
     var tabOrder: [Tab] {
@@ -121,7 +121,13 @@ public final class AppModel {
         guard let first = kinds.first else { return }
         if !captureDraft.isEmpty {
             guard !kinds.contains(captureKind) else { return }
-            savedCaptures[captureKind.rawValue] = captureDraft
+            // Someone can change the kind on another half-written capture while this one is parked.
+            let key = captureKind.rawValue
+            if let previous = savedCaptures[key], !previous.isEmpty {
+                let both = previous + "\n\n" + captureDraft
+                guard store.accepts(both, as: "draft") else { return }
+                savedCaptures[key] = both
+            } else { savedCaptures[key] = captureDraft }
             captureDraft = ""
         }
         if let waiting = kinds.first(where: { savedCaptures[$0.rawValue] != nil }) {

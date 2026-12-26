@@ -104,7 +104,7 @@ private struct CalendarAccounts: View {
 }
 
 /// When work is.
-private struct WorkHours: View {
+struct WorkHours: View {
     let model: AppModel
 
     var body: some View {
@@ -122,6 +122,7 @@ private struct WorkHours: View {
                     .accessibilityLabel(calendar.standaloneWeekdaySymbols[day - 1])
             }
         }
+        SettingRow(title: "On days off", note: "The earliest time for personal alerts.") { DayTime(name: "Days off start", minutes: $prefs.calendarChoices.free, calendar: model.calendar) }
     }
 }
 
@@ -132,7 +133,6 @@ private struct HowEarly: View {
     var body: some View {
         @Bindable var prefs = model.prefs
         let choices = prefs.calendarChoices
-        SettingRow(title: "On days off", note: "The earliest time for personal alerts.") { DayTime(name: "Days off start", minutes: $prefs.calendarChoices.free, calendar: model.calendar) }
         VStack(alignment: .leading, spacing: 6) {
             Text("Birthdays and anniversaries").font(Theme.body)
             FlowLayout(spacing: 6) {

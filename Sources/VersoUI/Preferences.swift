@@ -312,11 +312,19 @@ public final class Preferences {
     private(set) var disabled: Set<Feature>
     func isOn(_ feature: Feature) -> Bool { !disabled.contains(feature) }
 
+    /// A script can write every few minutes, also across restarts. One offer per off period is enough.
+    func offerOnce(_ feature: Feature) -> Bool {
+        let key = "features.offered.\(feature.rawValue)"
+        guard !isOn(feature), store.setting(key) == nil else { return false }
+        return store.setTogether([(key, "1")])
+    }
+
     func setFeature(_ feature: Feature, on: Bool) -> Bool {
         var next = disabled
         if on { next.remove(feature) } else { next.insert(feature) }
         guard let value = encoded(next.map(\.rawValue).sorted()) else { return false }
         var changes: [(String, String?)] = [("features.off", value)]
+        if on { changes.append(("features.offered.\(feature.rawValue)", nil)) }
         if on, feature == .watch { changes.append(WatchEngine.quietStart(for: store.watches)) }
         let now = Date.now
         if on, feature == .reminders { changes.append(("alerts.until", String(now.timeIntervalSince1970))) }
@@ -409,7 +417,7 @@ public final class Preferences {
         var keys = decoded("shortcuts") ?? Shortcut.standard
         // A missing key in an old dictionary means it hasn't been offered yet. Later it means "None".
         let clipboard = Shortcut.Action.clipboard.rawValue
-        if store.setting("shortcuts.clipboardKnown") == nil, keys[clipboard] == nil {
+        if store.setting("shortcuts.clipboardKnown") == nil, keys[clipboard] == nil, !keys.values.contains(where: { $0 == Shortcut.standard[clipboard] }) {
             keys[clipboard] = Shortcut.standard[clipboard]
         }
         shortcuts = keys

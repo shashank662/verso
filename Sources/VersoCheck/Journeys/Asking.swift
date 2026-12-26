@@ -284,7 +284,7 @@ extension Drive {
         desk.current = .antigravity
         await pause()
         expect(line.looks == [.claude], "choosing while the panel is closed checks nothing")
-        let keys = controller.prefs.shortcuts
+        let keys = controller.prefs.shortcuts, active = controller.activeShortcuts
         model.arrange([.reminders, .ask] + model.tabs.filter { $0 != .reminders && $0 != .ask })
         controller.model.setFeature(.ask, on: false)
         await eventually("the hidden page gives way even with the panel closed") { model.tab == .reminders }
@@ -294,7 +294,7 @@ extension Drive {
         expect(model.tab == .reminders, "turning off Ask leaves the first visible tab open")
         expect(controller.activeShortcuts["ask"] == nil && controller.prefs.shortcuts == keys, "the Ask shortcut is free but remembered")
         controller.model.setFeature(.ask, on: true)
-        expect(controller.activeShortcuts == keys, "the saved combination comes back")
+        expect(controller.activeShortcuts["ask"] == keys["ask"] && controller.activeShortcuts == active, "the saved combination comes back")
         model.show(.ask)
         await eventually("the list says what to do") { hands.find(warning) != nil }
         desk.current = .claude
@@ -324,6 +324,11 @@ extension Drive {
         desk.current = .antigravity
         await eventually("the list has lost the warning too") { hands.find("Ask Antigravity…") != nil && hands.find(warning) == nil }
         expect(line.looks.count(where: { $0 == .claude }) == 1 && line.looks.count(where: { $0 == .chatgpt }) == 1, "signed-in assistants are left alone")
+        desk.current = .claude
+        if desk.begin("A question", shows: true), let chat = desk.open {
+            model.setFeature(.ask, on: false)
+            expect(model.store.messages(of: chat).last?.problem.contains("Ask was turned off") == true, "the interruption says what actually stopped the answer")
+        } else { expect(false, "a question can begin") }
     }
 
     /// Threads in T3 Code: they belong to a project, and go on whether or not Verso runs.

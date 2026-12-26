@@ -193,18 +193,23 @@ public final class VoiceDesk {
         defer { transcribing.remove(id); readings[id] = nil }
         guard !automatically || prefs.transcribes else { store.setTranscript(id, .none); return }
         if !automatically { store.setTranscript(id, .pending) }
-        let task = Task {
-            try Task.checkCancellation()
-            return try await read(store.home.voice.appending(path: name), Locale(identifier: prefs.language))
+        while prefs.isOn(.ideas), !Task.isCancelled {
+            let task = Task {
+                try Task.checkCancellation()
+                return try await read(store.home.voice.appending(path: name), Locale(identifier: prefs.language))
+            }
+            readings[id] = task
+            let result = await task.result
+            // A quick off/on can start recovery while this note still belongs to the old reader.
+            if task.isCancelled { continue }
+            guard prefs.isOn(.ideas) else { return }
+            switch result {
+            case .success(let text): store.setTranscript(id, .done, text: text)
+            case .failure(Transcriber.Problem.needsDownload): break  // Retry on the next start or click.
+            case .failure: store.setTranscript(id, .failed)
+            }
+            return
         }
-        readings[id] = task
-        do {
-            let text = try await task.value
-            guard !task.isCancelled, prefs.isOn(.ideas) else { return }
-            store.setTranscript(id, .done, text: text)
-        } catch Transcriber.Problem.needsDownload {
-            // The recording stays pending. The next start or a click can try again.
-        } catch { if !task.isCancelled, prefs.isOn(.ideas) { store.setTranscript(id, .failed) } }
     }
 }
 

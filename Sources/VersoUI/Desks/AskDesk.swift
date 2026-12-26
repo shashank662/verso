@@ -455,7 +455,8 @@ final class AskDesk {
             live[answer] = nil
             // Threads are picked up again the next time.
             if store.chats.first(where: { $0.id == work.chat })?.assistant.worksAlone == true { continue }
-            store.setAnswer(answer, in: work.chat, newest[answer] ?? "", .failed, problem: Self.interrupted, isUnread: false)
+            let reason = prefs.isOn(.ask) ? Self.interrupted : "Ask was turned off before the answer came."
+            store.setAnswer(answer, in: work.chat, newest[answer] ?? "", .failed, problem: reason, isUnread: false)
         }
         running = [:]
         newest = [:]

@@ -185,7 +185,7 @@ struct WatchEditor: View {
     }
 
     private var when: some View {
-        row("When", note: model.workHours.map { "Work is \($0). You can change that in Settings, under Calendars." }) {
+        row("When", note: model.workHours.map { "Work is \($0). You can change that in Settings, under \(model.hoursSection)." }) {
             FlowLayout(spacing: 6) {
                 ForEach([("Any time", Profile?.none), ("After work", .personal), ("During work", .work)], id: \.0) { title, profile in FilterChip(title: title, isOn: draft.time == profile) { draft.time = profile } }
             }

@@ -95,6 +95,24 @@ import Testing
         #expect(player.playing == nil && !player.isPaused && player.progress == 0)
     }
 
+    @Test func switchingIdeasBackOnWhileTranscribing() async throws {
+        prefs.transcribes = true
+        let id = try #require(store.addVoice(file: "first.m4a", duration: 2, peaks: []))
+        var calls = 0
+        voice.read = { _, _ in
+            calls += 1
+            if calls == 1 {
+                _ = self.prefs.setFeature(.ideas, on: false)
+                self.voice.pause()
+                _ = self.prefs.setFeature(.ideas, on: true)
+                await self.voice.pickUp()
+            }
+            return "Finished"
+        }
+        await voice.pickUp()
+        #expect(calls == 2 && store.ideas.first { $0.id == id }?.body == "Finished")
+    }
+
     @Test func aMissingLanguageWaitsWithoutHoldingUpOtherNotes() async throws {
         prefs.transcribes = true
         let second = try #require(store.addVoice(file: "second.m4a", duration: 2, peaks: []))

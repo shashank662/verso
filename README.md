@@ -135,13 +135,13 @@ An account can also tell you about everything that is in it: a short note ten mi
 
 Open **Calendar** to see the next two weeks. Scroll for more, or pick a day in the strip above the list. Type `Lunch tomorrow 1pm at Cafe Zoe`, `Review 3-4:30pm` or `Trip 25 to 27 Dec` and press Return. Choose a calendar beside the field. Click an event to edit it or delete it. Undo keeps Calendar from seeing a deletion until the notice disappears. Calendar handles syncing and guest notices. Verso remembers your unfinished lines and the identifier of the last calendar you used. Changes to an existing event stay in memory until saved to Calendar. With Add Events Only, you can write to the default calendar. Choose Full Access in System Settings to see events too.
 
-During work, personal events and events from new accounts show only their time. **Show** reveals them until the panel closes. Search covers the last three months and the year ahead, with the same privacy choice. Hide the tab under Settings → Calendars.
+During work, personal events and events from new accounts show only their time. **Show** reveals them until the panel closes. Search covers the last three months and the year ahead, with the same privacy choice. Turn Calendar off under **Settings → Features** to stop reading events and announcing occasions. Work hours and days off stay in Settings while Watch or the evening question uses them.
 
 Verso changes your calendars only when you add, edit or delete an event. It says nothing at all about a new account until you have chosen whose it is. One that you removed and added again is new as well, unless it has the same name, calendars and e-mail address as before.
 
 ### Days off
 
-In Settings, under Calendars, choose **Add…** for a day, several days together or half a day. Half days divide your usual shift in two, to the nearest half hour. A night shift belongs to the day it starts. An all-day event called “Leave”, “PTO”, “Out of office” or “Holiday: Republic Day” in a Work account counts as well. Remove a calendar date here and it stays out. Verso keeps up to 200 entries, and forgets old ones after a week.
+In Settings, under **Calendars** (or **Work hours and days off** when Calendar is off), choose **Add…** for a day, several days together or half a day. Half days divide your usual shift in two, to the nearest half hour. A night shift belongs to the day it starts. An all-day event called “Leave”, “PTO”, “Out of office” or “Holiday: Republic Day” in a Work account counts as well. Remove a calendar date here and it stays out. Verso keeps up to 200 entries, and forgets old ones after a week.
 
 While you’re off, personal occasions follow the weekend schedule and the evening question stays quiet if you’re off for the afternoon. Automatic checks of GitLab, GitHub, meeting notes and work mail wait until work starts again. Pins keep their last result. You can still open the list, refresh or choose **Check now** without an announcement. You can turn this off beside your work hours. Prices, sites and scripts carry on. When you come back, more than three alerts from that first look get one message. Open Watch to see each one.
 

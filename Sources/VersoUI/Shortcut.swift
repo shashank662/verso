@@ -117,8 +117,12 @@ final class Hotkeys {
 }
 
 extension AppModel {
+    func shortcutIsActive(_ action: Shortcut.Action) -> Bool {
+        uses(action) && (action != .clipboard || notebook.options.enabled && notebook.watch.state == .watching)
+    }
+
     private func clash(_ shortcut: Shortcut, for action: Shortcut.Action) -> String? {
-        guard let other = Shortcut.Action.allCases.first(where: { $0 != action && uses($0) && prefs.shortcuts[$0.rawValue] == shortcut }) else { return nil }
+        guard let other = Shortcut.Action.allCases.first(where: { $0 != action && shortcutIsActive($0) && prefs.shortcuts[$0.rawValue] == shortcut }) else { return nil }
         return "Already used for “\(other.title)”. Choose other keys."
     }
 
@@ -146,7 +150,10 @@ extension AppModel {
             if event.keyCode == UInt16(kVK_Escape) { stopRecordingShortcut(); return nil }
             guard let pressed = Shortcut(event) else { shortcutHint = "Include Control (⌃) or Command (⌘)."; return nil }
             if let conflict = clash(pressed, for: action) { shortcutHint = conflict; return nil }
-            prefs.shortcuts[action.rawValue] = pressed
+            // Reusing a freed combination transfers it. Re-enabling its old action must not take it back.
+            var keys = prefs.shortcuts.filter { $0.value != pressed }
+            keys[action.rawValue] = pressed
+            prefs.shortcuts = keys
             stopRecordingShortcut()
             return nil
         }
