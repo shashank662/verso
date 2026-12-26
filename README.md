@@ -68,7 +68,7 @@ Verso begins with a few short questions: who it should be, how it fits in, what 
 | `⌃⌥⌘N` in any app | Write something down. Tab switches between idea, task, reminder, event and question |
 | `⌃⌥⌘V` in any app | Start or stop a voice note |
 | `⌃⌥⌘A` in any app | Ask Claude, ChatGPT, Antigravity or T3 Code |
-| `⌘F`, and `⌘1` to `⌘7` in Verso | Search everything, and switch tabs. Drag a tab to put it somewhere else |
+| `⌘F`, and `⌘1` to `⌘8` in Verso | Search everything, and switch tabs. Drag a tab to put it somewhere else |
 
 ### Typing is enough
 
@@ -80,6 +80,14 @@ Verso begins with a few short questions: who it should be, how it fits in, what 
 Ticking something off moves it to **Done**, which is never cleaned up. Deleting an idea, task, reminder or watch can be undone right away.
 
 Voice notes are turned into text on your Mac, which takes Apple silicon. The recording is kept either way.
+
+### Notebook
+
+Keep text, code and pictures on pages, grouped into chapters and books. Pin a block to copy it from the figure’s right-click menu, or pin a page to open it there. Search understands parts of code and small spelling mistakes. Right-click any tab to hide it and bring it back in **Settings → Tabs**.
+
+**Keep what I copy** starts off. Turn it on in Notebook and choose **Always Allow** when macOS asks to paste from other apps. Click a copy to use it again, pin it or choose **To book…**. Pause for an hour, exclude apps or clear unpinned copies whenever you like.
+
+Copies stay on this Mac, out of Ask and iPhone alerts. Verso skips copies marked private or temporary, and excludes Passwords and Keychain Access to start with. Unpinned copies stay out of daily backups and leave after seven days or 200 copies, whichever comes first. Change both limits in **Settings → Notebook**. Pictures in that list share 500 MB. Pins and books are saved with your other notes in daily backups.
 
 ### If you lead a team
 

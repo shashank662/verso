@@ -28,6 +28,8 @@ Tests/build-test.sh           # build.sh itself, in a folder of its own
 | `VersoCheck prompts > Support/animation-prompts.md` | After a change to the occasions in `Pose.swift` |
 | `VersoCheck appicon .build/Logo.iconset && iconutil -c icns .build/Logo.iconset -o Support/AppIcon.icns` | After a change to the logo in `AppIconArt.swift` |
 
+For pictures of the notebook, set `VERSO_PAGES` to an existing folder and run `swift run VersoCheck drive notebook`. It uses a private pasteboard and takes pictures at both panel widths, in light and dark. Always give clipboard tests a unique named pasteboard.
+
 Verso runs a second copy of itself with `--draw-between` to let VideoToolbox draw the pictures between frames. The helper leaves them in `Home.ready` for next time, so a move never waits for it.
 
 ## Make a disk image
