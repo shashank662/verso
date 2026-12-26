@@ -231,9 +231,9 @@ private struct BookPage: View {
                     }.buttonStyle(.plain)
                 }
                 IconButton(symbol: page.pinned ? "pin.fill" : "pin", name: page.pinned ? "Unpin page" : "Pin page",
-                           tint: page.pinned ? accent.color : Theme.ink2) {
+                           tint: page.pinned ? accent.color : Theme.ink2, size: 23) {
                     desk.perform { try desk.store.setPagePinned(page.id, !page.pinned) }
-                }
+                }.padding(.trailing, 8 + 2 + 23)
             }
             ScrollViewReader { proxy in
                 ScrollView {
@@ -256,8 +256,13 @@ private struct BookPage: View {
                 Menu {
                     Button("Paste picture") { desk.addPicture(nil, to: page.id) }
                     Button("Choose picture…") { desk.choose(for: page.id) }
-                } label: { Image(systemName: "photo.badge.plus") }
-                .menuStyle(.button).buttonStyle(.plain).accessibilityLabel("Add picture").fixedSize()
+                } label: {
+                    ViewThatFits(in: .horizontal) {
+                        FilterChip.Label(title: "+ Picture").fixedSize()
+                        Image(systemName: "photo.badge.plus")
+                    }
+                }
+                .menuStyle(.button).buttonStyle(.plain).accessibilityLabel("Add picture")
                 Spacer(minLength: 0)
             }.padding(.bottom, 12)
         }
@@ -287,7 +292,11 @@ private struct BlockRow: View {
     var body: some View {
         let item = NotebookItem.block(block.id)
         if desk.editing == item {
-            NotebookEditor(desk: desk, item: item, value: block.body, prompt: block.kind == .code ? "Code" : "Text", code: block.kind == .code)
+            if block.kind == .code {
+                BookBlock(desk: desk, block: block, editing: true)
+            } else {
+                NotebookEditor(desk: desk, item: item, value: block.body, prompt: "Text")
+            }
         } else {
             BookBlock(desk: desk, block: block)
                 .bookActions(desk, item: item, siblings: siblings, parent: block.pageID)
@@ -297,6 +306,10 @@ private struct BlockRow: View {
 
 private struct BookBlock: View {
     let desk: NotebookDesk, block: Block
+    var editing = false
+    @State private var hovering = false
+    private enum Control { case text, pin, copy }
+    @FocusState private var focused: Control?
     @Environment(\.accent) private var accent
     @State private var expanded: String?
 
@@ -309,27 +322,40 @@ private struct BookBlock: View {
                     LanguageMenu(name: CodeKind.Language(rawValue: block.language)?.title ?? "Code") { desk.language($0, for: block.id) }
                         .menuStyle(.button).buttonStyle(.plain).font(Theme.small).foregroundStyle(Theme.ink2)
                 } else if block.kind != .image {
-                    text
+                    text.focused($focused, equals: .text)
                 } else {
                     Button { desk.preview = .item(id) } label: {
                         NotebookPicture(desk: desk, id: .item(id), pixels: 560).frame(height: 98)
                     }.buttonStyle(.plain).accessibilityLabel("Preview picture")
                 }
                 Spacer(minLength: 0)
-                IconButton(symbol: block.pinned ? "pin.fill" : "pin", name: block.pinned ? "Unpin block" : "Pin block",
-                           tint: block.pinned ? accent.color : Theme.ink2, size: 23) {
-                    desk.perform { try desk.store.setBlockPinned(block.id, !block.pinned) }
-                }
-                IconButton(symbol: "doc.on.doc", name: "Copy block", size: 23) { desk.run { try await desk.copy(.item(id)) } }
+                let visible = code || block.kind == .image || hovering || focused != nil
+                HStack(spacing: 2) {
+                    IconButton(symbol: block.pinned ? "pin.fill" : "pin", name: block.pinned ? "Unpin block" : "Pin block",
+                               tint: block.pinned ? accent.color : Theme.ink2, size: 23) {
+                        desk.perform { try desk.store.setBlockPinned(block.id, !block.pinned) }
+                    }.focused($focused, equals: .pin)
+                    IconButton(symbol: "doc.on.doc", name: "Copy block", size: 23) {
+                        if desk.finishEditing(id) { desk.run { try await desk.copy(.item(id)) } }
+                    }.focused($focused, equals: .copy)
+                }.opacity(visible ? 1 : 0).allowsHitTesting(visible)
             }
-            if code { text }
-            if block.body.unicodeScalars.count > 4000, expanded == nil, block.kind != .image {
+            if code {
+                Rectangle().fill(Theme.line).frame(height: 1)
+                if editing {
+                    NotebookEditor(desk: desk, item: id, value: block.body, prompt: "Code", code: true)
+                } else { text }
+            }
+            if !editing, block.body.unicodeScalars.count > 4000, expanded == nil, block.kind != .image {
                 Button("Show all") { desk.perform { expanded = try desk.store.block(block.id)?.body } }.buttonStyle(.plain).font(Theme.smallStrong).foregroundStyle(accent.color)
             }
         }
         .onChange(of: desk.store.notebookVersion) { expanded = nil }
-        .padding(code ? 8 : 0)
+        .padding(.trailing, 8)
+        .padding([.leading, .vertical], code ? 8 : 0)
         .background(code ? Theme.raised : .clear, in: .rect(cornerRadius: Theme.corner))
+        .overlay(RoundedRectangle(cornerRadius: Theme.corner).strokeBorder(editing ? accent.color : code ? Theme.line : .clear))
+        .contentShape(.rect).onHover { hovering = $0 }
     }
 
     private var text: some View {
@@ -347,6 +373,7 @@ private struct BookBlock: View {
 private struct NotebookEditor: View {
     let desk: NotebookDesk, item: NotebookItem, value: String, prompt: String
     var code = false
+    @Environment(\.accent) private var accent
     @State private var text = ""
     @State private var settled = false
     @FocusState private var focused: Bool
@@ -354,8 +381,8 @@ private struct NotebookEditor: View {
     var body: some View {
         Field(prompt, text: Binding(get: { text }, set: { text = $0; desk.stage($0, for: item) }), axis: .vertical)
             .textFieldStyle(.plain).font(code ? Theme.code : Theme.body).focused($focused).keepsText(text, when: focused)
-            .lineLimit(1...14).padding(6).background(Theme.raised, in: .rect(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(focused ? Theme.ink2 : Theme.line))
+            .lineLimit((code ? 4 : 1)...14).padding(code ? 0 : 6).background(Theme.raised, in: .rect(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(code ? .clear : focused ? accent.color : Theme.line))
             .onAppear {
                 if let draft = desk.model?.unsaved[item.key] { text = draft.text }
                 else if case .block(let id) = item {

@@ -353,27 +353,41 @@ struct FilterChip: View {
     let title: String
     var count: Int?
     var tint: Color?
+    var symbol: String?
     let isOn: Bool
     let action: () -> Void
-    @State private var isHovering = false
-    @Environment(\.accent) private var accent
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: Self.gap) {
+            Label(title: title, count: count, tint: tint, symbol: symbol, isOn: isOn)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
+    struct Label: View {
+        let title: String
+        var count: Int?
+        var tint: Color?
+        var symbol: String?
+        var isOn = false
+        @State private var isHovering = false
+        @Environment(\.accent) private var accent
+
+        var body: some View {
+            HStack(spacing: FilterChip.gap) {
+                if let symbol { Image(systemName: symbol) }
                 Text(title).foregroundStyle(isOn ? accent.ink : tint ?? Theme.ink)
                 if let count { Text(count, format: .number).foregroundStyle(isOn ? accent.ink.opacity(accent.countOpacity) : Theme.ink3).monospacedDigit() }
             }
-            .font(.system(size: Self.size, weight: .medium))
+            .font(.system(size: FilterChip.size, weight: .medium))
             .lineLimit(1)
-            .padding(.horizontal, Self.side).frame(height: Self.height)
+            .padding(.horizontal, FilterChip.side).frame(height: FilterChip.height)
             .background(isOn ? accent.color : isHovering ? Theme.hover : Theme.raised, in: .capsule)
             .overlay(Capsule(style: .circular).strokeBorder(isOn ? .clear : Theme.line))
             .contentShape(.capsule)
+            .onHover { isHovering = $0 }
         }
-        .buttonStyle(.plain)
-        .onHover { isHovering = $0 }
-        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
 
@@ -381,13 +395,17 @@ struct LabelChip: View {
     let label: String
     /// "@" for a person.
     var sign = "#"
+    var removable = false
     var body: some View {
-        Text(sign + label)
-            .font(Theme.smallStrong)
-            .foregroundStyle(Theme.color(of: label))
-            .lineLimit(1)
-            .padding(.horizontal, 6).frame(height: 18)
-            .background(Theme.color(of: label).opacity(Contrast.labelTint), in: .rect(cornerRadius: 5))
+        HStack(spacing: 4) {
+            Text(sign + label)
+            if removable { Image(systemName: "xmark").imageScale(.small) }
+        }
+        .font(Theme.smallStrong)
+        .foregroundStyle(Theme.color(of: label))
+        .lineLimit(1)
+        .padding(.horizontal, 6).frame(height: 18)
+        .background(Theme.color(of: label).opacity(Contrast.labelTint), in: .rect(cornerRadius: 5))
     }
 }
 
