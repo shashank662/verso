@@ -181,7 +181,6 @@ struct SearchView: View {
                 let reminders = store.reminders.filter { hits.reminders.contains($0.id) }
                 let watches = store.watches.filter { $0.name.localizedCaseInsensitiveContains(text) || $0.labels.contains { $0.localizedCaseInsensitiveContains(text) } }
                 let chats = model.ask.isAvailable ? store.chats(containing: text) : [], done = store.history(search: text, limit: limit)
-                if request != nil, !current { ProgressView().controlSize(.small) }
                 if current, let failure = notebook.failure { Text(failure).font(Theme.small) }
                 if pages.isEmpty, current || request == nil, ideas.isEmpty, issues.isEmpty, reminders.isEmpty, watches.isEmpty, chats.isEmpty, done.isEmpty, events.isEmpty, query == nil || ready {
                     EmptyNote(title: "Nothing found", text: "Nothing in here contains “\(text)”.")
