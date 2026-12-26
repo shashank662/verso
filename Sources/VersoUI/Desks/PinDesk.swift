@@ -69,7 +69,7 @@ final class PinDesk {
     @ObservationIgnored private var waits = [Account: Date]()
 
     private func ready(_ key: Account) -> Bool {
-        guard let watch = watch(key.server), account(key.server) == key else { return false }
+        guard !asleep, prefs.isOn(.watch), let watch = watch(key.server), account(key.server) == key else { return false }
         let now = clock()
         return (watch.state.retryAt ?? .distantPast) <= now && (waits[key] ?? .distantPast) <= now
     }
@@ -168,12 +168,12 @@ final class PinDesk {
 
     private func cancel() { work?.cancel(); work = nil; asking = false }
     func sleep() { asleep = true; cancel() }
-    func wake() { if !stopped { asleep = false } }
+    func wake() { if prefs.isOn(.watch), !stopped { asleep = false } }
     func stop() { stopped = true; sleep() }
 
     /// `manual` is somebody asking for it. That also counts on a day off, but never before the server allows it again.
     func look(ifOlderThan age: TimeInterval = 0, manual: Bool = false, automatically: Bool = false) {
-        guard !asking, !asleep, !prefs.pins.isEmpty, manual || restsUntil == nil else { return }
+        guard prefs.isOn(.watch), !asking, !asleep, !prefs.pins.isEmpty, manual || restsUntil == nil else { return }
         let pins = visible.filter { pin in
             guard let key = account(pin.server), ready(key) else { return false }
             return !automatically && age == 0 || (reading(pin)?.retry ?? .distantPast) <= clock()

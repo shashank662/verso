@@ -31,6 +31,34 @@ final class MailWatchTests: HomeTest {
         return (store, engine, id)
     }
 
+    @Test func switchingOffStopsChecksButKeepsTheInbox() async throws {
+        let (store, engine, id) = try rig()
+        defer { engine.stop() }
+        engine.start()
+        await eventually("baseline") { store.watches[0].checkedAt != nil }
+        engine.setChecking(false)
+        inbox.arrive("While away")
+        engine.checkNow(id)
+        engine.hoursChanged()
+        engine.sleep()
+        engine.wake()
+        try VersoCore.Inbox.drop(.init(type: .task, title: "Saved"), into: home.inbox)
+        try VersoCore.Inbox.drop(.init(type: .notify, title: "Quiet"), into: home.inbox)
+        try VersoCore.Inbox.drop(.init(type: .connect, title: "GitLab"), into: home.inbox)
+        var connections = 0
+        engine.connect = { _ in connections += 1 }
+        await eventually("other incoming work is filed") { store.issues.count == 1 && store.alerts.count == 1 }
+        #expect(connections == 0 && inbox.looks == 1 && engine.isIdle && said.all.isEmpty)
+        #expect(store.setTogether([WatchEngine.quietStart(for: store.watches)]))
+        engine.setChecking(true)
+        engine.checkNow(id)
+        await eventually("first look and deferred connection") { inbox.looks == 2 && !engine.isChecking(id) && connections == 1 }
+        #expect(said.all.isEmpty && store.alerts.count == 1)
+        inbox.arrive("Afterwards")
+        engine.checkNow(id)
+        await eventually("only new mail is announced") { said.all == [["Afterwards"]] }
+    }
+
     @Test func mailStaysWithItsMailbox() throws {
         let store = try openStore()
         let id = try #require(store.addWatch(name: "Mail", source: source, rule: .everything))

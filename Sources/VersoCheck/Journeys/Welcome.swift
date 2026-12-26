@@ -4,7 +4,7 @@ import AppKit
 
 /// The questions of the first start.
 extension Drive {
-    private static let pages = ["Who should I be?", "How I fit in", "What should I keep an eye on?", "Your calendars", "Anything else?", "Good to know"]
+    private static let pages = ["Who should I be?", "How I fit in", "What do you want Verso for?", "What should I keep an eye on?", "Your calendars", "Anything else?", "Good to know"]
 
     /// Somebody on a new Mac, or wherever they were when they come back to the same `home`.
     private static func begin(at home: Home? = nil, _ prepare: (Controller) throws -> Void = { _ in }) async throws -> Controller {
@@ -109,7 +109,7 @@ extension Drive {
         for number in 2...pages.count {
             await click("Next", controller)
             await turned(to: number, controller, "(on to page \(number))")
-            if number == 4 {
+            if number == 5 {
                 let portal = PretendPortal()
                 controller.model.daysOff.source = portal
                 await hands.click("Add a day off")
@@ -117,13 +117,13 @@ extension Drive {
                 _ = await hands.ready(with: "")
                 await hands.type("A long weekend")
                 await hands.press("\r", code: 36)
-                await eventually("Return saves the day without leaving the page") { page(controller) == 4 && controller.prefs.calendarChoices.daysOff.first?.title == "A long weekend" }
+                await eventually("Return saves the day without leaving the page") { page(controller) == 5 && controller.prefs.calendarChoices.daysOff.first?.title == "A long weekend" }
                 await hands.click("Connect greytHR")
                 await hands.click("Company address")
                 _ = await hands.ready(with: "")
                 await hands.type("example")
                 await hands.press("\r", code: 36)
-                await eventually("Return signs in without leaving the page") { page(controller) == 4 && portal.reads == 1 }
+                await eventually("Return signs in without leaving the page") { page(controller) == 5 && portal.reads == 1 }
             }
         }
         // What is said there is how it is
@@ -405,8 +405,8 @@ extension Drive {
 
     private static func welcomeConnects() async throws {
         let controller = try await begin(), store = controller.store, model = controller.model
-        func third() async { await turned(to: 1, controller, "(it is there)"); await enter(controller); await turned(to: 2, controller, "(on)"); await enter(controller); await turned(to: 3, controller, "(on)") }
-        await third()
+        func watchPage() async { await turned(to: 1, controller, "(it is there)"); await enter(controller); await turned(to: 2, controller, "(on)"); await enter(controller); await turned(to: 3, controller, "(on)"); await enter(controller); await turned(to: 4, controller, "(on)") }
+        await watchPage()
         guard let window = controller.welcome else { return finish(controller) }
         var hands = Hands(window: window)
         await pause(200)
@@ -416,7 +416,7 @@ extension Drive {
         controller.notes.forEach(controller.dismiss)
 
         model.gh = ({ ["code.example.com"] }, { [.init(server: "http://127.0.0.1:8", token: "pretend-gh")] })
-        controller.setUp(); await third()
+        controller.setUp(); await watchPage()
         hands = Hands(window: controller.welcome ?? window)
         expect(await hands.sees("Connect GitHub"), "a sign-in with gh is offered")
         await click("Connect GitHub", controller)
@@ -429,7 +429,7 @@ extension Drive {
         // Signed in with glab, on a server where nobody answers
         let server = "http://127.0.0.1:9"
         model.glab = ({ ["git.example.com"] }, { try? await Task.sleep(for: .milliseconds(400)); return [] })
-        controller.setUp(); await third()
+        controller.setUp(); await watchPage()
         hands = Hands(window: controller.welcome ?? window)
         expect(await hands.sees("Connect GitLab"), "GitLab is offered where its tool is signed in")
         expect(hands.find("Connect Wispr Flow") == nil && hands.find("Anything else can be added under Watch") != nil, "and only that")
@@ -446,14 +446,14 @@ extension Drive {
         // Wispr Flow as well. Its notes come right away, and wait.
         let wispr = try PretendWispr(for: controller)
         try wispr.meet("a", "Planning", ago: 40, PretendWispr.planning)
-        await click("Back", controller); await turned(to: 2, controller, "(back)")
-        await click("Next", controller); await turned(to: 3, controller, "(on)")
+        await click("Back", controller); await turned(to: 3, controller, "(back)")
+        await click("Next", controller); await turned(to: 4, controller, "(on)")
         expect(await hands.sees("Connect Wispr Flow") && hands.find("GitLab is connected") != nil, "what comes along later is offered as well, and what is connected stays that way")
         await click("Connect Wispr Flow", controller)
         await eventually("both of them") { store.watches.count == 2 && hands.find("GitLab is connected") != nil && hands.find("Wispr Flow is connected") != nil }
         await eventually("the first meeting is there soon", seconds: 9) { store.alerts.count == 1 && controller.notes.count == 1 }
-        expect(isInPlace(controller) && page(controller) == 3, "and disturbs nobody")
-        for number in 4...pages.count { await enter(controller); await turned(to: number, controller, "(on)") }
+        expect(isInPlace(controller) && page(controller) == 4, "and disturbs nobody")
+        for number in 5...pages.count { await enter(controller); await turned(to: number, controller, "(on)") }
         await enter(controller)
         await eventually("until all is said and done") { controller.welcome == nil && controller.bubble?.isVisible == true && controller.notes.first?.title == "Notes are ready: Planning" }
         finish(controller)
@@ -467,9 +467,9 @@ extension Drive {
         await turned(to: 1, controller, "(it is there)")
         guard let window = controller.welcome else { return finish(controller) }
         let hands = Hands(window: window), prefs = controller.prefs
-        for number in 2...4 { await enter(controller); await turned(to: number, controller, "(on)") }
+        for number in 2...5 { await enter(controller); await turned(to: number, controller, "(on)") }
         expect(await hands.sees("Connect calendars") && hands.find("Add a Google account…") != nil, "calendars can be connected, and accounts added")
-        for number in 5...5 { await enter(controller); await turned(to: number, controller, "(on)") }
+        for number in 6...6 { await enter(controller); await turned(to: number, controller, "(on)") }
         expect(!prefs.hasPeople && isOn("Tasks have a person", hands) == false, "nobody is taken for a lead")
         expect(hands.find("For leads: who is on it.") != nil, "the same explanation as in Settings")
         await flip("Tasks have a person", hands)
@@ -482,7 +482,7 @@ extension Drive {
         await eventually("the way to the iPhone leads into Settings") { controller.panel?.isOpen == true && controller.model.showsSettings && !window.isOpen }
         if let panel = controller.panel { expect(await Hands(window: panel).sees("Pushover on your iPhone"), "right to the place") }
         controller.closePanel()
-        await eventually("and back again") { isInPlace(controller) && page(controller) == 5 }
+        await eventually("and back again") { isInPlace(controller) && page(controller) == 6 }
         finish(controller)
 
         let other = try await makeController(demo: false, line: PretendLine([.claude, .t3code]), isNew: true)
@@ -490,10 +490,11 @@ extension Drive {
         await turned(to: 1, other, "(it is there)")
         guard let window = other.welcome else { return finish(other) }
         let more = Hands(window: window)
-        for number in 2...5 { await enter(other); await turned(to: number, other, "(on)") }
+        for number in 2...6 { await enter(other); await turned(to: number, other, "(on)") }
         expect(await more.sees("Claude and T3 Code, without opening them."), "those that are here are named")
-        await flip("Ask assistants", more)
-        expect(!other.prefs.asks && !other.model.tabs.contains(.ask), "whoever doesn’t want them never sees their tab")
+        for _ in 0..<3 { await click("Back", other) }
+        await flip("Ask", more)
+        expect(!other.prefs.isOn(.ask) && !other.model.tabs.contains(.ask), "whoever doesn’t want them never sees their tab")
         finish(other)
     }
 

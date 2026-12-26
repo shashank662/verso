@@ -41,27 +41,60 @@ final class NotebookDeskTests {
         #expect("one\\two\nthree\\".oneLine == "one\\two three\\")
     }
 
+    @Test func featureMigrationAndDrafts() throws {
+        #expect(model.prefs.disabled.isEmpty)
+        #expect(Feature.allCases.count == 8 && Set(Feature.allCases.map(\.symbol)).count == 8)
+        store.set("panel.hidden", #"["ideas","tasks","reminders","notebook","watch","done","calendar","alien"]"#)
+        store.set("calendar.page", "0")
+        store.set("ask.on", "0")
+        let migrated = Preferences(store: store)
+        #expect(migrated.disabled == [.ideas, .tasks, .done, .ask])
+        #expect(migrated.setFeature(.tasks, on: true))
+        #expect(Preferences(store: store).disabled == [.ideas, .done, .ask])
+        model.ideaDraft = "Still here"
+        model.captureDraft = "Only an idea"
+        model.choose(.ideas, on: false)
+        #expect(model.confirming == .ideas && model.tabs.contains(.ideas))
+        model.setFeature(.ideas, on: false)
+        #expect(store.setting("drafts")?.contains("Still here") == true)
+        #expect(!model.captureKinds.contains(.idea) && !model.uses(.voice))
+        model.prepareCapture(.task)
+        #expect(model.captureDraft.isEmpty && model.captureKind == .task)
+        #expect(model.saveDrafts() && store.setting("drafts")?.contains("Only an idea") == true)
+        var offered: [Feature] = []
+        model.savedWhileOff = { offered.append($0) }
+        #expect(model.addIdea("Dropped"))
+        #expect(offered == [.ideas] && model.count(of: .ideas) == 0)
+        model.setFeature(.ideas, on: true)
+        model.prepareCapture(.task)
+        #expect(model.captureDraft == "Only an idea" && model.captureKind == .idea)
+        #expect(model.ideaDraft == "Still here" && model.count(of: .ideas) == 1 && model.uses(.voice))
+        try store.db.execute("CREATE TRIGGER full BEFORE INSERT ON settings BEGIN SELECT RAISE(ABORT,'full'); END")
+        model.setFeature(.ideas, on: false)
+        #expect(model.tabs.contains(.ideas) && store.problem != nil)
+    }
+
     @Test func tabOrderAndVisibility() {
         model.prefs.tabs = ["done", "watch", "ideas", "tasks", "watch"]
         #expect(model.tabs.prefix(3) == [.done, .watch, .notebook])
         #expect(model.count(of: .notebook) == 0)
-        for tab in model.tabs.dropFirst() { model.showTab(tab, visible: false) }
-        model.showTab(.done, visible: false)
+        for tab in model.tabs.dropFirst() { model.setFeature(tab, on: false) }
+        model.setFeature(.done, on: false)
         #expect(model.tabs == [.done])
         model.show(.notebook)
-        #expect(model.tab == .notebook && model.tabs == [.done])
-        model.showTab(.notebook, visible: true)
+        #expect(model.tab == .done && model.tabs == [.done])
+        model.setFeature(.notebook, on: true)
         #expect(model.tabs == [.done, .notebook])
-        #expect(Preferences(store: store).hiddenTabs == model.prefs.hiddenTabs)
+        #expect(Preferences(store: store).disabled == model.prefs.disabled)
     }
 
     @Test func hiddenTabKeepsItsSlotWhenOthersMove() {
         model.prefs.tabs = ["ideas", "notebook", "tasks", "watch"]
-        model.showTab(.notebook, visible: false)
+        model.setFeature(.notebook, on: false)
         var order = model.tabs
         order.swapAt(0, 1)
         model.arrange(order)
-        model.showTab(.notebook, visible: true)
+        model.setFeature(.notebook, on: true)
         #expect(model.tabs.prefix(3) == [.tasks, .notebook, .ideas])
     }
 

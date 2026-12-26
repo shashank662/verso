@@ -224,7 +224,8 @@ struct PanelHeader: View {
         .contextMenu {
             Button("Move left") { shift(tab, by: -1) }.disabled(model.tabs.first == tab)
             Button("Move right") { shift(tab, by: 1) }.disabled(model.tabs.last == tab)
-            Button("Hide this tab") { model.showTab(tab, visible: false) }.disabled(model.tabs.count == 1)
+            Button("Turn off \(tab.title)…") { model.choose(tab, on: false) }.disabled(model.isLast(tab))
+            Button("Choose features…") { model.isSearching = false; model.showsSettings = true; model.featuresRequest += 1 }
             if !model.prefs.tabs.isEmpty { Divider(); Button("Back to the usual order") { model.arrange(AppModel.Tab.allCases) } }
         }
         .accessibilityLabel(count > 0 ? "\(tab.title), \(count)" : tab.title)

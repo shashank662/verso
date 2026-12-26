@@ -116,7 +116,7 @@ final class Hotkeys {
 
 extension AppModel {
     private func clash(_ shortcut: Shortcut, for action: Shortcut.Action) -> String? {
-        guard let other = Shortcut.Action.allCases.first(where: { $0 != action && ($0 != .ask || ask.isAvailable) && prefs.shortcuts[$0.rawValue] == shortcut }) else { return nil }
+        guard let other = Shortcut.Action.allCases.first(where: { $0 != action && uses($0) && prefs.shortcuts[$0.rawValue] == shortcut }) else { return nil }
         return "Already used for “\(other.title)”. Choose other keys."
     }
 

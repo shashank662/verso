@@ -48,6 +48,7 @@ enum Drive {
 
     static func run(only arguments: [String]) async throws {
         let all: [(String, () async throws -> Void)] = [
+            ("features", features),
             ("pages", pages),
             ("notebook", notebook),
             ("icon", icon),

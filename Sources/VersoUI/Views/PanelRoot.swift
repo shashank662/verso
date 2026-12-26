@@ -15,8 +15,9 @@ struct PanelRoot: View {
     var body: some View {
         VStack(spacing: 0) {
             SaveProblem(store: model.store)
+            FeatureConfirmation(model: model)
             Group {
-                if model.showsSettings { SettingsView(model: model) }
+                if model.showsSettings { SettingsView(model: model).id(model.featuresRequest) }
                 else if model.isSearching { SearchView(model: model) }
                 else {
                     switch model.tab {

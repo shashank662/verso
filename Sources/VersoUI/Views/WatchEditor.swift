@@ -391,7 +391,7 @@ struct WatchEditor: View {
         var checker = model.engine.checker
         testing = Task {
             defer { if !Task.isCancelled { testing = nil } }
-            @MainActor func current() -> Bool { !Task.isCancelled && self.draft.acceptsTest(of: draft) }
+            @MainActor func current() -> Bool { !Task.isCancelled && model.prefs.isOn(.watch) && self.draft.acceptsTest(of: draft) }
             guard current() else { return }
             if draft.kind == .notion {
                 guard let token = GitHub.token(in: draft.headers) else { return }
@@ -425,6 +425,7 @@ struct WatchEditor: View {
                 headers = saved
                 checker.signIn = (model.engine.github, watch, true)
             }
+            guard current() else { return }
             let checked = await checker.check(source, headers: headers)
             if current() { result = checked }
         }

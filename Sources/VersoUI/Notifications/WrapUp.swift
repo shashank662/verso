@@ -71,11 +71,11 @@ extension AppModel {
     /// The backlog is not included, or the list would never be empty.
     func openToday(at now: Date) -> [OpenItem] {
         let first = Dictionary(grouping: store.columns, by: \.projectID).compactMapValues { $0.min { $0.position < $1.position }?.id }
-        let issues = store.issues.filter { issue in
+        let issues = (prefs.isOn(.tasks) ? store.issues : []).filter { issue in
             issue.completedAt == nil && (issue.columnID != first[issue.projectID] || issue.due.map { $0.daysAway(from: now, calendar: calendar) <= 0 } == true)
         }
         let shown = Set(issues.map(\.id))
-        let reminders = store.reminders.filter { reminder in
+        let reminders = (prefs.isOn(.reminders) ? store.reminders : []).filter { reminder in
             // One attached to a task that is already listed would only say the same thing twice.
             guard !(reminder.issueID.map(shown.contains) ?? false), let rings = reminder.ringsAt(calendar: calendar) else { return false }
             return rings <= now || calendar.isDate(rings, inSameDayAs: now)

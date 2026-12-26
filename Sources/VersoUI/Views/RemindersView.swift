@@ -98,7 +98,7 @@ struct ReminderRow: View {
                 FlowLayout(spacing: 6) {
                     if !isOpen, let label = dueLabel { Text(label).foregroundStyle(isLate ? Theme.late : Theme.ink2) }
                     if !isOpen, reminder.repeats != .never { HStack(spacing: 3) { Image(systemName: "repeat"); Text(reminder.repeats.label) }.foregroundStyle(Theme.ink3) }
-                    if let issue = reminder.issueID.flatMap(model.store.issue) {
+                    if model.prefs.isOn(.tasks), let issue = reminder.issueID.flatMap(model.store.issue) {
                         Button(issue.key) { model.openProject(issue.projectID); model.show(.tasks); model.openIssue = issue.id }.buttonStyle(.plain).font(Theme.code).foregroundStyle(model.accent.color)
                     }
                     if !isOpen { ForEach(reminder.labels, id: \.self) { LabelChip(label: $0) } }

@@ -484,6 +484,7 @@ extension Controller {
 
     /// Whether nobody has answered, read or closed it yet.
     private func isUnanswered(_ about: Preferences.Unanswered) -> Bool {
+        if let feature = about.feature, !prefs.isOn(feature) { return false }
         if let id = about.alert { return store.alerts.contains { $0.id == id && !$0.seen } }
         if let id = about.answer { return store.unreadAnswer(id) != nil }
         // Birthdays and the like stand in a dialog until somebody closes it. Before the calendars have been read nobody knows.
@@ -494,6 +495,7 @@ extension Controller {
 
     /// What there is to say about it right now, in the same words as here.
     private func message(about: Preferences.Unanswered) -> PhoneMessage? {
+        if let feature = about.feature, !prefs.isOn(feature) { return nil }
         if let alert = store.alerts.first(where: { $0.id == about.alert }) {
             guard !model.isHeldBack(alert) else { return nil }
             let note = note(for: alert)

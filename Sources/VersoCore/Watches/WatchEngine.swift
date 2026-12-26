@@ -70,6 +70,7 @@ public final class WatchEngine {
     private var inbox: (any DispatchSourceFileSystemObject)?
     private enum Connection { case running, handled }
     private var connections: [String: Connection] = [:]
+    private var deferredConnection = false
 
     public init(store: Store, checker: Checker = Checker(), secrets: any Secrets) {
         github = GitHubSignIn(store, secrets)
@@ -81,32 +82,76 @@ public final class WatchEngine {
     public func start() {
         guard !isRunning, !store.isReadOnly else { return }
         (isRunning, isAsleep, isOnline, hasHeardFromNetwork) = (true, false, true, false)
-        round += 1
         store.watchesChanged = { [weak self] in self?.refresh() }
+        openInbox()
+        if checking { startChecks() }
+        drainInbox()
+    }
+
+    // The inbox also carries ideas, tasks and reminders. Keep it open independently of the watches.
+    private var checking = true
+    private var quiet = Set<Int>()
+    private static let quietKey = "watch.firstLook"
+
+    package static func quietStart(for watches: [Watch]) -> (String, String?) {
+        let ids = watches.compactMap { watch -> String? in
+            if case .hook = watch.source { return nil }
+            return watch.paused ? nil : String(watch.id)
+        }
+        return (quietKey, ids.isEmpty ? nil : ids.joined(separator: ","))
+    }
+
+    package func setChecking(_ on: Bool) {
+        guard checking != on else { return }
+        checking = on
+        if !on { stopChecks() }
+        else if isRunning {
+            startChecks()
+            deferredConnection = false
+            drainInbox()
+        }
+    }
+
+    private func startChecks() {
+        round += 1
+        quiet = Set((store.setting(Self.quietKey) ?? "").split(separator: ",").compactMap { Int($0) })
         files = FileWatcher(ignoring: store.home.root.path) { [weak self, round] paths in
             Task { @MainActor in if self?.round == round { self?.filesChanged(paths) } }
         }
         // A new one every time, because a monitor that was cancelled cannot be started again.
         let network = NWPathMonitor()
-        network.pathUpdateHandler = { [weak self] path in
+        network.pathUpdateHandler = { [weak self, round] path in
             let online = path.status == .satisfied
-            Task { @MainActor in self?.networkChanged(online) }
+            Task { @MainActor in if self?.round == round { self?.networkChanged(online) } }
         }
         network.start(queue: DispatchQueue(label: "verso.network", qos: .utility))
         self.network = network
-        openInbox()
         refreshFiles(catchingUp: true)
         runDue()
-        drainInbox()
     }
 
-    public func stop() {
-        isRunning = false
+    private func learned(_ id: Int) {
+        guard quiet.remove(id) != nil else { return }
+        store.set(Self.quietKey, quiet.isEmpty ? nil : quiet.map(String.init).joined(separator: ","))
+    }
+
+    private func stopChecks() {
+        round += 1
+        if !checking { found = []; caughtUp = [:] }
         dropChecks()
         if let files { fileSetup.async { files.stop() } }
         files = nil
         (watchedPaths, watchedFiles, changedFiles, busyFiles, fileTries) = ([], [:], [:], [:], [:])
         network?.cancel(); network = nil
+        isOnline = true
+        hasHeardFromNetwork = false
+    }
+
+    public func stop() {
+        isRunning = false
+        stopChecks()
+        draining?.cancel(); draining = nil
+        announceFiled()
         inbox?.cancel(); inbox = nil
         retry?.cancel(); retry = nil
     }
@@ -117,13 +162,15 @@ public final class WatchEngine {
     public func sleep() {
         guard isRunning else { return }
         isAsleep = true
+        draining?.cancel(); draining = nil
+        announceFiled()
         dropChecks()
     }
 
     /// The Mac just woke. Wi-Fi needs a moment, then everything overdue is checked once.
     public func wake() {
         isAsleep = false
-        resume(after: wakePause)
+        if checking { resume(after: wakePause) } else { drainInbox() }
     }
 
     private var isActive: Bool { isRunning && !isAsleep }
@@ -134,8 +181,6 @@ public final class WatchEngine {
         queue = []
         running.values.forEach { $0.work.cancel() }
         running = [:]
-        draining?.cancel(); draining = nil
-        announceFiled()
         announceFound()    // already saved, so it would never be announced later
     }
 
@@ -146,7 +191,7 @@ public final class WatchEngine {
     }
 
     private func resume(after seconds: Double) {
-        guard isActive else { return }
+        guard checking, isActive else { return }
         pause?.cancel()
         pause = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
@@ -162,7 +207,7 @@ public final class WatchEngine {
     }
 
     private func refresh() {
-        guard isActive else { return }
+        guard checking, isActive else { return }
         refreshFiles()
         runDue()
     }
@@ -180,7 +225,7 @@ public final class WatchEngine {
 
     /// The hours that belong to work were changed, or somebody says that it is something else now.
     public func hoursChanged() {
-        guard isActive else { return }
+        guard checking, isActive else { return }
         for watch in store.watches where running[watch.id]?.manual == false && resting(watch) {
             running.removeValue(forKey: watch.id)?.work.cancel()
         }
@@ -188,7 +233,7 @@ public final class WatchEngine {
     }
 
     private func runDue(now: Date = .now) {
-        guard isActive else { return }
+        guard checking, isActive else { return }
         // While it waits for the Wi-Fi to come back, only what was asked for by hand runs. The rest follows after that.
         for watch in store.watches where pause == nil && canRun(watch) && waits(watch) == nil {
             let next = watch.nextCheckAt ?? .distantPast
@@ -352,7 +397,11 @@ public final class WatchEngine {
                 drafts[0].body += older == 1 ? "1 older alert isn’t shown." : "\(older) older alerts aren’t shown."
             }
         }
-        let saved = store.record(watch.id, state: verdict.state, drafts: drafts, sample: verdict.sample, text: verdict.text, next: now.addingTimeInterval(delay), now: now)
+        // Advance the baseline even for a watch with a long interval or a restart before its turn.
+        let first = quiet.contains(watch.id)
+        let saved = store.record(watch.id, state: verdict.state, drafts: first ? [] : drafts, sample: verdict.sample, text: verdict.text, next: now.addingTimeInterval(delay), now: now)
+        if first, verdict.state.offlineSince == nil, verdict.state.failures == 0,
+           store.watches.first(where: { $0.id == watch.id })?.state == verdict.state { learned(watch.id) }
         guard !saved.isEmpty, draft?.silent != true, !resting(watch), !isMuted(watch, now) else { return }
         if verdict.isBack {
             for (index, alert) in saved.reversed().enumerated() {
@@ -383,7 +432,7 @@ public final class WatchEngine {
     }
 
     private func request(_ id: Int, manual: Bool) {
-        guard isActive, let watch = store.watches.first(where: { $0.id == id }), !watch.paused, !watch.source.isInstant,
+        guard checking, isActive, let watch = store.watches.first(where: { $0.id == id }), !watch.paused, !watch.source.isInstant,
               !isChecking(id), waits(watch) == nil || manual && resting(watch) else { return }
         queue.insert((id, manual), at: 0)
         pump()
@@ -416,10 +465,10 @@ public final class WatchEngine {
             started += 1
             let number = started
             busyFiles[watch.id] = number
-            fileSetup.async { [weak self] in
+            fileSetup.async { [weak self, quiet] in
                 // A new or resumed watch starts from today. A restart has to catch up on missed changes.
                 let seen: WatchState?, paths: [String]
-                if catchingUp, watch.state.fileOffset != nil {
+                if catchingUp, !quiet.contains(watch.id), watch.state.fileOffset != nil {
                     var folder: ObjCBool = false
                     let real = FileWatcher.realPath(path)
                     let skip = FileManager.default.fileExists(atPath: real, isDirectory: &folder) && folder.boolValue
@@ -431,7 +480,7 @@ public final class WatchEngine {
                     guard let self, self.busyFiles[watch.id] == number else { return }
                     self.busyFiles[watch.id] = nil
                     guard self.store.watches.contains(where: { $0.id == watch.id && $0.source == watch.source && !$0.paused }) else { return }
-                    if let seen { self.store.record(watch.id, state: seen, draft: nil) }
+                    if let seen { self.store.record(watch.id, state: seen, draft: nil); self.learned(watch.id) }
                     let waiting = paths + (self.changedFiles.removeValue(forKey: watch.id) ?? [])
                     if !waiting.isEmpty { self.look(at: watch.id, changed: waiting) }
                 }
@@ -527,7 +576,7 @@ public final class WatchEngine {
         let active = Set(store.watches.filter { !$0.paused && !isMuted($0, now) }.map(\.id))
         let alerts = filedAlerts.filter { $0.watchID.map(active.contains) ?? true }
         filedAlerts = []
-        if !alerts.isEmpty { announce(alerts) }
+        if checking, !alerts.isEmpty { announce(alerts) }
     }
 
     public func drainInbox() {
@@ -567,12 +616,14 @@ public final class WatchEngine {
                         retryNeeded = true
                         continue
                     case .needsConnection:
-                        requestConnection(event)
+                        // The file itself is the durable request. Don't run a sign-in tool while Watch is off.
+                        if checking { requestConnection(event) }
+                        else if !deferredConnection { deferredConnection = true; items.append(event) }
                         continue
                     case .duplicate: break
                     case .filed(let alert):
-                        if event.type != .notify { items.append(event) }
-                        if let alert { filedAlerts.append(alert) }
+                        if event.type != .notify || !checking { items.append(event) }
+                        if checking, let alert { filedAlerts.append(alert) }
                     }
                     connections[event.id] = nil
                     saved.append(file)
@@ -596,7 +647,7 @@ public final class WatchEngine {
         connections[event.id] = .running
         Task { [weak self] in
             guard let self else { return }
-            guard isActive, let connect else { connections[event.id] = nil; return }
+            guard checking, isActive, let connect else { connections[event.id] = nil; if !checking { drainInbox() }; return }
             await connect(event)
             // A failed receipt must retry only the save.
             connections[event.id] = .handled

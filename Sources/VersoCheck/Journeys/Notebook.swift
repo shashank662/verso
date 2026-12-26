@@ -18,7 +18,7 @@ extension Drive {
         prefs.theme = .flexoki
         prefs.opacity = 1
         prefs.accentFromIcon = false
-        prefs.asks = true
+        model.setFeature(.ask, on: true)
         prefs.asksWhom = .claude
         prefs.panelSize = CGSize(width: width, height: 380)
         RowButtonsForTests.areAlwaysMade = false
@@ -260,10 +260,12 @@ extension Drive {
         await hands.click("Clear", role: "AXButton")
         await eventually("a clear finishes") { model.toast?.text == "Cleared unpinned copies" }
         expect(try await clips.list().isEmpty && store.pins().count == 2, "only unpinned copies go")
-        await hands.click("Show Notebook", role: "AXButton")
+        await hands.click("Notebook", role: "AXCheckBox")
         expect(!model.tabs.contains(.notebook), "the tab can be hidden")
         model.show(.notebook)
-        expect(model.tab == .notebook, "a hidden tab can still open")
+        expect(model.tab != .notebook && !desk.running, "the page and clipboard stop together")
+        model.setFeature(.notebook, on: true)
+        model.show(.notebook)
         desk.query = ""
         for index in 0..<29 { try store.addBlock(to: nil, body: "Another pin \(index)") }
         await eventually("a partial list of pins has no misleading count") {

@@ -54,6 +54,8 @@ Verso begins with a few short questions: who it should be, how it fits in, what 
 2. **Drag it** to where it suits you, and **right-click it** for everything else.
 3. Leave **Start at login** on. From your next login on, macOS also brings it back if it ever crashes.
 
+Choose what to keep in **Settings → Features** or during setup. Drag rows to order the tabs, or use the arrow keys. Right-click any tab to turn it off. Its shortcuts and background work stop, and your data stays here. Turn it back on to pick up where you left off. Missed reminders appear as late without ringing, and Watch takes a quiet first look. Done always keeps your history.
+
 ## What it can do
 
 ### The figure
@@ -83,7 +85,7 @@ Voice notes are turned into text on your Mac, which takes Apple silicon. The rec
 
 ### Notebook
 
-Keep text, code and pictures on pages, grouped into chapters and books. Pin a block to copy it from the figure’s right-click menu, or pin a page to open it there. Search understands parts of code and small spelling mistakes. Right-click any tab to hide it and bring it back in **Settings → Tabs**.
+Keep text, code and pictures on pages, grouped into chapters and books. Pin a block to copy it from the figure’s right-click menu, or pin a page to open it there. Search understands parts of code and small spelling mistakes.
 
 **Keep what I copy** starts off. Turn it on in Notebook and choose **Always Allow** when macOS asks to paste from other apps. Click a copy to use it again, pin it or choose **To book…**. Pause for an hour, exclude apps or clear unpinned copies whenever you like.
 

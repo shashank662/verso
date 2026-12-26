@@ -279,9 +279,9 @@ extension Drive {
         mac.books.removeAll { $0.id == "team" }
         await desk.look()
         expect(book.destination?.id == "office", "a removed calendar gives way to the default")
-        desk.showsPage = false
+        model.setFeature(.calendar, on: false)
         expect(!model.tabs.contains(.calendar) && !model.captureKinds.contains(.event), "Calendar can be hidden")
-        desk.showsPage = true
+        model.setFeature(.calendar, on: true)
         book.delete(sample, span: .one, model: model)
         expect(await book.finish(byHand: true) && !mac.entries.contains(sample), "quit waits for the undoable delete")
         mac.removalDelay = .milliseconds(350)

@@ -83,7 +83,7 @@ final class NotebookSearch {
 
 extension NotebookDesk {
     func request(_ text: String) -> NotebookSearch.Request? {
-        guard model?.isOpen == true, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        guard model?.isOpen == true, model?.prefs.isOn(.notebook) == true, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return .init(text: text, books: store.notebookVersion, clips: clips?.version)
     }
 }

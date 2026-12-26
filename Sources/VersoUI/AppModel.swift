@@ -19,11 +19,7 @@ struct Toast: Equatable, Identifiable {
 /// What the windows show, and everything a click can do.
 @MainActor @Observable
 public final class AppModel {
-    enum Tab: String, CaseIterable, Identifiable {
-        case ideas, tasks, reminders, calendar, watch, notebook, done, ask
-        var id: Self { self }
-        var title: String { rawValue.capitalized }
-    }
+    typealias Tab = Feature
     enum WatchPage { case list, alerts }
 
     @ObservationIgnored let store: Store
@@ -41,28 +37,21 @@ public final class AppModel {
 
     var tab = Tab.ideas { didSet { if tab != oldValue { notebook.dismissOverlays(); clearNotice(); tabChanged() } } }
     /// The tabs in the user's own order. Asking is left out where there is nobody to ask.
-    var availableTabs: [Tab] {
-        tabOrder.filter { ($0 != .ask || ask.isAvailable) && ($0 != .calendar || calendars.showsPage) }
+    var tabs: [Tab] {
+        let pages = tabOrder.filter { prefs.isOn($0) && ($0 != .ask || ask.isAvailable) }
+        return pages.isEmpty ? [.done] : pages
     }
-    private var tabOrder: [Tab] {
+    var confirming: Feature?
+    var featuresRequest = 0
+    var hasWatchDraft: Bool { editingWatch != watchBefore || interrupted != nil }
+    @ObservationIgnored var featureChanged: (Feature, Bool) -> Void = { _, _ in }
+    @ObservationIgnored var savedWhileOff: (Feature) -> Void = { _ in }
+    var tabOrder: [Tab] {
         var seen: Set<Tab> = []
         var order = prefs.tabs.compactMap(Tab.init)
         if !order.contains(.calendar), let index = order.firstIndex(of: .reminders) { order.insert(.calendar, at: index + 1) }
         if !order.contains(.notebook), let index = order.firstIndex(of: .watch) { order.insert(.notebook, at: index + 1) }
         return (order + Tab.allCases).filter { seen.insert($0).inserted }
-    }
-    var tabs: [Tab] {
-        let visible = availableTabs.filter { !prefs.hiddenTabs.contains($0.rawValue) }
-        return visible.isEmpty ? [.ideas] : visible
-    }
-
-    func showTab(_ item: Tab, visible: Bool) {
-        guard visible || tabs.count > 1 else { return }
-        var hidden = prefs.hiddenTabs
-        for shown in tabs { hidden.remove(shown.rawValue) }
-        if visible { hidden.remove(item.rawValue) } else { hidden.insert(item.rawValue) }
-        prefs.hiddenTabs = hidden
-        if !visible, tab == item { flush(); tab = tabs.first ?? .ideas }
     }
     /// Puts the tabs into another order.
     func arrange(_ order: [Tab]) {
@@ -125,8 +114,24 @@ public final class AppModel {
     var stepDrafts: [Int: String] = [:] { didSet { saveDraftsSoon() } }
     enum CaptureKind: String, CaseIterable, Codable { case idea, task, reminder, event, ask; var title: String { rawValue.capitalized } }
     var captureKind = CaptureKind.idea { didSet { saveDraftsSoon() } }
+    // A draft for a switched-off page must never turn into a question for an assistant.
+    private var savedCaptures: [String: String] = [:]
+    func prepareCapture(_ requested: CaptureKind) {
+        let kinds = captureKinds
+        guard let first = kinds.first else { return }
+        if !captureDraft.isEmpty {
+            guard !kinds.contains(captureKind) else { return }
+            savedCaptures[captureKind.rawValue] = captureDraft
+            captureDraft = ""
+        }
+        if let waiting = kinds.first(where: { savedCaptures[$0.rawValue] != nil }) {
+            captureKind = waiting
+            captureDraft = savedCaptures.removeValue(forKey: waiting.rawValue) ?? ""
+        } else { captureKind = kinds.contains(requested) ? requested : first }
+    }
     var captureKinds: [CaptureKind] {
-        CaptureKind.allCases.filter { ($0 != .ask || ask.isAvailable) && ($0 != .event || calendars.showsPage) }
+        let visible = tabs
+        return CaptureKind.allCases.filter { visible.contains($0.feature) }
     }
 
     private(set) var toast: Toast? {
@@ -222,10 +227,15 @@ public final class AppModel {
         calendars = CalendarDesk(store: store, prefs: prefs)
         events = EventBook(calendars, prefs, store)
         daysOff = DayOffDesk(store, prefs, engine.secrets)
-        if !prefs.pins.isEmpty { pins = PinDesk(store, prefs, engine) }
+        engine.setChecking(prefs.isOn(.watch))
+        if !prefs.pins.isEmpty {
+            pins = PinDesk(store, prefs, engine)
+            if !prefs.isOn(.watch) { pins?.sleep() }
+        }
         if let text = store.setting("drafts"), let saved = try? JSONDecoder().decode(Drafts.self, from: Data(text.utf8)) {
             (ideaDraft, issueDraft, reminderDraft) = (saved.idea, saved.issue, saved.reminder)
             (captureDraft, captureKind) = (saved.capture, saved.kind)
+            savedCaptures = saved.savedCaptures ?? [:]
             events.line = saved.event ?? ""
             (noteDrafts, stepDrafts, ask.drafts) = (saved.notes, saved.steps, saved.questions)
         }
@@ -271,6 +281,7 @@ public final class AppModel {
         let idea, issue, reminder, capture: String
         let event: String?
         let kind: CaptureKind
+        let savedCaptures: [String: String]?
         let notes, steps, questions: [Int: String]
     }
 
@@ -290,28 +301,32 @@ public final class AppModel {
         }
     }
 
-    func saveDrafts() {
+    @discardableResult
+    func saveDrafts() -> Bool {
         draftTimer?.cancel()
         draftTimer = nil
         let notes = noteDrafts.filter { !$0.value.isEmpty }, steps = stepDrafts.filter { !$0.value.isEmpty }, questions = ask.drafts.filter { !$0.value.isEmpty }
-        if ideaDraft.isEmpty, issueDraft.isEmpty, reminderDraft.isEmpty, captureDraft.isEmpty, events.line.isEmpty,
+        if ideaDraft.isEmpty, issueDraft.isEmpty, reminderDraft.isEmpty, captureDraft.isEmpty, savedCaptures.isEmpty, events.line.isEmpty,
            notes.isEmpty, steps.isEmpty, questions.isEmpty {
-            if store.setting("drafts") != nil { store.set("drafts", nil) }
-            return
+            return store.setting("drafts") == nil || store.setTogether([("drafts", nil)])
         }
         // Keep oversized pastes in their fields, out of startup and the daily backups.
+        var fits = true
         func draft(_ text: String) -> String {
             guard Store.fits(text) else {
+                fits = false
                 store.problem = "That draft is too long to save. Copy it to a file before quitting."
                 return ""
             }
             return text
         }
         let drafts = Drafts(idea: draft(ideaDraft), issue: draft(issueDraft), reminder: draft(reminderDraft), capture: draft(captureDraft),
-                            event: draft(events.line), kind: captureKind,
+                            event: draft(events.line), kind: captureKind, savedCaptures: savedCaptures.mapValues(draft),
                             notes: notes.mapValues(draft), steps: steps.mapValues(draft), questions: questions.mapValues(draft))
-        do { store.set("drafts", String(decoding: try JSONEncoder().encode(drafts), as: UTF8.self)) }
-        catch { store.problem = "I couldn’t save the unfinished text. Try closing the panel again." }
+        do {
+            let text = String(decoding: try JSONEncoder().encode(drafts), as: UTF8.self)
+            return store.setTogether([("drafts", text)]) && fits
+        } catch { store.problem = "I couldn’t save the unfinished text. Try closing the panel again."; return false }
     }
 
     func flush() { for key in Array(unsaved.keys) { commit(key) }; events.flush() }
@@ -348,8 +363,9 @@ public final class AppModel {
     }
 
     func show(_ tab: Tab) {
+        confirming = nil
         flush()
-        self.tab = availableTabs.contains(tab) ? tab : tabs.first ?? .ideas
+        self.tab = tabs.contains(tab) ? tab : tabs.first ?? .ideas
         showsSettings = false
         isSearching = false
         focusRequest += 1
@@ -357,11 +373,12 @@ public final class AppModel {
 
     /// How many things are waiting: late reminders, and alerts and answers not looked at yet.
     var waiting: Int {
-        store.reminders.count { $0.isLate(at: now, calendar: calendar) } + count(of: .watch) + (ask.isAvailable ? count(of: .ask) : 0)
+        (prefs.isOn(.reminders) ? store.reminders.count { $0.isLate(at: now, calendar: calendar) } : 0) + count(of: .watch) + (ask.isAvailable ? count(of: .ask) : 0)
     }
 
     func count(of tab: Tab) -> Int {
-        switch tab {
+        guard prefs.isOn(tab), tab != .ask || ask.isAvailable else { return 0 }
+        return switch tab {
         case .ideas: store.ideas.count
         case .tasks: store.issues.count { $0.completedAt == nil }
         case .reminders: store.reminders.count
@@ -391,7 +408,7 @@ public final class AppModel {
         guard let id = store.addIdea(parsed.title, labels: parsed.labels + labels(from: .ideas, ideaFilter)) else { return false }
         let idea = store.ideas.first { $0.id == id }
         reveal(&ideaFilter, idea, labels: idea?.labels ?? [])
-        happy([.idea])
+        if prefs.isOn(.ideas) { happy([.idea]) } else { saved(.ideas) }
         return true
     }
 
@@ -401,6 +418,7 @@ public final class AppModel {
         guard let id = store.addReminder(title: parsed.title, due: parsed.due, repeats: parsed.repeats, labels: parsed.labels + labels(from: .reminders, reminderFilter)) else { return false }
         let reminder = store.reminders.first { $0.id == id }
         reveal(&reminderFilter, reminder, labels: reminder?.labels ?? [])
+        guard prefs.isOn(.reminders) else { saved(.reminders); return true }
         if parsed.due != nil { askToNotify() }
         happy([.noted])
         return true
@@ -422,6 +440,7 @@ public final class AppModel {
                                                    labels: parsed.labels + labels(from: .tasks, issueFilter), due: parsed.due, details: details, person: person, fromIdea: fromIdea) else { return nil }
         let issue = store.issue(id)
         reveal(&issueFilter, issue, labels: issue?.labels ?? [], person: issue?.person ?? "")
+        guard prefs.isOn(.tasks) else { saved(.tasks); return issue }
         happy(Pose.candidates(adding: parsed.kind, parsed.priority))
         return issue
     }
@@ -433,6 +452,7 @@ public final class AppModel {
         let notion = store.watches.contains { $0.id == alert.watchID && $0.source.isNotion }
         guard let project, let tasks = store.addTasks(from: alert.id, picks, project: project.id, labels: [notion ? "notion" : "meeting"]) else { return nil }
         guard !tasks.isEmpty else { return [] }
+        guard prefs.isOn(.tasks) else { saved(.tasks); return tasks }
         happy([.task])
         say(tasks.count == 1 ? "Added to \(project.name)" : "\(tasks.count) tasks added to \(project.name)") { [store] in store.takeBack(tasks, from: alert.id) }
         return tasks
@@ -510,12 +530,14 @@ public final class AppModel {
             var parsed = parser.issue(head)
             parsed.labels += idea.labels
             guard let issue = addIssue(parsed, details: notes, fromIdea: idea.id) else { return }
+            guard prefs.isOn(.tasks) else { return }
             say("Became \(issue.key)") { [store] in store.undoConversion(of: idea.id, into: .issue(issue.id)) }
         } else {
             // The date may be anywhere in what was said, but the title stays short.
             var parsed = QuickParse(calendar: calendar).reminder(firstLine)
             if isLong { parsed.title = head }
             guard let id = store.addReminder(title: parsed.title, due: parsed.due, repeats: parsed.repeats, notes: notes, labels: parsed.labels + idea.labels, fromIdea: idea.id) else { return }
+            guard prefs.isOn(.reminders) else { saved(.reminders); return }
             happy([.noted])
             if parsed.due != nil { askToNotify() }
             say(parsed.due.map { "Reminder set: \($0.label(now: .now, calendar: calendar))" } ?? "Became a reminder without a date") { [store] in
@@ -630,11 +652,13 @@ public final class AppModel {
 
     var pinServer: String? { pinServer(for: nil) }
     func pinServer(for forge: Forge?) -> String? {
+        guard prefs.isOn(.watch) else { return nil }
         let servers = store.watches.compactMap { forge == nil || $0.source.forge == forge ? $0.pinServer : nil }
         return servers.first { $0 == prefs.pinServer } ?? servers.first
     }
 
     func pickPipeline(_ server: String? = nil, pipelines: Bool = false) {
+        guard prefs.isOn(.watch) else { return }
         if pins == nil { pins = PinDesk(store, prefs, engine) }
         // Where the pins are, so that they are what can be seen afterwards.
         (watchPage, watchFilter) = (.list, Filter())
@@ -812,12 +836,13 @@ public final class AppModel {
             if case .github(let server, _) = source { prefs.gitLabPages[server] = .init(requests: true, author: .me) }
             let watch = store.watches.first { $0.id == id }
             reveal(&watchFilter, watch, labels: watch?.labels ?? [])
-            happy([.guarding])
+            if prefs.isOn(.watch) { happy([.guarding]) }
         }
         if !activate {
             if editingWatch?.session == draft.session { (editingWatch, watchPage) = (nil, .list) }
             if interrupted?.draft.session == draft.session { interrupted = nil }
         }
+        guard prefs.isOn(.watch) else { saved(.watch); return true }
         askToNotify()
         engine.checkAfterSave(id, newSignIn: newSignIn)
         return true
@@ -828,7 +853,11 @@ public final class AppModel {
 
     /// Watches the user's meeting notes. Returns false when that could not be saved.
     func watchMeetings() async -> Bool {
-        if let watch = store.watches.first(where: { $0.source == .wispr }) { return resume(watch.id) }
+        if let watch = store.watches.first(where: { $0.source == .wispr }) {
+            guard resume(watch.id) else { return false }
+            saved(.watch)
+            return true
+        }
         return await save(WatchDraft(kind: .wispr), activate: true)
     }
 
@@ -875,6 +904,7 @@ public final class AppModel {
     func isHeldBack(_ alert: Alert) -> Bool { alert.watchID.map(waitingWatches.contains) ?? false }
     /// The alerts that may be seen. Nothing shows the others, counts them or takes them for read before it is their turn.
     var alerts: [Alert] {
+        guard prefs.isOn(.watch) else { return [] }
         let waiting = waitingWatches
         return waiting.isEmpty ? store.alerts : store.alerts.filter { !($0.watchID.map(waiting.contains) ?? false) }
     }
@@ -883,7 +913,7 @@ public final class AppModel {
 
     /// Whether any watch cares.
     var hasTimedWatches: Bool {
-        store.watches.contains { profile(of: $0) != nil || $0.source.belongsToWork && !prefs.calendarChoices.daysOff.isEmpty }
+        prefs.isOn(.watch) && store.watches.contains { profile(of: $0) != nil || $0.source.belongsToWork && !prefs.calendarChoices.daysOff.isEmpty }
     }
     func isTimed(_ alert: Alert) -> Bool { store.watches.contains { $0.id == alert.watchID && profile(of: $0) != nil } }
     private func profile(of watch: Watch) -> Profile? {
@@ -896,7 +926,7 @@ public final class AppModel {
     func isMail(_ alert: Alert) -> Bool { store.watches.contains { if case .mail = $0.source { $0.id == alert.watchID } else { false } } }
     /// The next moment at which one part of the day is over and the other begins, if anything here depends on that.
     var nextTurn: Date {
-        guard hasTimedWatches || calendars.showsPage && calendars.access == .full else { return .distantFuture }
+        guard hasTimedWatches || prefs.isOn(.calendar) && calendars.access == .full else { return .distantFuture }
         let turn = [Profile.work, .personal].compactMap { opens($0) }.min() ?? .distantFuture
         return min(turn, prefs.calendarChoices.restsUntil(at: .now, calendar: calendar) ?? .distantFuture)
     }

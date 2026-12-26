@@ -71,8 +71,9 @@ final class NotebookDesk {
     }
 
     func start() {
-        guard opening == nil, clips == nil else { return }
+        guard model?.prefs.isOn(.notebook) != false, opening == nil, !running || clips == nil else { return }
         running = true
+        if clips != nil { configure(); readPictures(); return }
         failed = false
         watch.onPoll = { [weak self] now in self?.prune(now: now) }
         opening = Task { [weak self, store, options] in

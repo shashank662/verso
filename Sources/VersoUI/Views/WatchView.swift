@@ -304,7 +304,8 @@ private struct TodoList: View {
         VStack(alignment: .leading, spacing: 1) {
             ForEach(Array(alert.todos.enumerated()), id: \.offset) { index, todo in
                 HStack(alignment: .top, spacing: 4) {
-                    if todo.task == nil {
+                    if !model.prefs.isOn(.tasks) { EmptyView() }
+                    else if todo.task == nil {
                         IconButton(symbol: "plus.circle", name: "Add “\(todo.text)” to your tasks", tint: todo.whose == .mine ? model.accent.color : Theme.ink2, size: 22) { model.addTasks(from: alert, [index]) }
                     } else {
                         Image(systemName: "checkmark.circle.fill").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.good).frame(width: 22, height: 22).accessibilityLabel("On your board")
@@ -365,7 +366,7 @@ struct AlertRow: View {
                 }
                 let singlePage = alert.todos.count == 1 && alert.todos.first?.link != nil
                 if !alert.todos.isEmpty, !singlePage || alert.todos.first?.task != nil { TodoList(alert: alert, model: model) }
-                let mine = alert.waiting(.mine), place = model.destination(for: alert)
+                let mine = model.prefs.isOn(.tasks) ? alert.waiting(.mine) : [], place = model.destination(for: alert)
                 if mine.count > 1 || place != nil {
                     HStack(spacing: 8) {
                         if mine.count == 1, singlePage { Button("Add my to-do") { model.addTasks(from: alert, mine) } }

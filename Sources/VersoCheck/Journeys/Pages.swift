@@ -12,7 +12,7 @@ extension Drive {
         defer { RowButtonsForTests.usesMenus = previous; finish(controller) }
         let model = controller.model, store = controller.store, prefs = controller.prefs
         prefs.panelSize = Preferences.smallestPanel
-        prefs.asks = true
+        model.setFeature(.ask, on: true)
         prefs.asksWhom = .claude
         prefs.celebrates = true
         controller.start()
@@ -74,7 +74,7 @@ extension Drive {
         defer { RowButtonsForTests.areAlwaysMade = true }
         controller.prefs.panelSize = Preferences.smallestPanel
         controller.prefs.hasPeople = true
-        controller.prefs.asks = false
+        controller.model.setFeature(.ask, on: false)
         controller.prefs.opacity = 1
         let mac = PretendCalendars()
         mac.fill(model, count: 0)
@@ -147,7 +147,7 @@ extension Drive {
             expect(hands.find("New, Warning") != nil && hands.find("New, Good news") != nil, "new alerts say their level")
         }
         if folder != nil {
-            controller.prefs.asks = true
+            controller.model.setFeature(.ask, on: true)
             await look("empty-Ask", .ask)
             model.searchText = "the"
             await look("Search", .ideas)
