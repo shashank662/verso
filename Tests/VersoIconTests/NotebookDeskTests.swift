@@ -1,0 +1,229 @@
+import AppKit
+import Testing
+@testable import VersoCore
+@testable import VersoUI
+
+@MainActor
+final class NotebookDeskTests {
+    private let home = Home(root: FileManager.default.temporaryDirectory.appending(path: "notebook-\(UUID())", directoryHint: .isDirectory))
+    private let board = NSPasteboard(name: .init("verso-test-\(UUID())"))
+    private let model: AppModel, store: Store, desk: NotebookDesk
+
+    private struct NoPhone: PhoneLine {
+        func send(_ message: PhoneMessage, with access: PhoneAccess) async -> PhoneOutcome {
+            Testing.Issue.record("A copy must stay on the Mac")
+            return .delivered
+        }
+    }
+
+    init() async throws {
+        store = try Store(home: home)
+        let prefs = Preferences(store: store), secrets = MemorySecrets()
+        let engine = WatchEngine(store: store, checker: Checker(wispr: home.root, mail: NoMail()), secrets: secrets)
+        model = AppModel(store: store, engine: engine, prefs: prefs, voice: VoiceDesk(store: store, prefs: prefs),
+                         ask: AskDesk(store: store, prefs: prefs, line: DeadLine()),
+                         phone: PhoneDesk(line: NoPhone(), secrets: secrets, saved: store.setting, save: store.set), board: board)
+        desk = model.notebook
+        desk.origin = { ("Writer", "test.writer") }
+        desk.permission = { .alwaysAllow }
+        desk.start()
+        await desk.ready()
+    }
+
+    isolated deinit {
+        desk.stop()
+        board.releaseGlobally()
+        try? FileManager.default.removeItem(at: home.root)
+    }
+
+    @Test func optionsAndPauseSurviveRestart() async throws {
+        #expect(!desk.options.enabled && desk.options.readsPictures && desk.options.limits == Clips.Limits())
+        #expect(desk.watch.timer == nil && desk.options.ids == ["com.apple.passwords", "com.apple.keychainaccess"])
+        desk.change { $0.enabled = true; $0.days = 0; $0.count = 50; $0.readsPictures = false }
+        desk.exclude("Test.Writer", name: "Writer")
+        let now = Date.now
+        desk.pause(now: now)
+        #expect(desk.watch.state == .paused(until: now + 3600))
+        let again = NotebookDesk(store, board: board)
+        again.permission = { .alwaysAllow }
+        again.start()
+        await again.ready()
+        defer { again.stop() }
+        #expect(again.options == desk.options && again.watch.state == desk.watch.state && again.watch.timer == nil)
+        again.resume()
+        #expect(again.watch.state == .watching && again.options.limits == Clips.Limits(days: nil, count: 50))
+    }
+
+    @Test func stopEvenIfTheSettingCannotBeSavedYet() throws {
+        desk.change { $0.enabled = true }
+        try store.db.execute("PRAGMA query_only = ON")
+        desk.pause()
+        #expect(desk.watch.timer == nil && store.problem != nil)
+        desk.change { $0.enabled = false }
+        #expect(!desk.options.enabled && desk.watch.state == .off)
+        try store.db.execute("PRAGMA query_only = OFF")
+        model.flush()
+        #expect(!NotebookDesk(store, board: board).options.enabled)
+    }
+
+    @Test func keepingCopiesAndExclusions() async throws {
+        let clips = try #require(desk.clips)
+        desk.change { $0.enabled = true }
+        desk.exclude("test.writer", name: "Writer")
+        board.clearContents()
+        board.setString("hidden", forType: .string)
+        desk.watch.poll()
+        await desk.watch.pending?.value
+        await desk.saving?.value
+        #expect(try await clips.list().isEmpty)
+        desk.change { $0.excluded["test.writer"] = nil }
+        board.clearContents()
+        board.setString("kubectl rollout restart deploy/web", forType: .string)
+        desk.watch.poll()
+        await desk.watch.pending?.value
+        await desk.saving?.value
+        let copy = try #require(try await clips.list().first)
+        #expect(copy.language == "shell" && copy.app == "Writer")
+        try await clips.setLanguage(.swift, for: copy.id)
+        #expect(try await store.searchNotebook("swift", clips: clips).hits.first?.id == .clip(copy.id))
+        try await clips.setLanguage(nil, for: copy.id)
+        #expect(try await clips.clip(copy.id)?.kind == .text)
+        model.copy("own text")
+        desk.watch.poll()
+        await desk.watch.pending?.value
+        await desk.saving?.value
+        #expect(try await clips.list().map(\.id) == [copy.id])
+        #expect(board.string(forType: .string) == "own text")
+        desk.present = { false }
+        model.copy("hidden on lock")
+        #expect(board.string(forType: .string) == "own text")
+    }
+
+    @Test func openOnlyWebLinksAndOnlyWhenHere() async throws {
+        let clips = try #require(desk.clips)
+        let url = "https://example.org/" + String(repeating: "a", count: 240)
+        let good = try await clips.add(kind: .link, text: url)
+        let bad = try await clips.add(text: "file:///private/tmp/example")
+        var opened: URL?
+        model.browse = { opened = $0 }
+        await #expect(throws: CheckProblem.self) { try await self.desk.openLink(.clip(bad.id)) }
+        #expect(opened == nil)
+        try await desk.openLink(.clip(good.id))
+        #expect(opened?.absoluteString == url)
+        desk.present = { false }
+        try await desk.copy(.clip(good.id))
+        #expect(board.string(forType: .string) == nil)
+    }
+
+    @Test func pruneOnChangeAndOnTheNextHour() async throws {
+        let clips = try #require(desk.clips)
+        let now = Date.now
+        try await clips.add(text: "yesterday", now: now - 86401)
+        desk.change { $0.days = 1 }
+        await desk.pruning?.value
+        #expect(try await clips.list().isEmpty)
+        try await clips.add(text: "still here", now: now)
+        desk.prune(now: now + 86401)
+        await desk.pruning?.value
+        #expect(try await clips.list().isEmpty)
+    }
+
+    @Test func undoAndFiling() async throws {
+        let clips = try #require(desk.clips)
+        let copy = try await clips.add(text: "a sentence")
+        try await desk.removeCopy(copy.id)
+        #expect(try await clips.list().isEmpty)
+        let previous = clips.version
+        model.undo()
+        await desk.undoing?.value
+        #expect(clips.version > previous)
+        try await desk.file(.clip(copy.id), to: nil)
+        let id = try #require(try store.pins().first?.id)
+        #expect(try await clips.list().isEmpty)
+        try await desk.file(.item(id), to: nil)
+        let returned = try #require(try await clips.list().first)
+        #expect(returned.text == copy.text)
+        let page = try desk.newPage(in: nil, book: nil)
+        try await desk.file(.clip(returned.id), to: page)
+        try store.setPagePinned(page, true)
+        try await clips.add(text: "gone")
+        await desk.clear()
+        #expect(try await clips.list().isEmpty)
+        #expect(try store.blocks(of: page).first?.body == copy.text && store.pins().first?.id == .page(page))
+        desk.remove(.page(page))
+        #expect(try store.page(page) == nil)
+        model.undo()
+        #expect(try store.page(page)?.pinned == true)
+    }
+
+    @Test func typingSurvivesAStorageFailure() throws {
+        let page = try desk.newPage(in: nil, book: nil)
+        desk.add(to: page, code: true)
+        let id = try #require(try store.blocks(of: page).first?.id)
+        let item = NotebookItem.block(id)
+        desk.stage("   let count = 2\n", for: item)
+        try store.db.execute("PRAGMA query_only = ON")
+        model.flush()
+        #expect(store.problem != nil && model.unsaved[item.key]?.text == "   let count = 2\n")
+        #expect(!desk.finishEditing() && desk.editing == item)
+        try store.db.execute("PRAGMA query_only = OFF")
+        model.flush()
+        #expect(try store.block(id)?.body == "   let count = 2\n")
+        desk.stage("cancel", for: item)
+        desk.finishEditing(cancel: true)
+        model.flush()
+        desk.language(.swift, for: id)
+        #expect(try store.block(id)?.body == "   let count = 2\n" && store.block(id)?.language == "swift")
+    }
+
+    @Test func movingAndFinding() async throws {
+        let book = try store.addBook("Recipes"), chapter = try store.addChapter("Summer", to: book)
+        let a = try store.addPage("Salad", to: chapter), b = try store.addPage("Juice", to: chapter)
+        let other = try store.addChapter("Autumn", to: book)
+        desk.move(.page(a), by: 1, among: [.page(a), .page(b)])
+        #expect(try store.pages(of: chapter).map(\.id) == [b, a])
+        let token = desk.beginDrag(.page(b))
+        #expect(!desk.drop("stranger", on: .chapter(other), parent: book))
+        #expect(desk.drop(token, on: .chapter(other), parent: book))
+        #expect(!desk.drop(token, on: .chapter(chapter), parent: book))
+        #expect(try await Store.contents(in: home, book: book, offset: 0).compactMap(\.page?.id) == [a, b])
+        #expect(try await Store.destinations(in: home, matching: "jui").map(\.id) == [b])
+        #expect(try await Store.destinations(in: home, matching: "").count == 2)
+        let block = try store.addBlock(to: b, body: "Strawberries and cream", pinned: true)
+        model.isOpen = true
+        let search = desk.search
+        await search.find(desk.request("strawberires"), in: desk)
+        let hit = try #require(search.hits.first)
+        #expect(search.corrected == "strawberries" && search.location(hit) == "Recipes, Autumn")
+        #expect(hit.id == .item(.block(block)))
+        try desk.open(.block(block))
+        #expect(desk.pageID == b && desk.chapterID == other && desk.bookID == book)
+        #expect(search.completed != desk.request("carrots"))
+        await search.find(nil, in: desk)
+        #expect(search.hits.isEmpty && search.completed == nil)
+    }
+
+    @Test func picturesAndPrivatePaste() async throws {
+        let data = try encode([draw(120, 40)], as: "public.png")
+        let item = NSPasteboardItem()
+        item.setData(data, forType: .png)
+        item.setString("", forType: .init("org.nspasteboard.ConcealedType"))
+        board.clearContents()
+        board.writeObjects([item])
+        #expect(desk.watch.picture(excluding: []) == nil)
+        let url = home.root.appending(path: "a.png")
+        try data.write(to: url)
+        #expect(await NotebookDesk.decode(url, nil)?.width == 120)
+        #expect(await NotebookPicture.thumbnail(data, 60)?.width == 60)
+        let clips = try #require(desk.clips)
+        desk.words = PictureWords(lowPower: { false }, recognise: { _ in "Visible words" })
+        desk.change { $0.enabled = true }
+        desk.receive(try #require(Copied(picture: data)))
+        await desk.saving?.value
+        for job in desk.reading.values { await job.value }
+        let row = try #require(try await clips.list().first)
+        #expect(row.words == "Visible words")
+        try await desk.copy(.clip(row.id))
+        #expect(desk.watch.picture(excluding: []) == data)
+    }
+}

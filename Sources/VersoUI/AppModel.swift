@@ -35,6 +35,7 @@ public final class AppModel {
     let events: EventBook
     let daysOff: DayOffDesk
     private(set) var pins: PinDesk?
+    let notebook: NotebookDesk
     let phone: PhoneDesk
     let player = Player()
 
@@ -211,8 +212,9 @@ public final class AppModel {
     /// Saved early when the window closes or the app quits, and kept until saving works.
     @ObservationIgnored var unsaved: [String: Unsaved] = [:]
 
-    init(store: Store, engine: WatchEngine, prefs: Preferences, voice: VoiceDesk, ask: AskDesk, phone: PhoneDesk) {
+    init(store: Store, engine: WatchEngine, prefs: Preferences, voice: VoiceDesk, ask: AskDesk, phone: PhoneDesk, board: NSPasteboard = NSPasteboard(name: .init("verso-\(UUID())"))) {
         (self.store, self.engine, self.prefs, self.voice, self.ask, self.phone) = (store, engine, prefs, voice, ask, phone)
+        notebook = NotebookDesk(store, board: board)
         calendars = CalendarDesk(store: store, prefs: prefs)
         events = EventBook(calendars, prefs, store)
         daysOff = DayOffDesk(store, prefs, engine.secrets)
@@ -225,6 +227,7 @@ public final class AppModel {
         }
         // What somebody put first is what they want to see first.
         tab = tabs.first ?? .ideas
+        notebook.model = self
         ask.draftChanged = { [weak self] in self?.saveDraftsSoon() }
         events.draftChanged = { [weak self] in self?.saveDraftsSoon() }
         ask.retrying = { [weak phone] in phone?.retrying($0) }
@@ -317,11 +320,11 @@ public final class AppModel {
         return false
     }
 
-    func say(_ text: String, deletedWatch: Int? = nil, undo: (@MainActor () -> Void)? = nil) {
+    func say(_ text: String, deletedWatch: Int? = nil, undoTime: Duration = Toast.undoTime, undo: (@MainActor () -> Void)? = nil) {
         toast = Toast(text: text, undo: undo, deletedWatch: deletedWatch)
         toastTimer?.cancel()
         toastTimer = Task {
-            try? await Task.sleep(for: undo == nil ? .seconds(3) : Toast.undoTime)
+            try? await Task.sleep(for: undo == nil ? .seconds(3) : undoTime)
             if !Task.isCancelled { toast = nil }
         }
     }
@@ -610,9 +613,7 @@ public final class AppModel {
     }
 
     func copy(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        say("Copied")
+        notebook.put(text)
     }
 
     // MARK: Watches

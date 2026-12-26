@@ -98,7 +98,7 @@ public final class Controller {
 
     struct NewerDatabase: Error {}
 
-    init(home: Home, notifier: any Notifier, secrets: any Secrets, pushover: any PhoneLine, line: (any AssistantLine)? = nil, mail: (any MailLine)? = nil, notion: Notion? = nil, isTest: Bool = false) throws {
+    init(home: Home, notifier: any Notifier, secrets: any Secrets, pushover: any PhoneLine, line: (any AssistantLine)? = nil, mail: (any MailLine)? = nil, notion: Notion? = nil, isTest: Bool = false, board: NSPasteboard = NSPasteboard(name: .init("verso-\(UUID())"))) throws {
         // Warm the small signed catalogue while the database opens. No picture is needed at launch.
         Task.detached(priority: .userInitiated) { _ = CharacterTraits.defaults }
         store = try Store(home: home)
@@ -115,8 +115,13 @@ public final class Controller {
         voice = VoiceDesk(store: store, prefs: prefs)
         phone = PhoneDesk(line: pushover, secrets: secrets, saved: store.setting, save: store.set)
         // A test must never ask anybody anything either.
-        model = AppModel(store: store, engine: engine, prefs: prefs, voice: voice, ask: AskDesk(store: store, prefs: prefs, line: line ?? (isTest ? DeadLine() : AssistantTools(home: home))), phone: phone)
+        model = AppModel(store: store, engine: engine, prefs: prefs, voice: voice, ask: AskDesk(store: store, prefs: prefs, line: line ?? (isTest ? DeadLine() : AssistantTools(home: home))), phone: phone, board: board)
         iconWindow = IconWindow(size: prefs.iconSize)
+        if isTest { model.notebook.origin = { ("Writer", "test.writer") } }
+        model.notebook.present = { [weak self] in
+            guard let self else { return false }
+            return !screenLocked && !isStopped && isHere()
+        }
         if isTest ? ProcessInfo.processInfo.environment["VERSO_CAREFUL"] == "1" : launchGuard.isCrashLooping() {
             model.pins?.sleep()
             model.resumeAfterCrash = .init(title: "Turn them back on", isMain: true) { [weak self] in self?.resumeAfterCrash() }
@@ -132,7 +137,7 @@ public final class Controller {
 
     /// The app as installed.
     public convenience init() throws {
-        try self.init(home: .standard, notifier: SystemNotifier(), secrets: KeychainSecrets(home: .standard), pushover: Pushover())
+        try self.init(home: .standard, notifier: SystemNotifier(), secrets: KeychainSecrets(home: .standard), pushover: Pushover(), board: .general)
         phone.reachOut { [weak model] in model?.visit($0) }
     }
 
@@ -171,6 +176,7 @@ public final class Controller {
     }
 
     private func pickUp() {
+        model.notebook.start()
         sampling = Task { [pictures] in await pictures.sampleOldPictures() }
         pictures.finishRemovals()
         Task { await model.findLocalCharacters() }
@@ -217,6 +223,7 @@ public final class Controller {
         if voice.isRecording { voice.stop() }
         model.ask.leave()
         model.calendars.stop()
+        model.notebook.stop()
         model.daysOff.cancel()
         model.pins?.stop()
         phone.stop()
@@ -579,6 +586,8 @@ public final class Controller {
     func lockChanged(_ isLocked: Bool) {
         if isLocked { model.flush(); model.saveDrafts(); model.events.revealed = false }
         screenLocked = isLocked
+        // The two unlock observers may run in either order.
+        if model.notebook.options.enabled { model.notebook.watch.refresh() }
         releaseIfNeeded()
         guard isLocked else { lockScreen.unlock(); resumeIfNeeded(); return }
         guard prefs.staysWhenLocked, iconWindow.isVisible, !isStopped else { lockScreen.hide(); return }
@@ -2003,6 +2012,7 @@ public final class Controller {
 
     /// Reacts to reminders that came due since the last look.
     func lookAtClock(now: Date = .now) {
+        model.notebook.prune(now: now)
         // The same plan macOS gets, so a repeating reminder rings again even when the last time was never answered.
         let rung = ReminderPlan.rings(for: store.reminders, now: min(lastLook, now), calendar: store.calendar, limit: .max).filter { $0.date <= now }
         let due = store.reminders.filter { reminder in rung.contains { $0.reminderID == reminder.id } }
