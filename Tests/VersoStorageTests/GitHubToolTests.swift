@@ -23,9 +23,11 @@ final class GitHubToolTests: HomeTest {
         if cancel { first.cancel() }
         #expect(await first.value == nil)
         let second = Task { await calls.token("WORK.example:8443", user: "sam-2") }
-        await eventually("somebody else is waiting") { await calls.waiting == 1 }
+        let third = Task { await calls.token("work.example:8443", user: "sam-2") }
+        await eventually("both are waiting") { await calls.waiting == 2 }
         try Data().write(to: file("release"))
         #expect(await second.value == "gho_justForTesting")
+        #expect(await third.value == "gho_justForTesting")
         #expect(exists("finished"))
         #expect(try String(contentsOf: file("asked"), encoding: .utf8) == "auth token --hostname work.example:8443 --user sam-2\n")
     }

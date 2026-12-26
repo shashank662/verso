@@ -366,3 +366,16 @@ extension GitHubWatchTests {
         }
     }
 }
+
+extension GitHubWatchTests {
+    @Test func onlyAnExpiredSignInNeedsGh() async throws {
+        let c = try Clock()
+        for (token, status, needsGh) in [("gho_old", 401, true), ("ghu_old", 401, true), ("ghp_mine", 401, false),
+                                         ("github_pat_mine", 401, false), ("gho_old", 403, false)] {
+            c.server.answer { _ in .text("", status: status) }
+            let result = await c.checker.check(c.watch.source, headers: GitHub.headers(token))
+            guard case .unreadable(let words) = result else { Issue.record("Expected a refusal"); continue }
+            #expect(words.contains("gh auth login") == needsGh)
+        }
+    }
+}

@@ -10,6 +10,7 @@ public struct Checker: Sendable {
     public let wispr: URL
     public let notion: Notion
     private let mailbox: any MailLine
+    var signIn: (github: GitHubSignIn, watch: Watch, manual: Bool)?
 
     /// The addresses, the folder and the way to the mail can lead to something made up in tests.
     public init(fetcher: Fetcher = Fetcher(), priceHost: String = "https://query1.finance.yahoo.com",
@@ -106,7 +107,7 @@ public struct Checker: Sendable {
         return .found(Finding(value: "Up, \(took) ms", number: Double(took), details: [Detail("Answered in", "\(took) ms"), Detail("Status", "HTTP \(reply.status)")], link: url))
     }
 
-    private func github(_ server: String, _ headers: [String: String], _ known: WatchState, _ enabled: Bool) async throws -> CheckResult {
+    private func github(_ server: String, _ headers: [String: String], _ known: WatchState, _ enabled: Bool, retry: Bool = false) async throws -> CheckResult {
         guard let token = GitHub.token(in: headers) else { return .unreadable("It needs a token") }
         guard GitLab.isSafe(server) else { return .unreadable("The address has to start with https, or others could read the token on its way") }
         guard GitHub.isServer(server) else { return .unreadable("That isn’t a web address") }
@@ -122,6 +123,15 @@ public struct Checker: Sendable {
         }
         do { return .found(try await source.look(known.github, now: .now, known: known.seenItems, comments: enabled).finding) }
         catch {
+            if error == .signIn {
+                guard let signIn else { return .unreadable(error.rawValue) }
+                if retry { await signIn.github.failed(signIn.watch.id) }
+                else if let next = await signIn.github.renew(signIn.watch, refused: token, manual: signIn.manual, get: { try await fetcher.get($0, headers: $1) }),
+                        !Task.isCancelled {
+                    return try await github(server, GitHub.headers(next), known, enabled, retry: true)
+                }
+                return .unreadable(error.rawValue)
+            }
             if error == .refused { return .unreadable("GitHub doesn’t accept its token any more") }
             // Discussions have their own retry queue. A failed transfer matters here only if the look itself failed.
             if let reason = failure.withLock({ $0 }) { throw reason }

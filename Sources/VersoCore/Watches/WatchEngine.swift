@@ -8,6 +8,7 @@ public final class WatchEngine {
     private let store: Store
     public let checker: Checker
     public let secrets: any Secrets
+    package let github: GitHubSignIn
     /// Receives the alerts of one pass together, so a burst can be announced as one.
     public var announce: ([Alert]) -> Void = { _ in }
     /// A good moment to ask for pinned pipelines. The network is awake already.
@@ -71,6 +72,7 @@ public final class WatchEngine {
     private var connections: [String: Connection] = [:]
 
     public init(store: Store, checker: Checker = Checker(), secrets: any Secrets) {
+        github = GitHubSignIn(store, secrets)
         (self.store, self.checker, self.secrets) = (store, checker, secrets)
     }
 
@@ -226,6 +228,8 @@ public final class WatchEngine {
             if returning(watch) { known.catchingUp = true }
             started += 1
             let number = started
+            var checker = self.checker
+            if case .github = watch.source { checker.signIn = (github, watch, manual) }
             let work = Task.detached(priority: .utility) { [weak self, checker, secrets, known] in
                 let result: CheckResult
                 // Reading the Keychain can take a moment. Without the token we might report a stranger’s view as news.

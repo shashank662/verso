@@ -61,6 +61,51 @@ final class WatchEngineTests: HomeTest {
         await eventually("the check is done: \(rig.sofar)") { !rig.engine.isChecking(id) }
     }
 
+    @Test func ghRenewsTheWatchQuietly() async throws {
+        let rig = try rig(), asked = Collector<String>()
+        defer { rig.engine.stop() }
+        let server = rig.server.url("")
+        let id = try watch(rig, "Code", .github(server: server, comments: false), .everything, headerVersion: 1)
+        rig.secrets.set(GitHub.headers("gho_old"), for: id, at: server)
+        rig.engine.github.ask = { host, user in
+            asked.add(host)
+            #expect(user == nil)
+            return "ghu_new"
+        }
+        rig.server.answer { request in
+            guard request.headers["authorization"] == "Bearer ghu_new" else { return .text("", status: 401) }
+            if request.path == "/api/v3/user" { return .text(#"{"login":"sam"}"#) }
+            if request.path.contains("/user/repos") { return .text("[]") }
+            return .text(#"{"items":[]}"#)
+        }
+        rig.engine.start()
+        await eventually("the first check: \(rig.sofar)") { !rig.engine.isChecking(id) && rig.store.watches[0].checkedAt != nil }
+        #expect(asked.all == [String(server.dropFirst("http://".count))])
+        #expect(rig.secrets.headers(for: id, at: server) == GitHub.headers("ghu_new"))
+        #expect(rig.store.watches[0].state.github?.account == "sam")
+        #expect(rig.store.watches[0].headerVersion == 1 && rig.said.all.isEmpty && rig.store.alerts.isEmpty)
+        #expect(rig.server.requests.filter { $0.path == "/api/v3/user" }.count == 2)
+    }
+
+    @Test func refusingTheReplacementEndsThatCheck() async throws {
+        let rig = try rig(), calls = Collector<String>()
+        defer { rig.engine.stop() }
+        let server = rig.server.url("")
+        let id = try watch(rig, "Code", .github(server: server), .everything, headerVersion: 1)
+        rig.secrets.set(GitHub.headers("ghu_old"), for: id, at: server)
+        rig.engine.github.ask = { host, _ in calls.add(host); return "gho_new" }
+        rig.server.answer { _ in .text("", status: 401) }
+        rig.engine.start()
+        await eventually("the refusal: \(rig.sofar)") { rig.store.watches[0].state.problem != nil }
+        #expect(rig.store.watches[0].state.problem?.contains("gh auth login") == true)
+        #expect(rig.server.requests.count == 2 && calls.count == 1)
+        rig.engine.checkAfterSave(id)
+        await eventually("automatic check") { !rig.engine.isChecking(id) }
+        #expect(calls.count == 1)
+        await check(rig, id)
+        #expect(calls.count == 2)
+    }
+
     // MARK: Changes
 
     @Test func theFirstCheckIsSilentAndEveryChangeRingsOnce() async throws {

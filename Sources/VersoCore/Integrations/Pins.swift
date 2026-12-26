@@ -301,16 +301,20 @@ public struct Pin: Hashable, Codable, Sendable {
 extension Pin {
     public enum Problem: String, Error {
         case refused = "GitLab doesn’t accept its token"
+        case signIn = "GitHub needs you to sign in again. Run gh auth login"
         case away = "Couldn’t ask GitLab"
         case connect = "Connect that GitLab server first."
         case link = "Paste a link to a project, branch, merge request, pipeline or job."
         case branch = "GitLab didn’t show the branch. Try a link to the branch instead."
+
+        var isRefusal: Bool { self == .refused || self == .signIn }
 
         /// The same in the words of whoever was asked.
         public func words(on forge: Forge) -> String {
             guard forge == .github else { return rawValue }
             return switch self {
             case .refused: "GitHub doesn’t accept its token"
+            case .signIn: rawValue
             case .away: "Couldn’t ask GitHub"
             case .connect: "Connect that GitHub server first."
             case .link: "Paste a link to a repository, branch, pull request or workflow run."
