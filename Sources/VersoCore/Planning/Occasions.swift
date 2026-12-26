@@ -568,14 +568,15 @@ public struct Agenda: Sendable {
                 for other in same.dropFirst().reversed() { let more = things.remove(at: other); things[first] += more }
             } else if !fuller.contains(where: { things[$0].contains { $0.profile == mention.profile } }) { things.append([mention]) }
         }
-        mentions = things.flatMap { thing in
+        let kept: [Mention] = things.flatMap { (thing: [Mention]) -> [Mention] in
             let keys = thing.reduce(into: Set()) { $0.formUnion($1.keys) }
-            return [Profile.personal, .work].compactMap { profile in
+            return [Profile.personal, .work].compactMap { (profile: Profile) -> Mention? in
                 var own = thing.filter { $0.profile == profile }.max { $0.fullness < $1.fullness }
                 own?.keys = keys
                 return own
             }
-        }.sorted { ($0.ahead, $0.start ?? .distantPast, $0.words) < ($1.ahead, $1.start ?? .distantPast, $1.words) }
+        }
+        mentions = kept.sorted { ($0.ahead, $0.start ?? .distantPast, $0.words) < ($1.ahead, $1.start ?? .distantPast, $1.words) }
     }
 
     public func isWork(at now: Date) -> Bool { chosen.map { $0 == .work } ?? work.contains { $0.contains(now) } }

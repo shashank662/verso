@@ -460,7 +460,7 @@ extension GitHub.Source {
 
     @concurrent public func people() async throws(Pin.Problem) -> Pin.People {
         let me: GitHub.User = try await ask("/user", shared: true)
-        let people = try await collect(list()) { path in try await recent(path).compactMap(\.actor?.person) }.flatMap { $0 }
+        let people = try await collect(list()) { path in try await self.recent(path).compactMap(\.actor?.person) }.flatMap { $0 }
         let groups = Dictionary(grouping: people, by: \.username)
         let recent = groups.values.sorted { (-$0.count, $0[0].name) < (-$1.count, $1[0].name) }.compactMap(\.first)
         return Pin.People(me: me.person, recent: recent)
