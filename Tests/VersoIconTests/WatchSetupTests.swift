@@ -226,6 +226,38 @@ final class WatchSetupTests {
         #expect(store.watches.first?.headerVersion == watch.headerVersion + 1)
     }
 
+    @Test func anOlderEditNeverMixesTwoAccounts() async throws {
+        func draft(_ who: String, _ password: String) -> WatchDraft {
+            var draft = WatchDraft(kind: .mail)
+            (draft.target, draft.token) = (who + "@gmail.com", password)
+            return draft
+        }
+        #expect(await model.save(draft("alice", "aaaaaaaaaaaaaaaa")))
+        let watch = try #require(store.watches.first)
+        let alices = try #require(await model.headers(of: watch))
+        var older = WatchDraft(watch, headers: alices), other = older
+        (other.target, other.token) = ("bob@gmail.com", "bbbbbbbbbbbbbbbb")
+        #expect(await model.save(other))
+        older.name = "Renamed"
+        #expect(await model.save(older))
+        let saved = try #require(store.watches.first)
+        #expect(saved.source == watch.source)
+        #expect(await model.headers(of: saved) == alices)
+    }
+
+    @Test func anOlderEditKeepsTheTokenOfAReconnect() async throws {
+        var draft = WatchDraft(kind: .github)
+        draft.token = "gho_old"
+        #expect(await model.save(draft))
+        let watch = try #require(store.watches.first)
+        var older = WatchDraft(watch, headers: draft.headers)
+        #expect(await model.watch(.github, server: draft.target, token: "gho_new"))
+        older.name = "Renamed"
+        #expect(await model.save(older))
+        #expect(await model.headers(of: watch) == GitHub.headers("gho_new"))
+        #expect(store.watches.first?.name == "Renamed" && store.watches.first?.headerVersion == watch.headerVersion + 1)
+    }
+
     @Test func aWatchWhoseTokenIsGoneCanBeSavedWithoutOne() async throws {
         var draft = WatchDraft(kind: .site)
         draft.target = "https://work.example"

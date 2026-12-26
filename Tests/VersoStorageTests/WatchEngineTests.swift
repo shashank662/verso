@@ -65,11 +65,13 @@ final class WatchEngineTests: HomeTest {
         let rig = try rig(), asked = Collector<String>()
         defer { rig.engine.stop() }
         let server = rig.server.url("")
-        let id = try watch(rig, "Code", .github(server: server, comments: false), .everything, headerVersion: 1)
+        var state = WatchState()
+        state.github = GitHubMemory(account: "sam")
+        let id = try #require(rig.store.addWatch(name: "Code", source: .github(server: server, comments: false), rule: .everything, headerVersion: 1, state: state))
         rig.secrets.set(GitHub.headers("gho_old"), for: id, at: server)
         rig.engine.github.ask = { host, user in
             asked.add(host)
-            #expect(user == nil)
+            #expect(user == "sam")
             return "ghu_new"
         }
         rig.server.answer { request in
@@ -84,7 +86,7 @@ final class WatchEngineTests: HomeTest {
         #expect(rig.secrets.headers(for: id, at: server) == GitHub.headers("ghu_new"))
         #expect(rig.store.watches[0].state.github?.account == "sam")
         #expect(rig.store.watches[0].headerVersion == 1 && rig.said.all.isEmpty && rig.store.alerts.isEmpty)
-        #expect(rig.server.requests.filter { $0.path == "/api/v3/user" }.count == 2)
+        #expect(rig.server.requests.filter { $0.path == "/api/v3/user" }.count == 3)
     }
 
     @Test(arguments: [500, 429, 0])
@@ -115,11 +117,26 @@ final class WatchEngineTests: HomeTest {
         #expect(rig.secrets.headers(for: id, at: server) == GitHub.headers("gho_old"))
     }
 
+    @Test(arguments: ["gho_old", "ghp_mine"])
+    func aRefusalThatAsksForAPauseGetsIt(_ token: String) async throws {
+        let rig = try rig(), server = rig.server.url("")
+        let id = try watch(rig, "Code", .github(server: server), .everything, headerVersion: 1)
+        rig.secrets.set(GitHub.headers("gho_old"), for: id, at: server)
+        rig.engine.github.ask = { _, _ in Issue.record("Too early to ask gh"); return nil }
+        rig.server.answer { _ in .text("", status: 401, headers: ["Retry-After": "3600"]) }
+        var checker = rig.engine.checker
+        checker.signIn = (rig.engine.github, rig.store.watches[0], false)
+        #expect(await checker.check(.github(server: server), headers: GitHub.headers(token)) == .down("GitHub didn’t answer", retryAfter: 3600))
+        #expect(rig.server.requests.count == 1)
+    }
+
     @Test func refusingTheReplacementEndsThatCheck() async throws {
         let rig = try rig(), calls = Collector<String>()
         defer { rig.engine.stop() }
         let server = rig.server.url("")
-        let id = try watch(rig, "Code", .github(server: server), .everything, headerVersion: 1)
+        var state = WatchState()
+        state.github = GitHubMemory(account: "sam")
+        let id = try #require(rig.store.addWatch(name: "Code", source: .github(server: server), rule: .everything, headerVersion: 1, state: state))
         rig.secrets.set(GitHub.headers("ghu_old"), for: id, at: server)
         rig.engine.github.ask = { host, _ in calls.add(host); return "gho_new" }
         rig.server.answer { _ in .text("", status: 401) }

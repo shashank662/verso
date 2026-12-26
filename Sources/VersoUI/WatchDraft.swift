@@ -100,7 +100,18 @@ struct WatchDraft: Identifiable, Equatable {
     var id: Int
     /// Starting this watch failed after its paused row had already been saved.
     private(set) var pendingID: Int?
-    private(set) var openedHeaders: [String: String]?
+    /// What the watch had when it was opened. Another edit raises the version, renewing a sign-in does not.
+    private(set) var opened: Opened?
+    struct Opened: Equatable {
+        let headers: [String: String], version: Int
+
+        /// Whether the sign-in saved by now still belongs to what is in the editor. After another edit it may be somebody else's.
+        /// Only GitLab and GitHub say by their address alone what a token is for.
+        func fits(_ watch: Watch, _ source: WatchSource) -> Bool {
+            watch.headerVersion == version ? Fetcher.isSameServer(watch.source.address ?? "", source.address ?? "")
+                : source.forge != nil && watch.source.forge == source.forge && watch.source.address == source.address
+        }
+    }
     var kind: Kind
     var name = ""
     /// The ticker, web address, mail address, file path or hook name, depending on the kind.
@@ -166,7 +177,7 @@ struct WatchDraft: Identifiable, Equatable {
 
     init(_ watch: Watch, headers: [String: String]) {
         id = watch.id
-        openedHeaders = headers
+        opened = .init(headers: headers, version: watch.headerVersion)
         (name, every, labels) = (watch.name, watch.every, watch.labels)
         switch watch.source {
         case .price(let symbol): kind = .price; target = symbol
@@ -260,7 +271,7 @@ struct WatchDraft: Identifiable, Equatable {
     func acceptsTest(of other: WatchDraft) -> Bool { sameConnection(as: other) && source == other.source }
 
     mutating func retryStarting(_ watch: Watch, saved: [String: String]?) {
-        openedHeaders = saved
+        opened = saved.map { .init(headers: $0, version: watch.headerVersion) }
         pendingID = watch.id
         labels = watch.labels
         if kind != .mail && kind != .notion, !headers.isEmpty { origin = watch.source.address; aside = nil }
