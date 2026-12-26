@@ -29,6 +29,13 @@ public final class VoiceDesk {
     @ObservationIgnored private var labels: [String] = []
     @ObservationIgnored private var lastLevel = Date.distantPast
     private(set) var transcribing: Set<Int> = []
+    @ObservationIgnored private var readings: [Int: Task<String, Error>] = [:]
+
+    func pause() {
+        stop()
+        dismissProblem()
+        for task in readings.values { task.cancel() }
+    }
     /// Tells the icon to look as if it is listening.
     @ObservationIgnored var onChange: (Bool) -> Void = { _ in }
     @ObservationIgnored var onSaved: (Int) -> Void = { _ in }
@@ -46,7 +53,7 @@ public final class VoiceDesk {
     @ObservationIgnored var askForAccess: () async -> Bool = { await AVCaptureDevice.requestAccess(for: .audio) }
 
     func start(labels: [String] = []) {
-        guard !store.isReadOnly, state != .starting, !isRecording else { return }
+        guard prefs.isOn(.ideas), !store.isReadOnly, state != .starting, !isRecording else { return }
         take += 1
         self.labels = labels
         state = .starting
@@ -109,7 +116,7 @@ public final class VoiceDesk {
             } else if let id { onSaved(id) }
             else if !wasBrief {
                 let problem = "I couldn’t save this recording. Check the space on your disk and try again."
-                if self.take == take, state == .idle { state = .failed(problem); onInterrupted() }
+                if prefs.isOn(.ideas), self.take == take, state == .idle { state = .failed(problem); onInterrupted() }
                 else if store.problem == nil { store.problem = problem }
             }
             if let id { await transcribe(id, automatically: true) }
@@ -153,7 +160,7 @@ public final class VoiceDesk {
 
     /// Finishes what an earlier run could not: recordings cut off by a crash, and ones still waiting for text.
     func pickUp() async {
-        guard !pickingUp else { return }
+        guard prefs.isOn(.ideas), !pickingUp else { return }
         pickingUp = true
         defer { pickingUp = false }
         // An export can already have its final name on disk without a row yet.
@@ -161,13 +168,13 @@ public final class VoiceDesk {
         guard var known = store.knownRecordings() else { return }
         if let file { known.insert(file.lastPathComponent) }
         for raw in VoiceFiles.orphans(in: store.home.voice, known: known) {
-            guard !Task.isCancelled else { return }
+            guard prefs.isOn(.ideas), !Task.isCancelled else { return }
             let name = raw.lastPathComponent
             guard name != file?.lastPathComponent, keeping[name] == nil else { continue }
             _ = await keep(raw, labels: ["recovered"]).value
         }
         var last = 0
-        while !Task.isCancelled, let note = store.nextPendingRecording(after: last) {
+        while prefs.isOn(.ideas), !Task.isCancelled, let note = store.nextPendingRecording(after: last) {
             last = note.id
             await transcribe(note.id, file: note.file, automatically: true)
             await Task.yield()
@@ -182,16 +189,27 @@ public final class VoiceDesk {
     }
 
     private func transcribe(_ id: Int, file name: String, automatically: Bool) async {
-        guard !store.isReadOnly, !name.isEmpty, !name.contains("/"), !name.contains("\0"), transcribing.insert(id).inserted else { return }
-        defer { transcribing.remove(id) }
+        guard prefs.isOn(.ideas), !store.isReadOnly, !name.isEmpty, !name.contains("/"), !name.contains("\0"), transcribing.insert(id).inserted else { return }
+        defer { transcribing.remove(id); readings[id] = nil }
         guard !automatically || prefs.transcribes else { store.setTranscript(id, .none); return }
         if !automatically { store.setTranscript(id, .pending) }
-        do {
-            let text = try await read(store.home.voice.appending(path: name), Locale(identifier: prefs.language))
-            store.setTranscript(id, .done, text: text)
-        } catch Transcriber.Problem.needsDownload {
-            // The recording stays pending. The next start or a click can try again.
-        } catch { store.setTranscript(id, .failed) }
+        while prefs.isOn(.ideas), !Task.isCancelled {
+            let task = Task {
+                try Task.checkCancellation()
+                return try await read(store.home.voice.appending(path: name), Locale(identifier: prefs.language))
+            }
+            readings[id] = task
+            let result = await task.result
+            // A quick off/on can start recovery while this note still belongs to the old reader.
+            if task.isCancelled { continue }
+            guard prefs.isOn(.ideas) else { return }
+            switch result {
+            case .success(let text): store.setTranscript(id, .done, text: text)
+            case .failure(Transcriber.Problem.needsDownload): break  // Retry on the next start or click.
+            case .failure: store.setTranscript(id, .failed)
+            }
+            return
+        }
     }
 }
 

@@ -41,27 +41,85 @@ final class NotebookDeskTests {
         #expect("one\\two\nthree\\".oneLine == "one\\two three\\")
     }
 
+    @Test func featureMigrationAndDrafts() throws {
+        #expect(model.prefs.disabled.isEmpty)
+        #expect(Feature.allCases.count == 8 && Set(Feature.allCases.map(\.symbol)).count == 8)
+        store.set("panel.hidden", #"["ideas","tasks","reminders","notebook","watch","done","calendar","alien"]"#)
+        store.set("calendar.page", "0")
+        store.set("ask.on", "0")
+        let migrated = Preferences(store: store)
+        #expect(migrated.disabled == [.ideas, .tasks, .done, .ask])
+        #expect(migrated.setFeature(.tasks, on: true))
+        #expect(Preferences(store: store).disabled == [.ideas, .done, .ask])
+        model.ideaDraft = "Still here"
+        model.captureDraft = "Only an idea"
+        model.choose(.ideas, on: false)
+        #expect(model.confirming == .ideas && model.tabs.contains(.ideas))
+        model.setFeature(.ideas, on: false)
+        #expect(store.setting("drafts")?.contains("Still here") == true)
+        #expect(!model.captureKinds.contains(.idea) && !model.uses(.voice))
+        model.prepareCapture(.task)
+        #expect(model.captureDraft.isEmpty && model.captureKind == .task)
+        #expect(model.saveDrafts() && store.setting("drafts")?.contains("Only an idea") == true)
+        var offered: [Feature] = []
+        model.savedWhileOff = { offered.append($0) }
+        #expect(model.addIdea("Dropped"))
+        #expect(offered == [.ideas] && model.count(of: .ideas) == 0)
+        model.setFeature(.ideas, on: true)
+        model.prepareCapture(.task)
+        #expect(model.captureDraft == "Only an idea" && model.captureKind == .idea)
+        #expect(model.ideaDraft == "Still here" && model.count(of: .ideas) == 1 && model.uses(.voice))
+        try store.db.execute("CREATE TRIGGER full BEFORE INSERT ON settings BEGIN SELECT RAISE(ABORT,'full'); END")
+        model.setFeature(.ideas, on: false)
+        #expect(model.tabs.contains(.ideas) && store.problem != nil)
+    }
+
+    @Test func parkingTwiceKeepsBothCaptures() {
+        model.captureDraft = "First"
+        model.setFeature(.ideas, on: false)
+        model.prepareCapture(.task)
+        model.captureDraft = "Second"
+        model.setFeature(.ideas, on: true)
+        model.captureKind = .idea
+        model.setFeature(.ideas, on: false)
+        model.prepareCapture(.task)
+        #expect(model.captureDraft.isEmpty && model.saveDrafts())
+        let saved = store.setting("drafts") ?? ""
+        #expect(saved.contains("First") && saved.contains("Second"))
+        model.setFeature(.ideas, on: true)
+        model.prepareCapture(.idea)
+        #expect(model.captureDraft.contains("First") && model.captureDraft.contains("Second"))
+    }
+
+    @Test func aClosedWatchEditorHasNoDraft() {
+        model.edit(WatchDraft(kind: .price))
+        model.editingWatch?.name = "Price"
+        #expect(model.hasWatchDraft)
+        model.editingWatch = nil
+        #expect(!model.hasWatchDraft && model.consequence(.watch) == nil)
+    }
+
     @Test func tabOrderAndVisibility() {
         model.prefs.tabs = ["done", "watch", "ideas", "tasks", "watch"]
         #expect(model.tabs.prefix(3) == [.done, .watch, .notebook])
         #expect(model.count(of: .notebook) == 0)
-        for tab in model.tabs.dropFirst() { model.showTab(tab, visible: false) }
-        model.showTab(.done, visible: false)
+        for tab in model.tabs.dropFirst() { model.setFeature(tab, on: false) }
+        model.setFeature(.done, on: false)
         #expect(model.tabs == [.done])
         model.show(.notebook)
-        #expect(model.tab == .notebook && model.tabs == [.done])
-        model.showTab(.notebook, visible: true)
+        #expect(model.tab == .done && model.tabs == [.done])
+        model.setFeature(.notebook, on: true)
         #expect(model.tabs == [.done, .notebook])
-        #expect(Preferences(store: store).hiddenTabs == model.prefs.hiddenTabs)
+        #expect(Preferences(store: store).disabled == model.prefs.disabled)
     }
 
     @Test func hiddenTabKeepsItsSlotWhenOthersMove() {
         model.prefs.tabs = ["ideas", "notebook", "tasks", "watch"]
-        model.showTab(.notebook, visible: false)
+        model.setFeature(.notebook, on: false)
         var order = model.tabs
         order.swapAt(0, 1)
         model.arrange(order)
-        model.showTab(.notebook, visible: true)
+        model.setFeature(.notebook, on: true)
         #expect(model.tabs.prefix(3) == [.tasks, .notebook, .ideas])
     }
 
@@ -519,5 +577,368 @@ final class NotebookDeskTests {
         #expect(row.words == "Visible words")
         try await desk.copy(.clip(row.id))
         #expect(await desk.watch.picture(excluding: [])?.picture == data)
+    }
+}
+
+extension NotebookDeskTests {
+    @Test func plainAndFormattedWritesAndPinNames() async throws {
+        let clips = try #require(desk.clips)
+        desk.change { $0.enabled = true; $0.readsPictures = false }
+        let item = NSPasteboardItem()
+        let rtf = Data(#"{\rtf1\ansi \b word}"#.utf8), html = Data("<b>word</b>".utf8)
+        item.setString("word", forType: .string)
+        item.setData(rtf, forType: .rtf)
+        item.setData(html, forType: .html)
+        board.clearContents()
+        board.writeObjects([item])
+        desk.watch.poll()
+        await desk.watch.pending?.value
+        await desk.saving?.value
+        let clip = try #require(try await clips.list().first)
+        #expect(clip.formats == CopyFormats(rtf: rtf, html: html))
+        _ = try await desk.write(.clip(clip.id), plain: true)
+        #expect(board.string(forType: .string) == "word" && board.data(forType: .rtf) == nil && board.data(forType: .html) == nil)
+        await desk.watch.pending?.value
+        let latest = try #require(try await clips.clip(clip.id))
+        let pin = try await store.pin(latest, from: clips)
+        try store.namePin(pin, "Greeting")
+        #expect(try store.pins().first?.menuTitle == "Greeting")
+        try await desk.copy(.item(.block(pin)))
+        #expect(board.string(forType: .string) == "word" && board.data(forType: .rtf) == rtf && board.data(forType: .html) == html)
+    }
+
+    @Test func filesRoundTripAndMissingFilesAreReported() async throws {
+        let clips = try #require(desk.clips)
+        let files = ["orange.txt", "map.pdf"].map { home.root.appending(path: $0) }
+        for url in files { try Data("never read".utf8).write(to: url) }
+        let clip = try await clips.add(text: "orange.txt\nmap.pdf", formats: .init(files: files))
+        let id = NotebookHit.ID.clip(clip.id)
+        try await desk.copy(id)
+        #expect(board.pasteboardItems?.compactMap { $0.string(forType: .fileURL) } == files.map(\.absoluteString))
+        #expect(board.pasteboardItems?.allSatisfy { $0.types.contains(PasteReader.marker) } == true)
+        try FileManager.default.removeItem(at: files[0])
+        let result = try await desk.write(id)
+        #expect(result.missing == 1 && board.pasteboardItems?.count == 1)
+        try FileManager.default.removeItem(at: files[1])
+        let count = board.changeCount
+        await #expect(throws: CheckProblem.self) { try await self.desk.write(id) }
+        #expect(count == board.changeCount)
+    }
+
+    @Test func oldOptionsAndShortcutsUpgradeAndRemovalSticks() {
+        store.set("notebook.options", #"{"enabled":true,"readsPictures":false,"days":30,"count":500,"excluded":{"test.app":"Writer"}}"#)
+        let other = NotebookDesk(store, board: board)
+        #expect(other.options.enabled && other.options.days == 30 && other.options.ids.contains("test.app"))
+        #expect(other.options.pasteRightAway && other.options.remote != true)
+        store.set("shortcuts", "{}")
+        let prefs = Preferences(store: store)
+        #expect(prefs.shortcuts["clipboard"] == Shortcut.standard["clipboard"] && prefs.shortcuts["voice"] == nil)
+        prefs.shortcuts["clipboard"] = nil
+        #expect(Preferences(store: store).shortcuts["clipboard"] == nil)
+    }
+}
+
+extension NotebookDeskTests {
+    @Test func pickerSearchNavigationAndStaleAnswers() async throws {
+        let clips = try #require(desk.clips), window = ClipWindow(desk, testing: true)
+        desk.change { $0.enabled = true }
+        defer { window.close() }
+        let pin = try store.addBlock(to: nil, body: "Pinned")
+        let book = try store.addBook("Travel"), chapter = try store.addChapter("Kitchen", to: book)
+        let page = try store.addPage("Menus", to: chapter)
+        let block = try store.addBlock(to: page, body: "rosemary")
+        for i in 0..<20 { try await clips.add(text: "ordinary \(i)") }
+        window.begin()
+        await window.load()
+        #expect(window.rows.first?.id == .item(.block(pin)) && window.selected == 1)
+        for (code, index) in [(121, 10), (116, 1), (119, 20), (115, 0), (125, 1), (126, 0)] {
+            #expect(window.key(code, "", []) && window.selected == index)
+        }
+        #expect(window.key(45, "n", .control) && window.selected == 1)
+        #expect(window.key(35, "p", .control) && window.selected == 0)
+        #expect(window.key(125, "", []))
+        let selected = window.current?.id
+        try await clips.add(text: "later")
+        await window.load()
+        #expect(window.current?.id == selected && window.selected == 2)
+        window.query = "ordinary"
+        let outdated = Task { await window.load() }
+        await Task.yield()
+        window.query = "rosemray"
+        await window.load()
+        await outdated.value
+        #expect(window.current?.id == .item(.block(block)) && window.correction == "rosemary")
+        #expect(window.key(16, "y", .command) && window.preview)
+        window.query = "Pinned"
+        await window.load()
+        #expect(!window.preview && window.current?.id == .item(.block(pin)))
+        #expect(window.key(53, "", []) && !window.open && window.rows.isEmpty)
+    }
+
+    @Test func onePastePerChoiceChecksTheBoardEvenWhileWaiting() async throws {
+        let clips = try #require(desk.clips), window = ClipWindow(desk, testing: true)
+        desk.change { $0.enabled = true }
+        defer { window.close() }
+        let format = CopyFormats(html: Data("<b>text</b>".utf8))
+        try await clips.add(text: "text", formats: format)
+        let app = PasteTarget(pid: 424242)
+        var sends = 0, held = false, replace = false, switched = false
+        let board = self.board
+        window.paster = Paster(front: { switched ? nil : app }, secure: { false }, permitted: { true },
+            modifiersHeld: { held }, wait: {
+                held = false
+                if replace { board.clearContents(); board.setString("other", forType: .string) }
+            }, key: { 9 }, post: { [weak window] _, _ in
+                #expect(window?.open == false && board.string(forType: .string) == "text")
+                sends += 1
+                return true
+            })
+        func pick(_ flags: NSEvent.ModifierFlags = []) async {
+            window.begin()
+            await window.load()
+            #expect(window.key(18, "1", flags.union(.command)))
+            window.choose(0, flags)
+            await window.action?.value
+            await desk.watch.pending?.value
+        }
+        await pick(.shift)
+        #expect(sends == 1 && board.data(forType: .html) == nil)
+        await pick(.option)
+        #expect(sends == 1 && board.data(forType: .html) == format.html)
+        desk.change { $0.copyOnly = true }
+        await pick()
+        #expect(sends == 1)
+        desk.change { $0.copyOnly = false }
+        held = true
+        replace = true
+        await pick()
+        #expect(sends == 1 && board.string(forType: .string) == "other")
+        window.begin()
+        await window.load()
+        switched = true
+        window.choose(0, [])
+        await window.action?.value
+        #expect(sends == 1 && !window.open)
+        switched = false
+        window.begin()
+        await window.load()
+        window.choose(0, [])
+        window.close()
+        await window.action?.value
+        #expect(sends == 1)
+    }
+
+    @Test func windowMovesAndRestoresOnlyTheSelectedCopy() async throws {
+        let clips = try #require(desk.clips), window = ClipWindow(desk, testing: true)
+        desk.change { $0.enabled = true }
+        defer { window.close() }
+        try await clips.add(text: "older")
+        try await clips.add(text: "newest")
+        window.begin()
+        await window.load()
+        func command(_ code: Int, _ text: String, _ mods: NSEvent.ModifierFlags) async {
+            #expect(window.key(code, text, mods))
+            await window.action?.value
+            await window.load()
+        }
+        await command(35, "p", .option)
+        #expect(window.rows.first?.pinned == true && window.selected == 0)
+        #expect(window.current?.title == "newest")
+        await command(35, "p", .command)
+        #expect(try store.pins().isEmpty)
+        #expect(window.current?.title == "newest")
+        await command(51, "", .option)
+        #expect(window.rows.map(\.title) == ["older"])
+        await command(6, "z", .command)
+        #expect(window.rows.map(\.title) == ["newest", "older"])
+    }
+}
+
+extension NotebookDeskTests {
+    @Test func morePinsAndVisibleNumbers() async throws {
+        let window = ClipWindow(desk, testing: true)
+        desk.change { $0.enabled = true }
+        defer { window.close() }
+        for i in 0..<102 { try store.addBlock(to: nil, body: "Pin \(i)") }
+        window.begin()
+        await window.load()
+        #expect(window.rows.count == 100 && window.hasMorePins)
+        window.morePins()
+        #expect(window.rows.count == 102 && !window.hasMorePins && window.selected == 100)
+        await window.load()
+        #expect(window.rows.count == 102 && window.selected == 100)
+        window.first = 90
+        #expect(window.key(19, "2", [.command, .option]))
+        await window.action?.value
+        #expect(board.string(forType: .string) == "Pin 10")
+    }
+}
+
+extension NotebookDeskTests {
+    @Test func consecutiveDeletesFollowTheNeighbourAndUndoInReverse() async throws {
+        let clips = try #require(desk.clips), window = ClipWindow(desk, testing: true)
+        desk.change { $0.enabled = true }
+        defer { window.close() }
+        for name in ["one", "two", "three", "four", "five"] { try await clips.add(text: name) }
+        window.begin()
+        await window.load()
+        func press(_ code: Int, _ text: String = "") async {
+            #expect(window.key(code, text, .command))
+            await window.action?.value
+            await window.load()
+        }
+        await press(125)
+        await press(125)
+        await press(51)
+        #expect(window.current?.title == "two")
+        await press(51)
+        #expect(window.current?.title == "one")
+        await press(51)
+        #expect(window.current?.title == "four")
+        for name in ["one", "two", "three"] {
+            await press(6, "z")
+            #expect(window.rows.contains { $0.title == name })
+        }
+        #expect(!window.key(6, "z", .command))
+    }
+
+    @Test func earlyKeysBelongOnlyToTheRequestedListAndUseTheLastModifiers() async throws {
+        let clips = try #require(desk.clips), window = ClipWindow(desk, testing: true)
+        desk.change { $0.enabled = true }
+        defer { window.close() }
+        let formats = CopyFormats(html: Data("<b>word</b>".utf8))
+        try await clips.add(text: "word one", formats: formats)
+        try await clips.add(text: "word two", formats: formats)
+        try store.addBlock(to: nil, body: "pin")
+        var sends = 0, secure = false
+        window.paster = Paster(front: { PasteTarget(pid: 424242) }, secure: { secure }, permitted: { true },
+            key: { 9 }, post: { _, _ in sends += 1; return true })
+        window.begin()
+        #expect(window.key(36, "", []))
+        await window.load()
+        await window.action?.value
+        #expect(sends == 1 && board.string(forType: .string) == "word two")
+        window.begin()
+        window.first = 30
+        window.query = "word"
+        #expect(window.key(36, "", []))
+        #expect(window.key(19, "2", [.command, .option, .shift]))
+        await window.load()
+        await window.action?.value
+        #expect(sends == 1 && board.string(forType: .string) == "word one" && board.data(forType: .html) == nil)
+        let count = board.changeCount
+        window.begin()
+        window.query = "word"
+        #expect(window.key(36, "", []))
+        window.query = "pin"
+        await window.load()
+        window.query = "word"
+        await window.load()
+        await window.action?.value
+        #expect(window.open && count == board.changeCount)
+        window.query = ""
+        #expect(window.key(36, "", []))
+        window.close()
+        secure = true
+        window.begin()
+        secure = false
+        await window.load()
+        await window.action?.value
+        #expect(window.open && count == board.changeCount)
+        #expect(window.key(36, "", []))
+        await window.action?.value
+        #expect(board.changeCount != count && sends == 1)
+    }
+
+    @Test func pictureSpaceIsForTypingDuringSearch() async throws {
+        let clips = try #require(desk.clips), window = ClipWindow(desk, testing: true)
+        desk.change { $0.enabled = true }
+        defer { window.close() }
+        try await clips.add(kind: .image, picture: png(draw(12, 16)), words: "green notebook")
+        window.begin()
+        window.query = "green"
+        await window.load()
+        #expect(window.current?.kind == .image)
+        #expect(!window.key(49, " ", []) && !window.preview)
+        #expect(window.key(16, "y", .command) && window.preview)
+    }
+
+    @Test func recognisedWordsAreCheckedBeforeTruncatingForBothArchives() async throws {
+        let clips = try #require(desk.clips), data = try png(draw(12, 16))
+        await desk.reading?.value
+        desk.change { $0.patterns = ["excluded"] }
+        let clip = try await clips.add(kind: .image, picture: data, needsWords: true)
+        let pin = try await store.addPicture(data, width: 12, height: 16, to: nil, needsWords: true)
+        desk.words = PictureWords(lowPower: { false }, recognise: { _ in String(repeating: "a", count: 4100) + "excluded" })
+        desk.readPictures()
+        await desk.reading?.value
+        #expect(try await clips.clip(clip.id)?.words == "")
+        #expect(try store.block(pin)?.body == "")
+        #expect(try await clips.unreadPictures().isEmpty)
+        #expect(try store.unreadPictures().isEmpty)
+    }
+
+    @Test func positionsUseStableIdentifiersAndReadLegacyLabels() throws {
+        for (position, old, id) in [(ClipPosition.pointer, "At the pointer", "pointer"),
+                                    (.middle, "Middle of the screen", "middle"), (.last, "Where it was last", "last")] {
+            #expect(try JSONDecoder().decode(ClipPosition.self, from: JSONEncoder().encode(old)) == position)
+            #expect(try JSONEncoder().encode(position) == JSONEncoder().encode(id))
+        }
+    }
+}
+
+extension NotebookDeskTests {
+    @Test func undoHintAndCommandExpireTogether() async throws {
+        let clips = try #require(desk.clips), window = ClipWindow(desk, testing: true)
+        desk.change { $0.enabled = true }
+        defer { window.close() }
+        try await clips.add(text: "temporary")
+        window.begin()
+        await window.load()
+        #expect(window.key(51, "", .command))
+        await window.action?.value
+        #expect(window.message?.contains("Undo") == true)
+        window.expireDeletions(at: .now + 6)
+        #expect(window.message == nil && !window.key(6, "z", .command))
+    }
+
+    @Test func secureInputBeforeThePanelTakesFocusIsEnoughToStopPasting() async throws {
+        let clips = try #require(desk.clips), window = ClipWindow(desk, testing: true)
+        desk.change { $0.enabled = true }
+        defer { window.close() }
+        try await clips.add(text: "safe")
+        var secure = true, posts = 0
+        window.paster = Paster(front: { PasteTarget(pid: 424242) }, secure: { secure }, permitted: { true },
+                               key: { 9 }, post: { _, _ in posts += 1; return true })
+        window.begin()
+        secure = false
+        await window.load()
+        window.choose(0, [])
+        await window.action?.value
+        #expect(posts == 0 && board.string(forType: .string) == "safe")
+    }
+}
+
+extension NotebookDeskTests {
+    @Test func pinTwiceFollowsTheNewIDsEvenWithOtherPins() async throws {
+        let clips = try #require(desk.clips), window = ClipWindow(desk, testing: true)
+        desk.change { $0.enabled = true }
+        defer { window.close() }
+        try store.addBlock(to: nil, body: "existing")
+        let original = try await clips.add(text: "older")
+        try await clips.add(text: "newer")
+        window.begin()
+        await window.load()
+        #expect(window.key(125, "", []))
+        #expect(window.current?.id == .clip(original.id))
+        #expect(window.key(35, "p", .command))
+        await window.action?.value
+        #expect(window.current?.title == "older" && window.current?.pinned == true)
+        #expect(window.key(35, "p", .command))
+        await window.action?.value
+        let returned = try #require(try await clips.list().first)
+        #expect(returned.text == "older" && returned.id != original.id)
+        #expect(window.current?.id == .clip(returned.id) && window.selected == 1)
+        #expect(try store.pins().count == 1)
     }
 }

@@ -36,6 +36,19 @@ final class ClipWatch {
     typealias App = (name: String?, bundleID: String?)
     private(set) var state = State.off
     private(set) var largePicture: Int?
+    private(set) var skipUntil: Date?
+    private(set) var patternTimedOut = false
+    private var patterns: [String] = []
+    private var remote = false
+
+    func skipNext() {
+        guard state == .watching else { return }
+        poll()
+        skipUntil = now() + 300
+        skipAfter = board.changeCount
+    }
+
+    private var skipAfter = 0
 
     func dismissLargePicture(_ count: Int) {
         if largePicture == count { largePicture = nil }
@@ -99,10 +112,15 @@ final class ClipWatch {
         for (center, token) in observers { center.removeObserver(token) }
     }
 
-    func set(enabled: Bool, pausedUntil: Date? = nil, excluding apps: Set<String> = []) {
+    func set(enabled: Bool, pausedUntil: Date? = nil, excluding apps: Set<String> = [],
+             patterns: [String] = [], remote: Bool = false) {
+        let changed = self.patterns != patterns || self.remote != remote
+        if self.patterns != patterns { patternTimedOut = false }
+        self.patterns = patterns
+        self.remote = remote
         let ids = Set(apps.map { $0.lowercased() })
         let pause = pausedUntil.flatMap { $0 > now() ? $0 : nil }
-        if self.enabled == enabled && until == pause {
+        if !changed && self.enabled == enabled && until == pause {
             if excluded != ids {
                 poll()
                 excluded = ids
@@ -110,6 +128,7 @@ final class ClipWatch {
             return
         }
         if enabled && observers.isEmpty { observe() }
+        if !enabled || pause != nil { skipUntil = nil }
         if !enabled {
             for (center, token) in observers { center.removeObserver(token) }
             observers.removeAll()
@@ -196,6 +215,20 @@ final class ClipWatch {
         guard timer != nil else { return }
         onPoll(now())
         let count = board.changeCount
+        if let until = skipUntil {
+            if now() >= until { skipUntil = nil }
+            else if count != skipAfter {
+                // A writer may clear first and publish its types later without changing owners again.
+                guard isHere(), access() == .alwaysAllow else { refresh(); return }
+                guard board.types?.isEmpty == false else { return }
+                skipUntil = nil
+                // A read started before Skip must not put the old change count back on completion.
+                generation &+= 1
+                waiting = nil
+                seen = count
+                return
+            }
+        }
         let last = active
         active = frontmost()
         let current: App = fromVerso ? ("Verso", Bundle.main.bundleIdentifier ?? "local.verso") : active
@@ -239,7 +272,7 @@ final class ClipWatch {
             let forbidden = change.excluded.union(excluded)
             let blocked = [previous.bundleID, current.bundleID].compactMap { $0?.lowercased() }.contains(where: forbidden.contains)
             let result = await reader.read(board.name.rawValue, count: count, permission: permission == .default,
-                                           excluding: forbidden, app: previous, blocked: blocked)
+                                           excluding: forbidden, app: previous, blocked: blocked, patterns: patterns, remote: remote)
             guard generation == self.generation, isHere() else { return }
             // A writer may still be between clearContents and setString, with no further change of owner.
             if case .empty = result {
@@ -257,6 +290,8 @@ final class ClipWatch {
             guard access() == .alwaysAllow else { return }
             let excludedApp = ignores(previous.bundleID) || ignores(current.bundleID)
             switch result {
+            case .slowPattern:
+                patternTimedOut = true
             case .tooLarge where !excludedApp:
                 largePicture = count
             case .copy(let copy, let declared) where !ignores(copy.bundleID) && (declared || !excludedApp):
@@ -279,14 +314,20 @@ final class ClipWatch {
 
     /// Give a pending copy its turn before taking ownership. A newer change always wins.
     func put(_ item: NSPasteboardItem, local: Bool = true, moveToTop: @escaping () -> Void) async -> Bool {
-        guard item.setData(Data(), forType: PasteReader.marker), isHere() else { return false }
+        await put([item], local: local, moveToTop: moveToTop)
+    }
+
+    func put(_ items: [NSPasteboardItem], local: Bool = true, moveToTop: @escaping () -> Void) async -> Bool {
+        guard !items.isEmpty, items.allSatisfy({ $0.setData(Data(), forType: PasteReader.marker) }), isHere() else { return false }
         let count = board.changeCount
         poll()
         // A promised value may never arrive. Don't make an explicit Copy wait for its provider.
         if !reader.busy { await pending?.value }
-        guard isHere(), count == board.changeCount else { return false }
+        guard !Task.isCancelled, isHere(), count == board.changeCount else { return false }
         prepare(local ? .currentHostOnly : [])
-        guard board.writeObjects([item]) else { return false }
+        let owner = board.changeCount
+        guard board.writeObjects(items), board.changeCount == owner else { return false }
+        if skipUntil != nil { skipAfter = board.changeCount }
         pending = Task { [weak self, pending] in
             await pending?.value
             if self != nil { moveToTop() }
@@ -298,23 +339,24 @@ final class ClipWatch {
 /// Keep all AppKit pasteboard objects local to the queue. A provider may never return.
 /// A timeout releases the caller, but never starts a second worker behind a wedged one.
 final class PasteReader: Sendable {
-    enum Result: Sendable { case asked, empty, tooLarge, copy(Copied, declared: Bool) }
+    enum Result: Sendable { case asked, empty, tooLarge, slowPattern, copy(Copied, declared: Bool) }
     @MainActor private(set) var busy = false
     @MainActor var whenFree: (@MainActor @Sendable () -> Void)? = nil
+    @MainActor var patternBudget: Duration = .milliseconds(100)
     @MainActor var deadline: @Sendable () async -> Void = { try? await Task.sleep(for: .seconds(2)) }
     private let queue = DispatchQueue(label: "local.verso.paste")
 
     @MainActor func read(_ name: String, count: Int, permission: Bool, excluding: Set<String>,
-                         app: ClipWatch.App, blocked: Bool, explicit: Bool = false) async -> Result? {
+                         app: ClipWatch.App, blocked: Bool, explicit: Bool = false, patterns: [String] = [], remote: Bool = false) async -> Result? {
         guard !busy else { return nil }
         busy = true
         let (results, reply) = AsyncStream<Result>.makeStream()
         let alarm = Task { [deadline] in await deadline(); reply.finish() }
         defer { alarm.cancel() }
-        queue.async {
+        queue.async { [patternBudget] in
             let result = autoreleasepool {
                 Self.snapshot(name, count: count, permission: permission, excluding: excluding,
-                              app: app, blocked: blocked, explicit: explicit)
+                              app: app, blocked: blocked, explicit: explicit, patterns: patterns, remote: remote, budget: patternBudget)
             }
             Task { @MainActor in
                 self.busy = false
@@ -330,9 +372,9 @@ final class PasteReader: Sendable {
     }
 
     private static func snapshot(_ name: String, count: Int, permission: Bool, excluding: Set<String>,
-                                 app: ClipWatch.App, blocked: Bool, explicit: Bool) -> Result? {
+                                 app: ClipWatch.App, blocked: Bool, explicit: Bool, patterns: [String], remote: Bool, budget: Duration) -> Result? {
         let board = NSPasteboard(name: .init(name))
-        func allowed(_ types: [TypeName]) -> Bool { safe(explicit ? types.filter { $0 != marker } : types) }
+        func allowed(_ types: [TypeName]) -> Bool { safe(explicit ? types.filter { $0 != marker } : types, remote: remote) }
         guard board.changeCount == count else { return nil }
         guard let types = board.types, !types.isEmpty else { return .empty }
         guard allowed(types), !blocked || types.contains(source) else { return nil }
@@ -371,8 +413,11 @@ final class PasteReader: Sendable {
         }
         guard !explicit || (items.count == 1 && pictures.contains(where: first.types.contains)),
               let bytes = contents(items, explicit: explicit), stillAllowed() else { return nil }
-        var large = false
-        guard let copy = bytes.decode(origin, tooLarge: { large = true }) else { return large ? .tooLarge : nil }
+        var large = false, slow = false
+        guard let copy = bytes.decode(origin, patterns: patterns, budget: budget, timedOut: { slow = true }, tooLarge: { large = true }) else {
+            if slow { return .slowPattern }
+            return large ? .tooLarge : nil
+        }
         return .copy(copy, declared: declared != nil)
     }
 
@@ -387,9 +432,10 @@ final class PasteReader: Sendable {
         "com.alfredapp.transienttype", "com.runningwithcrayons.alfred.transienttype", "com.apple.passwords"
     ]
 
-    static func safe(_ types: [TypeName]) -> Bool {
+    static func safe(_ types: [TypeName], remote: Bool = false) -> Bool {
         types.count <= 256 && !types.contains {
             let name = $0.rawValue.lowercased()
+            if remote && name == "com.apple.is-remote-clipboard" { return false }
             return $0 == marker || privateTypes.contains(name) || name.hasPrefix("com.agilebits.onepassword.")
         }
     }
@@ -407,7 +453,7 @@ final class PasteReader: Sendable {
     }
 
     static func preferred(_ item: NSPasteboardItem) -> TypeName? {
-        ([.fileURL, .string] + pictures + [.URL, .rtf]).first { item.types.contains($0) }
+        ([.fileURL, .string] + pictures + [.URL, .rtf, .html]).first { item.types.contains($0) }
     }
 
     private static func pictureLabel(_ data: Data) -> Bool {
@@ -420,35 +466,90 @@ final class PasteReader: Sendable {
         return !ext.isEmpty && UTType(filenameExtension: ext)?.isDeclared == true
     }
 
-    enum Contents: Sendable {
-        case text([Data]), rich([Data]), files([Data]), picture(Data, limit: Int)
+    // Decode declared HTML locally. An attributed HTML importer can load linked resources.
+    private static func markup(_ data: Data) -> String? {
+        if data.starts(with: [0xff, 0xfe]) || data.starts(with: [0xfe, 0xff]) {
+            return data.count.isMultiple(of: 2) ? String(data: data, encoding: .utf16) : nil
+        }
+        if data.starts(with: [0x3c, 0]) { return String(data: data, encoding: .utf16LittleEndian) }
+        if data.starts(with: [0, 0x3c]) { return String(data: data, encoding: .utf16BigEndian) }
+        let header = String(decoding: data.prefix(4096), as: UTF8.self)
+        if let match = header.firstMatch(of: /(?i)<meta\b[^>]*?\bcharset\s*=\s*["']?([a-z0-9._-]{1,64})/) {
+            let encoding = CFStringConvertIANACharSetNameToEncoding(String(match.1) as CFString)
+            guard encoding != kCFStringEncodingInvalidId else { return nil }
+            return String(data: data, encoding: String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(encoding)))
+        }
+        return String(data: data, encoding: .utf8)
+    }
 
-        func decode(_ app: ClipWatch.App, tooLarge: () -> Void) -> Copied? {
-            var parts: [String] = []
+    enum Contents: Sendable {
+        case text([Data], CopyFormats), rich([Data], html: Bool, extra: CopyFormats), files([Data]), picture(Data, limit: Int)
+
+        func decode(_ app: ClipWatch.App, patterns: [String] = [], budget: Duration = .milliseconds(100),
+                    timedOut: () -> Void = {}, tooLarge: () -> Void) -> Copied? {
+            var parts: [String] = [], formats = CopyFormats(), keepFormats = true, namesOnly = false, privateWords = false
+            func allowed(_ text: String) -> Bool {
+                !Copied.isPrivate(text, patterns: patterns, budget: budget, timedOut: timedOut)
+            }
+            // Hidden metadata can disqualify the formatting, never an otherwise safe plain copy.
+            // Still examine every readable representation, even after discarding another one.
+            func words(_ data: Data, html: Bool) -> String? {
+                guard data.count <= Copied.textLimit else { return nil }
+                if html {
+                    guard let raw = PasteReader.markup(data), !raw.utf8.contains(0) else { return nil }
+                    if !allowed(raw) { keepFormats = false }
+                    let joined = Extract.readableText(html: raw, separateTags: false)
+                    if !allowed(joined) { privateWords = true }
+                    return Extract.readableText(html: raw)
+                }
+                guard data.starts(with: #"{\rtf"#.utf8) else { return nil }
+                if let raw = String(data: data, encoding: .isoLatin1) {
+                    if !allowed(raw) { keepFormats = false }
+                } else { keepFormats = false }
+                return NSAttributedString(rtf: data, documentAttributes: nil)?.string
+            }
             switch self {
             case .picture(let data, let limit):
                 guard data.count <= limit else { tooLarge(); return nil }
                 return Copied(picture: data, app: app.name, bundleID: app.bundleID, tooLarge: tooLarge)
-            case .text(let items):
+            case .text(let items, let extra):
                 for data in items {
-                    guard let text = String(data: data, encoding: .utf8) else { return nil }
+                    guard let text = String(data: data, encoding: .utf8), allowed(text) else { return nil }
                     parts.append(text)
                 }
-            case .rich(let items):
+                formats = extra
+            case .rich(let items, let html, let extra):
                 for data in items {
-                    guard let text = NSAttributedString(rtf: data, documentAttributes: nil)?.string else { return nil }
+                    guard let text = words(data, html: html), !privateWords, allowed(text) else { return nil }
                     parts.append(text)
                 }
+                formats = extra
             case .files(let urls):
+                var files: [URL] = []
                 for data in urls {
-                    guard let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL else { return nil }
+                    guard data.count <= CopyFormats.addressLimit, let url = URL(dataRepresentation: data, relativeTo: nil),
+                          CopyFormats.local(url), allowed(url.path), allowed(url.lastPathComponent) else { return nil }
+                    files.append(url)
                     parts.append(url.lastPathComponent)
                 }
-                return Copied(text: parts.joined(separator: "\n"), fileNames: true, app: app.name, bundleID: app.bundleID)
+                namesOnly = files.count > CopyFormats.fileLimit
+                if !namesOnly { formats = CopyFormats(files: files) }
+            }
+            for (data, html) in [(formats.rtf, false), (formats.html, true)] where !data.isEmpty {
+                guard let text = words(data, html: html) else { keepFormats = false; continue }
+                guard !privateWords, allowed(text) else { return nil }
             }
             let text = parts.joined(separator: "\n")
-            return Copied(text: text, app: app.name, bundleID: app.bundleID)
+            guard parts.count == 1 || allowed(text) else { return nil }
+            return Copied(text: text, fileNames: namesOnly, formats: keepFormats ? formats : .init(), app: app.name, bundleID: app.bundleID)
         }
+    }
+
+    private static func formats(_ item: NSPasteboardItem) -> CopyFormats {
+        let rtf = item.types.contains(.rtf) ? item.data(forType: .rtf) ?? Data() : Data()
+        guard rtf.count <= Copied.textLimit else { return .init() }
+        let html = item.types.contains(.html) ? item.data(forType: .html) ?? Data() : Data()
+        return CopyFormats(rtf: rtf, html: html)
     }
 
     private static func pictureData(_ item: NSPasteboardItem, _ type: TypeName) -> Contents? {
@@ -461,7 +562,7 @@ final class PasteReader: Sendable {
         // Spreadsheets advertise both the cells and a picture of them. A picture's own label is different.
         if type == .string, items.count == 1, let picture = pictures.first(where: first.types.contains) {
             guard let text = first.data(forType: type), text.count <= Copied.textLimit else { return nil }
-            guard pictureLabel(text) else { return .text([text]) }
+            guard pictureLabel(text) else { return .text([text], formats(first)) }
             return pictureData(first, picture)
         }
         if pictures.contains(type) { return pictureData(first, type) }
@@ -473,6 +574,8 @@ final class PasteReader: Sendable {
             left -= data.count
         }
         if type == .fileURL { return .files(parts) }
-        return type == .rtf ? .rich(parts) : .text(parts)
+        let extra = items.count == 1 ? formats(first) : CopyFormats()
+        if type == .rtf || type == .html { return .rich(parts, html: type == .html, extra: extra) }
+        return .text(parts, extra)
     }
 }

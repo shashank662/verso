@@ -109,7 +109,7 @@ struct BoardColumnView: View {
                 Text(column.name).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.ink2).lineLimit(1)
                 Text(cards.count, format: .number).font(Theme.small).foregroundStyle(Theme.ink3).monospacedDigit()
                 Spacer(minLength: 0)
-                if column.isDone { Button("See all") { model.show(.done) }.buttonStyle(.plain).font(Theme.small).foregroundStyle(model.accent.color).help("Everything ever finished") }
+                if column.isDone, model.prefs.isOn(.done) { Button("See all") { model.show(.done) }.buttonStyle(.plain).font(Theme.small).foregroundStyle(model.accent.color).help("Everything ever finished") }
                 else { IconButton(symbol: "plus", name: "Add a task to \(column.name)", size: 22) { isSettled = false; isAdding = true } }
             }
             .padding(.leading, 12).padding(.trailing, 8).frame(height: 36)

@@ -44,6 +44,8 @@ struct SpeechNote: Identifiable, Equatable {
     /// These have no row to look up after a restart.
     enum Warning: Codable, Hashable { case repaired(String), calendars }
     var warning: Warning?
+    var owner: Feature?
+    var offersFeature: Feature?
     /// About this very moment, so it doesn't wait until somebody is done with something else.
     var isUrgent: Bool { isWrapUp || !reminders.isEmpty || mentions.contains { $0.start != nil } }
     /// Has been said out loud. When it comes back, after the icon was moved for example, it is simply there again.

@@ -66,11 +66,14 @@ final class AskDesk {
 
     /// Somebody may have installed one meanwhile.
     func lookAround() {
+        guard prefs.isOn(.ask) else { return }
         let here = Assistant.allCases.filter(line.isHere)
+        // If the only page left needs a tool that was removed, offer history without starting a service.
+        if here.isEmpty, prefs.disabled == Set(Feature.allCases).subtracting([.ask]) { _ = prefs.setFeature(.done, on: true) }
         if here != assistants { assistants = here }
     }
 
-    var isAvailable: Bool { prefs.asks && !assistants.isEmpty }
+    var isAvailable: Bool { prefs.isOn(.ask) && !assistants.isEmpty }
     /// The one that a new question goes to.
     var current: Assistant {
         get { assistants.contains(prefs.asksWhom) ? prefs.asksWhom : assistants.first ?? .claude }
@@ -80,6 +83,7 @@ final class AskDesk {
     var needsFolder: Bool { current == .t3code && prefs.askFolder.isEmpty }
 
     var chat: Chat? { open.flatMap { id in store.chats.first { $0.id == id } } }
+    var isAnswering: Bool { !running.isEmpty }
     func isBusy(_ chat: Int) -> Bool { running.values.contains { $0.chat == chat } }
     /// What there is of an answer right now.
     func body(of message: ChatMessage) -> String { live[message.id] ?? message.body }
@@ -312,7 +316,7 @@ final class AskDesk {
         messages = page?.messages.map(asItIs) ?? []
         hasEarlier = page?.hasEarlier ?? false
         markRead()
-        guard let chat = self.chat, chat.assistant == .t3code, !chat.session.isEmpty, !isBusy(chat.id), messages.last.map({ $0.state == .done }) ?? true else { return }
+        guard prefs.isOn(.ask), let chat = self.chat, chat.assistant == .t3code, !chat.session.isEmpty, !isBusy(chat.id), messages.last.map({ $0.state == .done }) ?? true else { return }
         // What was said over there meanwhile.
         isReading = messages.isEmpty
         reading = Task { [weak self, line] in
@@ -422,6 +426,7 @@ final class AskDesk {
 
     /// Goes on waiting for what was on its way when Verso was closed. Nothing is asked again without being told to.
     func pickUp() {
+        guard prefs.isOn(.ask) else { return }
         for (chat, answer) in store.unfinishedAnswers() where running[answer.id] == nil {
             guard let known = store.chats.first(where: { $0.id == chat }), known.assistant.worksAlone else {
                 store.setAnswer(answer.id, in: chat, answer.body, .failed, problem: Self.interrupted, isUnread: false)
@@ -446,11 +451,16 @@ final class AskDesk {
         saveAgain()
         for (answer, work) in running {
             work.talking.cancel()
+            showing.removeValue(forKey: answer)?.cancel()
+            live[answer] = nil
             // Threads are picked up again the next time.
             if store.chats.first(where: { $0.id == work.chat })?.assistant.worksAlone == true { continue }
-            store.setAnswer(answer, in: work.chat, newest[answer] ?? "", .failed, problem: Self.interrupted, isUnread: false)
+            let reason = prefs.isOn(.ask) ? Self.interrupted : "Ask was turned off before the answer came."
+            store.setAnswer(answer, in: work.chat, newest[answer] ?? "", .failed, problem: reason, isUnread: false)
         }
         running = [:]
+        newest = [:]
+        if !prefs.isOn(.ask) { show(nil) }
     }
 }
 

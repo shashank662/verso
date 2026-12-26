@@ -31,7 +31,8 @@ struct SettingsView: View {
         ScrollView {
             // Lazy, so that opening it builds what fits on the screen and not all of it.
             LazyVStack(alignment: .leading, spacing: 24) {
-                if isAboutPhone { section("iPhone") { PhoneRows(phone: model.phone, focusRequest: model.focusRequest) } }
+                if isAboutPhone, model.hasPhoneNews { section("iPhone") { PhoneRows(phone: model.phone, focusRequest: model.focusRequest) } }
+                section("Features") { FeatureRows(model: model) }
                 section("Character") {
                     CharacterPicker(model: model)
                 }
@@ -86,7 +87,7 @@ struct SettingsView: View {
                             Button("Remove all") { model.removeAnimations() }.buttonStyle(QuietButtonStyle(tint: Theme.late)).disabled(model.isDressing)
                         }
                     }
-                    ForEach([("Big moments", Pose.moves), ("Everyday", Pose.everyday), ("Any alert", Pose.alerts), ("By kind of watch", Pose.watches)], id: \.0) { group in
+                    ForEach(animations, id: \.0) { group in
                         Text(group.0).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.ink2)
                         LazyVGrid(columns: animationColumns, spacing: 8) { ForEach(group.1) { PoseSlot(pose: $0, model: model) } }
                     }
@@ -125,11 +126,9 @@ struct SettingsView: View {
                         }
                     }
                 }
-                section("Assistants") {
-                    row("Ask them from here", note: "Your questions go out through their own tools, with the sign-in that is already on this Mac. No app has to be open.") {
-                        Toggle("Ask them from here", isOn: $prefs.asks).labelsHidden().toggleStyle(SwitchStyle())
-                    }
-                    if prefs.asks {
+                if prefs.isOn(.ask) {
+                    section("Assistants") {
+                        Text("Questions go through the tools signed in on this Mac.").font(Theme.small).foregroundStyle(Theme.ink2)
                         VStack(spacing: 12) {
                             ForEach(Assistant.allCases) { who in
                                 let (status, tint, note) = assistant(who)
@@ -140,54 +139,57 @@ struct SettingsView: View {
                         .onDisappear { model.ask.showsAssistants = false }
                     }
                 }
-                section("Notebook") { NotebookSettings(desk: model.notebook) }
-                section("Tabs") {
-                    FlowLayout(spacing: 6) {
-                        ForEach(model.availableTabs) { tab in
-                            let shown = model.tabs.contains(tab)
-                            FilterChip(title: tab.title, isOn: shown) { model.showTab(tab, visible: !shown) }
-                                .disabled(shown && model.tabs.count == 1)
-                                .accessibilityLabel("Show " + tab.title)
-                        }
-                    }
-                }
+                if prefs.isOn(.notebook) { section("Notebook") { NotebookSettings(desk: model.notebook) } }
                 section("Shortcuts that work in every app") {
-                    ForEach(Shortcut.Action.allCases.filter { $0 != .ask || model.ask.isAvailable }, id: \.self) { action in
+                    ForEach(Shortcut.Action.allCases.filter(model.uses), id: \.self) { action in
                         row(action.title, note: model.shortcutNote(for: action)) { ShortcutField(model: model, action: action) }
                     }
                 }
-                section("Alerts and reminders") {
-                    row("Who tells you", note: prefs.usesBubble ? "Drag a bubble to move it. Double-click its title to reset. Flick to dismiss." : model.canNotify ? "In the top right corner, also while Verso isn’t running." : nil) {
-                        FilterChip(title: "Verso", isOn: prefs.usesBubble) { prefs.usesBubble = true }
-                        FilterChip(title: SettingWords.macOS, isOn: !prefs.usesBubble) { prefs.usesBubble = false; model.askToNotify() }
-                    }
-                    if !prefs.usesBubble, !model.canNotify {
-                        HStack { Text("Notifications are turned off for Verso in macOS.").font(Theme.small).foregroundStyle(Theme.late); Spacer(); Button("Open System Settings") { SystemSettings.open(.notifications) }.buttonStyle(QuietButtonStyle()) }
-                    }
-                    row("Sound") { Toggle("Sound", isOn: $prefs.hasSound).labelsHidden().toggleStyle(SwitchStyle()) }
-                }
-                section("Tasks") {
-                    row(SettingWords.people, note: SettingWords.leads) { Toggle(SettingWords.people, isOn: $model.hasPeople).labelsHidden().toggleStyle(SwitchStyle()) }
-                }
-                section("Calendars") { CalendarRows(model: model) }
-                if !isAboutPhone { section("iPhone") { PhoneRows(phone: model.phone, focusRequest: model.focusRequest) } }
-                section("Before you leave") {
-                    row("Ask me to close out my tasks", note: "Monday to Friday, unless you have the day or afternoon off. Skipped when nothing is open or your Mac is asleep or locked.") {
-                        if prefs.wrapsUp {
-                            DayTime(name: "Time", minutes: $prefs.wrapUpMinutes, calendar: model.calendar)
+                if model.hasAlerts {
+                    section(prefs.isOn(.reminders) ? "Alerts and reminders" : "Alerts") {
+                        row("Who tells you", note: prefs.usesBubble ? "Drag a bubble to move it. Double-click its title to reset. Flick to dismiss." : model.canNotify ? "In the top right corner, also while Verso isn’t running." : nil) {
+                            FilterChip(title: "Verso", isOn: prefs.usesBubble) { prefs.usesBubble = true }
+                            FilterChip(title: SettingWords.macOS, isOn: !prefs.usesBubble) { prefs.usesBubble = false; model.askToNotify() }
                         }
-                        Toggle("Ask me to close out my tasks", isOn: $prefs.wrapsUp).labelsHidden().toggleStyle(SwitchStyle())
+                        if !prefs.usesBubble, !model.canNotify {
+                            HStack { Text("Notifications are turned off for Verso in macOS.").font(Theme.small).foregroundStyle(Theme.late); Spacer(); Button("Open System Settings") { SystemSettings.open(.notifications) }.buttonStyle(QuietButtonStyle()) }
+                        }
+                        row("Sound") { Toggle("Sound", isOn: $prefs.hasSound).labelsHidden().toggleStyle(SwitchStyle()) }
                     }
                 }
-                section("Voice notes") {
-                    row("Turn speech into text", note: "Done on this Mac. Recordings are never sent anywhere.") { Toggle("Turn speech into text", isOn: $prefs.transcribes).labelsHidden().toggleStyle(SwitchStyle()) }
-                    if prefs.transcribes, !languages.isEmpty {
-                        row("Language") {
-                            Picker("Language", selection: $prefs.language) {
-                                if !languages.contains(where: { $0.identifier == prefs.language }) { Text(Transcriber.name(Locale(identifier: prefs.language))).tag(prefs.language) }
-                                ForEach(languages, id: \.identifier) { Text(Transcriber.name($0)).tag($0.identifier) }
+                if prefs.isOn(.tasks) {
+                    section("Tasks") {
+                        row(SettingWords.people, note: SettingWords.leads) { Toggle(SettingWords.people, isOn: $model.hasPeople).labelsHidden().toggleStyle(SwitchStyle()) }
+                    }
+                }
+                if model.usesWorkHours {
+                    section(model.hoursSection) {
+                        if prefs.isOn(.calendar) { CalendarRows(model: model) }
+                        else { WorkHours(model: model); DaysOffRows(model: model) }
+                    }
+                }
+                if !isAboutPhone, model.hasPhoneNews { section("iPhone") { PhoneRows(phone: model.phone, focusRequest: model.focusRequest) } }
+                if model.hasPlans {
+                    section("Before you leave") {
+                        row(model.wrapQuestion, note: "Monday to Friday, unless you have the day or afternoon off. Skipped when nothing is open or your Mac is asleep or locked.") {
+                            if prefs.wrapsUp {
+                                DayTime(name: "Time", minutes: $prefs.wrapUpMinutes, calendar: model.calendar)
                             }
-                            .labelsHidden().fixedSize()
+                            Toggle(model.wrapQuestion, isOn: $prefs.wrapsUp).labelsHidden().toggleStyle(SwitchStyle())
+                        }
+                    }
+                }
+                if prefs.isOn(.ideas) {
+                    section("Voice notes") {
+                        row("Turn speech into text", note: "Done on this Mac. Recordings are never sent anywhere.") { Toggle("Turn speech into text", isOn: $prefs.transcribes).labelsHidden().toggleStyle(SwitchStyle()) }
+                        if prefs.transcribes, !languages.isEmpty {
+                            row("Language") {
+                                Picker("Language", selection: $prefs.language) {
+                                    if !languages.contains(where: { $0.identifier == prefs.language }) { Text(Transcriber.name(Locale(identifier: prefs.language))).tag(prefs.language) }
+                                    ForEach(languages, id: \.identifier) { Text(Transcriber.name($0)).tag($0.identifier) }
+                                }
+                                .labelsHidden().fixedSize()
+                            }
                         }
                     }
                 }
@@ -221,7 +223,7 @@ struct SettingsView: View {
             .padding(.horizontal, Theme.gutter).padding(.top, 2).padding(.bottom, 40)
             .frame(maxWidth: 560).frame(maxWidth: .infinity)
         }
-        .task { languages = await Transcriber.languages() }
+        .task(id: prefs.isOn(.ideas)) { if prefs.isOn(.ideas) { languages = await Transcriber.languages() } }
     }
 
     /// Only a disk image counts its builds, so that somebody who was given one can say which it is.
@@ -231,8 +233,25 @@ struct SettingsView: View {
         return "Version \(entry("CFBundleShortVersionString") ?? "1.0")" + (build == "1" ? "" : " (\(build))")
     }()
 
+    private var animations: [(String, [Pose])] {
+        func used(_ pose: Pose) -> Bool {
+            switch pose {
+            case .listening, .idea: model.prefs.isOn(.ideas)
+            case .task, .story, .strike, .finisher, .bug, .squash: model.prefs.isOn(.tasks)
+            case .noted, .reminder: model.prefs.isOn(.reminders)
+            case .done, .cleared, .leaving: model.hasPlans
+            case .guarding: model.prefs.isOn(.watch)
+            case .send: model.hasPhoneNews
+            default: true
+            }
+        }
+        var groups = [("Big moments", Pose.moves.filter(used)), ("Everyday", Pose.everyday.filter(used))]
+        if model.prefs.isOn(.watch) { groups += [("Any alert", Pose.alerts), ("By kind of watch", Pose.watches)] }
+        return groups.filter { !$0.1.isEmpty }
+    }
+
     private var dataNote: String {
-        let here = "This Mac keeps your recordings and daily database backups. "
+        let here = model.prefs.isOn(.ideas) ? "This Mac keeps your recordings and daily database backups. " : "This Mac keeps daily database backups. "
         switch (model.phone.isOn, model.ask.isAvailable) {
         case (false, false): return here + "Nothing is uploaded."
         case (true, false): return here + "Messages to your iPhone are encrypted."

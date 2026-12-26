@@ -31,6 +31,103 @@ final class MailWatchTests: HomeTest {
         return (store, engine, id)
     }
 
+    @Test func switchingOffStopsChecksButKeepsTheInbox() async throws {
+        let (store, engine, id) = try rig()
+        defer { engine.stop() }
+        engine.start()
+        await eventually("baseline") { store.watches[0].checkedAt != nil }
+        engine.setChecking(false)
+        inbox.arrive("While away")
+        engine.checkNow(id)
+        engine.hoursChanged()
+        engine.sleep()
+        engine.wake()
+        try VersoCore.Inbox.drop(.init(type: .task, title: "Saved"), into: home.inbox)
+        try VersoCore.Inbox.drop(.init(type: .notify, title: "Quiet"), into: home.inbox)
+        try VersoCore.Inbox.drop(.init(type: .connect, title: "GitLab"), into: home.inbox)
+        var connections = 0
+        engine.connect = { _ in connections += 1 }
+        await eventually("other incoming work is filed") { store.issues.count == 1 && store.alerts.count == 1 }
+        #expect(connections == 0 && inbox.looks == 1 && engine.isIdle && said.all.isEmpty)
+        #expect(store.setTogether([WatchEngine.quietStart(for: store.watches)]))
+        engine.opens = { _ in .distantFuture }
+        engine.resting = { _ in true }
+        engine.setChecking(true)
+        engine.hoursChanged()
+        await eventually("first look and deferred connection") { inbox.looks == 2 && !engine.isChecking(id) && connections == 1 }
+        #expect(said.all.isEmpty && store.alerts.count == 1)
+        engine.resting = { _ in false }
+        engine.opens = { _ in nil }
+        inbox.arrive("Afterwards")
+        engine.checkNow(id)
+        await eventually("only new mail is announced") { said.all == [["Afterwards"]] }
+    }
+
+    @Test(arguments: [true, false]) func aDelayedBaselineDoesNotSwallowNewMail(_ checkedBefore: Bool) async throws {
+        let (store, engine, id) = try rig()
+        defer { engine.stop() }
+        if !checkedBefore { engine.setChecking(false) }
+        engine.start()
+        await eventually("first look") { !engine.isChecking(id) }
+        engine.setChecking(false)
+        inbox.arrive("While off")
+        inbox.problem = .offline
+        #expect(store.setTogether([WatchEngine.quietStart(for: store.watches)]))
+        engine.setChecking(true)
+        engine.checkNow(id)
+        await eventually("offline") { store.watches[0].state.offlineSince != nil }
+        inbox.arrive("After switching on")
+        inbox.problem = nil
+        engine.checkNow(id)
+        await eventually("back") { !engine.isChecking(id) }
+        #expect(said.all == [["After switching on"]])
+        #expect(store.alerts.map(\.body) == ["After switching on"])
+    }
+
+    @Test(arguments: [true, false]) func lateFeedsKeepUndatedAndNewEntries(_ checkedBefore: Bool) throws {
+        let feed = """
+        <feed>
+          <entry><title>Before</title><published>2025-01-01T00:00:00Z</published></entry>
+          <entry><title>Undated</title></entry>
+          <entry><title>After</title><updated>2025-01-03T00:00:00Z</updated></entry>
+          <entry><title>Older</title><pubDate>Wed, 01 Jan 2025 00:00:00 GMT</pubDate></entry>
+        </feed>
+        """
+        let items = try #require(FeedParser.parse(Data(feed.utf8)))
+        let since = try #require(Forge.date("2025-01-02T00:00:00Z"))
+        var watch = Watch(id: 1, name: "Updates", source: .feed(url: "https://example.invalid"), rule: .everything)
+        if checkedBefore { watch.state.seenItems = [] }
+        let finding = Finding(value: "Updates", items: items)
+        func check(_ immediate: Bool) -> WatchEngine.Verdict {
+            WatchEngine.compare(.found(finding), .init(watch: watch, previous: nil, opened: [:], calendar: .current, isBack: false,
+                                                        baseline: .init(since: since, immediate: immediate)))
+        }
+        #expect(check(true).draft?.body == "After")
+        let delayed = check(false)
+        #expect(delayed.draft?.body == "Undated\nAfter")
+        #expect(delayed.state.seenItems?.count == 4)
+    }
+
+    @Test(arguments: [true, false]) func brokenOnReturnIsReportedOnce(_ resting: Bool) async throws {
+        let (store, engine, id) = try rig()
+        defer { engine.stop() }
+        inbox.problem = .refused("Sign in again")
+        engine.start()
+        for look in 1...2 {
+            engine.checkNow(id)
+            await eventually("failure") { store.watches[0].state.failures == look }
+        }
+        engine.setChecking(false)
+        #expect(store.setTogether([WatchEngine.quietStart(for: store.watches)]))
+        engine.resting = { _ in resting }
+        engine.setChecking(true)
+        for look in 3...4 {
+            engine.checkNow(id)
+            await eventually("still broken") { store.watches[0].state.failures == look }
+        }
+        #expect(store.watches[0].state.problemReported && store.alerts.count == 1 && said.all.count == 1)
+    }
+
     @Test func mailStaysWithItsMailbox() throws {
         let store = try openStore()
         let id = try #require(store.addWatch(name: "Mail", source: source, rule: .everything))

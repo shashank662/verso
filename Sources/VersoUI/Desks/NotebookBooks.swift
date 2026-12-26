@@ -24,6 +24,8 @@ extension NotebookPin {
         switch self {
         case .page(let page): return "Open " + String(page.title.prefix(54)).oneLine
         case .block(let block):
+            if !block.pinName.isEmpty { return String(block.pinName.prefix(60)).oneLine }
+            if block.fileCount > 1 { return "\(block.fileCount) files" }
             if block.kind == .image { return "Picture, \(block.width) × \(block.height)" }
             return String(block.body.prefix(60)).oneLine
         }
@@ -254,20 +256,23 @@ extension NotebookDesk {
         }
     }
 
-    func file(_ id: NotebookHit.ID, to page: Int?, dismiss: Bool = true) async throws {
+    @discardableResult
+    func file(_ id: NotebookHit.ID, to page: Int?, dismiss: Bool = true) async throws -> NotebookHit.ID {
+        var moved = id
         switch id {
         case .clip(let key):
             guard let clips, let copy = try await clips.clip(key) else { throw CheckProblem("That copy is no longer here.") }
-            try await store.file(copy, from: clips, to: page)
+            moved = .item(.block(try await store.file(copy, from: clips, to: page)))
             if copy.needsWords { readPictures() }
         case .item(.block(let key)):
             if let page { try store.move(.block(key), to: page) }
-            else if let clips { try await store.unpin(key, into: clips); readPictures() }
+            else if let clips { moved = try await store.unpin(key, into: clips); readPictures() }
             else { throw CheckProblem("Open the clipboard and try again.") }
         default: throw CheckProblem("Choose a copy to file.")
         }
         if dismiss, destination == id { destination = nil }
         model?.say(page == nil ? (id.isClip ? "Pinned" : "Unpinned") : "Added to the page")
+        return moved
     }
 
     func move(_ item: NotebookItem, down: Bool) {

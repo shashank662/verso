@@ -534,18 +534,18 @@ extension Notion {
                 guard !lines.isEmpty else { continue }
                 alert.body = lines.joined(separator: " · ")
             } else { continue }
-            news.append(News(id: page.id, alert: alert))
+            news.append(News(id: page.id, alert: alert, date: page.edited))
         }
         return news
     }
 
     /// Keep one spoken alert per check without losing any of the assignments in a busy database.
-    static func alert(_ changes: [News], old: Memory?, state: inout WatchState, now: Date, calendar: Calendar) -> AlertDraft? {
+    static func alert(_ changes: [News], old: Memory?, state: inout WatchState, now: Date, calendar: Calendar, quiet: Bool = false) -> AlertDraft? {
         let today = Due(now, hasTime: false, calendar: calendar).text
         state.notion?.day = today
         guard let old, let memory = state.notion else { return nil }
         var alerts = changes.map(\.alert)
-        if old.day != today {
+        if !quiet, old.day != today {
             let due = memory.pages.filter { $0.mine && $0.due?.hasPrefix(today) == true }
             if let first = due.first {
                 alerts.append(AlertDraft(title: "Due today in Notion", body: due.prefix(4).map(\.title).joined(separator: "\n"),

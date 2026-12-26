@@ -105,7 +105,7 @@ public struct Talk: Hashable, Codable, Sendable {
                 talk.quiet = now
                 body += (body.isEmpty ? "" : "\n") + quietMessage
             }
-            news.append(News(id: "comments-\(request.key)-\(newest.id)", alert: AlertDraft(title: "\(what) on \(title)", body: body, details: details, link: talk.firstLink)))
+            news.append(News(id: "comments-\(request.key)-\(newest.id)", alert: AlertDraft(title: "\(what) on \(title)", body: body, details: details, link: talk.firstLink), date: newest.date))
             talk.clear()
         }
 
@@ -121,7 +121,7 @@ public struct Talk: Hashable, Codable, Sendable {
             if let first = names.first {
                 let who = names.count < 3 ? names.joined(separator: " and ") : "\(first) and \(names.count - 1) others"
                 let body = added.compactMap(\.text).prefix(2).joined(separator: "\n")
-                news.append(News(id: "approved-\(request.key)", alert: AlertDraft(title: "\(who) approved \(title)", body: body, details: details, link: request.link, level: .good)))
+                news.append(News(id: "approved-\(request.key)", alert: AlertDraft(title: "\(who) approved \(title)", body: body, details: details, link: request.link, level: .good), date: added.contains { $0.date == nil } ? nil : added.compactMap(\.date).max()))
             }
         }
         return (talk, news)

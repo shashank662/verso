@@ -30,6 +30,12 @@ public final class Controller {
     private(set) var notes: [SpeechNote] = [] { didSet { rememberNotes(); settlePhone(oldValue) } }
 
     private let hotkeys = Hotkeys()
+    private(set) lazy var clipboard = ClipWindow(model.notebook, testing: isTest)
+
+    func toggleClipboard() {
+        guard model.notebook.present(), model.notebook.options.enabled, !isSleeping else { return }
+        clipboard.toggle(keyboard: giveKeyboard)
+    }
     private var motion: MotionPolicy?
     private var reducedMotion = Motion.isReduced
     private let launchGuard: LaunchGuard
@@ -176,7 +182,7 @@ public final class Controller {
     }
 
     private func pickUp() {
-        model.notebook.start()
+        if prefs.isOn(.notebook) { model.notebook.start() }
         sampling = Task { [pictures] in await pictures.sampleOldPictures() }
         pictures.finishRemovals()
         Task { await model.findLocalCharacters() }
@@ -189,7 +195,7 @@ public final class Controller {
         model.resumeAfterCrash = nil
         if let note = notes.first(where: { $0.choices.contains(resume) }) { dismiss(note) }
         loadIcon()
-        model.pins?.wake()
+        if prefs.isOn(.watch) { model.pins?.wake() }
         startWatching()
         pickUp()
     }
@@ -198,7 +204,7 @@ public final class Controller {
         guard !isCareful, !isWatching, !isStopped, !isSleeping else { return }
         isWatching = true
         engine.start()
-        model.calendars.start()
+        if prefs.isOn(.calendar) { model.calendars.start() }
     }
 
     /// Everything typed is saved and a running recording is kept.
@@ -259,11 +265,13 @@ public final class Controller {
         icon.onText = { [weak self] text in
             guard let self else { return }
             lastProblem = nil    // A new drop deserves an answer even during a run of failed background saves.
-            if model.addIdea(text) { say(SpeechNote(title: "Saved to Ideas", text: WatchJudge.clip(text, to: 120), lasts: 3, sign: Pose.idea.symbol)) }
+            if model.addIdea(text), prefs.isOn(.ideas) { say(SpeechNote(title: "Saved to Ideas", text: WatchJudge.clip(text, to: 120), lasts: 3, owner: .ideas, sign: Pose.idea.symbol)) }
         }
         icon.makeMenu = { [weak self] in self?.resumeIfNeeded(); self?.lockScreen.check(); return self?.menu() ?? NSMenu() }
 
         // Only automatic retries should be quiet. A second press deserves a fresh answer.
+        model.featureChanged = { [weak self] in self?.featureChanged($0, on: $1) }
+        model.savedWhileOff = { [weak self] in self?.savedWhileOff($0) }
         model.willAnswer = { [weak self] in self?.lastProblem = nil }
         model.onActivity = { [weak self] in self?.resumeIfNeeded() }
         model.quitByHand = { (NSApp.delegate as? VersoApp)?.quitByHand(nil) }
@@ -332,10 +340,10 @@ public final class Controller {
         }
         voice.onInterrupted = { [weak self] in self?.perform([.trouble, .news], else: .alert) }
         voice.onSaved = { [weak self] _ in
-            guard let self else { return }
+            guard let self, prefs.isOn(.ideas) else { return }
             perform([.idea], else: .happy)
             guard panel?.isOpen != true else { return }
-            say(SpeechNote(title: "Voice note saved", lasts: 2.5, sign: Pose.listening.symbol))
+            say(SpeechNote(title: "Voice note saved", lasts: 2.5, owner: .ideas, sign: Pose.listening.symbol))
         }
         connectPhone()
         engine.announce = { [weak self] in self?.announce($0) }
@@ -354,7 +362,7 @@ public final class Controller {
         store.remindersChanged = { [weak self] in self?.planReminders() }
         model.daysOff.isHere = { [weak self] in guard let self else { return false }; return isHere() && idleTime() < 120 }
         model.daysOff.tell = { [weak self] message in
-            guard let self, !isStopped else { return }
+            guard let self, !isStopped, model.usesWorkHours else { return }
             if panel?.isOpen == true { model.say(message) }
             else { say(SpeechNote(title: "Days off", text: message)) }
         }
@@ -363,12 +371,68 @@ public final class Controller {
         notifier.onResponse = { [weak self] in self?.respond(to: $0) }
         hotkeys.onPress = { [weak self] action in
             switch action {
+            case .clipboard: self?.toggleClipboard()
             case .capture: self?.toggleCapture()
             case .voice: self?.toggleVoice()
             case .panel: self?.togglePanel()
             case .ask: if self?.model.ask.isAvailable == true { self?.toggleCapture(.ask) }
             }
         }
+    }
+
+    private func savedWhileOff(_ feature: Feature) {
+        guard prefs.offerOnce(feature) else { return }
+        offerToTurnOn(feature, title: "Saved. \(feature.title) is turned off, so you won’t see it")
+    }
+
+    private func offerToTurnOn(_ feature: Feature, title: String) {
+        guard !notes.contains(where: { $0.offersFeature == feature }) else { return }
+        let turnOn = SpeechNote.Choice(title: "Turn on", isMain: true) { [weak self] in
+            self?.model.setFeature(feature, on: true)
+        }
+        say(SpeechNote(title: title, choices: [turnOn], offersFeature: feature))
+    }
+
+    private func featureChanged(_ feature: Feature, on: Bool) {
+        guard !isStopped else { return }
+        if on {
+            notes.removeAll { $0.offersFeature == feature }
+            if feature == .reminders { lastLook = .now; missedSince = nil }
+            if !isCareful {
+                switch feature {
+                case .calendar: if isWatching { model.calendars.start() }
+                case .notebook: model.notebook.start()
+                case .watch: if !isSleeping { model.pins?.wake() }
+                case .ideas: Task { await voice.pickUp() }
+                case .ask: model.ask.pickUp()
+                default: break
+                }
+            }
+        } else {
+            if !model.hasPlans { wrapUpSnooze = nil }
+            if feature == .tasks || feature == .reminders || feature == .calendar, let i = notes.firstIndex(where: \.isWrapUp) {
+                if model.openToday(at: .now).isEmpty { notes.remove(at: i) }
+                else if !notes[i].text.isEmpty { notes[i].text = wrapUpText(at: .now) }
+            }
+            phone.settle { $0.feature == feature }
+            notes.removeAll { $0.feature == feature }
+            if model.remark?.feature == feature { model.remark = nil }
+            if !model.captureKinds.contains(model.captureKind) { closeCapture() }
+        }
+        if feature == .tasks {
+            // Buttons in a waiting meeting bubble were built when the alert came in.
+            for i in notes.indices {
+                guard notes[i].alerts.count == 1, let alert = store.alerts.first(where: { $0.id == notes[i].alerts.first }),
+                      !alert.todos.isEmpty else { continue }
+                let old = notes[i]
+                var fresh = note(for: alert)
+                (fresh.isAside, fresh.isSaid, fresh.wasAnnounced) = (old.isAside, old.isSaid, old.wasAnnounced)
+                notes[i] = fresh
+            }
+        }
+        showNote()
+        if !isTest { registerShortcuts() }
+        planReminders(rebuild: feature == .reminders)
     }
 
     private func greet() {
@@ -411,6 +475,7 @@ public final class Controller {
         leavingSetup = window
         resumesTyping = false
         (welcome, model.remark) = (nil, nil)
+        model.confirming = nil
         if let farewell { say(farewell) } else { showNote() }
         // It is still on its way back. After that, what it takes up is given back.
         Task { try? await Task.sleep(for: .milliseconds(600)); window.empty(); window.close() }
@@ -488,6 +553,7 @@ public final class Controller {
         }) { $0.applyLook() }
         observe({ [$0.prefs.usesBubble, $0.prefs.hasSound] }) { $0.planReminders(rebuild: true) }
         observe({ [$0.prefs.wrapsUp] }) { controller in
+            if !controller.model.usesWorkHours { controller.model.daysOff.cancel() }
             if !controller.prefs.wrapsUp {
                 controller.wrapUpSnooze = nil
                 controller.notes.removeAll { $0.isWrapUp }
@@ -503,6 +569,11 @@ public final class Controller {
         observe({ [$0.model.ask.isAvailable] }) { controller in
             let model = controller.model
             if !model.ask.isAvailable, model.tab == .ask { model.tab = model.tabs.first ?? .ideas }
+            if !controller.isTest { controller.registerShortcuts() }
+        }
+        observe({ [$0.model.notebook.options.enabled, $0.model.notebook.watch.state == .watching, $0.prefs.isOn(.notebook)] }) { controller in
+            if !controller.model.notebook.options.enabled || !controller.prefs.isOn(.notebook) { controller.clipboard.close() }
+            else if controller.model.notebook.watch.state == .watching { controller.clipboard.prepare() }
             if !controller.isTest { controller.registerShortcuts() }
         }
         observe({ [$0.prefs.shortcuts] }) { if !$0.isTest { $0.registerShortcuts() } }
@@ -530,9 +601,7 @@ public final class Controller {
     }
 
     var activeShortcuts: [String: Shortcut] {
-        var keys = prefs.shortcuts
-        if !model.ask.isAvailable { keys[Shortcut.Action.ask.rawValue] = nil }
-        return keys
+        prefs.shortcuts.filter { Shortcut.Action(rawValue: $0.key).map(model.shortcutIsActive) == true }
     }
 
     private func registerShortcuts() {
@@ -587,8 +656,9 @@ public final class Controller {
     func lockChanged(_ isLocked: Bool) {
         if isLocked { model.flush(); model.saveDrafts(); model.events.revealed = false }
         screenLocked = isLocked
+        if isLocked { clipboard.close() }
         // The two unlock observers may run in either order.
-        if model.notebook.options.enabled { model.notebook.watch.refresh() }
+        if prefs.isOn(.notebook), model.notebook.options.enabled { model.notebook.watch.refresh() }
         releaseIfNeeded()
         guard isLocked else { lockScreen.unlock(); resumeIfNeeded(); return }
         guard prefs.staysWhenLocked, iconWindow.isVisible, !isStopped else { lockScreen.hide(); return }
@@ -614,7 +684,8 @@ public final class Controller {
         on(.default, [.NSCalendarDayChanged, .NSSystemClockDidChange, .NSSystemTimeZoneDidChange]) { $0.planReminders(rebuild: true); $0.lookAtClock(); $0.engine.hoursChanged(); $0.tidyOncePerDay(); $0.celebrate() }
         // macOS tells everybody when the screen is locked and when it is not any more.
         on(DistributedNotificationCenter.default(), [Notification.Name("com.apple.screenIsLocked")]) { $0.leftAt = .now; $0.model.daysOff.cancel(); $0.phone.look(isGone: true); $0.lockChanged(true) }
-        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.screensDidSleepNotification]) { $0.phone.look(isGone: true) }
+        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.screensDidSleepNotification]) { $0.phone.look(isGone: true); $0.clipboard.close() }
+        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.sessionDidResignActiveNotification]) { $0.clipboard.close() }
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.screensDidWakeNotification]) { controller in
             controller.resumeIfNeeded()
             if let showing = controller.showing { controller.readIfNeeded(showing) }
@@ -659,7 +730,7 @@ public final class Controller {
     private func resume() {
         guard !isStopped else { return }
         isSleeping = false
-        if !isCareful { model.pins?.wake() }
+        if !isCareful, prefs.isOn(.watch) { model.pins?.wake() }
         phone.wake()    // before anything that came due in the meantime
         lookAtClock()
         if let showing { readIfNeeded(showing) }
@@ -673,6 +744,7 @@ public final class Controller {
     func sleep() {
         releaseIfNeeded()
         isSleeping = true
+        clipboard.close()
         model.flush()
         model.settleEvents()
         model.saveDrafts()
@@ -700,7 +772,7 @@ public final class Controller {
         lastTidyDay = day
         prefs.calendarChoices.forgetOldDays(at: now, calendar: calendar)
         store.tidy()
-        Task { await model.tidyWatchTokens() }
+        if prefs.isOn(.watch) { Task { await model.tidyWatchTokens() } }
         let home = store.home
         backup = Task.detached(priority: .background) { [weak self] in
             do { try home.backUp(now: now, calendar: calendar) } catch { await self?.backupFailed(error) }
@@ -820,7 +892,7 @@ public final class Controller {
         }
         if NSApp.appearance != appearance { NSApp.appearance = appearance }
         Look.shared.use(isDark: NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
-        for window in [panel, capture, pill, welcome] {
+        for window in [panel, capture, pill, welcome, clipboard.panel, clipboard.notice] {
             window?.surface?.accent = accent
             if wasSolid != Look.shared.isSolid { window?.layGlass() } else { window?.surface?.repaint() }
         }
@@ -1271,20 +1343,30 @@ public final class Controller {
                                current: { [weak self] in self?.canRead(showing) == true },
                                close: { [weak self] in self?.dismiss(showing) }, clear: { [weak self] in self?.dismissAll() })
         }
-        model.pins?.add(to: menu, model: model)
-        if model.notebook.present(), let pins = try? store.pins(limit: 8, previews: true), !pins.isEmpty {
+        if prefs.isOn(.watch) { model.pins?.add(to: menu, model: model) }
+        if prefs.isOn(.notebook), model.notebook.present(), model.notebook.options.enabled {
+            if model.notebook.watch.state == .watching {
+                add("Open the clipboard", .clipboard) { [weak self] in self?.toggleClipboard() }
+                add("Skip the next copy") { [weak self] in self?.model.notebook.watch.skipNext() }
+                add("Pause for an hour") { [weak self] in self?.model.notebook.pause() }
+            } else if case .paused = model.notebook.watch.state {
+                add("Resume keeping copies") { [weak self] in self?.model.notebook.resume() }
+            }
+            menu.addItem(.separator())
+        }
+        if prefs.isOn(.notebook), model.notebook.present(), let pins = try? store.pins(limit: 8, previews: true), !pins.isEmpty {
             for pin in pins {
                 let id = pin.id
                 add(pin.menuTitle) { [weak self] in
-                    guard let self, model.notebook.present() else { return }
+                    guard let self, prefs.isOn(.notebook), model.notebook.present() else { return }
                     if case .page = id { showPanel(.notebook) }
                     model.notebook.run { [weak self] in try await self?.model.notebook.copy(.item(id)) }
                 }
             }
             menu.addItem(.separator())
         }
-        add("Write something down", .capture) { [weak self] in self?.showCapture() }
-        add(voice.isRecording ? "Stop recording" : "Record a voice note", .voice) { [weak self] in self?.toggleVoice() }
+        if model.uses(.capture) { add("Write something down", .capture) { [weak self] in self?.showCapture() } }
+        if model.uses(.voice) { add(voice.isRecording ? "Stop recording" : "Record a voice note", .voice) { [weak self] in self?.toggleVoice() } }
         if model.ask.isAvailable { add("Ask an assistant", .ask) { [weak self] in self?.showCapture(.ask) } }
         for forge in Forge.allCases {
             if let server = model.pinServer(for: forge) { add(forge.menuTitle + "…") { [weak self] in self?.showPanel(.watch); self?.model.pickPipeline(server) } }
@@ -1292,7 +1374,7 @@ public final class Controller {
         menu.addItem(.separator())
         for tab in model.tabs { add(tab.title) { [weak self] in self?.showPanel(tab) } }
         menu.addItem(.separator())
-        add("Wrap up the day") { [weak self] in self?.closePanel(); self?.wrapUp() }
+        if model.hasPlans { add("Wrap up the day") { [weak self] in self?.closePanel(); self?.wrapUp() } }
         let who = NSMenuItem(title: "Character", action: nil, keyEquivalent: ""), names = NSMenu()
         func list(_ name: String, isHere: Bool = false, _ action: @escaping @MainActor () -> Void) { let item = MenuAction.item(name, keys: nil, action); item.state = isHere ? .on : .off; names.addItem(item) }
         for persona in prefs.personas { list(persona.name, isHere: persona.name == prefs.persona.name) { [weak self] in self?.pick(persona.name) } }
@@ -1314,6 +1396,7 @@ public final class Controller {
     }
 
     private func putWindowsAway() {
+        clipboard.close()
         if !isStopped, capture?.isOpen == true { model.saveDrafts() }
         for window in [panel, capture, pill, welcome, leavingSetup] { window?.orderOut(nil) }
     }
@@ -1350,7 +1433,7 @@ public final class Controller {
         resumeIfNeeded()
         model.now = .now
         if settings { model.isSearching = false; model.showsSettings = true }
-        else if alerts || ((tab == nil || tab == .watch) && model.alerts.contains(where: { !$0.seen })) { model.showAlerts() }
+        else if prefs.isOn(.watch), alerts || ((tab == nil || tab == .watch) && model.alerts.contains(where: { !$0.seen })) { model.showAlerts() }
         else if let tab { model.show(tab) }
         resumesTyping = false
         model.isOpen = true
@@ -1437,7 +1520,8 @@ public final class Controller {
 
     /// Escape steps back one level at a time, and only through what is on screen.
     private func escape() {
-        if model.showsSettings, model.notebook.clearing { model.notebook.clearing = false }
+        if model.confirming != nil { model.confirming = nil }
+        else if model.showsSettings, model.notebook.clearing { model.notebook.clearing = false }
         else if model.showsSettings { model.showsSettings = false }
         else if model.isSearching { model.isSearching = false }
         else if model.tab == .notebook, model.notebook.preview != nil { model.notebook.preview = nil }
@@ -1457,6 +1541,7 @@ public final class Controller {
         guard let panel, panel.isOpen else { return }
         model.flush()
         if !isStopped { model.saveDrafts() }
+        model.confirming = nil
         prefs.flush()
         model.isOpen = false
         panel.leave()
@@ -1505,20 +1590,23 @@ public final class Controller {
     }
 
     func showCapture(_ kind: AppModel.CaptureKind = .idea) {
+        model.lookAround()
+        guard !model.captureKinds.isEmpty else { return }
         resumeIfNeeded()
         closePanel()
         makeWay(briefly: true)
         model.now = .now
         applyLook()
-        model.lookAround()
         // Starts as an idea, unless something half-written is waiting to be finished.
-        if model.captureDraft.isEmpty || !model.captureKinds.contains(model.captureKind) { model.captureKind = model.captureKinds.contains(kind) ? kind : .idea }
+        model.prepareCapture(kind)
+        guard model.captureKinds.contains(model.captureKind) else { showPanel(settings: true); return }
         let window = capture ?? {
             let window = FloatingPanel(size: CGSize(width: 440, height: 130))
             window.onCancel = { [weak self] in self?.closeCapture() }
             window.onTab = { [weak self] step in
                 guard let self else { return }
                 let all = model.captureKinds, index = all.firstIndex(of: model.captureKind) ?? 0
+                guard !all.isEmpty else { return }
                 model.captureKind = all[(index + step + all.count) % all.count]
             }
             return window
@@ -1534,6 +1622,7 @@ public final class Controller {
     }
 
     func toggleVoice() {
+        guard prefs.isOn(.ideas) else { return }
         resumeIfNeeded()
         voice.toggle()
         updatePill()
@@ -1541,7 +1630,7 @@ public final class Controller {
 
     /// Shows the recorder next to the icon while the panel is closed.
     private func updatePill() {
-        guard !isStopped, voice.state != .idle, panel?.isOpen != true, capture?.isOpen != true, !iconWindow.icon.isHeld else {
+        guard prefs.isOn(.ideas), !isStopped, voice.state != .idle, panel?.isOpen != true, capture?.isOpen != true, !iconWindow.icon.isHeld else {
             guard let pill, pill.isOpen else { return }
             pill.leave()
             showNote()
@@ -1569,6 +1658,7 @@ public final class Controller {
     // MARK: Speaking
 
     func say(_ note: SpeechNote) {
+        if let feature = note.feature, !prefs.isOn(feature) { return }
         // The setup has a line of its own for what needs no answer. What went well can be seen in it.
         if isSettingUp, note.warning == nil, note.alerts.isEmpty, note.choices.isEmpty, !note.isUrgent { model.remark = note.mood == .good ? nil : note; return }
         if note.lasts != nil, note.alerts.isEmpty {
@@ -1613,7 +1703,7 @@ public final class Controller {
         let host = ClickThroughHost(rootView: SpeechBubble(note: note, model: model, isSpoken: isSpoken, close: { [weak self] in self?.dismiss(note) }, clearAll: { [weak self] in self?.dismissAll() },
                                                            dragged: { [weak self] in self?.bubbleDragged(note, isOver: $0) },
                                                            resetPosition: { [weak self] in self?.resetBubblePosition() },
-                                                           showAll: { [weak self] in self?.dismiss(note); self?.showPanel(.tasks) },
+                                                           showAll: { [weak self] in self?.dismiss(note); self?.showPanel(self?.prefs.isOn(.tasks) == true ? .tasks : .reminders) },
                                                            resized: { [weak self] in self?.fitBubble() }))
         // The next one pops up while the last one is still on its way out.
         window.configure(prefs, note: note.id, icon: iconWindow)
@@ -1762,7 +1852,7 @@ public final class Controller {
 
     func note(for alert: Alert) -> SpeechNote {
         var choices: [SpeechNote.Choice] = []
-        let id = UUID(), mine = alert.waiting(.mine), others = alert.waiting(.unclear)
+        let id = UUID(), mine = prefs.isOn(.tasks) ? alert.waiting(.mine) : [], others = prefs.isOn(.tasks) ? alert.waiting(.unclear) : []
         if !mine.isEmpty { choices.append(.init(title: mine.count == 1 ? "Add my to-do" : "Add my \(mine.count) to-dos", isMain: true, closes: false) { [weak self] in self?.takeOn(mine, from: alert, id) }) }
         else if !others.isEmpty { choices.append(.init(title: "Pick to-dos", isMain: true) { [weak self] in self?.showPanel(alerts: true) }) }
         if let place = model.destination(for: alert) { choices.append(.init(title: place.isFileURL ? "Show in Finder" : "Open", isMain: choices.isEmpty) { [weak self] in self?.lastProblem = nil; self?.model.open(alert); self?.store.markAlertSeen(alert.id) }) }
@@ -1778,9 +1868,9 @@ public final class Controller {
         guard let tasks = model.addTasks(from: alert, picks) else { return }    // what went wrong has been said
         store.markAlertSeen(alert.id)
         notes.removeAll { $0.id == note }
-        guard !tasks.isEmpty else { return showNote() }    // they are there already
+        guard prefs.isOn(.tasks), !tasks.isEmpty else { return showNote() }    // they are there already
         say(SpeechNote(title: tasks.count == 1 ? "It’s on your board" : "They’re on your board", text: model.project?.name ?? "", mood: .good,
-                       choices: [.init(title: "Undo") { [weak self] in self?.lastProblem = nil; self?.store.takeBack(tasks, from: alert.id) }], lasts: 6))
+                       choices: [.init(title: "Undo") { [weak self] in self?.lastProblem = nil; self?.store.takeBack(tasks, from: alert.id) }], lasts: 6, owner: .tasks))
     }
 
     // MARK: What is still to be said
@@ -1803,7 +1893,8 @@ public final class Controller {
     }
 
     private func restoreNotes() {
-        let left = prefs.unanswered
+        phone.settle { $0.feature.map(prefs.isOn) == false }
+        let left = prefs.unanswered.filter { $0.feature.map(prefs.isOn) != false }
         if let text = store.recoveryNote { warn(.repaired(text)) }
         for warning in left.compactMap(\.warning) {
             if case .repaired = warning, store.recoveryNote != nil { continue }
@@ -1846,6 +1937,7 @@ public final class Controller {
     }
 
     func announce(_ all: [Alert], returning kinds: [WorkNews]? = nil) {
+        guard prefs.isOn(.watch) else { return }
         defer { all.forEach { tellPhone(.init(alert: $0.id)) } }
         if isLeaving {
             if let kinds { whileAway(all, kinds) } else { notes += all.map(note(for:)) }
@@ -1878,7 +1970,8 @@ public final class Controller {
 
     /// What a script adds gets the same reaction as if it had been typed. Several at once get one, for the biggest of them.
     private func scriptsAdded(_ events: [InboxEvent]) {
-        let candidates = events.map { event -> [Pose] in
+        for feature in Set(events.map(\.feature)) where !prefs.isOn(feature) { savedWhileOff(feature) }
+        let candidates = events.filter { prefs.isOn($0.feature) }.map { event -> [Pose] in
             switch event.type {
             case .task: let task = model.parser.issue(event.title); return Pose.candidates(adding: task.kind, task.priority)
             case .remind: return [.noted]
@@ -1901,7 +1994,7 @@ public final class Controller {
     /// The token goes from the command line tool straight into the Keychain.
     private func connect(_ forge: Forge, _ known: [(server: String, token: String)]) async {
         guard !known.isEmpty else {
-            say(SpeechNote(title: "I can’t find your \(forge.name) sign-in", text: "Sign in with \(forge.tool) auth login, or add \(forge.name) with a token of your own under Watch.", mood: .warn))
+            say(SpeechNote(title: "I can’t find your \(forge.name) sign-in", text: "Sign in with \(forge.tool) auth login, or add \(forge.name) with a token of your own under Watch.", mood: .warn, owner: .watch))
             return
         }
         var servers = [String]()
@@ -1911,6 +2004,7 @@ public final class Controller {
         }
         guard !isStopped, !Task.isCancelled else { return }
         guard let first = servers.first else { return }    // whatever went wrong has been said
+        guard prefs.isOn(.watch) else { return }
         let server = servers.first { $0 == prefs.pinServer } ?? first
         let names = servers.compactMap { URL(string: $0)?.host() }.joined(separator: " or ")
         let github = forge == .github
@@ -1922,17 +2016,18 @@ public final class Controller {
                            self?.showPanel(.watch)
                            if github { self?.prefs.gitLabPages[server] = .init(requests: true, author: .me) }
                            self?.model.pickPipeline(server, pipelines: !github)
-                       }], lasts: 12))
+                       }], lasts: 12, owner: .watch))
     }
 
     /// Watches the notes that Wispr Flow makes of meetings, if it is here.
     func connectWispr() async {
         guard Wispr.isInstalled(in: engine.checker.wispr) else {
-            say(SpeechNote(title: "I can’t find Wispr Flow", text: "Its notes would have to be on this Mac.", mood: .warn))
+            say(SpeechNote(title: "I can’t find Wispr Flow", text: "Its notes would have to be on this Mac.", mood: .warn, owner: .watch))
             return
         }
         guard await model.watchMeetings() else { return }    // whatever went wrong has been said
-        say(SpeechNote(title: "Wispr Flow is connected", text: "I’ll tell you when the notes of a meeting are ready, and put your to-dos on your board if you like.", mood: .good, lasts: 10))
+        guard prefs.isOn(.watch) else { return }
+        say(SpeechNote(title: "Wispr Flow is connected", text: "I’ll tell you when the notes of a meeting are ready, and put your to-dos on your board if you like.", mood: .good, lasts: 10, owner: .watch))
     }
 
     /// macOS turned a notification down after all, for example because it was switched off a moment ago.
@@ -1958,6 +2053,7 @@ public final class Controller {
     /// An answer has come, or won't, while nobody was looking at it. He says how it begins. The whole of it is in the panel, which
     /// goes on counting it as new.
     private func tell(_ answer: ChatMessage, in chat: Chat) {
+        guard prefs.isOn(.ask) else { return }
         let (title, text) = news(answer, in: chat, longest: 260)
         var note = SpeechNote(title: title, text: text, mood: answer.state == .done ? nil : .warn, lasts: answer.state == .done ? 20 : answer.state == .asks ? 30 : 15, answer: answer.id)
         note.choices = [.init(title: "Show", isMain: true) { [weak self] in self?.model.ask.show(chat.id); self?.showPanel(.ask) }]
@@ -1970,12 +2066,14 @@ public final class Controller {
 
     // MARK: Reminders
 
+    private var reminders: [Reminder] { prefs.isOn(.reminders) ? store.reminders : [] }
+
     /// Hands the coming reminders to macOS and sets the one timer that updates what is on screen.
     func planReminders(rebuild: Bool = false) {
         model.now = .now
-        let rings = ReminderPlan.rings(for: store.reminders, now: .now, calendar: store.calendar)
+        let rings = ReminderPlan.rings(for: reminders, now: .now, calendar: store.calendar)
         // Until macOS has said whether it shows notifications, what is already booked stays as it is.
-        if knowsPermission {
+        if knowsPermission || !prefs.isOn(.reminders) {
             // A script can add the first reminder, so this is where permission gets asked for.
             if !rings.isEmpty, permission == nil { askToNotify() }
             notifier.plan(speaksUp ? [] : rings, sound: prefs.hasSound, replacing: rebuild)
@@ -1995,12 +2093,13 @@ public final class Controller {
             return shorter
         }
         if notes.map(\.reminders.count) != before.map(\.reminders.count) { showNote() }
-        var next = min(ReminderPlan.nextChange(for: store.reminders, issues: store.issues, now: .now, calendar: store.calendar), rings.first?.date ?? .distantFuture)
+        var next = min(ReminderPlan.nextChange(for: reminders, issues: prefs.isOn(.tasks) ? store.issues : [], now: .now, calendar: store.calendar), rings.first?.date ?? .distantFuture)
         // One that came due a moment ago, just before its timer. The new timer must not skip it.
-        if let due = ReminderPlan.rings(for: store.reminders, now: min(lastLook, .now), calendar: store.calendar, limit: 1).first, due.date <= .now { next = .now }
-        if prefs.wrapsUp || wrapUpSnooze != nil { next = min(next, WrapUp.next(after: .now, minutes: prefs.wrapUpMinutes, handled: prefs.wrappedUpDay, snoozedUntil: wrapUpSnooze, calendar: store.calendar, choices: prefs.calendarChoices)) }
-        if !isCareful { next = min(next, model.daysOff.next(after: .now)) }
-        next = min(next, model.calendars.next(showing: notes.flatMap(\.mentions)), model.nextTurn)
+        if let due = ReminderPlan.rings(for: reminders, now: min(lastLook, .now), calendar: store.calendar, limit: 1).first, due.date <= .now { next = .now }
+        if model.hasPlans, prefs.wrapsUp || wrapUpSnooze != nil { next = min(next, WrapUp.next(after: .now, minutes: prefs.wrapUpMinutes, handled: prefs.wrappedUpDay, snoozedUntil: wrapUpSnooze, calendar: store.calendar, choices: prefs.calendarChoices)) }
+        if model.usesWorkHours, !isCareful { next = min(next, model.daysOff.next(after: .now)) }
+        if prefs.isOn(.calendar) { next = min(next, model.calendars.next(showing: notes.flatMap(\.mentions))) }
+        next = min(next, model.nextTurn)
         ringTimer?.invalidate()
         let timer = Timer(fire: next.addingTimeInterval(0.2), interval: 0, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.lookAtClock() } }
         timer.tolerance = 0.5
@@ -2010,7 +2109,7 @@ public final class Controller {
 
     /// Whether a ring is about something that has been dealt with since: ticked off, moved, snoozed or deleted.
     func isOver(_ id: Int, _ rang: String) -> Bool {
-        guard let reminder = store.reminders.first(where: { $0.id == id }) else { return true }
+        guard let reminder = reminders.first(where: { $0.id == id }) else { return true }
         if let snoozed = reminder.snoozedUntil {
             if snoozed > .now { return true }
             // Put off to a time before it was even due. That is the ring that counts.
@@ -2038,8 +2137,8 @@ public final class Controller {
     func lookAtClock(now: Date = .now) {
         model.notebook.prune(now: now)
         // The same plan macOS gets, so a repeating reminder rings again even when the last time was never answered.
-        let rung = ReminderPlan.rings(for: store.reminders, now: min(lastLook, now), calendar: store.calendar, limit: .max).filter { $0.date <= now }
-        let due = store.reminders.filter { reminder in rung.contains { $0.reminderID == reminder.id } }
+        let rung = ReminderPlan.rings(for: reminders, now: min(lastLook, now), calendar: store.calendar, limit: .max).filter { $0.date <= now }
+        let due = reminders.filter { reminder in rung.contains { $0.reminderID == reminder.id } }
         // macOS shows them, except when it can't, or when there were more than it takes on.
         let shown = speaksUp ? [] : Set(rung.filter(notifier.hasBooked).map(\.reminderID))
         if now < lastLook { rememberNotes(until: now) }
@@ -2050,7 +2149,7 @@ public final class Controller {
         if let question = notes.first(where: \.isWrapUp), yesterday || question.automaticWrapUp && WrapUp.skips(now, store.calendar, prefs.calendarChoices) {
             removeNote(question)
         }
-        if prefs.wrapsUp || wrapUpSnooze != nil, isHere(), WrapUp.isTime(now: now, minutes: prefs.wrapUpMinutes, handled: prefs.wrappedUpDay, snoozedUntil: wrapUpSnooze, calendar: store.calendar, choices: prefs.calendarChoices) {
+        if model.hasPlans, prefs.wrapsUp || wrapUpSnooze != nil, isHere(), WrapUp.isTime(now: now, minutes: prefs.wrapUpMinutes, handled: prefs.wrappedUpDay, snoozedUntil: wrapUpSnooze, calendar: store.calendar, choices: prefs.calendarChoices) {
             let automatic = wrapUpSnooze == nil
             wrapUpSnooze = nil
             // Already done for today: nothing to ask.
@@ -2058,7 +2157,7 @@ public final class Controller {
         }
         lookAtCalendars()
         model.pins?.hoursChanged()
-        if !isCareful, !isStopped, model.daysOff.connected { model.daysOff.look(present: model.daysOff.isHere()) }
+        if model.usesWorkHours, !isCareful, !isStopped, model.daysOff.connected { model.daysOff.look(present: model.daysOff.isHere()) }
         // What was private during work can go to the iPhone after it.
         phone.lookSoon()
         planReminders()
@@ -2081,20 +2180,26 @@ public final class Controller {
         chime("Glass")
     }
 
+    private func wrapUpText(at now: Date) -> String {
+        var question = prefs.isOn(.tasks) ? "Check and close out your tasks before leaving." : "Check your reminders before leaving."
+        let tomorrow = Due(now, hasTime: false, calendar: store.calendar).adding(days: 1, calendar: store.calendar)
+        if let off = prefs.calendarChoices.daysOff.first(where: { $0.includes(tomorrow) && $0.part == .whole }) {
+            let name = tomorrow.date(calendar: store.calendar).formatted(Date.FormatStyle(calendar: store.calendar, timeZone: store.calendar.timeZone).weekday(.wide))
+            question += " \(name) is off: \(WatchJudge.clip(off.title, to: 40))."
+        }
+        return question
+    }
+
     /// Asks whether everything is closed out, with the open items ready to tick.
     func wrapUp(now: Date = .now, automatic: Bool = false) {
+        guard model.hasPlans else { return }
         wrapUpSnooze = nil
         prefs.wrappedUpDay = WrapUp.day(now, store.calendar)
         model.now = now
         notes.removeAll { $0.isWrapUp }
         let isClear = model.openToday(at: now).isEmpty
-        var note = SpeechNote(title: isClear ? "Nothing left open" : "Logging out?", text: isClear ? "" : "Check and close out your tasks before leaving.", lasts: isClear ? 4 : nil, isWrapUp: true, automaticWrapUp: automatic)
+        var note = SpeechNote(title: isClear ? "Nothing left open" : "Logging out?", text: isClear ? "" : wrapUpText(at: now), lasts: isClear ? 4 : nil, isWrapUp: true, automaticWrapUp: automatic)
         if !isClear {
-            let tomorrow = Due(now, hasTime: false, calendar: store.calendar).adding(days: 1, calendar: store.calendar)
-            if let off = prefs.calendarChoices.daysOff.first(where: { $0.includes(tomorrow) && $0.part == .whole }) {
-                let name = tomorrow.date(calendar: store.calendar).formatted(Date.FormatStyle(calendar: store.calendar, timeZone: store.calendar.timeZone).weekday(.wide))
-                note.text += " \(name) is off: \(WatchJudge.clip(off.title, to: 40))."
-            }
             note.choices = [
                 .init(title: "I’m done for today", isMain: true) {},
                 .init(title: "In 15 minutes") { [weak self] in
@@ -2114,7 +2219,7 @@ public final class Controller {
     /// Says what the calendars have for this moment, and takes back what isn't for it: what is over or deleted, and what is personal
     /// once work has started. Unless somebody has closed it, that comes again when its time does.
     private func lookAtCalendars() {
-        guard !isStopped else { return }
+        guard !isStopped, prefs.isOn(.calendar) else { return }
         let desk = model.calendars, (kept, new) = desk.update(notes.map(\.mentions)), before = notes
         notes = zip(notes, kept).compactMap { note, left in
             if note.warning == .calendars, desk.access == .full { return nil }
@@ -2139,6 +2244,14 @@ public final class Controller {
 
     func respond(to response: NotificationResponse) {
         lastProblem = nil
+        let feature: Feature = switch response {
+        case .openAlert, .openAlerts: .watch
+        default: .reminders
+        }
+        guard prefs.isOn(feature) else {
+            offerToTurnOn(feature, title: "\(feature.title) is turned off")
+            return
+        }
         switch response {
         case .openReminder(let id):
             phone.settle { $0.reminder == id }

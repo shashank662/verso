@@ -161,8 +161,8 @@ struct IdeaRow: View {
     @ViewBuilder private var menu: some View {
         Button("Edit", action: edit)
         Button("Done") { model.finish(idea) }
-        Button("Make it a task") { model.turn(idea, into: .tasks) }
-        Button("Make it a reminder") { model.turn(idea, into: .reminders) }
+        if model.prefs.isOn(.tasks) { Button("Make it a task") { model.turn(idea, into: .tasks) } }
+        if model.prefs.isOn(.reminders) { Button("Make it a reminder") { model.turn(idea, into: .reminders) } }
         if model.ask.isAvailable { Button("Ask an assistant about it") { model.askAbout(idea.body) }.disabled(idea.body.isEmpty) }
         Divider()
         Button(idea.pinned ? "Unpin" : "Pin to the top") { model.store.setPinned(idea.id, !idea.pinned) }

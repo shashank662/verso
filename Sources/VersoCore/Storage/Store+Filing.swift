@@ -66,7 +66,8 @@ extension Store {
             guard let current = try await clips.clip(clip.id), current.file == clip.file, current.createdAt == clip.createdAt,
                   current.text == clip.text, current.kind == clip.kind else { throw CheckProblem("That copy is no longer here.") }
             id = try insertBlock(page, current.kind, current.kind == .image ? current.words : current.text, current.language,
-                                 name, current.width, current.height, current.app, page == nil, now, needsWords: current.needsWords)
+                                 name, current.width, current.height, current.app, page == nil, now, needsWords: current.needsWords,
+                                 formats: current.formats, bundleID: current.bundleID)
         } catch {
             if let name { Pictures.remove(name, in: home.notebook) }
             throw error
@@ -77,21 +78,23 @@ extension Store {
     }
 
     /// A pin on a page already has a home. Only a loose pin goes back to the clipboard.
-    public func unpin(_ id: Int, into clips: Clips, now: Date = .now) async throws {
+    @discardableResult
+    public func unpin(_ id: Int, into clips: Clips, now: Date = .now) async throws -> NotebookHit.ID {
         guard !isReadOnly, clips.home.root == home.root, let original = try block(id), original.pinned,
               returningPins.insert(id).inserted else { throw CheckProblem("That pin couldn’t be moved.") }
         defer { returningPins.remove(id) }
-        if original.pageID != nil { try setBlockPinned(id, false); return }
+        if original.pageID != nil { try setBlockPinned(id, false); return .item(.block(id)) }
         let data = try await original.file == nil ? nil : picture(ofBlock: id)
         guard try block(id) == original else { throw CheckProblem("That pin has changed.") }
         let unread = try db.first("SELECT needs_words FROM blocks WHERE id = ?", id) { $0.bool(0) } ?? false
         let copy = try await clips.add(kind: original.kind, text: data == nil ? original.body : "", language: original.language,
-                                       app: original.app, picture: data, width: original.width, height: original.height,
-                                       words: data == nil ? "" : original.body, needsWords: unread, now: now)
+                                       app: original.app, bundleID: original.bundleID, picture: data, width: original.width, height: original.height,
+                                       words: data == nil ? "" : original.body, needsWords: unread, formats: original.formats, now: now)
         guard try await clips.clip(copy.id) != nil, try block(id) == original else { throw CheckProblem("Check both copies before trying again.") }
         _ = try changeNotebook {
             try db.run("DELETE FROM blocks WHERE id = ? AND page_id IS NULL AND pinned = 1", id)
         }
         if let name = original.file { Pictures.remove(name, in: home.notebook) }
+        return .clip(copy.id)
     }
 }

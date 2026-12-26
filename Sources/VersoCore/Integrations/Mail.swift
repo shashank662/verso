@@ -108,6 +108,7 @@ extension Mail {
             // Without words when they are known already, or are too many to be read. Those are the oldest.
             guard let mail = new[id] else { var news = News(id: id, alert: AlertDraft(title: "", body: "")); news.isLate = wasThere || isDeep; return news }
             var news = News(id: id, alert: AlertDraft(title: mail.who, body: mail.what, details: [Detail("In", address)], link: link(to: mail.thread, in: address)))
+            news.date = mail.date
             news.isLate = wasThere || mail.date < last
             return news
         }

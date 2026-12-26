@@ -247,7 +247,7 @@ extension Drive {
         model.isSearching = true; model.searchText = "ganga"
         let found = await again.sees("Name a river"); expect(found, "search looks into answers")
         model.isSearching = false; model.searchText = ""
-        controller.prefs.asks = false
+        controller.model.setFeature(.ask, on: false)
         desk.show(first)
         expect(!desk.begin("New?", shows: false), "a new question stays here while Ask is off")
         if let answer = desk.messages.last { desk.retry(answer) }
@@ -284,17 +284,17 @@ extension Drive {
         desk.current = .antigravity
         await pause()
         expect(line.looks == [.claude], "choosing while the panel is closed checks nothing")
-        let keys = controller.prefs.shortcuts
+        let keys = controller.prefs.shortcuts, active = controller.activeShortcuts
         model.arrange([.reminders, .ask] + model.tabs.filter { $0 != .reminders && $0 != .ask })
-        controller.prefs.asks = false
+        controller.model.setFeature(.ask, on: false)
         await eventually("the hidden page gives way even with the panel closed") { model.tab == .reminders }
         controller.showPanel(.ask)
         await pause()
         expect(line.looks == [.claude], "nothing is checked when asking is off")
         expect(model.tab == .reminders, "turning off Ask leaves the first visible tab open")
         expect(controller.activeShortcuts["ask"] == nil && controller.prefs.shortcuts == keys, "the Ask shortcut is free but remembered")
-        controller.prefs.asks = true
-        expect(controller.activeShortcuts == keys, "the saved combination comes back")
+        controller.model.setFeature(.ask, on: true)
+        expect(controller.activeShortcuts["ask"] == keys["ask"] && controller.activeShortcuts == active, "the saved combination comes back")
         model.show(.ask)
         await eventually("the list says what to do") { hands.find(warning) != nil }
         desk.current = .claude
@@ -304,7 +304,7 @@ extension Drive {
         expect(line.looks == [.claude, .antigravity], "switching straight back checks neither one again")
 
         model.showsSettings = true
-        guard await hands.sees("Ask them from here"), let row = await hands.waitFor("T3 Code") else { return expect(false, "the assistants are in Settings") }
+        guard await hands.sees("Assistants"), let row = await hands.waitFor("T3 Code") else { return expect(false, "the assistants are in Settings") }
         hands.scroll(to: row.frame)
         await eventually("Settings checks the others and explains what is missing") {
             line.looks.contains(.chatgpt) && hands.find("Sign in first") != nil && hands.find("Ready") != nil && hands.find(Assistant.antigravity.howToSignIn) != nil
@@ -324,6 +324,11 @@ extension Drive {
         desk.current = .antigravity
         await eventually("the list has lost the warning too") { hands.find("Ask Antigravity…") != nil && hands.find(warning) == nil }
         expect(line.looks.count(where: { $0 == .claude }) == 1 && line.looks.count(where: { $0 == .chatgpt }) == 1, "signed-in assistants are left alone")
+        desk.current = .claude
+        if desk.begin("A question", shows: true), let chat = desk.open {
+            model.setFeature(.ask, on: false)
+            expect(model.store.messages(of: chat).last?.problem.contains("Ask was turned off") == true, "the interruption says what actually stopped the answer")
+        } else { expect(false, "a question can begin") }
     }
 
     /// Threads in T3 Code: they belong to a project, and go on whether or not Verso runs.
@@ -626,7 +631,7 @@ extension Drive {
         again.prefs.tabs = ["done", "nonsense", "done", "tasks"]
         expect(again.model.tabs == [.done, .tasks, .ideas, .reminders, .calendar, .watch, .notebook, .ask], "odd leftovers do no harm", "\(again.model.tabs)")
         // While asking is switched off, its place is not lost to the others
-        again.prefs.asks = false
+        again.model.setFeature(.ask, on: false)
         expect(again.model.tabs == [.done, .tasks, .ideas, .reminders, .calendar, .watch, .notebook], "one that is hidden is left out")
         again.store.db.close()
         finish(controller)

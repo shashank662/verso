@@ -103,19 +103,27 @@ struct HistoryRow: View {
         .onTapGesture { open() }
         .overlay(alignment: .topTrailing) {
             RowButtons(when: isHovering) {
-                if entry.kind == .issue { IconButton(symbol: "arrow.up.forward", name: "Open", action: open) }
-                IconButton(symbol: "arrow.uturn.backward", name: "Put back") { if RowClick.accepts() { putBack() } }
+                if entry.kind == .issue, model.prefs.isOn(.tasks) { IconButton(symbol: "arrow.up.forward", name: "Open", action: open) }
+                if canPutBack { IconButton(symbol: "arrow.uturn.backward", name: "Put back") { if RowClick.accepts() { putBack() } } }
                 IconButton(symbol: "trash", name: "Remove from this list for good") { if RowClick.accepts() { model.store.removeFromHistory(entry.id) } }
             }
             .padding(.trailing, 12).padding(.top, 4)
         }
         .onHover { isHovering = $0 }
         .rowMenu("More for this entry") {
-            if entry.kind == .issue { Button("Open", action: open) }
-            Button("Put back", action: putBack)
+            if entry.kind == .issue, model.prefs.isOn(.tasks) { Button("Open", action: open) }
+            if canPutBack { Button("Put back", action: putBack) }
             Button("Copy text") { model.copy(entry.title) }
             Divider()
             Button("Remove for good", role: .destructive) { model.store.removeFromHistory(entry.id) }
+        }
+    }
+
+    private var canPutBack: Bool {
+        switch entry.kind {
+        case .issue: model.prefs.isOn(.tasks)
+        case .idea: model.prefs.isOn(.ideas)
+        case .reminder: model.prefs.isOn(.reminders)
         }
     }
 
@@ -125,7 +133,7 @@ struct HistoryRow: View {
 
     /// Finished tasks keep their details, however old they are.
     func open() {
-        guard entry.kind == .issue, let issue = model.store.issue(entry.itemID) else { return }
+        guard model.prefs.isOn(.tasks), entry.kind == .issue, let issue = model.store.issue(entry.itemID) else { return }
         model.openProject(issue.projectID)
         model.show(.tasks)
         model.openIssue = issue.id
@@ -142,7 +150,7 @@ struct SearchView: View {
 
     private var eventQuery: EventBook.Request? {
         let text = model.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard model.isOpen, model.isSearching, model.calendars.showsPage, model.calendars.access == .full,
+        guard model.isOpen, model.isSearching, model.prefs.isOn(.calendar), model.calendars.access == .full,
               !text.isEmpty, text.utf8.count <= 512 else { return nil }
         let cal = model.calendar, today = cal.startOfDay(for: model.now)
         guard let start = cal.date(byAdding: .month, value: -3, to: today), let end = cal.date(byAdding: .year, value: 1, to: today) else { return nil }
@@ -155,7 +163,7 @@ struct SearchView: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(Theme.ink3)
-                Field("Search ideas, tasks, reminders, events and more", shorter: ["Search everything"], text: $model.searchText).textFieldStyle(.plain).font(.system(size: 14.5)).focused($isFocused)
+                Field(model.prefs.disabled.isEmpty ? "Search ideas, tasks, reminders, events and more" : "Search everything", shorter: ["Search everything"], text: $model.searchText).textFieldStyle(.plain).font(.system(size: 14.5)).focused($isFocused)
                 if !model.searchText.isEmpty { IconButton(symbol: "xmark.circle.fill", name: "Clear", tint: Theme.ink3, size: 22) { model.searchText = "" } }
             }
             .padding(.leading, 14).padding(.trailing, 8).frame(height: 40)
@@ -177,12 +185,12 @@ struct SearchView: View {
             let incomplete = sameSearch && query?.accounts == completed?.accounts && eventResults.incomplete
             if incomplete { Text(EventProblem.tooMany.message).font(Theme.small) }
             if let hits = store.search(text, corrections: changes) {
-                let ideas = store.ideas.filter { hits.ideas.contains($0.id) }
-                let issues = store.issues.filter { hits.issues.contains($0.id) && $0.completedAt == nil }
-                let reminders = store.reminders.filter { hits.reminders.contains($0.id) }
-                let watches = store.watches.filter { $0.name.localizedCaseInsensitiveContains(text) || $0.labels.contains { $0.localizedCaseInsensitiveContains(text) } }
+                let ideas = model.prefs.isOn(.ideas) ? store.ideas.filter { hits.ideas.contains($0.id) } : []
+                let issues = model.prefs.isOn(.tasks) ? store.issues.filter { hits.issues.contains($0.id) && $0.completedAt == nil } : []
+                let reminders = model.prefs.isOn(.reminders) ? store.reminders.filter { hits.reminders.contains($0.id) } : []
+                let watches = model.prefs.isOn(.watch) ? store.watches.filter { $0.name.localizedCaseInsensitiveContains(text) || $0.labels.contains { $0.localizedCaseInsensitiveContains(text) } } : []
                 let chats = model.ask.isAvailable ? store.chats(containing: text) : []
-                let done = store.history(search: text, limit: limit, corrections: changes)
+                let done = model.prefs.isOn(.done) ? store.history(search: text, limit: limit, corrections: changes) : []
                 let correctedItems = !ideas.isEmpty || !issues.isEmpty || !reminders.isEmpty || !done.isEmpty
                 if pages.isEmpty, notebook.failure == nil, current || request == nil, ideas.isEmpty, issues.isEmpty, reminders.isEmpty, watches.isEmpty, chats.isEmpty, done.isEmpty, events.isEmpty, query == nil || ready {
                     EmptyNote(title: "Nothing found", text: "Nothing in here contains “\(text)”.")

@@ -48,8 +48,10 @@ enum Drive {
 
     static func run(only arguments: [String]) async throws {
         let all: [(String, () async throws -> Void)] = [
+            ("features", features),
             ("pages", pages),
             ("notebook", notebook),
+            ("clipwindow", clipwindow),
             ("icon", icon),
             ("locked", locked),
             ("placement", placement),
@@ -485,6 +487,8 @@ enum Drive {
             expect(next?.due?.daysAway(from: .now, calendar: store.calendar) == 1 && store.history(kind: .reminder).count == 1, "a daily reminder is logged and comes back tomorrow")
             model.undo()
             expect(store.reminders.first { $0.id == stretch.id }?.due == stretch.due && store.history(kind: .reminder).isEmpty, "undo restores today’s")
+            // Near midnight the late start can ring within 90 seconds, along with the bread.
+            expect(store.delete(.reminder(stretch.id)), "the next check has just one alarm")
         }
 
         // Without permission, the icon speaks instead
@@ -941,6 +945,12 @@ enum Drive {
         let legacy = Shortcut(keyCode: 45, modifiers: NSEvent.ModifierFlags.option.rawValue)
         prefs.shortcuts["capture"] = legacy
         expect(Preferences(store: controller.store).shortcuts["capture"] == legacy && controller.activeShortcuts["capture"] == legacy, "an old Option shortcut still works")
+        model.setFeature(.ideas, on: false)
+        model.listen(for: .panel)
+        await hands.key("j", code: 38, .control)
+        model.setFeature(.ideas, on: true)
+        let restored = Preferences(store: controller.store).shortcuts
+        expect(restored["panel"]?.keyCode == 38 && restored["voice"] == nil, "reassigned keys stay with the new action")
         finish(controller)
     }
 

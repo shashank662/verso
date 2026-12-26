@@ -38,9 +38,8 @@ final class CalendarDesk {
 
     private(set) var calendars: [EventCalendar] = []
     private(set) var revision = 0
-    var showsPage: Bool { didSet { store.set("calendar.page", showsPage ? "1" : "0") } }
     var lastCalendar: String? { didSet { store.set("calendar.last", lastCalendar) } }
-    var events: (any EventSource)? { source as? any EventSource }
+    var events: (any EventSource)? { prefs.isOn(.calendar) ? source as? any EventSource : nil }
 
     /// nil in tests, so that none of them ever looks into the calendars of whoever runs it.
     @ObservationIgnored var source: (any CalendarSource)?
@@ -68,7 +67,6 @@ final class CalendarDesk {
 
     init(store: Store, prefs: Preferences) {
         (self.store, self.prefs) = (store, prefs)
-        showsPage = store.setting("calendar.page") != "0"
         lastCalendar = store.setting("calendar.last")
     }
 
@@ -76,8 +74,12 @@ final class CalendarDesk {
 
     /// Never asks for anything by itself.
     func start() {
+        guard prefs.isOn(.calendar) else { return }
+        isStopped = false
+        isAsleep = false
         guard let source else { return }
         Task { [weak self] in
+            guard self?.isStopped == false else { return }
             await source.follow { self?.lookSoon() }
             await self?.look()
         }
@@ -85,7 +87,12 @@ final class CalendarDesk {
 
     func stop() {
         isStopped = true
+        occasions = []
+        readFor = nil
+        round += 1
         pause?.cancel()
+        pause = nil
+        if let system = source as? SystemCalendars { Task { await system.unfollow() } }
     }
 
     /// The lid is closed. Whatever changes now is read on waking up.
@@ -97,7 +104,7 @@ final class CalendarDesk {
 
     /// The user has pressed the button.
     func connect() async {
-        guard let source, !isAsking else { return }
+        guard prefs.isOn(.calendar), let source, !isAsking else { return }
         isAsking = true
         await source.ask()
         isAsking = false
@@ -106,19 +113,21 @@ final class CalendarDesk {
 
     /// Opening the page should neither re-read birthdays nor prompt for access.
     func checkAccess() async {
-        guard let source, !isStopped, !isAsleep else { return }
+        guard prefs.isOn(.calendar), let source, !isStopped, !isAsleep else { return }
         let status = await source.access()
         if !Task.isCancelled, !isAsleep, status != access || revision == 0 { await look() }
     }
 
     func look() async {
-        guard let source, !isStopped else { return }
+        guard prefs.isOn(.calendar), let source, !isStopped else { return }
         // Somebody is there, or it wouldn't be asked to. Not every sleep that is announced happens.
         isAsleep = false
         round += 1
         let mine = round, now = clock(), calendar = store.calendar, place = place
         let access = await source.access()
+        guard mine == round, !isStopped, !isAsleep else { return }
         let found = access == .full ? await source.look(in: Occasion.windows(from: now, calendar: calendar)) : ([], [])
+        guard mine == round, !isStopped, !isAsleep else { return }
         let destinations = access == .full || access == .addOnly ? await events?.destinations() ?? [] : []
         let events = found.1
         let (occasions, days) = await Task.detached(priority: .utility) {
@@ -275,7 +284,7 @@ final class CalendarDesk {
     /// Which profile it is, for the menu of the icon. Without calendars, and without anything else that `cares`, there is nothing to
     /// choose from.
     func menuItem(cares: Bool) -> NSMenuItem? {
-        guard cares || access == .full && !accounts.isEmpty else { return nil }
+        guard cares || prefs.isOn(.calendar) && access == .full && !accounts.isEmpty else { return nil }
         let item = NSMenuItem(title: "Profile", action: nil, keyEquivalent: ""), choices = NSMenu()
         for (title, profile) in [("By the clock", nil), ("Work", .work), ("Personal", .personal)] as [(String, Profile?)] {
             let choice = MenuAction.item(title, keys: nil) { [weak self] in self?.chosen = profile }
@@ -327,6 +336,12 @@ actor SystemCalendars: CalendarSource {
         await withCheckedContinuation { answer in store.requestFullAccessToEvents { _, _ in answer.resume() } }
         // It has to be there for as long as the question is on screen.
         withExtendedLifetime(store) {}
+    }
+
+    func unfollow() {
+        if let token { NotificationCenter.default.removeObserver(token) }
+        token = nil
+        opened = nil
     }
 
     func follow(_ changed: @escaping @MainActor @Sendable () -> Void) {

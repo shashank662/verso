@@ -133,6 +133,9 @@ private struct CopyRow: View {
     var pin: NotebookPin?
     var location = ""
     @State private var hovering = false
+    @State private var naming = false
+    @State private var name = ""
+    private var fileCount: Int { clip?.fileCount ?? block?.fileCount ?? 0 }
     @Environment(\.accent) private var accent
 
     private var block: Block? { if case .block(let block) = pin { block } else { nil } }
@@ -140,6 +143,8 @@ private struct CopyRow: View {
     private var id: NotebookHit.ID { clip.map { .clip($0.id) } ?? .item(pin?.id ?? .block(0)) }
     private var title: String {
         if case .page(let page) = pin { return page.title }
+        if let block, !block.pinName.isEmpty { return block.pinName.oneLine }
+        if fileCount > 1 { return "\(fileCount) files" }
         if kind == .image { return "Picture, \(clip?.width ?? block?.width ?? 0) × \(clip?.height ?? block?.height ?? 0)" }
         return String((clip?.text ?? block?.body ?? "").prefix(220)).oneLine
     }
@@ -163,7 +168,8 @@ private struct CopyRow: View {
 
     var body: some View {
         HStack(spacing: 9) {
-            if kind == .image {
+            if fileCount > 0 { FileIcon(text: clip?.text ?? block?.body ?? "", count: fileCount) }
+            else if kind == .image {
                 Button { desk.preview = id } label: {
                     NotebookPicture(desk: desk, id: id, pixels: 120).frame(width: 56, height: 34)
                 }.buttonStyle(.plain).accessibilityLabel("Preview picture")
@@ -193,7 +199,22 @@ private struct CopyRow: View {
         }
         .onHover { hovering = $0 }
         .rowMenu("More for this copy") { menu }
+        .popover(isPresented: $naming) {
+            if let block {
+                VStack(alignment: .leading, spacing: 10) {
+                    Field("Name for this pin", text: $name).onSubmit { saveName(block) }
+                    HStack {
+                        Button("Cancel") { naming = false }.keyboardShortcut(.cancelAction)
+                        Button("Save") { saveName(block) }.keyboardShortcut(.defaultAction)
+                    }
+                }.frame(width: 220).padding()
+            }
+        }
         .padding(.horizontal, Theme.gutter)
+    }
+
+    private func saveName(_ block: Block) {
+        if desk.perform({ try desk.store.namePin(block.id, name) }) { naming = false }
     }
 
     private func copy() {
@@ -211,11 +232,12 @@ private struct CopyRow: View {
     @ViewBuilder private var menu: some View {
         if case .page = pin { Button("Open in book", action: copy) } else { Button("Copy", action: copy) }
         Button(pin == nil ? "Pin" : "Unpin", action: toggle)
+        if let block { Button("Name pin…") { name = block.pinName; naming = true } }
         if let block, block.pageID != nil { Button("Open in book") { desk.perform { try desk.open(.block(block.id)) } } }
         else if clip != nil || block != nil { Button("To book…") { desk.destination = id } }
         if kind == .image { Button("Preview picture") { desk.preview = id } }
         if kind == .link { Button("Open link") { desk.run { try await desk.openLink(id) } } }
-        if kind != .image, clip != nil || block != nil {
+        if kind != .image, fileCount == 0, clip != nil || block != nil {
             LanguageMenu { language in
                 if let clip { desk.run { try await desk.clips?.setLanguage(language, for: clip.id) } }
                 if let block { desk.language(language, for: block.id) }

@@ -185,7 +185,7 @@ struct WatchEditor: View {
     }
 
     private var when: some View {
-        row("When", note: model.workHours.map { "Work is \($0). You can change that in Settings, under Calendars." }) {
+        row("When", note: model.workHours.map { "Work is \($0). You can change that in Settings, under \(model.hoursSection)." }) {
             FlowLayout(spacing: 6) {
                 ForEach([("Any time", Profile?.none), ("After work", .personal), ("During work", .work)], id: \.0) { title, profile in FilterChip(title: title, isOn: draft.time == profile) { draft.time = profile } }
             }
@@ -391,7 +391,7 @@ struct WatchEditor: View {
         var checker = model.engine.checker
         testing = Task {
             defer { if !Task.isCancelled { testing = nil } }
-            @MainActor func current() -> Bool { !Task.isCancelled && self.draft.acceptsTest(of: draft) }
+            @MainActor func current() -> Bool { !Task.isCancelled && model.prefs.isOn(.watch) && self.draft.acceptsTest(of: draft) }
             guard current() else { return }
             if draft.kind == .notion {
                 guard let token = GitHub.token(in: draft.headers) else { return }
@@ -425,6 +425,7 @@ struct WatchEditor: View {
                 headers = saved
                 checker.signIn = (model.engine.github, watch, true)
             }
+            guard current() else { return }
             let checked = await checker.check(source, headers: headers)
             if current() { result = checked }
         }

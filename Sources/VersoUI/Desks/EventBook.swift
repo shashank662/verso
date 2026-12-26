@@ -60,7 +60,7 @@ final class EventBook {
     var day: Date?
     private(set) var version = 0
     @ObservationIgnored private var typing: Task<Void, Never>?
-    @ObservationIgnored private var writes: [UUID: Task<Void, Never>] = [:]
+    private var writes: [UUID: Task<Void, Never>] = [:]
     private var pending: Deletion?
     private var removing: [UUID: Deletion] = [:]
     @ObservationIgnored private var departure: Task<Void, Never>?

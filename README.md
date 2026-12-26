@@ -54,6 +54,8 @@ Verso begins with a few short questions: who it should be, how it fits in, what 
 2. **Drag it** to where it suits you, and **right-click it** for everything else.
 3. Leave **Start at login** on. From your next login on, macOS also brings it back if it ever crashes.
 
+Choose what to keep in **Settings → Features** or during setup. Drag rows to order the tabs, or use the arrow keys. Right-click any tab to turn it off. Its shortcuts and background work stop, and your data stays here. Turn it back on to pick up where you left off. Missed reminders appear as late without ringing, and Watch takes a quiet first look. Done always keeps your history.
+
 ## What it can do
 
 ### The figure
@@ -83,11 +85,31 @@ Voice notes are turned into text on your Mac, which takes Apple silicon. The rec
 
 ### Notebook
 
-Keep text, code and pictures on pages, grouped into chapters and books. Pin a block to copy it from the figure’s right-click menu, or pin a page to open it there. Search understands parts of code and small spelling mistakes. Right-click any tab to hide it and bring it back in **Settings → Tabs**.
+Keep text, code and pictures on pages, grouped into chapters and books. Pin a block to copy it from the figure’s right-click menu, or pin a page to open it there. Search understands parts of code and small spelling mistakes.
 
 **Keep what I copy** starts off. Turn it on in Notebook and choose **Always Allow** when macOS asks to paste from other apps. Click a copy to use it again, pin it or choose **To book…**. Pause for an hour, exclude apps or clear unpinned copies whenever you like.
 
 Copies stay on this Mac, out of Ask and iPhone alerts. Passwords marked as private and well-known kinds of keys are skipped. Verso also skips temporary copies and excludes Passwords and Keychain Access to start with. Unpinned copies stay out of daily backups and leave after seven days or 200 copies, whichever comes first. Change both limits in **Settings → Notebook**. Pictures in that list share 500 MB. Daily backups include what you write in books and pins. Their pictures stay in `Notebook/` and need a separate backup.
+
+### Clipboard window
+
+While Notebook is keeping copies, press **⇧⌘V** in any app. This takes over plain paste in apps that use those keys. Change or remove it in **Settings → Shortcuts that work in every app**. Type to search copies, pins and books, even with a typo. The newest copy starts selected below your pins.
+
+| Keys | What happens |
+| --- | --- |
+| ↑ ↓, ⌃P ⌃N, Page Up / Down, Home / End | Move the selection |
+| Return or click | Paste into the app you were using |
+| ⌥Return or ⌥click | Copy only |
+| ⇧Return or ⇧click | Use plain text |
+| ⌘1 through ⌘9 | Choose a visible row. Hold ⌘ to see numbers. Option copies. Shift uses plain text except on ⇧⌘3, ⇧⌘4 and ⇧⌘5, which macOS uses for screenshots. Use ⇧Return there |
+| ⌘P or ⌥P | Pin or unpin |
+| ⌘Delete or ⌥Delete, then ⌘Z | Delete a copy or loose pin. Press ⌘Z repeatedly to undo deletions made in the last five seconds |
+| ⌘Y, or Space on a picture with an empty search field | Show or hide the preview |
+| Escape or the shortcut again | Close |
+
+Without Accessibility access, Verso copies and leaves **⌘V** to you. Choose **Allow…** to let Verso paste. If you switch apps or secure input is on, it only copies. Turn off **Paste right away** in **Settings → Notebook** to always copy. Choose where the window opens there, too.
+
+Verso keeps up to 1 MB of RTF and HTML together with the text. For up to 100 Finder files it remembers only their addresses. For larger selections it keeps the names as text. Keep the originals in place. Use **Name pin…** in Notebook to give a pin a searchable name. The window’s **…** menu and the figure’s right-click menu let you skip the next copy for up to five minutes or pause for an hour. Settings also lets you exclude text with up to five regular expressions and opt into copies from your iPhone.
 
 ### If you lead a team
 
@@ -113,13 +135,13 @@ An account can also tell you about everything that is in it: a short note ten mi
 
 Open **Calendar** to see the next two weeks. Scroll for more, or pick a day in the strip above the list. Type `Lunch tomorrow 1pm at Cafe Zoe`, `Review 3-4:30pm` or `Trip 25 to 27 Dec` and press Return. Choose a calendar beside the field. Click an event to edit it or delete it. Undo keeps Calendar from seeing a deletion until the notice disappears. Calendar handles syncing and guest notices. Verso remembers your unfinished lines and the identifier of the last calendar you used. Changes to an existing event stay in memory until saved to Calendar. With Add Events Only, you can write to the default calendar. Choose Full Access in System Settings to see events too.
 
-During work, personal events and events from new accounts show only their time. **Show** reveals them until the panel closes. Search covers the last three months and the year ahead, with the same privacy choice. Hide the tab under Settings → Calendars.
+During work, personal events and events from new accounts show only their time. **Show** reveals them until the panel closes. Search covers the last three months and the year ahead, with the same privacy choice. Turn Calendar off under **Settings → Features** to stop reading events and announcing occasions. Work hours and days off stay in Settings while Watch or the evening question uses them.
 
 Verso changes your calendars only when you add, edit or delete an event. It says nothing at all about a new account until you have chosen whose it is. One that you removed and added again is new as well, unless it has the same name, calendars and e-mail address as before.
 
 ### Days off
 
-In Settings, under Calendars, choose **Add…** for a day, several days together or half a day. Half days divide your usual shift in two, to the nearest half hour. A night shift belongs to the day it starts. An all-day event called “Leave”, “PTO”, “Out of office” or “Holiday: Republic Day” in a Work account counts as well. Remove a calendar date here and it stays out. Verso keeps up to 200 entries, and forgets old ones after a week.
+In Settings, under **Calendars** (or **Work hours and days off** when Calendar is off), choose **Add…** for a day, several days together or half a day. Half days divide your usual shift in two, to the nearest half hour. A night shift belongs to the day it starts. An all-day event called “Leave”, “PTO”, “Out of office” or “Holiday: Republic Day” in a Work account counts as well. Remove a calendar date here and it stays out. Verso keeps up to 200 entries, and forgets old ones after a week.
 
 While you’re off, personal occasions follow the weekend schedule and the evening question stays quiet if you’re off for the afternoon. Automatic checks of GitLab, GitHub, meeting notes and work mail wait until work starts again. Pins keep their last result. You can still open the list, refresh or choose **Check now** without an announcement. You can turn this off beside your work hours. Prices, sites and scripts carry on. When you come back, more than three alerts from that first look get one message. Open Watch to see each one.
 

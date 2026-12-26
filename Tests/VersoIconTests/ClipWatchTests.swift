@@ -438,3 +438,153 @@ struct ClipWatchTests {
         #expect(desk.copies.count == 3)
     }
 }
+
+@MainActor struct ClipboardPrivacyTests {
+    @Test func skipTheNextChangeOrExpireAfterFiveMinutes() async {
+        let desk = Clipboard(), watch = desk.watch
+        watch.set(enabled: true)
+        defer { watch.set(enabled: false) }
+        watch.skipNext()
+        let provider = Promise()
+        await desk.write(desk.promised(provider))
+        #expect(provider.reads == 0 && desk.copies.isEmpty && watch.skipUntil == nil)
+        await desk.write(desk.item("first"))
+        watch.skipNext()
+        desk.now += 300
+        await desk.write(desk.item("next"))
+        #expect(desk.copies.map(\.text) == ["first", "next"])
+    }
+
+    @Test func privacyChecksEveryRepresentationIncludingEncodedWords() async {
+        let desk = Clipboard(), watch = desk.watch
+        watch.set(enabled: true, patterns: ["confidential", "sample[0-9]+"])
+        defer { watch.set(enabled: false) }
+        let key = "ghp_" + String(repeating: "a", count: 25)
+        for (type, value) in [(NSPasteboard.PasteboardType.rtf, "{\\rtf1\\ansi " + key + "}"),
+                              (.html, "<b>" + key + "</b>"), (.html, "<b>ghp_</b>" + String(repeating: "a", count: 25)),
+                              (.html, "<p>confident&#105;al</p>"), (.rtf, #"{\rtf1\ansi sample42}"#)] {
+            let item = desk.item("benign")
+            item.setString(value, forType: type)
+            await desk.write(item)
+        }
+        await desk.write(desk.item("sample24"))
+        #expect(desk.copies.isEmpty)
+        #expect(!Copied.validPattern("(") && !Copied.validPattern(String(repeating: ".", count: 257)))
+        #expect(Copied.isPrivate("aaaa", patterns: ["z"], budget: .zero))
+        #expect(Copied.isPrivate("safe", patterns: ["("]))
+        let phone = NSPasteboard.PasteboardType("com.apple.is-remote-clipboard")
+        func remote() -> NSPasteboardItem {
+            let item = desk.item("phone")
+            item.setData(Data(), forType: phone)
+            return item
+        }
+        await desk.write(remote())
+        #expect(desk.copies.isEmpty)
+        watch.set(enabled: true, remote: true)
+        await desk.write(remote())
+        let hidden = remote()
+        hidden.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
+        await desk.write(hidden)
+        #expect(desk.copies.map(\.text) == ["phone"])
+    }
+
+    @Test func formattingSharesOneBudgetAndOnlyLocalFilesAreKept() async {
+        let desk = Clipboard(), watch = desk.watch
+        watch.set(enabled: true)
+        defer { watch.set(enabled: false) }
+        let item = desk.item("plain")
+        item.setString(#"{\rtf1\ansi plain}"#, forType: .rtf)
+        item.setData(Data(count: Copied.textLimit), forType: .html)
+        await desk.write(item)
+        #expect(desk.copies.first?.formats == CopyFormats())
+        await desk.write(desk.item("file://remote/shared", .fileURL))
+        #expect(desk.copies.count == 1)
+        let files = (0...100).map { desk.item("file:///made/up/\($0).txt", .fileURL) }
+        let names = PasteReader.contents(files, explicit: false)?.decode((nil, nil), tooLarge: {})
+        #expect(names?.formats.files.isEmpty == true && names?.text.split(separator: "\n").count == 101)
+        #expect(PasteReader.contents(Array(files.prefix(100)), explicit: false)?.decode((nil, nil), tooLarge: {})?.formats.files.count == 100)
+    }
+}
+
+extension ClipboardPrivacyTests {
+    @Test func skippingWhileAPreviousReadIsPendingNeverReopensTheSkippedOwner() async {
+        let desk = Clipboard(), watch = desk.watch
+        watch.set(enabled: true)
+        defer { watch.set(enabled: false) }
+        desk.board.clearContents()
+        desk.board.setString("older", forType: .string)
+        watch.poll()
+        watch.skipNext()
+        await desk.write(desk.item("skip this"))
+        watch.poll()
+        await watch.pending?.value
+        #expect(!desk.copies.contains { $0.text == "skip this" })
+    }
+
+    @Test func bothRichFormatsAreCheckedWithoutAPlainAlternative() async {
+        let desk = Clipboard(), watch = desk.watch
+        watch.set(enabled: true, patterns: ["excluded"])
+        defer { watch.set(enabled: false) }
+        for value in ["excluded", "ordinary"] {
+            let item = desk.item(#"{\rtf1\ansi words}"#, .rtf)
+            item.setString("<p>\(value)</p>", forType: .html)
+            await desk.write(item)
+        }
+        #expect(desk.copies.count == 1 && desk.copies.first?.text == "words")
+        #expect(desk.copies.first?.formats.html == Data("<p>ordinary</p>".utf8))
+    }
+}
+
+extension ClipboardPrivacyTests {
+    @Test func clearingDoesNotConsumeSkipEvenWhenWritingWithTheSameOwner() async {
+        let desk = Clipboard(), watch = desk.watch
+        watch.set(enabled: true)
+        defer { watch.set(enabled: false) }
+        watch.skipNext()
+        desk.board.clearContents()
+        watch.poll()
+        #expect(watch.skipUntil != nil)
+        desk.board.setString("never keep", forType: .string)
+        watch.poll()
+        await watch.pending?.value
+        #expect(watch.skipUntil == nil && desk.copies.isEmpty)
+        await desk.write(desk.item("ordinary"))
+        #expect(desk.copies.map(\.text) == ["ordinary"])
+    }
+
+    @Test func markupCanBeDiscardedWithoutLosingThePlainText() throws {
+        func read(_ formats: CopyFormats) -> Copied? {
+            PasteReader.Contents.text([Data("safe".utf8)], formats).decode((nil, nil), patterns: ["private"], tooLarge: {})
+        }
+        let token = "ghp_" + String(repeating: "a", count: 25)
+        for formats in [CopyFormats(html: Data("<a href='\(token)'>safe</a>".utf8)),
+                        .init(html: Data("<img src='private'>safe".utf8)), .init(html: Data([0xFF, 0xFE, 0x01])),
+                        .init(rtf: Data("broken".utf8)), .init(html: Data([0xE9]))] {
+            let copy = try #require(read(formats))
+            #expect(copy.text == "safe" && copy.formats == CopyFormats())
+        }
+        for (charset, encoding) in [("iso-8859-1", String.Encoding.isoLatin1), ("utf-16", .utf16)] {
+            let prefix = "<meta charset=\"\(charset)\"><b>café"
+            let html = try #require((prefix + "</b>").data(using: encoding))
+            #expect(read(.init(html: html))?.formats.html == html)
+            let hidden = try #require((prefix + " private</b>").data(using: encoding))
+            #expect(read(.init(html: hidden)) == nil)
+            #expect(read(.init(rtf: Data("broken".utf8), html: hidden)) == nil)
+        }
+    }
+}
+
+extension ClipboardPrivacyTests {
+    @Test func slowPatternIsReportedUntilPatternsChange() async {
+        let desk = Clipboard(), watch = desk.watch
+        watch.set(enabled: true, patterns: ["unlikely"])
+        defer { watch.set(enabled: false) }
+        watch.reader.patternBudget = .zero
+        await desk.write(desk.item("ordinary"))
+        #expect(desk.copies.isEmpty && watch.patternTimedOut)
+        await desk.write(desk.item("again"))
+        #expect(desk.copies.isEmpty && watch.patternTimedOut)
+        watch.set(enabled: true, patterns: [])
+        #expect(!watch.patternTimedOut)
+    }
+}

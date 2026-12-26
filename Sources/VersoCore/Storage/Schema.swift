@@ -263,7 +263,8 @@ enum Schema {
         CREATE INDEX alerts_by_watch_date ON alerts (watch_id, created_at DESC, id DESC);
         CREATE INDEX alerts_waiting ON alerts (created_at DESC, id DESC) WHERE seen = 0 AND silent = 0;
         """,
-        notebook
+        notebook,
+        clipboardWindow
     ]
 
     static func version(_ db: Database) throws -> Int {

@@ -9,13 +9,14 @@ struct Shortcut: Codable, Hashable {
     var modifiers: UInt
 
     enum Action: String, CaseIterable {
-        case capture, voice, panel, ask
+        case capture, voice, panel, ask, clipboard
         var title: String {
             switch self {
             case .capture: "Write something down"
             case .voice: "Start or stop a voice note"
             case .panel: "Open or close Verso"
             case .ask: "Ask an assistant"
+            case .clipboard: "Open the clipboard"
             }
         }
     }
@@ -26,7 +27,8 @@ struct Shortcut: Codable, Hashable {
         return [Action.capture.rawValue: Shortcut(keyCode: UInt32(kVK_ANSI_N), modifiers: all),
                 Action.voice.rawValue: Shortcut(keyCode: UInt32(kVK_ANSI_V), modifiers: all),
                 Action.panel.rawValue: Shortcut(keyCode: UInt32(kVK_ANSI_C), modifiers: all),
-                Action.ask.rawValue: Shortcut(keyCode: UInt32(kVK_ANSI_A), modifiers: all)]
+                Action.ask.rawValue: Shortcut(keyCode: UInt32(kVK_ANSI_A), modifiers: all),
+                Action.clipboard.rawValue: Shortcut(keyCode: UInt32(kVK_ANSI_V), modifiers: NSEvent.ModifierFlags([.shift, .command]).rawValue)]
     }()
 
     init(keyCode: UInt32, modifiers: UInt) { (self.keyCode, self.modifiers) = (keyCode, modifiers) }
@@ -115,14 +117,24 @@ final class Hotkeys {
 }
 
 extension AppModel {
+    func shortcutIsActive(_ action: Shortcut.Action) -> Bool {
+        uses(action) && (action != .clipboard || notebook.options.enabled && notebook.watch.state == .watching)
+    }
+
     private func clash(_ shortcut: Shortcut, for action: Shortcut.Action) -> String? {
-        guard let other = Shortcut.Action.allCases.first(where: { $0 != action && ($0 != .ask || ask.isAvailable) && prefs.shortcuts[$0.rawValue] == shortcut }) else { return nil }
+        guard let other = Shortcut.Action.allCases.first(where: { $0 != action && shortcutIsActive($0) && prefs.shortcuts[$0.rawValue] == shortcut }) else { return nil }
         return "Already used for “\(other.title)”. Choose other keys."
     }
 
     func shortcutNote(for action: Shortcut.Action) -> String? {
         if recordingShortcut == action { return shortcutHint }
-        guard refusedShortcuts.contains(action), let shortcut = prefs.shortcuts[action.rawValue] else { return nil }
+        guard let shortcut = prefs.shortcuts[action.rawValue] else { return nil }
+        guard refusedShortcuts.contains(action) else {
+            if action == .clipboard && shortcut == Shortcut.standard[action.rawValue] {
+                return "Replaces ⇧⌘V for plain paste in other apps while keeping copies."
+            }
+            return nil
+        }
         return clash(shortcut, for: action) ?? "Unavailable. Try another shortcut."
     }
 
@@ -138,7 +150,10 @@ extension AppModel {
             if event.keyCode == UInt16(kVK_Escape) { stopRecordingShortcut(); return nil }
             guard let pressed = Shortcut(event) else { shortcutHint = "Include Control (⌃) or Command (⌘)."; return nil }
             if let conflict = clash(pressed, for: action) { shortcutHint = conflict; return nil }
-            prefs.shortcuts[action.rawValue] = pressed
+            // Reusing a freed combination transfers it. Re-enabling its old action must not take it back.
+            var keys = prefs.shortcuts.filter { $0.value != pressed }
+            keys[action.rawValue] = pressed
+            prefs.shortcuts = keys
             stopRecordingShortcut()
             return nil
         }

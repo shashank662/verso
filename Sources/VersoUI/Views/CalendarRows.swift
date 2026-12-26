@@ -8,10 +8,6 @@ struct CalendarRows: View {
     var body: some View {
         @Bindable var desk = model.calendars
         VStack(alignment: .leading, spacing: 12) {
-            SettingRow(title: "Show the Calendar tab", note: "Add, change and delete events here. Calendar keeps them in sync.") {
-                Toggle("Show the Calendar tab", isOn: $desk.showsPage).labelsHidden().toggleStyle(SwitchStyle())
-                    .onChange(of: desk.showsPage) { if !desk.showsPage, model.tab == .calendar { model.tab = model.tabs.first ?? .ideas } }
-            }
             switch desk.access {
             case .unasked:
                 SettingRow(title: "Birthdays and anniversaries", note: "Allow full access to see events and hear about birthdays and anniversaries.") {
@@ -108,7 +104,7 @@ private struct CalendarAccounts: View {
 }
 
 /// When work is.
-private struct WorkHours: View {
+struct WorkHours: View {
     let model: AppModel
 
     var body: some View {
@@ -126,6 +122,7 @@ private struct WorkHours: View {
                     .accessibilityLabel(calendar.standaloneWeekdaySymbols[day - 1])
             }
         }
+        SettingRow(title: "On days off", note: "The earliest time for personal alerts.") { DayTime(name: "Days off start", minutes: $prefs.calendarChoices.free, calendar: model.calendar) }
     }
 }
 
@@ -136,7 +133,6 @@ private struct HowEarly: View {
     var body: some View {
         @Bindable var prefs = model.prefs
         let choices = prefs.calendarChoices
-        SettingRow(title: "On days off", note: "The earliest time for personal alerts.") { DayTime(name: "Days off start", minutes: $prefs.calendarChoices.free, calendar: model.calendar) }
         VStack(alignment: .leading, spacing: 6) {
             Text("Birthdays and anniversaries").font(Theme.body)
             FlowLayout(spacing: 6) {

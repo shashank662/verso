@@ -150,7 +150,7 @@ public enum Extract {
     private typealias Scalars = Substring.UnicodeScalarView
 
     /// The words a person would read on the page. Markup, scripts and hidden tokens change on every load, so they are dropped.
-    public static func readableText(html: String) -> String {
+    public static func readableText(html: String, separateTags: Bool = true) -> String {
         var out = String.UnicodeScalarView()
         var rest = Substring(html).unicodeScalars
         var lastWasSpace = true
@@ -168,7 +168,7 @@ public enum Extract {
                     rest = end(of: "-->", in: rest).map { rest[$0...] } ?? rest[rest.endIndex...]
                 } else {
                     skipTag(&rest, &neverClosed)
-                    emit(" ")
+                    if separateTags { emit(" ") }
                 }
             } else if c == "&", let (decoded, end) = entity(at: rest) {
                 decoded.unicodeScalars.forEach(emit)
@@ -321,6 +321,13 @@ public final class FeedParser: NSObject, XMLParserDelegate {
     private var depth = 0
     private var id = "", title = "", link = "", text = ""
     private var hasPageLink = false
+    private var published: Date?, updated: Date?
+    private lazy var rssDate: DateFormatter = {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
+        return format
+    }()
 
     /// Entries in the order the feed lists them, or nil when the data is not a feed.
     public static func parse(_ data: Data) -> [FeedItem]? {
@@ -363,6 +370,7 @@ public final class FeedParser: NSObject, XMLParserDelegate {
                 hasPageLink = hasPageLink || isPage
             }
         } else if name == "item" || name == "entry" {
+            (published, updated) = (nil, nil)
             (depth, id, title, link, hasPageLink) = (1, "", "", "", false)
         } else if name == "rss" || name == "feed" || name == "rdf:RDF" {
             isFeed = true
@@ -383,10 +391,15 @@ public final class FeedParser: NSObject, XMLParserDelegate {
             case "title" where title.isEmpty: title = Extract.readableText(html: value)
             case "guid" where id.isEmpty, "id" where id.isEmpty: id = address
             case "link" where link.isEmpty: link = address
+            case "pubDate" where value.utf8.count <= 64: published = rssDate.date(from: value)
+            case "published", "dc:date": published = Forge.date(value)
+            case "updated": updated = Forge.date(value)
             default: break
             }
         } else if depth == 0, let key = [id, link, title].first(where: { !$0.isEmpty }) {
-            items.append(FeedItem(id: key, title: title.isEmpty ? "Untitled" : title, link: Fetcher.webLink(link)?.absoluteString))
+            var item = FeedItem(id: key, title: title.isEmpty ? "Untitled" : title, link: Fetcher.webLink(link)?.absoluteString)
+            item.date = published ?? updated
+            items.append(item)
         }
     }
 }

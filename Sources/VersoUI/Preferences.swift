@@ -305,16 +305,41 @@ public final class Preferences {
     var transcribes: Bool { didSet { store.set("voice.transcribe", transcribes ? "1" : "0") } }
 
     /// The Ask tab, who was asked last, and the projects T3 Code can be asked about.
-    var asks: Bool { didSet { store.set("ask.on", asks ? "1" : "0") } }
     var asksWhom: Assistant { didSet { store.set("ask.who", asksWhom.rawValue) } }
     var askFolder: String { didSet { store.set("ask.folder", askFolder) } }
     var askFolders: [String] { didSet { save("ask.folders", askFolders) } }
 
-    var hiddenTabs: Set<String> { didSet { save("panel.hidden", hiddenTabs.sorted()) } }
+    private(set) var disabled: Set<Feature>
+    func isOn(_ feature: Feature) -> Bool { !disabled.contains(feature) }
+
+    /// A script can write every few minutes, also across restarts. One offer per off period is enough.
+    func offerOnce(_ feature: Feature) -> Bool {
+        let key = "features.offered.\(feature.rawValue)"
+        guard !isOn(feature), store.setting(key) == nil else { return false }
+        return store.setTogether([(key, "1")])
+    }
+
+    func setFeature(_ feature: Feature, on: Bool) -> Bool {
+        var next = disabled
+        if on { next.remove(feature) } else { next.insert(feature) }
+        guard let value = encoded(next.map(\.rawValue).sorted()) else { return false }
+        var changes: [(String, String?)] = [("features.off", value)]
+        if on { changes.append(("features.offered.\(feature.rawValue)", nil)) }
+        if on, feature == .watch { changes.append(WatchEngine.quietStart(for: store.watches)) }
+        let now = Date.now
+        if on, feature == .reminders { changes.append(("alerts.until", String(now.timeIntervalSince1970))) }
+        guard store.setTogether(changes) else { return false }
+        if on, feature == .reminders { savedUntil = now }
+        disabled = next
+        return true
+    }
+
     /// Tabs from left to right, including those temporarily hidden.
     var tabs: [String] { didSet { save("panel.tabs", tabs) } }
 
-    var shortcuts: [String: Shortcut] { didSet { save("shortcuts", shortcuts) } }
+    var shortcuts: [String: Shortcut] {
+        didSet { _ = store.setTogether([("shortcuts", encoded(shortcuts)), ("shortcuts.clipboardKnown", "1")]) }
+    }
     /// One size for all tabs, so that nothing moves when another one is opened. nil until somebody pulls at an edge.
     var panelSize: CGSize? { didSet { saveSoon("panel.size", encoded(panelSize)) } }
     var project: Int { didSet { store.set("tasks.project", String(project)) } }
@@ -384,13 +409,18 @@ public final class Preferences {
         offersPins = flag("pins.offered", true)
         language = store.setting("voice.language") ?? Locale.current.identifier
         transcribes = flag("voice.transcribe", true)
-        asks = flag("ask.on", true)
         asksWhom = store.setting("ask.who").flatMap(Assistant.init) ?? .claude
         askFolder = store.setting("ask.folder") ?? ""
         askFolders = decoded("ask.folders") ?? []
-        hiddenTabs = decoded("panel.hidden") ?? []
+        disabled = Feature.off(saved: decoded("features.off"), hidden: decoded("panel.hidden") ?? [], asked: flag("ask.on", true))
         tabs = decoded("panel.tabs") ?? []
-        shortcuts = decoded("shortcuts") ?? Shortcut.standard
+        var keys = decoded("shortcuts") ?? Shortcut.standard
+        // A missing key in an old dictionary means it hasn't been offered yet. Later it means "None".
+        let clipboard = Shortcut.Action.clipboard.rawValue
+        if store.setting("shortcuts.clipboardKnown") == nil, keys[clipboard] == nil, !keys.values.contains(where: { $0 == Shortcut.standard[clipboard] }) {
+            keys[clipboard] = Shortcut.standard[clipboard]
+        }
+        shortcuts = keys
         // Every tab used to have a size of its own. The one that most of them had is what somebody is used to.
         let sizes = Array((decoded("panel.sizes") ?? [String: CGSize]()).values)
         func rank(_ size: CGSize) -> (Int, CGFloat) { (sizes.count { $0 == size }, -size.width * size.height) }

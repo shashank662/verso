@@ -145,7 +145,7 @@ extension Drive {
         expect(!isInSight(hands, "Encryption key") && field(hands) == nil, "(Settings starts at the top)")
         func checkData(_ withPhone: Bool) async {
             for asks in [false, true] {
-                controller.prefs.asks = asks
+                controller.model.setFeature(.ask, on: asks)
                 await pause(120)
                 expect(await hands.sees("Your data"), "there is a note about data")
                 let note = hands.things().map { $0.label + $0.value }.first { $0.contains("daily database backups") } ?? ""
