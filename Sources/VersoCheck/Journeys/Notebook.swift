@@ -33,6 +33,9 @@ extension Drive {
         await desk.ready()
         guard let clips = desk.clips else { throw CheckProblem("The clipboard didn’t open.") }
         func look(_ name: String) async {
+            if ["off", "permission", "denied", "empty", "paused"].contains(name) {
+                await eventually("search leaves the keyboard alone when \(name)") { !(panel.firstResponder is NSTextView) }
+            }
             guard let folder else { return }
             model.clearNotice()
             for side in ["dark", "light"] {
@@ -40,7 +43,7 @@ extension Drive {
                 await pause(320)
                 // Switching the appearance can lay out the long settings list again.
                 if name == "settings" || name == "clear" {
-                    let button = name == "settings" ? "Clear all copies…" : "Clear all"
+                    let button = name == "settings" ? "Clear unpinned copies…" : "Clear"
                     for _ in 0..<3 {
                         guard let row = await hands.waitFor(button, role: "AXButton"),
                               let list = hands.lists.max(by: { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }) else { break }
@@ -67,10 +70,11 @@ extension Drive {
         await look("off")
         expect(await hands.click("Keep what I copy", role: "AXButton"), "switch it on here")
         await eventually("macOS may ask") { desk.watch.state == .needsPermission }
+        expect(await hands.sees("System Settings…"), "permission explains where to allow paste")
         await look("permission")
         desk.permission = { .alwaysDeny }
         desk.watch.refresh()
-        expect(await hands.sees("Choose Always Allow"), "a way back after denying access")
+        expect(await hands.sees("macOS doesn't let me see copies."), "a way back after denying access")
         await look("denied")
         desk.permission = { .alwaysAllow }
         desk.watch.refresh()
@@ -100,7 +104,8 @@ extension Drive {
         await pause(100)
         model.show(.notebook)
         await hands.click("To book…", role: "AXButton")
-        expect(await hands.sees("Recent pages"), "filing offers recent pages")
+        expect(await hands.sees("Choose New page"), "filing explains how to start")
+        expect(hands.find("Recent pages") == nil, "no empty heading")
         await look("filing-empty")
         await hands.click("Cancel")
         await hands.click("Pin", role: "AXButton")
@@ -123,6 +128,8 @@ extension Drive {
         expect(await hands.click("Add code", role: "AXButton"), "add a code block")
         expect(await hands.ready(with: ""), "type code")
         await hands.type("kubectl rollout restart deploy/web")
+        expect(await hands.sees("Shell"), "the language stays visible while editing")
+        expect(await hands.sees("Add picture"), "a page accepts pictures")
         await look("editing")
         controller.closePanel()
         expect(try store.blocks(of: page).last?.body == "kubectl rollout restart deploy/web", "closing saves an unfinished edit")
@@ -166,6 +173,7 @@ extension Drive {
 
         desk.destination = .clip(worker.id)
         expect(await hands.sees("Check the logs"), "filing finds existing pages")
+        expect(await hands.sees("Recent pages"), "filing offers recent pages")
         await look("filing")
         await hands.click("Cancel", role: "AXButton")
 
@@ -191,19 +199,19 @@ extension Drive {
         part = "notebook settings"
         controller.showPanel(settings: true)
         expect(await hands.sees("Keep what I copy"), "settings include the clipboard")
-        if let row = await hands.waitFor("Clear all copies…", role: "AXButton") {
+        if let row = await hands.waitFor("Clear unpinned copies…", role: "AXButton") {
             hands.scroll(to: row.frame)
             await pause(300)
         }
-        await hands.click("Clear all copies…", role: "AXButton")
+        await hands.click("Clear unpinned copies…", role: "AXButton")
         expect(try await clips.list().count == 2 && desk.clearing, "clearing asks first")
         await hands.click("Cancel", role: "AXButton")
         expect(try await clips.list().count == 2 && !desk.clearing, "cancel keeps the copies")
         await look("settings")
-        await hands.click("Clear all copies…", role: "AXButton")
+        await hands.click("Clear unpinned copies…", role: "AXButton")
         await eventually("clear confirmation is visible") { desk.clearing }
         await look("clear")
-        await hands.click("Clear all", role: "AXButton")
+        await hands.click("Clear", role: "AXButton")
         await eventually("a clear finishes") { model.toast?.text == "Cleared unpinned copies" }
         expect(try await clips.list().isEmpty && store.pins().count == 2, "only unpinned copies go")
         await hands.click("Show Notebook", role: "AXButton")

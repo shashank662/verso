@@ -3,6 +3,7 @@ import VersoCore
 
 struct ClipboardView: View {
     let model: AppModel, desk: NotebookDesk
+    let leaveSearch: () -> Void
     @State private var pins: [NotebookPin] = []
     @State private var locations: [NotebookItem: String] = [:]
     @State private var copies: [Clip] = []
@@ -13,6 +14,7 @@ struct ClipboardView: View {
     private let portion = 30
 
     var body: some View {
+        let rest = model.isOpen && (desk.watch.state != .watching || (loaded && copies.isEmpty && pins.isEmpty))
         ScrollView {
             LazyVStack(spacing: 5) {
                 if !pins.isEmpty {
@@ -32,8 +34,14 @@ struct ClipboardView: View {
                     }
                 }
                 if moreCopies { Button("Older copies") { Task { await loadCopies(after: copies.last) } }.buttonStyle(QuietButtonStyle()) }
-                if !copies.isEmpty { ClearCopies(desk: desk).padding(Theme.gutter) }
+                if !copies.isEmpty { ClearCopies(desk: desk).padding(.top, 26).padding(.horizontal, Theme.gutter) }
             }.padding(.bottom, 48)
+        }
+        .task(id: rest) {
+            // macOS gives the first field the keyboard when the panel opens. Leave it free for a deliberate click.
+            guard rest else { return }
+            await Task.yield()
+            if !Task.isCancelled { leaveSearch() }
         }
         .task(id: model.isOpen ? model.store.notebookVersion : nil) {
             if model.isOpen { await loadPins(after: 0) }
@@ -60,8 +68,8 @@ struct ClipboardView: View {
         } else if case .paused(let until) = desk.watch.state {
             Banner(text: "Paused until \(until.formatted(date: .omitted, time: .shortened))", tint: Theme.ink2, button: "Resume", action: desk.resume)
         } else if let help = desk.watch.state.help {
-            let instruction = desk.watch.state == .denied ? "Choose Always Allow in Paste from Other Apps." : "Copy something, then choose Always Allow."
-            Banner(text: instruction, button: "Settings") {
+            let instruction = desk.watch.state == .denied ? "macOS doesn't let me see copies. Allow it under Paste from Other Apps." : "Copy something, then choose Always Allow."
+            Banner(text: instruction, button: "System Settings…") {
                 if let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension") { model.browse(url) }
             }.help(help).accessibilityHint(help)
         } else if loaded, copies.isEmpty {
@@ -133,8 +141,8 @@ private struct CopyRow: View {
         if kind == .code { parts.append(CodeKind.Language(rawValue: clip?.language ?? block?.language ?? "")?.title ?? "Code") }
         if kind == .link { parts.append("Link") }
         if !location.isEmpty { parts.append(location) }
-        if let app = clip?.app ?? block?.app, !app.isEmpty { parts.append("from " + app) }
-        if let date = clip?.createdAt ?? block?.createdAt { parts.append(date.formatted(date: pin == nil ? .omitted : .abbreviated, time: .shortened)) }
+        else if let app = clip?.app ?? block?.app, !app.isEmpty { parts.append("from " + app) }
+        if let clip { parts.append(clip.createdAt.formatted(date: .omitted, time: .shortened)) }
         if kind == .image, let words = clip?.words ?? block?.body, !words.isEmpty { parts.append(String(words.prefix(100)).oneLine) }
         return parts.joined(separator: " · ")
     }

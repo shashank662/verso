@@ -26,7 +26,7 @@ struct NotebookView: View {
                 } else if desk.inBooks {
                     BooksView(desk: desk)
                 } else {
-                    ClipboardView(model: model, desk: desk)
+                    ClipboardView(model: model, desk: desk) { typing = false }
                 }
             }
         }
@@ -41,35 +41,26 @@ struct NotebookView: View {
         return HStack(spacing: 6) {
             FilterChip(title: "Clipboard", isOn: !desk.inBooks) { if desk.finishEditing() { desk.inBooks = false; desk.query = "" } }.fixedSize()
             FilterChip(title: "Books", isOn: desk.inBooks) { desk.inBooks = true; desk.query = "" }.fixedSize()
-            HStack(spacing: 5) {
-                Image(systemName: "magnifyingglass").foregroundStyle(Theme.ink3)
-                Field("Search the notebook", shorter: ["Search"], text: $desk.query)
-                    .textFieldStyle(.plain).focused($typing)
-                    .onSubmit {
-                        let search = desk.search
-                        if search.completed == desk.request(desk.query), search.hits.indices.contains(search.selected) {
-                            let hit = search.hits[search.selected]
-                            desk.run { try await desk.copy(hit.id) }
-                        }
+            NotebookField(prompt: "Search the notebook", text: $desk.query, focus: $typing)
+                .onSubmit {
+                    let search = desk.search
+                    if search.completed == desk.request(desk.query), search.hits.indices.contains(search.selected) {
+                        let hit = search.hits[search.selected]
+                        desk.run { try await desk.copy(hit.id) }
                     }
-                    .onMoveCommand { direction in
-                        if direction == .up || direction == .down { desk.search.step(direction == .up ? -1 : 1) }
-                    }
-                    .onExitCommand { desk.query = ""; typing = false }
-                if !desk.query.isEmpty {
-                    IconButton(symbol: "xmark.circle.fill", name: "Clear search", size: 18) { desk.query = "" }
                 }
-            }
-            .font(Theme.small).padding(.horizontal, 8).frame(height: 26)
-            .background(Theme.raised, in: .rect(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(typing ? model.accent.color : Theme.line))
+                .onMoveCommand { direction in
+                    if direction == .up || direction == .down { desk.search.step(direction == .up ? -1 : 1) }
+                }
+                .onExitCommand { desk.query = ""; typing = false }
             if desk.query.isEmpty {
                 if desk.inBooks {
                     FilterChip(title: "+ Page", isOn: false) {
                         if desk.finishEditing() { desk.perform { _ = try desk.newPage(in: desk.chapterID, book: desk.bookID) } }
                     }.fixedSize().accessibilityLabel("Add page")
                 } else if desk.options.enabled, desk.watch.state == .watching {
-                    FilterChip(title: "Pause", isOn: false) { desk.pause() }.fixedSize().help("Pause for an hour")
+                    FilterChip(title: "Pause", symbol: "pause.fill", isOn: false) { desk.pause() }
+                        .fixedSize().accessibilityLabel("Pause").help("Pause for an hour")
                 }
             }
         }
@@ -151,6 +142,26 @@ struct NotebookResult: View {
     }
 }
 
+private struct NotebookField: View {
+    let prompt: String
+    @Binding var text: String
+    let focus: FocusState<Bool>.Binding
+    @Environment(\.accent) private var accent
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Theme.ink3)
+            Field(prompt, shorter: ["Search"], text: $text).textFieldStyle(.plain).focused(focus)
+            if !text.isEmpty {
+                IconButton(symbol: "xmark.circle.fill", name: "Clear search", size: 18) { text = "" }
+            }
+        }
+        .font(Theme.small).padding(.horizontal, 8).frame(height: 26)
+        .background(Theme.raised, in: .rect(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(focus.wrappedValue ? accent.color : Theme.line))
+    }
+}
+
 private struct FileCopy: View {
     let desk: NotebookDesk, id: NotebookHit.ID
     @State private var text = ""
@@ -163,15 +174,16 @@ private struct FileCopy: View {
     var body: some View {
         VStack(spacing: 10) {
             HStack {
-                Field("Find a page", text: $text).textFieldStyle(.plain).focused($focused).takesFocus($focused)
-                    .onExitCommand { desk.destination = nil }
-                    .padding(8).background(Theme.raised, in: .rect(cornerRadius: 8))
+                NotebookField(prompt: "Find a page", text: $text, focus: $focused)
+                    .takesFocus($focused).onExitCommand { desk.destination = nil }
                 Button("New page") { file(nil) }.buttonStyle(QuietButtonStyle())
                 Button("Cancel") { desk.destination = nil }.buttonStyle(QuietButtonStyle())
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 6) {
-                    Text(text.isEmpty ? "Recent pages" : "Pages").font(Theme.smallStrong).foregroundStyle(Theme.ink2)
+                    if !choices.isEmpty {
+                        Text(text.isEmpty ? "Recent pages" : "Pages").font(Theme.smallStrong).foregroundStyle(Theme.ink2)
+                    }
                     if loaded, choices.isEmpty {
                         Text(text.isEmpty ? "Choose New page to start your first book." : "No matching pages.")
                             .font(Theme.body).foregroundStyle(Theme.ink2)

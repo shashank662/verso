@@ -35,7 +35,7 @@ struct NotebookSettings: View {
             ForEach(desk.options.excluded.keys.sorted(), id: \.self) { id in
                 let name = desk.options.excluded[id] ?? id
                 Button { desk.change { $0.excluded[id] = nil } } label: {
-                    HStack(spacing: 4) { LabelChip(label: name, sign: ""); Image(systemName: "xmark").font(Theme.small) }
+                    LabelChip(label: name, sign: "", removable: true)
                 }.buttonStyle(.plain).accessibilityLabel("Remove \(name) from excluded apps")
             }
         }
@@ -50,12 +50,12 @@ struct ClearCopies: View {
             if desk.clearing {
                 Text("Clear unpinned copies? Pins and books stay.").font(Theme.small).fixedSize(horizontal: false, vertical: true)
                 Button("Cancel") { desk.clearing = false }.buttonStyle(QuietButtonStyle())
-                Button("Clear all") {
+                Button("Clear") {
                     desk.clearing = false
                     Task { await desk.clear() }
                 }.buttonStyle(QuietButtonStyle(tint: Theme.late))
             } else {
-                Button("Clear all copies…") { desk.clearing = true }
+                Button("Clear unpinned copies…") { desk.clearing = true }
                     .buttonStyle(QuietButtonStyle(tint: Theme.late)).disabled(desk.clips == nil)
             }
         }
