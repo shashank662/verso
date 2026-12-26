@@ -122,7 +122,11 @@ public struct Checker: Sendable {
             }
         }
         let source = GitHub.Source(server: server, token: token, get: get)
-        do { return .found(try await source.look(known.github, now: .now, known: known.seenItems, comments: enabled).finding) }
+        do {
+            let finding = try await source.look(known.github, now: .now, known: known.seenItems, comments: enabled).finding
+            if let signIn { await signIn.github.worked(signIn.watch) }
+            return .found(finding)
+        }
         catch {
             if error == .signIn {
                 guard let signIn else { return .unreadable(error.rawValue) }

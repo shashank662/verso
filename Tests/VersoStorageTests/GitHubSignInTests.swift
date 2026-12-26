@@ -113,6 +113,40 @@ final class GitHubSignInTests: HomeTest {
         #expect(try await signIn.renew(watch, refused: "gho_old", manual: false, get: get) == nil)
     }
 
+    @Test func aGoodCheckEndsTheGracePeriod() async throws {
+        let (_, watch, signIn) = try setup()
+        let start = ContinuousClock.now
+        var time = start
+        signIn.now = { time }
+        signIn.ask = { _, _ in "gho_old" }
+        await #expect(throws: GitHubSignIn.Unavailable.self) { try await signIn.renew(watch, refused: "gho_old", manual: false, get: get) }
+        var checker = Checker(fetcher: Fetcher(), onlineProbe: "http://127.0.0.1:9/")
+        let server = try TestServer { request in
+            request.path == "/api/v3/user" ? .text(#"{"login":"sam"}"#) : request.path.contains("/user/repos") ? .text("[]") : .text(#"{"items":[]}"#)
+        }
+        checker.signIn = (signIn, watch, false)
+        guard case .found = await checker.check(.github(server: server.url("")), headers: GitHub.headers("gho_old")) else { Issue.record("The check failed"); return }
+        time = start + .seconds(7200)
+        await #expect(throws: GitHubSignIn.Unavailable.self) { try await signIn.renew(watch, refused: "gho_old", manual: false, get: get) }
+    }
+
+    @Test func aLockedKeychainIsNotAMissingSignIn() async throws {
+        final class Locked: Secrets {
+            func headers(for watch: Int, at address: String) -> [String: String]? { GitHub.headers("gho_old") }
+            func set(_ headers: [String: String], for watch: Int, at address: String) -> Bool { false }
+            func replace(_ old: [String: String], with headers: [String: String], for watch: Int, at address: String) -> Bool { false }
+        }
+        let (store, watch, _) = try setup()
+        let signIn = GitHubSignIn(store, Locked()), start = ContinuousClock.now
+        var time = start
+        signIn.now = { time }
+        signIn.ask = { _, _ in "ghu_new" }
+        for second in [0, 7200] {
+            time = start + .seconds(second)
+            await #expect(throws: GitHubSignIn.Unavailable.self) { try await signIn.renew(watch, refused: "gho_old", manual: false, get: get) }
+        }
+    }
+
     @Test func aManualCheckCanFindGhBusyAfterAnEarlierRefusal() async throws {
         let (_, watch, signIn) = try setup()
         let calls = Collector<String>()

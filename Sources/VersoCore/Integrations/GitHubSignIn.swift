@@ -37,6 +37,9 @@ package final class GitHubSignIn {
         later[watch.id] = (watch.headerVersion, start + .seconds(600))
     }
 
+    /// GitHub took the sign-in, so whatever gh failed to say before no longer counts.
+    func worked(_ watch: Watch) { silent[Connection(watch)] = nil }
+
     struct Unavailable: Error { let retryAfter: TimeInterval? }
 
     /// Passing trouble at first. After five minutes, or when somebody asks, it counts as an answer.
@@ -95,7 +98,8 @@ package final class GitHubSignIn {
                 secrets.replace(GitHub.headers(token), with: GitHub.headers(replacement), for: id, at: server)
             }.value
             guard current(key) else { return nil }
-            guard saved else { try nothing(watch, key, final: false); return nil }
+            // The sign-in is fine. The Keychain may be locked for the moment.
+            guard saved else { throw Unavailable(retryAfter: nil) }
             silent[key] = nil
             revision[id, default: 0] += 1
             return replacement
