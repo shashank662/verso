@@ -245,6 +245,15 @@ final class WatchSetupTests {
         #expect(await model.headers(of: saved) == alices)
     }
 
+    /// Gmail and Notion have one address for everybody.
+    @Test(arguments: [(WatchSource.github(server: "https://work.example"), true), (.gitlab(server: "https://work.example"), true),
+                      (.notion(.init(person: "alice", personalToken: true, databases: [])), false), (.mail(address: "alice@gmail.com", picks: .init()), false), (.site(url: "https://work.example"), false)])
+    func onlyAForgeTellsByItsAddressWhatATokenIsFor(_ source: WatchSource, _ fits: Bool) {
+        let opened = WatchDraft.Opened(headers: ["a": "b"], version: 1)
+        #expect(opened.fits(Watch(id: 1, name: "", source: source, rule: .everything, headerVersion: 2), source) == fits)
+        #expect(opened.fits(Watch(id: 1, name: "", source: source, rule: .everything, headerVersion: 1), source))
+    }
+
     @Test func anOlderEditKeepsTheTokenOfAReconnect() async throws {
         var draft = WatchDraft(kind: .github)
         draft.token = "gho_old"
