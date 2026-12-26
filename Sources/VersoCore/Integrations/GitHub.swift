@@ -742,7 +742,7 @@ extension GitHub.Source {
             let who = Pin.clean(review.user?.login ?? "Somebody", 50)
             let alert = AlertDraft(title: "\(who) asks for your review", body: Pin.clean(title, 200), details: [Detail("Project", Pin.clean(project, 80))],
                                    link: GitHub.requestLink(review.htmlUrl, "\(root)/\(project)/pull/\(review.number)"))
-            news.append(News(id: "todo-review-\(id)", alert: alert))
+            news.append(News(id: "todo-review-\(id)", alert: alert, date: Forge.date(review.updatedAt)))
         }
         let active = following.map(\.project) + all.sorted { ($0.ended ?? "") > ($1.ended ?? "") }.map(\.pin.project)
         let remembered = unique(active + (old?.projects ?? []), limit: 20)

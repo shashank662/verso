@@ -224,7 +224,8 @@ struct PanelHeader: View {
         .contextMenu {
             Button("Move left") { shift(tab, by: -1) }.disabled(model.tabs.first == tab)
             Button("Move right") { shift(tab, by: 1) }.disabled(model.tabs.last == tab)
-            Button("Turn off \(tab.title)…") { model.choose(tab, on: false) }.disabled(model.isLast(tab))
+            Button("Turn off \(tab.title)…") { model.choose(tab, on: false) }.disabled(model.reasonToKeep(tab) != nil)
+            if let reason = model.reasonToKeep(tab) { Text(reason) }
             Button("Choose features…") { model.isSearching = false; model.showsSettings = true; model.featuresRequest += 1 }
             if !model.prefs.tabs.isEmpty { Divider(); Button("Back to the usual order") { model.arrange(AppModel.Tab.allCases) } }
         }

@@ -105,7 +105,7 @@ public enum Wispr {
             title: title.isEmpty ? "Your meeting notes are ready" : "Notes are ready: \(title)", body: gist(of: meeting.notes, people), details: [Detail("Meeting", when)],
             link: isShareable ? "\(home)/shared/\(meeting.slug ?? "")" : home,
             // It waits for an answer when there may be something to do, and otherwise leaves by itself.
-            level: todos.contains { $0.whose != .others } ? .info : .good, todos: todos))
+            level: todos.contains { $0.whose != .others } ? .info : .good, todos: todos), date: meeting.start + meeting.length)
     }
 
     // MARK: Who is who

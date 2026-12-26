@@ -21,6 +21,7 @@ extension Drive {
         prefs.panelSize = Preferences.smallestPanel
         prefs.opacity = 1
         prefs.wrapsUp = false
+        model.setFeature(.calendar, on: false)
         model.daysOff.source = portal
         controller.start()
         controller.showPanel(settings: true)
@@ -63,6 +64,7 @@ extension Drive {
         prefs.savePins([pin])
         desk.look()
         expect(!desk.asking && desk.visible == [pin] && desk.restsUntil != nil, "pins stay put without asking on a day off")
+        expect(controller.iconWindow.icon.makeMenu().items.contains { $0.title == "Profile" }, "a timed watch keeps the profile menu without Calendar")
         model.pickPipeline(git.server)
         expect(desk.picking == git.server, "opening the list still works")
         desk.picking = nil

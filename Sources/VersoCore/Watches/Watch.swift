@@ -208,6 +208,7 @@ public struct FeedItem: Hashable, Sendable {
     public var id: String
     public var title: String
     public var link: String?
+    var date: Date?
     public init(id: String, title: String, link: String?) { (self.id, self.title, self.link) = (Self.key(id), title, link) }
 
     /// An id can be a whole title or address. XML cannot contain a zero byte, so no real id can look like this key.
@@ -258,7 +259,13 @@ public enum WatchJudge {
         return judge(watch, result, previousText: previousText, now: now, opened: opened, calendar: calendar, fresh: &fresh)
     }
 
-    static func judge(_ watch: Watch, _ result: CheckResult, previousText: String?, now: Date, opened: [String: Date], calendar: Calendar, fresh: inout [News]) -> (WatchState, AlertDraft?) {
+    /// An undated change can only be treated as old on the immediate look, never after a failed attempt.
+    struct Baseline: Sendable {
+        let since: Date, immediate: Bool
+        func includes(_ date: Date?) -> Bool { date.map { $0 >= since } ?? !immediate }
+    }
+
+    static func judge(_ watch: Watch, _ result: CheckResult, previousText: String?, now: Date, opened: [String: Date], calendar: Calendar, fresh: inout [News], baseline: Baseline? = nil) -> (WatchState, AlertDraft?) {
         var state = watch.state
         // Older versions remembered long ids verbatim. Shorten those even on a 304.
         if case .feed = watch.source { state.seenItems = state.seenItems?.map(FeedItem.key) }
@@ -270,10 +277,11 @@ public enum WatchJudge {
             return (state, nil)
         case .same:
             // An unchanged answer is still an answer, so it ends an outage too.
-            if watch.rule == .outage { draft = recovered(watch, &state, now) }
+            if watch.rule == .outage { draft = recovered(watch, &state, now); if baseline?.immediate == true { draft = nil } }
             clearProblem(&state)
         case .found(let seen):
-            draft = found(seen, watch, &state, previousText, now, opened, calendar.gregorian, &fresh)
+            draft = found(seen, watch, &state, previousText, now, opened, calendar.gregorian, &fresh, baseline)
+            if baseline?.immediate == true, seen.news == nil, seen.items == nil, state.failures == 0 { draft = nil }
         case .down(let reason, _):
             let wasReported = state.problemReported
             draft = failed(reason, isOutage: watch.rule == .outage, watch, &state, now)
@@ -326,7 +334,7 @@ public enum WatchJudge {
 
     // MARK: A good check
 
-    private static func found(_ seen: Finding, _ watch: Watch, _ state: inout WatchState, _ previousText: String?, _ now: Date, _ opened: [String: Date], _ calendar: Calendar, _ freshNews: inout [News]) -> AlertDraft? {
+    private static func found(_ seen: Finding, _ watch: Watch, _ state: inout WatchState, _ previousText: String?, _ now: Date, _ opened: [String: Date], _ calendar: Calendar, _ freshNews: inout [News], _ baseline: Baseline?) -> AlertDraft? {
         // "1e999" is infinite. That is no number to compare with, and the state could not be saved with it.
         let measured = seen.number.flatMap { $0.isFinite ? $0 : nil }
         // Settle first whether this is a usable answer at all. If not, it counts as a failed check and changes nothing else.
@@ -442,9 +450,9 @@ public enum WatchJudge {
                 }
                 if watch.source.isNotion {
                     state.seenItems = []    // The page snapshot and Talk already know what is new.
-                    return Notion.alert(news, old: old.notion, state: &state, now: now, calendar: calendar)
+                    return Notion.alert(news.filter { baseline?.includes($0.date) != false }, old: old.notion, state: &state, now: now, calendar: calendar, quiet: baseline?.immediate == true)
                 }
-                return announce(news, watch, seen, old, &state, now, &freshNews)
+                return announce(news, watch, seen, old, &state, now, &freshNews, baseline)
             }
             guard let items = seen.items else { return nil }
             let before = old.seenItems ?? [], known = Set(before)
@@ -453,9 +461,9 @@ public enum WatchJudge {
             // Everything the feed lists has to be remembered, however long it is, or its tail would be news again on every check.
             // A short answer shouldn't make us forget the rest of a long feed.
             state.seenItems = entries.map(\.id) + before.filter { !listed.contains($0) }.prefix(max(0, max(300, before.count) - entries.count))
-            // The first look at a feed only learns what is already there.
-            guard old.seenItems != nil else { return nil }
-            let fresh = entries.filter { !known.contains($0.id) }.map { FeedItem(id: $0.id, title: clip($0.title, to: 200), link: $0.link) }
+            // A new feed learns silently. A resumed feed already has a cutoff, even if it never succeeded.
+            guard old.seenItems != nil || baseline != nil else { return nil }
+            let fresh = entries.filter { !known.contains($0.id) && baseline?.includes($0.date) != false }.map { FeedItem(id: $0.id, title: clip($0.title, to: 200), link: $0.link) }
             guard let newest = fresh.first else { return nil }
             if fresh.count == 1 { return AlertDraft(title: "New in \(watch.name)", body: newest.title, details: seen.details, link: newest.link) }
             return AlertDraft(title: "\(fresh.count) new in \(watch.name)", body: fresh.prefix(3).map(\.title).joined(separator: "\n"),
@@ -464,7 +472,7 @@ public enum WatchJudge {
     }
 
     /// Reports what was not there before.
-    private static func announce(_ news: [News], _ watch: Watch, _ seen: Finding, _ old: WatchState, _ state: inout WatchState, _ now: Date, _ freshNews: inout [News]) -> AlertDraft? {
+    private static func announce(_ news: [News], _ watch: Watch, _ seen: Finding, _ old: WatchState, _ state: inout WatchState, _ now: Date, _ freshNews: inout [News], _ baseline: Baseline?) -> AlertDraft? {
         let forge = watch.source.forge
         let changed = forge != nil && (old.gitlab?.account != state.gitlab?.account || old.github?.account.lowercased() != state.github?.account.lowercased())
         if changed { state.recentAlerts = [] }
@@ -487,12 +495,13 @@ public enum WatchJudge {
             }
             state.waitingSteps = steps.isEmpty ? nil : steps
         }
-        // The first look only learns what is already there.
-        guard old.seenItems != nil else { return nil }
+        // Before the first successful check, a switch-on time can still distinguish new arrivals.
+        guard old.seenItems != nil || baseline != nil else { return nil }
         // GitHub compares the current review requests with the last complete list. The same
         // person can be asked again, even while the old alert is still in the history.
         let fresh = all.filter { item in
-            advances.contains(item.id) || !item.isLate && (!known.contains(item.id) || forge == .github && item.id.hasPrefix("todo-review-"))
+            guard baseline?.includes(item.date) != false else { return false }
+            return advances.contains(item.id) || !item.isLate && (!known.contains(item.id) || forge == .github && item.id.hasPrefix("todo-review-"))
         }
         if case .mail = watch.source {
             var threads = Set<String>()

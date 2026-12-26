@@ -101,11 +101,25 @@ extension Drive {
             expect(model.tabs == [.ideas], "one page stays")
             try Inbox.drop(.init(type: .task, title: "Garden fence"), into: store.home.inbox)
             await eventually("an incoming task is safe") { store.issues.count == 2 && controller.notes.contains { $0.offersFeature == .tasks } }
+            if let note = controller.notes.first(where: { $0.offersFeature == .tasks }) { controller.dismiss(note) }
+            model.saved(.tasks)
+            expect(!Preferences(store: store).offerOnce(.tasks), "the same offer stays dismissed after restart")
+            expect(!controller.notes.contains { $0.offersFeature == .tasks }, "a dismissed offer stays dismissed")
+            model.setFeature(.tasks, on: true)
+            model.setFeature(.tasks, on: false)
+            model.saved(.tasks)
+            expect(controller.notes.contains { $0.offersFeature == .tasks }, "a new off period offers once again")
             model.searchText = "garden"
             model.isSearching = true
             expect(await hands.sees("Garden plans") && hands.find("Garden fence") == nil && hands.find("Garden lights") == nil && hands.find("Garden news") == nil, "search leaves the other pages alone")
             controller.notes.first { $0.offersFeature == .tasks }?.choices.first?.action()
             expect(model.tabs == [.ideas, .tasks] && controller.notes.isEmpty, "Turn on restores the destination")
+            for (response, feature) in [(NotificationResponse.openAlerts, Feature.watch), (.openReminder(1), .reminders)] {
+                controller.respond(to: response)
+                let note = controller.notes.first { $0.offersFeature == feature }
+                expect(note?.choices.first?.title == "Turn on" && !model.tabs.contains(feature), "old notifications offer a way back")
+                if let note { controller.dismiss(note) }
+            }
             model.setFeature(.done, on: true)
             model.setFeature(.ideas, on: false)
             model.setFeature(.tasks, on: false)

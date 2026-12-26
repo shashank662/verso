@@ -362,9 +362,9 @@ public final class Controller {
         store.remindersChanged = { [weak self] in self?.planReminders() }
         model.daysOff.isHere = { [weak self] in guard let self else { return false }; return isHere() && idleTime() < 120 }
         model.daysOff.tell = { [weak self] message in
-            guard let self, !isStopped else { return }
+            guard let self, !isStopped, model.usesWorkHours else { return }
             if panel?.isOpen == true { model.say(message) }
-            else { say(SpeechNote(title: "Days off", text: message, owner: .calendar)) }
+            else { say(SpeechNote(title: "Days off", text: message)) }
         }
         model.calendars.changed = { [weak self] in self?.lookAtClock() }
         model.calendars.lost = { [weak self] in self?.warn(.calendars) }
@@ -381,11 +381,16 @@ public final class Controller {
     }
 
     private func savedWhileOff(_ feature: Feature) {
+        guard prefs.offerOnce(feature) else { return }
+        offerToTurnOn(feature, title: "Saved. \(feature.title) is turned off, so you won’t see it")
+    }
+
+    private func offerToTurnOn(_ feature: Feature, title: String) {
         guard !notes.contains(where: { $0.offersFeature == feature }) else { return }
         let turnOn = SpeechNote.Choice(title: "Turn on", isMain: true) { [weak self] in
             self?.model.setFeature(feature, on: true)
         }
-        say(SpeechNote(title: "Saved. \(feature.title) is turned off, so you won’t see it", choices: [turnOn], offersFeature: feature))
+        say(SpeechNote(title: title, choices: [turnOn], offersFeature: feature))
     }
 
     private func featureChanged(_ feature: Feature, on: Bool) {
@@ -548,6 +553,7 @@ public final class Controller {
         }) { $0.applyLook() }
         observe({ [$0.prefs.usesBubble, $0.prefs.hasSound] }) { $0.planReminders(rebuild: true) }
         observe({ [$0.prefs.wrapsUp] }) { controller in
+            if !controller.model.usesWorkHours { controller.model.daysOff.cancel() }
             if !controller.prefs.wrapsUp {
                 controller.wrapUpSnooze = nil
                 controller.notes.removeAll { $0.isWrapUp }
@@ -595,11 +601,7 @@ public final class Controller {
     }
 
     var activeShortcuts: [String: Shortcut] {
-        prefs.shortcuts.filter { name, _ in
-            guard let action = Shortcut.Action(rawValue: name), model.uses(action) else { return false }
-            // Until copies are kept, the key belongs to the other apps.
-            return action != .clipboard || model.notebook.options.enabled && model.notebook.watch.state == .watching
-        }
+        prefs.shortcuts.filter { Shortcut.Action(rawValue: $0.key).map(model.shortcutIsActive) == true }
     }
 
     private func registerShortcuts() {
@@ -1383,7 +1385,7 @@ public final class Controller {
         if prefs.persona(named: Persona.spider)?.file != nil { list(Persona.restoreSpider) { [weak self] in self?.chooseSpider() } }
         who.submenu = names
         menu.addItem(who)
-        if prefs.isOn(.calendar), let profile = model.calendars.menuItem(cares: model.hasTimedWatches) { menu.addItem(profile) }
+        if let profile = model.calendars.menuItem(cares: model.hasTimedWatches) { menu.addItem(profile) }
         add("Change icon…") { [weak self] in self?.chooseIcon() }
         add("Back to the corner") { [weak self] in self?.prefs.place = nil; self?.closePanel(); self?.placeIcon(slides: true) }
         add("Hide for an hour") { [weak self] in self?.hide(for: .seconds(3600)) }
@@ -1597,6 +1599,7 @@ public final class Controller {
         applyLook()
         // Starts as an idea, unless something half-written is waiting to be finished.
         model.prepareCapture(kind)
+        guard model.captureKinds.contains(model.captureKind) else { showPanel(settings: true); return }
         let window = capture ?? {
             let window = FloatingPanel(size: CGSize(width: 440, height: 130))
             window.onCancel = { [weak self] in self?.closeCapture() }
@@ -2094,7 +2097,7 @@ public final class Controller {
         // One that came due a moment ago, just before its timer. The new timer must not skip it.
         if let due = ReminderPlan.rings(for: reminders, now: min(lastLook, .now), calendar: store.calendar, limit: 1).first, due.date <= .now { next = .now }
         if model.hasPlans, prefs.wrapsUp || wrapUpSnooze != nil { next = min(next, WrapUp.next(after: .now, minutes: prefs.wrapUpMinutes, handled: prefs.wrappedUpDay, snoozedUntil: wrapUpSnooze, calendar: store.calendar, choices: prefs.calendarChoices)) }
-        if prefs.isOn(.calendar), !isCareful { next = min(next, model.daysOff.next(after: .now)) }
+        if model.usesWorkHours, !isCareful { next = min(next, model.daysOff.next(after: .now)) }
         if prefs.isOn(.calendar) { next = min(next, model.calendars.next(showing: notes.flatMap(\.mentions))) }
         next = min(next, model.nextTurn)
         ringTimer?.invalidate()
@@ -2154,7 +2157,7 @@ public final class Controller {
         }
         lookAtCalendars()
         model.pins?.hoursChanged()
-        if prefs.isOn(.calendar), !isCareful, !isStopped, model.daysOff.connected { model.daysOff.look(present: model.daysOff.isHere()) }
+        if model.usesWorkHours, !isCareful, !isStopped, model.daysOff.connected { model.daysOff.look(present: model.daysOff.isHere()) }
         // What was private during work can go to the iPhone after it.
         phone.lookSoon()
         planReminders()
@@ -2180,7 +2183,7 @@ public final class Controller {
     private func wrapUpText(at now: Date) -> String {
         var question = prefs.isOn(.tasks) ? "Check and close out your tasks before leaving." : "Check your reminders before leaving."
         let tomorrow = Due(now, hasTime: false, calendar: store.calendar).adding(days: 1, calendar: store.calendar)
-        if prefs.isOn(.calendar), let off = prefs.calendarChoices.daysOff.first(where: { $0.includes(tomorrow) && $0.part == .whole }) {
+        if let off = prefs.calendarChoices.daysOff.first(where: { $0.includes(tomorrow) && $0.part == .whole }) {
             let name = tomorrow.date(calendar: store.calendar).formatted(Date.FormatStyle(calendar: store.calendar, timeZone: store.calendar.timeZone).weekday(.wide))
             question += " \(name) is off: \(WatchJudge.clip(off.title, to: 40))."
         }
@@ -2241,9 +2244,13 @@ public final class Controller {
 
     func respond(to response: NotificationResponse) {
         lastProblem = nil
-        switch response {
-        case .openAlert, .openAlerts: guard prefs.isOn(.watch) else { return }
-        default: guard prefs.isOn(.reminders) else { return }
+        let feature: Feature = switch response {
+        case .openAlert, .openAlerts: .watch
+        default: .reminders
+        }
+        guard prefs.isOn(feature) else {
+            offerToTurnOn(feature, title: "\(feature.title) is turned off")
+            return
         }
         switch response {
         case .openReminder(let id):

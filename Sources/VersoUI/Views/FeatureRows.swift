@@ -20,7 +20,7 @@ struct FeatureRows: View {
                     }.frame(minHeight: 28)
                 }
             }
-            Text(model.tabs.count == 1 ? reason : "Change these any time in Settings. Copy history starts off.")
+            Text(model.tabOrder.compactMap { model.reasonToKeep($0) }.first ?? "Change these any time in Settings. Copy history starts off.")
                 .font(Theme.small).foregroundStyle(Theme.ink2).padding(.top, 8)
         } else {
             VStack(spacing: 0) {
@@ -29,8 +29,6 @@ struct FeatureRows: View {
         }
     }
 
-    private let reason = "Keep at least one page on."
-
     private func symbol(_ feature: Feature) -> some View {
         Image(systemName: feature.symbol).font(Theme.body)
             .foregroundStyle(model.prefs.isOn(feature) ? model.accent.color : Theme.ink3)
@@ -38,7 +36,7 @@ struct FeatureRows: View {
     }
 
     private func detail(_ feature: Feature) -> String {
-        if model.isLast(feature) { return reason }
+        if let reason = model.reasonToKeep(feature) { return reason }
         if feature == .ask, model.prefs.isOn(.ask), model.ask.assistants.isEmpty { return "Install an assistant to see this tab." }
         return feature.detail
     }
@@ -46,9 +44,9 @@ struct FeatureRows: View {
     private func toggle(_ feature: Feature) -> some View {
         Toggle(feature.title, isOn: Binding { model.prefs.isOn(feature) } set: { model.choose(feature, on: $0) })
             .labelsHidden().toggleStyle(SwitchStyle())
-            .disabled(model.isLast(feature))
-            .help(model.isLast(feature) ? reason : feature.detail)
-            .accessibilityHint(model.isLast(feature) ? reason : feature.detail)
+            .disabled(model.reasonToKeep(feature) != nil)
+            .help(detail(feature))
+            .accessibilityHint(detail(feature))
     }
 
     private func row(_ feature: Feature) -> some View {

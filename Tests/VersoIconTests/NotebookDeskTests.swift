@@ -74,6 +74,31 @@ final class NotebookDeskTests {
         #expect(model.tabs.contains(.ideas) && store.problem != nil)
     }
 
+    @Test func parkingTwiceKeepsBothCaptures() {
+        model.captureDraft = "First"
+        model.setFeature(.ideas, on: false)
+        model.prepareCapture(.task)
+        model.captureDraft = "Second"
+        model.setFeature(.ideas, on: true)
+        model.captureKind = .idea
+        model.setFeature(.ideas, on: false)
+        model.prepareCapture(.task)
+        #expect(model.captureDraft.isEmpty && model.saveDrafts())
+        let saved = store.setting("drafts") ?? ""
+        #expect(saved.contains("First") && saved.contains("Second"))
+        model.setFeature(.ideas, on: true)
+        model.prepareCapture(.idea)
+        #expect(model.captureDraft.contains("First") && model.captureDraft.contains("Second"))
+    }
+
+    @Test func aClosedWatchEditorHasNoDraft() {
+        model.edit(WatchDraft(kind: .price))
+        model.editingWatch?.name = "Price"
+        #expect(model.hasWatchDraft)
+        model.editingWatch = nil
+        #expect(!model.hasWatchDraft && model.consequence(.watch) == nil)
+    }
+
     @Test func tabOrderAndVisibility() {
         model.prefs.tabs = ["done", "watch", "ideas", "tasks", "watch"]
         #expect(model.tabs.prefix(3) == [.done, .watch, .notebook])

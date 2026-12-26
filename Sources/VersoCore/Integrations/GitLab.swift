@@ -6,6 +6,7 @@ public struct News: Hashable, Sendable {
     /// Recognises it when it is listed again. A pipeline that was run again counts as something new.
     public var id: String
     public var alert: AlertDraft
+    var date: Date?
     /// It only comes into sight now but is old. From now on it is known, without a word.
     public var isLate = false
     var waitingStep: String?
@@ -16,7 +17,7 @@ public struct News: Hashable, Sendable {
     // GitHub starts a build id with owner/project, GitLab with a number.
     var isPipeline: Bool { id.first?.isNumber == true || id.prefix { $0 != ":" }.contains("/") }
     var isTalk: Bool { !isPipeline && (id.hasPrefix("comments-") || id.hasPrefix("approved-")) }
-    public init(id: String, alert: AlertDraft) { (self.id, self.alert) = (id, alert) }
+    public init(id: String, alert: AlertDraft, date: Date? = nil) { (self.id, self.alert, self.date) = (id, alert, date) }
 }
 
 /// What a GitLab watch remembers between checks.
@@ -483,7 +484,7 @@ public enum GitLab {
         } else if alert.level == .warning, let first = failed.first, !alert.title.contains(first) {
             alert.details.insert(Detail(failed.count == 1 ? "Failed job" : "Failed jobs", WatchJudge.clip(failed.joined(separator: ", "), to: 160)), at: 0)
         }
-        var item = News(id: id(pipeline), alert: alert)
+        var item = News(id: id(pipeline), alert: alert, date: Forge.date(pipeline.finishedAt))
         item.outstanding = outstanding
         let isWaiting = pipeline.status == "MANUAL"
         if let jobs = steps?.jobs, jobs.pageInfo?.hasNextPage != true, isWaiting || jobs.all.contains(where: { $0.kind == "BRIDGE" && $0.outcome == "MANUAL" }) {

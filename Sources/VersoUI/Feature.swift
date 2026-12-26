@@ -90,6 +90,8 @@ extension AppModel.CaptureKind {
 extension AppModel {
     var hasPlans: Bool { prefs.isOn(.tasks) || prefs.isOn(.reminders) }
     var wrapQuestion: String { prefs.isOn(.tasks) ? "Ask me to close out my tasks" : "Ask about open reminders" }
+    var usesWorkHours: Bool { prefs.isOn(.calendar) || prefs.isOn(.watch) || hasPlans && prefs.wrapsUp }
+    var hoursSection: String { prefs.isOn(.calendar) ? "Calendars" : "Work hours and days off" }
     var hasAlerts: Bool { prefs.isOn(.watch) || prefs.isOn(.reminders) }
     var hasPhoneNews: Bool { hasAlerts || prefs.isOn(.calendar) || ask.isAvailable }
 
@@ -105,7 +107,17 @@ extension AppModel {
 
     func isLast(_ feature: Feature) -> Bool { tabs == [feature] }
 
+    func reasonToKeep(_ feature: Feature) -> String? {
+        if isLast(feature) { return "Keep at least one page on." }
+        guard feature == .calendar, prefs.isOn(.calendar) else { return nil }
+        if events.isNotice(toast?.id) { return "Undo or wait for the deletion to finish." }
+        if events.unfinished { return "Save or discard your event changes first." }
+        if events.busy || events.edit?.dirty == true { return "Wait for your event to finish saving." }
+        return nil
+    }
+
     func choose(_ feature: Feature, on: Bool) {
+        guard on || reasonToKeep(feature) == nil else { return }
         if !on, consequence(feature) != nil { confirming = feature }
         else { setFeature(feature, on: on) }
     }
@@ -128,7 +140,7 @@ extension AppModel {
         case .ideas: !ideaDraft.isEmpty
         case .tasks: !issueDraft.isEmpty || (Array(noteDrafts.values) + Array(stepDrafts.values)).contains { !$0.isEmpty }
         case .reminders: !reminderDraft.isEmpty
-        case .calendar: !events.line.isEmpty || events.edit?.dirty == true
+        case .calendar: !events.line.isEmpty
         case .ask: ask.drafts.values.contains { !$0.isEmpty }
         case .notebook: notebook.hasUnsavedEdit
         default: false
@@ -138,7 +150,7 @@ extension AppModel {
 
     func setFeature(_ feature: Feature, on: Bool) {
         confirming = nil
-        guard prefs.isOn(feature) != on, on || !isLast(feature) else { return }
+        guard prefs.isOn(feature) != on, on || reasonToKeep(feature) == nil else { return }
         if !on {
             flush()
             guard unsaved.isEmpty, saveDrafts() else { return }
@@ -158,9 +170,10 @@ extension AppModel {
         case .ask:
             if on { ask.lookAround() } else { ask.leave() }
         case .notebook where !on: notebook.stop()
-        case .calendar where !on: calendars.stop(); daysOff.cancel()
+        case .calendar where !on: calendars.stop()
         default: break
         }
+        if !usesWorkHours { daysOff.cancel() }
         if !tabs.contains(tab) { tab = tabs.first ?? .done }
         if let recordingShortcut, !uses(recordingShortcut) { stopRecordingShortcut() }
         featureChanged(feature, on)

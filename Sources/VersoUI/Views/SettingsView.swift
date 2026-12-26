@@ -162,7 +162,12 @@ struct SettingsView: View {
                         row(SettingWords.people, note: SettingWords.leads) { Toggle(SettingWords.people, isOn: $model.hasPeople).labelsHidden().toggleStyle(SwitchStyle()) }
                     }
                 }
-                if prefs.isOn(.calendar) { section("Calendars") { CalendarRows(model: model) } }
+                if model.usesWorkHours {
+                    section(model.hoursSection) {
+                        if prefs.isOn(.calendar) { CalendarRows(model: model) }
+                        else { WorkHours(model: model); DaysOffRows(model: model) }
+                    }
+                }
                 if !isAboutPhone, model.hasPhoneNews { section("iPhone") { PhoneRows(phone: model.phone, focusRequest: model.focusRequest) } }
                 if model.hasPlans {
                     section("Before you leave") {

@@ -91,6 +91,9 @@ public final class WatchEngine {
     // The inbox also carries ideas, tasks and reminders. Keep it open independently of the watches.
     private var checking = true
     private var quiet = Set<Int>()
+    private var firstLook = Set<Int>()
+    private var immediate = false
+    private var resumedAt = Date.distantPast
     private static let quietKey = "watch.firstLook"
 
     package static func quietStart(for watches: [Watch]) -> (String, String?) {
@@ -98,12 +101,13 @@ public final class WatchEngine {
             if case .hook = watch.source { return nil }
             return watch.paused ? nil : String(watch.id)
         }
-        return (quietKey, ids.isEmpty ? nil : ids.joined(separator: ","))
+        return (quietKey, ids.isEmpty ? nil : "\(Date.now.timeIntervalSince1970)|" + ids.joined(separator: ","))
     }
 
     package func setChecking(_ on: Bool) {
         guard checking != on else { return }
         checking = on
+        immediate = on
         if !on { stopChecks() }
         else if isRunning {
             startChecks()
@@ -114,7 +118,11 @@ public final class WatchEngine {
 
     private func startChecks() {
         round += 1
-        quiet = Set((store.setting(Self.quietKey) ?? "").split(separator: ",").compactMap { Int($0) })
+        let parts = (store.setting(Self.quietKey) ?? "").split(separator: "|", maxSplits: 1)
+        resumedAt = parts.count == 2 ? Date(timeIntervalSince1970: Double(parts[0]) ?? 0) : .distantPast
+        quiet = Set((parts.last ?? "").split(separator: ",").compactMap { Int($0) })
+        // After a restart the first attempt may be hours late. Keep its cutoff but report undated changes.
+        firstLook = quiet
         files = FileWatcher(ignoring: store.home.root.path) { [weak self, round] paths in
             Task { @MainActor in if self?.round == round { self?.filesChanged(paths) } }
         }
@@ -132,10 +140,12 @@ public final class WatchEngine {
 
     private func learned(_ id: Int) {
         guard quiet.remove(id) != nil else { return }
-        store.set(Self.quietKey, quiet.isEmpty ? nil : quiet.map(String.init).joined(separator: ","))
+        firstLook.remove(id)
+        store.set(Self.quietKey, quiet.isEmpty ? nil : "\(resumedAt.timeIntervalSince1970)|" + quiet.map(String.init).joined(separator: ","))
     }
 
     private func stopChecks() {
+        immediate = false
         round += 1
         if !checking { found = []; caughtUp = [:] }
         dropChecks()
@@ -162,6 +172,7 @@ public final class WatchEngine {
     public func sleep() {
         guard isRunning else { return }
         isAsleep = true
+        immediate = false
         draining?.cancel(); draining = nil
         announceFiled()
         dropChecks()
@@ -185,6 +196,7 @@ public final class WatchEngine {
     }
 
     private func networkChanged(_ online: Bool) {
+        if !online { immediate = false }
         let cameBack = online && !isOnline
         (isOnline, hasHeardFromNetwork) = (online, true)
         if cameBack { resume(after: 3) }
@@ -226,7 +238,7 @@ public final class WatchEngine {
     /// The hours that belong to work were changed, or somebody says that it is something else now.
     public func hoursChanged() {
         guard checking, isActive else { return }
-        for watch in store.watches where running[watch.id]?.manual == false && resting(watch) {
+        for watch in store.watches where running[watch.id]?.manual == false && !firstLook.contains(watch.id) && resting(watch) {
             running.removeValue(forKey: watch.id)?.work.cancel()
         }
         runDue()
@@ -235,7 +247,12 @@ public final class WatchEngine {
     private func runDue(now: Date = .now) {
         guard checking, isActive else { return }
         // While it waits for the Wi-Fi to come back, only what was asked for by hand runs. The rest follows after that.
-        for watch in store.watches where pause == nil && canRun(watch) && waits(watch) == nil {
+        for watch in store.watches where pause == nil && canRun(watch) {
+            if firstLook.contains(watch.id) {
+                if let retry = watch.state.retryAt, retry > now { firstLook.remove(watch.id) }
+                else { queue.append((watch.id, false)); continue }
+            }
+            guard waits(watch) == nil else { continue }
             let next = watch.nextCheckAt ?? .distantPast
             // Whatever is nearly due joins in, so the radio and the processor wake once instead of several times. That means a
             // tenth of the planned wait, which is short when a first failure is about to be confirmed.
@@ -268,9 +285,12 @@ public final class WatchEngine {
             let (id, manual) = queue.removeFirst()
             // The hours or profile may have changed while the other checks ran.
             guard let watch = store.watches.first(where: { $0.id == id }), !watch.paused, !watch.source.isInstant,
-                  waits(watch) == nil || manual && resting(watch) else { continue }
+                  firstLook.contains(id) || waits(watch) == nil || manual && resting(watch) else { continue }
             var known = watch.state
-            if returning(watch) { known.catchingUp = true }
+            // A new mailbox normally fetches just one subject. Here every new message needs a date.
+            if case .mail = watch.source, quiet.contains(id), known.seenItems == nil { known.seenItems = [] }
+            // Wispr normally delivers one meeting at a time. Learn the entire backlog at the cutoff.
+            if returning(watch) || watch.source == .wispr && quiet.contains(id) { known.catchingUp = true }
             started += 1
             let number = started
             var checker = self.checker
@@ -322,13 +342,14 @@ public final class WatchEngine {
         let watch: Watch, previous: String?, opened: [String: Date], calendar: Calendar
         /// The first look after days off.
         let isBack: Bool
+        var baseline: WatchJudge.Baseline? = nil
     }
 
     private func snapshot(_ started: Watch, _ number: Int, _ result: CheckResult) -> Snapshot? {
         guard let check = running[started.id], check.number == number else { return nil }    // dropped by `stop` or `sleep`
         // Edited, paused or deleted while the check was under way: the answer is to a question nobody is asking any more.
         guard let watch = store.watches.first(where: { $0.id == started.id }), watch.source == started.source, watch.rule == started.rule,
-              watch.headerVersion == started.headerVersion, !watch.paused, check.manual || !resting(watch) else {
+              watch.headerVersion == started.headerVersion, !watch.paused, check.manual || firstLook.contains(watch.id) || !resting(watch) else {
             running[started.id] = nil
             // Not just the next in line: an edited watch still needs a check of its own.
             runDue()
@@ -337,7 +358,8 @@ public final class WatchEngine {
         var previous: String?
         if case .found = result, watch.rule == .changes, watch.state.digest != nil { previous = store.fullText(of: watch.id) }
         return Snapshot(watch: watch, previous: previous, opened: watch.source.hasTalks ? store.openedRequests : [:], calendar: store.calendar,
-                        isBack: returning(watch) || watch.state.catchingUp == true)
+                        isBack: returning(watch) || watch.state.catchingUp == true || watch.source == .wispr && quiet.contains(watch.id),
+                        baseline: quiet.contains(watch.id) ? .init(since: resumedAt, immediate: immediate && firstLook.contains(watch.id)) : nil)
     }
 
     struct Verdict: Sendable {
@@ -347,7 +369,7 @@ public final class WatchEngine {
     nonisolated static func compare(_ result: CheckResult, _ snapshot: Snapshot) -> Verdict {
         let watch = snapshot.watch, now = Date.now
         var fresh = [News]()
-        var (state, draft) = WatchJudge.judge(watch, result, previousText: snapshot.previous, now: now, opened: snapshot.opened, calendar: snapshot.calendar, fresh: &fresh)
+        var (state, draft) = WatchJudge.judge(watch, result, previousText: snapshot.previous, now: now, opened: snapshot.opened, calendar: snapshot.calendar, fresh: &fresh, baseline: snapshot.baseline)
         if snapshot.isBack {
             switch result {
             case .same, .found: state.catchingUp = nil
@@ -397,12 +419,18 @@ public final class WatchEngine {
                 drafts[0].body += older == 1 ? "1 older alert isn’t shown." : "\(older) older alerts aren’t shown."
             }
         }
-        // Advance the baseline even for a watch with a long interval or a restart before its turn.
-        let first = quiet.contains(watch.id)
-        let saved = store.record(watch.id, state: verdict.state, drafts: first ? [] : drafts, sample: verdict.sample, text: verdict.text, next: now.addingTimeInterval(delay), now: now)
-        if first, verdict.state.offlineSince == nil, verdict.state.failures == 0,
+        // The judge filtered old news before grouping. A broken watch still gets its one warning.
+        let resuming = quiet.contains(watch.id)
+        firstLook.remove(watch.id)
+        let saved = store.record(watch.id, state: verdict.state, drafts: drafts, sample: verdict.sample, text: verdict.text, next: now.addingTimeInterval(delay), now: now)
+        if resuming, verdict.state.offlineSince == nil, verdict.state.failures == 0,
            store.watches.first(where: { $0.id == watch.id })?.state == verdict.state { learned(watch.id) }
-        guard !saved.isEmpty, draft?.silent != true, !resting(watch), !isMuted(watch, now) else { return }
+        guard !saved.isEmpty, draft?.silent != true, !isMuted(watch, now) else { return }
+        if resting(watch) {
+            // The controller keeps these private until work resumes. A manual check still stays silent.
+            if resuming { announce(saved) }
+            return
+        }
         if verdict.isBack {
             for (index, alert) in saved.reversed().enumerated() {
                 caughtUp[alert.id] = WorkNews(watch.source, index < fresh.count ? fresh[index] : nil)

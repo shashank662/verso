@@ -284,7 +284,7 @@ final class CalendarDesk {
     /// Which profile it is, for the menu of the icon. Without calendars, and without anything else that `cares`, there is nothing to
     /// choose from.
     func menuItem(cares: Bool) -> NSMenuItem? {
-        guard cares || access == .full && !accounts.isEmpty else { return nil }
+        guard cares || prefs.isOn(.calendar) && access == .full && !accounts.isEmpty else { return nil }
         let item = NSMenuItem(title: "Profile", action: nil, keyEquivalent: ""), choices = NSMenu()
         for (title, profile) in [("By the clock", nil), ("Work", .work), ("Personal", .personal)] as [(String, Profile?)] {
             let choice = MenuAction.item(title, keys: nil) { [weak self] in self?.chosen = profile }
