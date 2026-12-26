@@ -50,6 +50,7 @@ enum Drive {
         let all: [(String, () async throws -> Void)] = [
             ("pages", pages),
             ("notebook", notebook),
+            ("clipwindow", clipwindow),
             ("icon", icon),
             ("locked", locked),
             ("placement", placement),

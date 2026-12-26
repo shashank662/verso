@@ -10,6 +10,12 @@ final class NotebookDesk {
         var enabled = false, readsPictures = true
         var days = 7, count = 200
         var pausedUntil: Date?
+        // Absent from older settings. Preserve the person's exclusions and retention choices.
+        var position: ClipPosition?
+        var lastOrigin: CGPoint?
+        var copyOnly, remote: Bool?
+        var patterns: [String]?
+        var pasteRightAway: Bool { copyOnly != true }
         var excluded = ["com.apple.passwords": "Passwords", "com.apple.keychainaccess": "Keychain Access"]
 
         var limits: Clips.Limits { .init(days: days == 0 ? nil : days, count: count) }
@@ -118,7 +124,8 @@ final class NotebookDesk {
             // A full disk must never prevent somebody from stopping capture. Retry on the next flush.
             guard (!next.enabled && options.enabled) || (!next.readsPictures && options.readsPictures)
                     || (next.pausedUntil ?? .distantPast) > (options.pausedUntil ?? .distantPast)
-                    || next.ids.isStrictSuperset(of: options.ids) else { return }
+                    || next.ids.isStrictSuperset(of: options.ids)
+                    || next.patterns != options.patterns || options.remote == true && next.remote != true else { return }
             model?.unsaved[key] = .init(text: value) { [store] in store.setTogether([(key, value)]) }
         }
         let limitsChanged = next.limits != options.limits
@@ -134,7 +141,8 @@ final class NotebookDesk {
 
     private func configure() {
         guard running, clips != nil else { return }
-        watch.set(enabled: options.enabled, pausedUntil: options.pausedUntil, excluding: options.ids)
+        watch.set(enabled: options.enabled, pausedUntil: options.pausedUntil, excluding: options.ids,
+                  patterns: options.patterns ?? [], remote: options.remote == true)
     }
 
     func pause(now: Date = .now) { change { $0.pausedUntil = now + 3600 } }
@@ -168,7 +176,8 @@ final class NotebookDesk {
             do {
                 let clip = try await clips.add(kind: Clip.Kind(rawValue: copy.kind.rawValue) ?? .text, text: copy.text,
                     language: copy.language ?? "", app: copy.app ?? "", bundleID: copy.bundleID ?? "",
-                    picture: copy.picture, width: copy.width ?? 0, height: copy.height ?? 0, needsWords: options.readsPictures)
+                    picture: copy.picture, width: copy.width ?? 0, height: copy.height ?? 0, needsWords: options.readsPictures,
+                    formats: copy.formats)
                 if clip.needsWords, generation == self.generation { readPictures() }
             } catch { report(error) }
         }
@@ -291,26 +300,83 @@ final class NotebookDesk {
 
     func copy(_ id: NotebookHit.ID) async throws {
         guard present() else { return }
+        switch id {
+        case .item(.block), .clip: break
+        case .item(let item): try open(item); return
+        }
+        let result = try await write(id)
+        model?.say(result.message)
+    }
+
+    struct Written {
+        let count, missing: Int
+        var message: String { missing == 0 ? "Copied" : "Copied available files. \(missing) missing." }
+    }
+
+    /// One path for the figure, the notebook and the clipboard window.
+    func write(_ id: NotebookHit.ID, plain: Bool = false) async throws -> Written {
         let before = board.changeCount
         let missing = CheckProblem("That item is no longer here.")
-        var source: Int?
+        let failed = CheckProblem("Couldn’t copy that. Try again.")
+        var source: Int?, absent = 0
+        let text: String, formats: CopyFormats, count: Int, image: Bool
         switch id {
         case .clip(let key):
             guard let clip = try await clips?.clip(key) else { throw missing }
-            guard board.changeCount == before else { throw CheckProblem("The clipboard changed. Try copying again.") }
-            if clip.kind != .image { await put(clip.text, clip: key); return }
             source = key
+            (text, formats, count, image) = (clip.text, clip.formats, clip.fileCount, clip.kind == .image)
         case .item(.block(let key)):
             guard let block = try store.block(key) else { throw missing }
-            if block.kind != .image { await put(block.body, clip: nil); return }
-        case .item(let item): try open(item); return
+            (text, formats, count, image) = (block.body, block.formats, block.fileCount, block.kind == .image)
+        case .item(let item):
+            let title: String? = switch item {
+            case .page(let key): try store.page(key)?.title
+            case .chapter(let key): try store.chapter(key)?.title
+            case .book(let key): try store.book(key)?.title
+            case .block: nil
+            }
+            guard let title else { throw missing }
+            (text, formats, count, image) = (title, .init(), 0, false)
         }
-        let data = try await picture(id)
-        guard let type = await Self.pictureType(data) else { throw CheckProblem("That picture couldn’t be read.") }
-        let item = NSPasteboardItem()
-        guard item.setData(data, forType: .init(type)) else { throw CheckProblem("Try copying the picture again.") }
-        guard board.changeCount == before else { throw CheckProblem("The clipboard changed. Try copying again.") }
-        await put(item, clip: source)
+        var items: [NSPasteboardItem] = []
+        if image {
+            let data = try await picture(id)
+            let item = NSPasteboardItem()
+            guard let type = await Self.pictureType(data), item.setData(data, forType: .init(type)) else { throw failed }
+            items.append(item)
+        } else if count > 0 {
+            guard count == formats.files.count, count <= CopyFormats.fileLimit,
+                  formats.files.allSatisfy(CopyFormats.local) else { throw CheckProblem("The file list is incomplete.") }
+            let available = await Self.available(formats.files)
+            absent = count - available.count
+            guard !available.isEmpty else { throw CheckProblem("These files are missing. Find them in Finder and copy again.") }
+            for url in available {
+                let item = NSPasteboardItem()
+                guard item.setString(url.absoluteString, forType: .fileURL) else { throw failed }
+                items.append(item)
+            }
+        } else {
+            let item = NSPasteboardItem()
+            if !plain {
+                for (type, data) in [(NSPasteboard.PasteboardType.rtf, formats.rtf), (.html, formats.html)] where !data.isEmpty {
+                    guard item.setData(data, forType: type) else { throw failed }
+                }
+            }
+            guard item.setString(text, forType: .string) else { throw failed }
+            items.append(item)
+        }
+        try Task.checkCancellation()
+        guard present(), board.changeCount == before else { throw CheckProblem("The clipboard changed. Try copying again.") }
+        let copied = await watch.put(items) { [weak self] in
+            guard let self, let source, let clips else { return }
+            run { try await clips.recopy(source) }
+        }
+        guard copied else { throw failed }
+        return Written(count: board.changeCount, missing: absent)
+    }
+
+    @concurrent private static func available(_ urls: [URL]) async -> [URL] {
+        urls.filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 
     @concurrent private static func pictureType(_ data: Data) async -> String? {

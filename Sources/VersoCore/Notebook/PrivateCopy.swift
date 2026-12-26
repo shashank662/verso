@@ -20,6 +20,30 @@ extension Copied {
         return try? NSRegularExpression(pattern: shapes.joined(separator: "|"))
     }()
 
+    public static let patternLimit = 5
+    public static func validPattern(_ pattern: String) -> Bool {
+        !pattern.isEmpty && pattern.utf8.count <= 256 && (try? NSRegularExpression(pattern: pattern, options: .anchorsMatchLines)) != nil
+    }
+
+    /// Stop on the first match, an invalid rule or a timeout. A slow rule must never let a copy through.
+    public static func isPrivate(_ text: String, patterns: [String], budget: Duration = .milliseconds(100)) -> Bool {
+        guard text.utf8.count <= textLimit, !text.utf8.contains(0), patterns.count <= patternLimit, !containsSecret(text) else { return true }
+        let deadline = ContinuousClock.now + budget
+        for pattern in patterns {
+            guard pattern.utf8.count <= 256, !pattern.isEmpty,
+                  let regex = try? NSRegularExpression(pattern: pattern, options: .anchorsMatchLines) else { return true }
+            var skip = false
+            regex.enumerateMatches(in: text, options: .reportProgress, range: NSRange(text.startIndex..., in: text)) { result, flags, stop in
+                if result != nil || flags.contains(.internalError) || ContinuousClock.now >= deadline {
+                    skip = true
+                    stop.pointee = true
+                }
+            }
+            if skip || ContinuousClock.now >= deadline { return true }
+        }
+        return false
+    }
+
     static func containsSecret(_ text: String) -> Bool {
         guard let secrets else { return true }
         return secrets.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil

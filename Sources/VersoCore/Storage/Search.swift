@@ -81,10 +81,14 @@ struct SearchIndex {
 
     func hits(_ query: String, _ limit: Int) throws -> [NotebookHit] {
         let date = table == "clip_index" ? "(SELECT created_at FROM clips WHERE id = clip_index.rowid)" : "stamp"
-        let kind = table == "clip_index" ? "(SELECT kind FROM clips WHERE id = clip_index.rowid)" :
-            "CASE WHEN notebook.rowid % 4 = 3 THEN (SELECT kind FROM blocks WHERE id = notebook.rowid / 4) END"
+        func detail(_ column: String) -> String {
+            table == "clip_index" ? "(SELECT \(column) FROM clips WHERE id = clip_index.rowid)" :
+                "CASE WHEN notebook.rowid % 4 = 3 THEN (SELECT \(column) FROM blocks WHERE id = notebook.rowid / 4) END"
+        }
+        let name = table == "clip_index" ? "NULL" : detail("pin_name")
         return try db.query("""
-            SELECT rowid, substr(text, 1, 200), pinned, \(date) AS moment, bm25(\(table)) AS score, \(kind)
+            SELECT rowid, substr(coalesce(nullif(\(name), ''), text), 1, 200), pinned, \(date) AS moment, bm25(\(table)) AS score,
+                   \(detail("kind")), \(detail("file_count")), \(detail("bundle_id")), \(name) <> ''
             FROM \(table) WHERE \(table) MATCH ? ORDER BY pinned DESC, score, moment DESC, rowid DESC LIMIT ?
             """, query, limit) { row in
             let key = row.int(0), id = key / 4
@@ -99,7 +103,8 @@ struct SearchIndex {
                 }
             }
             return NotebookHit(id: source, preview: row.text(1), isCode: row.text(5) == "code",
-                               pinned: row.bool(2), date: row.date(3), score: row.double(4))
+                               pinned: row.bool(2), date: row.date(3), score: row.double(4), kind: Clip.Kind(rawValue: row.text(5)) ?? .text,
+                               fileCount: row.int(6), bundleID: row.text(7), named: row.bool(8))
         }
     }
 

@@ -189,6 +189,8 @@ public struct Clip: Identifiable, Hashable, Sendable {
     public let createdAt: Date
     public let words: String
     public let needsWords: Bool
+    public var formats = CopyFormats()
+    public var fileCount = 0
 }
 
 public struct Book: Identifiable, Hashable, Sendable {
@@ -224,6 +226,10 @@ public struct Block: Identifiable, Hashable, Sendable {
     public let pinned: Bool
     public let position: Int
     public let createdAt: Date
+    public var formats = CopyFormats()
+    public var fileCount = 0
+    public var pinName = ""
+    public var bundleID = ""
 }
 
 public enum NotebookItem: Hashable, Sendable {
@@ -248,6 +254,10 @@ public struct NotebookHit: Identifiable, Hashable, Sendable {
     public let pinned: Bool
     public let date: Date
     let score: Double
+    public var kind: Clip.Kind = .text
+    public var fileCount = 0
+    public var bundleID = ""
+    public var named = false
 }
 
 public struct NotebookResults: Hashable, Sendable {

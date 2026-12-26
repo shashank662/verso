@@ -69,9 +69,20 @@ extension Schema {
         \(index("blocks", 3, "body", stamp: "created_at"))
         """
 
+    static let clipboardWindow = """
+        \(CopyFormats.migration("blocks"))
+        ALTER TABLE blocks ADD COLUMN pin_name TEXT NOT NULL DEFAULT '';
+        ALTER TABLE blocks ADD COLUMN bundle_id TEXT NOT NULL DEFAULT '';
+        DROP TRIGGER blocks_added;
+        DROP TRIGGER blocks_edited;
+        DROP TRIGGER blocks_removed;
+        \(index("blocks", 3, "body", stamp: "created_at", names: true))
+        """
+
     /// Refresh the words of a whole branch only when it disappears or comes back.
-    private static func index(_ table: String, _ tag: Int, _ text: String, stamp: String = "0", children: String = "", key: String = "") -> String {
-        let info = tag == 3 ? "language || ' ' || app" : "''"
+    private static func index(_ table: String, _ tag: Int, _ text: String, stamp: String = "0", children: String = "", key: String = "", names: Bool = false) -> String {
+        let info = names ? "language || ' ' || app || ' ' || pin_name || ' ' || code_parts(pin_name)" :
+            tag == 3 ? "language || ' ' || app" : "''"
         let pinned = tag >= 2 ? "pinned" : "0"
         let add = """
             INSERT INTO notebook (rowid, text, parts, info, pinned, stamp)
@@ -79,7 +90,7 @@ extension Schema {
             FROM live_\(table) WHERE id = new.id;
             """
         let remove = "DELETE FROM notebook WHERE rowid = old.id * 4 + \(tag);"
-        let edits = ["title", "title, book_id", "title, chapter_id, pinned, updated_at", "body, language, app, page_id, pinned"][tag]
+        let edits = ["title", "title, book_id", "title, chapter_id, pinned, updated_at", "body, language, app, page_id, pinned"][tag] + (names ? ", pin_name" : "")
         let cascade = children.isEmpty ? "" : """
             CREATE TRIGGER \(table)_visibility AFTER UPDATE OF deleted_at ON \(table) BEGIN
                 UPDATE \(children) SET deleted_at = deleted_at WHERE \(key) = new.id AND deleted_at IS NULL;

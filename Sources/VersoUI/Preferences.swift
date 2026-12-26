@@ -314,7 +314,9 @@ public final class Preferences {
     /// Tabs from left to right, including those temporarily hidden.
     var tabs: [String] { didSet { save("panel.tabs", tabs) } }
 
-    var shortcuts: [String: Shortcut] { didSet { save("shortcuts", shortcuts) } }
+    var shortcuts: [String: Shortcut] {
+        didSet { _ = store.setTogether([("shortcuts", encoded(shortcuts)), ("shortcuts.clipboardKnown", "1")]) }
+    }
     /// One size for all tabs, so that nothing moves when another one is opened. nil until somebody pulls at an edge.
     var panelSize: CGSize? { didSet { saveSoon("panel.size", encoded(panelSize)) } }
     var project: Int { didSet { store.set("tasks.project", String(project)) } }
@@ -390,7 +392,13 @@ public final class Preferences {
         askFolders = decoded("ask.folders") ?? []
         hiddenTabs = decoded("panel.hidden") ?? []
         tabs = decoded("panel.tabs") ?? []
-        shortcuts = decoded("shortcuts") ?? Shortcut.standard
+        var keys = decoded("shortcuts") ?? Shortcut.standard
+        // A missing key in an old dictionary means it hasn't been offered yet. Later it means "None".
+        let clipboard = Shortcut.Action.clipboard.rawValue
+        if store.setting("shortcuts.clipboardKnown") == nil, keys[clipboard] == nil {
+            keys[clipboard] = Shortcut.standard[clipboard]
+        }
+        shortcuts = keys
         // Every tab used to have a size of its own. The one that most of them had is what somebody is used to.
         let sizes = Array((decoded("panel.sizes") ?? [String: CGSize]()).values)
         func rank(_ size: CGSize) -> (Int, CGFloat) { (sizes.count { $0 == size }, -size.width * size.height) }

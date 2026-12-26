@@ -2,7 +2,7 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// A copy ready to file. No file URL, formatting or pasteboard object comes along.
+/// A copy ready to file. The pasteboard object stays with its reader.
 public struct Copied: Sendable {
     public enum Kind: String, Sendable { case text, code, link, image }
     public static let textLimit = 1024 * 1024, pictureLimit = 25 * 1024 * 1024
@@ -15,11 +15,13 @@ public struct Copied: Sendable {
     public let app, bundleID: String?
     public let picture: Data?
     public let format: UTType?
+    public private(set) var formats = CopyFormats()
     public let width, height: Int?
 
-    public init?(text: String, fileNames: Bool = false, app: String? = nil, bundleID: String? = nil) {
+    public init?(text: String, fileNames: Bool = false, formats: CopyFormats = .init(), app: String? = nil, bundleID: String? = nil) {
         guard text.utf8.count <= Self.textLimit, !text.allSatisfy(\.isWhitespace), !text.utf8.contains(0), !Self.containsSecret(text) else { return nil }
-        switch fileNames ? .text : CodeKind.guess(text) {
+        self.formats = formats
+        switch fileNames || !formats.files.isEmpty ? .text : CodeKind.guess(text) {
         case .text: (kind, language) = (.text, nil)
         case .link: (kind, language) = (.link, nil)
         case .code(let guess): (kind, language) = (.code, guess.rawValue)

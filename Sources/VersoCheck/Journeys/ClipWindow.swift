@@ -1,0 +1,171 @@
+import AppKit
+import SwiftUI
+@testable import VersoCore
+@testable import VersoUI
+
+extension Drive {
+    static func clipwindow() async throws {
+        let controller = try await makeController(demo: false)
+        let desk = controller.model.notebook, board = desk.board, picker = controller.clipboard
+        let folder = ProcessInfo.processInfo.environment["VERSO_CLIPWINDOW"]
+        controller.prefs.theme = .flexoki
+        controller.prefs.accentFromIcon = false
+        controller.prefs.opacity = 0.91
+        desk.permission = { .alwaysAllow }
+        var sent = 0, requests = 0, settings = 0, allowed = true, held = true
+        let writer = PasteTarget(pid: 424242)
+        picker.paster = Paster(front: { writer }, secure: { false }, permitted: { allowed }, modifiersHeld: { held },
+            wait: { held = false }, key: { 47 }, post: { [weak picker] pid, key in
+                expect(picker?.panel?.isVisible == false, "the window closed before sending")
+                expect(board.string(forType: .string) == "Meeting notes for Friday", "the copy was ready before sending")
+                expect(pid == writer.pid && key == 47 && !held, "the layout, original app and released modifiers")
+                sent += 1
+                return true
+            }, request: { requests += 1 }, settings: { settings += 1 })
+        controller.start()
+        controller.engine.stop()
+        defer { finish(controller); board.releaseGlobally() }
+        await desk.ready()
+        guard let clips = desk.clips else { throw CheckProblem("Missing clipboard") }
+        expect(controller.activeShortcuts["clipboard"] == nil, "off leaves the key alone")
+        desk.change { $0.enabled = true; $0.readsPictures = false; $0.count = 1000 }
+        await desk.pruning?.value
+        expect(controller.activeShortcuts["clipboard"] != nil, "enabled registers the shortcut")
+        for number in 0..<991 { try await clips.add(text: "Earlier copy \(number)") }
+        let store = desk.store
+        let pin = try store.addBlock(to: nil, body: "Thank you for the review. I’ll follow up tomorrow.")
+        try store.namePin(pin, "Review follow-up")
+        let book = try store.addBook("Weekends"), chapter = try store.addChapter("Travel", to: book)
+        let page = try store.addPage("Packing", to: chapter)
+        try store.addBlock(to: page, body: "A notebook and a pencil")
+        for text in ["A note for later", "Send the final draft on Monday", "The garden is open until dusk.",
+                     "Friday at 2 pm", "Lunch with Sam"] {
+            try await clips.add(text: text, app: "Notes", bundleID: "com.apple.Notes")
+        }
+        let files = ["Map.pdf", "Tickets.pdf", "Weekend.txt"].map { store.home.root.appending(path: $0) }
+        for url in files { try Data().write(to: url) }
+        let file = try await clips.add(text: files.map(\.lastPathComponent).joined(separator: "\n"), app: "Finder",
+                                       bundleID: "com.apple.finder", formats: .init(files: files))
+        try await clips.add(kind: .link, text: "https://example.org/garden", app: "Safari", bundleID: "com.apple.Safari")
+        let sample = Label("Field notes", systemImage: "leaf.fill").font(.largeTitle).foregroundStyle(.white)
+            .frame(width: 440, height: 230).background(LinearGradient(colors: [.teal, .indigo], startPoint: .topLeading, endPoint: .bottomTrailing))
+        guard let image = ImageRenderer(content: sample).cgImage,
+              let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { throw CheckProblem("Picture missing") }
+        try await clips.add(kind: .image, app: "Preview", bundleID: "com.apple.Preview", picture: data,
+                            width: image.width, height: image.height, words: "Field notes")
+        let latest = try await clips.add(text: "Meeting notes for Friday", app: "TextEdit", bundleID: "com.apple.TextEdit")
+        expect(picker.panel?.isVisible == false && picker.rows.isEmpty && picker.loaded == nil, "preparation leaves all private rows unloaded")
+        let start = ContinuousClock.now
+        controller.toggleClipboard()
+        guard let panel = picker.panel else { throw CheckProblem("Missing clipboard window") }
+        let hands = Hands(window: panel)
+        func look(_ name: String, _ window: NSWindow? = nil) async throws {
+            guard let folder else { return }
+            for side in ["light", "dark"] {
+                controller.prefs.appearance = side == "dark" ? .dark : .light
+                await pause(180)
+                try clipboardPictures(window ?? panel, folder: folder, name: name + "-" + side)
+            }
+        }
+        panel.displayIfNeeded()
+        let visible = ContinuousClock.now - start
+        while picker.rows.isEmpty && ContinuousClock.now - start < .seconds(3) { await pause(1) }
+        panel.contentView?.layoutSubtreeIfNeeded()
+        panel.displayIfNeeded()
+        print("Clipboard with 1,000 copies: visible \(visible), list \(ContinuousClock.now - start)")
+        expect(panel.isVisible && panel.styleMask.contains(.nonactivatingPanel) && panel.collectionBehavior.contains(.fullScreenAuxiliary), "nonactivating above full screen")
+        expect(picker.rows.count == 1001 && picker.rows.first?.title == "Review follow-up" && picker.current?.id == .clip(latest.id), "pins then 1,000 copies, newest copy selected")
+        expect(await hands.ready(with: ""), "always ready for search")
+        try await look("list")
+        picker.command = true
+        try await look("command")
+        picker.command = false
+        await hands.press("\u{f701}", code: 125)
+        await hands.press(" ", code: 49)
+        expect(picker.preview, "Space previews a picture")
+        try await look("preview")
+        await hands.key("y", code: 16, .command)
+        expect(!picker.preview, "Command Y returns to the list")
+        await hands.press("\u{f701}", code: 125)
+        await hands.press("\u{f701}", code: 125)
+        expect(picker.current?.id == .clip(file.id), "file addresses form one row")
+        try await look("files")
+        await hands.type("meetign")
+        await eventually("typo finds a copy") { picker.current?.id == .clip(latest.id) && picker.correction != nil }
+        try await look("search")
+        await hands.press("\r", code: 36)
+        await picker.action?.value
+        expect(sent == 1 && !picker.open, "Return pastes once")
+        allowed = false
+        for i in 0..<2 {
+            controller.toggleClipboard()
+            await eventually("ready again") { picker.current != nil }
+            await hands.press("\r", code: 36)
+            await picker.action?.value
+            expect(sent == 1 && requests == i && picker.notice?.isVisible == true, "missing access only copies and explains")
+            if let notice = picker.notice, i == 0 { try await look("permission", notice) }
+            picker.allow()
+        }
+        expect(requests == 1 && settings == 2, "only a deliberate click requests once")
+        controller.toggleClipboard()
+        await eventually("ready for pin") { picker.current != nil }
+        await hands.key("p", code: 35, .command)
+        await eventually("pin") { (try? store.pins().count) == 2 }
+        await hands.press("\u{f729}", code: 115)
+        await hands.key("\u{7f}", code: 51, .command)
+        await eventually("delete loose pin") { (try? store.pins().count) == 1 }
+        await hands.key("z", code: 6, .command)
+        await eventually("undo") { (try? store.pins().count) == 2 }
+        controller.lockChanged(true)
+        expect(!panel.isVisible && picker.rows.isEmpty && controller.activeShortcuts["clipboard"] == nil, "lock hides and forgets the list")
+        controller.lockChanged(false)
+        controller.toggleClipboard()
+        await hands.escapeKey()
+        expect(!panel.isVisible, "Escape closes")
+        for pin in try store.pins() { try store.delete(pin.id) }
+        try await clips.clear()
+        controller.toggleClipboard()
+        await eventually("empty clipboard") { picker.loaded == "" && picker.rows.isEmpty }
+        try await look("empty")
+        controller.toggleClipboard()
+        expect(!panel.isVisible, "second press closes")
+        desk.pause()
+        expect(controller.activeShortcuts["clipboard"] == nil, "pause gives the key back")
+        desk.change { $0.enabled = false }
+        await pause(100)
+        picker.toggle(keyboard: controller.giveKeyboard)
+        try await look("off")
+    }
+
+    /// Render only our hidden window. Compose it over invented backdrops without taking a screen recording.
+    private static func clipboardPictures(_ window: NSWindow, folder: String, name: String) throws {
+        guard let view = window.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { throw CheckProblem("Missing view") }
+        window.displayIfNeeded()
+        view.cacheDisplay(in: view.bounds, to: rep)
+        guard let image = rep.cgImage else { throw CheckProblem("Missing rendering") }
+        let frame = view.bounds
+        for busy in [false, true] {
+            let content = ZStack {
+                Color.white
+                if busy {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(0..<22, id: \.self) { i in
+                            HStack {
+                                RoundedRectangle(cornerRadius: 3).fill(Color(hue: Double(i % 11) / 11, saturation: 0.8, brightness: 0.9))
+                                    .frame(width: CGFloat(55 + i * 37 % 125), height: 14)
+                                Text("An ordinary document, row \(i + 1)").font(.system(size: 13)).foregroundStyle(.black)
+                            }
+                        }
+                    }
+                }
+                Image(decorative: image, scale: 1).resizable().frame(width: frame.width, height: frame.height)
+            }.frame(width: frame.width + 40, height: frame.height + 40).clipped()
+            let renderer = ImageRenderer(content: content)
+            renderer.scale = 2
+            guard let result = renderer.cgImage, let png = NSBitmapImageRep(cgImage: result).representation(using: .png, properties: [:]) else {
+                throw CheckProblem("Missing clipboard picture")
+            }
+            try png.write(to: URL(filePath: folder).appending(path: "\(name)-\(busy ? "busy" : "white").png"))
+        }
+    }
+}

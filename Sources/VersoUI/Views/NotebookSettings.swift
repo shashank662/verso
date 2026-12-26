@@ -13,6 +13,24 @@ struct NotebookSettings: View {
         SettingRow(title: "Keep what I copy", note: "Passwords marked as private and well-known kinds of keys are skipped.") {
             Toggle("Keep what I copy", isOn: option(\.enabled)).labelsHidden().toggleStyle(SwitchStyle())
         }
+        SettingRow(title: "Open the clipboard") {
+            Picker("Clipboard position", selection: Binding(get: { desk.options.position ?? .pointer }, set: { value in
+                desk.change { $0.position = value }
+            })) {
+                ForEach(ClipPosition.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.labelsHidden().fixedSize()
+        }
+        SettingRow(title: "Paste right away", note: "Turn off to copy with Return.") {
+            Toggle("Paste right away", isOn: Binding(get: { desk.options.pasteRightAway }, set: { value in
+                desk.change { $0.copyOnly = !value }
+            })).labelsHidden().toggleStyle(SwitchStyle())
+        }
+        SettingRow(title: "Copies from my iPhone") {
+            Toggle("Copies from my iPhone", isOn: Binding(get: { desk.options.remote == true }, set: { value in
+                desk.change { $0.remote = value }
+            })).labelsHidden().toggleStyle(SwitchStyle())
+        }
+        CopyPatterns(desk: desk)
         SettingRow(title: "Keep unpinned copies for") {
             Picker("Keep unpinned copies for", selection: option(\.days)) {
                 ForEach(NotebookDesk.Options.days, id: \.self) { days in
@@ -60,5 +78,43 @@ struct ClearCopies: View {
             }
         }
         .onDisappear { desk.clearing = false }
+    }
+}
+
+private struct CopyPatterns: View {
+    let desk: NotebookDesk
+    @State private var draft = ""
+    private var patterns: [String] { desk.options.patterns ?? [] }
+    private var valid: Bool { Copied.validPattern(draft) && !patterns.contains(draft) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Never keep text that matches").font(Theme.body)
+            if patterns.count < Copied.patternLimit {
+                HStack {
+                    Field("Regular expression", text: $draft).onSubmit(add)
+                    Button("Add", action: add).buttonStyle(QuietButtonStyle()).disabled(!valid)
+                }
+                if !draft.isEmpty && !valid {
+                    Text(patterns.contains(draft) ? "Already on the list." : "Use a valid expression of up to 256 bytes.")
+                        .font(Theme.small).foregroundStyle(Theme.warn)
+                }
+            }
+            ForEach(patterns, id: \.self) { pattern in
+                HStack {
+                    Text(pattern).font(Theme.code).lineLimit(1).help(pattern)
+                    Spacer()
+                    IconButton(symbol: "xmark", name: "Remove expression", size: 22) {
+                        desk.change { $0.patterns = patterns.filter { $0 != pattern } }
+                    }
+                }
+            }
+        }
+    }
+
+    private func add() {
+        guard valid, patterns.count < Copied.patternLimit else { return }
+        desk.change { $0.patterns = patterns + [draft] }
+        if patterns.contains(draft) { draft = "" }
     }
 }

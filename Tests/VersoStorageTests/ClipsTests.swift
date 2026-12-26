@@ -188,9 +188,9 @@ import Testing
         await #expect(throws: CheckProblem.self) { try await clips.add(text: "  ") }
         #expect(try await clips.list() == [entry])
         let db = try Database(opening: database.path)
-        db.version = 2
+        db.version = 3
         await #expect(throws: CheckProblem.self) { try await Clips(home: self.home) }
-        #expect(db.version == 2)
+        #expect(db.version == 3)
         #expect(try db.first("SELECT text FROM clips") { $0.text(0) } == entry.text)
     }
 

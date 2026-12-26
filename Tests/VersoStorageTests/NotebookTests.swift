@@ -67,14 +67,14 @@ import Testing
         #expect(try store.db.first("SELECT COUNT(*) FROM blocks") { $0.int(0) } == 0)
     }
 
-    @Test func upgradesNineAndRebuildsTenWithoutRevivingDeletedWords() throws {
+    @Test func upgradesNineAndRebuildsLatestWithoutRevivingDeletedWords() throws {
         let db = try Database(path: home.database.path)
         for step in Schema.migrations.prefix(9) { try db.execute(step) }
         db.version = 9
         try db.run("INSERT INTO ideas(kind, body, created_at) VALUES ('text', 'before', 1)")
         db.close()
         let store = try openStore()
-        #expect(store.db.version == 10 && store.ideas.first?.body == "before")
+        #expect(store.db.version == Schema.migrations.count && store.ideas.first?.body == "before")
         let backup = try #require(home.backupFiles().first)
         #expect(try Database(reading: backup.path).version == 9)
         let book = try store.addBook("Library"), chapter = try store.addChapter("Index", to: book)
@@ -83,7 +83,7 @@ import Testing
         try store.delete(.chapter(chapter))
         let pin = try store.addBlock(to: nil, body: "userName")
         let path = file("rebuilt.sqlite").path
-        try Schema.rebuild(10, from: home.database.path, to: path)
+        try Schema.rebuild(Schema.migrations.count, from: home.database.path, to: path)
         let rebuilt = try Database(path: path)
         #expect(try rebuilt.query("SELECT rowid FROM notebook WHERE notebook MATCH 'name'") { $0.int(0) } == [pin * 4 + 3])
         #expect(try rebuilt.query("SELECT rowid FROM notebook WHERE notebook MATCH 'invisible'") { $0.int(0) }.isEmpty)

@@ -30,6 +30,12 @@ public final class Controller {
     private(set) var notes: [SpeechNote] = [] { didSet { rememberNotes(); settlePhone(oldValue) } }
 
     private let hotkeys = Hotkeys()
+    private(set) lazy var clipboard = ClipWindow(model.notebook, testing: isTest)
+
+    func toggleClipboard() {
+        guard model.notebook.present(), model.notebook.options.enabled, !isSleeping else { return }
+        clipboard.toggle(keyboard: giveKeyboard)
+    }
     private var motion: MotionPolicy?
     private var reducedMotion = Motion.isReduced
     private let launchGuard: LaunchGuard
@@ -363,6 +369,7 @@ public final class Controller {
         notifier.onResponse = { [weak self] in self?.respond(to: $0) }
         hotkeys.onPress = { [weak self] action in
             switch action {
+            case .clipboard: self?.toggleClipboard()
             case .capture: self?.toggleCapture()
             case .voice: self?.toggleVoice()
             case .panel: self?.togglePanel()
@@ -505,6 +512,11 @@ public final class Controller {
             if !model.ask.isAvailable, model.tab == .ask { model.tab = model.tabs.first ?? .ideas }
             if !controller.isTest { controller.registerShortcuts() }
         }
+        observe({ [$0.model.notebook.options.enabled, $0.model.notebook.watch.state == .watching] }) { controller in
+            if !controller.model.notebook.options.enabled { controller.clipboard.close() }
+            else if controller.model.notebook.watch.state == .watching { controller.clipboard.prepare() }
+            if !controller.isTest { controller.registerShortcuts() }
+        }
         observe({ [$0.prefs.shortcuts] }) { if !$0.isTest { $0.registerShortcuts() } }
         observe({ [$0.prefs.poses[Pose.doze.rawValue]] }) { $0.keepVigil() }
         keepVigil()
@@ -531,6 +543,7 @@ public final class Controller {
 
     var activeShortcuts: [String: Shortcut] {
         var keys = prefs.shortcuts
+        if !model.notebook.options.enabled || model.notebook.watch.state != .watching { keys[Shortcut.Action.clipboard.rawValue] = nil }
         if !model.ask.isAvailable { keys[Shortcut.Action.ask.rawValue] = nil }
         return keys
     }
@@ -587,6 +600,7 @@ public final class Controller {
     func lockChanged(_ isLocked: Bool) {
         if isLocked { model.flush(); model.saveDrafts(); model.events.revealed = false }
         screenLocked = isLocked
+        if isLocked { clipboard.close() }
         // The two unlock observers may run in either order.
         if model.notebook.options.enabled { model.notebook.watch.refresh() }
         releaseIfNeeded()
@@ -614,7 +628,8 @@ public final class Controller {
         on(.default, [.NSCalendarDayChanged, .NSSystemClockDidChange, .NSSystemTimeZoneDidChange]) { $0.planReminders(rebuild: true); $0.lookAtClock(); $0.engine.hoursChanged(); $0.tidyOncePerDay(); $0.celebrate() }
         // macOS tells everybody when the screen is locked and when it is not any more.
         on(DistributedNotificationCenter.default(), [Notification.Name("com.apple.screenIsLocked")]) { $0.leftAt = .now; $0.model.daysOff.cancel(); $0.phone.look(isGone: true); $0.lockChanged(true) }
-        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.screensDidSleepNotification]) { $0.phone.look(isGone: true) }
+        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.screensDidSleepNotification]) { $0.phone.look(isGone: true); $0.clipboard.close() }
+        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.sessionDidResignActiveNotification]) { $0.clipboard.close() }
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.screensDidWakeNotification]) { controller in
             controller.resumeIfNeeded()
             if let showing = controller.showing { controller.readIfNeeded(showing) }
@@ -673,6 +688,7 @@ public final class Controller {
     func sleep() {
         releaseIfNeeded()
         isSleeping = true
+        clipboard.close()
         model.flush()
         model.settleEvents()
         model.saveDrafts()
@@ -820,7 +836,7 @@ public final class Controller {
         }
         if NSApp.appearance != appearance { NSApp.appearance = appearance }
         Look.shared.use(isDark: NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
-        for window in [panel, capture, pill, welcome] {
+        for window in [panel, capture, pill, welcome, clipboard.panel, clipboard.notice] {
             window?.surface?.accent = accent
             if wasSolid != Look.shared.isSolid { window?.layGlass() } else { window?.surface?.repaint() }
         }
@@ -1272,6 +1288,16 @@ public final class Controller {
                                close: { [weak self] in self?.dismiss(showing) }, clear: { [weak self] in self?.dismissAll() })
         }
         model.pins?.add(to: menu, model: model)
+        if model.notebook.present(), model.notebook.options.enabled {
+            if model.notebook.watch.state == .watching {
+                add("Open the clipboard", .clipboard) { [weak self] in self?.toggleClipboard() }
+                add("Skip the next copy") { [weak self] in self?.model.notebook.watch.skipNext() }
+                add("Pause for an hour") { [weak self] in self?.model.notebook.pause() }
+            } else if case .paused = model.notebook.watch.state {
+                add("Resume keeping copies") { [weak self] in self?.model.notebook.resume() }
+            }
+            menu.addItem(.separator())
+        }
         if model.notebook.present(), let pins = try? store.pins(limit: 8, previews: true), !pins.isEmpty {
             for pin in pins {
                 let id = pin.id
@@ -1314,6 +1340,7 @@ public final class Controller {
     }
 
     private func putWindowsAway() {
+        clipboard.close()
         if !isStopped, capture?.isOpen == true { model.saveDrafts() }
         for window in [panel, capture, pill, welcome, leavingSetup] { window?.orderOut(nil) }
     }

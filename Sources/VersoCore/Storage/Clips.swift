@@ -49,12 +49,13 @@ public final class Clips {
 
     @discardableResult
     public func add(kind: Clip.Kind = .text, text: String = "", language: String = "", app: String = "", bundleID: String = "",
-                    picture: Data? = nil, width: Int = 0, height: Int = 0, words: String = "", needsWords: Bool = false, now: Date = .now) async throws -> Clip {
+                    picture: Data? = nil, width: Int = 0, height: Int = 0, words: String = "", needsWords: Bool = false, formats: CopyFormats = .init(), now: Date = .now) async throws -> Clip {
         guard writing < 4 else { throw CheckProblem("Let the last copies finish saving and try again.") }
         writing += 1
         defer { writing -= 1 }
         let entry = Clip(id: 0, kind: kind, text: text, language: language, app: app, bundleID: bundleID, file: nil,
-                         width: width, height: height, bytes: picture?.count ?? text.utf8.count, createdAt: now, words: words, needsWords: needsWords && picture != nil && words.isEmpty)
+                         width: width, height: height, bytes: picture?.count ?? text.utf8.count, createdAt: now, words: words, needsWords: needsWords && picture != nil && words.isEmpty,
+                         formats: formats, fileCount: formats.files.count)
         let stored = try await archive.add(entry, picture)
         version += 1
         return stored
@@ -151,7 +152,7 @@ actor ClipArchive {
     private static func database(_ path: String) throws -> Database {
         let db = try Database(opening: path)
         let version = try Schema.version(db)
-        guard version <= 1 else { throw CheckProblem("Update Verso to read the clipboard.") }
+        guard version <= 2 else { throw CheckProblem("Update Verso to read the clipboard.") }
         // A WAL could still hold the old text after a deletion. FTS also keeps old terms unless told otherwise.
         try db.execute("""
             PRAGMA journal_mode = DELETE;
@@ -172,13 +173,19 @@ actor ClipArchive {
         if try db.first("SELECT 1 FROM pragma_table_info('clips') WHERE name = 'needs_words'", map: { $0.int(0) }) == nil {
             try db.execute("ALTER TABLE clips ADD COLUMN needs_words INTEGER NOT NULL DEFAULT 0")
         }
+        if version < 2 {
+            try db.transaction {
+                try db.execute(CopyFormats.migration("clips"))
+                try db.execute("PRAGMA user_version = 2")
+            }
+        }
         try db.execute("INSERT INTO clip_index(clip_index) VALUES('integrity-check')")
         return db
     }
 
     deinit { expiry?.cancel() }
 
-    private static let schema = """
+    static let schema = """
         CREATE TABLE clips (
             id INTEGER PRIMARY KEY AUTOINCREMENT, digest BLOB NOT NULL UNIQUE, kind TEXT NOT NULL,
             text TEXT NOT NULL, language TEXT NOT NULL, app TEXT NOT NULL, bundle_id TEXT NOT NULL,
@@ -201,15 +208,16 @@ actor ClipArchive {
         PRAGMA user_version = 1;
         """
 
-    private static let fields = "id, kind, text, language, app, bundle_id, file, width, height, bytes, created_at, words, needs_words"
+    private static let fields = "id, kind, text, language, app, bundle_id, file, width, height, bytes, created_at, words, needs_words, rtf, html, addresses, file_count"
 
     private static func row(_ r: Row) -> Clip {
         Clip(id: r.int(0), kind: Clip.Kind(rawValue: r.text(1)) ?? .text, text: r.text(2), language: r.text(3), app: r.text(4),
-             bundleID: r.text(5), file: r.optionalText(6), width: r.int(7), height: r.int(8), bytes: r.int(9), createdAt: r.date(10), words: r.text(11), needsWords: r.bool(12))
+             bundleID: r.text(5), file: r.optionalText(6), width: r.int(7), height: r.int(8), bytes: r.int(9), createdAt: r.date(10), words: r.text(11), needsWords: r.bool(12),
+             formats: CopyFormats.read(r, at: 13), fileCount: r.int(16))
     }
 
     func list(_ last: Clip?, _ limit: Int, previews: Bool = false) throws -> [Clip] {
-        let fields = previews ? "id, kind, substr(text, 1, 220), language, app, bundle_id, file, width, height, bytes, created_at, substr(words, 1, 100), needs_words" : Self.fields
+        let fields = previews ? "id, kind, substr(text, 1, 220), language, app, bundle_id, file, width, height, bytes, created_at, substr(words, 1, 100), needs_words, NULL, NULL, NULL, file_count" : Self.fields
         return try db.query("""
             SELECT \(fields) FROM clips WHERE ? IS NULL OR (created_at, id) < (?, ?)
             ORDER BY created_at DESC, id DESC LIMIT ?
@@ -256,9 +264,11 @@ actor ClipArchive {
             throw CheckProblem("Choose a smaller picture or a piece of text.")
         }
         if let picture, picture.count > min(limits.pictureBytes, Pictures.limit) { throw CheckProblem("Choose a smaller picture.") }
+        let addresses = try entry.formats.addresses()
+        guard entry.fileCount == entry.formats.files.count else { throw CheckProblem("The file list is incomplete.") }
         var hash = SHA256()
-        hash.update(data: Data([picture == nil ? 0 : 1]))
-        hash.update(data: picture ?? Data(entry.text.utf8))
+        hash.update(data: Data([!addresses.isEmpty ? 2 : picture == nil ? 0 : 1]))
+        hash.update(data: !addresses.isEmpty ? addresses : picture ?? Data(entry.text.utf8))
         let digest = Data(hash.finalize())
         let old = try db.first("SELECT \(Self.fields) FROM clips WHERE digest = ?", digest, map: Self.row)
         if old != nil && entry.id != 0 { throw CheckProblem("That copy is here already.") }
@@ -272,10 +282,11 @@ actor ClipArchive {
                 if now == nil { try correctClock(entry.createdAt) }
                 let words = entry.words.isEmpty ? old?.words ?? "" : entry.words
                 let id = try db.insert("""
-                    INSERT INTO clips (id, digest, kind, text, language, app, bundle_id, file, width, height, bytes, created_at, words, needs_words)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO clips (id, digest, kind, text, language, app, bundle_id, file, width, height, bytes, created_at, words, needs_words, rtf, html, addresses, file_count)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, entry.id == 0 ? nil : entry.id, digest, entry.kind.rawValue, entry.text, entry.language, entry.app, entry.bundleID, file,
-                    entry.width, entry.height, entry.bytes, entry.createdAt, words, words.isEmpty && entry.needsWords)
+                    entry.width, entry.height, entry.bytes, entry.createdAt, words, words.isEmpty && entry.needsWords,
+                    entry.formats.rtf, entry.formats.html, addresses, entry.fileCount)
                 let removed = try trim(limits, now ?? entry.createdAt, batch: pruning > 0 ? 8 : -1)
                 guard let saved = try clip(id) else { throw CheckProblem("That copy is outside the clipboard limits.") }
                 return (saved, removed)

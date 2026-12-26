@@ -24,6 +24,8 @@ extension NotebookPin {
         switch self {
         case .page(let page): return "Open " + String(page.title.prefix(54)).oneLine
         case .block(let block):
+            if !block.pinName.isEmpty { return String(block.pinName.prefix(60)).oneLine }
+            if block.fileCount > 1 { return "\(block.fileCount) files" }
             if block.kind == .image { return "Picture, \(block.width) × \(block.height)" }
             return String(block.body.prefix(60)).oneLine
         }
