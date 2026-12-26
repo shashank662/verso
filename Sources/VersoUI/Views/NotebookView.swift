@@ -114,6 +114,8 @@ struct NotebookResult: View {
     var selected = false
     @Environment(\.accent) private var accent
 
+    private var font: Font { hit.isCode ? Theme.code : Theme.body }
+
     private var title: AttributedString {
         var title = AttributedString(hit.preview.isEmpty ? "Picture" : hit.preview.oneLine)
         for word in search.words.prefix(36) {
@@ -121,7 +123,7 @@ struct NotebookResult: View {
             while left < title.endIndex, let match = title[left...].range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) {
                 guard match.upperBound > left else { break }
                 title[match].foregroundColor = accent.color
-                title[match].underlineStyle = .single
+                title[match].font = font.weight(.semibold)
                 left = match.upperBound
             }
         }
@@ -137,7 +139,7 @@ struct NotebookResult: View {
                 Image(systemName: hit.pinned ? "pin.fill" : opens ? "book" : "doc.on.clipboard")
                     .foregroundStyle(hit.pinned ? accent.color : Theme.ink3).frame(width: 18)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).lineLimit(2)
+                    Text(title).font(font).lineLimit(hit.isCode ? 1 : 2)
                     Text(search.location(hit)).foregroundStyle(Theme.ink2).font(Theme.small).lineLimit(1)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 if selected { Text(opens ? "Open ↩" : "Copy ↩").font(Theme.smallStrong).foregroundStyle(accent.color) }

@@ -23,7 +23,10 @@ extension NotebookPin {
 }
 
 extension String {
-    var oneLine: String { split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+    var oneLine: String {
+        replacingOccurrences(of: "\\\r\n", with: " ").replacingOccurrences(of: "\\\n", with: " ")
+            .replacingOccurrences(of: "\\\r", with: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
 }
 
 extension NotebookDesk {

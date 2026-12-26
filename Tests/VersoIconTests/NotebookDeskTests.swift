@@ -36,6 +36,11 @@ final class NotebookDeskTests {
         try? FileManager.default.removeItem(at: home.root)
     }
 
+    @Test func previewsJoinShellContinuationsButKeepLiteralBackslashes() {
+        #expect("kubectl \\\n  get \\\r\npods\\\r-n staging".oneLine == "kubectl get pods -n staging")
+        #expect("one\\two\nthree\\".oneLine == "one\\two three\\")
+    }
+
     @Test func tabOrderAndVisibility() {
         model.prefs.tabs = ["done", "watch", "ideas", "tasks", "watch"]
         #expect(model.tabs.prefix(3) == [.done, .watch, .notebook])

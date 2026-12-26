@@ -3,6 +3,17 @@ import Testing
 @testable import VersoCore
 
 @MainActor final class NotebookSearchTests: HomeTest {
+    @Test func previewsUseTheSavedKindForClipsAndBlocks() async throws {
+        let store = try openStore(), clips = try await Clips(home: home)
+        let book = try store.addBook("Example")
+        let text = try store.addBlock(to: nil, body: "example")
+        let code = try store.addBlock(to: nil, kind: .code, body: "example")
+        let clip = try await clips.add(kind: .code, text: "example")
+        let hits = try await store.searchNotebook("example", clips: clips).hits
+        #expect(Set(hits.filter(\.isCode).map(\.id)) == [.item(.block(code)), .clip(clip.id)])
+        #expect(Set(hits.filter { !$0.isCode }.map(\.id)) == [.item(.block(text)), .item(.book(book))])
+    }
+
     @Test func codeTitlesAndWordsFromPictures() async throws {
         let store = try openStore(), clips = try await Clips(home: home)
         let book = try store.addBook("Cookbook"), chapter = try store.addChapter("Recipes", to: book)

@@ -244,6 +244,7 @@ public struct NotebookHit: Identifiable, Hashable, Sendable {
     public enum ID: Hashable, Sendable { case item(NotebookItem), clip(Int) }
     public let id: ID
     public let preview: String
+    public let isCode: Bool
     public let pinned: Bool
     public let date: Date
     let score: Double

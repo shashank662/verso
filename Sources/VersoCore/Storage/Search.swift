@@ -81,8 +81,10 @@ struct SearchIndex {
 
     func hits(_ query: String, _ limit: Int) throws -> [NotebookHit] {
         let date = table == "clip_index" ? "(SELECT created_at FROM clips WHERE id = clip_index.rowid)" : "stamp"
+        let kind = table == "clip_index" ? "(SELECT kind FROM clips WHERE id = clip_index.rowid)" :
+            "CASE WHEN notebook.rowid % 4 = 3 THEN (SELECT kind FROM blocks WHERE id = notebook.rowid / 4) END"
         return try db.query("""
-            SELECT rowid, substr(text, 1, 200), pinned, \(date) AS moment, bm25(\(table)) AS score
+            SELECT rowid, substr(text, 1, 200), pinned, \(date) AS moment, bm25(\(table)) AS score, \(kind)
             FROM \(table) WHERE \(table) MATCH ? ORDER BY pinned DESC, score, moment DESC, rowid DESC LIMIT ?
             """, query, limit) { row in
             let key = row.int(0), id = key / 4
@@ -96,7 +98,8 @@ struct SearchIndex {
                 default: source = .item(.block(id))
                 }
             }
-            return NotebookHit(id: source, preview: row.text(1), pinned: row.bool(2), date: row.date(3), score: row.double(4))
+            return NotebookHit(id: source, preview: row.text(1), isCode: row.text(5) == "code",
+                               pinned: row.bool(2), date: row.date(3), score: row.double(4))
         }
     }
 
