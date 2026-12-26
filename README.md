@@ -91,6 +91,26 @@ Keep text, code and pictures on pages, grouped into chapters and books. Pin a bl
 
 Copies stay on this Mac, out of Ask and iPhone alerts. Passwords marked as private and well-known kinds of keys are skipped. Verso also skips temporary copies and excludes Passwords and Keychain Access to start with. Unpinned copies stay out of daily backups and leave after seven days or 200 copies, whichever comes first. Change both limits in **Settings → Notebook**. Pictures in that list share 500 MB. Daily backups include what you write in books and pins. Their pictures stay in `Notebook/` and need a separate backup.
 
+### Clipboard window
+
+While Notebook is keeping copies, press **⇧⌘V** in any app. This takes over plain paste in apps that use those keys. Change or remove it in **Settings → Shortcuts that work in every app**. Type to search copies, pins and books, even with a typo. The newest copy starts selected below your pins.
+
+| Keys | What happens |
+| --- | --- |
+| ↑ ↓, ⌃P ⌃N, Page Up / Down, Home / End | Move the selection |
+| Return or click | Paste into the app you were using |
+| ⌥Return or ⌥click | Copy only |
+| ⇧Return or ⇧click | Use plain text |
+| ⌘1 through ⌘9 | Choose a visible row. Hold ⌘ to see numbers. Option and Shift work here too |
+| ⌘P or ⌥P | Pin or unpin |
+| ⌘Delete or ⌥Delete, then ⌘Z | Delete a copy or loose pin, then undo within five seconds |
+| ⌘Y, or Space on a picture | Show or hide the preview |
+| Escape or the shortcut again | Close |
+
+Without Accessibility access, Verso copies and leaves **⌘V** to you. Choose **Allow…** to let Verso paste. If you switch apps or secure input is on, it only copies. Turn off **Paste right away** in **Settings → Notebook** to always copy. Choose where the window opens there, too.
+
+Verso keeps up to 1 MB of RTF and HTML together with the text. For up to 100 Finder files it remembers only their addresses. Keep the originals in place. Use **Name pin…** in Notebook to give a pin a searchable name. The window’s **…** menu and the figure’s right-click menu let you skip the next copy for up to five minutes or pause for an hour. Settings also lets you exclude text with up to five regular expressions and opt into copies from your iPhone.
+
 ### If you lead a team
 
 Switch on **Tasks have a person** in Settings, and a task can say who is on it: `fix the export @anna by friday`. Somebody new with two names needs quotes once, `@"Anna Berg"`, and after that `@anna` is enough. Cards show the initials, the board can be narrowed to one person, and the search finds what somebody has and had. It is a name on a card and nothing more: nobody is told, and nothing leaves your Mac. Switched off again, all of that is out of sight, and still there should you want it back.

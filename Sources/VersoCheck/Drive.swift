@@ -51,6 +51,7 @@ enum Drive {
             ("features", features),
             ("pages", pages),
             ("notebook", notebook),
+            ("clipwindow", clipwindow),
             ("icon", icon),
             ("locked", locked),
             ("placement", placement),

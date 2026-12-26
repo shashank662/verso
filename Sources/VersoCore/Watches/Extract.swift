@@ -150,7 +150,7 @@ public enum Extract {
     private typealias Scalars = Substring.UnicodeScalarView
 
     /// The words a person would read on the page. Markup, scripts and hidden tokens change on every load, so they are dropped.
-    public static func readableText(html: String) -> String {
+    public static func readableText(html: String, separateTags: Bool = true) -> String {
         var out = String.UnicodeScalarView()
         var rest = Substring(html).unicodeScalars
         var lastWasSpace = true
@@ -168,7 +168,7 @@ public enum Extract {
                     rest = end(of: "-->", in: rest).map { rest[$0...] } ?? rest[rest.endIndex...]
                 } else {
                     skipTag(&rest, &neverClosed)
-                    emit(" ")
+                    if separateTags { emit(" ") }
                 }
             } else if c == "&", let (decoded, end) = entity(at: rest) {
                 decoded.unicodeScalars.forEach(emit)

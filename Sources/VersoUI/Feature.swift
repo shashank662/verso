@@ -98,6 +98,7 @@ extension AppModel {
         case .voice: prefs.isOn(.ideas)
         case .capture: !captureKinds.isEmpty
         case .ask: ask.isAvailable
+        case .clipboard: prefs.isOn(.notebook)
         case .panel: true
         }
     }

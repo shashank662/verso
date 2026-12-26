@@ -25,14 +25,15 @@ private extension Row {
     }
     var block: Block {
         Block(id: int(0), pageID: optionalInt(1), kind: Clip.Kind(rawValue: text(2)) ?? .text, body: text(3), language: text(4),
-              file: optionalText(5), width: int(6), height: int(7), app: text(8), pinned: bool(9), position: int(10), createdAt: date(11))
+              file: optionalText(5), width: int(6), height: int(7), app: text(8), pinned: bool(9), position: int(10), createdAt: date(11),
+              formats: CopyFormats.read(self, at: 12), fileCount: int(15), pinName: text(16), bundleID: text(17))
     }
 }
 
 extension Store {
     private static let missing = CheckProblem("That item is no longer here.")
     private static let pageFields = "id, chapter_id, title, pinned, position, created_at, updated_at"
-    private static let blockFields = "id, page_id, kind, body, language, file, width, height, app, pinned, position, created_at"
+    private static let blockFields = "id, page_id, kind, body, language, file, width, height, app, pinned, position, created_at, rtf, html, addresses, file_count, pin_name, bundle_id"
 
     public func book(_ id: Int) throws -> Book? {
         try db.first("SELECT id, title, position, created_at FROM live_books WHERE id = ?", id) { $0.book }
@@ -74,7 +75,7 @@ extension Store {
     @concurrent public static func blockPreviews(in home: Home, page: Int, limit: Int, through id: Int?) async throws -> [Block] {
         let db = try Database(reading: home.database.path)
         return try db.query("""
-            SELECT id, page_id, kind, substr(body, 1, 4001), language, file, width, height, app, pinned, position, created_at
+            SELECT id, page_id, kind, substr(body, 1, 4001), language, file, width, height, app, pinned, position, created_at, NULL, NULL, NULL, file_count, pin_name, bundle_id
             FROM live_blocks WHERE page_id = ? ORDER BY position, id
             LIMIT max(?, (SELECT count(*) FROM live_blocks WHERE page_id = ? AND
                 (position, id) <= (SELECT position, id FROM live_blocks WHERE page_id = ? AND id = ?)))
@@ -82,12 +83,12 @@ extension Store {
     }
 
     public func pins(offset: Int = 0, limit: Int = 50, previews: Bool = false) throws -> [NotebookPin] {
-        let fields = previews ? "id, page_id, kind, substr(body, 1, 220), language, file, width, height, app, pinned, position, created_at" : Self.blockFields
+        let fields = previews ? "id, page_id, kind, substr(body, 1, 220), language, file, width, height, app, pinned, position, created_at, NULL, NULL, NULL, file_count, pin_name, bundle_id" : Self.blockFields
         return try db.query("""
-            SELECT \(Self.pageFields), NULL, NULL, NULL, NULL, NULL, 0 AS type, updated_at AS stamp FROM live_pages WHERE pinned = 1
+            SELECT \(Self.pageFields), NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0 AS type, updated_at AS stamp FROM live_pages WHERE pinned = 1
             UNION ALL SELECT \(fields), 1, created_at FROM live_blocks WHERE pinned = 1
             ORDER BY stamp DESC, type, id DESC LIMIT ? OFFSET ?
-            """, min(100, max(0, limit)), max(0, offset)) { $0.int(12) == 0 ? .page($0.page) : .block($0.block) }
+            """, min(100, max(0, limit)), max(0, offset)) { $0.int(18) == 0 ? .page($0.page) : .block($0.block) }
     }
 
     func changeNotebook<T>(_ body: () throws -> T) throws -> T {
@@ -140,15 +141,18 @@ extension Store {
     }
 
     func insertBlock(_ page: Int?, _ kind: Clip.Kind, _ body: String, _ language: String, _ file: String?,
-                     _ width: Int, _ height: Int, _ app: String, _ pinned: Bool, _ now: Date, needsWords: Bool = false) throws -> Int {
+                     _ width: Int, _ height: Int, _ app: String, _ pinned: Bool, _ now: Date, needsWords: Bool = false,
+                     formats: CopyFormats = .init(), bundleID: String = "") throws -> Int {
         guard body.utf8.count <= Clips.textLimit, language.utf8.count <= 256 else { throw CheckProblem("Use a shorter block.") }
         if page == nil, kind != .image, body.allSatisfy(\.isWhitespace) { throw CheckProblem("Write something to pin.") }
         return try changeNotebook {
             if let page { try touch(page, now) }
             return try db.insert("""
-                INSERT INTO blocks (page_id, kind, body, language, file, width, height, app, pinned, position, created_at, needs_words)
-                SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(max(position), 0) + 1, ?, ? FROM blocks WHERE page_id IS ?
-                """, page, kind.rawValue, body, language, file, width, height, app, pinned || page == nil, now, needsWords, page)
+                INSERT INTO blocks (page_id, kind, body, language, file, width, height, app, pinned, position, created_at, needs_words,
+                                    rtf, html, addresses, file_count, bundle_id)
+                SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(max(position), 0) + 1, ?, ?, ?, ?, ?, ?, ? FROM blocks WHERE page_id IS ?
+                """, page, kind.rawValue, body, language, file, width, height, app, pinned || page == nil, now, needsWords, formats.rtf, formats.html,
+                formats.addresses(), formats.files.count, bundleID, page)
         }
     }
 
@@ -172,8 +176,19 @@ extension Store {
         try changeNotebook {
             guard let block = try block(id), ((kind ?? block.kind) == .image) == (block.file != nil) else { throw Self.missing }
             if block.pageID == nil, block.kind != .image, body.allSatisfy(\.isWhitespace) { throw CheckProblem("Write something to pin.") }
+            if body != block.body {
+                try db.run("UPDATE blocks SET rtf = x'', html = x'', addresses = x'', file_count = 0 WHERE id = ?", id)
+            }
             try db.run("UPDATE blocks SET body = ?, kind = ?, language = ? WHERE id = ?", body, (kind ?? block.kind).rawValue, language ?? block.language, id)
             if let page = block.pageID { try touch(page, now) }
+        }
+    }
+
+    public func namePin(_ id: Int, _ name: String) throws {
+        guard name.utf8.count <= 256, !name.utf8.contains(0) else { throw CheckProblem("Give the pin a shorter name.") }
+        try changeNotebook {
+            guard try block(id)?.pinned == true else { throw Self.missing }
+            try db.run("UPDATE blocks SET pin_name = ? WHERE id = ?", name.trimmingCharacters(in: .whitespacesAndNewlines), id)
         }
     }
 
@@ -188,7 +203,7 @@ extension Store {
         try changeNotebook {
             guard let block = try block(id) else { throw Self.missing }
             guard pinned || block.pageID != nil else { throw CheckProblem("Return this pin to the clipboard.") }
-            try db.run("UPDATE blocks SET pinned = ? WHERE id = ?", pinned, id)
+            try db.run("UPDATE blocks SET pinned = ?, pin_name = CASE WHEN ? THEN pin_name ELSE '' END WHERE id = ?", pinned, pinned, id)
         }
     }
 
