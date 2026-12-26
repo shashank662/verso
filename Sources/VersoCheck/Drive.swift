@@ -49,6 +49,7 @@ enum Drive {
     static func run(only arguments: [String]) async throws {
         let all: [(String, () async throws -> Void)] = [
             ("pages", pages),
+            ("notebook", notebook),
             ("icon", icon),
             ("locked", locked),
             ("placement", placement),
@@ -1117,7 +1118,11 @@ enum Drive {
             expect(cut.count == count, "every frame is found, and an empty or stamped cell is not one", "\(name): \(cut.count)")
             expect(Set(cut.map { "\($0.width)x\($0.height)" }).count == 1, "all frames are the same size", name)
             if let pixels = cut.first.flatMap(SpriteSheet.Pixels.init), let area = pixels.content(in: (0..<pixels.width, 0..<pixels.height)) {
-                let greenish = stride(from: 0, to: pixels.bytes.count, by: 4).count { pixels.bytes[$0 + 3] > 20 && Int(pixels.bytes[$0 + 1]) > max(Int(pixels.bytes[$0]), Int(pixels.bytes[$0 + 2])) + 16 }
+                let bytes = pixels.bytes
+                let greenish = stride(from: 0, to: bytes.count, by: 4).count { (i: Int) -> Bool in
+                    let red = Int(bytes[i]), green = Int(bytes[i + 1]), blue = Int(bytes[i + 2])
+                    return bytes[i + 3] > 20 && green > max(red, blue) + 16
+                }
                 expect(greenish == 0, "no green is left at the edges", "\(name): \(greenish) pixels")
                 expect(CGFloat(area.y.count) < size.height / CGFloat(rows) * 0.76, "and nothing of the lines", "\(name): \(area.y.count) high")
             }

@@ -33,6 +33,11 @@ public final class Store {
     public internal(set) var chats: [Chat] = []
     /// Changes whenever the history does, so a view showing it knows to look again.
     public internal(set) var historyVersion = 0
+    public internal(set) var notebookVersion = 0
+    @ObservationIgnored var filingClips = Set<Int>()
+    @ObservationIgnored var returningPins = Set<Int>()
+    @ObservationIgnored var savingPictures = 0
+    @ObservationIgnored var pictureCleanup: Task<Void, Error>?
     /// Checks whose outcome could not be saved. They still wait their turn, although the rows know nothing of it, or a full
     /// disk would turn into one request after another. Kept apart, because a failed write reads all rows again.
     @ObservationIgnored var postponed: [Int: (checked: Date?, next: Date)] = [:]
@@ -61,6 +66,9 @@ public final class Store {
         }
         try reloadAll()
         if !isReadOnly {
+            if recoveryNote == nil {
+                pictureCleanup = Task.detached(priority: .utility) { try Pictures.cleanNotebook(home) }
+            }
             Self.clearRepairs(home)
             home.clearPartials(in: home.inbox)
             home.clearPartials(in: home.backups)
@@ -125,7 +133,7 @@ public final class Store {
         }
         // Only the checked, closed database gets this name. Either side of the next move is safe to restart.
         let finished = repaired(home)
-        guard rename(copy.path, finished.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        guard Darwin.rename(copy.path, finished.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         try setAside(home)
         try FileManager.default.moveItem(at: finished, to: home.database)
         return try openHealthy(home)
@@ -186,6 +194,7 @@ public final class Store {
         try loadAlerts()
         try loadChats()
         historyVersion += 1
+        notebookVersion += 1
     }
 
     /// Runs a write, all or nothing. A failure is kept for the interface to show, and what is on screen goes back
@@ -416,6 +425,7 @@ public final class Store {
     /// Clears out what was deleted over 30 days ago, along with old alerts and measurements. Finished items stay for as long as they are in Done.
     public func tidy(now: Date = .now) {
         let cutoff = now.addingTimeInterval(-30 * 86400)
+        var expiredPictures: [String] = []
         let done: Void? = write {
             try retireOrphans(now: now)
             // Retire the recording with the row, even if the app exits before it can remove the file.
@@ -424,7 +434,12 @@ public final class Store {
             try db.run("UPDATE reminders SET issue_id = NULL WHERE (deleted_at IS NULL OR deleted_at >= ?) AND issue_id IN (SELECT id FROM issues WHERE deleted_at < ?)", cutoff, cutoff)
             // A locked Keychain can outlast the month. Keep the id until its token is gone.
             try db.run("DELETE FROM watches WHERE deleted_at < ? AND header_version = 0", cutoff)
-            for table in ["ideas", "reminders", "issues", "chats"] { try db.run("DELETE FROM \(table) WHERE deleted_at < ?", cutoff) }
+            expiredPictures = try db.query("""
+                SELECT t.file FROM blocks t LEFT JOIN pages p ON p.id = t.page_id
+                LEFT JOIN chapters c ON c.id = p.chapter_id LEFT JOIN books b ON b.id = c.book_id
+                WHERE t.file IS NOT NULL AND (t.deleted_at < ? OR p.deleted_at < ? OR c.deleted_at < ? OR b.deleted_at < ?)
+                """, cutoff, cutoff, cutoff, cutoff) { $0.text(0) }
+            for table in ["ideas", "reminders", "issues", "chats", "books", "chapters", "pages", "blocks"] { try db.run("DELETE FROM \(table) WHERE deleted_at < ?", cutoff) }
             try db.run("DELETE FROM alerts WHERE (seen = 1 OR silent = 1) AND id NOT IN (SELECT id FROM alerts ORDER BY created_at DESC, id DESC LIMIT ?)", Self.unreadLimit)
             try db.run("DELETE FROM samples WHERE at < ?", now.addingTimeInterval(-90 * 86400))
             try db.run("DELETE FROM received WHERE at < ?", cutoff)
@@ -434,35 +449,38 @@ public final class Store {
             try loadChats()
         }
         // Only once the rows are really gone, so a failed write never orphans a recording.
-        if done != nil { removeDiscardedRecordings() }
+        if done != nil {
+            removeDiscardedRecordings()
+            for name in expiredPictures { Pictures.remove(name, in: home.notebook) }
+        }
     }
 
     // MARK: Search
 
     public struct Hits: Hashable, Sendable {
         public var ideas: Set<Int> = [], issues: Set<Int> = [], reminders: Set<Int> = []
+        public var corrections: [String: [String]] = [:]
     }
 
     nonisolated static func words(_ text: String) -> [String] { text.split { !$0.isLetter && !$0.isNumber }.map(String.init) }
 
-    /// Quoted, so punctuation such as "-" or "*" is looked for instead of being read as a search operator.
-    nonisolated static func matchQuery(words: [String]) -> String? { words.isEmpty ? nil : words.map { "\"\($0)\"*" }.joined(separator: " ") }
-
     /// Finds items containing every word, matching the start of words: "quiz pre" finds "preload the quiz".
     /// nil means there was nothing to search for.
-    public func search(_ text: String) -> Hits? {
+    public func search(_ text: String, corrections supplied: [String: [String]]? = nil) -> Hits? {
         let words = Self.words(text)
         guard !words.isEmpty else { return nil }
-        var hits = found(words)
+        let changes = supplied ?? corrections(words)
+        var hits = found(words, changes)
+        hits.corrections = changes
         // Task keys such as "ME-12" are built from two columns, so the index does not know them. The number is what
         // counts: all keys in a project start with the same letters, so those alone would list every task.
         for i in words.indices.filter({ words[$0].allSatisfy(\.isNumber) }).prefix(3) {
             var rest = words
             rest.remove(at: i)
-            let withRest = rest.isEmpty ? nil : found(rest).issues
+            let withRest = rest.isEmpty ? nil : found(rest, changes).issues
             // In "me-12 login" the "me" belongs to the key, in "meeting 12" it is a word like any other.
             let letters = i > 0 ? rest.remove(at: i - 1).uppercased() : nil
-            let withoutLetters = rest.isEmpty ? nil : found(rest).issues
+            let withoutLetters = rest.isEmpty ? nil : found(rest, changes).issues
             for issue in issues {
                 let key = issue.key.split(separator: "-")
                 guard key.count == 2, key[1].hasPrefix(words[i]) else { continue }
@@ -475,19 +493,19 @@ public final class Store {
     }
 
     /// Everything with these words in it, each matching the start of a word. Somebody's name counts like a word of their tasks.
-    private func found(_ words: [String]) -> Hits {
-        var hits = indexed(words)
+    private func found(_ words: [String], _ changes: [String: [String]]) -> Hits {
+        var hits = indexed(words, changes)
         for (person, rest) in people(in: words) {
-            let others = rest.isEmpty ? nil : indexed(rest).issues
+            let others = rest.isEmpty ? nil : indexed(rest, changes).issues
             hits.issues.formUnion(issues.filter { $0.person == person && others?.contains($0.id) ?? true }.map(\.id))
         }
         return hits
     }
 
     /// What the full-text index finds for these words, each matching the start of a word.
-    private func indexed(_ words: [String]) -> Hits {
+    private func indexed(_ words: [String], _ changes: [String: [String]]) -> Hits {
         var hits = Hits()
-        guard let query = Self.matchQuery(words: words) else { return hits }
+        guard let query = SearchIndex.query(words, changes) else { return hits }
         for row in (try? db.query("SELECT rowid FROM search WHERE search MATCH ? AND rowid % 4 < 3", query, map: { $0.int(0) })) ?? [] {
             switch row % 4 {
             case 0: hits.ideas.insert(row / 4)

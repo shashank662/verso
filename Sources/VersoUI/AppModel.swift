@@ -20,7 +20,7 @@ struct Toast: Equatable, Identifiable {
 @MainActor @Observable
 public final class AppModel {
     enum Tab: String, CaseIterable, Identifiable {
-        case ideas, tasks, reminders, calendar, watch, done, ask
+        case ideas, tasks, reminders, calendar, watch, notebook, done, ask
         var id: Self { self }
         var title: String { rawValue.capitalized }
     }
@@ -35,26 +35,44 @@ public final class AppModel {
     let events: EventBook
     let daysOff: DayOffDesk
     private(set) var pins: PinDesk?
+    let notebook: NotebookDesk
     let phone: PhoneDesk
     let player = Player()
 
-    var tab = Tab.ideas { didSet { if tab != oldValue { clearNotice(); tabChanged() } } }
+    var tab = Tab.ideas { didSet { if tab != oldValue { notebook.dismissOverlays(); clearNotice(); tabChanged() } } }
     /// The tabs in the user's own order. Asking is left out where there is nobody to ask.
-    var tabs: [Tab] {
-        var seen: Set<Tab> = ask.isAvailable ? [] : [.ask]
-        if !calendars.showsPage { seen.insert(.calendar) }
+    var availableTabs: [Tab] {
+        tabOrder.filter { ($0 != .ask || ask.isAvailable) && ($0 != .calendar || calendars.showsPage) }
+    }
+    private var tabOrder: [Tab] {
+        var seen: Set<Tab> = []
         var order = prefs.tabs.compactMap(Tab.init)
         if !order.contains(.calendar), let index = order.firstIndex(of: .reminders) { order.insert(.calendar, at: index + 1) }
+        if !order.contains(.notebook), let index = order.firstIndex(of: .watch) { order.insert(.notebook, at: index + 1) }
         return (order + Tab.allCases).filter { seen.insert($0).inserted }
+    }
+    var tabs: [Tab] {
+        let visible = availableTabs.filter { !prefs.hiddenTabs.contains($0.rawValue) }
+        return visible.isEmpty ? [.ideas] : visible
+    }
+
+    func showTab(_ item: Tab, visible: Bool) {
+        guard visible || tabs.count > 1 else { return }
+        var hidden = prefs.hiddenTabs
+        for shown in tabs { hidden.remove(shown.rawValue) }
+        if visible { hidden.remove(item.rawValue) } else { hidden.insert(item.rawValue) }
+        prefs.hiddenTabs = hidden
+        if !visible, tab == item { flush(); tab = tabs.first ?? .ideas }
     }
     /// Puts the tabs into another order.
     func arrange(_ order: [Tab]) {
-        // One that is hidden right now keeps its place at the end.
-        let names = (order + Tab.allCases.filter { !order.contains($0) }).map(\.rawValue)
+        // Reorder only visible slots. Hidden tabs retain their old position.
+        var visible = order.makeIterator()
+        let names = tabOrder.map { tab in (order.contains(tab) ? visible.next() ?? tab : tab).rawValue }
         if names != prefs.tabs { prefs.tabs = names == Tab.allCases.map(\.rawValue) ? [] : names }
     }
     /// The panel can be seen. Its views also exist shortly before it opens and for a while after it was closed.
-    var isOpen = false { didSet { if !isOpen { events.revealed = false; stopRecordingShortcut(); clearNotice() } } }
+    var isOpen = false { didSet { if !isOpen { notebook.dismissOverlays(); events.revealed = false; stopRecordingShortcut(); clearNotice() } } }
     /// How many more things there are to say after the one in the speech bubble.
     var notesWaiting = 0
     var watchPage = WatchPage.list { didSet { if watchPage != oldValue { clearNotice() } } }
@@ -62,9 +80,9 @@ public final class AppModel {
     var issueFilter = Filter<IssueGroup>()
     var reminderFilter = Filter<ReminderGroup>()
     var watchFilter = Filter<WatchGroup>()
-    var isSearching = false { didSet { if isSearching != oldValue { clearNotice() } } }
+    var isSearching = false { didSet { if isSearching != oldValue { notebook.dismissOverlays(); clearNotice() } } }
     var searchText = ""
-    var showsSettings = false { didSet { if showsSettings != oldValue { clearNotice() } } }
+    var showsSettings = false { didSet { if showsSettings != oldValue { notebook.dismissOverlays(); clearNotice() } } }
     /// Opening a task takes the keyboard away from the board first. Left to itself, macOS would pass it on to the task's
     /// title, and reading a task would turn into editing it.
     var openIssue: Int? { didSet { if openIssue != nil, oldValue != openIssue { Keyboard.rest() } } }
@@ -124,7 +142,7 @@ public final class AppModel {
         if events.isNotice(toast?.id) { toastTimer?.cancel(); toast = nil }
     }
     /// A reply field or buttons sit at the bottom of the page. What is said there stands above them.
-    var hasBar: Bool { !showsSettings && !isSearching && (tab == .ask ? ask.open != nil : tab == .watch && editingWatch != nil) }
+    var hasBar: Bool { !showsSettings && !isSearching && (tab == .ask ? ask.open != nil : tab == .watch && editingWatch != nil || tab == .notebook && notebook.inBooks) }
     /// Used for every "in 5 minutes" and "late by 2 days" on screen. Moves only while something is showing.
     var now = Date.now
     var accent = Accent()
@@ -198,8 +216,9 @@ public final class AppModel {
     /// Saved early when the window closes or the app quits, and kept until saving works.
     @ObservationIgnored var unsaved: [String: Unsaved] = [:]
 
-    init(store: Store, engine: WatchEngine, prefs: Preferences, voice: VoiceDesk, ask: AskDesk, phone: PhoneDesk) {
+    init(store: Store, engine: WatchEngine, prefs: Preferences, voice: VoiceDesk, ask: AskDesk, phone: PhoneDesk, board: NSPasteboard = NSPasteboard(name: .init("verso-\(UUID())"))) {
         (self.store, self.engine, self.prefs, self.voice, self.ask, self.phone) = (store, engine, prefs, voice, ask, phone)
+        notebook = NotebookDesk(store, board: board)
         calendars = CalendarDesk(store: store, prefs: prefs)
         events = EventBook(calendars, prefs, store)
         daysOff = DayOffDesk(store, prefs, engine.secrets)
@@ -212,6 +231,7 @@ public final class AppModel {
         }
         // What somebody put first is what they want to see first.
         tab = tabs.first ?? .ideas
+        notebook.model = self
         ask.draftChanged = { [weak self] in self?.saveDraftsSoon() }
         events.draftChanged = { [weak self] in self?.saveDraftsSoon() }
         ask.retrying = { [weak phone] in phone?.retrying($0) }
@@ -304,11 +324,11 @@ public final class AppModel {
         return false
     }
 
-    func say(_ text: String, deletedWatch: Int? = nil, undo: (@MainActor () -> Void)? = nil) {
+    func say(_ text: String, deletedWatch: Int? = nil, undoTime: Duration = Toast.undoTime, undo: (@MainActor () -> Void)? = nil) {
         toast = Toast(text: text, undo: undo, deletedWatch: deletedWatch)
         toastTimer?.cancel()
         toastTimer = Task {
-            try? await Task.sleep(for: undo == nil ? .seconds(3) : Toast.undoTime)
+            try? await Task.sleep(for: undo == nil ? .seconds(3) : undoTime)
             if !Task.isCancelled { toast = nil }
         }
     }
@@ -329,7 +349,7 @@ public final class AppModel {
 
     func show(_ tab: Tab) {
         flush()
-        self.tab = tabs.contains(tab) ? tab : tabs.first ?? .ideas
+        self.tab = availableTabs.contains(tab) ? tab : tabs.first ?? .ideas
         showsSettings = false
         isSearching = false
         focusRequest += 1
@@ -346,7 +366,7 @@ public final class AppModel {
         case .tasks: store.issues.count { $0.completedAt == nil }
         case .reminders: store.reminders.count
         case .watch: store.unreadAlerts(butOf: waitingWatches)
-        case .done, .calendar: 0
+        case .done, .calendar, .notebook: 0
         case .ask: store.chats.count { $0.isUnread }
         }
     }
@@ -597,9 +617,7 @@ public final class AppModel {
     }
 
     func copy(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        say("Copied")
+        notebook.put(text)
     }
 
     // MARK: Watches

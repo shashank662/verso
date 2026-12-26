@@ -1,0 +1,523 @@
+import AppKit
+import Testing
+@testable import VersoCore
+@testable import VersoUI
+
+@MainActor
+final class NotebookDeskTests {
+    private let home = Home(root: FileManager.default.temporaryDirectory.appending(path: "notebook-\(UUID())", directoryHint: .isDirectory))
+    private let board = NSPasteboard(name: .init("verso-test-\(UUID())"))
+    private let model: AppModel, store: Store, desk: NotebookDesk
+
+    private struct NoPhone: PhoneLine {
+        func send(_ message: PhoneMessage, with access: PhoneAccess) async -> PhoneOutcome {
+            Testing.Issue.record("A copy must stay on the Mac")
+            return .delivered
+        }
+    }
+
+    init() async throws {
+        store = try Store(home: home)
+        let prefs = Preferences(store: store), secrets = MemorySecrets()
+        let engine = WatchEngine(store: store, checker: Checker(wispr: home.root, mail: NoMail()), secrets: secrets)
+        model = AppModel(store: store, engine: engine, prefs: prefs, voice: VoiceDesk(store: store, prefs: prefs),
+                         ask: AskDesk(store: store, prefs: prefs, line: DeadLine()),
+                         phone: PhoneDesk(line: NoPhone(), secrets: secrets, saved: store.setting, save: store.set), board: board)
+        desk = model.notebook
+        desk.origin = { ("Writer", "test.writer") }
+        desk.permission = { .alwaysAllow }
+        desk.start()
+        await desk.ready()
+    }
+
+    isolated deinit {
+        desk.stop()
+        board.releaseGlobally()
+        try? FileManager.default.removeItem(at: home.root)
+    }
+
+    @Test func previewsJoinShellContinuationsButKeepLiteralBackslashes() {
+        #expect("kubectl \\\n  get \\\r\npods\\\r-n staging".oneLine == "kubectl get pods -n staging")
+        #expect("one\\two\nthree\\".oneLine == "one\\two three\\")
+    }
+
+    @Test func tabOrderAndVisibility() {
+        model.prefs.tabs = ["done", "watch", "ideas", "tasks", "watch"]
+        #expect(model.tabs.prefix(3) == [.done, .watch, .notebook])
+        #expect(model.count(of: .notebook) == 0)
+        for tab in model.tabs.dropFirst() { model.showTab(tab, visible: false) }
+        model.showTab(.done, visible: false)
+        #expect(model.tabs == [.done])
+        model.show(.notebook)
+        #expect(model.tab == .notebook && model.tabs == [.done])
+        model.showTab(.notebook, visible: true)
+        #expect(model.tabs == [.done, .notebook])
+        #expect(Preferences(store: store).hiddenTabs == model.prefs.hiddenTabs)
+    }
+
+    @Test func hiddenTabKeepsItsSlotWhenOthersMove() {
+        model.prefs.tabs = ["ideas", "notebook", "tasks", "watch"]
+        model.showTab(.notebook, visible: false)
+        var order = model.tabs
+        order.swapAt(0, 1)
+        model.arrange(order)
+        model.showTab(.notebook, visible: true)
+        #expect(model.tabs.prefix(3) == [.tasks, .notebook, .ideas])
+    }
+
+    @Test func navigateAwayFromAPictureOrFiling() throws {
+        let page = try desk.newPage(in: nil, book: nil)
+        desk.preview = .clip(1)
+        desk.destination = .clip(2)
+        try desk.open(.page(page))
+        #expect(desk.preview == nil && desk.destination == nil)
+        desk.destination = .clip(3)
+        model.show(.ideas)
+        #expect(desk.destination == nil)
+        model.show(.notebook)
+        desk.preview = .clip(4)
+        model.isSearching = true
+        #expect(desk.preview == nil)
+    }
+
+    @Test func optionsAndPauseSurviveRestart() async throws {
+        #expect(!desk.options.enabled && desk.options.readsPictures && desk.options.limits == Clips.Limits())
+        #expect(desk.watch.timer == nil && desk.options.ids == ["com.apple.passwords", "com.apple.keychainaccess"])
+        desk.change { $0.enabled = true; $0.days = 0; $0.count = 50; $0.readsPictures = false }
+        desk.exclude("Test.Writer", name: "Writer")
+        let now = Date.now
+        desk.pause(now: now)
+        #expect(desk.watch.state == .paused(until: now + 3600))
+        let again = NotebookDesk(store, board: board)
+        again.permission = { .alwaysAllow }
+        again.start()
+        await again.ready()
+        defer { again.stop() }
+        #expect(again.options == desk.options && again.watch.state == desk.watch.state && again.watch.timer == nil)
+        again.resume()
+        #expect(again.watch.state == .watching && again.options.limits == Clips.Limits(days: nil, count: 50))
+    }
+
+    @Test func stopEvenIfTheSettingCannotBeSavedYet() throws {
+        desk.change { $0.enabled = true }
+        try store.db.execute("PRAGMA query_only = ON")
+        desk.pause()
+        #expect(desk.watch.timer == nil && store.problem != nil)
+        desk.change { $0.enabled = false }
+        #expect(!desk.options.enabled && desk.watch.state == .off)
+        try store.db.execute("PRAGMA query_only = OFF")
+        model.flush()
+        #expect(!NotebookDesk(store, board: board).options.enabled)
+    }
+
+    @Test func excludeKeysFromTheWatchButLeaveHandwrittenPinsAlone() async throws {
+        let text = "example ghp_" + String(repeating: "X", count: 36)
+        desk.change { $0.enabled = true }
+        board.clearContents()
+        board.setString(text, forType: .string)
+        desk.watch.poll()
+        await desk.watch.pending?.value
+        await desk.saving?.value
+        let clips = try #require(desk.clips)
+        #expect(try await clips.list().isEmpty)
+        #expect(try await store.searchNotebook("example", clips: clips).hits.isEmpty)
+        let pin = try store.addBlock(to: nil, body: text)
+        #expect(try store.block(pin)?.body == text)
+    }
+
+    @Test func keepingCopiesAndExclusions() async throws {
+        let clips = try #require(desk.clips)
+        desk.change { $0.enabled = true }
+        desk.exclude("test.writer", name: "Writer")
+        board.clearContents()
+        board.setString("hidden", forType: .string)
+        desk.watch.poll()
+        await desk.watch.pending?.value
+        await desk.saving?.value
+        #expect(try await clips.list().isEmpty)
+        desk.change { $0.excluded["test.writer"] = nil }
+        board.clearContents()
+        board.setString("kubectl rollout restart deploy/web", forType: .string)
+        desk.watch.poll()
+        await desk.watch.pending?.value
+        await desk.saving?.value
+        let copy = try #require(try await clips.list().first)
+        #expect(copy.language == "shell" && copy.app == "Writer")
+        try await clips.setLanguage(.swift, for: copy.id)
+        #expect(try await store.searchNotebook("swift", clips: clips).hits.first?.id == .clip(copy.id))
+        try await clips.setLanguage(nil, for: copy.id)
+        #expect(try await clips.clip(copy.id)?.kind == .text)
+        model.copy("own text")
+        await desk.putting?.value
+        desk.watch.poll()
+        await desk.watch.pending?.value
+        await desk.saving?.value
+        #expect(try await clips.list().map(\.id) == [copy.id])
+        #expect(board.string(forType: .string) == "own text")
+        desk.present = { false }
+        model.copy("hidden on lock")
+        #expect(board.string(forType: .string) == "own text")
+    }
+
+    @Test func openOnlyWebLinksAndOnlyWhenHere() async throws {
+        let clips = try #require(desk.clips)
+        let url = "https://example.org/" + String(repeating: "a", count: 240)
+        let good = try await clips.add(kind: .link, text: url)
+        let bad = try await clips.add(text: "file:///private/tmp/example")
+        var opened: URL?
+        model.browse = { opened = $0 }
+        await #expect(throws: CheckProblem.self) { try await self.desk.openLink(.clip(bad.id)) }
+        #expect(opened == nil)
+        try await desk.openLink(.clip(good.id))
+        #expect(opened?.absoluteString == url)
+        desk.present = { false }
+        try await desk.copy(.clip(good.id))
+        #expect(board.string(forType: .string) == nil)
+    }
+
+    @Test func pruneOnChangeAndOnTheNextHour() async throws {
+        let clips = try #require(desk.clips)
+        let now = Date.now
+        try await clips.add(text: "yesterday", now: now - 86401)
+        desk.change { $0.days = 1 }
+        await desk.pruning?.value
+        #expect(try await clips.list().isEmpty)
+        try await clips.add(text: "still here", now: now)
+        desk.prune(now: now + 86401)
+        await desk.pruning?.value
+        #expect(try await clips.list().isEmpty)
+    }
+
+    @Test func aChangedPageSurvivesFailedFiling() throws {
+        let id = try desk.newPage(in: nil, book: nil)
+        let original = try #require(try store.page(id))
+        try store.setPagePinned(id, true)
+        try desk.discardUnusedPage(original)
+        #expect(try store.page(id)?.pinned == true)
+        try store.setPagePinned(id, false)
+        try store.rename(.page(id), to: "Changed", now: original.updatedAt)
+        try desk.discardUnusedPage(original)
+        #expect(try store.page(id)?.title == "Changed")
+        try store.rename(.page(id), to: original.title, now: original.updatedAt + 1)
+        try desk.discardUnusedPage(original)
+        #expect(try store.page(id) != nil)
+        let block = try store.addBlock(to: id, body: "keep", now: original.updatedAt)
+        try desk.discardUnusedPage(original)
+        #expect(try store.block(block)?.body == "keep")
+    }
+
+    @Test func quitMustAskWhenATitleCannotBeSaved() throws {
+        let page = try desk.newPage(in: nil, book: nil)
+        let title = String(repeating: "x", count: 4097)
+        desk.stage(title, for: .page(page))
+        model.flush()
+        #expect(desk.hasUnsavedEdit && model.unsaved[NotebookItem.page(page).key]?.text == title)
+        desk.stage("Short", for: .page(page))
+        model.flush()
+        #expect(!desk.hasUnsavedEdit)
+    }
+
+    @Test func failedFilingLeavesNoEmptyPageOrEditor() async throws {
+        let clips = try #require(desk.clips)
+        let copy = try await clips.add(text: "File me")
+        let book = try store.addBook("Guide")
+        let chapter = try store.addChapter("Notes", to: book)
+        try desk.open(.chapter(chapter))
+        desk.destination = .clip(copy.id)
+        try await clips.delete(copy.id)
+        await #expect(throws: CheckProblem.self) { try await self.desk.fileOnNewPage(.clip(copy.id)) }
+        #expect(try store.pages(of: chapter).isEmpty)
+        #expect(desk.destination == .clip(copy.id) && desk.editing == nil)
+        let next = try await clips.add(text: "Try again")
+        desk.destination = .clip(next.id)
+        try await desk.fileOnNewPage(.clip(next.id))
+        let page = try #require(desk.pageID)
+        #expect(try store.blocks(of: page).first?.body == next.text)
+        #expect(desk.destination == nil && desk.editing == .page(page))
+    }
+
+    @Test func onlyLoosePinsCanBeDeletedFromTheClipboard() throws {
+        let page = try desk.newPage(in: nil, book: nil)
+        try store.setPagePinned(page, true)
+        let loose = try store.addBlock(to: nil, body: "Loose")
+        try store.addBlock(to: page, body: "Filed", pinned: true)
+        let pins = try store.pins()
+        #expect(pins.count == 3 && pins.filter { !$0.inBook }.map(\.id) == [.block(loose)])
+    }
+
+    @Test func undoAndFiling() async throws {
+        let clips = try #require(desk.clips)
+        let copy = try await clips.add(text: "a sentence")
+        try await desk.removeCopy(copy.id)
+        #expect(try await clips.list().isEmpty)
+        let previous = clips.version
+        model.undo()
+        await desk.undoing?.value
+        #expect(clips.version > previous)
+        try await desk.file(.clip(copy.id), to: nil)
+        let id = try #require(try store.pins().first?.id)
+        #expect(try await clips.list().isEmpty)
+        try await desk.file(.item(id), to: nil)
+        let returned = try #require(try await clips.list().first)
+        #expect(returned.text == copy.text)
+        let page = try desk.newPage(in: nil, book: nil)
+        try await desk.file(.clip(returned.id), to: page)
+        try store.setPagePinned(page, true)
+        try await clips.add(text: "gone")
+        await desk.clear()
+        #expect(try await clips.list().isEmpty)
+        #expect(try store.blocks(of: page).first?.body == copy.text && store.pins().first?.id == .page(page))
+        desk.remove(.page(page))
+        #expect(try store.page(page) == nil)
+        model.undo()
+        #expect(try store.page(page)?.pinned == true)
+    }
+
+    @Test func sqlitePreviewAndLaterPartsReassembleTheOriginalScalars() async throws {
+        let page = try desk.newPage(in: nil, book: nil)
+        for cluster in ["e\u{301}", "👩‍👩‍👧‍👦", "\r\n"] {
+            let pad = String(repeating: "x", count: NotebookText.size - 1)
+            let original = pad + cluster + pad + cluster + "end"
+            let id = try store.addBlock(to: page, body: original)
+            let previews = try await Store.blockPreviews(in: home, page: page, limit: 10, through: nil)
+            let preview = try #require(previews.first { $0.id == id })
+            var joined = NotebookText(preview.body).part
+            var full = NotebookText(original)
+            #expect(joined == pad)
+            while full.hasNext { full.next(); joined += full.part }
+            #expect(joined.utf8.elementsEqual(original.utf8))
+            full.previous()
+            #expect(full.whole.utf8.elementsEqual(original.utf8))
+        }
+    }
+
+    @Test func typingAtAPortionBoundaryKeepsKeystrokesInOrder() {
+        let first = String(repeating: "a", count: NotebookText.size)
+        var text = NotebookText(first + "rest")
+        text.replace(text.part + "B")
+        text.replace(text.part + "C")
+        #expect(text.whole == first + "BCrest")
+        text.replace(String(repeating: "x", count: Copied.textLimit))
+        #expect(text.part.count == NotebookText.size && text.whole.hasSuffix("xrest"))
+    }
+
+    @Test func editingOnePartOfAMegabyteKeepsBothEnds() throws {
+        let first = String(repeating: "x", count: NotebookText.size)
+        let rest = String(repeating: "y", count: Copied.textLimit - first.utf8.count - 4)
+        var text = NotebookText(first + "🌻" + rest)
+        #expect(text.part == first && !text.hasPrevious && text.hasNext)
+        text.next()
+        #expect(text.part.first == "🌻" && text.part.count == NotebookText.size)
+        text.replace("edited")
+        text.previous()
+        #expect(text.part == first && text.whole == first + "edited" + rest.dropFirst(NotebookText.size - 1))
+        text.next()
+        #expect(text.part.hasPrefix("edited") && text.part.count == NotebookText.size)
+    }
+
+    @Test func blankTitlesAndUnchangedEditsLeaveTheOriginalAlone() throws {
+        let page = try desk.newPage(in: nil, book: nil)
+        let block = try store.addBlock(to: page, body: "hello")
+        let version = store.notebookVersion
+        for title in ["New page", "   \n"] {
+            desk.edit(.page(page))
+            desk.stage(title, for: .page(page))
+            #expect(desk.finishEditing())
+        }
+        desk.edit(.block(block))
+        desk.stage("hello", for: .block(block))
+        #expect(desk.finishEditing())
+        #expect(try store.page(page)?.title == "New page" && store.notebookVersion == version)
+        #expect(model.unsaved.isEmpty)
+    }
+
+    @Test func typingSurvivesAStorageFailure() throws {
+        let page = try desk.newPage(in: nil, book: nil)
+        desk.add(to: page, code: true)
+        let id = try #require(try store.blocks(of: page).first?.id)
+        let item = NotebookItem.block(id)
+        desk.stage("   let count = 2\n", for: item)
+        try store.db.execute("PRAGMA query_only = ON")
+        model.flush()
+        #expect(store.problem != nil && model.unsaved[item.key]?.text == "   let count = 2\n")
+        #expect(!desk.finishEditing() && desk.editing == item && desk.hasUnsavedEdit)
+        try store.db.execute("PRAGMA query_only = OFF")
+        model.flush()
+        #expect(!desk.hasUnsavedEdit)
+        #expect(try store.block(id)?.body == "   let count = 2\n")
+        desk.stage("cancel", for: item)
+        desk.finishEditing(cancel: true)
+        model.flush()
+        desk.language(.swift, for: id)
+        #expect(try store.block(id)?.body == "   let count = 2\n" && store.block(id)?.language == "swift")
+    }
+
+    @Test func keepTheSameCopyWhileTheClipboardChangesAndIgnoreALateAnswer() async throws {
+        let clips = try #require(desk.clips), search = desk.search
+        model.isOpen = true
+        let first = try await clips.add(text: "word first", now: .now - 2)
+        try await clips.add(text: "word second", now: .now - 1)
+        try await clips.add(text: "word third")
+        await search.find(desk.request("word"), in: desk)
+        search.step(2)
+        let chosen = try #require(search.hits.last?.id)
+        #expect(chosen == .clip(first.id))
+        try await clips.recopy(first.id)
+        let refresh = try #require(desk.request("word"))
+        await search.find(refresh, home: home) { text in
+            #expect(search.shows(refresh) && search.hits.count == 3 && search.selected == 2)
+            return try await store.searchNotebook(text, clips: clips)
+        }
+        #expect(search.selected == 0 && search.hits.first?.id == chosen)
+        await search.find(desk.request("first"), home: home) { text in
+            let late = try await store.searchNotebook(text, clips: clips)
+            await search.find(desk.request("second"), in: desk)
+            return late
+        }
+        #expect(search.shows(desk.request("second")) && search.hits.map(\.preview) == ["word second"])
+    }
+
+    @Test func reorderAcrossTheEndOfALoadedPortionAndDropOnEitherHalf() throws {
+        let books = try (0..<4).map { try store.addBook("Book \($0)") }
+        let chapters = try (0..<4).map { try store.addChapter("Chapter \($0)", to: books[0]) }
+        let pages = try (0..<4).map { try store.addPage("Page \($0)", to: chapters[0]) }
+        let blocks = try (0..<4).map { try store.addBlock(to: pages[0], body: "Block \($0)") }
+        for rows in [books.map(NotebookItem.book), chapters.map(NotebookItem.chapter),
+                     pages.map(NotebookItem.page), blocks.map(NotebookItem.block)] {
+            desk.move(rows[1], down: true)
+            #expect(try store.neighbour(of: rows[1], following: true) == rows[3])
+            #expect(desk.drop(desk.beginDrag(rows[1]), on: rows[3], parent: nil, after: true))
+            #expect(try store.neighbour(of: rows[3], following: true) == rows[1])
+            #expect(desk.drop(desk.beginDrag(rows[1]), on: rows[0], parent: nil))
+            #expect(try store.neighbour(of: rows[1], following: true) == rows[0])
+            desk.move(rows[0], down: false)
+            #expect(try store.neighbour(of: rows[0], following: false) == nil)
+        }
+    }
+
+    @Test func reorderDragsDoNotOfferOrAcceptPlainText() {
+        let provider = desk.dragProvider(.page(1))
+        let external = NSItemProvider(object: "a note" as NSString)
+        let type = NotebookDesk.dragType.identifier
+        #expect(NotebookDesk.dragType.isDeclared, "or macOS never delivers it")
+        #expect(provider.hasItemConformingToTypeIdentifier(type))
+        #expect(!provider.hasItemConformingToTypeIdentifier("public.plain-text"))
+        #expect(!external.hasItemConformingToTypeIdentifier(type))
+    }
+
+    @Test func movingAndFinding() async throws {
+        let book = try store.addBook("Recipes"), chapter = try store.addChapter("Summer", to: book)
+        let a = try store.addPage("Salad", to: chapter), b = try store.addPage("Juice", to: chapter)
+        let other = try store.addChapter("Autumn", to: book)
+        desk.move(.page(a), down: true)
+        #expect(try store.pages(of: chapter).map(\.id) == [b, a])
+        let token = desk.beginDrag(.page(b))
+        #expect(!desk.drop("stranger", on: .chapter(other), parent: book))
+        #expect(desk.drop(token, on: .chapter(other), parent: book))
+        #expect(!desk.drop(token, on: .chapter(chapter), parent: book))
+        #expect(try await Store.contents(in: home, book: book, offset: 0).compactMap(\.page?.id) == [a, b])
+        #expect(try await Store.destinations(in: home, matching: "jui").map(\.id) == [b])
+        #expect(try await Store.destinations(in: home, matching: "").count == 2)
+        let block = try store.addBlock(to: b, body: "Strawberries and cream", pinned: true)
+        model.isOpen = true
+        let search = desk.search
+        await search.find(desk.request("strawberires"), in: desk)
+        let hit = try #require(search.hits.first)
+        #expect(search.corrected == "strawberries" && search.location(hit) == "Recipes, Autumn")
+        #expect(hit.id == .item(.block(block)))
+        try desk.open(.block(block))
+        #expect(desk.pageID == b && desk.chapterID == other && desk.bookID == book)
+        #expect(!search.shows(desk.request("carrots")))
+        await search.find(nil, in: desk)
+        #expect(search.hits.isEmpty && search.completed == nil)
+    }
+
+    @Test func resumeUnreadPicturesAfterLowPowerAndFinishBlankOnes() async throws {
+        let clips = try #require(desk.clips)
+        let data = try encode([draw(12, 16)], as: "public.png")
+        desk.words = PictureWords(lowPower: { true }, recognise: { _ in Testing.Issue.record("Read on low power"); return "" })
+        desk.change { $0.enabled = true }
+        desk.receive(try #require(Copied(picture: data)))
+        await desk.saving?.value
+        await desk.reading?.value
+        let clip = try #require(try await clips.list().first)
+        #expect(clip.needsWords)
+        try await desk.file(.clip(clip.id), to: nil)
+        await desk.reading?.value
+        #expect(try store.unreadPictures().count == 1)
+        let next = try await clips.add(kind: .image, picture: data, needsWords: true)
+        let reopened = try await Clips(home: home)
+        #expect(try await reopened.unreadPictures() == [next.id])
+        desk.words = PictureWords(lowPower: { false }, recognise: { _ in "" })
+        desk.readPictures()
+        await desk.reading?.value
+        #expect(try await clips.unreadPictures().isEmpty)
+        #expect(try store.unreadPictures().isEmpty)
+        desk.words = PictureWords(lowPower: { false }, recognise: { _ in Testing.Issue.record("Read twice"); return "" })
+        desk.readPictures()
+        await desk.reading?.value
+    }
+
+    @Test func clipboardCanStartOnDemandAfterACarefulLaunch() async throws {
+        let other = NotebookDesk(store, board: board)
+        other.permission = { .alwaysAllow }
+        defer { other.stop() }
+        other.change { $0.enabled = true }
+        await other.ready()
+        #expect(other.clips != nil && other.watch.state == .watching)
+    }
+
+    @Test func ordinaryCopiesCanTravelAndNotebookCopiesStayHere() async throws {
+        var flags: [NSPasteboard.ContentsOptions] = []
+        desk.watch.prepare = { [board] options in flags.append(options); board.prepareForNewContents(with: options) }
+        model.copy("Ask answer")
+        await desk.putting?.value
+        #expect(board.types?.contains(PasteReader.marker) == true)
+        let id = try store.addBlock(to: nil, body: "pin")
+        try await desk.copy(.item(.block(id)))
+        #expect(flags == [[], .currentHostOnly])
+    }
+
+    @Test func pastePictureReadsTheFileAndWatchingOnlyKeepsItsName() async throws {
+        let url = home.root.appending(path: "view.png")
+        let real = try encode([draw(120, 40)], as: "public.png")
+        try real.write(to: url)
+        let item = NSPasteboardItem()
+        item.setString(url.absoluteString, forType: .fileURL)
+        item.setData(try encode([draw(16, 16)], as: "public.png"), forType: .png)
+        desk.change { $0.enabled = true }
+        board.clearContents()
+        board.writeObjects([item])
+        desk.watch.poll()
+        await desk.watch.pending?.value
+        await desk.saving?.value
+        #expect(try await desk.clips?.list().first?.text == "view.png")
+        #expect(await desk.watch.picture(excluding: [])?.picture == real)
+        try FileManager.default.removeItem(at: url)
+        #expect(await desk.watch.picture(excluding: []) == nil)
+    }
+
+    @Test func picturesAndPrivatePaste() async throws {
+        let data = try encode([draw(120, 40)], as: "public.png")
+        let item = NSPasteboardItem()
+        item.setData(data, forType: .png)
+        item.setString("", forType: .init("org.nspasteboard.ConcealedType"))
+        board.clearContents()
+        board.writeObjects([item])
+        #expect(await desk.watch.picture(excluding: []) == nil)
+        let url = home.root.appending(path: "a.png")
+        try data.write(to: url)
+        #expect(await NotebookDesk.decode(url)?.width == 120)
+        #expect(await NotebookPicture.thumbnail(data, 60)?.width == 60)
+        let clips = try #require(desk.clips)
+        desk.words = PictureWords(lowPower: { false }, recognise: { _ in "Visible words" })
+        desk.change { $0.enabled = true }
+        desk.receive(try #require(Copied(picture: data)))
+        await desk.saving?.value
+        await desk.reading?.value
+        let row = try #require(try await clips.list().first)
+        #expect(row.words == "Visible words")
+        try await desk.copy(.clip(row.id))
+        #expect(await desk.watch.picture(excluding: [])?.picture == data)
+    }
+}

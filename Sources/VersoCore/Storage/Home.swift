@@ -5,6 +5,8 @@ import Foundation
 public struct Home: Sendable {
     public let root: URL
     public var database: URL { root.appending(path: "verso.sqlite") }
+    public var clips: URL { root.appending(path: "Clipboard", directoryHint: .isDirectory) }
+    public var notebook: URL { root.appending(path: "Notebook", directoryHint: .isDirectory) }
     public var voice: URL { root.appending(path: "Voice", directoryHint: .isDirectory) }
     public var icon: URL { root.appending(path: "Icon", directoryHint: .isDirectory) }
     public var characters: URL { root.appending(path: "Characters", directoryHint: .isDirectory) }

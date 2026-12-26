@@ -136,6 +136,7 @@ struct HistoryRow: View {
 struct SearchView: View {
     @Bindable var model: AppModel
     @FocusState private var isFocused: Bool
+    @State private var notebook = NotebookSearch()
     @State private var eventResults = EventPage()
     @State private var completed: EventBook.Request?
 
@@ -164,6 +165,10 @@ struct SearchView: View {
             .onExitCommand { model.isSearching = false }
 
             let text = model.searchText.trimmingCharacters(in: .whitespaces)
+            let request = model.notebook.request(text)
+            let current = notebook.shows(request)
+            let pages = current ? notebook.hits : []
+            let changes = current ? notebook.corrections : [:]
             let query = eventQuery
             let ready = query != nil && query == completed
             let sameSearch = query != nil && query?.text == completed?.text
@@ -171,17 +176,20 @@ struct SearchView: View {
             if query != nil && !sameSearch { ProgressView().controlSize(.small) }
             let incomplete = sameSearch && query?.accounts == completed?.accounts && eventResults.incomplete
             if incomplete { Text(EventProblem.tooMany.message).font(Theme.small) }
-            if let hits = store.search(text) {
+            if let hits = store.search(text, corrections: changes) {
                 let ideas = store.ideas.filter { hits.ideas.contains($0.id) }
                 let issues = store.issues.filter { hits.issues.contains($0.id) && $0.completedAt == nil }
                 let reminders = store.reminders.filter { hits.reminders.contains($0.id) }
                 let watches = store.watches.filter { $0.name.localizedCaseInsensitiveContains(text) || $0.labels.contains { $0.localizedCaseInsensitiveContains(text) } }
-                let chats = model.ask.isAvailable ? store.chats(containing: text) : [], done = store.history(search: text, limit: limit)
-                if ideas.isEmpty, issues.isEmpty, reminders.isEmpty, watches.isEmpty, chats.isEmpty, done.isEmpty, events.isEmpty, query == nil || ready {
+                let chats = model.ask.isAvailable ? store.chats(containing: text) : []
+                let done = store.history(search: text, limit: limit, corrections: changes)
+                let correctedItems = !ideas.isEmpty || !issues.isEmpty || !reminders.isEmpty || !done.isEmpty
+                if pages.isEmpty, notebook.failure == nil, current || request == nil, ideas.isEmpty, issues.isEmpty, reminders.isEmpty, watches.isEmpty, chats.isEmpty, done.isEmpty, events.isEmpty, query == nil || ready {
                     EmptyNote(title: "Nothing found", text: "Nothing in here contains “\(text)”.")
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
+                            if correctedItems { Correction(text: current ? notebook.corrected : nil) }
                             group("Ideas", ideas) { idea in result(idea.body.isEmpty ? "Voice note" : idea.body, idea.kind == .voice ? "mic" : "lightbulb", idea.createdAt.formatted(date: .abbreviated, time: .shortened)) { model.ideaFilter = Filter(); model.findIdea = idea.id; model.show(.ideas) } }
                             group("Tasks", issues) { issue in result(issue.title, issue.kind.symbol, "\(issue.key) · \(store.columns.first { $0.id == issue.columnID }?.name ?? "")\(model.hasPeople && !issue.person.isEmpty ? " · \(issue.person)" : "")") { model.openProject(issue.projectID); model.show(.tasks); model.openIssue = issue.id } }
                             group("Reminders", reminders) { reminder in result(reminder.title, "bell", reminder.due?.label(now: model.now, calendar: model.calendar) ?? "No date") { model.reminderFilter = Filter(); model.show(.reminders); model.openReminder = reminder.id; model.findReminder = reminder.id } }
@@ -202,12 +210,21 @@ struct SearchView: View {
                                 model.show(.watch)
                             } }
                             group("Asked", chats) { chat in result(chat.title, "bubble.left", chat.assistant.title) { model.ask.show(chat.id); model.show(.ask) } }
-                            group("Done", done, total: done.count == limit ? store.historyCount(search: text) : nil) { entry in HistoryRow(entry: entry, model: model) }
+                            group("Done", done, total: done.count == limit ? store.historyCount(search: text, corrections: changes) : nil) { entry in HistoryRow(entry: entry, model: model) }
+                            // Late notebook hits must not move a row that is already under the pointer.
+                            if current, let failure = notebook.failure { Text(failure).font(Theme.small) }
+                            if !correctedItems && !pages.isEmpty { Correction(text: notebook.corrected) }
+                            group("Notebook", pages, incomplete: pages.count == limit) { hit in
+                                NotebookResult(desk: model.notebook, search: notebook, hit: hit).padding(.bottom, 5)
+                            }
                         }
                         .padding(.bottom, 40)
                     }
                 }
             } else { EmptyNote(title: "Find anything", text: "Start typing. The beginnings of words are enough: “quiz pre” finds “preload the quiz”.") }
+        }
+        .task(id: model.notebook.request(model.searchText.trimmingCharacters(in: .whitespaces))) {
+            await notebook.find(model.notebook.request(model.searchText.trimmingCharacters(in: .whitespaces)), in: model.notebook, searchEverything: true)
         }
         .task(id: eventQuery) {
             guard let query = eventQuery else { completed = nil; eventResults = EventPage(); return }

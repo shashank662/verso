@@ -80,14 +80,15 @@ extension Store {
     // MARK: Reading
 
     /// Newest first. Pass the last entry shown to get the page after it.
-    public func history(kind: HistoryEntry.Kind? = nil, labels: Set<String> = [], search: String = "", after last: HistoryEntry? = nil, limit: Int = 100) -> [HistoryEntry] {
+    public func history(kind: HistoryEntry.Kind? = nil, labels: Set<String> = [], search: String = "", after last: HistoryEntry? = nil, limit: Int = 100,
+                        corrections supplied: [String: [String]]? = nil) -> [HistoryEntry] {
         var sql = "SELECT id, kind, item_id, title, tag, labels, created_at, done_at, person FROM history WHERE (? IS NULL OR kind = ?)"
         var arguments: [any SQLBindable] = [kind?.rawValue, kind?.rawValue]
         for label in labels.sorted() {
             sql += " AND instr(' ' || labels || ' ', ?) > 0"
             arguments.append(" \(label) ")
         }
-        matchHistory(search, sql: &sql, arguments: &arguments)
+        matchHistory(search, corrections: supplied, sql: &sql, arguments: &arguments)
         if let last {
             sql += " AND (done_at, id) < (?, ?)"
             arguments += [last.doneAt, last.id]
@@ -100,16 +101,17 @@ extension Store {
     }
 
     /// Only needed when the first page of search results is full.
-    public func historyCount(search: String) -> Int? {
+    public func historyCount(search: String, corrections supplied: [String: [String]]? = nil) -> Int? {
         guard !Self.words(search).isEmpty else { return nil }
         var sql = "SELECT COUNT(*) FROM history WHERE 1", arguments: [any SQLBindable] = []
-        matchHistory(search, sql: &sql, arguments: &arguments)
+        matchHistory(search, corrections: supplied, sql: &sql, arguments: &arguments)
         return try? db.query(sql, with: arguments) { $0.int(0) }.first
     }
 
-    private func matchHistory(_ search: String, sql: inout String, arguments: inout [any SQLBindable]) {
+    private func matchHistory(_ search: String, corrections supplied: [String: [String]]?, sql: inout String, arguments: inout [any SQLBindable]) {
         let words = Self.words(search)
-        if let query = Self.matchQuery(words: words) {
+        let changes = supplied ?? corrections(words)
+        if let query = SearchIndex.query(words, changes) {
             // Done keeps a snapshot even after a project is deleted. While the task exists its other words count too.
             let isFound = """
                 (id IN (SELECT rowid / 4 FROM search WHERE search MATCH ? AND rowid % 4 = 3)
@@ -121,7 +123,7 @@ extension Store {
             for (person, rest) in people(in: words) {
                 sql += " OR (person = ?"
                 arguments.append(person)
-                if let query = Self.matchQuery(words: rest) { sql += " AND " + isFound; arguments += [query, query] }
+                if let query = SearchIndex.query(rest, changes) { sql += " AND " + isFound; arguments += [query, query] }
                 sql += ")"
             }
             sql += ")"

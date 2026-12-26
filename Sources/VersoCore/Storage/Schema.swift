@@ -262,7 +262,8 @@ enum Schema {
         ALTER TABLE alerts ADD COLUMN silent INTEGER NOT NULL DEFAULT 0;
         CREATE INDEX alerts_by_watch_date ON alerts (watch_id, created_at DESC, id DESC);
         CREATE INDEX alerts_waiting ON alerts (created_at DESC, id DESC) WHERE seen = 0 AND silent = 0;
-        """
+        """,
+        notebook
     ]
 
     static func version(_ db: Database) throws -> Int {
@@ -295,7 +296,10 @@ enum Schema {
             let expected = try tables("main")
             guard try tables("damaged") == expected else { throw DatabaseError(code: 11, message: "Some tables are missing.") }
             // Insert steps and notes after tasks. Their triggers then pick up all the words.
-            for table in expected where table != "sqlite_sequence" {
+            // The notebook index sees only rows with live parents. Copy parents first.
+            let order = ["books", "chapters", "pages", "blocks"]
+            let sorted = expected.filter { !order.contains($0) } + order.filter(expected.contains)
+            for table in sorted where table != "sqlite_sequence" {
                 try db.run("INSERT INTO main.\(table) SELECT * FROM damaged.\(table) NOT INDEXED")
             }
             try db.execute("""

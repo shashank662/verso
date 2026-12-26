@@ -140,6 +140,17 @@ struct SettingsView: View {
                         .onDisappear { model.ask.showsAssistants = false }
                     }
                 }
+                section("Notebook") { NotebookSettings(desk: model.notebook) }
+                section("Tabs") {
+                    FlowLayout(spacing: 6) {
+                        ForEach(model.availableTabs) { tab in
+                            let shown = model.tabs.contains(tab)
+                            FilterChip(title: tab.title, isOn: shown) { model.showTab(tab, visible: !shown) }
+                                .disabled(shown && model.tabs.count == 1)
+                                .accessibilityLabel("Show " + tab.title)
+                        }
+                    }
+                }
                 section("Shortcuts that work in every app") {
                     ForEach(Shortcut.Action.allCases.filter { $0 != .ask || model.ask.isAvailable }, id: \.self) { action in
                         row(action.title, note: model.shortcutNote(for: action)) { ShortcutField(model: model, action: action) }
@@ -361,7 +372,7 @@ struct LevelRow: View {
     var body: some View {
         let level = value()
         SettingRow(title: title, note: note(level)) {
-            Slider(value: Binding(get: value, set: set), in: range).frame(width: 150).accessibilityLabel(name)
+            Slider(value: Binding { value() } set: { set($0) }, in: range).frame(width: 150).accessibilityLabel(name)
             Text(says(level)).font(Theme.small).monospacedDigit().foregroundStyle(Theme.ink2).frame(width: 38, alignment: .trailing)
         }
     }

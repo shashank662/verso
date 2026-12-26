@@ -446,7 +446,7 @@ public enum GitLab {
         if let seconds = pipeline.duration, seconds > 0, seconds < 90 * 86400 { details.append(Detail("Took", WatchJudge.duration(seconds))) }
         var alert = AlertDraft(title: "", body: title, details: details, link: pipeline.path.map { root + $0 })
         let name = WatchJudge.clip(project, to: 60)
-        let verdict = steps.map { verdict(on: $0, pipeline.status, legacy: legacy) }, there = verdict.map { $0.place.isEmpty ? "" : " to \($0.place)" } ?? "", note = verdict?.note ?? ""
+        let verdict = steps.map { Self.verdict(on: $0, pipeline.status, legacy: legacy) }, there = verdict.map { $0.place.isEmpty ? "" : " to \($0.place)" } ?? "", note = verdict?.note ?? ""
         var outstanding: News.Outstanding?
         switch (verdict?.word, pipeline.status) {
         case ("Passed", "SUCCESS") where verdict?.mark == Pin.State.Mark.none && !note.isEmpty:

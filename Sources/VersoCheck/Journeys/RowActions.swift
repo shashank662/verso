@@ -13,7 +13,7 @@ extension Drive {
         return (window, Hands(window: window))
     }
 
-    private static func twice(_ hands: Hands, _ frame: CGRect) async {
+    static func twice(_ hands: Hands, _ frame: CGRect) async {
         let middle = hands.window.convertPoint(fromScreen: CGPoint(x: frame.midX, y: frame.midY))
         for _ in 0..<2 {
             hands.mouse(.leftMouseDown, middle)

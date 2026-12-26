@@ -1,0 +1,35 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push makes the older run pointless.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  tests:
+    # An Intel Mac: whoever changes Verso has an Apple chip on the desk.
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: What is here
+        run: sw_vers && swift --version
+      - name: Build
+        run: swift build --build-tests
+      # One after the other: some wait for real files, processes and timers, and these Macs are slow. They have only just begun to run
+      # on Intel, so for now they report without turning the run red. Take continue-on-error away once they have passed there.
+      - name: Unit tests
+        continue-on-error: true
+        run: swift test --skip-build --no-parallel
+      - name: The build script
+        run: zsh Tests/build-test.sh

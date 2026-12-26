@@ -178,3 +178,80 @@ public struct AlertDraft: Hashable, Sendable {
         (self.title, self.body, self.details, self.link, self.level, self.todos) = (title, body, details, link, level, todos)
     }
 }
+
+public struct Clip: Identifiable, Hashable, Sendable {
+    public enum Kind: String, Sendable { case text, code, link, image }
+    public let id: Int
+    public let kind: Kind
+    public let text, language, app, bundleID: String
+    public let file: String?
+    public let width, height, bytes: Int
+    public let createdAt: Date
+    public let words: String
+    public let needsWords: Bool
+}
+
+public struct Book: Identifiable, Hashable, Sendable {
+    public let id: Int
+    public let title: String
+    public let position: Int
+    public let createdAt: Date
+}
+
+public struct Chapter: Identifiable, Hashable, Sendable {
+    public let id, bookID: Int
+    public let title: String
+    public let position: Int
+}
+
+public struct Page: Identifiable, Hashable, Sendable {
+    public let id, chapterID: Int
+    public let title: String
+    public let pinned: Bool
+    public let position: Int
+    public let createdAt, updatedAt: Date
+}
+
+public struct Block: Identifiable, Hashable, Sendable {
+    public let id: Int
+    public let pageID: Int?
+    public let kind: Clip.Kind
+    /// For a picture, the words recognised in it.
+    public let body, language: String
+    public let file: String?
+    public let width, height: Int
+    public let app: String
+    public let pinned: Bool
+    public let position: Int
+    public let createdAt: Date
+}
+
+public enum NotebookItem: Hashable, Sendable {
+    case book(Int), chapter(Int), page(Int), block(Int)
+}
+
+public enum NotebookPin: Identifiable, Hashable, Sendable {
+    case page(Page), block(Block)
+    public var id: NotebookItem {
+        switch self {
+        case .page(let page): .page(page.id)
+        case .block(let block): .block(block.id)
+        }
+    }
+}
+
+public struct NotebookHit: Identifiable, Hashable, Sendable {
+    public enum ID: Hashable, Sendable { case item(NotebookItem), clip(Int) }
+    public let id: ID
+    public let preview: String
+    public let isCode: Bool
+    public let pinned: Bool
+    public let date: Date
+    let score: Double
+}
+
+public struct NotebookResults: Hashable, Sendable {
+    public let hits: [NotebookHit]
+    /// Each misspelling and the alternatives that were searched, most common first.
+    public let corrections: [String: [String]]
+}
