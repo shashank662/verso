@@ -249,6 +249,7 @@ class FloatingPanel: NSPanel {
 
     /// Called with 1 for Tab and -1 for Shift-Tab. Text fields use Tab themselves, so it has to be caught before they see it.
     var onTab: ((Int) -> Void)?
+    var onArrow: ((Int) -> Bool)?
     override func sendEvent(_ event: NSEvent) {
         guard way != .closing else { return }
         // Whoever clicks while it still opens aims at where things will be. So they are there at once.
@@ -263,6 +264,10 @@ class FloatingPanel: NSPanel {
         }
         // Fields know Escape themselves. As long as none of them has the keyboard, nobody else may listen to it.
         if event.type == .keyDown, event.keyCode == 53, event.modifierFlags.isDisjoint(with: [.command, .control, .option]), !(firstResponder is NSTextView) { onCancel(); return }
+        if event.type == .keyDown, event.keyCode == 125 || event.keyCode == 126,
+           event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
+           let field = firstResponder as? NSTextView, !field.hasMarkedText(),
+           onArrow?(event.keyCode == 125 ? 1 : -1) == true { return }
         if let onTab, event.type == .keyDown, event.keyCode == 48, event.modifierFlags.isDisjoint(with: [.command, .control, .option]) {
             onTab(event.modifierFlags.contains(.shift) ? -1 : 1)
             return

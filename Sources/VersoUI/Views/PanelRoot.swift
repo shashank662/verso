@@ -25,6 +25,7 @@ struct PanelRoot: View {
                     case .reminders: RemindersView(model: model)
                     case .calendar: CalendarView(model: model)
                     case .watch: WatchView(model: model)
+                    case .notebook: NotebookView(model: model)
                     case .done: DoneView(model: model)
                     case .ask: AskView(model: model)
                     }

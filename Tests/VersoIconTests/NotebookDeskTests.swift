@@ -36,6 +36,20 @@ final class NotebookDeskTests {
         try? FileManager.default.removeItem(at: home.root)
     }
 
+    @Test func tabOrderAndVisibility() {
+        model.prefs.tabs = ["done", "watch", "ideas", "tasks", "watch"]
+        #expect(model.tabs.prefix(3) == [.done, .watch, .notebook])
+        #expect(model.count(of: .notebook) == 0)
+        for tab in model.tabs.dropFirst() { model.showTab(tab, visible: false) }
+        model.showTab(.done, visible: false)
+        #expect(model.tabs == [.done])
+        model.show(.notebook)
+        #expect(model.tab == .notebook && model.tabs == [.done])
+        model.showTab(.notebook, visible: true)
+        #expect(model.tabs == [.done, .notebook])
+        #expect(Preferences(store: store).hiddenTabs == model.prefs.hiddenTabs)
+    }
+
     @Test func optionsAndPauseSurviveRestart() async throws {
         #expect(!desk.options.enabled && desk.options.readsPictures && desk.options.limits == Clips.Limits())
         #expect(desk.watch.timer == nil && desk.options.ids == ["com.apple.passwords", "com.apple.keychainaccess"])

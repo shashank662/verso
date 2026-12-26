@@ -1271,6 +1271,17 @@ public final class Controller {
                                close: { [weak self] in self?.dismiss(showing) }, clear: { [weak self] in self?.dismissAll() })
         }
         model.pins?.add(to: menu, model: model)
+        if model.notebook.present(), let pins = try? store.pins(limit: 8, previews: true), !pins.isEmpty {
+            for pin in pins {
+                let id = pin.id
+                add(pin.menuTitle) { [weak self] in
+                    guard let self, model.notebook.present() else { return }
+                    if case .page = id { showPanel(.notebook) }
+                    model.notebook.run { [weak self] in try await self?.model.notebook.copy(.item(id)) }
+                }
+            }
+            menu.addItem(.separator())
+        }
         add("Write something down", .capture) { [weak self] in self?.showCapture() }
         add(voice.isRecording ? "Stop recording" : "Record a voice note", .voice) { [weak self] in self?.toggleVoice() }
         if model.ask.isAvailable { add("Ask an assistant", .ask) { [weak self] in self?.showCapture(.ask) } }
@@ -1409,6 +1420,14 @@ public final class Controller {
         (page.sizingOptions, header.sizingOptions) = ([], [])
         window.fill(with: page, corner: 16, header: header, top: PanelHeader.height)
         window.onCancel = { [weak self] in self?.escape() }
+        window.onArrow = { [weak model] step in
+            guard let model, model.tab == .notebook, !model.showsSettings, !model.isSearching else { return false }
+            let desk = model.notebook
+            guard desk.destination == nil, desk.preview == nil, let request = desk.request(desk.query),
+                  desk.search.completed == request, !desk.search.hits.isEmpty else { return false }
+            desk.search.step(step)
+            return true
+        }
         resizeWatch = NotificationCenter.default.addObserver(forName: NSWindow.didEndLiveResizeNotification, object: window, queue: .main) { [weak self, weak window] _ in
             MainActor.assumeIsolated { if let self, let window { self.prefs.panelSize = window.frame.size } }
         }
@@ -1417,7 +1436,10 @@ public final class Controller {
 
     /// Escape steps back one level at a time, and only through what is on screen.
     private func escape() {
-        if model.showsSettings { model.showsSettings = false }
+        if model.notebook.preview != nil { model.notebook.preview = nil }
+        else if model.notebook.clearing { model.notebook.clearing = false }
+        else if model.notebook.destination != nil { model.notebook.destination = nil }
+        else if model.showsSettings { model.showsSettings = false }
         else if model.isSearching { model.isSearching = false }
         else if model.tab == .tasks, model.openIssue != nil { model.flush(); model.openIssue = nil }
         else if model.tab == .reminders, model.openReminder != nil { model.flush(); model.openReminder = nil }

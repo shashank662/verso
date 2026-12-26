@@ -51,6 +51,7 @@ extension NotebookDesk {
         inBooks = true
         query = ""
         reveal = item
+        if model?.tab != .notebook || model?.isSearching == true { model?.show(.notebook) }
     }
 
     func newBook() {

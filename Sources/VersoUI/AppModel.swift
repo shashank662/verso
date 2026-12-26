@@ -20,7 +20,7 @@ struct Toast: Equatable, Identifiable {
 @MainActor @Observable
 public final class AppModel {
     enum Tab: String, CaseIterable, Identifiable {
-        case ideas, tasks, reminders, calendar, watch, done, ask
+        case ideas, tasks, reminders, calendar, watch, notebook, done, ask
         var id: Self { self }
         var title: String { rawValue.capitalized }
     }
@@ -46,6 +46,7 @@ public final class AppModel {
         if !calendars.showsPage { seen.insert(.calendar) }
         var order = prefs.tabs.compactMap(Tab.init)
         if !order.contains(.calendar), let index = order.firstIndex(of: .reminders) { order.insert(.calendar, at: index + 1) }
+        if !order.contains(.notebook), let index = order.firstIndex(of: .watch) { order.insert(.notebook, at: index + 1) }
         return (order + Tab.allCases).filter { seen.insert($0).inserted }
     }
     var tabs: [Tab] {
@@ -138,7 +139,7 @@ public final class AppModel {
         if events.isNotice(toast?.id) { toastTimer?.cancel(); toast = nil }
     }
     /// A reply field or buttons sit at the bottom of the page. What is said there stands above them.
-    var hasBar: Bool { !showsSettings && !isSearching && (tab == .ask ? ask.open != nil : tab == .watch && editingWatch != nil) }
+    var hasBar: Bool { !showsSettings && !isSearching && (tab == .ask ? ask.open != nil : tab == .watch && editingWatch != nil || tab == .notebook && notebook.inBooks) }
     /// Used for every "in 5 minutes" and "late by 2 days" on screen. Moves only while something is showing.
     var now = Date.now
     var accent = Accent()
@@ -362,7 +363,7 @@ public final class AppModel {
         case .tasks: store.issues.count { $0.completedAt == nil }
         case .reminders: store.reminders.count
         case .watch: store.unreadAlerts(butOf: waitingWatches)
-        case .done, .calendar: 0
+        case .done, .calendar, .notebook: 0
         case .ask: store.chats.count { $0.isUnread }
         }
     }
