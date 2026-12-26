@@ -23,7 +23,8 @@ public actor PictureWords {
             await last?.value
             guard !Task.isCancelled, !lowPower(), Copied.header(picture) != nil,
                   let words = try? await recognise(picture), !Task.isCancelled, !lowPower() else { return nil }
-            return Copied.containsSecret(words) ? "" : String(words.prefix(Self.limit))
+            let isPrivate = Copied.containsSecret(words) || words.split(whereSeparator: \.isNewline).contains { Copied.containsSecret(String($0)) }
+            return isPrivate ? "" : String(words.prefix(Self.limit))
         }
         last = Task.detached(priority: .utility) { _ = await job.value }
         let center = NotificationCenter.default

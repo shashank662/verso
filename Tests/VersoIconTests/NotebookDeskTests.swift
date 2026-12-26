@@ -399,6 +399,7 @@ final class NotebookDeskTests {
         let provider = desk.dragProvider(.page(1))
         let external = NSItemProvider(object: "a note" as NSString)
         let type = NotebookDesk.dragType.identifier
+        #expect(NotebookDesk.dragType.isDeclared, "or macOS never delivers it")
         #expect(provider.hasItemConformingToTypeIdentifier(type))
         #expect(!provider.hasItemConformingToTypeIdentifier("public.plain-text"))
         #expect(!external.hasItemConformingToTypeIdentifier(type))

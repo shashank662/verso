@@ -11,10 +11,11 @@ extension Copied {
             #"(?:AKIA|ASIA)[A-Z0-9]{16}|(?i:aws_secret_access_key)"#,
             #"AIza[a-zA-Z0-9_-]{35}|ya29\.[\w.-]{10,}"#,
             #"(?:sk|rk|pk)_live_[a-zA-Z0-9]{16,}|npm_[a-zA-Z0-9]{20,}"#,
-            #"eyJ[\w-]+\.[\w-]+\.[\w-]+"#,
-            #"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----"#,
+            #"(?<![\w-])eyJ[\w-]+\.[\w-]+\.[\w-]+"#,
+            #"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----"#,
             #"://[^\s/@:]*:[^\s/@]+@"#,
-            #"\b[a-z]{4}(?: [a-z]{4}){3}\b"#
+            // An app password of Google, only on its own: "they have been told" stands in many a sentence.
+            #"\A\s*[a-z]{4}(?: [a-z]{4}){3}\s*\z"#
         ]
         return try? NSRegularExpression(pattern: shapes.joined(separator: "|"))
     }()

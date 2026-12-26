@@ -66,6 +66,7 @@ final class ClipWatch {
         let excluded: Set<String>
     }
     @ObservationIgnored private var reading: Int?
+    @ObservationIgnored private var blanks = (count: -1, tries: 0)
     @ObservationIgnored private var waiting: Change?
     @ObservationIgnored private var active: App = (nil, nil)
     @ObservationIgnored private var beforeMenuAction: Int?
@@ -242,7 +243,9 @@ final class ClipWatch {
             guard generation == self.generation, isHere() else { return }
             // A writer may still be between clearContents and setString, with no further change of owner.
             if case .empty = result {
-                if waiting == nil { waiting = change }
+                blanks = blanks.count == count ? (count, blanks.tries + 1) : (count, 1)
+                // It stays empty: somebody has cleared it.
+                if blanks.tries >= 5 { seen = count } else if waiting == nil { waiting = change }
                 return
             }
             seen = count

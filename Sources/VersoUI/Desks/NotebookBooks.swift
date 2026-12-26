@@ -282,7 +282,8 @@ extension NotebookDesk {
         if next != item { try store.move(item, to: parent, before: next?.number) }
     }
 
-    nonisolated static let dragType = UTType(exportedAs: "local.verso.notebook-row", conformingTo: .data)
+    /// One that macOS knows: it doesn't hand over anything of a type that isn't declared. Nobody else drags these, and the token tells.
+    nonisolated static let dragType = UTType.binaryPropertyList
 
     func dragProvider(_ item: NotebookItem) -> NSItemProvider {
         let provider = NSItemProvider()
