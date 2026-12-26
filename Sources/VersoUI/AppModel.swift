@@ -755,8 +755,7 @@ public final class AppModel {
             let opened = draft.opened ?? pending?.opened
             let sameServer = Fetcher.isSameServer(old.source.address ?? "", source.address ?? "")
             let untouched = !new.isEmpty && opened?.headers == new
-            // After another edit it may belong to somebody else, unless that one left the address alone.
-            let isKept = untouched && (opened?.version == old.headerVersion ? sameServer : old.source.address == source.address) || before == new && (new.isEmpty ? !old.hasHeaders : sameServer)
+            let isKept = untouched && opened?.fits(old, source) == true || before == new && (new.isEmpty ? !old.hasHeaders : sameServer)
             if isKept { newSignIn = false } else {
                 watch.headerVersion = new.isEmpty ? 0 : old.headerVersion + 1
                 guard await saveHeaders(new, of: watch, else: "so this watch wasn’t changed") else { return false }

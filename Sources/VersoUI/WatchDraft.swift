@@ -102,7 +102,16 @@ struct WatchDraft: Identifiable, Equatable {
     private(set) var pendingID: Int?
     /// What the watch had when it was opened. Another edit raises the version, renewing a sign-in does not.
     private(set) var opened: Opened?
-    struct Opened: Equatable { let headers: [String: String], version: Int }
+    struct Opened: Equatable {
+        let headers: [String: String], version: Int
+
+        /// Whether the sign-in saved by now still belongs to what is in the editor. After another edit it may be somebody else's.
+        /// Only GitLab and GitHub say by their address alone what a token is for.
+        func fits(_ watch: Watch, _ source: WatchSource) -> Bool {
+            watch.headerVersion == version ? Fetcher.isSameServer(watch.source.address ?? "", source.address ?? "")
+                : source.forge != nil && watch.source.forge == source.forge && watch.source.address == source.address
+        }
+    }
     var kind: Kind
     var name = ""
     /// The ticker, web address, mail address, file path or hook name, depending on the kind.
