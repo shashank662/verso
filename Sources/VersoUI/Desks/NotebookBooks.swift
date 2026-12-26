@@ -165,10 +165,16 @@ extension NotebookDesk {
         model?.say(page == nil ? (id.isClip ? "Pinned" : "Unpinned") : "Added to the page")
     }
 
-    func move(_ item: NotebookItem, by step: Int, among siblings: [NotebookItem]) {
-        guard let i = siblings.firstIndex(of: item), siblings.indices.contains(i + step) else { return }
-        let before = step < 0 ? i - 1 : i + 2
-        perform { try store.move(item, before: siblings.indices.contains(before) ? siblings[before].number : nil) }
+    func move(_ item: NotebookItem, down: Bool) {
+        perform {
+            guard let target = try store.neighbour(of: item, following: down) else { return }
+            try place(item, by: target, after: down, parent: nil)
+        }
+    }
+
+    private func place(_ item: NotebookItem, by target: NotebookItem, after: Bool, parent: Int?) throws {
+        let next = after ? try store.neighbour(of: target, following: true) : target
+        if next != item { try store.move(item, to: parent, before: next?.number) }
     }
 
     func beginDrag(_ item: NotebookItem) -> String {
@@ -177,14 +183,14 @@ extension NotebookDesk {
         return token
     }
 
-    func drop(_ token: String, on target: NotebookItem, parent: Int?) -> Bool {
+    func drop(_ token: String, on target: NotebookItem, parent: Int?, after: Bool = false) -> Bool {
         guard let drag, drag.token == token, drag.item != target else { return false }
         self.drag = nil
         if case .page = drag.item, case .chapter(let id) = target {
             return perform { try store.move(drag.item, to: id) }
         }
         guard drag.item.label == target.label else { return false }
-        return perform { try store.move(drag.item, to: parent, before: target.number) }
+        return perform { try place(drag.item, by: target, after: after, parent: parent) }
     }
 
     func choose(for page: Int? = nil) {

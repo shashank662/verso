@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import VersoCore
 
 struct BooksView: View {
@@ -103,13 +104,13 @@ struct BooksView: View {
                             }.frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
                         }
                         .buttonStyle(.plain).padding(.vertical, 4).help("Choose a book")
-                        .bookActions(desk, item: .book(book.id), siblings: books.map { .book($0.id) })
+                        .bookActions(desk, item: .book(book.id))
                     }
                     if choosing {
                         ForEach(books) { entry in
                             Button(entry.title) { choosing = false; desk.perform { try desk.open(.book(entry.id)) } }
                                 .lineLimit(1).buttonStyle(.plain).padding(.vertical, 4)
-                                .bookActions(desk, item: .book(entry.id), siblings: books.map { .book($0.id) })
+                                .bookActions(desk, item: .book(entry.id))
                         }
                         if moreBooks {
                             Button("More books") {
@@ -143,7 +144,7 @@ struct BooksView: View {
                 .padding(.leading, 13).padding(.trailing, 7).padding(.bottom, 40)
             }
             .onChange(of: sections.count, initial: true) { scroll(proxy) }
-            .onChange(of: desk.reveal) { scroll(proxy) }
+            .onChange(of: desk.reveal) { if desk.reveal != nil { scroll(proxy) } }
         }
     }
 
@@ -164,7 +165,7 @@ struct BooksView: View {
                         .foregroundStyle(desk.chapterID == chapter.id ? accent.color : Theme.ink2)
                         .frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
                 }.buttonStyle(.plain)
-                    .bookActions(desk, item: key, siblings: chapters.map { .chapter($0.id) }, parent: book)
+                    .bookActions(desk, item: key, parent: book)
             }
         }.padding(.top, 6).id(key)
         ForEach(pages) { page in
@@ -178,14 +179,14 @@ struct BooksView: View {
                 .background(page.id == desk.pageID ? Theme.hover : .clear, in: .rect(cornerRadius: 6)).contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .bookActions(desk, item: item, siblings: pages.map { .page($0.id) }, parent: chapter.id, chapters: chapters)
+            .bookActions(desk, item: item, parent: chapter.id, chapters: chapters)
             .id(item)
         }
     }
 }
 
 private extension View {
-    func bookActions(_ desk: NotebookDesk, item: NotebookItem, siblings: [NotebookItem], parent: Int? = nil,
+    func bookActions(_ desk: NotebookDesk, item: NotebookItem, parent: Int? = nil,
                      chapters: [Chapter] = []) -> some View {
         rowMenu("More for this " + item.label.lowercased()) {
             if case .block = item {
@@ -193,8 +194,8 @@ private extension View {
             } else {
                 Button("Rename") { desk.perform { try desk.open(item); desk.edit(item) } }
             }
-            Button("Move up") { desk.move(item, by: -1, among: siblings) }.disabled(item == siblings.first)
-            Button("Move down") { desk.move(item, by: 1, among: siblings) }.disabled(item == siblings.last)
+            Button("Move up") { desk.move(item, down: false) }
+            Button("Move down") { desk.move(item, down: true) }
             if chapters.count > 1 {
                 Menu("Move to chapter") {
                     ForEach(chapters.filter { $0.id != parent }) { chapter in
@@ -204,10 +205,45 @@ private extension View {
             }
             Button("Delete", role: .destructive) { desk.remove(item) }
         }
-        .onDrag { NSItemProvider(object: desk.beginDrag(item) as NSString) }
-        .dropDestination(for: String.self) { values, _ in
-            guard values.count == 1, let token = values.first else { return false }
-            return desk.drop(token, on: item, parent: parent)
+        .modifier(BookDrop(desk: desk, item: item, parent: parent))
+    }
+}
+
+private struct BookDrop: ViewModifier {
+    let desk: NotebookDesk, item: NotebookItem, parent: Int?
+    @Environment(\.accent) private var accent
+    @State private var height: CGFloat = 0
+    @State private var after: Bool?
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            .onDrag { NSItemProvider(object: desk.beginDrag(item) as NSString) }
+            .onDrop(of: [.plainText], delegate: Target(desk: desk, item: item, parent: parent, height: height, after: $after))
+            .overlay(alignment: after == true ? .bottom : .top) {
+                if after != nil { Rectangle().fill(accent.color).frame(height: 2).allowsHitTesting(false) }
+            }
+    }
+
+    struct Target: DropDelegate {
+        let desk: NotebookDesk, item: NotebookItem, parent: Int?, height: CGFloat
+        @Binding var after: Bool?
+
+        func dropEntered(info: DropInfo) { after = info.location.y >= height / 2 }
+        func dropExited(info: DropInfo) { after = nil }
+        func dropUpdated(info: DropInfo) -> DropProposal? {
+            dropEntered(info: info)
+            return DropProposal(operation: .move)
+        }
+        func performDrop(info: DropInfo) -> Bool {
+            after = nil
+            guard let provider = info.itemProviders(for: [.plainText]).first else { return false }
+            let below = info.location.y >= height / 2
+            provider.loadObject(ofClass: NSString.self) { [desk, item, parent] object, _ in
+                guard let token = object as? String else { return }
+                Task { @MainActor in _ = desk.drop(token, on: item, parent: parent, after: below) }
+            }
+            return true
         }
     }
 }
@@ -238,17 +274,16 @@ private struct BookPage: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
-                        let siblings = blocks.map { NotebookItem.block($0.id) }
                         ForEach(blocks.prefix(limit)) { block in
                             let item = NotebookItem.block(block.id)
-                            BlockRow(desk: desk, block: block, siblings: siblings).id(item)
+                            BlockRow(desk: desk, block: block).id(item)
                         }
                         if blocks.count > limit { Button("More blocks") { limit += 30 }.buttonStyle(QuietButtonStyle()) }
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 36)
                 }
                 .task(id: [desk.store.notebookVersion, limit, desk.reveal?.number ?? 0]) { await load() }
-                .onChange(of: desk.reveal, initial: true) { if let item = desk.reveal { proxy.scrollTo(item) } }
-                .onChange(of: blocks.count) { if let item = desk.reveal { proxy.scrollTo(item) } }
+                .onChange(of: desk.reveal, initial: true) { reveal(proxy) }
+                .onChange(of: blocks) { reveal(proxy) }
             }
             HStack(spacing: 6) {
                 FilterChip(title: "+ Text", isOn: false) { desk.add(to: page.id, code: false) }.accessibilityLabel("Add text")
@@ -274,6 +309,12 @@ private struct BookPage: View {
         }
     }
 
+    private func reveal(_ proxy: ScrollViewProxy) {
+        guard case .block(let id) = desk.reveal, blocks.prefix(limit).contains(where: { $0.id == id }) else { return }
+        proxy.scrollTo(NotebookItem.block(id))
+        desk.reveal = nil
+    }
+
     private func load() async {
         let version = desk.store.notebookVersion
         let target: Int? = if case .block(let id) = desk.reveal { id } else { nil }
@@ -287,7 +328,7 @@ private struct BookPage: View {
 }
 
 private struct BlockRow: View {
-    let desk: NotebookDesk, block: Block, siblings: [NotebookItem]
+    let desk: NotebookDesk, block: Block
 
     var body: some View {
         let item = NotebookItem.block(block.id)
@@ -299,7 +340,7 @@ private struct BlockRow: View {
             }
         } else {
             BookBlock(desk: desk, block: block)
-                .bookActions(desk, item: item, siblings: siblings, parent: block.pageID)
+                .bookActions(desk, item: item, parent: block.pageID)
         }
     }
 }

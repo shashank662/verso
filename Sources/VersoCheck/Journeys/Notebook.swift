@@ -130,6 +130,7 @@ extension Drive {
         await hands.type("kubectl rollout restart deploy/web")
         expect(await hands.sees("Shell"), "the language stays visible while editing")
         expect(await hands.sees("Add picture"), "a page accepts pictures")
+        await eventually("the requested block scrolls into view just once") { desk.reveal == nil }
         await look("editing")
         controller.closePanel()
         expect(try store.blocks(of: page).last?.body == "kubectl rollout restart deploy/web", "closing saves an unfinished edit")

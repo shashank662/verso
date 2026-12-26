@@ -246,11 +246,29 @@ final class NotebookDeskTests {
         #expect(search.shows(desk.request("second")) && search.hits.map(\.preview) == ["word second"])
     }
 
+    @Test func reorderAcrossTheEndOfALoadedPortionAndDropOnEitherHalf() throws {
+        let books = try (0..<4).map { try store.addBook("Book \($0)") }
+        let chapters = try (0..<4).map { try store.addChapter("Chapter \($0)", to: books[0]) }
+        let pages = try (0..<4).map { try store.addPage("Page \($0)", to: chapters[0]) }
+        let blocks = try (0..<4).map { try store.addBlock(to: pages[0], body: "Block \($0)") }
+        for rows in [books.map(NotebookItem.book), chapters.map(NotebookItem.chapter),
+                     pages.map(NotebookItem.page), blocks.map(NotebookItem.block)] {
+            desk.move(rows[1], down: true)
+            #expect(try store.neighbour(of: rows[1], following: true) == rows[3])
+            #expect(desk.drop(desk.beginDrag(rows[1]), on: rows[3], parent: nil, after: true))
+            #expect(try store.neighbour(of: rows[3], following: true) == rows[1])
+            #expect(desk.drop(desk.beginDrag(rows[1]), on: rows[0], parent: nil))
+            #expect(try store.neighbour(of: rows[1], following: true) == rows[0])
+            desk.move(rows[0], down: false)
+            #expect(try store.neighbour(of: rows[0], following: false) == nil)
+        }
+    }
+
     @Test func movingAndFinding() async throws {
         let book = try store.addBook("Recipes"), chapter = try store.addChapter("Summer", to: book)
         let a = try store.addPage("Salad", to: chapter), b = try store.addPage("Juice", to: chapter)
         let other = try store.addChapter("Autumn", to: book)
-        desk.move(.page(a), by: 1, among: [.page(a), .page(b)])
+        desk.move(.page(a), down: true)
         #expect(try store.pages(of: chapter).map(\.id) == [b, a])
         let token = desk.beginDrag(.page(b))
         #expect(!desk.drop("stranger", on: .chapter(other), parent: book))

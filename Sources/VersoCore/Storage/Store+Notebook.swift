@@ -192,6 +192,24 @@ extension Store {
         }
     }
 
+    /// The next sibling can be beyond the part of the list on screen.
+    public func neighbour(of item: NotebookItem, following: Bool) throws -> NotebookItem? {
+        let sameParent = item.parent.map { "AND sibling.\($0.key) IS current.\($0.key)" } ?? ""
+        let order = following ? "ASC" : "DESC"
+        let id = try db.first("""
+            SELECT sibling.id FROM live_\(item.table) current JOIN live_\(item.table) sibling
+            ON (sibling.position, sibling.id) \(following ? ">" : "<") (current.position, current.id) \(sameParent)
+            WHERE current.id = ? ORDER BY sibling.position \(order), sibling.id \(order) LIMIT 1
+            """, item.id) { $0.int(0) }
+        guard let id else { return nil }
+        switch item {
+        case .book: return .book(id)
+        case .chapter: return .chapter(id)
+        case .page: return .page(id)
+        case .block: return .block(id)
+        }
+    }
+
     /// Pass a new parent to file it elsewhere. Without one, reorder it among its siblings.
     public func move(_ item: NotebookItem, to parent: Int? = nil, before next: Int? = nil, now: Date = .now) throws {
         try changeNotebook {
