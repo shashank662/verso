@@ -243,7 +243,8 @@ struct ClipWatchTests {
         desk.board.clearContents()
         desk.board.setString("now", forType: .string)
         await watch.pending?.value
-        #expect(desk.copies.isEmpty)
+        // The timer can already have picked up "now" while this task waited. Only the stale read must be absent.
+        #expect(!desk.copies.contains { $0.text == "then" })
         watch.poll()
         await watch.pending?.value
         #expect(desk.copies.map(\.text) == ["now"])

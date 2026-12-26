@@ -60,9 +60,13 @@ extension Drive {
         }
         func enter(_ text: String, replacing previous: String) async {
             guard await hands.ready(with: previous) else { return expect(false, "ready to edit \(previous)") }
-            await hands.key("a", code: 0, .command)
             await hands.type(text)
             await hands.enter()
+        }
+
+        func doubleClick(_ name: String) async {
+            guard let button = await hands.waitFor(name, role: "AXButton") else { return expect(false, "find \(name)") }
+            await twice(hands, button.frame)
         }
 
         part = "notebook clipboard"
@@ -91,9 +95,12 @@ extension Drive {
         await desk.watch.pending?.value
         await desk.saving?.value
         expect(try await clips.list().first?.text == command, "a new copy is saved")
+        let otherCopy = try await clips.add(text: "the next row")
+        expect(await hands.sees("the next row"), "a second copy above the first")
         board.clearContents()
-        expect(await hands.click(command, role: "AXButton"), "click the copy")
-        await eventually("copied again") { board.string(forType: .string) == command }
+        await doubleClick(command)
+        expect(board.string(forType: .string) == command, "the second click does not copy the row that moved underneath")
+        try await clips.delete(otherCopy.id)
         await desk.watch.pending?.value
         desk.watch.poll()
         await desk.watch.pending?.value
@@ -115,17 +122,18 @@ extension Drive {
         part = "notebook books"
         await hands.click("Books", role: "AXButton")
         await look("no-books")
-        await hands.click("New book")
-        await enter("Deploy guide", replacing: "New book")
-        await hands.click("Add chapter")
-        await enter("Staging", replacing: "New chapter")
-        await hands.click("Add page")
-        await enter("Restart the web", replacing: "New page")
+        await doubleClick("New book")
+        await enter("Deploy guide", replacing: "")
+        await doubleClick("Add chapter")
+        await enter("Staging", replacing: "")
+        await doubleClick("Add page")
+        await enter("Restart the web", replacing: "")
         guard let page = desk.pageID, let chapter = desk.chapterID, let book = desk.bookID else { return expect(false, "a new page in its book") }
+        expect(try store.books().count == 1 && store.chapters(of: book).count == 1 && store.pages(of: chapter).count == 1, "double clicks add one of each")
         expect(try store.book(book)?.title == "Deploy guide" && store.chapter(chapter)?.title == "Staging" && store.page(page)?.title == "Restart the web", "titles save on Return")
-        expect(await hands.click("Add text", role: "AXButton"), "add a text block")
+        await doubleClick("Add text")
         await enter("Only when the health check stays red for five minutes.", replacing: "")
-        expect(await hands.click("Add code", role: "AXButton"), "add a code block")
+        await doubleClick("Add code")
         expect(await hands.ready(with: ""), "type code")
         await hands.type("kubectl rollout restart deploy/web")
         expect(await hands.sees("Shell"), "the language stays visible while editing")
@@ -133,13 +141,15 @@ extension Drive {
         await eventually("the requested block scrolls into view just once") { desk.reveal == nil }
         await look("editing")
         controller.closePanel()
+        expect(try store.blocks(of: page).count == 2, "a double click adds just one block")
         expect(try store.blocks(of: page).last?.body == "kubectl rollout restart deploy/web", "closing saves an unfinished edit")
         controller.showPanel(.notebook)
         await eventually("the book opens again") { panel.isOpen && !panel.isTravelling }
         desk.finishEditing()
         if let code = try store.blocks(of: page).last {
             try store.editBlock(code.id, body: "kubectl rollout restart \\\n  deploy/web -n staging\nkubectl rollout status deploy/web")
-            try store.setBlockPinned(code.id, true)
+            await doubleClick("Pin block")
+            expect(try store.block(code.id)?.pinned == true, "a double click pins the code once")
         }
         try store.addPage("Check the logs", to: chapter)
         let other = try store.addChapter("Production", to: book)
@@ -147,7 +157,7 @@ extension Drive {
         try store.addPage("Roll back", to: other)
         expect(await hands.sees("Copy block"), "the editor gives way to the saved blocks")
         await look("books")
-        await hands.click("Pin page")
+        await doubleClick("Pin page")
         await eventually("the menu shows a page") { controller.iconWindow.icon.makeMenu().items.contains { $0.title == "Open Restart the web" } }
         controller.lockChanged(true)
         expect(desk.watch.timer == nil, "no watching while locked")
@@ -170,7 +180,9 @@ extension Drive {
         await look("clipboard")
         await hands.click("Preview picture")
         await look("preview")
-        await hands.click("Back")
+        try desk.open(.page(page))
+        expect(desk.preview == nil && desk.inBooks, "opening a page dismisses the preview")
+        await hands.click("Clipboard", role: "AXButton")
 
         desk.destination = .clip(worker.id)
         expect(await hands.sees("Check the logs"), "filing finds existing pages")
@@ -191,6 +203,14 @@ extension Drive {
         board.clearContents()
         await hands.enter()
         await eventually("Return copies the selection") { selectedText != nil && board.string(forType: .string) == selectedText }
+        let oldVersion = clips.version
+        await hands.press("\u{f701}", code: 125)
+        await hands.enter()
+        await eventually("Return copies the clipboard hit") { board.string(forType: .string) == worker.text }
+        await eventually("the search refreshed in place") { clips.version > oldVersion && desk.search.completed == desk.request(desk.query) }
+        board.clearContents()
+        await hands.enter()
+        await eventually("Return copies the same item after refresh") { board.string(forType: .string) == worker.text }
         await hands.key("f", code: 3, .command)
         await eventually("search everything") { model.isSearching }
         model.searchText = "kubctl restrat"
@@ -219,5 +239,10 @@ extension Drive {
         expect(!model.tabs.contains(.notebook), "the tab can be hidden")
         model.show(.notebook)
         expect(model.tab == .notebook, "a hidden tab can still open")
+        desk.query = ""
+        for index in 0..<29 { try store.addBlock(to: nil, body: "Another pin \(index)") }
+        await eventually("a partial list of pins has no misleading count") {
+            hands.find("Pinned", role: "AXButton")?.label == "Pinned"
+        }
     }
 }
