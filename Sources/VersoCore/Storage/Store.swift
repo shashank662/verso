@@ -450,28 +450,28 @@ public final class Store {
 
     public struct Hits: Hashable, Sendable {
         public var ideas: Set<Int> = [], issues: Set<Int> = [], reminders: Set<Int> = []
+        public var corrections: [String: [String]] = [:]
     }
 
     nonisolated static func words(_ text: String) -> [String] { text.split { !$0.isLetter && !$0.isNumber }.map(String.init) }
-
-    /// Quoted, so punctuation such as "-" or "*" is looked for instead of being read as a search operator.
-    nonisolated static func matchQuery(words: [String]) -> String? { words.isEmpty ? nil : words.map { "\"\($0)\"*" }.joined(separator: " ") }
 
     /// Finds items containing every word, matching the start of words: "quiz pre" finds "preload the quiz".
     /// nil means there was nothing to search for.
     public func search(_ text: String) -> Hits? {
         let words = Self.words(text)
         guard !words.isEmpty else { return nil }
-        var hits = found(words)
+        let changes = corrections(words)
+        var hits = found(words, changes)
+        hits.corrections = changes
         // Task keys such as "ME-12" are built from two columns, so the index does not know them. The number is what
         // counts: all keys in a project start with the same letters, so those alone would list every task.
         for i in words.indices.filter({ words[$0].allSatisfy(\.isNumber) }).prefix(3) {
             var rest = words
             rest.remove(at: i)
-            let withRest = rest.isEmpty ? nil : found(rest).issues
+            let withRest = rest.isEmpty ? nil : found(rest, changes).issues
             // In "me-12 login" the "me" belongs to the key, in "meeting 12" it is a word like any other.
             let letters = i > 0 ? rest.remove(at: i - 1).uppercased() : nil
-            let withoutLetters = rest.isEmpty ? nil : found(rest).issues
+            let withoutLetters = rest.isEmpty ? nil : found(rest, changes).issues
             for issue in issues {
                 let key = issue.key.split(separator: "-")
                 guard key.count == 2, key[1].hasPrefix(words[i]) else { continue }
@@ -484,19 +484,19 @@ public final class Store {
     }
 
     /// Everything with these words in it, each matching the start of a word. Somebody's name counts like a word of their tasks.
-    private func found(_ words: [String]) -> Hits {
-        var hits = indexed(words)
+    private func found(_ words: [String], _ changes: [String: [String]]) -> Hits {
+        var hits = indexed(words, changes)
         for (person, rest) in people(in: words) {
-            let others = rest.isEmpty ? nil : indexed(rest).issues
+            let others = rest.isEmpty ? nil : indexed(rest, changes).issues
             hits.issues.formUnion(issues.filter { $0.person == person && others?.contains($0.id) ?? true }.map(\.id))
         }
         return hits
     }
 
     /// What the full-text index finds for these words, each matching the start of a word.
-    private func indexed(_ words: [String]) -> Hits {
+    private func indexed(_ words: [String], _ changes: [String: [String]]) -> Hits {
         var hits = Hits()
-        guard let query = Self.matchQuery(words: words) else { return hits }
+        guard let query = SearchIndex.query(words, changes) else { return hits }
         for row in (try? db.query("SELECT rowid FROM search WHERE search MATCH ? AND rowid % 4 < 3", query, map: { $0.int(0) })) ?? [] {
             switch row % 4 {
             case 0: hits.ideas.insert(row / 4)

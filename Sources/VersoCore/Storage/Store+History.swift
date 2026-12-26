@@ -109,7 +109,8 @@ extension Store {
 
     private func matchHistory(_ search: String, sql: inout String, arguments: inout [any SQLBindable]) {
         let words = Self.words(search)
-        if let query = Self.matchQuery(words: words) {
+        let changes = corrections(words)
+        if let query = SearchIndex.query(words, changes) {
             // Done keeps a snapshot even after a project is deleted. While the task exists its other words count too.
             let isFound = """
                 (id IN (SELECT rowid / 4 FROM search WHERE search MATCH ? AND rowid % 4 = 3)
@@ -121,7 +122,7 @@ extension Store {
             for (person, rest) in people(in: words) {
                 sql += " OR (person = ?"
                 arguments.append(person)
-                if let query = Self.matchQuery(words: rest) { sql += " AND " + isFound; arguments += [query, query] }
+                if let query = SearchIndex.query(rest, changes) { sql += " AND " + isFound; arguments += [query, query] }
                 sql += ")"
             }
             sql += ")"

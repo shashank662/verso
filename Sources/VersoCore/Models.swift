@@ -238,3 +238,18 @@ public enum NotebookPin: Identifiable, Hashable, Sendable {
         }
     }
 }
+
+public struct NotebookHit: Identifiable, Hashable, Sendable {
+    public enum ID: Hashable, Sendable { case item(NotebookItem), clip(Int) }
+    public let id: ID
+    public let preview: String
+    public let pinned: Bool
+    public let date: Date
+    let score: Double
+}
+
+public struct NotebookResults: Hashable, Sendable {
+    public let hits: [NotebookHit]
+    /// Each misspelling and the alternatives that were searched, most common first.
+    public let corrections: [String: [String]]
+}
