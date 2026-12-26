@@ -65,11 +65,13 @@ final class WatchEngineTests: HomeTest {
         let rig = try rig(), asked = Collector<String>()
         defer { rig.engine.stop() }
         let server = rig.server.url("")
-        let id = try watch(rig, "Code", .github(server: server, comments: false), .everything, headerVersion: 1)
+        var state = WatchState()
+        state.github = GitHubMemory(account: "sam")
+        let id = try #require(rig.store.addWatch(name: "Code", source: .github(server: server, comments: false), rule: .everything, headerVersion: 1, state: state))
         rig.secrets.set(GitHub.headers("gho_old"), for: id, at: server)
         rig.engine.github.ask = { host, user in
             asked.add(host)
-            #expect(user == nil)
+            #expect(user == "sam")
             return "ghu_new"
         }
         rig.server.answer { request in
@@ -84,7 +86,7 @@ final class WatchEngineTests: HomeTest {
         #expect(rig.secrets.headers(for: id, at: server) == GitHub.headers("ghu_new"))
         #expect(rig.store.watches[0].state.github?.account == "sam")
         #expect(rig.store.watches[0].headerVersion == 1 && rig.said.all.isEmpty && rig.store.alerts.isEmpty)
-        #expect(rig.server.requests.filter { $0.path == "/api/v3/user" }.count == 2)
+        #expect(rig.server.requests.filter { $0.path == "/api/v3/user" }.count == 3)
     }
 
     @Test(arguments: [500, 429, 0])
@@ -131,7 +133,9 @@ final class WatchEngineTests: HomeTest {
         let rig = try rig(), calls = Collector<String>()
         defer { rig.engine.stop() }
         let server = rig.server.url("")
-        let id = try watch(rig, "Code", .github(server: server), .everything, headerVersion: 1)
+        var state = WatchState()
+        state.github = GitHubMemory(account: "sam")
+        let id = try #require(rig.store.addWatch(name: "Code", source: .github(server: server), rule: .everything, headerVersion: 1, state: state))
         rig.secrets.set(GitHub.headers("ghu_old"), for: id, at: server)
         rig.engine.github.ask = { host, _ in calls.add(host); return "gho_new" }
         rig.server.answer { _ in .text("", status: 401) }

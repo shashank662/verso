@@ -10,7 +10,7 @@ public struct Checker: Sendable {
     public let wispr: URL
     public let notion: Notion
     private let mailbox: any MailLine
-    var signIn: (github: GitHubSignIn, watch: Watch, manual: Bool)?
+    package var signIn: (github: GitHubSignIn, watch: Watch, manual: Bool)?
 
     /// The addresses, the folder and the way to the mail can lead to something made up in tests.
     public init(fetcher: Fetcher = Fetcher(), priceHost: String = "https://query1.finance.yahoo.com",

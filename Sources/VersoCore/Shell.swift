@@ -185,7 +185,7 @@ public enum Shell {
             if inPipe[1] >= 0 { fds.append(pollfd(fd: inPipe[1], events: Int16(POLLOUT), revents: 0)) }
             // Wakes for output. Otherwise looks every 100 ms whether the command itself has ended, and sooner just after it closed
             // its output, because that is usually the end.
-            poll(&fds, nfds_t(fds.count), Int32(min(open.isEmpty ? pause : 100, (deadline - now) / 1_000_000 + 1)))
+            poll(&fds, nfds_t(fds.count), Int32(min(open.isEmpty ? pause : timeout == nil ? 1000 : 100, (deadline - now) / 1_000_000 + 1)))
             if open.isEmpty { pause = min(pause * 2, 100) }
             for entry in fds where entry.revents != 0 {
                 if entry.fd == inPipe[1] {

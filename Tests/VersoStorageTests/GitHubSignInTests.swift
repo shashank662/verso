@@ -57,7 +57,7 @@ final class GitHubSignInTests: HomeTest {
     }
 
     @Test(arguments: [true, false])
-    func reconnectForgetsTheOldAccountAndItsWait(_ blocked: Bool) async throws {
+    func reconnectForgetsTheOldAccountUntilACheckNamesTheNewOne(_ blocked: Bool) async throws {
         let (store, watch, signIn) = try setup()
         var state = watch.state
         state.accountVersion = watch.headerVersion
@@ -68,17 +68,20 @@ final class GitHubSignInTests: HomeTest {
         next.headerVersion += 1
         store.updateWatch(next)
         secrets.set(GitHub.headers("ghu_after"), for: watch.id, at: server)
-        signIn.ask = { _, user in
-            #expect(user == nil)
-            return "gho_new"
-        }
-        let current = try #require(store.watches.first)
+        signIn.ask = { _, _ in Issue.record("Whose sign-in?"); return "gho_new" }
+        var current = try #require(store.watches.first)
+        #expect(try await signIn.renew(current, refused: "ghu_after", manual: true, get: get) == nil)
+        #expect(secrets.headers(for: watch.id, at: server) == GitHub.headers("ghu_after"))
+        state.accountVersion = current.headerVersion
+        store.record(watch.id, state: state, draft: nil)
+        current = try #require(store.watches.first)
+        signIn.ask = { _, user in user == "sam" ? "gho_new" : nil }
         #expect(try await signIn.renew(current, refused: "ghu_after", manual: false, get: get) == "gho_new")
     }
 
     @Test func waitAfterTheSameOrMissingAnswer() async throws {
         let (_, watch, signIn) = try setup()
-        let start = ContinuousClock.now
+        let start = SuspendingClock.now
         var time = start
         signIn.now = { time }
         let calls = Collector<String>()
@@ -104,7 +107,7 @@ final class GitHubSignInTests: HomeTest {
 
     @Test func aGhThatNeverAnswersIsToldInTheEnd() async throws {
         let (_, watch, signIn) = try setup()
-        let start = ContinuousClock.now
+        let start = SuspendingClock.now
         var time = start
         signIn.now = { time }
         signIn.ask = { _, _ in throw GitHubTool.TimedOut() }
@@ -115,7 +118,7 @@ final class GitHubSignInTests: HomeTest {
 
     @Test func aGoodCheckEndsTheGracePeriod() async throws {
         let (_, watch, signIn) = try setup()
-        let start = ContinuousClock.now
+        let start = SuspendingClock.now
         var time = start
         signIn.now = { time }
         signIn.ask = { _, _ in "gho_old" }
@@ -137,7 +140,7 @@ final class GitHubSignInTests: HomeTest {
             func replace(_ old: [String: String], with headers: [String: String], for watch: Int, at address: String) -> Bool { false }
         }
         let (store, watch, _) = try setup()
-        let signIn = GitHubSignIn(store, Locked()), start = ContinuousClock.now
+        let signIn = GitHubSignIn(store, Locked()), start = SuspendingClock.now
         var time = start
         signIn.now = { time }
         signIn.ask = { _, _ in "ghu_new" }

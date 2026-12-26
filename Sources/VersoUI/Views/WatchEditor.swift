@@ -387,7 +387,8 @@ struct WatchEditor: View {
         guard canTest else { return }
         result = nil
         matches = nil
-        let draft = draft, checker = model.engine.checker
+        let draft = draft
+        var checker = model.engine.checker
         testing = Task {
             defer { if !Task.isCancelled { testing = nil } }
             @MainActor func current() -> Bool { !Task.isCancelled && self.draft.acceptsTest(of: draft) }
@@ -420,7 +421,10 @@ struct WatchEditor: View {
             var headers = draft.headers
             // The sign-in may have been renewed since the editor was opened.
             if let opened = draft.opened, headers == opened.headers, let watch = model.store.watches.first(where: { $0.id == draft.pendingID ?? draft.id }), watch.headerVersion == opened.version, Fetcher.isSameServer(watch.source.address ?? "", source.address ?? ""),
-               let saved = await model.headers(of: watch), !saved.isEmpty { headers = saved }
+               let saved = await model.headers(of: watch), !saved.isEmpty {
+                headers = saved
+                checker.signIn = (model.engine.github, watch, true)
+            }
             let checked = await checker.check(source, headers: headers)
             if current() { result = checked }
         }

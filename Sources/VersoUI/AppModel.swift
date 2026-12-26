@@ -728,6 +728,7 @@ public final class AppModel {
         }
         let name = draft.finalName, new = draft.headers
         let id: Int
+        var newSignIn = !new.isEmpty
         let pending = editingWatch?.session == draft.session ? editingWatch : nil
         let pendingID = draft.pendingID ?? pending?.pendingID
         let previous = pendingID ?? draft.id
@@ -754,7 +755,7 @@ public final class AppModel {
             let opened = draft.opened ?? pending?.opened
             let sameServer = Fetcher.isSameServer(old.source.address ?? "", source.address ?? "")
             let isKept = sameServer && !new.isEmpty && opened?.headers == new && opened?.version == old.headerVersion || before == new && (new.isEmpty ? !old.hasHeaders : sameServer)
-            if !isKept {
+            if isKept { newSignIn = false } else {
                 watch.headerVersion = new.isEmpty ? 0 : old.headerVersion + 1
                 guard await saveHeaders(new, of: watch, else: "so this watch wasn’t changed") else { return false }
             }
@@ -799,7 +800,7 @@ public final class AppModel {
             if interrupted?.draft.session == draft.session { interrupted = nil }
         }
         askToNotify()
-        engine.checkAfterSave(id)
+        engine.checkAfterSave(id, newSignIn: newSignIn)
         return true
     }
 

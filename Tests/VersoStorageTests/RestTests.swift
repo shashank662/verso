@@ -54,6 +54,25 @@ final class RestTests: HomeTest {
         #expect(counts.count == 1 && store.alerts.count == 8)
     }
 
+    @Test func aNewSignInIsTriedOutOnADayOff() async throws {
+        let store = try openStore(), line = Line(), secrets = MemorySecrets()
+        let engine = WatchEngine(store: store, checker: Checker(mail: line), secrets: secrets)
+        defer { engine.stop() }
+        let source = WatchSource.mail(address: "me@example.com", picks: .init(profile: .work))
+        let id = try #require(store.addWatch(name: "Work", source: source, rule: .everything, headerVersion: 1))
+        secrets.set(["app-password": "abcdefghijklmnop"], for: id, at: source.address ?? "")
+        engine.resting = { _ in true }
+        engine.opens = { _ in .now + 3600 }
+        engine.start()
+        engine.checkAfterSave(id)
+        #expect(!engine.isChecking(id))
+        engine.checkAfterSave(id, newSignIn: true)
+        #expect(engine.isChecking(id))
+        await line.release()
+        await eventually("the check ends") { !engine.isChecking(id) }
+        #expect(store.watches.first?.checkedAt != nil)
+    }
+
     @Test func theNewestFiftyKeepTheirLinksAndKinds() throws {
         let store = try openStore(), engine = WatchEngine(store: store, secrets: MemorySecrets())
         let server = "https://example.invalid"
