@@ -285,7 +285,7 @@ extension Drive {
         await pause()
         expect(line.looks == [.claude], "choosing while the panel is closed checks nothing")
         let keys = controller.prefs.shortcuts
-        model.arrange([.reminders, .ask])
+        model.arrange([.reminders, .ask] + model.tabs.filter { $0 != .reminders && $0 != .ask })
         controller.prefs.asks = false
         await eventually("the hidden page gives way even with the panel closed") { model.tab == .reminders }
         controller.showPanel(.ask)
