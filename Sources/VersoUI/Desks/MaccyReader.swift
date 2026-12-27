@@ -9,7 +9,8 @@ actor MaccyReader {
         case excluded, unreadable
     }
 
-    static let refused = CheckProblem("macOS didn't let me read Maccy's copies. Try again and choose Allow.")
+    // macOS 26 asks. macOS 27 refuses without a question and only has the switch.
+    static let refused = CheckProblem("macOS didn’t let me read Maccy’s copies. Allow Verso in System Settings → Privacy & Security → Files & Folders, then try again.")
     static let damaged = CheckProblem("I couldn’t read this Maccy database. Check it in Maccy and try again.")
 
     @concurrent static func folders(in library: URL) async -> [URL] {
