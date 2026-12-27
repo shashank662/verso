@@ -135,6 +135,8 @@ final class ClipWindow {
     /// The pointer chose it, so it is in sight already and nothing has to scroll.
     @ObservationIgnored private(set) var isPointed = false
     @ObservationIgnored var pointer: () -> CGPoint = { NSEvent.mouseLocation }
+    /// How long something can still be brought back is measured with this.
+    @ObservationIgnored var clock: () -> Date = { .now }
     /// Where the pointer was when the list last moved under it. Only a hand moves it away from there.
     @ObservationIgnored private var restingPointer: CGPoint?
     private(set) var loaded: String?
@@ -426,7 +428,7 @@ final class ClipWindow {
         } else if (mods == .option || mods == .command) && code == kVK_Delete {
             if !repeating { remove() }
         } else if mods == .command && letter == "z" {
-            expireDeletions(at: .now)
+            expireDeletions(at: clock())
             guard !deleted.isEmpty else { return false }
             if !repeating { undo() }
         } else if mods == .command && letter == "y" || code == kVK_Space && query.isEmpty && current?.kind == .image {
@@ -562,7 +564,7 @@ final class ClipWindow {
     private func remove() {
         guard let row = current else { return }
         run { [self] in
-            let now = Date.now
+            let now = clock()
             switch row.id {
             case .clip(let id):
                 guard let clips = desk.clips else { return }
@@ -574,7 +576,7 @@ final class ClipWindow {
             deleted.append((row.id, now + Double(Clips.undoSeconds)))
             preview = false
             message = Self.undoHint
-            expireDeletions(at: .now)
+            expireDeletions(at: clock())
             await load()
         }
     }
@@ -589,7 +591,8 @@ final class ClipWindow {
         }
         expiry = Task { [weak self] in
             try? await Task.sleep(for: .seconds(next.until.timeIntervalSince(now)))
-            if !Task.isCancelled { self?.expireDeletions(at: .now) }
+            guard let self, !Task.isCancelled else { return }
+            expireDeletions(at: clock())
         }
     }
 
@@ -598,13 +601,13 @@ final class ClipWindow {
         run { [self] in
             switch last.id {
             case .clip(let id):
-                guard try await desk.clips?.undoDelete(id) == true else { throw CheckProblem("That copy has expired.") }
+                guard try await desk.clips?.undoDelete(id, now: clock()) == true else { throw CheckProblem("That copy has expired.") }
             case .item(let item): try desk.store.restore(item)
             }
             guard !Task.isCancelled else { return }
             deleted.removeAll { $0.id == last.id }
             message = deleted.isEmpty ? "Restored" : Self.undoHint
-            expireDeletions(at: .now)
+            expireDeletions(at: clock())
             await load()
         }
     }

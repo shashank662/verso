@@ -778,6 +778,10 @@ extension NotebookDeskTests {
 extension NotebookDeskTests {
     @Test func consecutiveDeletesFollowTheNeighbourAndUndoInReverse() async throws {
         let clips = try #require(desk.clips), window = ClipWindow(desk, testing: true)
+        // The five seconds for bringing something back stand still. What happens after them has its own tests.
+        let now = Date.now
+        window.clock = { now }
+        clips.waitForUndo = { try? await Task.sleep(for: .seconds(86400)) }
         desk.change { $0.enabled = true }
         defer { window.close() }
         for name in ["one", "two", "three", "four", "five"] { try await clips.add(text: name) }
