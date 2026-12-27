@@ -107,7 +107,7 @@ final class NotebookDesk {
     func ready() async { await opening?.value }
 
     func stop() {
-        maccy.task?.cancel()
+        maccy.stop()
         running = false
         watch.set(enabled: false)
         opening?.cancel()
@@ -137,7 +137,7 @@ final class NotebookDesk {
         let limitsChanged = next.limits != options.limits
         let changedPatterns = next.patterns != options.patterns
         let resumeReading = next.readsPictures && (!options.readsPictures || changedPatterns)
-        if changedPatterns || next.ids != options.ids || next.remote != options.remote { maccy.task?.cancel() }
+        if changedPatterns || next.ids != options.ids || next.remote != options.remote { maccy.stop() }
         if changedPatterns { cancelReading() }
         let startCapture = next.enabled && !options.enabled
         options = next
@@ -235,8 +235,7 @@ final class NotebookDesk {
     }
 
     func clear() async {
-        maccy.task?.cancel()
-        await maccy.task?.value
+        maccy.stop()
         guard let clips else { return }
         generation &+= 1
         watch.refresh()

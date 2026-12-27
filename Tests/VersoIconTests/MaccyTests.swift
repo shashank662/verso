@@ -25,9 +25,9 @@ import Testing
         #expect(desk.maccy.folders == [folder])
         db = try Database(path: folder.appending(path: "Storage.sqlite").path)
         try db.execute("""
-            CREATE TABLE ZHISTORYITEM (Z_PK INTEGER PRIMARY KEY, ZFIRSTCOPIEDAT TIMESTAMP, ZLASTCOPIEDAT TIMESTAMP,
+            CREATE TABLE ZHISTORYITEM (Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, Z_OPT INTEGER, ZNUMBEROFCOPIES INTEGER, ZFIRSTCOPIEDAT TIMESTAMP, ZLASTCOPIEDAT TIMESTAMP,
                                        ZAPPLICATION VARCHAR, ZPIN VARCHAR, ZTITLE VARCHAR);
-            CREATE TABLE ZHISTORYITEMCONTENT (Z_PK INTEGER PRIMARY KEY, ZITEM INTEGER, ZTYPE VARCHAR, ZVALUE BLOB);
+            CREATE TABLE ZHISTORYITEMCONTENT (Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, Z_OPT INTEGER, ZITEM INTEGER, ZTYPE VARCHAR, ZVALUE BLOB);
             CREATE INDEX ZHISTORYITEMCONTENT_ZITEM_INDEX ON ZHISTORYITEMCONTENT (ZITEM);
             PRAGMA wal_autocheckpoint = 0;
             """)
@@ -126,8 +126,8 @@ import Testing
         try item("second", pin: "x", title: "do not keep")
         try item("third", pin: "w", title: "My title")
         let message = try await run()
-        #expect(message.contains("5 private or excluded") && message.contains("3 unreadable or too large"))
-        #expect(try await clips.list().isEmpty)
+        #expect(message.contains("5 private or excluded") && message.contains("2 unreadable or too large"))
+        #expect(try await clips.list().map(\.text) == ["large"])
         let names = try store.pins().compactMap { if case .block(let b) = $0 { b.pinName } else { nil } }
         #expect(names.sorted() == ["", "", "My title"])
     }
@@ -233,5 +233,131 @@ import Testing
         #expect(desk.options == before && desk.maccy.task == nil)
         #expect(try await clips.list().isEmpty)
         #expect(try store.pins().isEmpty)
+    }
+}
+
+extension MaccyTests {
+    @Test(arguments: [false, true]) func largerThanThePageCache(open: Bool) async throws {
+        try db.transaction {
+            for i in 0..<12 {
+                try item("Copy \(i)", extra: [(.html, Data(repeating: 32, count: 512 * 1024))])
+            }
+        }
+        if !open {
+            try db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            db.close()
+            for suffix in ["-shm", "-wal"] { unlink(db.path + suffix) }
+        }
+        let size = try #require(try files()[open ? "Storage.sqlite-wal" : "Storage.sqlite"]?.count)
+        #expect(size > 5_000_000)
+        #expect(try await run().contains("12 copies"))
+        #expect(try await clips.list().filter { $0.formats.html.count == 512 * 1024 }.count == 12)
+    }
+
+    @Test func largePictures() async throws {
+        let picture = try png(draw(20, 20))
+        try db.transaction {
+            for i in 0..<12 { try item(extra: [(.png, picture + Data(repeating: UInt8(i), count: 500_000))]) }
+        }
+        #expect(try await run().contains("12 copies"))
+        #expect(try await clips.list().filter { $0.kind == .image }.count == 12)
+    }
+
+    @Test func secondaryFormatsAndSeveralItems() async throws {
+        try item("First", extra: [(.html, Data(count: Copied.textLimit + 1)), (.string, Data("Second".utf8))])
+        try item("Valid", extra: [(.rtf, Data())])
+        try db.run("UPDATE ZHISTORYITEMCONTENT SET ZVALUE = NULL WHERE ZTYPE = ?", NSPasteboard.PasteboardType.rtf.rawValue)
+        try item("Hidden", extra: [(.string, Data("Second".utf8)), (.init("org.nspasteboard.ConcealedType"), Data())])
+        let message = try await run()
+        #expect(message.contains("1 private or excluded"))
+        #expect(try await clips.list().map(\.text).sorted() == ["First\nSecond", "Valid"])
+    }
+
+    @Test func richAutomaticTitles() async throws {
+        try item(pin: "h", title: "⇥•⇥One⏎", extra: [(.html, Data("<ul><li>One</li></ul>".utf8))])
+        try item(pin: "r", title: "⇥•⇥Two⏎", extra: [(.rtf, Data(#"{\rtf1 Two}"#.utf8))])
+        try await run()
+        for key in ["r", "h"] {
+            let id = try #require(try store.shortcuts()[key]?.id)
+            #expect(try store.block(id)?.pinName == "")
+        }
+    }
+
+    @Test func markerAloneIsSafe() async throws {
+        try item("Kept", extra: [(PasteReader.marker, Data())])
+        try item("Private", extra: [(PasteReader.marker, Data()), (.init("org.nspasteboard.TransientType"), Data())])
+        #expect(try await run().contains("1 private or excluded"))
+        #expect(try await clips.list().map(\.text) == ["Kept"])
+    }
+
+    @Test func clearingDoesNotWaitForPermission() async throws {
+        try await clips.add(text: "Before")
+        let (entered, signal) = AsyncStream<Void>.makeStream()
+        let gate = AsyncStream<Void>.makeStream()
+        desk.maccy.open = { _ in
+            signal.finish()
+            await Task.detached { for await _ in gate.stream {} }.value
+            throw CancellationError()
+        }
+        desk.maccy.start(desk)
+        for await _ in entered {}
+        let task = try #require(desk.maccy.task)
+        let clearing = Task { await desk.clear() }
+        while !task.isCancelled { await Task.yield() }
+        // Wait for work already submitted to the archive, while the permission dialog is still open.
+        let empty = try await clips.list().isEmpty
+        gate.continuation.finish()
+        await clearing.value
+        await task.value
+        #expect(empty)
+    }
+}
+
+extension MaccyTests {
+    @Test func privateSnapshotsOutliveTheCacheAndOnlyTheirOwnerCleansUp() async throws {
+        let root = home.root.appending(path: "Verso-Maccy", directoryHint: .isDirectory)
+        let dead = root.appending(path: "\(Int32.max)-\(UUID())", directoryHint: .isDirectory)
+        let live = root.appending(path: "\(getppid())-\(UUID())", directoryHint: .isDirectory)
+        let manager = FileManager.default
+        for url in [dead, live] { try manager.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }
+        try item("Sample")
+        func count() throws -> Int { try manager.contentsOfDirectory(atPath: root.path).count }
+        var first: MaccyReader? = try await MaccyReader.open([folder], root: root)
+        #expect(!manager.fileExists(atPath: dead.path))
+        #expect(manager.fileExists(atPath: live.path))
+        #expect(try count() == 2)
+        let second = try await MaccyReader.open([folder], root: root)
+        #expect(try count() == 3)
+        for url in try manager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
+            #expect(try manager.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int == 0o700)
+        }
+        guard case .copy = try await first?.next(desk.options) else { Issue.record("Lost a live reader"); return }
+        first = nil
+        #expect(try count() == 2)
+        let cancelled = Task { try await second.next(desk.options) }
+        cancelled.cancel()
+        _ = await cancelled.result
+        #expect(try count() == 1)
+        try db.execute("DROP TABLE ZHISTORYITEM")
+        await #expect(throws: CheckProblem.self) { _ = try await MaccyReader.open([folder], root: root) }
+        #expect(try count() == 1)
+        #expect(manager.fileExists(atPath: live.path))
+    }
+
+    @Test func plainCopyFallbackAndFullDisk() async throws {
+        try item("Across volumes")
+        let root = home.root.appending(path: "Verso-Maccy", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let reader = try await MaccyReader.open([folder], root: root) { from, to, flags in
+            #expect(flags & UInt32(COPYFILE_CLONE | COPYFILE_NOFOLLOW) == UInt32(COPYFILE_CLONE | COPYFILE_NOFOLLOW))
+            return copyfile(from, to, nil, flags & ~UInt32(COPYFILE_CLONE))
+        }
+        guard case .copy = try await reader.next(desk.options) else { Issue.record("Missing copy"); return }
+        do {
+            _ = try await MaccyReader.open([folder], root: root) { _, _, _ in errno = ENOSPC; return -1 }
+            Issue.record("Expected a disk error")
+        } catch let error as CheckProblem {
+            #expect(error.message.contains("space"))
+        }
     }
 }

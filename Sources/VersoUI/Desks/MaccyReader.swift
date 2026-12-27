@@ -22,10 +22,56 @@ actor MaccyReader {
             }
     }
 
+    static let root = FileManager.default.temporaryDirectory.appending(path: "Verso-Maccy", directoryHint: .isDirectory)
+
+    /// A second running Verso can be using the same temporary directory.
+    @concurrent static func clean(_ root: URL = root) async {
+        let manager = FileManager.default
+        var info = stat()
+        guard lstat(root.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid(),
+              let folders = try? manager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return }
+        for folder in folders {
+            let parts = folder.lastPathComponent.split(separator: "-", maxSplits: 1)
+            guard parts.count == 2, UUID(uuidString: String(parts[1])) != nil,
+                  let pid = pid_t(parts[0]), pid > 0, kill(pid, 0) == -1, errno == ESRCH else { continue }
+            try? manager.removeItem(at: folder)
+        }
+    }
+
+    // Apple SQLite checks that a file is still linked on a cache miss. Close it before removing the directory.
+    private final class Snapshot {
+        let folder: URL
+        var database: Database?
+        private var closed = false
+
+        init(_ root: URL) throws {
+            if mkdir(root.path, 0o700) != 0, errno != EEXIST { throw MaccyReader.failure() }
+            var info = stat()
+            guard lstat(root.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid() else { throw MaccyReader.damaged }
+            folder = root.appending(path: "\(getpid())-\(UUID())", directoryHint: .isDirectory)
+            guard mkdir(folder.path, 0o700) == 0 else { throw MaccyReader.failure() }
+        }
+
+        func close() {
+            guard !closed else { return }
+            closed = true
+            database?.close()
+            database = nil
+            try? FileManager.default.removeItem(at: folder)
+        }
+
+        deinit { close() }
+    }
+
+    private let snapshot: Snapshot
     private let db: Database
     private let nextID: () throws -> Int?
 
-    @concurrent static func open(_ folders: [URL]) async throws -> MaccyReader {
+    typealias Copy = @Sendable (String, String, UInt32) -> Int32
+
+    @concurrent static func open(_ folders: [URL], root: URL = root,
+                                 copy: Copy = { copyfile($0, $1, nil, $2) }) async throws -> MaccyReader {
+        await clean(root)
         for folder in folders {
             try Task.checkCancellation()
             let path = folder.appending(path: "Storage.sqlite", directoryHint: .notDirectory).path
@@ -35,28 +81,34 @@ actor MaccyReader {
                 throw failure()
             }
             guard info.st_mode & S_IFMT == S_IFREG else { throw damaged }
-            do { return try MaccyReader(path) }
+            do { return try MaccyReader(path, root, copy) }
             catch is DatabaseError { throw damaged }
         }
         throw CheckProblem("I couldn’t find Maccy’s copies. Open Maccy and try again.")
     }
 
     private static func failure() -> CheckProblem {
-        errno == EACCES || errno == EPERM ? refused : damaged
+        switch errno {
+        case EACCES, EPERM: refused
+        case ENOSPC, EDQUOT: CheckProblem("Free some space on your Mac and try again.")
+        default: damaged
+        }
     }
 
     // Even a read-only SQLite handle can create a -shm or update Maccy's read marks.
     // Give SQLite private copy-on-write files. A checkpoint between the two clones needs a retry.
-    private init(_ path: String) throws {
-        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let local = folder.appending(path: "Storage.sqlite", directoryHint: .notDirectory).path
+    private init(_ path: String, _ root: URL, _ copy: Copy) throws {
+        let snapshot = try Snapshot(root)
+        self.snapshot = snapshot
+        let local = snapshot.folder.appending(path: "Storage.sqlite", directoryHint: .notDirectory).path
+        let flags = UInt32(COPYFILE_DATA | COPYFILE_CLONE | COPYFILE_NOFOLLOW | COPYFILE_EXCL)
         for attempt in 0..<3 {
-            var before = stat(), after = stat()
+            try Task.checkCancellation()
+            var before = stat(), after = stat(), copied = stat()
             guard lstat(path, &before) == 0, before.st_mode & S_IFMT == S_IFREG,
-                  clonefile(path, local, UInt32(CLONE_NOFOLLOW)) == 0 else { throw Self.failure() }
-            if clonefile(path + "-wal", local + "-wal", UInt32(CLONE_NOFOLLOW)) == 0 {
+                  copy(path, local, flags) == 0 else { throw Self.failure() }
+            guard lstat(local, &copied) == 0, copied.st_mode & S_IFMT == S_IFREG else { throw Self.damaged }
+            if copy(path + "-wal", local + "-wal", flags) == 0 {
                 var wal = stat()
                 guard lstat(local + "-wal", &wal) == 0, wal.st_mode & S_IFMT == S_IFREG else { throw Self.damaged }
                 if wal.st_size == 0 { unlink(local + "-wal") }
@@ -69,9 +121,9 @@ actor MaccyReader {
             unlink(local + "-wal")
         }
 
-        // The transaction keeps both files open after their temporary names are gone.
         let db = try FileManager.default.fileExists(atPath: local + "-wal")
             ? Database(reading: local) : Database(immutable: URL(filePath: local))
+        snapshot.database = db
         try db.execute("PRAGMA trusted_schema = OFF; PRAGMA temp_store = MEMORY; BEGIN")
         try Task.checkCancellation()
         guard try db.first("PRAGMA integrity_check(1)", map: { $0.text(0) }) == "ok",
@@ -90,12 +142,18 @@ actor MaccyReader {
             """) { $0.int(0) }
     }
 
+    func close() { snapshot.close() }
+
     func next(_ options: NotebookDesk.Options) throws -> Item? {
-        try Task.checkCancellation()
         do {
-            guard let id = try nextID() else { return nil }
+            try Task.checkCancellation()
+            guard let id = try nextID() else { snapshot.close(); return nil }
             return try autoreleasepool { try read(id, options) }
-        } catch is DatabaseError { throw Self.damaged }
+        } catch {
+            snapshot.close()
+            if error is DatabaseError { throw Self.damaged }
+            throw error
+        }
     }
 
     private func read(_ id: Int, _ options: NotebookDesk.Options) throws -> Item {
@@ -117,16 +175,20 @@ actor MaccyReader {
         guard !types.isEmpty, types.count <= 1024, !types.contains(where: { $0.1.rawValue.isEmpty }) else { return .unreadable }
         let names = Set(types.map { $0.1 })
         guard names.count <= 256 else { return .unreadable }
-        guard PasteReader.safe(Array(names), remote: options.remote == true) else { return .excluded }
-        var items = [NSPasteboardItem()], files = 0, remaining = Copied.tiffLimit + Copied.pictureLimit + 2 * Copied.textLimit
+        guard PasteReader.safe(names.filter { $0 != PasteReader.marker }, remote: options.remote == true) else { return .excluded }
+        var items: [NSPasteboardItem] = [], item = NSPasteboardItem(), remaining = Copied.tiffLimit + Copied.pictureLimit + 2 * Copied.textLimit
         var declared: String?
         for (row, type, size) in types {
             try Task.checkCancellation()
             guard [.string, .URL, .rtf, .html, .fileURL, PasteReader.source].contains(type) || PasteReader.pictures.contains(type) else { continue }
             let limit = type == .tiff ? Copied.tiffLimit : PasteReader.pictures.contains(type) ? Copied.pictureLimit :
                 type == .fileURL ? CopyFormats.addressLimit : type == PasteReader.source ? 512 : Copied.textLimit
-            guard size >= 0, size <= min(remaining, limit),
-                  let data = try db.first("SELECT ZVALUE FROM ZHISTORYITEMCONTENT WHERE rowid = ?", row, map: { $0.data(0) })
+            guard size >= 0, size <= min(remaining, limit) else {
+                if type == PasteReader.source { return .excluded }
+                if type == .rtf || type == .html || PasteReader.pictures.contains(type) { continue }
+                return .unreadable
+            }
+            guard let data = try db.first("SELECT ZVALUE FROM ZHISTORYITEMCONTENT WHERE rowid = ?", row, map: { $0.data(0) })
             else { return .unreadable }
             remaining -= size
             if type == PasteReader.source {
@@ -134,14 +196,15 @@ actor MaccyReader {
                       !value.utf8.contains(0), declared == nil || value == declared, !excluded.contains(value.lowercased()) else { return .excluded }
                 declared = value
                 if !value.isEmpty { bundle = value }
-            } else if type == .fileURL {
-                if files > 0 { items.append(NSPasteboardItem()) }
-                guard items[files].setData(data, forType: type) else { return .unreadable }
-                files += 1
             } else {
-                guard !items[0].types.contains(type), items[0].setData(data, forType: type) else { return .unreadable }
+                if item.types.contains(type) {
+                    items.append(item)
+                    item = NSPasteboardItem()
+                }
+                guard item.setData(data, forType: type) else { return .unreadable }
             }
         }
+        items.append(item)
         let patterns = options.patterns ?? []
         guard let contents = PasteReader.contents(items, explicit: false) else { return .unreadable }
         let appURL = bundle.isEmpty ? nil : NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle)
@@ -150,7 +213,9 @@ actor MaccyReader {
         guard let copy = contents.decode(origin, patterns: patterns, excluded: { privateCopy = true }, tooLarge: {}) else {
             return privateCopy ? .excluded : .unreadable
         }
-        let name = pin.isEmpty ? "" : Self.name(title, for: copy, patterns: patterns)
+        // Rich-only titles can include list markers and layout whitespace added by Maccy.
+        let hasOriginal = !names.isDisjoint(with: [.string, .fileURL, .URL])
+        let name = pin.isEmpty || !hasOriginal ? "" : Self.name(title, for: copy, patterns: patterns)
         return .copy(copy, date: Date(timeIntervalSinceReferenceDate: seconds), pin: pin, name: name)
     }
 

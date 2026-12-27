@@ -7,11 +7,17 @@ final class MaccyImport {
     private(set) var folders: [URL] = []
     private(set) var message: String?
     private(set) var task: Task<Void, Never>?
-    @ObservationIgnored var open: @Sendable ([URL]) async throws -> MaccyReader = MaccyReader.open
+    @ObservationIgnored var open: @Sendable ([URL]) async throws -> MaccyReader = { try await MaccyReader.open($0) }
 
     func find(in library: URL) async {
         let found = await MaccyReader.folders(in: library)
         if !Task.isCancelled, task == nil { folders = found }
+    }
+
+    func stop() {
+        guard let task else { return }
+        task.cancel()
+        message = "Stopped. Bring over again to finish."
     }
 
     func start(_ desk: NotebookDesk) {
@@ -21,10 +27,12 @@ final class MaccyImport {
         message = "Looking for copies…"
         task = Task { [weak desk, folders] in
             defer { task = nil }
+            var opened: MaccyReader?
             do {
                 let reader = try await open(folders)
+                opened = reader
                 try Task.checkCancellation()
-                guard let desk else { return }
+                guard let desk else { await reader.close(); return }
                 await desk.ready()
                 await desk.pruning?.value
                 guard let clips = desk.clips else { throw CheckProblem("Open Notebook and try again.") }
@@ -33,9 +41,9 @@ final class MaccyImport {
                 message = result
                 desk.readPictures()
             } catch {
-                if Task.isCancelled { message = "Stopped. Bring over again to finish." }
-                else { message = (error as? CheckProblem)?.message ?? "Check the space on your Mac and try again." }
+                if !Task.isCancelled { message = (error as? CheckProblem)?.message ?? "Check the space on your Mac and try again." }
             }
+            await opened?.close()
         }
     }
 

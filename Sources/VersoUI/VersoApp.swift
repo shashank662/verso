@@ -77,6 +77,7 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
     }
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
+        Task { await MaccyReader.clean() }
         signals = Self.quitOnSignal()
         controller?.start()
     }
@@ -113,9 +114,12 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
         guard let controller else { return .terminateNow }
         let model = controller.model, manual = byHand
         model.flush()
-        guard model.events.busy || model.notebook.hasUnsavedEdit else { return .terminateNow }
+        guard model.events.busy || model.notebook.hasUnsavedEdit || model.notebook.maccy.task != nil else { return .terminateNow }
         if model.events.busy { model.settleEvents() }
         Task {
+            let maccy = model.notebook.maccy
+            maccy.stop()
+            await maccy.task?.value
             let eventsSaved = model.events.busy ? await model.events.finish(byHand: manual) : true
             let notebook = model.notebook.hasUnsavedEdit
             if eventsSaved && !notebook {
