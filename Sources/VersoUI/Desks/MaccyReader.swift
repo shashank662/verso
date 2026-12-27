@@ -194,7 +194,8 @@ actor MaccyReader {
         let names = Set(types.map { $0.1 })
         guard names.count <= 256 else { return .unreadable }
         guard PasteReader.safe(names.filter { $0 != PasteReader.marker }, remote: options.remote == true) else { return .excluded }
-        var items: [NSPasteboardItem] = [], item = NSPasteboardItem(), remaining = Copied.tiffLimit + Copied.pictureLimit + 2 * Copied.textLimit
+        var values: [NSPasteboard.PasteboardType: [Data]] = [:]
+        var remaining = Copied.tiffLimit + Copied.pictureLimit + 2 * Copied.textLimit
         var declared: String?
         for (row, type, size) in types {
             try Task.checkCancellation()
@@ -215,16 +216,45 @@ actor MaccyReader {
                 declared = value
                 if !value.isEmpty { bundle = value }
             } else {
-                if item.types.contains(type) {
-                    items.append(item)
-                    item = NSPasteboardItem()
-                }
-                guard item.setData(data, forType: type) else { return .unreadable }
+                values[type, default: []].append(data)
             }
         }
-        items.append(item)
+
         let patterns = options.patterns ?? []
+        // SwiftData shuffles Maccy's set. File URLs stand alone. Otherwise pair the nth
+        // representation of each type and keep the items that have the preferred type.
+        var items: [NSPasteboardItem] = []
+        for (type, parts) in values where type == .fileURL || values[.fileURL] == nil {
+            for (index, data) in parts.enumerated() {
+                if index == items.count { items.append(NSPasteboardItem()) }
+                guard items[index].setData(data, forType: type) else { return .unreadable }
+            }
+        }
+        guard let first = items.first, let main = PasteReader.preferred(first) else { return .unreadable }
+        items.removeAll { !$0.types.contains(main) }
         guard let contents = PasteReader.contents(items, explicit: false) else { return .unreadable }
+        // The copy decoder normally sees just the preferred representation. Check text
+        // beside files, pictures and incomplete groups before discarding it.
+        for (type, parts) in values {
+            if type == main {
+                guard case .picture = contents else { continue }
+            }
+            guard [.string, .URL, .html, .rtf].contains(type) else { continue }
+            guard parts.reduce(parts.count - 1, { $0 + $1.count }) <= Copied.textLimit else { return .unreadable }
+            // A malformed first part mustn't hide a private second part.
+            var words: [String] = []
+            for data in parts {
+                try Task.checkCancellation()
+                let extra: PasteReader.Contents = type == .html || type == .rtf
+                    ? .rich([data], html: type == .html, extra: .init()) : .text([data], .init())
+                var hidden = false
+                if let text = extra.decode((nil, nil), patterns: patterns, excluded: { hidden = true }, tooLarge: {})?.text {
+                    words.append(text)
+                }
+                if hidden { return .excluded }
+            }
+            if words.count > 1, Copied.isPrivate(words.joined(separator: "\n"), patterns: patterns) { return .excluded }
+        }
         let appURL = bundle.isEmpty ? nil : NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle)
         let origin: ClipWatch.App = (appURL?.deletingPathExtension().lastPathComponent, bundle)
         var privateCopy = false
@@ -232,7 +262,7 @@ actor MaccyReader {
             return privateCopy ? .excluded : .unreadable
         }
         // Rich-only titles can include list markers and layout whitespace added by Maccy.
-        let hasOriginal = !names.isDisjoint(with: [.string, .fileURL, .URL])
+        let hasOriginal = names.isDisjoint(with: PasteReader.pictures) && !names.isDisjoint(with: [.string, .fileURL, .URL])
         let name = pin.isEmpty || !hasOriginal ? "" : Self.name(title, for: copy, patterns: patterns)
         return .copy(copy, date: Date(timeIntervalSinceReferenceDate: seconds), pin: pin, name: name)
     }
@@ -245,11 +275,16 @@ actor MaccyReader {
             value.replacingOccurrences(of: "⏎", with: "\n").replacingOccurrences(of: "⇥", with: "\t")
                 .replacingOccurrences(of: "·", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        let files = copy.formats.files.map(\.absoluteString).joined(separator: "\n")
         let key = plain(name)
-        guard !key.isEmpty, key != plain(String(copy.text.prefix(1000))),
-              key != plain(String(files.prefix(1000))), key != plain(String((files.removingPercentEncoding ?? files).prefix(1000)))
-        else { return "" }
+        guard !key.isEmpty, key != plain(String(copy.text.prefix(1000))) else { return "" }
+        let files = copy.formats.files
+        if !files.isEmpty {
+            let lines = Set(key.components(separatedBy: .newlines).map(plain))
+            let addresses = files.map(\.absoluteString)
+            for labels in [addresses, addresses.map { $0.removingPercentEncoding ?? $0 }, files.map(\.path), files.map(\.lastPathComponent)] {
+                if Set(labels.map(plain)) == lines { return "" }
+            }
+        }
         return name
     }
 }

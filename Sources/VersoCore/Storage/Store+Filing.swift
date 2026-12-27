@@ -115,7 +115,7 @@ package actor StandingPins {
                 AND width = ? AND height = ? ORDER BY id LIMIT 1
                 """, cursor, copy.width, copy.height, map: { ($0.int(0), $0.text(1)) }) {
                 try Task.checkCancellation()
-                if try Pictures.read(file, in: home.notebook) == picture { return id }
+                if (try? Pictures.read(file, in: home.notebook)) == picture { return id }
                 cursor = id
             }
             return nil

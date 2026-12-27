@@ -293,8 +293,10 @@ actor ClipArchive {
             old = (id, clip.createdAt)
         } else { old = nil }
         if let old {
-            if date > old.1 { try db.run("UPDATE clips SET created_at = ? WHERE id = ?", date, old.0) }
-            return (.alreadyHere, date > old.1)
+            // Converting between the 2001 and Unix epochs can lose a fraction of a microsecond.
+            let newer = date.timeIntervalSince(old.1) > 0.000001
+            if newer { try db.run("UPDATE clips SET created_at = ? WHERE id = ?", date, old.0) }
+            return (.alreadyHere, newer)
         }
         let count = try db.first("SELECT count(*) FROM clips") { $0.int(0) } ?? 0
         let oldest = try db.first("SELECT created_at FROM clips ORDER BY created_at LIMIT 1") { $0.date(0) }

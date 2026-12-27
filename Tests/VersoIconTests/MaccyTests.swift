@@ -461,6 +461,95 @@ extension MaccyTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
     }
 
+    @Test(arguments: [true, false]) func unorderedFilesAndText(files: Bool) async throws {
+        // Every interleaving of the two types. Names run in the opposite order to the addresses.
+        var counts: [Int] = []
+        try db.transaction {
+            for count in 2...4 {
+                for mask in 0..<(1 << (2 * count)) where mask.nonzeroBitCount == count {
+                    let rows = counts.count
+                    var primary = 0, names = count, parts: [(NSPasteboard.PasteboardType, Data)] = []
+                    for i in 0..<(2 * count) {
+                        if mask & (1 << i) != 0 {
+                            let value = "\(rows)-\(primary)"
+                            let url = home.root.appending(path: value)
+                            parts.append(files ? (.fileURL, url.dataRepresentation) : (.string, Data(value.utf8)))
+                            primary += 1
+                        } else {
+                            names -= 1
+                            parts.append((files ? .string : .html, Data("\(rows)-\(names)".utf8)))
+                        }
+                    }
+                    try item(extra: parts)
+                    counts.append(count)
+                }
+            }
+        }
+        let result = try await run()
+        let copies = try await clips.list(limit: 100)
+        #expect(result.contains("\(counts.count) copies"))
+        try #require(copies.count == counts.count)
+        for (index, copy) in copies.enumerated() {
+            let expected = (0..<counts[index]).map { "\(index)-\($0)" }
+            #expect(copy.text == expected.joined(separator: "\n"))
+            if files { #expect(copy.formats.files.map(\.lastPathComponent) == expected) }
+        }
+    }
+
+    @Test func partialRepresentationsAndPrivateSideText() async throws {
+        desk.change { $0.patterns = ["hidden"] }
+        let url = home.root.appending(path: "safe.txt")
+        try item(extra: [(.string, Data("a".utf8)), (.string, Data("b".utf8)), (.html, Data("a".utf8)), (.html, Data("b".utf8))])
+        try item(extra: [(.html, Data("c".utf8)), (.html, Data("d".utf8)), (.string, Data("c".utf8))])
+        try item(extra: [(.fileURL, url.dataRepresentation), (.string, Data("hidden".utf8))])
+        try item(extra: [(.string, Data("other".utf8)), (.html, Data("ok".utf8)), (.html, Data("<b>hidden</b>".utf8))])
+        try item(extra: [(.string, Data("last".utf8)), (.string, Data("hidden".utf8))])
+        try item(extra: [(.fileURL, url.dataRepresentation), (.rtf, Data()), (.rtf, Data(#"{\rtf1 hidden}"#.utf8))])
+        #expect(try await run().contains("4 private or excluded"))
+        #expect(try await clips.list().map(\.text).sorted() == ["a\nb", "c"])
+    }
+
+    @Test func shuffledTitlesAndRecognisedWords() async throws {
+        for (i, key) in ["b", "c", "d", "e"].enumerated() {
+            let files = ["one \(i)", "two \(i)"].map { URL(filePath: "/tmp/\($0)") }
+            let title = files.reversed().map { url in
+                [url.absoluteString, url.absoluteString.removingPercentEncoding ?? "", url.path, url.lastPathComponent][i]
+            }.joined(separator: "⏎")
+            try item(pin: key, title: title, extra: files.map { (.fileURL, $0.dataRepresentation) })
+        }
+        try item("table\tvalues", pin: "f", title: "Recognised words", extra: [(.png, try png(draw(16, 20)))])
+        try await run()
+        let pins = try store.pins().compactMap { if case .block(let block) = $0 { block } else { nil } }
+        #expect(pins.count == 5 && pins.allSatisfy { $0.pinName.isEmpty })
+    }
+
+    @Test func unreadablePictureDoesNotBlockOtherCopies() async throws {
+        let pngData = try png(draw(16, 20))
+        let id = try await store.addPicture(pngData, width: 16, height: 20, to: nil)
+        let file = try #require(try store.block(id)?.file)
+        try FileManager.default.removeItem(at: home.notebook.appending(path: file))
+        try item("Later")
+        try item(extra: [(.png, pngData)])
+        try item("Earlier")
+        let first = try await run(), second = try await run()
+        #expect(first.contains("3 copies"))
+        #expect(second.contains("3 already here"))
+        #expect(try await clips.list().count == 3)
+    }
+
+    @Test func fractionalDatesRemainUnchanged() async throws {
+        try db.transaction {
+            for i in 0..<50 { try item("Item \(i)", days: (Double(i) * 61.7 + 0.1234567) / 86400) }
+        }
+        try await run()
+        let version = clips.version, saved = try await clips.list()
+        #expect(try await run().contains("50 already here"))
+        #expect(clips.version == version)
+        #expect(try await clips.list() == saved)
+    }
+}
+
+extension MaccyTests {
     @Test func quitHasADeadlineAfterOpening() async throws {
         try item("Pending")
         let gate = AsyncStream<Void>.makeStream(), entered = AsyncStream<Void>.makeStream()
