@@ -33,7 +33,12 @@ actor MaccyReader {
         for folder in folders {
             let parts = folder.lastPathComponent.split(separator: "-", maxSplits: 1)
             guard parts.count == 2, UUID(uuidString: String(parts[1])) != nil,
-                  let pid = pid_t(parts[0]), pid > 0, kill(pid, 0) == -1, errno == ESRCH else { continue }
+                  let pid = pid_t(parts[0]), pid > 0, lstat(folder.path, &info) == 0,
+                  info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid() else { continue }
+            let owner = Darwin.open(folder.appending(path: "owner").path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+            guard owner >= 0 else { continue }
+            defer { Darwin.close(owner) }
+            guard flock(owner, LOCK_EX | LOCK_NB) == 0 else { continue }
             try? manager.removeItem(at: folder)
         }
     }
@@ -41,6 +46,7 @@ actor MaccyReader {
     // Apple SQLite checks that a file is still linked on a cache miss. Close it before removing the directory.
     private final class Snapshot {
         let folder: URL
+        private let owner: Int32
         var database: Database?
         private var closed = false
 
@@ -50,6 +56,16 @@ actor MaccyReader {
             guard lstat(root.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid() else { throw MaccyReader.damaged }
             folder = root.appending(path: "\(getpid())-\(UUID())", directoryHint: .isDirectory)
             guard mkdir(folder.path, 0o700) == 0 else { throw MaccyReader.failure() }
+            // Publish the marker only once the lock is held. Another cleanup may race open().
+            let pending = folder.appending(path: "starting").path
+            owner = Darwin.open(pending, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+            guard owner >= 0, flock(owner, LOCK_EX | LOCK_NB) == 0,
+                  rename(pending, folder.appending(path: "owner").path) == 0 else {
+                let error = MaccyReader.failure()
+                if owner >= 0 { Darwin.close(owner) }
+                try? FileManager.default.removeItem(at: folder)
+                throw error
+            }
         }
 
         func close() {
@@ -58,6 +74,7 @@ actor MaccyReader {
             database?.close()
             database = nil
             try? FileManager.default.removeItem(at: folder)
+            Darwin.close(owner)
         }
 
         deinit { close() }
@@ -107,6 +124,7 @@ actor MaccyReader {
             var before = stat(), after = stat(), copied = stat()
             guard lstat(path, &before) == 0, before.st_mode & S_IFMT == S_IFREG,
                   copy(path, local, flags) == 0 else { throw Self.failure() }
+            try Task.checkCancellation()
             guard lstat(local, &copied) == 0, copied.st_mode & S_IFMT == S_IFREG else { throw Self.damaged }
             if copy(path + "-wal", local + "-wal", flags) == 0 {
                 var wal = stat()

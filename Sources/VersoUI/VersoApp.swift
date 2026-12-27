@@ -117,9 +117,7 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
         guard model.events.busy || model.notebook.hasUnsavedEdit || model.notebook.maccy.task != nil else { return .terminateNow }
         if model.events.busy { model.settleEvents() }
         Task {
-            let maccy = model.notebook.maccy
-            maccy.stop()
-            await maccy.task?.value
+            await model.notebook.maccy.stopForQuit()
             let eventsSaved = model.events.busy ? await model.events.finish(byHand: manual) : true
             let notebook = model.notebook.hasUnsavedEdit
             if eventsSaved && !notebook {

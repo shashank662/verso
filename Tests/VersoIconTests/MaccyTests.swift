@@ -380,10 +380,15 @@ extension MaccyTests {
 extension MaccyTests {
     @Test func privateSnapshotsOutliveTheCacheAndOnlyTheirOwnerCleansUp() async throws {
         let root = home.root.appending(path: "Verso-Maccy", directoryHint: .isDirectory)
-        let dead = root.appending(path: "\(Int32.max)-\(UUID())", directoryHint: .isDirectory)
+        let dead = root.appending(path: "\(getpid())-\(UUID())", directoryHint: .isDirectory)
         let live = root.appending(path: "\(getppid())-\(UUID())", directoryHint: .isDirectory)
         let manager = FileManager.default
         for url in [dead, live] { try manager.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }
+        let lock = open(live.appending(path: "owner").path, O_CREAT | O_RDWR, 0o600)
+        try #require(lock >= 0)
+        defer { close(lock) }
+        try #require(flock(lock, LOCK_EX | LOCK_NB) == 0)
+        try Data().write(to: dead.appending(path: "owner"))
         try item("Sample")
         func count() throws -> Int { try manager.contentsOfDirectory(atPath: root.path).count }
         var first: MaccyReader? = try await MaccyReader.open([folder], root: root)
@@ -423,5 +428,77 @@ extension MaccyTests {
         } catch let error as CheckProblem {
             #expect(error.message.contains("space"))
         }
+    }
+}
+
+extension MaccyTests {
+    @Test func blockedCopyCanBeStoppedAndRetried() async throws {
+        try item("Only once")
+        let root = home.root.appending(path: "snapshots", directoryHint: .isDirectory)
+        let gate = DispatchSemaphore(value: 0)
+        let (entered, signal) = AsyncStream<Void>.makeStream()
+        desk.maccy.open = { folders in
+            try await MaccyReader.open(folders, root: root) { source, target, flags in
+                if !source.hasSuffix("-wal") { signal.finish(); gate.wait() }
+                return copyfile(source, target, nil, flags)
+            }
+        }
+        desk.maccy.start(desk)
+        for await _ in entered {}
+        let first = try #require(desk.maccy.task)
+        await desk.maccy.stopForQuit(wait: .zero)
+        let stopped = desk.maccy.task == nil
+        desk.maccy.open = { try await MaccyReader.open($0, root: root) }
+        desk.maccy.start(desk)
+        let second = desk.maccy.task
+        if second != first { await second?.value }
+        let result = desk.maccy.message
+        gate.signal()
+        await first.value
+        #expect(stopped && second != nil && second != first)
+        #expect(result?.contains("1 copy") == true && desk.maccy.message == result)
+        #expect(try await clips.list().count == 1)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+    }
+
+    @Test func quitHasADeadlineAfterOpening() async throws {
+        try item("Pending")
+        let gate = AsyncStream<Void>.makeStream(), entered = AsyncStream<Void>.makeStream()
+        desk.maccy.match = { _, _ in
+            entered.continuation.finish()
+            await Task.detached { for await _ in gate.stream {} }.value
+            return nil
+        }
+        desk.maccy.start(desk)
+        for await _ in entered.stream {}
+        let active = try #require(desk.maccy.task)
+        await desk.maccy.stopForQuit(wait: .zero)
+        #expect(active.isCancelled && desk.maccy.task == active)
+        gate.continuation.finish()
+        await active.value
+        #expect(desk.maccy.task == nil)
+        #expect(try await clips.list().isEmpty)
+    }
+}
+
+extension MaccyTests {
+    @Test func concurrentSnapshotCleanupLeavesEveryLiveReaderAlone() async throws {
+        try item("Sample")
+        let root = home.root.appending(path: "snapshots", directoryHint: .isDirectory)
+        let source = folder
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for _ in 0..<8 {
+                group.addTask {
+                    for _ in 0..<5 {
+                        let reader = try await MaccyReader.open([source], root: root)
+                        await MaccyReader.clean(root)
+                        guard case .copy = try await reader.next(.init()) else { Issue.record("Lost a reader"); return }
+                        await reader.close()
+                    }
+                }
+            }
+            try await group.waitForAll()
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
     }
 }

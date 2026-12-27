@@ -7,6 +7,8 @@ final class MaccyImport {
     private(set) var folders: [URL] = []
     private(set) var message: String?
     private(set) var task: Task<Void, Never>?
+    @ObservationIgnored private var opening = false
+    @ObservationIgnored private var generation = 0
     @ObservationIgnored var open: @Sendable ([URL]) async throws -> MaccyReader = { try await MaccyReader.open($0) }
     @ObservationIgnored var clock: () -> ContinuousClock.Instant = { .now }
     @ObservationIgnored var match: @MainActor (StandingPins, Copied) async throws -> Int? = { try await $0.match($1) }
@@ -19,7 +21,22 @@ final class MaccyImport {
     func stop() {
         guard let task else { return }
         task.cancel()
-        message = "Stopped. Bring over again to finish."
+        // macOS may still be asking for access. The abandoned call owns only its snapshot.
+        if opening {
+            generation &+= 1
+            self.task = nil
+            message = "Stopped. Bring over again to finish."
+        }
+    }
+
+    func stopForQuit(wait: Duration = .seconds(2)) async {
+        stop()
+        guard let task else { return }
+        let (done, signal) = AsyncStream<Void>.makeStream()
+        let alarm = Task { try await Task.sleep(for: wait); signal.finish() }
+        Task { await task.value; signal.finish() }
+        for await _ in done {}
+        alarm.cancel()
     }
 
     func start(_ desk: NotebookDesk) {
@@ -27,13 +44,21 @@ final class MaccyImport {
         if !desk.running { desk.start() }
         guard desk.running else { return }
         message = "Looking for copies…"
-        task = Task { [weak desk, folders] in
-            defer { task = nil }
+        opening = true
+        task = Task { [weak desk, folders, open, generation] in
+            defer {
+                if generation == self.generation {
+                    task = nil
+                    if Task.isCancelled { message = "Stopped. Bring over again to finish." }
+                }
+            }
             var opened: MaccyReader?
             do {
+                try Task.checkCancellation()
                 let reader = try await open(folders)
                 opened = reader
                 try Task.checkCancellation()
+                opening = false
                 guard let desk else { await reader.close(); return }
                 await desk.ready()
                 await desk.pruning?.value
