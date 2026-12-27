@@ -13,7 +13,7 @@ A little companion that floats on your Mac's screen. It keeps your ideas, tasks 
 
 ### Download
 
-**[Download Verso for Mac](https://github.com/shashank662/verso/releases/latest/download/Verso-1.0.dmg)**, about 16 MB. You need macOS 26 or later, on Apple silicon or Intel. No developer tools are needed.
+**[Download Verso for Mac](https://github.com/shashank662/verso/releases/latest/download/Verso-1.0.dmg)**, about 18 MB. You need macOS 26 or later, on Apple silicon or Intel. No developer tools are needed.
 
 1. Double-click `Verso-1.0.dmg`.
 2. Drag **Verso** onto **Applications**, then eject the Verso disk.

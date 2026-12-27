@@ -26,10 +26,20 @@ jobs:
         run: sw_vers && swift --version
       - name: Build
         run: swift build --build-tests
-      # One after the other: some wait for real files, processes and timers, and these Macs are slow. They have only just begun to run
-      # on Intel, so for now they report without turning the run red. Take continue-on-error away once they have passed there.
-      - name: Unit tests
-        continue-on-error: true
-        run: swift test --skip-build --no-parallel
+      # The tests in VersoIconTests draw the figure and the windows. This virtual Mac has no real graphics and takes many times longer,
+      # so they are only built here and run on your own Mac before every merge: see CONTRIBUTING.md.
+      - name: Unit tests without drawing
+        timeout-minutes: 25
+        run: |
+          swift test --skip-build --no-parallel --skip VersoIconTests > "$RUNNER_TEMP/tests.log" 2>&1
+          grep 'Test run with' "$RUNNER_TEMP/tests.log" | tail -1
+      # Only the errors, in short lines, and where it stopped. Very long output makes GitHub's log stall.
+      - name: What failed
+        if: failure()
+        run: |
+          test -f "$RUNNER_TEMP/tests.log" || exit 0
+          LC_ALL=C grep -aE '✘|Fatal error|error:' "$RUNNER_TEMP/tests.log" | cut -c1-600 | head -100 || true
+          echo "The last lines:"
+          tail -n 15 "$RUNNER_TEMP/tests.log" | LC_ALL=C cut -c1-600
       - name: The build script
         run: zsh Tests/build-test.sh
