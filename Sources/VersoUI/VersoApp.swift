@@ -102,6 +102,11 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
     }
 
     func restart() {
+        // Moved or thrown away meanwhile, there would be nothing to start again.
+        guard let program = Bundle.main.executablePath, FileManager.default.isExecutableFile(atPath: program) else {
+            controller?.model.say("Quit Verso and open it again to finish.")
+            return
+        }
         startsAgain = true
         NSApp.terminate(nil)
     }

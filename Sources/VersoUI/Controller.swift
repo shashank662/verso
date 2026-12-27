@@ -187,6 +187,7 @@ public final class Controller {
         tidyOncePerDay()
         if !isCareful { pickUp() }
         greet()
+        notifier.isReady()
         // Not in the first moment, when everything else starts as well.
         if !isTest { Task { try? await Task.sleep(for: .seconds(4)); celebrate() } }
     }
@@ -235,6 +236,7 @@ public final class Controller {
         model.flush()
         model.settleEvents()
         model.saveDrafts()
+        model.takeBackCopy()
         prefs.flush()
         if voice.isRecording { voice.stop() }
         model.ask.leave()

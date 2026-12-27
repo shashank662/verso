@@ -39,7 +39,10 @@ enum Unlocking {
     }
 
     static func words(converting problem: any Error) -> (title: String, text: String) {
-        guard let problem = problem as? Vault.Unfinished else { return ("Your data isn’t encrypted yet", "Something was wrong with the database. Restart Verso to try again.") }
+        guard let problem = problem as? Vault.Unfinished else {
+            let isDamaged = (problem as? DatabaseError)?.isCorruption == true
+            return ("Your data isn’t encrypted yet", isDamaged ? "The database was damaged, and Verso repairs that first. Restart it to go on." : "Check the space on your Mac and restart Verso to try again.")
+        }
         func list(_ names: [String]) -> String { names.prefix(3).joined(separator: ", ") + (names.count > 3 ? " and \(names.count - 3) more" : "") }
         var text: [String] = []
         if !problem.waiting.isEmpty { text.append("Still to do: \(list(problem.waiting)). Check the space on your Mac and restart Verso.") }
@@ -49,7 +52,11 @@ enum Unlocking {
 
     static func words(for problem: any Error, canForget: Bool = false) -> (title: String, text: String) {
         // Nothing has been encrypted yet, so there is nothing to be locked out of.
-        if canForget { return ("Encrypt your data now?", "Verso needs Touch ID or your password first. Nothing has been encrypted yet.") }
+        if canForget {
+            let isPossible = problem as? Vault.Problem == .cancelled
+            return ("Encrypt your data now?", (isPossible ? "Verso needs Touch ID or your password first." : "This takes a login password and Apple’s security chip.") + " Nothing has been encrypted yet.")
+        }
+        if !(problem is Vault.Problem) { return ("Verso can’t read its lock", "Check that you may open the file lock.json in its folder. Nothing has been changed.") }
         return switch problem as? Vault.Problem {
         case .needsCode, .unavailable: ("Verso needs your recovery code", "This Mac’s security chip can’t open your data. The recovery code still can.")
         case .wrongCode: ("That code doesn’t fit", "Check it letter by letter and try again.")
@@ -71,7 +78,10 @@ enum Unlocking {
             guard let code = RecoveryCode(text) else { return ask(home, Vault.Problem.wrongCode) }
             do { try Vault.unlock(home, with: code); return false } catch { return ask(home, error) }
         }
-        if !isNewer {
+        if !(problem is Vault.Problem) {
+            add("Try again") { true }
+            add("Show Folder") { NSWorkspace.shared.open(home.root); return true }
+        } else if !isNewer {
             if !needsCode || canForget { add(canForget ? "Encrypt" : "Unlock") { true } }
             // Nothing has been encrypted yet, so nobody has to unlock anything.
             if canForget { add("Don’t encrypt") { do { try Vault.forget(home); return false } catch { return true } } }

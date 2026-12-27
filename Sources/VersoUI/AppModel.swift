@@ -174,6 +174,7 @@ public final class AppModel {
     @ObservationIgnored var restart: @MainActor () -> Void = {}
     /// Tests bring a chip that doesn’t ask for a finger.
     @ObservationIgnored var chip = Vault.Chip.real
+    @ObservationIgnored private var privateCopy: Int?
     @ObservationIgnored var closePanel: () -> Void = {}
     @ObservationIgnored var askToNotify: () -> Void = {}
     /// Whether anybody is at the Mac. What is on the screen has not been read by itself.
@@ -652,13 +653,18 @@ public final class AppModel {
         notebook.put(text)
     }
 
-    /// Clipboard managers leave it out, and so does Verso’s own. After three minutes it is gone.
+    /// Clipboard managers leave it out, and so does Verso’s own. After three minutes it is gone, or when Verso quits.
     func copyPrivately(_ text: String, for time: Duration = .seconds(180)) {
-        let board = notebook.board, count = board.putPrivately(text)
+        let count = notebook.board.putPrivately(text)
+        privateCopy = count
         Task {
             try? await Task.sleep(for: time)
-            if board.changeCount == count { board.clearContents() }
+            if privateCopy == count { takeBackCopy() }
         }
+    }
+    func takeBackCopy() {
+        if let privateCopy, notebook.board.changeCount == privateCopy { notebook.board.clearContents() }
+        privateCopy = nil
     }
 
     // MARK: Encryption

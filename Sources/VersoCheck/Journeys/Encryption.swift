@@ -29,6 +29,8 @@ extension Drive {
         let board = model.notebook.board
         expect(board.string(forType: .string).flatMap(RecoveryCode.init) == code, "it can be copied")
         expect(board.types?.contains(.init("org.nspasteboard.ConcealedType")) == true, "and clipboard managers are told to leave it out")
+        model.takeBackCopy()
+        expect(board.string(forType: .string) == nil, "and it goes when Verso quits")
         await hands.click("Cancel", role: "AXButton")
         expect(restarts == 0 && (try! Vault.state(home)) == .off, "cancelling changes nothing")
 
