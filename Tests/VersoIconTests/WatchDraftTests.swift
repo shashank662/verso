@@ -67,7 +67,18 @@ struct CompanyAddressTests {
             #expect(draft.hint(.unreadable("It didn’t answer the way GitLab does")) != nil)
             #expect(draft.hint(.unreadable("GitLab doesn’t accept its token any more")) == nil)
             #expect(draft.hint(.offline) == nil)
+            // Somebody with the right address must not start changing it.
+            for busy in [CheckResult.down("Too many requests (HTTP 429)"), .down("The server had an error (HTTP 503)"), .down("GitHub didn’t answer", retryAfter: 60)] { #expect(draft.hint(busy) == nil) }
+            #expect(draft.hint(.down("The page wasn’t found (HTTP 404)"))?.contains("folder") == (kind == .gitlab))
         }
         #expect(WatchDraft(kind: .site).hint(.down("x")) == nil)
+    }
+
+    @Test func theTidiedAddressIsShownAfterAFailedStart() throws {
+        var draft = WatchDraft(kind: .github)
+        (draft.target, draft.token) = ("https://api.acme.ghe.com/user", "pretend")
+        let watch = Watch(id: 3, name: "GitHub", source: try #require(draft.source), rule: .everything)
+        draft.retryStarting(watch, saved: nil)
+        #expect(draft.target == "https://acme.ghe.com" && !draft.headers.isEmpty)
     }
 }

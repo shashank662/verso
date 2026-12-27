@@ -39,13 +39,16 @@ enum PortalProblem: Error {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard text.utf8.count <= 2048, text.utf8.allSatisfy({ $0 < 128 }) else { return nil }
         let name = /[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?/
+        guard text != "www" else { return nil }
         if text.wholeMatch(of: name) != nil { return URL(string: "https://\(text).greythr.com") }
         guard let url = URL(string: text.contains("://") ? text : "https://" + text), url.scheme == "https", url.user == nil, url.password == nil, url.port == nil,
               let host = url.host(), host.utf8.count <= 253 else { return nil }
         let parts = host.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count > 1, parts.allSatisfy({ $0.wholeMatch(of: name) != nil }), parts.last?.wholeMatch(of: /[a-z][a-z0-9-]+/) != nil else { return nil }
-        // greytHR’s own pages belong to no company, and what only looks like greytHR is somebody else.
-        if host.contains("greythr") { guard parts.count == 3, host.hasSuffix(".greythr.com"), parts[0] != "www" else { return nil } }
+        if host == "greythr.com" || host.hasSuffix(".greythr.com") { return parts.count == 3 && parts[0] != "www" ? URL(string: "https://" + host) : nil }
+        // A company may call its own address greythr.company.com. A domain that is only named after greytHR belongs to somebody else.
+        let ending = parts.count > 2 && parts.suffix(2).allSatisfy({ $0.count < 4 }) ? 3 : 2
+        guard !parts.suffix(ending).contains(where: { $0.contains("greythr") }), !host.contains("greythr.com.") else { return nil }
         return URL(string: "https://" + host)
     }
 
@@ -268,8 +271,11 @@ enum PortalProblem: Error {
         if view === web { loaded = true }
     }
     func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        if view === web && problem == nil { problem = .unavailable }
+        // The very first page of the sign-in: nobody lives at that address, or not right now. Later on a page may fail and be tried again.
+        let isFirst = web == nil && view === windows.first?.contentView && view.backForwardList.currentItem == nil
+        if view === web || givesUp(on: error, isFirst: isFirst), problem == nil { problem = .unavailable }
     }
+    func givesUp(on error: any Error, isFirst: Bool) -> Bool { isFirst && (error as NSError).code != NSURLErrorCancelled }
     func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         if view === web && problem == nil { problem = .unavailable }
     }

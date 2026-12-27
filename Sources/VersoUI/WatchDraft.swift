@@ -274,7 +274,12 @@ struct WatchDraft: Identifiable, Equatable {
         opened = saved.map { .init(headers: $0, version: watch.headerVersion) }
         pendingID = watch.id
         labels = watch.labels
-        if kind != .mail && kind != .notion, !headers.isEmpty { origin = watch.source.address; aside = nil }
+        if kind != .mail && kind != .notion, !headers.isEmpty {
+            origin = watch.source.address
+            aside = nil
+            // What was typed can have been tidied up on saving.
+            if kind.forge != nil, let origin { target = origin }
+        }
     }
 
     /// To be called when the address was changed. What came with one server is taken out for any other. It is back as soon as
@@ -314,11 +319,13 @@ struct WatchDraft: Identifiable, Equatable {
     func hint(_ result: CheckResult) -> String? {
         guard let forge = kind.forge else { return nil }
         switch result {
-        case .down: break
+        case .down(let reason, let wait):
+            // Somebody is there, only busy.
+            if wait != nil || reason.contains("HTTP 429") || reason.contains("HTTP 5") { return nil }
         case .unreadable(let reason) where !reason.contains("token") && !reason.contains("sign") && !reason.contains("Sign"): break
         default: return nil
         }
-        return "Check the address. Enter it only up to the end of the domain, such as https://\(forge.rawValue).yourcompany.com."
+        return "Check the address. Enter it only up to the end of the domain, such as https://\(forge.rawValue).yourcompany.com" + (forge == .gitlab ? ", with its folder if it has one." : ".")
     }
 
     /// The full address, with https:// added when it was left out.
