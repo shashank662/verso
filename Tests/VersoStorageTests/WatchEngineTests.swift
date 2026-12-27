@@ -496,6 +496,8 @@ final class WatchEngineTests: HomeTest {
         rig.engine.sleep()
         #expect(ids.allSatisfy { !rig.engine.isChecking($0) })
         await eventually("nothing is left to do: \(rig.sofar)") { rig.engine.isIdle }
+        // macOS asks again by itself when a connection breaks before the request has been given up.
+        await eventually("all four have hung up") { rig.server.abandoned == 4 }
         let before = rig.store.watches
         gate.open()    // every connection breaks
         rig.engine.checkNow(ids[7])

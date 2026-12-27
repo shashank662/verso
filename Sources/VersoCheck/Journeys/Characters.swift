@@ -61,7 +61,7 @@ extension Drive {
         guard let panel = controller.panel else { return expect(false, "Settings open") }
         let hands = Hands(window: panel)
         await eventually("the small panel opens") { panel.isOpen && !panel.isTravelling }
-        await hands.click(Persona.restoreSpider, role: "AXButton")
+        expect(await hands.click(Persona.restoreSpider, role: "AXButton"), "Settings have a button for the spider")
         await eventually("Settings restore the spider with no second character") { prefs.iconFile == nil && icon.art is MascotLayer }
     }
 
@@ -131,8 +131,9 @@ extension Drive {
         expect(prefs.personas.map(\.name) == ["Spider", "Pip"] && Set(prefs.poses.keys) == Set(moves.map(\.rawValue)) && prefs.iconFile != nil, "with all his moves, and nobody else pushed in", "\(prefs.personas.map(\.name)) \(prefs.poses.keys)")
         expect(isTidy() && model.localGuests.map(\.name) == ["Sky"], "every picture belongs to him and only Sky is still a guest")
         await eventually("he can be seen", seconds: 5) { controller.iconWindow.icon.stance.height > 20 }
+        await eventually("he has come in") { !controller.iconWindow.isPerforming }
         await pause(250)
-        expect(controller.notes.isEmpty && !controller.iconWindow.isPerforming, "switching settles straight into idle, even with a hello animation")
+        expect(controller.notes.isEmpty && !controller.iconWindow.isPerforming, "coming in settles into idle, even with a hello animation")
         controller.perform([.done], else: nil)
         await eventually("and moves", seconds: 5) { controller.iconWindow.isPerforming }
         for pose in moves {

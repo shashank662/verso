@@ -12,8 +12,15 @@ public final class FileWatcher: @unchecked Sendable {
 
     // These are only touched on `queue`, or while no stream is running.
     /// What to watch, and since when. What happened before that is not news.
-    private var targets: [String: TimeInterval] = [:]
+    private var targets: [String: (start: TimeInterval, after: FSEventStreamEventId)] = [:]
     private var lastDelivery: TimeInterval = 0
+    /// The last event that really arrived here. The system’s own count is one step ahead: it goes up before an event is handed
+    /// over, and stopping the stream in that moment throws the event away.
+    private var heard: FSEventStreamEventId = 0
+    /// The highest one of the current stream. What happened before it began comes in no order, so this counts only once all of that is here.
+    private var highest: FSEventStreamEventId = 0, isCaughtUp = false
+    /// Lets a test throw a delivery away, as the system does in that moment.
+    var isCutOff: @Sendable ([String]) -> Bool = { _ in false }
     /// How a file looked when it was last reported, or nil when it was gone.
     private var reported: [String: Look?] = [:]
     private struct Look: Equatable { var file: UInt64, size: Int64, seconds: Int, nanoseconds: Int }
@@ -31,12 +38,17 @@ public final class FileWatcher: @unchecked Sendable {
 
     /// Replaces whatever was being watched. Files are watched through their folder, because most editors save
     /// by writing a new file and swapping it in, which a watch on the file itself would lose.
+    /// `watch` and `stop` take turns: whoever uses this calls them one after the other, never at the same time.
     public func watch(_ paths: [String]) {
         // The new list takes over exactly where the old one got to, so a change that is still on its way is not lost.
-        let last = stream.map { FSEventStreamGetLatestEventId($0) } ?? FSEventsGetCurrentEventId()
+        // Only once the old one has stopped is that certain.
+        let isFirst = stream == nil
         stop()
+        if isFirst { heard = FSEventsGetCurrentEventId() }
         let now = Date.now.timeIntervalSince1970
-        targets = Dictionary(paths.map { ($0, targets[$0] ?? now) }) { first, _ in first }
+        (highest, isCaughtUp) = (heard, false)
+        let new = (start: now, after: FSEventsGetCurrentEventId())
+        targets = Dictionary(paths.map { ($0, targets[$0] ?? new) }) { first, _ in first }
         lastDelivery = now
         let folders = Set(paths.map { path -> String in
             var isFolder: ObjCBool = false
@@ -45,30 +57,35 @@ public final class FileWatcher: @unchecked Sendable {
         })
         guard !folders.isEmpty else { return }
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
-        let callback: FSEventStreamCallback = { _, info, count, paths, flags, _ in
+        let callback: FSEventStreamCallback = { _, info, count, paths, flags, ids in
             let watcher = Unmanaged<FileWatcher>.fromOpaque(info!).takeUnretainedValue()
             let list = Unmanaged<CFArray>.fromOpaque(paths).takeUnretainedValue() as! [String]
-            let changed = watcher.realChanges(Array(zip(list, UnsafeBufferPointer(start: flags, count: count))))
+            if watcher.isCutOff(list) { return }
+            let numbers = UnsafeBufferPointer(start: ids, count: count), marks = UnsafeBufferPointer(start: flags, count: count)
+            watcher.highest = numbers.reduce(watcher.highest, max)
+            if marks.contains(where: { $0 & UInt32(kFSEventStreamEventFlagHistoryDone) != 0 }) { watcher.isCaughtUp = true }
+            if watcher.isCaughtUp { watcher.heard = watcher.highest }
+            let changed = watcher.realChanges(list.indices.map { (list[$0], marks[$0], numbers[$0]) })
             if !changed.isEmpty { watcher.onChange(changed) }
         }
         let flags = UInt32(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagWatchRoot)
         // Changes within a second and a half of each other arrive together.
-        guard let stream = FSEventStreamCreate(nil, callback, &context, Array(folders) as CFArray, last, 1.5, flags) else { return }
+        guard let stream = FSEventStreamCreate(nil, callback, &context, Array(folders) as CFArray, heard, 1.5, flags) else { return }
         FSEventStreamSetDispatchQueue(stream, queue)
         FSEventStreamStart(stream)
         self.stream = stream
     }
 
-    private func realChanges(_ events: [(path: String, flags: UInt32)]) -> [String] {
+    private func realChanges(_ events: [(path: String, flags: UInt32, id: FSEventStreamEventId)]) -> [String] {
         // A folder is watched with everything below it. For a file in the home folder that is nearly every change on this
         // Mac, so what nobody asked about is dropped here, before it costs anything more.
-        let wanted = targets.map { path, start in let real = Self.realPath(path); return (real: real, inside: FileCheck.inside(real), start: start) }
+        let wanted = targets.map { path, from in let real = Self.realPath(path); return (real: real, inside: FileCheck.inside(real), start: from.start, after: from.after) }
         let now = Date.now.timeIntervalSince1970
         defer { lastDelivery = now }
-        return events.compactMap { path, flags in
+        return events.compactMap { path, flags, id in
             if let ignored, FileCheck.inside(path).hasPrefix(ignored) { return nil }
             if flags & UInt32(kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagRootChanged) != 0 { return FileCheck.inside(path) }
-            let watchers = wanted.filter { path == $0.real || path.hasPrefix($0.inside) }
+            let watchers = wanted.filter { id > $0.after && (path == $0.real || path.hasPrefix($0.inside)) }
             guard let start = watchers.map(\.start).min() else { return nil }
             return isRealChange(path, flags, since: Self.oldest(start: start, lastDelivery: lastDelivery, now: now), isTarget: watchers.contains { $0.real == path }) ? path : nil
         }

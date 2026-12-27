@@ -187,6 +187,20 @@ struct GitHubTests {
         #expect(throws: Pin.Problem.away) { try partly[main]?.get() }
     }
 
+    /// github.com, a company in GitHub’s cloud, and a server of its own each want to be asked in another place.
+    @Test(arguments: [("https://github.com", "https://api.github.com"), ("https://acme.ghe.com", "https://api.acme.ghe.com"),
+                      ("https://code.example.org", "https://code.example.org/api/v3"), ("https://ghe.com.example.org", "https://ghe.com.example.org/api/v3")])
+    func whereEachServerIsAsked(_ server: String, _ api: String) async {
+        let asked = Mutex<[String]>([])
+        let source = GitHub.Source(server: server, token: "pretend", get: { address, _ in
+            asked.withLock { $0.append(address) }
+            throw FetchFailure.failed("enough")
+        })
+        _ = try? await source.look(nil, now: .now, known: nil, comments: false)
+        let all = asked.withLock { $0 }
+        #expect(!all.isEmpty && all.allSatisfy { $0.hasPrefix(api + "/") }, "\(all)")
+    }
+
     @Test func linksAndEnterprise() async throws {
         let host = "https://code.example.org:8443", root = host + "/team/book"
         let link = Pin(server: host, project: repo, ref: "a/b+c")

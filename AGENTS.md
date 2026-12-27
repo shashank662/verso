@@ -37,7 +37,7 @@ GitHub is no place to try things out. When a run fails, find the cause here, loo
 - Never use somebody's real data to try something: not their Verso folder, Keychain, calendars, clipboard or another app's files. A test takes `Home(root:)` and a pasteboard with a name of its own.
 - `VERSO_HOME` gives a build only its own folder and its own Keychain entries. Clipboard, calendars, sign-ins and assistants are still the real ones, so try those with `VersoCheck drive`. `VersoCheck gitlab`, `wispr`, `ask` and `threads` use the real ones too.
 - Don't show or log what is in there either. Counts, sizes and field names are enough to find a fault.
-- Before you install over somebody's Verso, copy `verso.sqlite` and `Clipboard/clips.sqlite` with SQLite's backup, not with `cp`, and compare the number of rows afterwards.
+- Before you install over somebody's Verso, copy `verso.sqlite` and `Clipboard/clips.sqlite` with SQLite's backup, not with `cp`, and compare the number of rows afterwards. Encrypted ones (they begin with “Verso sealed”) can’t be opened from outside: quit Verso and copy the whole folder.
 - Services such as GitLab, GitHub, Notion, Gmail and greytHR are only read. Verso never writes to them.
 - Never cut `gh` short with a time limit. It may be renewing the sign-in, and then the person is signed out.
 
@@ -63,6 +63,7 @@ GitHub is no place to try things out. When a run fails, find the cause here, loo
 - What was typed is never lost: say so when something could not be saved, and keep the words where they are.
 - When nothing happens, nothing runs. Animations are handed to Core Animation in one piece, and no timer ticks without a reason.
 - What people have on disk has shipped. Never edit an old migration: add a new one at the end, and test it from the version before. `verso.sqlite` has its list in `Schema.swift`. The clipboard's `clips.sqlite` has its own steps and its own version limit in `ClipArchive.database` (`Clips.swift`).
+- A folder can be encrypted (`Storage/Vault.swift` for the lock, `Storage/Sealed.swift` for the files). Whatever new thing you save there goes through `Sealed.pack` and `unpack`, and into `Vault.settle` for what is there already. Never treat a locked file as a damaged one.
 - What was copied stays private: it never reaches a backup, a log, Ask or the phone unless somebody pinned it.
 - No packages from others. Short comments that say why, in plain words.
 - No `@Entry`, `#Preview`, `@Animatable` or other macros whose plug-in only comes with Xcode, or the Command Line Tools can't build it any more.

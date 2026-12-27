@@ -34,12 +34,22 @@ enum PortalProblem: Error {
         var path: String { GreytHR.portal + rawValue }
     }
 
+    /// The company’s name, or its whole address. Whatever comes after the domain was copied along and doesn’t matter.
     func address(_ input: String) -> URL? {
-        guard input.utf8.count <= 100, input.utf8.allSatisfy({ $0 < 128 }) else { return nil }
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let name = text.wholeMatch(of: /https:\/\/([a-z0-9-]+)\.greythr\.com\/?/).map { String($0.1) } ?? text
-        guard name.wholeMatch(of: /[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?/) != nil else { return nil }
-        return URL(string: "https://\(name).greythr.com")
+        guard text.utf8.count <= 2048, text.utf8.allSatisfy({ $0 < 128 }) else { return nil }
+        let name = /[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?/
+        guard text != "www" else { return nil }
+        if text.wholeMatch(of: name) != nil { return URL(string: "https://\(text).greythr.com") }
+        guard let url = URL(string: text.contains("://") ? text : "https://" + text), url.scheme == "https", url.user == nil, url.password == nil, url.port == nil,
+              let host = url.host(), host.utf8.count <= 253 else { return nil }
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count > 1, parts.allSatisfy({ $0.wholeMatch(of: name) != nil }), parts.last?.wholeMatch(of: /[a-z][a-z0-9-]+/) != nil else { return nil }
+        if host == "greythr.com" || host.hasSuffix(".greythr.com") { return parts.count == 3 && parts[0] != "www" ? URL(string: "https://" + host) : nil }
+        // A company may call its own address greythr.company.com. A domain that is only named after greytHR belongs to somebody else.
+        let ending = parts.count > 2 && parts[parts.count - 1].count == 2 && ["co", "com", "net", "org", "gov", "ac", "edu"].contains(parts[parts.count - 2]) ? 3 : 2
+        guard !parts.suffix(ending).contains(where: { $0.contains("greythr") }), !host.contains("greythr.com.") else { return nil }
+        return URL(string: "https://" + host)
     }
 
     /// Only the company and its parent can have set these. Narrow even a parent cookie to the chosen host on the way back.
@@ -52,7 +62,7 @@ enum PortalProblem: Error {
         var kept = [Cookie]()
         for cookie in cookies {
             let domain = cookie.domain.lowercased().trimmingPrefix(".")
-            guard domain == host || domain == "greythr.com" else { continue }
+            guard domain == host || domain == "greythr.com" && host.hasSuffix(".greythr.com") else { continue }
             guard cookie.name.utf8.count + cookie.value.utf8.count + cookie.path.utf8.count <= 8192, kept.count < 64 else { throw PortalProblem.unavailable }
             kept.append(Cookie(name: cookie.name, value: cookie.value, path: cookie.path, expires: cookie.expiresDate, httpOnly: cookie.isHTTPOnly))
         }
@@ -211,8 +221,17 @@ enum PortalProblem: Error {
         """#
     }
 
+    /// Earlier versions left the rules behind, with the company's address in them. This doesn't start WebKit for everybody.
+    static func forgetOldRules(in library: URL = .libraryDirectory, app: String? = Bundle.main.bundleIdentifier) {
+        guard let app else { return }
+        try? FileManager.default.removeItem(at: library.appending(path: "WebKit/\(app)/ContentRuleLists/ContentRuleList-VersoDaysOff"))
+    }
+
     static func rules(for company: URL) async throws -> WKContentRuleList {
-        let list = try await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "VersoDaysOff", encodedContentRuleList: contentRules(for: company))
+        let store = WKContentRuleListStore.default(), name = "VersoDaysOff"
+        let list = try await store?.compileContentRuleList(forIdentifier: name, encodedContentRuleList: contentRules(for: company))
+        // WebKit keeps them in a readable file of its own, with the company's address. The list in hand goes on without it.
+        try? await store?.removeContentRuleList(forIdentifier: name)
         guard let list else { throw PortalProblem.unavailable }
         return list
     }
@@ -261,7 +280,14 @@ enum PortalProblem: Error {
         if view === web { loaded = true }
     }
     func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        if view === web && problem == nil { problem = .unavailable }
+        // The very first page of the sign-in: nobody lives at that address, or not right now. Later on a page may fail and be tried again.
+        let isFirst = web == nil && view === windows.first?.contentView && view.backForwardList.currentItem == nil
+        if view === web || givesUp(on: error, isFirst: isFirst), problem == nil { problem = .unavailable }
+    }
+    func givesUp(on error: any Error, isFirst: Bool) -> Bool {
+        // Stepping up to https stops the first load too, and WebKit has an error of its own for that.
+        let error = error as NSError
+        return isFirst && error.domain == NSURLErrorDomain && error.code != NSURLErrorCancelled
     }
     func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         if view === web && problem == nil { problem = .unavailable }

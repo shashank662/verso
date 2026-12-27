@@ -83,7 +83,7 @@ extension Drive {
         prefs.iconSize = 62
         await eventually("the new size has its own pictures") { icon.art !== before && icon.size == 62 && icon.art.frame.width == 86 && icon.outfitExtent != nil && icon.stance.height > usual.height * 1.2 }
         controller.chooseSpider()
-        expect(icon.art is MascotLayer && icon.outfitExtent == nil, "another character has its own clothes")
+        await eventually("another character has its own clothes") { icon.art is MascotLayer && icon.outfitExtent == nil }
         controller.become("Blue")
         await eventually("the new character dresses too") { icon.outfitExtent != nil }
         prefs.poses["christmas"] = nil
@@ -345,7 +345,7 @@ extension Drive {
         prefs.dressesUp = true
     }
 
-    private static func drawRest(to url: URL, fault: String = "") throws {
+    static func drawRest(to url: URL, fault: String = "") throws {
         let pen = CGContext(data: nil, width: 1200, height: 600, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         pen.setFillColor(CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1))
         pen.fill(CGRect(x: 0, y: 0, width: 1200, height: 600))

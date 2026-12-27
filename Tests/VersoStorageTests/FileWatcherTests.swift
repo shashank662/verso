@@ -139,6 +139,69 @@ final class FileWatcherTests {
         }
     }
 
+    /// Replacing the list while a change is being handed over makes the system drop that change, although it counts as delivered.
+    @Test func aChangeThatWasCutOffComesAgain() async throws {
+        try write("x", to: "a.txt"); try write("x", to: "b.txt")
+        let cut = Collector<String>()
+        watcher.isCutOff = { paths in
+            guard cut.count == 1, paths.contains(where: { $0.hasSuffix("/a.txt") }) else { return false }
+            cut.add("a.txt")
+            return true
+        }
+        watcher.watch([path("a.txt"), path("marker")])
+        try await waitForAMarker("marker")
+        changes.removeAll()
+        cut.add("from now on")
+        try append("y", to: "a.txt")
+        await eventually("the change is cut off") { cut.count == 2 }
+        #expect(seen("a.txt") == [])
+        watcher.watch([path("a.txt"), path("b.txt")])
+        await waitFor("a.txt")
+    }
+
+    /// What happened before anybody watched the folder is no news, even if the others have been quiet for long.
+    @Test func aFolderAddedLaterTellsNoOldNews() async throws {
+        for f in ["quiet", "busy"] { try FileManager.default.createDirectory(atPath: path(f), withIntermediateDirectories: true) }
+        watcher.watch([path("quiet")])
+        try await Task.sleep(for: .seconds(2))
+        // Nobody watches this folder yet.
+        try write("x", to: "busy/gone.txt"); try write("x", to: "busy/before.txt")
+        try await Task.sleep(for: .seconds(1))
+        try FileManager.default.removeItem(atPath: path("busy/gone.txt"))
+        try FileManager.default.moveItem(atPath: path("busy/before.txt"), toPath: path("busy/renamed.txt"))
+        try await Task.sleep(for: .seconds(3))
+        watcher.watch([path("quiet"), path("busy")])
+        try await waitForAMarker(in: "busy")
+        #expect(seen("busy").filter { !$0.hasPrefix("marker") } == [], "what happened before it was watched is told as news")
+    }
+
+    @Test(arguments: [40, 300]) func aListReplacedWhileItCatchesUpLosesNothing(_ count: Int) async throws {
+        for f in ["in", "other"] { try FileManager.default.createDirectory(atPath: path(f), withIntermediateDirectories: true) }
+        final class Box: @unchecked Sendable { var watcher: FileWatcher?; var isArmed = false; let turn = NSLock() }
+        let box = Box(), heard = Collector<String>(), one = path("in"), two = path("other")
+        let own = FileWatcher { paths in
+            heard.add(contentsOf: paths)
+            // The list is replaced in this very moment. Never by two at once: the engine has a queue for that, and this has turns.
+            guard paths.contains(where: { $0.contains("/in/file") }), box.turn.try() else { return }
+            defer { box.turn.unlock() }
+            if box.isArmed { box.isArmed = false; box.watcher?.watch([one]) }
+        }
+        box.watcher = own
+        defer { box.watcher = nil; own.stop() }
+        own.watch([one])
+        try await Task.sleep(for: .seconds(2))
+        for i in 0..<count { try write("x", to: "in/file\(i)") }
+        box.turn.withLock {
+            own.watch([one, two])
+            box.isArmed = true
+        }
+        try await Task.sleep(for: .seconds(4))
+        try write("x", to: "in/marker")
+        await eventually("the marker") { heard.all.contains { $0.hasSuffix("/marker") } }
+        let all = heard.all.map { ($0 as NSString).lastPathComponent }.filter { $0.hasPrefix("file") }
+        #expect(Set(all).count == count, "\(count - Set(all).count) files were never told")
+    }
+
     @Test func stoppingReallyStops() async throws {
         try write("x", to: "a.txt")
         watcher.watch([path("a.txt"), path("marker")])

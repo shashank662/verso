@@ -426,14 +426,8 @@ final class PhoneDesk {
         guard !isStopped else { return }
         say("Copied for \(WatchJudge.wait(keyTime))", nil)
         guard let board else { return }
-        let item = NSPasteboardItem()
-        // Marked as confidential, so that clipboard managers leave it out. That comes first: they can look at any moment, and macOS
-        // shows them the parts of an item in this order, one after the other.
-        item.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
-        item.setString(secret, forType: .string)
         copied?.timer.invalidate()
-        copied = (board.clearContents(), after(keyTime) { $0.takeBackKey() })
-        board.writeObjects([item])
+        copied = (board.putPrivately(secret), after(keyTime) { $0.takeBackKey() })
     }
 
     /// Unless something else has been copied since. That is none of its business.
@@ -535,5 +529,18 @@ extension Controller {
     func closedAnswers(_ closed: [SpeechNote]) {
         let answers = Set(closed.compactMap(\.answer))
         if !answers.isEmpty { phone.settle { answers.contains($0.answer ?? 0) } }
+    }
+}
+
+extension NSPasteboard {
+    /// Marked as confidential, so that clipboard managers leave it out. That comes first: they can look at any moment, and macOS
+    /// shows them the parts of an item in this order, one after the other. Returns the count that tells whether it is still there.
+    func putPrivately(_ secret: String) -> Int {
+        let item = NSPasteboardItem()
+        item.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+        item.setString(secret, forType: .string)
+        let count = clearContents()
+        writeObjects([item])
+        return count
     }
 }

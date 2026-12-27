@@ -212,7 +212,12 @@ public enum GitHub {
 
         var retryAfter: TimeInterval? { get async { await desk.retryAfter } }
         var root: String { server.hasSuffix("/") ? String(server.dropLast()) : server }
-        private var api: String { Fetcher.isSameServer(server, "https://github.com") ? "https://api.github.com" : root + "/api/v3" }
+        private var api: String {
+            if Fetcher.isSameServer(server, "https://github.com") { return "https://api.github.com" }
+            // A company in GitHub’s own cloud has an address of its own for this. A server of its own has a folder.
+            if let host = Fetcher.webURL(server)?.host()?.lowercased(), host.hasSuffix(".ghe.com") { return "https://api." + host }
+            return root + "/api/v3"
+        }
         private func safe(_ text: String) -> Bool { !token.isEmpty && !Forge.contains(token, in: text) }
         private func valid(_ pin: Pin) -> Bool { pin.server == server && pin.isValid && pin.project.split(separator: "/").count == 2 }
         func escape(_ text: String) -> String { text.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-._~"))) ?? "" }

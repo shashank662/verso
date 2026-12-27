@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import SQLite3
+import Synchronization
 
 /// Anything that can be bound to a `?` in a statement.
 public protocol SQLBindable {
@@ -56,6 +57,8 @@ public struct DatabaseError: Error, CustomStringConvertible {
     /// The file itself is damaged, as opposed to a query going wrong.
     public var isCorruption: Bool { code & 0xff == SQLITE_CORRUPT || code & 0xff == SQLITE_NOTADB }
 
+    package var isFull: Bool { code & 0xff == SQLITE_FULL }
+
     /// Restoring a backup on the same disk won't help with any of these.
     var isStorageFailure: Bool {
         switch code & 0xff {
@@ -93,10 +96,54 @@ public final class Database {
     private var handle: OpaquePointer?
     private var statements: [String: OpaquePointer] = [:]
     public let path: String
+    let isSealed: Bool
+
+    /// Whether a file is encrypted, or is going to be because it is new. Without the key it must never pass for a damaged one:
+    /// that would be set aside.
+    private static func isSealed(_ path: String) throws -> Bool {
+        var info = stat()
+        // Looking into a file means opening and closing it once more, and by the rules of POSIX that can take away the locks another
+        // connection of this process holds. So a file isn’t looked at again without a reason.
+        let file = stat(path, &info) == 0 ? info.st_ino : 0
+        if file != 0, let answer = seen.withLock({ $0[path] }), answer.file == file, answer.turn == Sealed.turn { return answer.isSealed }
+        let hasKey = Sealed.key(for: path) != nil, isSealed: Bool
+        switch try Sealed.kind(ofDatabase: path) {
+        case .plain: isSealed = false
+        case .other: return false
+        case .none: return try hasKey && ready()
+        case .sealed where !hasKey: throw DatabaseError(code: SQLITE_AUTH, message: "The data is locked.")
+        case .sealed:
+            // Another key is no damage either.
+            if let key = Sealed.key(for: path), Sealed.belongs(URL(filePath: path), to: key) == false {
+                throw DatabaseError(code: SQLITE_AUTH, message: "The data belongs to another recovery code.")
+            }
+            isSealed = try ready()
+        }
+        seen.withLock { $0[path] = (file, Sealed.turn, isSealed) }
+        return isSealed
+    }
+    private static let seen = Mutex<[String: (file: ino_t, turn: Int, isSealed: Bool)]>([:])
+
+    private static func ready() throws -> Bool {
+        guard Sealed.isReady else { throw DatabaseError(code: SQLITE_ERROR, message: "Encryption isn’t available.") }
+        return true
+    }
+
+    /// For attaching a file to this one, which may be encrypted while the other isn’t.
+    func address(of path: String) throws -> String {
+        isSealed ? URL(filePath: path).absoluteString + "?vfs=" + (try Self.isSealed(path) ? Sealed.vfs : Sealed.plainVFS) : path
+    }
+
+    /// SQLite keeps this many bytes of every page free, also in copies it makes.
+    private static func leaveRoom(_ handle: OpaquePointer?) {
+        var room = Int32(Sealed.reserved)
+        sqlite3_file_control(handle, "main", SQLITE_FCNTL_RESERVE_BYTES, &room)
+    }
 
     private init(_ path: String, _ flags: Int32, patience: Int32) throws {
         self.path = path
-        let code = sqlite3_open_v2(path, &handle, flags | SQLITE_OPEN_NOMUTEX | SQLITE_OPEN_EXRESCODE, nil)
+        isSealed = try Self.isSealed(path)
+        let code = sqlite3_open_v2(path, &handle, flags | SQLITE_OPEN_NOMUTEX | SQLITE_OPEN_EXRESCODE | (isSealed ? SQLITE_OPEN_URI : 0), isSealed ? Sealed.vfs : nil)
         guard code == SQLITE_OK else {
             let error = lastError(code)
             sqlite3_close_v2(handle)
@@ -104,6 +151,12 @@ public final class Database {
             throw error
         }
         sqlite3_busy_timeout(handle, patience)
+        if isSealed {
+            Self.leaveRoom(handle)
+            // Nothing readable may end up in a file next to it.
+            try execute("PRAGMA temp_store = MEMORY")
+            if flags & SQLITE_OPEN_READWRITE != 0, !Sealed.keepsLog(path) { try execute("PRAGMA journal_mode = MEMORY") }
+        }
         if flags & SQLITE_OPEN_READWRITE != 0 {
             let result = sqlite3_create_function_v2(handle, "code_parts", 1, SQLITE_UTF8 | SQLITE_DETERMINISTIC | SQLITE_INNOCUOUS,
                                                     nil, codeParts, nil, nil, nil)
@@ -311,13 +364,18 @@ public final class Database {
         }
     }
 
-    /// Writes a compact, consistent copy, including anything still in the write-ahead log.
-    public static func snapshot(of path: String, to destination: String) throws {
+    /// Writes a compact, consistent copy, including anything still in the write-ahead log. It is encrypted if the original is, unless
+    /// `sealing` says otherwise.
+    public static func snapshot(of path: String, to destination: String, sealing: Bool? = nil) throws {
+        let isSealed = try Self.isSealed(path), sealing = sealing ?? isSealed
+        guard !sealing || Sealed.isReady else { throw DatabaseError(code: SQLITE_ERROR, message: "Encryption isn’t available.") }
         var source: OpaquePointer?
-        var code = sqlite3_open_v2(path, &source, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil)
+        var code = sqlite3_open_v2(path, &source, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX | SQLITE_OPEN_URI, isSealed ? Sealed.vfs : nil)
         defer { sqlite3_close_v2(source) }
         guard code == SQLITE_OK else { throw DatabaseError(code: code, message: "could not open \(path)") }
         sqlite3_busy_timeout(source, 3000)
+        if sealing { leaveRoom(source) }
+        if isSealed { sqlite3_exec(source, "PRAGMA temp_store = MEMORY", nil, nil, nil) }
         // Written under a temporary name and renamed, so a half-written backup never looks like a good one.
         let partial = destination + ".partial"
         // SQLite must create the file itself. Lock its folder against cleanup until it is in place. A lock belongs to whoever has the
@@ -334,8 +392,9 @@ public final class Database {
             usleep(20_000)
         }
         guard access(partial, F_OK) != 0 else { throw DatabaseError(code: SQLITE_BUSY, message: "a backup is already in progress") }
-        defer { unlink(partial) }
-        code = sqlite3_exec(source, "VACUUM INTO '\(partial.replacingOccurrences(of: "'", with: "''"))'", nil, nil, nil)
+        defer { for end in ["", "-journal"] { unlink(partial + end) } }
+        let target = URL(filePath: partial).absoluteString + "?vfs=" + (sealing ? Sealed.vfs : Sealed.plainVFS)
+        code = Sealed.making(partial) { sqlite3_exec(source, "VACUUM INTO '\(target.replacingOccurrences(of: "'", with: "''"))'", nil, nil, nil) }
         guard code == SQLITE_OK else { throw DatabaseError(code: code, message: String(cString: sqlite3_errmsg(source))) }
         // The contents have to reach the disk before the name does, or a power cut could leave an empty backup in place of a good one.
         let file = Darwin.open(partial, O_RDONLY)

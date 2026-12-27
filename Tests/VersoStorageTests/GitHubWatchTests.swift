@@ -306,7 +306,7 @@ extension GitHubWatchTests {
         for status in [401, 403, 429, 500] {
             c.server.answer { _ in .text("", status: status) }
             let result = await c.checker.check(source, headers: headers)
-            #expect(result == (status <= 403 ? .unreadable("GitHub doesn’t accept its token any more") : .down("GitHub didn’t answer")))
+            #expect(result == (status <= 403 ? .unreadable("GitHub doesn’t accept its token any more") : .down(status == 500 ? "The server had an error (HTTP 500)" : "GitHub didn’t answer")))
         }
         c.server.answer { _ in .text("", status: 403, headers: ["X-RateLimit-Remaining": "0"]) }
         for _ in 1...4 {

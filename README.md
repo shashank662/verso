@@ -91,11 +91,11 @@ Keep text, code and pictures on pages, grouped into chapters and books. Pin a bl
 
 Copies stay on this Mac, out of Ask and iPhone alerts. Passwords marked as private and well-known kinds of keys are skipped. Verso also skips temporary copies and excludes Passwords and Keychain Access to start with. Unpinned copies stay out of daily backups and leave after seven days or 200 copies, whichever comes first. Change both limits in **Settings → Notebook**. Pictures in that list share 500 MB. Daily backups include what you write in books and pins. Their pictures stay in `Notebook/` and need a separate backup.
 
-In **Settings → Notebook**, choose **Bring over…** beside **Copies from Maccy** to copy your history and pins without changing Maccy. Verso skips private copies, keeps available pin letters and raises your limits as needed, up to the newest 1,000 copies and 500 MB of pictures.
+In **Settings → Notebook**, choose **Bring over…** to copy your history and pins from another clipboard app without changing anything there. Verso offers those it finds on your Mac: **Maccy**, **Alfred**, **Clipy** (1.3 or later), **Flycut**, **Jumpcut** and **Paste** (7). Clipy and Jumpcut don’t say which app a copy came from, so apps you exclude can’t be left out there. Snippets, favourites and pinboards become pins. From **Raycast** it takes the file that Export Snippets makes, because Raycast encrypts its history. macOS may keep Verso from reading another app’s data. Then allow it under **Privacy & Security → Files & Folders**, or under **Full Disk Access** until you are done. Verso skips private copies, keeps available pin letters and raises your limits as needed, up to the newest 1,000 copies and 500 MB of pictures.
 
 ### Clipboard window
 
-While Notebook is keeping copies, press **⇧⌘V** in any app. This takes over plain paste in apps that use those keys. Change or remove it in **Settings → Shortcuts that work in every app**. Type to search copies, pins and books, even with a typo. The newest copy starts selected below your pins.
+While Notebook is keeping copies, press **⇧⌘V** in any app. This takes over plain paste in apps that use those keys. Change or remove it in **Settings → Shortcuts that work in every app**. Type to search copies, pins and books, even with a typo. The newest copy starts selected below your pins. Choose another with the arrow keys or by pointing at it.
 
 | Keys | What happens |
 | --- | --- |
@@ -149,9 +149,9 @@ In Settings, under **Calendars** (or **Work hours and days off** when Calendar i
 
 While you’re off, personal occasions follow the weekend schedule and the evening question stays quiet if you’re off for the afternoon. Automatic checks of GitLab, GitHub, meeting notes and work mail wait until work starts again. Pins keep their last result. You can still open the list, refresh or choose **Check now** without an announcement. You can turn this off beside your work hours. Prices, sites and scripts carry on. When you come back, more than three alerts from that first look get one message. Open Watch to see each one.
 
-**greytHR.** Choose **Connect…**, enter the company name from its web address and sign in on greytHR’s own page. Verso reads general holidays and approved leave in that same window. Optional and restricted holidays only count once approved as leave. If the history has more pages, Verso adds the approved dates it sees and removes requests shown as cancelled, withdrawn or rejected. Other known leave stays until a complete read. It keeps holiday names and dates, and calls all leave “Leave”. The sign-in cookies go into the login Keychain. They give access to your account, so keep them as private as your password. Disconnect removes the sign-in and the dates from greytHR.
+**greytHR.** Choose **Connect…**, enter the company name from its web address, or the whole address if your company has its own, and sign in on greytHR’s own page. Verso reads general holidays and approved leave in that same window. Optional and restricted holidays only count once approved as leave. If the history has more pages, Verso adds the approved dates it sees and removes requests shown as cancelled, withdrawn or rejected. Other known leave stays until a complete read. It keeps holiday names and dates, and calls all leave “Leave”. The sign-in cookies go into the login Keychain. They give access to your account, so keep them as private as your password. Disconnect removes the sign-in and the dates from greytHR.
 
-There’s no official way for an employee’s app to read these dates. Verso reads the pages you can see, so a change to those pages can stop it working. It looks again at most once a day during work, while you’re at the Mac. For these later visits it uses the saved cookies, with scripts, pictures, fonts and styles from greytHR’s own hosts. If the session ends or the cookies alone aren’t enough, sign in again in Settings. If a page has changed, the last dates stay and **Copy what I saw** copies its structure without the words on it.
+There’s no official way for an employee’s app to read these dates. Verso reads the pages you can see, so a change to those pages can stop it working. It looks again at most once a day during work, while you’re at the Mac. For these later visits it uses the saved cookies, with scripts, pictures, fonts and styles from greytHR’s own hosts and your company’s address. If the session ends or the cookies alone aren’t enough, sign in again in Settings. If a page has changed, the last dates stay and **Copy what I saw** copies its structure without the words on it.
 
 ### Watchlist
 
@@ -168,6 +168,8 @@ Tokens for private addresses are kept in the login Keychain, through macOS's own
 **GitLab.** Hear when a pipeline of yours has deployed something, passes, fails or waits for you, with the branch, the time it took and the jobs that failed, and when somebody asks for your review, mentions you or assigns you something. Verso also tells you about comments and approvals on your own merge requests. After three comments it stays quiet about further comments on that request until you open it in Verso or the next day begins. It looks every two minutes, and every minute while something is running. If you use GitLab's command line tool, `verso connect gitlab` takes over its sign-in. Otherwise add GitLab under Watch with a token of your own: `read_api` is enough, since Verso only ever reads.
 
 **GitHub.** Hear when your workflows finish, when somebody asks for your review, and about comments and approvals on your pull requests. As on GitLab, after three comments it stays quiet. `verso connect github` takes over your sign-in from `gh`. If GitHub stops accepting it, Verso asks `gh` (2.40 or newer) for a fresh token of the same account and tries again. Or add GitHub under Watch and press **Get one** for a token. Choose the repositories of one owner, yourself or an organization. Read access to Actions, pull requests and issues is enough. Verso keeps the token in your Keychain and only ever reads.
+
+**Your company’s own server.** For GitLab and GitHub, enter its address up to the end of the domain, such as `https://gitlab.yourcompany.com`. That works for servers a company runs itself and for `yourcompany.ghe.com`. A GitLab in a folder, such as `https://yourcompany.com/gitlab`, needs the folder too.
 
 **Pinned pipelines and workflows.** Click GitLab or GitHub under Watch to see pipelines or workflows and open requests, and filter them by author. Click a row to open it, or the pin at the end to follow its branch. A pin follows the newest run on a branch, whoever started it. Try `release-*` for a new branch with every release. A green pipeline can have a deploy step in it that failed or that nobody has started yet, so Verso looks at the jobs. It knows them by their names and those of their stages, such as `staging_deploy` or `production`. Pins stand at the top of Watch and in the menu of the figure, and stay quiet.
 
@@ -218,7 +220,7 @@ Your codes for Pushover and the key are kept in the login Keychain, like the tok
 
 ### Make it yours
 
-**Character.** It starts as a spider. Have an image generator [draw anybody you like](docs/characters.md) and drop the folder on the figure. For several characters, put their folders in `Characters/` under [your data](#your-data). They look towards the middle of the screen, whichever side you put them on.
+**Character.** It starts as a spider. Have an image generator [draw anybody you like](docs/characters.md) and drop the folder on the figure. For several characters, put their folders in `Characters/` under [your data](#your-data). They look towards the middle of the screen, whichever side you put them on. When you choose somebody else, the one before says goodbye and leaves, and the new one arrives the way they travel. With **Movement → Never** they simply swap places.
 
 **Picture.** Any picture or animation works too: GIF, WebP, APNG, HEIC, PNG, JPEG, SVG or PDF. In Settings you can take its background away, cut it to a circle, or give it a cartoon finish.
 
@@ -239,12 +241,34 @@ Your codes for Pushover and the key are kept in the login Keychain, like the tok
 | `verso.sqlite` | Everything written down |
 | `Notebook/` | Pictures in books and pins |
 | `Clipboard/` | Unpinned copies and their pictures |
-| `Voice/` | Recordings, as ordinary `.m4a` files |
+| `Voice/` | Recordings, as ordinary `.m4a` files unless encrypted |
 | `Backups/` | One copy a day, the last seven |
+| `lock.json` | Only with [encryption](#encrypting-it): what this Mac’s security chip needs to open the rest |
 | `Icon/` | Your own characters and animations |
 | `Characters/` | Optional: more characters for the list. One folder for each, named after the character, with at least an `idle.png` sprite sheet in it. It is in the list the next time you open Settings. Choosing it takes a copy, and choosing it again after you changed the sheets takes the new ones. |
 
 The pictures your Mac draws for smooth moves are in `~/Library/Caches/local.verso/`. They can go at any time, and it draws them again.
+
+### Encrypting it
+
+Any program you run can read those files. If you would rather it couldn’t, choose **Settings → Verso → Encrypt my data**. It is off to start with.
+
+1. Verso shows you a **recovery code**. Keep it somewhere other than this Mac, such as a password manager on your phone or on paper. If the Mac breaks or is erased, only this code opens your data, and nobody can make you a new one.
+2. Verso restarts and asks for Touch ID or your login password, now and at every start. Then it encrypts what is there. Until you have unlocked it, it doesn’t show up. Reminders you get as macOS notifications still ring, because macOS keeps those itself, and their words with them.
+
+Encrypted are the databases with everything you write and copy, their backups, pictures and finished recordings, with AES-256-GCM. The key can only be opened by your Mac’s security chip, with ML-KEM-1024. Both are meant to withstand quantum computers.
+
+What it doesn’t do:
+
+- It protects the files. A program that watches your screen or keyboard, or changes Verso itself, can still see what you see. One that reads Verso’s files all the time while it runs could test guesses at a short text you just saved.
+- Pictures of characters stay readable, and so do events from the `verso` command until Verso has read them, and a recording while you make it or while it is being turned into text. Tokens stay in the Keychain as before.
+- Copies you bring over stay readable in the other app, and for a moment in a temporary folder that only you can open.
+- Copies made earlier, for example by Time Machine, stay as they were. Turn on FileVault as well: it covers the whole disk, including what has been deleted.
+- A Verso from before this feature can’t open encrypted data and would start empty. Turn encryption off before you go back to one.
+
+Turn it off in the same place, and everything becomes readable again.
+
+### If something is damaged
 
 If the database is damaged, Verso keeps the damaged file and tries to rebuild the indexes from your saved data. If that fails, it restores the newest good backup. It tells you what happened.
 

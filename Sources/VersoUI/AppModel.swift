@@ -1,4 +1,5 @@
 import AppKit
+import LocalAuthentication
 import VersoCore
 import Observation
 import SwiftUI
@@ -170,6 +171,10 @@ public final class AppModel {
     func checkNow(_ id: Int) { onActivity(); engine.checkNow(id) }
     @ObservationIgnored var tabChanged: () -> Void = {}
     @ObservationIgnored var quitByHand: @MainActor () -> Void = {}
+    @ObservationIgnored var restart: @MainActor () -> Void = {}
+    /// Tests bring a chip that doesn’t ask for a finger.
+    @ObservationIgnored var chip = Vault.Chip.real
+    @ObservationIgnored private var privateCopy: Int?
     @ObservationIgnored var closePanel: () -> Void = {}
     @ObservationIgnored var askToNotify: () -> Void = {}
     /// Whether anybody is at the Mac. What is on the screen has not been read by itself.
@@ -646,6 +651,48 @@ public final class AppModel {
 
     func copy(_ text: String) {
         notebook.put(text)
+    }
+
+    /// Clipboard managers leave it out, and so does Verso’s own. After three minutes it is gone, or when Verso quits.
+    func copyPrivately(_ text: String, for time: Duration = .seconds(180)) {
+        let count = notebook.board.putPrivately(text)
+        privateCopy = count
+        Task {
+            try? await Task.sleep(for: time)
+            if privateCopy == count { takeBackCopy() }
+        }
+    }
+    func takeBackCopy() {
+        if let privateCopy, notebook.board.changeCount == privateCopy { notebook.board.clearContents() }
+        privateCopy = nil
+    }
+
+    // MARK: Encryption
+
+    var isEncrypted: Bool { Vault.isOpen(store.home) }
+    /// What the next start is going to do about it.
+    var converting: Bool? { access(keyPath: \.converting); return Vault.next(store.home) }
+
+    /// The work is done at the next start, before anything is open.
+    func encrypt(_ code: RecoveryCode) -> Bool {
+        do {
+            try withMutation(keyPath: \.converting) { try Vault.turnOn(code, store.home, chip: chip) }
+            restart()
+            return true
+        } catch {
+            say(error as? Vault.Problem == .unavailable || error is LAError ? "Encryption takes a login password and Apple’s security chip." : "That couldn’t be set up. Check the space on your Mac and try again.")
+            return false
+        }
+    }
+
+    func decrypt() {
+        do { try withMutation(keyPath: \.converting) { try Vault.turnOff(store.home) }; restart() } catch { say("That didn’t work. Check the space on your Mac and try again.") }
+    }
+
+    /// Somebody thought better of it before the restart.
+    func keepAsItIs() {
+        do { try withMutation(keyPath: \.converting) { if isEncrypted { try Vault.turnOff(store.home, false) } else { try Vault.forget(store.home) } } }
+        catch { say("That didn’t work. Restart Verso and try again.") }
     }
 
     // MARK: Watches

@@ -48,7 +48,7 @@ struct DaysOffRows: View {
             field("Company address", text: $desk.input, input: .company).disabled(desk.busy)
                 .onSubmit { if desk.valid && !desk.busy { connect() } }
             HStack {
-                Text("Company name or full URL").font(Theme.small).foregroundStyle(Theme.ink2)
+                Text("Company name or its greytHR address").font(Theme.small).foregroundStyle(Theme.ink2)
                 Spacer()
                 if !desk.busy {
                     Button("Cancel") { desk.editing = false }
@@ -56,7 +56,7 @@ struct DaysOffRows: View {
                 }
             }
             if !desk.valid && !desk.input.isEmpty {
-                Text("Enter the company name or https://yourcompany.greythr.com.").font(Theme.small).foregroundStyle(Theme.late)
+                Text("Enter only the company name, or the address up to the end of the domain, such as https://yourcompany.greythr.com.").font(Theme.small).foregroundStyle(Theme.late).fixedSize(horizontal: false, vertical: true)
             }
         } else {
             SettingRow(title: "greytHR", note: desk.status(at: model.now)) {

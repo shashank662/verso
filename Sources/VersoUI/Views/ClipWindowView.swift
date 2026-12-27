@@ -109,6 +109,7 @@ struct ClipWindowView: View {
                             .contentShape(.rect)
                         }
                         .buttonStyle(.plain).frame(height: height).padding(.horizontal, 8)
+                        .onContinuousHover { if case .active = $0 { picker.point(at: index, row.id) } }
                         .accessibilityLabel(row.spoken(at: index, of: picker.rows.count))
                         .accessibilityHint(desk.options.pasteRightAway ? "Return to paste, Option Return to copy. Command Y to preview." : "Return to copy. Command Y to preview.")
                         .accessibilityAddTraits(chosen ? .isSelected : [])
@@ -125,7 +126,7 @@ struct ClipWindowView: View {
                 max(0, Int((geometry.contentOffset.y / height).rounded()))
             } action: { _, row in picker.first = row }
             .onChange(of: picker.selected, initial: true) {
-                if let row = picker.current { scroll.scrollTo(row.id) }
+                if !picker.isPointed, let row = picker.current { scroll.scrollTo(row.id) }
             }
         }
     }

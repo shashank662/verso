@@ -91,6 +91,7 @@ final class ClipPanel: FloatingPanel {
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .flagsChanged { picker?.command = event.modifierFlags.contains(.command) }
+        if event.type == .scrollWheel, event.momentumPhase.isEmpty { picker?.releasePointer() }
         if !handle(event) { super.sendEvent(event) }
     }
 }
@@ -119,12 +120,12 @@ final class ClipWindow {
     private var follow: NotebookHit.ID?
     var query = "" {
         didSet {
-            if query != oldValue { endAssignment(); preview = false; message = nil; queuedChoice = nil; follow = nil; lookup &+= 1 }
+            if query != oldValue { restPointer(); endAssignment(); preview = false; message = nil; queuedChoice = nil; follow = nil; lookup &+= 1 }
         }
     }
     var command = false
     var first = 0
-    var preview = false { didSet { if preview != oldValue { endAssignment() } } }
+    var preview = false { didSet { if preview != oldValue { isMeant = isMeant || preview; restPointer(); endAssignment() } } }
     private var feedback: String?
     var message: String? {
         get { assigning?.prompt ?? feedback }
@@ -132,6 +133,16 @@ final class ClipWindow {
     }
     private(set) var rows: [ClipRow] = []
     private(set) var selected = 0 { didSet { if selected != oldValue { endAssignment() } } }
+    /// The pointer chose it, so it is in sight already and nothing has to scroll.
+    @ObservationIgnored private(set) var isPointed = false
+    /// Chosen with a key or looked at in the preview, so a search keeps it. Any other search begins with its best match, wherever
+    /// the pointer happened to lie when the typing began.
+    @ObservationIgnored private var isMeant = false
+    @ObservationIgnored var pointer: () -> CGPoint = { NSEvent.mouseLocation }
+    /// How long something can still be brought back is measured with this.
+    @ObservationIgnored var clock: () -> Date = { .now }
+    /// Where the pointer was when the list last moved under it. Only a hand moves it away from there.
+    @ObservationIgnored private var restingPointer: CGPoint?
     private(set) var loaded: String?
     private(set) var correction: String?
     private var deleted: [(id: NotebookHit.ID, until: Date)] = []
@@ -182,7 +193,31 @@ final class ClipWindow {
         protectedAtOpening = paster.secure()
         target = paster.front()
         switched = false
+        restPointer()
+        isMeant = false
         open = true
+    }
+
+    /// Typing, the arrow keys and new copies slide other rows under a pointer that lies still. That isn’t pointing.
+    private func restPointer() {
+        restingPointer = pointer()
+        isPointed = false
+    }
+
+    /// Scrolling is a hand on the mouse too.
+    func releasePointer() { restingPointer = nil }
+
+    func point(at index: Int, _ id: NotebookHit.ID) {
+        guard open, !busy, !preview, assigning == nil, loaded == query, rows.indices.contains(index), rows[index].id == id else { return }
+        if let restingPointer {
+            let now = pointer()
+            guard hypot(now.x - restingPointer.x, now.y - restingPointer.y) > 2 else { return }
+            self.restingPointer = nil
+        }
+        guard selected != index else { return }
+        isPointed = true
+        isMeant = false
+        selected = index
     }
 
     func toggle(keyboard: (NSWindow) -> Void) {
@@ -271,6 +306,7 @@ final class ClipWindow {
             let additional = next.map(ClipRow.init).filter { !existing.contains($0.id) }
             rows.insert(contentsOf: additional, at: offset)
             hasMorePins = next.count == Self.portion && !additional.isEmpty
+            restPointer()
             if !additional.isEmpty { selected = offset }
             else { message = "All pins are shown." }
         } catch { message = "Try loading the pins again." }
@@ -307,13 +343,14 @@ final class ClipWindow {
                     .map { found.corrections[String($0)]?.first ?? String($0) }.joined(separator: " ")
             }
             guard !Task.isCancelled, lookup == ticket, text == query, desk.present() else { return }
-            let chosen = follow ?? (rows.indices.contains(selected) ? rows[selected].id : nil)
+            let chosen = follow ?? (loaded == text || isMeant ? rows.indices.contains(selected) ? rows[selected].id : nil : nil)
             follow = nil
             let neighbour = loaded == text && chosen != nil
             shortcuts = letters
+            restPointer()
             rows = result
             let index = rows.firstIndex { $0.id == chosen }
-            if index == nil { preview = false }
+            if index == nil { (preview, isMeant) = (false, false) }
             let start = text.isEmpty ? rows.firstIndex { !$0.pinned } ?? 0 : 0
             selected = index ?? (neighbour ? max(0, min(selected, rows.count - 1)) : start)
             if text != loaded { first = 0 }
@@ -384,6 +421,8 @@ final class ClipWindow {
         default: mods == .control ? (character == "n" ? 1 : character == "p" ? -1 : nil) : nil
         }
         if let step {
+            isMeant = true
+            restPointer()
             selected = max(0, min(rows.count - 1, selected + step))
             if !testing, let current, desk.present(), NSWorkspace.shared.isVoiceOverEnabled {
                 SpeechWindow.announce(current.spoken(at: selected, of: rows.count))
@@ -399,7 +438,7 @@ final class ClipWindow {
         } else if (mods == .option || mods == .command) && code == kVK_Delete {
             if !repeating { remove() }
         } else if mods == .command && letter == "z" {
-            expireDeletions(at: .now)
+            expireDeletions(at: clock())
             guard !deleted.isEmpty else { return false }
             if !repeating { undo() }
         } else if mods == .command && letter == "y" || code == kVK_Space && query.isEmpty && current?.kind == .image {
@@ -535,7 +574,7 @@ final class ClipWindow {
     private func remove() {
         guard let row = current else { return }
         run { [self] in
-            let now = Date.now
+            let now = clock()
             switch row.id {
             case .clip(let id):
                 guard let clips = desk.clips else { return }
@@ -547,7 +586,7 @@ final class ClipWindow {
             deleted.append((row.id, now + Double(Clips.undoSeconds)))
             preview = false
             message = Self.undoHint
-            expireDeletions(at: .now)
+            expireDeletions(at: clock())
             await load()
         }
     }
@@ -562,7 +601,8 @@ final class ClipWindow {
         }
         expiry = Task { [weak self] in
             try? await Task.sleep(for: .seconds(next.until.timeIntervalSince(now)))
-            if !Task.isCancelled { self?.expireDeletions(at: .now) }
+            guard let self, !Task.isCancelled else { return }
+            expireDeletions(at: clock())
         }
     }
 
@@ -571,13 +611,13 @@ final class ClipWindow {
         run { [self] in
             switch last.id {
             case .clip(let id):
-                guard try await desk.clips?.undoDelete(id) == true else { throw CheckProblem("That copy has expired.") }
+                guard try await desk.clips?.undoDelete(id, now: clock()) == true else { throw CheckProblem("That copy has expired.") }
             case .item(let item): try desk.store.restore(item)
             }
             guard !Task.isCancelled else { return }
             deleted.removeAll { $0.id == last.id }
             message = deleted.isEmpty ? "Restored" : Self.undoHint
-            expireDeletions(at: .now)
+            expireDeletions(at: clock())
             await load()
         }
     }

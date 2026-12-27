@@ -22,6 +22,9 @@ extension Drive {
                 sent += 1
                 return true
             }, request: { requests += 1 }, settings: { settings += 1 })
+        // Not the real one, which somebody may be moving.
+        var place = CGPoint(x: -5000, y: -5000)
+        picker.pointer = { place }
         controller.start()
         controller.engine.stop()
         defer { finish(controller); board.releaseGlobally() }
@@ -100,6 +103,60 @@ extension Drive {
         await hands.press("\u{f701}", code: 125)
         expect(picker.current?.id == .clip(file.id), "file addresses form one row")
         try await look("files")
+        // The pointer chooses too, once a hand moves it. Lying still while the list moves under it, it doesn't.
+        let isLocked = Presence.isLocked()
+        if isLocked { print("    the screen is locked, so real pointer events are left out") }
+        func hover(_ row: Int, dx: CGFloat = 0) async {
+            guard picker.rows.indices.contains(row), let frame = hands.find(picker.rows[row].spoken(at: row, of: picker.rows.count))?.frame else { return expect(false, "row \(row) is in sight") }
+            place = CGPoint(x: frame.midX + dx, y: frame.midY)
+            // Behind the lock screen no window hears of the pointer. The rest can still be looked at.
+            if isLocked { picker.point(at: row, picker.rows[row].id) } else { hands.mouse(.mouseMoved, panel.convertPoint(fromScreen: place)) }
+        }
+        let kept = picker.selected
+        picker.point(at: kept + 1, picker.rows[kept + 1].id)
+        expect(picker.selected == kept, "a pointer that lies still chooses nothing")
+        await hover(kept - 1)
+        await eventually("pointing chooses") { picker.selected == kept - 1 && picker.isPointed }
+        await hover(kept - 3)
+        await eventually("and follows the pointer") { picker.selected == kept - 3 }
+        await hands.press("\u{f701}", code: 125)
+        expect(picker.selected == kept - 2 && !picker.isPointed, "the arrow keys go on from there")
+        picker.point(at: kept - 3, picker.rows[kept - 3].id)
+        expect(picker.selected == kept - 2, "and the resting pointer doesn’t take it back")
+        await hover(kept - 3, dx: 30)
+        await eventually("until it is moved again") { picker.selected == kept - 3 }
+        // Far down the list
+        func inSight() -> Bool {
+            hands.find(picker.current?.spoken(at: picker.selected, of: picker.rows.count) ?? "")?.frame.intersects(panel.frame.insetBy(dx: 0, dy: 50)) == true
+        }
+        /// The window hears of the wheel. The list is moved by hand, because AppKit animates that, and nothing moves on a display that sleeps.
+        func wheel() {
+            guard let list = hands.lists.max(by: { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }),
+                  let turn = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -37, wheel2: 0, wheel3: 0).flatMap(NSEvent.init) else { return expect(false, "a list to scroll") }
+            panel.sendEvent(turn)
+            list.contentView.scroll(to: CGPoint(x: 0, y: list.contentView.bounds.minY + 37))
+            list.reflectScrolledClipView(list.contentView)
+        }
+        await hands.press("\u{f701}", code: 125)
+        for _ in 0..<20 { wheel(); await pause(16) }
+        await eventually("the wheel has moved the list") { picker.first > picker.selected + 9 }
+        let under = picker.first + 4
+        picker.point(at: under, picker.rows[under].id)
+        expect(picker.selected == under, "after the wheel the row under a still pointer is chosen")
+        await hands.key("y", code: 16, .command)
+        await eventually("it is previewed") { picker.preview }
+        await hands.key("y", code: 16, .command)
+        await eventually("back from the preview the same row is chosen, and in sight") { !picker.preview && picker.selected == under && inSight() }
+        picker.point(at: under - 2, picker.rows[under - 2].id)
+        expect(picker.selected == under, "and the pointer lies still again")
+        let early = picker.rows.indices.filter { picker.rows[$0].title.hasPrefix("Earlier copy 9") }
+        guard early.count > 20 else { return expect(false, "copies to search") }
+        picker.releasePointer()
+        picker.point(at: early[15], picker.rows[early[15]].id)
+        await hands.type("earlier copy")
+        await eventually("typing starts with the best match, not with what the pointer lay on") { picker.loaded == "earlier copy" && picker.selected == 0 }
+        picker.query = ""
+        await eventually("the whole list again") { picker.loaded == "" && picker.rows.count > 900 }
         await hands.type("meetign")
         await eventually("typo finds a copy") { picker.current?.id == .clip(latest.id) && picker.correction != nil }
         try await look("search")

@@ -69,8 +69,8 @@ public final class Clips {
 
     @ObservationIgnored private var imported = false
 
-    package func bringOver(_ copy: Copied, date: Date, readPictures: Bool, now: Date) async throws -> Imported {
-        let (result, changed) = try await archive.bringOver(copy, date, readPictures, now)
+    package func bringOver(_ copy: Copied, date: Date, isGuess: Bool = false, readPictures: Bool, now: Date) async throws -> Imported {
+        let (result, changed) = try await archive.bringOver(copy, date, isGuess, readPictures, now)
         if changed { imported = true }
         return result
     }
@@ -174,8 +174,9 @@ actor ClipArchive {
         let version = try Schema.version(db)
         guard version <= 2 else { throw CheckProblem("Update Verso to read the clipboard.") }
         // A WAL could still hold the old text after a deletion. FTS also keeps old terms unless told otherwise.
+        // Encrypted, the old text is safe there, and an ordinary journal would not be encrypted.
         try db.execute("""
-            PRAGMA journal_mode = DELETE;
+            PRAGMA journal_mode = \(db.isSealed ? "WAL" : "DELETE");
             PRAGMA synchronous = FULL;
             PRAGMA fullfsync = ON;
             PRAGMA secure_delete = ON;
@@ -260,9 +261,7 @@ actor ClipArchive {
         var kept = Set<String>()
         try db.transaction {
             for (id, name, bytes) in pictures {
-                var info = stat()
-                if Pictures.valid(name), lstat(folder.appending(path: name).path, &info) == 0,
-                   info.st_mode & S_IFMT == S_IFREG, info.st_size == bytes, bytes > 0, bytes <= Pictures.limit {
+                if bytes > 0, bytes <= Pictures.limit, Pictures.size(name, in: folder) == bytes {
                     kept.insert(name)
                 } else {
                     try db.run("DELETE FROM clips WHERE id = ?", id)
@@ -283,7 +282,7 @@ actor ClipArchive {
     }
 
     /// Reusing a historical copy must neither reset the clock nor replace a person's edits.
-    func bringOver(_ copy: Copied, _ date: Date, _ read: Bool, _ now: Date) throws -> (Clips.Imported, Bool) {
+    func bringOver(_ copy: Copied, _ date: Date, _ isGuess: Bool, _ read: Bool, _ now: Date) throws -> (Clips.Imported, Bool) {
         try Task.checkCancellation()
         let old: (Int, Date)?
         if copy.formats.files.isEmpty {
@@ -294,7 +293,7 @@ actor ClipArchive {
         } else { old = nil }
         if let old {
             // Converting between the 2001 and Unix epochs can lose a fraction of a microsecond.
-            let newer = date.timeIntervalSince(old.1) > 0.000001
+            let newer = !isGuess && date.timeIntervalSince(old.1) > 0.000001
             if newer { try db.run("UPDATE clips SET created_at = ? WHERE id = ?", date, old.0) }
             return (.alreadyHere, newer)
         }
@@ -443,13 +442,13 @@ actor ClipArchive {
     func clear() throws {
         let directory = folder.deletingLastPathComponent()
         let path = db.path, fresh = directory.appending(path: "empty-\(UUID()).sqlite").path
-        defer { unlink(fresh) }
+        defer { for end in ["", "-journal", "-wal", "-shm"] { unlink(fresh + end) } }
         // Never reuse the id of a pending OCR result, undo or copy action.
         let last = try db.first("SELECT seq FROM sqlite_sequence WHERE name = 'clips'") { $0.int(0) } ?? 0
         let replacement = try Self.database(fresh)
         try replacement.run("INSERT INTO sqlite_sequence(name, seq) VALUES ('clips', ?)", last)
         replacement.close()
-        // This actor owns the only connection. DELETE journalling leaves no open WAL.
+        // This actor owns the only connection, and what is in its log is going anyway.
         for suffix in ["-journal", "-wal", "-shm"] {
             if unlink(path + suffix) != 0 && errno != ENOENT { throw CheckProblem("The clipboard journal couldn’t be removed.") }
         }

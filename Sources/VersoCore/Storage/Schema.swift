@@ -288,7 +288,7 @@ enum Schema {
         try db.transaction {
             for step in migrations.prefix(version) { try db.execute(step) }
             try db.execute("PRAGMA user_version = \(version)")
-            try db.run("ATTACH DATABASE ? AS damaged", original)
+            try db.run("ATTACH DATABASE ? AS damaged", db.address(of: original))
             func tables(_ schema: String) throws -> [String] {
                 try db.query("""
                     SELECT name FROM pragma_table_list WHERE schema = ? AND type = 'table'

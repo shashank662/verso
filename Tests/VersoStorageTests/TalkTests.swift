@@ -266,7 +266,7 @@ struct TalkTests {
     }
 
     @Test @MainActor func openWhileChecking() async throws {
-        let place = try HomeTest(), store = try place.openStore(), gate = Gate()
+        let place = try HomeTest(), store = try place.openStore(), gate = Gate(patience: .never)
         let server = try TestServer { _ in .hangUp }
         let address = server.url(""), good = Self.notes(address), secrets = MemorySecrets()
         server.answer { request in
@@ -275,7 +275,8 @@ struct TalkTests {
             reply.gate = gate
             return reply
         }
-        let engine = WatchEngine(store: store, secrets: secrets)
+        // The answer is held back for as long as the main thread is busy with other tests, so nobody may run out of patience.
+        let engine = WatchEngine(store: store, checker: Checker(fetcher: Fetcher(silence: 86400, total: 86400)), secrets: secrets)
         var state = WatchState()
         state.gitlab = GitLabMemory(account: "sam", askedAt: try Date("2025-12-23T12:00:00Z", strategy: .iso8601), talks: [:])
         state.seenItems = []

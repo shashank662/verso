@@ -366,7 +366,7 @@ struct WatchEditor: View {
             .padding(11).frame(maxWidth: .infinity, alignment: .leading).background(Theme.good.opacity(Contrast.labelTint), in: .rect(cornerRadius: 9))
         case .same: EmptyView()
         case .offline: note("This Mac is offline, so it can’t be tested right now.")
-        case .down(let reason, _), .unreadable(let reason): note(reason + ".")
+        case .down(let reason, _), .unreadable(let reason): note([reason + ".", draft.hint(result)].compactMap { $0 }.joined(separator: " "))
         }
     }
 

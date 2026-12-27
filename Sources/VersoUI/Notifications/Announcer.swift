@@ -7,6 +7,8 @@ import VersoCore
 protocol Notifier: AnyObject {
     /// What happened to a notification: opened, or one of its buttons pressed.
     var onResponse: (NotificationResponse) -> Void { get set }
+    /// Once everything is in its place. A click that started the app is answered then.
+    func isReady()
     func isAllowed() async -> Bool?
     /// Asks once. macOS remembers the answer.
     func ask() async -> Bool
@@ -19,6 +21,10 @@ protocol Notifier: AnyObject {
     func post(summary: String, body: String, sound: Bool, refused: @escaping @MainActor () -> Void)
     /// Takes away the shown reminder notifications that are over: the reminder, and when it rang.
     func clearReminders(where isOver: @escaping @MainActor (Int, String) -> Bool)
+}
+
+extension Notifier {
+    func isReady() {}
 }
 
 enum NotificationResponse: Equatable {
@@ -43,7 +49,15 @@ extension Reminder {
 
 final class SystemNotifier: NSObject, Notifier, UNUserNotificationCenterDelegate {
     private let center = UNUserNotificationCenter.current()
+    /// Encrypted data takes a moment to open. What was clicked before that waits.
+    private var early: [NotificationResponse]? = []
     var onResponse: (NotificationResponse) -> Void = { _ in }
+    func isReady() {
+        let waiting = early ?? []
+        early = nil
+        waiting.forEach(onResponse)
+    }
+    private func answer(_ response: NotificationResponse) { if early == nil { onResponse(response) } else { early?.append(response) } }
     private var planning: Task<Void, Never>?
     /// What macOS has taken on, by the id of the ring. Also the ones that have rung already, for a while.
     private var booked: [String: Date] = [:]
@@ -158,6 +172,6 @@ final class SystemNotifier: NSObject, Notifier, UNUserNotificationCenterDelegate
             default: result = .openReminder(reminder)
             }
         } else if let alert = info["alert"] as? Int { result = .openAlert(alert) } else { result = .openAlerts }
-        await MainActor.run { onResponse(result) }
+        await MainActor.run { answer(result) }
     }
 }
