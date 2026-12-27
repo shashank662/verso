@@ -164,6 +164,32 @@ extension Drive {
         await eventually("(up there)") { !icon.isHeld }
         await drop(at: 0.25, turned: false)
 
+        // A voice note that begins or ends in somebody's hand
+        func record(_ on: Bool) { controller.voice.state = on ? .recording(since: .now) : .idle; controller.voice.onChange(on) }
+        func dragging(_ middleOfIt: () -> Void) async {
+            let from = middle()
+            icon.press(at: from, time: now)
+            for i in 1...20 { icon.drag(to: CGPoint(x: from.x + Double(i) * 3, y: from.y), at: now); await pause(8); if i == 12 { middleOfIt() } }
+            await pause(150)
+            icon.release(clicks: 1, at: now)
+            await eventually("(put down)") { !icon.isHeld }
+        }
+        prefs.change("Blue") { $0.poses["listening"] = "reach.png" }
+        await dragging { record(true) }
+        await eventually("begun on the way, he listens once he is down") { window.isPerforming && icon.travel == .still }
+        record(false)
+        expect(!window.isPerforming, "and stops with the recording")
+        for flies in [true, false] {
+            prefs.change("Blue") { $0.poses["held"] = flies ? "reach.png" : nil }
+            record(true)
+            await eventually("he listens") { window.isPerforming }
+            await dragging { record(false) }
+            await pause(400)
+            expect(!window.isPerforming && !icon.isAway, "ended on the way, he doesn’t listen to nobody", "flies: \(flies)")
+        }
+        prefs.change("Blue") { $0.poses["held"] = "reach.png"; $0.poses["listening"] = nil }
+        await drop(at: 0.25, turned: false)
+
         func checkFeet(_ pose: Pose) {
             guard let stage = window.stage, let root = stage.contentView?.layer, let image = stage.picture.contents, case let (turn, art) = (stage.turn, stage.picture),
                   let feet = Stance(of: IconFrames(images: [image as! CGImage], durations: [0], scale: art.contentsScale)) else { return expect(false, "the act has a picture") }

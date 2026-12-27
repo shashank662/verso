@@ -337,7 +337,7 @@ public final class Controller {
         }
         voice.onChange = { [weak self] isRecording in
             icon.setListening(isRecording)
-            if isRecording { self?.perform([.listening], else: nil) } else if self?.isCarried == false { self?.iconWindow.endPerformance() }
+            if isRecording { self?.perform([.listening], else: nil) } else if icon.travel == .still { self?.iconWindow.endPerformance() }    // a flight goes on
             self?.updatePill()
         }
         iconWindow.onStageChanged = { [weak self] in self?.fitBubble() }
