@@ -14,6 +14,11 @@ public final class FileWatcher: @unchecked Sendable {
     /// What to watch, and since when. What happened before that is not news.
     private var targets: [String: TimeInterval] = [:]
     private var lastDelivery: TimeInterval = 0
+    /// The last event that really arrived here. The system’s own count is one step ahead: it goes up before an event is handed
+    /// over, and stopping the stream in that moment throws the event away.
+    private var heard: FSEventStreamEventId = 0
+    /// Lets a test throw a delivery away, as the system does in that moment.
+    var isCutOff: @Sendable ([String]) -> Bool = { _ in false }
     /// How a file looked when it was last reported, or nil when it was gone.
     private var reported: [String: Look?] = [:]
     private struct Look: Equatable { var file: UInt64, size: Int64, seconds: Int, nanoseconds: Int }
@@ -33,8 +38,10 @@ public final class FileWatcher: @unchecked Sendable {
     /// by writing a new file and swapping it in, which a watch on the file itself would lose.
     public func watch(_ paths: [String]) {
         // The new list takes over exactly where the old one got to, so a change that is still on its way is not lost.
-        let last = stream.map { FSEventStreamGetLatestEventId($0) } ?? FSEventsGetCurrentEventId()
+        // Only once the old one has stopped is that certain.
+        let isFirst = stream == nil
         stop()
+        if isFirst { heard = FSEventsGetCurrentEventId() }
         let now = Date.now.timeIntervalSince1970
         targets = Dictionary(paths.map { ($0, targets[$0] ?? now) }) { first, _ in first }
         lastDelivery = now
@@ -45,15 +52,17 @@ public final class FileWatcher: @unchecked Sendable {
         })
         guard !folders.isEmpty else { return }
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: nil, release: nil, copyDescription: nil)
-        let callback: FSEventStreamCallback = { _, info, count, paths, flags, _ in
+        let callback: FSEventStreamCallback = { _, info, count, paths, flags, ids in
             let watcher = Unmanaged<FileWatcher>.fromOpaque(info!).takeUnretainedValue()
             let list = Unmanaged<CFArray>.fromOpaque(paths).takeUnretainedValue() as! [String]
+            if watcher.isCutOff(list) { return }
+            watcher.heard = UnsafeBufferPointer(start: ids, count: count).reduce(watcher.heard, max)
             let changed = watcher.realChanges(Array(zip(list, UnsafeBufferPointer(start: flags, count: count))))
             if !changed.isEmpty { watcher.onChange(changed) }
         }
         let flags = UInt32(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagWatchRoot)
         // Changes within a second and a half of each other arrive together.
-        guard let stream = FSEventStreamCreate(nil, callback, &context, Array(folders) as CFArray, last, 1.5, flags) else { return }
+        guard let stream = FSEventStreamCreate(nil, callback, &context, Array(folders) as CFArray, heard, 1.5, flags) else { return }
         FSEventStreamSetDispatchQueue(stream, queue)
         FSEventStreamStart(stream)
         self.stream = stream
