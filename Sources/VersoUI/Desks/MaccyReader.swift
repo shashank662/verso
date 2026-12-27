@@ -262,7 +262,8 @@ actor MaccyReader {
         }
         // Rich-only titles can include list markers and layout whitespace added by Maccy.
         let hasOriginal = names.isDisjoint(with: PasteReader.pictures) && !names.isDisjoint(with: [.string, .fileURL, .URL])
-        let name = pin.isEmpty || !hasOriginal || (values[.string]?.count ?? 0) > 1 ? "" : Self.name(title, for: copy, patterns: patterns)
+        let severalTexts = values[.fileURL] == nil && (values[.string]?.count ?? 0) > 1
+        let name = pin.isEmpty || !hasOriginal || severalTexts ? "" : Self.name(title, for: copy, patterns: patterns)
         return .copy(copy, date: Date(timeIntervalSinceReferenceDate: seconds), pin: pin, name: name)
     }
 

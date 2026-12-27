@@ -547,6 +547,14 @@ extension MaccyTests {
         #expect(pins.count == 5 && pins.allSatisfy { $0.pinName.isEmpty })
     }
 
+    @Test func aNameOfTheirOwnStaysOnSeveralFiles() async throws {
+        let files = ["one.txt", "two.txt"].map { URL(filePath: "/tmp/\($0)") }
+        try item(pin: "b", title: "My files", extra: files.flatMap { [(.fileURL, $0.dataRepresentation), (.string, Data($0.lastPathComponent.utf8))] })
+        try await run()
+        guard case .block(let pin) = try #require(try store.pins().first) else { Issue.record("no pin"); return }
+        #expect(pin.pinName == "My files" && pin.fileCount == 2)
+    }
+
     @Test func unreadablePictureDoesNotBlockOtherCopies() async throws {
         let pngData = try png(draw(16, 20))
         let id = try await store.addPicture(pngData, width: 16, height: 20, to: nil)
