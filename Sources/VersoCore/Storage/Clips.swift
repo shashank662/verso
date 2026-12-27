@@ -69,8 +69,8 @@ public final class Clips {
 
     @ObservationIgnored private var imported = false
 
-    package func bringOver(_ copy: Copied, date: Date, readPictures: Bool, now: Date) async throws -> Imported {
-        let (result, changed) = try await archive.bringOver(copy, date, readPictures, now)
+    package func bringOver(_ copy: Copied, date: Date, isGuess: Bool = false, readPictures: Bool, now: Date) async throws -> Imported {
+        let (result, changed) = try await archive.bringOver(copy, date, isGuess, readPictures, now)
         if changed { imported = true }
         return result
     }
@@ -282,7 +282,7 @@ actor ClipArchive {
     }
 
     /// Reusing a historical copy must neither reset the clock nor replace a person's edits.
-    func bringOver(_ copy: Copied, _ date: Date, _ read: Bool, _ now: Date) throws -> (Clips.Imported, Bool) {
+    func bringOver(_ copy: Copied, _ date: Date, _ isGuess: Bool, _ read: Bool, _ now: Date) throws -> (Clips.Imported, Bool) {
         try Task.checkCancellation()
         let old: (Int, Date)?
         if copy.formats.files.isEmpty {
@@ -293,7 +293,7 @@ actor ClipArchive {
         } else { old = nil }
         if let old {
             // Converting between the 2001 and Unix epochs can lose a fraction of a microsecond.
-            let newer = date.timeIntervalSince(old.1) > 0.000001
+            let newer = !isGuess && date.timeIntervalSince(old.1) > 0.000001
             if newer { try db.run("UPDATE clips SET created_at = ? WHERE id = ?", date, old.0) }
             return (.alreadyHere, newer)
         }
