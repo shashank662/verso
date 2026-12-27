@@ -20,7 +20,7 @@ Pictures of characters stay in Verso’s data folder. Keep them out of this repo
 - `./build.sh install` builds the app and puts it into `~/Applications`, and `./build.sh uninstall` removes it. Apple's Command Line Tools are enough, or Xcode, 26 or later. With only the tools, calling `swift` yourself takes an `SDKROOT` first: see `CONTRIBUTING.md`.
 - After a change to `build.sh`, run `Tests/build-test.sh`. It uses a folder of its own. Never try `install` or `uninstall` out on somebody's real home folder.
 - `swift test` runs the unit tests. `swift run VersoCheck drive` walks through the real windows with throwaway data, and `drive <name>` through one part of them (names are in `Sources/VersoCheck/Drive.swift`).
-- Run both before you call something done. For a bug, write the check that fails first.
+- For a bug, write the check that fails first.
 
 ## How a change gets in
 
@@ -28,13 +28,14 @@ Pictures of characters stay in Verso’s data folder. Keep them out of this repo
 2. Make a branch from `main` and commit in small steps that each say what changed. Leave out lines that credit an assistant, such as `Co-Authored-By` or “Generated with”, in commits and in pull requests.
 3. Run the unit tests, the journeys and, after a change to `build.sh`, its own test. A test that fails only under load still gets an explanation, not a shrug.
 4. Have the change read by somebody who didn't write it, or by a fresh session that gets the request and the code but not your conclusions. `docs/reviewing.md` is the list. Prove every finding or refute it, and drop none in silence. A fix is new code and gets read again.
-5. Push and open the pull request only when the owner has asked for it. Merge with a merge commit once GitHub is green. Never squash, and never rewrite what is on `main`.
+5. Push and open the pull request only when the person you work for has asked for it. Merge with a merge commit once GitHub is green. Never squash, and never rewrite what is on `main`.
 
-GitHub is no place to try things out. When a run fails, find the cause here, look for everything else of the same kind, and push once. It builds with Xcode 26 on a slow Intel Mac without real graphics. So it runs only the tests that don't draw or play a mail server, with more time (`VERSO_SLOW`). The others are yours to run before a merge: `swift test`.
+GitHub is no place to try things out. When a run fails, find the cause here, look for everything else of the same kind, and push once. It builds with Xcode 26 on a slow Intel Mac without real graphics. So `VersoIconTests` is only built there, and the mail server's tests and the journeys don't run at all. Green on GitHub says nothing about them: run `swift test` and `swift run VersoCheck drive` yourself before a merge.
 
 ## What must stay untouched
 
-- Never use somebody's real data to try something: not their Verso folder, Keychain, calendars, clipboard or another app's files. `VERSO_HOME` gives a build its own folder, `Home(root:)` a test, and a clipboard test takes a pasteboard with a name of its own.
+- Never use somebody's real data to try something: not their Verso folder, Keychain, calendars, clipboard or another app's files. A test takes `Home(root:)` and a pasteboard with a name of its own.
+- `VERSO_HOME` gives a build only its own folder and its own Keychain entries. Clipboard, calendars, sign-ins and assistants are still the real ones, so try those with `VersoCheck drive`. `VersoCheck gitlab`, `wispr`, `ask` and `threads` use the real ones too.
 - Don't show or log what is in there either. Counts, sizes and field names are enough to find a fault.
 - Before you install over somebody's Verso, copy `verso.sqlite` and `Clipboard/clips.sqlite` with SQLite's backup, not with `cp`, and compare the number of rows afterwards.
 - Services such as GitLab, GitHub, Notion, Gmail and greytHR are only read. Verso never writes to them.
@@ -50,7 +51,9 @@ GitHub is no place to try things out. When a run fails, find the cause here, loo
 | `Sources/VersoCheck` | Drives the windows and checks what happens. Also the tools for sheets |
 | `Tests` | `VersoLogicTests` and `VersoStorageTests` need no window. `VersoIconTests` has everything that uses `VersoUI` |
 
-`CONTRIBUTING.md` says more about each folder.
+- `CONTRIBUTING.md` says more about each folder.
+- A setting is a property in `Preferences.swift`: saved in `didSet`, read with a default in `init`, no migration. Its row is in `Views/SettingsView.swift`. The notebook keeps its own in `NotebookDesk.Options`, with rows in `Views/NotebookSettings.swift`.
+- The clipboard has two faces: the window (`Windows/ClipWindow.swift`, `Views/ClipWindowView.swift`, journey `clipwindow`) and the page in the notebook (`Views/ClipboardView.swift`, journey `notebook`). Both use `NotebookDesk` and `Clips`.
 
 ## Rules of the house
 
@@ -59,7 +62,7 @@ GitHub is no place to try things out. When a run fails, find the cause here, loo
 - Nothing leaves the Mac unless the user has set it up. Tokens live in the Keychain and never in the database, a log or an argument.
 - What was typed is never lost: say so when something could not be saved, and keep the words where they are.
 - When nothing happens, nothing runs. Animations are handed to Core Animation in one piece, and no timer ticks without a reason.
-- What people have on disk has shipped. Change a database only with a new migration at the end, and test it from the version before. Never edit an old one.
+- What people have on disk has shipped. Never edit an old migration: add a new one at the end, and test it from the version before. `verso.sqlite` has its list in `Schema.swift`. The clipboard's `clips.sqlite` has its own steps and its own version limit in `ClipArchive.database` (`Clips.swift`).
 - What was copied stays private: it never reaches a backup, a log, Ask or the phone unless somebody pinned it.
 - No packages from others. Short comments that say why, in plain words.
 - No `@Entry`, `#Preview`, `@Animatable` or other macros whose plug-in only comes with Xcode, or the Command Line Tools can't build it any more.

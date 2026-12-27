@@ -17,9 +17,10 @@ jobs:
   tests:
     # An Intel Mac: whoever changes Verso has an Apple chip on the desk.
     runs-on: macos-26-intel
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       VERSO_SLOW: 5
+      MAIL: VersoStorageTests\.(Gmail|Garbage)Tests/
       OUTSIDE: VersoStorageTests\.(Checker|Fetcher|Shell|Crash|WatchEngine|Notion|Pin|Talk|GitHub|GitHubWatch|GitHubActivity|GitHubSignIn|GitHubTool|GitLab|AssistantTools|Pushover|Keychain|KeychainStep)Tests/
     steps:
       - uses: actions/checkout@v4
@@ -29,31 +30,18 @@ jobs:
         run: sw_vers && swift --version
       - name: Build
         run: swift build --build-tests
-      # The tests in VersoIconTests draw the figure and the windows. This virtual Mac has no real graphics and takes many times longer,
-      # so they are only built here. It has also frozen in the middle of the tests, last seen in GmailTests, which play a mail server.
-      # Run both on your own Mac before every merge: see CONTRIBUTING.md. In steps, so that the next time shows where it stopped.
+      # VersoIconTests draws the figure and the windows. This virtual Mac has no real graphics and takes many times longer, so those
+      # are only built here. It has also frozen in the middle of the tests, last seen in GmailTests, which play a mail server.
+      # Run both on your own Mac before every merge: see CONTRIBUTING.md.
       - name: Logic
         timeout-minutes: 10
-        run: |
-          swift test --skip-build --no-parallel --filter VersoLogicTests > "$RUNNER_TEMP/tests.log" 2>&1
-          grep 'Test run with' "$RUNNER_TEMP/tests.log" | tail -1
+        run: Tests/github.sh --filter VersoLogicTests
       - name: Storage
         timeout-minutes: 15
-        run: |
-          swift test --skip-build --no-parallel --filter VersoStorageTests --skip "GmailTests|$OUTSIDE" > "$RUNNER_TEMP/tests.log" 2>&1
-          grep 'Test run with' "$RUNNER_TEMP/tests.log" | tail -1
+        run: Tests/github.sh --filter VersoStorageTests --skip "$MAIL|$OUTSIDE"
       - name: Servers and other programs
         timeout-minutes: 15
-        run: |
-          swift test --skip-build --no-parallel --filter "$OUTSIDE" > "$RUNNER_TEMP/tests.log" 2>&1
-          grep 'Test run with' "$RUNNER_TEMP/tests.log" | tail -1
-      # Only the errors, in short lines, and where it stopped. Very long output makes GitHub's log stall.
-      - name: What failed
-        if: failure()
-        run: |
-          test -f "$RUNNER_TEMP/tests.log" || exit 0
-          LC_ALL=C grep -aE '✘|Fatal error|error:' "$RUNNER_TEMP/tests.log" | cut -c1-600 | head -100 || true
-          echo "The last lines:"
-          tail -n 15 "$RUNNER_TEMP/tests.log" | LC_ALL=C cut -c1-600
+        run: Tests/github.sh --filter "$OUTSIDE"
       - name: The build script
+        if: ${{ !cancelled() }}
         run: zsh Tests/build-test.sh

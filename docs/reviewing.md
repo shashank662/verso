@@ -47,7 +47,7 @@ Say what goes wrong for whom: the exact input or order of events, the line that 
 - One job, one place. Look for a function that does it already, perhaps under another name.
 - A number or a sentence that two places must agree on has one definition. That includes a limit and the words that mention it.
 - Nothing unused, and no warnings.
-- Every fix comes with a test that fails without it. Tests never touch the real screen, Keychain, data folder or network, and never depend on how fast the Mac is.
+- Every fix comes with a test that fails without it. Tests never touch the real screen, Keychain, data folder or network (only `KeychainTests` uses the Keychain, with entries of its own that it removes), and never depend on how fast the Mac is.
 - Views draw, the model decides, `VersoCore` knows no windows.
 - A name says what something is for. A comment says why.
 
