@@ -1195,3 +1195,27 @@ extension NotebookDeskTests {
         #expect(window.selected == 0, "\(list(window))")
     }
 }
+
+extension NotebookDeskTests {
+    /// One press of an arrow key, long before a search that doesn't have that row.
+    @Test func aRowThatIsNotFoundIsForgotten() async throws {
+        let window = try await searchWindow(); defer { window.close() }
+        window.pointer = { .zero }
+        try await desk.clips?.add(text: "zebra"); try await desk.clips?.add(text: "yak")
+        window.begin(); await window.load()
+        #expect(window.key(125, "", []) && window.current?.title == "zebra")
+        for end in 1...5 {
+            window.query = String("mango".prefix(end)); await window.load()
+        }
+        #expect(window.selected == 0, "\(list(window))")
+    }
+
+    @Test func aRowChosenWithAKeyIsKept() async throws {
+        let window = try await searchWindow(); defer { window.close() }
+        window.pointer = { .zero }
+        window.begin(); await window.load()
+        while window.current?.title != "note about the mango" { #expect(window.key(125, "", [])) }
+        window.query = "mango"; await window.load()
+        #expect(window.current?.title == "note about the mango", "\(list(window))")
+    }
+}

@@ -350,7 +350,7 @@ final class ClipWindow {
             restPointer()
             rows = result
             let index = rows.firstIndex { $0.id == chosen }
-            if index == nil { preview = false }
+            if index == nil { (preview, isMeant) = (false, false) }
             let start = text.isEmpty ? rows.firstIndex { !$0.pinned } ?? 0 : 0
             selected = index ?? (neighbour ? max(0, min(selected, rows.count - 1)) : start)
             if text != loaded { first = 0 }
