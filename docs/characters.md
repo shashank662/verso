@@ -60,7 +60,7 @@ SHEETS
 6 news: holds up a sealed envelope, offers it
 7 good: delighted, arms wide, golden sparkles
 8 reminder: holds up a shaking alarm clock
-9 leaving: backpack on, checks a watch, waves, then goes off to the RIGHT the way it travels or through its own portal, smaller and smaller, only a glint is left in frame 7
+9 leaving: backpack on, checks a watch, waves, then sets off to the RIGHT the way it travels or through its own portal, one last wave over the shoulder
 10 trouble FIGHT: startled, red exclamation mark, blocks a blow
 11 strike FIGHT: two crossing blows leave a white X in the air
 12 finisher FIGHT: leaps, lands on one knee in a golden burst

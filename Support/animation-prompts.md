@@ -40,7 +40,7 @@ SHEETS
 8 Reminder rings: holds up a small round alarm clock that shakes left and right, points at it
 9 Ticked off: jumps with a fist in the air, confetti, lands with a thumbs up
 10 Any alert: holds up a sealed envelope, waves it, offers it to the viewer
-11 Logging out?: backpack on, checks a watch, waves, then leaves to the right the way it travels or through its own portal, getting smaller, only a glint is left in frame 7
+11 Logging out?: backpack on, checks a watch, waves, then sets off to the right the way it travels or through its own portal, one last wave over the shoulder, always the same size
 12 Recording: a hand cupped behind the ear in every frame, nods slowly, loops smoothly from frame 7 back to 1
 13 Idea saved: looks up, raises a finger, a light bulb lights up above the head
 14 Task added: takes out a notebook, writes a line, snaps it shut
@@ -377,10 +377,10 @@ Frames:
 1. checking a wristwatch
 2. eyebrows raised, it is late
 3. a friendly wave
-4. setting off to the right in the way this character travels, or stepping into its own kind of portal
-5. farther away and smaller, towards the upper right
-6. very small in the distance
-7. gone, only a small glint is left where it was last seen
+4. turning to the right, ready to go
+5. setting off to the right in the way this character travels, or stepping into its own kind of portal
+6. well on the way, clothes and backpack trailing behind
+7. looking back over the shoulder, one last wave
 ```
 
 ### Sent to iPhone
