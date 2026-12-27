@@ -44,3 +44,30 @@ struct WatchDraftTests {
         #expect(missing.whereItWent?.contains("missing from your Keychain") == true && missing.missing != nil)
     }
 }
+
+@Suite("Company addresses")
+struct CompanyAddressTests {
+    @Test(arguments: [
+        (WatchDraft.Kind.github, "github.com/team/book/pull/3", "https://github.com"), (.github, "https://www.github.com/", "https://github.com"),
+        (.github, "https://api.github.com", "https://github.com"), (.github, "acme.ghe.com/orgs/team?x=1", "https://acme.ghe.com"),
+        (.github, "https://api.acme.ghe.com/user", "https://acme.ghe.com"), (.github, "https://code.example.org:8443/api/v3", "https://code.example.org:8443"),
+        (.gitlab, "gitlab.example.org", "https://gitlab.example.org"), (.gitlab, "https://example.org/gitlab/", "https://example.org/gitlab"),
+        (.gitlab, "https://example.org/gitlab/team/book/-/merge_requests/3?tab=a#note", "https://example.org/gitlab/team/book"),
+    ])
+    func whatComesAfterTheDomain(_ kind: WatchDraft.Kind, _ typed: String, _ server: String) {
+        var draft = WatchDraft(kind: kind)
+        draft.target = typed
+        #expect(draft.source?.address == server)
+    }
+
+    @Test func aHintOnlyWhereTheAddressCanBeWrong() {
+        for kind in [WatchDraft.Kind.github, .gitlab] {
+            let draft = WatchDraft(kind: kind)
+            #expect(draft.hint(.down("The address couldn’t be found"))?.contains("https://\(kind.forge!.rawValue).yourcompany.com") == true)
+            #expect(draft.hint(.unreadable("It didn’t answer the way GitLab does")) != nil)
+            #expect(draft.hint(.unreadable("GitLab doesn’t accept its token any more")) == nil)
+            #expect(draft.hint(.offline) == nil)
+        }
+        #expect(WatchDraft(kind: .site).hint(.down("x")) == nil)
+    }
+}

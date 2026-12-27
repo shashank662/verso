@@ -296,6 +296,31 @@ struct WatchDraft: Identifiable, Equatable {
 
     private var cleanTarget: String { target.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    /// People paste the page they are looking at. GitHub never lives in a folder, so everything after the domain can go. GitLab may,
+    /// but what comes from “/-/” on is always a page of a project.
+    private static func server(_ url: URL, _ kind: Kind) -> URL {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false), url.user == nil, url.password == nil else { return url }
+        (parts.query, parts.fragment) = (nil, nil)
+        if kind == .github {
+            parts.path = ""
+            let host = parts.host?.lowercased() ?? ""
+            if ["www.github.com", "api.github.com"].contains(host) { parts.host = "github.com" }
+            if host.hasPrefix("api."), host.hasSuffix(".ghe.com") { parts.host = String(host.dropFirst(4)) }
+        } else if let page = parts.path.range(of: "/-/") { parts.path = String(parts.path[..<page.lowerBound]) }
+        return parts.url ?? url
+    }
+
+    /// What to try when a server doesn’t answer as it should. A wrong token has words of its own.
+    func hint(_ result: CheckResult) -> String? {
+        guard let forge = kind.forge else { return nil }
+        switch result {
+        case .down: break
+        case .unreadable(let reason) where !reason.contains("token") && !reason.contains("sign") && !reason.contains("Sign"): break
+        default: return nil
+        }
+        return "Check the address. Enter it only up to the end of the domain, such as https://\(forge.rawValue).yourcompany.com."
+    }
+
     /// The full address, with https:// added when it was left out.
     private var address: String? {
         guard let url = Fetcher.webURL(cleanTarget) else { return nil }
@@ -305,7 +330,7 @@ struct WatchDraft: Identifiable, Equatable {
             while result.hasSuffix("/") { result.removeLast() }
             return result
         }
-        let server = trimmed(url.absoluteString)
+        let server = trimmed(Self.server(url, kind).absoluteString)
         if let savedServer, trimmed(savedServer) == server { return savedServer }
         return server
     }

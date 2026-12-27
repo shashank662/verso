@@ -164,7 +164,7 @@ import VersoCore
                     } else { message = "The sign-in didn’t finish. Try again." }
                 case .cancelled: message = ""
                 case .changed(let details): message = "greytHR looks different, so I kept the dates I knew."; shape = details
-                default: message = "I couldn’t read greytHR. Check the connection and try again."
+                default: message = "I couldn’t read \(company.host() ?? "greytHR"). Check the address and your connection, and try again."
                 }
             }
         }
