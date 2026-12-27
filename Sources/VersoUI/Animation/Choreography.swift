@@ -101,6 +101,8 @@ struct Choreography: Sendable {
         // The whole body goes along with the brush.
         case .paint: return Choreography([key(0.7, stretch: -0.02), key(1.5, x: -0.035, stretch: -0.035, turn: 4), key(2.6, x: 0.01, stretch: 0.03, turn: -2, .snap), key(3.6, x: 0.045, stretch: 0.02, turn: -5), key(4.7, x: -0.03, stretch: -0.01, turn: 3.5, .snap), key(5.4, stretch: 0.035, turn: -1, .snap), key(6.2)])
         case .send: return Choreography([key(2.4, stretch: 0.01), key(3.6, x: -0.03, stretch: -0.045, turn: 5), key(4.3, x: 0.04, stretch: 0.045, turn: -5, .snap), key(5.2, x: 0.015, stretch: 0.02, turn: -1.5), key(6.3)])
+        // Over before the next word is typed.
+        case .paste: return Choreography([key(1.2, x: -0.02, stretch: -0.03, turn: 3), key(2.9, x: 0.03, stretch: 0.03, turn: -4, .snap), key(4.4, x: 0.01, stretch: 0.01, turn: -1), key(6.2)])
         case .hello: return Choreography([key(1.4, stretch: -0.01), key(2.2, stretch: 0.04, .snap), key(3.4, stretch: 0.015, turn: 2), key(4.4, stretch: 0.015, turn: -2), key(5.3, stretch: -0.025, turn: -2.5), key(6.3)])
         case .idea: return Choreography([key(1.8, stretch: -0.02), key(3.0, stretch: -0.05), key(3.35, y: 0.05, stretch: 0.05, .up), key(3.7, stretch: 0.01, .down), key(3.95, stretch: -0.03, .snap), key(4.4, stretch: 0.01), key(5.2)])
         case .good: return Choreography([key(1.6, stretch: -0.02), key(2.8, stretch: -0.06), key(3.3, y: 0.09, stretch: 0.04, .up), key(3.75, stretch: 0.02, .down), key(4.0, stretch: -0.05, .snap), key(4.5, stretch: 0.012), key(5.2)])

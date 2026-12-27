@@ -30,7 +30,17 @@ public final class Controller {
     private(set) var notes: [SpeechNote] = [] { didSet { rememberNotes(); settlePhone(oldValue) } }
 
     private let hotkeys = Hotkeys()
-    private(set) lazy var clipboard = ClipWindow(model.notebook, testing: isTest)
+    private(set) lazy var clipboard = {
+        let window = ClipWindow(model.notebook, testing: isTest)
+        window.onPasted = { [weak self] in self?.actOutPaste() }
+        return window
+    }()
+
+    /// Never over something he is saying or a voice note, and never while somebody drags him.
+    private func actOutPaste() {
+        guard model.notebook.options.actsOutPastes, notes.isEmpty, !voice.isRecording, !iconWindow.icon.isHeld else { return }
+        perform([.paste], else: .happy)
+    }
 
     func toggleClipboard() {
         guard model.notebook.present(), model.notebook.options.enabled, !isSleeping else { return }

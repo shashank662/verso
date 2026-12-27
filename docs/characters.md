@@ -97,6 +97,7 @@ SHEETS
 43 ganesh: marigold garland, tosses petals, offers white modak
 44 dussehra: shoots a glowing arrow up, golden sparks rain
 45 diwali: lights a clay lamp, swings a sparkler, palms together
+46 paste: sends a small white sheet of paper to the RIGHT in one quick move with its own power or tool, a small burst where it lands
 ```
 
 ## What the words mean
@@ -111,7 +112,7 @@ SHEETS
 | price, site, page, json, feed, mail, gitlab, meeting, command, file, hook | An alert from that kind of watch |
 | guarding | You add a watch |
 | leaving, hello, doze, held | The end of the day, you are back, nobody is around, you drag it |
-| paint, send | It has something to say and draws the balloon for it, or it sends something to your phone |
+| paint, send, paste | It has something to say and draws the balloon for it, it sends something to your phone, or you pasted from the clipboard window |
 | christmas, newyear, sankranti, flag, holi, eid, rakhi, ganesh, dussehra, diwali | That day. `flag` is for Republic Day and Independence Day. Unless you add a resting sheet, the last calm picture of each is what your character wears from three days before, so keep the hat on until the end |
 
 Seven drawings are enough for a move. On Macs that support it, your Mac draws the pictures in between, even for the small gesture that goes with a notification on a special day.

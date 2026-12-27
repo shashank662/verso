@@ -106,6 +106,36 @@ extension Drive {
         await hands.press("\r", code: 36)
         await picker.action?.value
         expect(sent == 1 && !picker.open, "Return pastes once")
+        // A character with a move for it acts it out, and is done before the next thought.
+        let window = controller.iconWindow, wave = store.home.icon.appending(path: "wave.png")
+        func drawn(_ step: Int) -> CGImage {
+            let pen = CGContext(data: nil, width: 90, height: 90, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            pen.setFillColor(Theme.hex(0x5588FF).cgColor)
+            pen.fill(CGRect(x: 30, y: 6, width: 28, height: 70)); pen.fill(CGRect(x: 50, y: 30 + step * 4, width: 30, height: 9))
+            return pen.makeImage()!
+        }
+        try SpriteSheet.write([(drawn(0), 1)], to: store.home.icon.appending(path: "blue.rest.png"))
+        try SpriteSheet.write((0..<7).map { (drawn($0), 0.15) }, to: wave)
+        controller.prefs.add(Persona(name: "Blue", file: "blue.rest.png", poses: ["paste": "wave.png"]))
+        controller.become("Blue")
+        await eventually("(the new look is there)") { window.icon.art.contents != nil && !(window.icon.art is MascotLayer) }
+        controller.notes.forEach(controller.dismiss)
+        func pasteAgain() async {
+            controller.toggleClipboard()
+            await eventually("ready to paste") { picker.current != nil }
+            held = true
+            await hands.press("\r", code: 36)
+            await picker.action?.value
+        }
+        await pasteAgain()
+        await eventually("a paste is acted out") { sent == 2 && window.isPerforming }
+        await eventually("for a moment", seconds: 2.5) { !window.isPerforming }
+        desk.change { $0.quietPaste = true }
+        await pasteAgain()
+        await pause(400)
+        expect(sent == 3 && !window.isPerforming, "or not, if somebody switches it off")
+        desk.change { $0.quietPaste = nil }
+        sent = 1
         controller.toggleClipboard()
         picker.query = "meeting"
         await hands.key("b", code: 11, [.option, .command])
