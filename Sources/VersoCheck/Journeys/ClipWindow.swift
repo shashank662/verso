@@ -22,6 +22,9 @@ extension Drive {
                 sent += 1
                 return true
             }, request: { requests += 1 }, settings: { settings += 1 })
+        // Not the real one, which somebody may be moving.
+        var place = CGPoint(x: -5000, y: -5000)
+        picker.pointer = { place }
         controller.start()
         controller.engine.stop()
         defer { finish(controller); board.releaseGlobally() }
@@ -100,6 +103,26 @@ extension Drive {
         await hands.press("\u{f701}", code: 125)
         expect(picker.current?.id == .clip(file.id), "file addresses form one row")
         try await look("files")
+        // The pointer chooses too, once a hand moves it. Lying still while the list moves under it, it doesn't.
+        func hover(_ row: Int, dx: CGFloat = 0) async {
+            guard picker.rows.indices.contains(row), let frame = hands.find(picker.rows[row].spoken(at: row, of: picker.rows.count))?.frame else { return expect(false, "row \(row) is in sight") }
+            place = CGPoint(x: frame.midX + dx, y: frame.midY)
+            hands.mouse(.mouseMoved, panel.convertPoint(fromScreen: place))
+            await pause(120)
+        }
+        let kept = picker.selected
+        picker.point(at: kept + 1, picker.rows[kept + 1].id)
+        expect(picker.selected == kept, "a pointer that lies still chooses nothing")
+        await hover(kept - 1)
+        expect(picker.selected == kept - 1 && picker.isPointed, "pointing chooses", "\(picker.selected) instead of \(kept - 1)")
+        await hover(kept - 3)
+        expect(picker.selected == kept - 3, "and follows the pointer")
+        await hands.press("\u{f701}", code: 125)
+        expect(picker.selected == kept - 2 && !picker.isPointed, "the arrow keys go on from there")
+        picker.point(at: kept - 3, picker.rows[kept - 3].id)
+        expect(picker.selected == kept - 2, "and the resting pointer doesn’t take it back")
+        await hover(kept - 3, dx: 30)
+        expect(picker.selected == kept - 3, "until it is moved again")
         await hands.type("meetign")
         await eventually("typo finds a copy") { picker.current?.id == .clip(latest.id) && picker.correction != nil }
         try await look("search")

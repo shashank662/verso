@@ -119,7 +119,7 @@ final class ClipWindow {
     private var follow: NotebookHit.ID?
     var query = "" {
         didSet {
-            if query != oldValue { endAssignment(); preview = false; message = nil; queuedChoice = nil; follow = nil; lookup &+= 1 }
+            if query != oldValue { restPointer(); endAssignment(); preview = false; message = nil; queuedChoice = nil; follow = nil; lookup &+= 1 }
         }
     }
     var command = false
@@ -132,6 +132,11 @@ final class ClipWindow {
     }
     private(set) var rows: [ClipRow] = []
     private(set) var selected = 0 { didSet { if selected != oldValue { endAssignment() } } }
+    /// The pointer chose it, so it is in sight already and nothing has to scroll.
+    @ObservationIgnored private(set) var isPointed = false
+    @ObservationIgnored var pointer: () -> CGPoint = { NSEvent.mouseLocation }
+    /// Where the pointer was when the list last moved under it. Only a hand moves it away from there.
+    @ObservationIgnored private var restingPointer: CGPoint?
     private(set) var loaded: String?
     private(set) var correction: String?
     private var deleted: [(id: NotebookHit.ID, until: Date)] = []
@@ -182,7 +187,26 @@ final class ClipWindow {
         protectedAtOpening = paster.secure()
         target = paster.front()
         switched = false
+        restPointer()
         open = true
+    }
+
+    /// Typing, the arrow keys and new copies slide other rows under a pointer that lies still. That isn’t pointing.
+    private func restPointer() {
+        restingPointer = pointer()
+        isPointed = false
+    }
+
+    func point(at index: Int, _ id: NotebookHit.ID) {
+        guard open, !busy, !preview, assigning == nil, loaded == query, rows.indices.contains(index), rows[index].id == id else { return }
+        if let restingPointer {
+            let now = pointer()
+            guard hypot(now.x - restingPointer.x, now.y - restingPointer.y) > 2 else { return }
+            self.restingPointer = nil
+        }
+        guard selected != index else { return }
+        isPointed = true
+        selected = index
     }
 
     func toggle(keyboard: (NSWindow) -> Void) {
@@ -271,6 +295,7 @@ final class ClipWindow {
             let additional = next.map(ClipRow.init).filter { !existing.contains($0.id) }
             rows.insert(contentsOf: additional, at: offset)
             hasMorePins = next.count == Self.portion && !additional.isEmpty
+            restPointer()
             if !additional.isEmpty { selected = offset }
             else { message = "All pins are shown." }
         } catch { message = "Try loading the pins again." }
@@ -311,6 +336,7 @@ final class ClipWindow {
             follow = nil
             let neighbour = loaded == text && chosen != nil
             shortcuts = letters
+            restPointer()
             rows = result
             let index = rows.firstIndex { $0.id == chosen }
             if index == nil { preview = false }
@@ -384,6 +410,7 @@ final class ClipWindow {
         default: mods == .control ? (character == "n" ? 1 : character == "p" ? -1 : nil) : nil
         }
         if let step {
+            restPointer()
             selected = max(0, min(rows.count - 1, selected + step))
             if !testing, let current, desk.present(), NSWorkspace.shared.isVoiceOverEnabled {
                 SpeechWindow.announce(current.spoken(at: selected, of: rows.count))
