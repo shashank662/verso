@@ -104,8 +104,14 @@ extension Drive {
             await pause(120)
             await sweep(10)
             expect(window.isPerforming && icon.travel == .swing, "nothing else takes over on the way", "\(news.title)")
+            prefs.motion = .never
+            await sweep()
+            expect(!window.isPerforming, "with animations off he is only moved")
+            prefs.motion = .always
+            await sweep()
             controller.become("Dot")
-            await pause(60)
+            // He has to stand still in between, or nobody would ask again how he flies.
+            await pause(500)
             await sweep()
             expect(!window.isPerforming, "somebody new doesn't fly like the one before")
             controller.become("Blue")
@@ -245,26 +251,56 @@ extension Drive {
         if let stage = suit.stage {
             stage.lean(.pi / 4)
             suit.face(false, animated: true)
-            expect(stage.turn.transform.m11 == -1, "the suit keeps looking left across the screen midpoint")
+            expect(stage.turn.transform.m11 == 1, "the suit looks where it is going, whichever way it banks")
             stage.lean(-.pi / 4)
             suit.face(true, animated: true)
             expect(stage.turn.transform.m11 == 1 && stage.turn.animation(forKey: "turn") == nil, "the suit faces right without folding")
         }
-        // Reversed, he still ends up looking the way he was going.
-        again.prefs.persona.isReversed = true
-        suit.icon.press(at: CGPoint(x: suit.pictureFrame.midX, y: suit.pictureFrame.midY), time: now)
-        let from = CGPoint(x: suit.pictureFrame.midX, y: suit.pictureFrame.midY)
-        for i in 1...30 { suit.icon.drag(to: CGPoint(x: from.x - Double(i) * 8, y: from.y), at: now); await pause(8) }
-        await eventually("(held still)") { !suit.isPerforming }
-        expect(suit.icon.goesLeft == true && !suit.icon.isTurned, "a reversed suit keeps its own direction when it stands still")
-        suit.icon.release(clicks: 1, at: now)
-        await eventually("(landed)") { !suit.icon.isHeld && !suit.isPerforming }
-        again.prefs.persona.isReversed = nil
-        await eventually("(as before)") { suit.icon.turn.animation(forKey: "turn") == nil }
         expect(suit.icon.turn.animation(forKey: "turn") == nil, "landing cannot reveal a half-turned picture")
         again.placeIcon()
         await pause(80)
         expect(!suit.icon.isHeld && !suit.isPerforming && !suit.icon.isAway, "interrupting a return clears the held pose")
+        again.prefs.change("Nicknamed suit") { $0.poses["strike"] = "reach.png" }
+        again.perform([.strike], else: nil)
+        await eventually("and he is free for the next thing") { suit.isPerforming }
+        suit.endPerformance()
+
+        // In a hand: out to the right, a little way back, and still.
+        func carry(_ way: [Double]) async -> Set<Bool> {
+            let from = CGPoint(x: suit.pictureFrame.midX, y: suit.pictureFrame.midY)
+            var x = 0.0, seen = Set<Bool>()
+            suit.icon.press(at: from, time: now)
+            for leg in way { for _ in 0..<Int(abs(leg) / 4) {
+                x += leg < 0 ? -4 : 4
+                suit.icon.drag(to: CGPoint(x: from.x + x, y: from.y), at: now)
+                await pause(8)
+                if let stage = suit.stage { seen.insert(stage.turn.transform.m11 < 0) }
+            } }
+            await eventually("(held still)") { !suit.isPerforming }
+            return seen
+        }
+        suit.setFrameOrigin(CGPoint(x: screen.midX - 200, y: screen.midY))
+        for reversed in [false, true] {
+            again.prefs.persona.isReversed = reversed
+            await pause(400)
+            let seen = await carry([240, -16])
+            expect(!seen.contains(true) && suit.icon.goesLeft == false && suit.icon.isTurned == reversed, "a suit doesn’t turn round for a small step back, and stands as it flew", "\(seen) \(suit.icon.isTurned)")
+            suit.icon.release(clicks: 1, at: now)
+            await eventually("(down)") { !suit.icon.isHeld && !suit.isPerforming }
+            _ = await carry([-240])
+            expect(suit.icon.goesLeft == true && suit.icon.isTurned != reversed, "and to the left it is the other way round")
+            suit.icon.release(clicks: 1, at: now)
+            await eventually("(down again)") { !suit.icon.isHeld && !suit.isPerforming }
+        }
+
+        // Hidden on the way
+        suit.icon.press(at: CGPoint(x: 700, y: 500), time: 1)
+        suit.icon.drag(to: CGPoint(x: 640, y: 500), at: 1.03)
+        suit.icon.release(clicks: 1, at: 1.031)
+        if let hide = suit.icon.makeMenu().items.first(where: { $0.title.hasPrefix("Hide for") }) { _ = hide.target?.perform(hide.action) } else { expect(false, "the menu can hide him") }
+        again.unhide()
+        again.perform([.strike], else: nil)
+        await eventually("back from hiding he acts as before") { suit.isPerforming }
         again.stop()
         again.iconWindow.orderOut(nil)
     }

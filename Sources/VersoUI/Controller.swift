@@ -337,7 +337,7 @@ public final class Controller {
         }
         voice.onChange = { [weak self] isRecording in
             icon.setListening(isRecording)
-            if isRecording { self?.perform([.listening], else: nil) } else { self?.iconWindow.endPerformance() }
+            if isRecording { self?.perform([.listening], else: nil) } else if self?.isCarried == false { self?.iconWindow.endPerformance() }
             self?.updatePill()
         }
         iconWindow.onStageChanged = { [weak self] in self?.fitBubble() }
@@ -874,6 +874,7 @@ public final class Controller {
         faceIcon()
         updatePill()
         showNote()
+        if voice.isRecording, !iconWindow.isPerforming { perform([.listening], else: nil) }
     }
 
     private func rememberPlace() {
@@ -1216,7 +1217,7 @@ public final class Controller {
         guard outfit != nil || !poses.isEmpty else { return }
         if outfit != nil, iconWindow.icon.isHeld || !iconWindow.isVisible { return }
         // On the way he does nothing else. It would also throw out the flight that is still being read.
-        if isCarried, !previewing, !poses.contains(.held), !poses.contains(.listening) { return }
+        if isCarried, !previewing, !poses.contains(.held) { return }
         wakeUp()
         let pose = outfit == nil ? poses.first { prefs.poses[$0.rawValue] != nil } : nil
         // A hand can carry him across screens even while automatic movement is paused.
@@ -1448,6 +1449,8 @@ public final class Controller {
         clearScenery()
         lockScreen.hide()
         iconWindow.orderOut(nil)
+        // Nothing lands that is out of sight.
+        endCarry()
         putWindowsAway()
         updatePill()
         showNote()

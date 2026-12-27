@@ -103,6 +103,7 @@ final class Stage: FloatingPanel {
     private let hook = CALayer()
     let turn = CALayer(), picture = CALayer()
     private(set) var thruster: BackThruster?
+    private weak var icon: IconView?
 
     init() {
         super.init(size: CGSize(width: 10, height: 10))
@@ -123,8 +124,8 @@ final class Stage: FloatingPanel {
     var opacity: Float { get { hook.opacity } set { hook.opacity = newValue } }
 
     func face(like icon: IconView, _ act: Act, animated: Bool) {
-        // Once airborne, follow the bank even when the icon crosses the middle of the screen.
-        if let thruster { turn.face(thruster.facesLeft ?? icon.isTurned, animated: false); return }
+        // The jet follows the bank, but he looks where the journey goes. A short way back tilts him without turning him round.
+        if let thruster { turn.face(icon.goesLeft ?? thruster.facesLeft ?? icon.isTurned, animated: false); return }
         let shift = act.isOneWay ? icon.screenStance.middle - (act.frame.minX + act.stance.middle) : nil
         turn.face(icon.isTurned, animated: animated, shift: shift)
     }
@@ -134,7 +135,7 @@ final class Stage: FloatingPanel {
         CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
         hook.setValue(angle, forKeyPath: "transform.rotation.z")
         thruster?.lean(angle)
-        if let left = thruster?.facesLeft, left != (turn.transform.m11 < 0) {
+        if let thruster, let left = icon?.goesLeft ?? thruster.facesLeft, left != (turn.transform.m11 < 0) {
             turn.face(left, animated: false)
         }
     }
@@ -145,6 +146,7 @@ final class Stage: FloatingPanel {
         CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
         thruster?.layer.removeFromSuperlayer()
         thruster = nil
+        self.icon = icon
         // A leap goes far beyond the picture it is drawn in.
         let room = act.body?.room(height: act.stance.height) ?? NSEdgeInsets(top: act.stance.height * 0.25, left: 0, bottom: 0, right: 0)
         // Leave room on both sides of the icon's middle so the window stays put when the figure turns.
