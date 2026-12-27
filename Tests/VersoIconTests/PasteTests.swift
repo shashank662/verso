@@ -94,4 +94,18 @@ extension PasteTests {
         #expect(await paster.paste(into: target, current: { true }) != .pasted)
         #expect(posts == 0)
     }
+
+    @Test func secureInputIsCheckedAfterTheFinalModifierCheck() async {
+        for (anywhere, expected) in [(false, 0), (true, 1)] {
+            var secure = false, checks = 0, posts = 0
+            let target = self.target
+            let paster = Paster(front: { target }, secure: { secure }, permitted: { true }, modifiersHeld: {
+                checks += 1
+                if checks == 2 { secure = true }
+                return false
+            }, key: { 9 }, post: { _, _ in posts += 1; return true })
+            _ = await paster.paste(into: target, anywhere: anywhere, current: { true })
+            #expect(posts == expected)
+        }
+    }
 }

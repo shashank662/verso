@@ -323,7 +323,7 @@ final class ClipWindow {
             hasMorePins = more
             if let choice = queuedChoice {
                 queuedChoice = nil
-                choose(choice.number.map { $0 - 1 } ?? selected, choice.flags)
+                choose(choice.number.map { $0 - 1 } ?? selected, choice.flags, seen: false)
             }
         } catch {
             guard !Task.isCancelled, lookup == ticket, text == query else { return }
@@ -369,7 +369,7 @@ final class ClipWindow {
            desk.present(), let owner = try? desk.store.shortcuts()[letter] {
             if !repeating && !busy {
                 queuedChoice = nil
-                choose(.item(.block(owner.id)), mods)
+                choose(.item(.block(owner.id)), mods, pinned: true)
             }
             return true
         }
@@ -449,13 +449,14 @@ final class ClipWindow {
         else { choose(number.map { first + $0 - 1 } ?? selected, flags) }
     }
 
-    func choose(_ index: Int, _ flags: NSEvent.ModifierFlags) {
+    /// A Return pressed before the list was there may land on a pin nobody has seen. That one gets no way into a password field.
+    func choose(_ index: Int, _ flags: NSEvent.ModifierFlags, seen: Bool = true) {
         guard rows.indices.contains(index), loaded == query, !busy else { return }
         selected = index
-        choose(rows[index].id, flags)
+        choose(rows[index].id, flags, pinned: seen && rows[index].pinned)
     }
 
-    private func choose(_ id: NotebookHit.ID, _ flags: NSEvent.ModifierFlags) {
+    private func choose(_ id: NotebookHit.ID, _ flags: NSEvent.ModifierFlags, pinned: Bool) {
         let before = desk.board.changeCount
         run { [self, session, target] in
             guard desk.board.changeCount == before else { throw CheckProblem("The clipboard changed. Try again.") }
@@ -467,11 +468,12 @@ final class ClipWindow {
                 show(written.message)
                 return
             }
-            if protectedAtOpening {
+            // Somebody who pins a password wants it in the password field.
+            if protectedAtOpening, !pinned {
                 show("Copied. Secure input was on. Press ⌘V to paste.")
                 return
             }
-            let outcome = await paster.paste(into: switched ? nil : target) {
+            let outcome = await paster.paste(into: switched ? nil : target, anywhere: pinned) {
                 self.desk.present() && self.desk.options.enabled && self.session == session &&
                     !self.switched && self.desk.board.changeCount == written.count
             }
