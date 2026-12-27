@@ -120,6 +120,7 @@ package actor StandingPins {
             }
             return nil
         }
+        if !copy.formats.files.isEmpty { return try copy.formats.matchFiles(in: db, pins: true) }
         return try db.first("""
             SELECT id FROM live_blocks WHERE page_id IS NULL AND file IS NULL AND body = ? AND addresses = ? LIMIT 1
             """, copy.text, copy.formats.addresses()) { $0.int(0) }
@@ -127,16 +128,19 @@ package actor StandingPins {
 }
 
 extension Store {
-    /// Never take a shortcut or a name away from an existing pin.
+    /// A nil result means the notebook changed while saving the picture. Match it again.
     package func bringOverPin(_ copy: Copied, matching id: Int?, version: Int, date: Date, key: String, name: String,
-                              readPictures: Bool) async throws -> Bool {
+                              readPictures: Bool) async throws -> Bool? {
         let file: String?
         if id == nil, let data = copy.picture {
             file = try await savePicture(data, width: copy.width ?? 0, height: copy.height ?? 0)
         } else { file = nil }
         do {
             try Task.checkCancellation()
-            guard version == notebookVersion else { throw CheckProblem("The pins changed. Try bringing the copies over again.") }
+            guard version == notebookVersion else {
+                if let file { Pictures.remove(file, in: home.notebook) }
+                return nil
+            }
             guard !isReadOnly else { throw CheckProblem("Update Verso to change the notebook.") }
             return try db.transaction {
                 let free = try Block.pinKeys.contains(key) && shortcuts()[key] == nil
@@ -159,5 +163,22 @@ extension Store {
             if let file { Pictures.remove(file, in: home.notebook) }
             throw error
         }
+    }
+}
+
+extension CopyFormats {
+    /// Maccy doesn't store the order. Preserve Verso's original order and repeated addresses.
+    func matchFiles(in db: Database, pins: Bool) throws -> Int? {
+        let wanted = files.map(\.absoluteString).sorted()
+        let source = pins ? "live_blocks WHERE page_id IS NULL AND" : "clips WHERE"
+        var id = 0
+        while let (next, saved) = try db.first("""
+            SELECT id, NULL, NULL, addresses FROM \(source) file_count = ? AND id > ? ORDER BY id LIMIT 1
+            """, files.count, id, map: { ($0.int(0), CopyFormats.read($0, at: 1)) }) {
+            try Task.checkCancellation()
+            if saved.files.map(\.absoluteString).sorted() == wanted { return next }
+            id = next
+        }
+        return nil
     }
 }

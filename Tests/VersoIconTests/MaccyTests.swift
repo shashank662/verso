@@ -263,6 +263,18 @@ extension MaccyTests {
         #expect(try await clips.list().filter { $0.kind == .image }.count == 12)
     }
 
+    @Test func ordinaryCopyDoesNotReplaceAPin() async throws {
+        let original = try await clips.add(text: "Same", app: "Original", now: today - 60)
+        try item("Same", pin: "s", title: "New name")
+        #expect(try await run().contains("1 pin"))
+        let id = try #require(try store.shortcuts()["s"]?.id)
+        #expect(try store.block(id)?.pinName == "New name")
+        let revision = store.notebookVersion
+        #expect(try await run().contains("1 already here"))
+        #expect(store.notebookVersion == revision)
+        #expect(try await clips.list() == [original])
+    }
+
     @Test func secondaryFormatsAndSeveralItems() async throws {
         try item("First", extra: [(.html, Data(count: Copied.textLimit + 1)), (.string, Data("Second".utf8))])
         try item("Valid", extra: [(.rtf, Data())])
@@ -290,6 +302,19 @@ extension MaccyTests {
         #expect(try await clips.list().map(\.text) == ["Kept"])
     }
 
+    @Test func fileOrderDoesNotMatter() async throws {
+        let urls = ["a", "b"].map { home.root.appending(path: $0) }
+        let pin = try await store.pin(clips.add(text: "a\nb", formats: .init(files: urls)), from: clips)
+        let other = ["c", "d"].map { home.root.appending(path: $0) }
+        let clip = try await clips.add(text: "c\nd", formats: .init(files: other))
+        try item(pin: "b", extra: urls.reversed().map { (.fileURL, $0.dataRepresentation) })
+        try item(extra: other.reversed().map { (.fileURL, $0.dataRepresentation) })
+        #expect(try await run().contains("2 already here"))
+        #expect(try store.shortcuts()["b"]?.id == pin)
+        #expect(try store.pins().count == 1)
+        #expect(try await clips.list() == [clip])
+    }
+
     @Test func clearingDoesNotWaitForPermission() async throws {
         try await clips.add(text: "Before")
         let (entered, signal) = AsyncStream<Void>.makeStream()
@@ -310,6 +335,45 @@ extension MaccyTests {
         await clearing.value
         await task.value
         #expect(empty)
+    }
+}
+
+extension MaccyTests {
+    @Test func concurrentEditsRetryOnlyThatPin() async throws {
+        try item("Arriving", pin: "b")
+        let existing = try store.addBlock(to: nil, body: "Earlier")
+        var count = 0
+        desk.maccy.match = { [store] pins, copy in
+            let result = try await pins.match(copy)
+            count += 1
+            if count < 5 { try store.namePin(existing, "Edited \(count)") }
+            if count == 5 { try store.addBlock(to: nil, body: "Arriving") }
+            return result
+        }
+        #expect(try await run().contains("1 already here"))
+        #expect(count == 6)
+        #expect(try store.pins().count == 2)
+        #expect(try store.shortcuts()["b"]?.id != nil)
+    }
+
+    @Test func importRefreshesInBatchesAndWhenStopped() async throws {
+        for i in 1...10 { try item("Item \(i)") }
+        var now = ContinuousClock.now
+        desk.maccy.clock = { now }
+        let initial = clips.version
+        var matched = 0
+        desk.maccy.match = { [weak desk] pins, copy in
+            matched += 1
+            if matched == 6 { desk?.maccy.stop() }
+            if matched == 13 { now += .milliseconds(500) }
+            return try await pins.match(copy)
+        }
+        try await run()
+        #expect(try await clips.list().count == 5)
+        #expect(clips.version == initial + 1)
+        try await run()
+        #expect(clips.version == initial + 3)
+        #expect(try await clips.list().count == 10)
     }
 }
 

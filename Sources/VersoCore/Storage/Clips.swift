@@ -62,15 +62,23 @@ public final class Clips {
     }
 
     package enum Imported: Sendable {
-        case alreadyHere, pin, outsideLimits
+        case alreadyHere, outsideLimits
         case widen(count: Int, oldest: Date)
         case added(displaced: Int)
     }
 
-    package func bringOver(_ copy: Copied, date: Date, pinned: Bool, readPictures: Bool, now: Date) async throws -> Imported {
-        let (result, changed) = try await archive.bringOver(copy, date, pinned, readPictures, now)
-        if changed { version += 1 }
+    @ObservationIgnored private var imported = false
+
+    package func bringOver(_ copy: Copied, date: Date, readPictures: Bool, now: Date) async throws -> Imported {
+        let (result, changed) = try await archive.bringOver(copy, date, readPictures, now)
+        if changed { imported = true }
         return result
+    }
+
+    package func publishImport() {
+        guard imported else { return }
+        imported = false
+        version += 1
     }
 
     /// A copy made here keeps the original app, language and recognised words.
@@ -275,14 +283,19 @@ actor ClipArchive {
     }
 
     /// Reusing a historical copy must neither reset the clock nor replace a person's edits.
-    func bringOver(_ copy: Copied, _ date: Date, _ pinned: Bool, _ read: Bool, _ now: Date) throws -> (Clips.Imported, Bool) {
+    func bringOver(_ copy: Copied, _ date: Date, _ read: Bool, _ now: Date) throws -> (Clips.Imported, Bool) {
         try Task.checkCancellation()
-        let digest = try Self.digest(copy.formats.addresses(), copy.picture, copy.text)
-        if let old = try db.first("SELECT id, created_at FROM clips WHERE digest = ?", digest, map: { ($0.int(0), $0.date(1)) }) {
+        let old: (Int, Date)?
+        if copy.formats.files.isEmpty {
+            let digest = Self.digest(Data(), copy.picture, copy.text)
+            old = try db.first("SELECT id, created_at FROM clips WHERE digest = ?", digest) { ($0.int(0), $0.date(1)) }
+        } else if let id = try copy.formats.matchFiles(in: db, pins: false), let clip = try clip(id) {
+            old = (id, clip.createdAt)
+        } else { old = nil }
+        if let old {
             if date > old.1 { try db.run("UPDATE clips SET created_at = ? WHERE id = ?", date, old.0) }
             return (.alreadyHere, date > old.1)
         }
-        if pinned { return (.pin, false) }
         let count = try db.first("SELECT count(*) FROM clips") { $0.int(0) } ?? 0
         let oldest = try db.first("SELECT created_at FROM clips ORDER BY created_at LIMIT 1") { $0.date(0) }
         if count >= 1000, let oldest, date <= oldest { return (.outsideLimits, false) }

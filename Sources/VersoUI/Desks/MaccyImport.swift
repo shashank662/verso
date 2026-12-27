@@ -8,6 +8,8 @@ final class MaccyImport {
     private(set) var message: String?
     private(set) var task: Task<Void, Never>?
     @ObservationIgnored var open: @Sendable ([URL]) async throws -> MaccyReader = { try await MaccyReader.open($0) }
+    @ObservationIgnored var clock: () -> ContinuousClock.Instant = { .now }
+    @ObservationIgnored var match: @MainActor (StandingPins, Copied) async throws -> Int? = { try await $0.match($1) }
 
     func find(in library: URL) async {
         let found = await MaccyReader.folders(in: library)
@@ -50,6 +52,8 @@ final class MaccyImport {
     private func bringOver(_ reader: MaccyReader, _ desk: NotebookDesk, _ clips: Clips) async throws -> String {
         let start = desk.options, store = desk.store, pins = StandingPins(store.home)
         var result = Result(), seen = 0
+        var refresh = clock() + .milliseconds(500)
+        defer { clips.publishImport() }
         while let item = try await reader.next(start) {
             try Task.checkCancellation()
             seen += 1
@@ -58,32 +62,32 @@ final class MaccyImport {
             case .excluded: result.excluded += 1
             case .unreadable: result.unreadable += 1
             case .copy(let copy, let date, let pin, let name):
-                let version = store.notebookVersion
-                let existing = try await pins.match(copy)
-                try Task.checkCancellation()
-                guard version == store.notebookVersion else { throw CheckProblem("The pins changed. Try bringing the copies over again.") }
-                let now = Date.now, stamp = min(date, now)
-                if existing != nil {
-                    result.here += 1
-                    if !pin.isEmpty {
-                        _ = try await store.bringOverPin(copy, matching: existing, version: version, date: stamp,
-                                                       key: pin, name: name, readPictures: desk.options.readsPictures)
-                    }
-                    continue
-                }
                 while true {
                     try Task.checkCancellation()
-                    switch try await clips.bringOver(copy, date: stamp, pinned: !pin.isEmpty, readPictures: desk.options.readsPictures, now: now) {
+                    let version = store.notebookVersion
+                    let existing: Int?
+                    do { existing = try await match(pins, copy) }
+                    catch where version != store.notebookVersion { await Task.yield(); continue }
+                    try Task.checkCancellation()
+                    guard version == store.notebookVersion else { await Task.yield(); continue }
+                    let now = Date.now, stamp = min(date, now)
+                    if !pin.isEmpty {
+                        guard let kept = try await store.bringOverPin(copy, matching: existing, version: version, date: stamp,
+                            key: pin, name: name, readPictures: desk.options.readsPictures) else { await Task.yield(); continue }
+                        if existing != nil { result.here += 1 }
+                        else {
+                            result.pins += 1
+                            if kept { result.letters += 1 }
+                        }
+                        break
+                    }
+                    if existing != nil { result.here += 1; break }
+                    switch try await clips.bringOver(copy, date: stamp, readPictures: desk.options.readsPictures, now: now) {
                     case .alreadyHere: result.here += 1
                     case .outsideLimits: result.behind += 1
                     case .added(let displaced):
                         result.copies += 1
                         result.displaced += displaced
-                    case .pin:
-                        let kept = try await store.bringOverPin(copy, matching: nil, version: version, date: stamp,
-                                                               key: pin, name: name, readPictures: desk.options.readsPictures)
-                        result.pins += 1
-                        if kept { result.letters += 1 }
                     case .widen(let count, let oldest):
                         try Task.checkCancellation()
                         try await widen(desk, clips, count, now.timeIntervalSince(oldest))
@@ -91,6 +95,10 @@ final class MaccyImport {
                     }
                     break
                 }
+            }
+            if clock() >= refresh {
+                clips.publishImport()
+                refresh = clock() + .milliseconds(500)
             }
         }
         return result.summary(start, desk.options)
