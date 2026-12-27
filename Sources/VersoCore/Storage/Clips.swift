@@ -174,8 +174,9 @@ actor ClipArchive {
         let version = try Schema.version(db)
         guard version <= 2 else { throw CheckProblem("Update Verso to read the clipboard.") }
         // A WAL could still hold the old text after a deletion. FTS also keeps old terms unless told otherwise.
+        // Encrypted, the old text is safe there, and an ordinary journal would not be encrypted.
         try db.execute("""
-            PRAGMA journal_mode = DELETE;
+            PRAGMA journal_mode = \(db.isSealed ? "WAL" : "DELETE");
             PRAGMA synchronous = FULL;
             PRAGMA fullfsync = ON;
             PRAGMA secure_delete = ON;
@@ -260,9 +261,7 @@ actor ClipArchive {
         var kept = Set<String>()
         try db.transaction {
             for (id, name, bytes) in pictures {
-                var info = stat()
-                if Pictures.valid(name), lstat(folder.appending(path: name).path, &info) == 0,
-                   info.st_mode & S_IFMT == S_IFREG, info.st_size == bytes, bytes > 0, bytes <= Pictures.limit {
+                if bytes > 0, bytes <= Pictures.limit, Pictures.size(name, in: folder) == bytes {
                     kept.insert(name)
                 } else {
                     try db.run("DELETE FROM clips WHERE id = ?", id)

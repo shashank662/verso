@@ -28,7 +28,7 @@ struct SettingsView: View {
 
     var body: some View {
         @Bindable var prefs = model.prefs
-        ScrollView {
+        ScrollViewReader { page in ScrollView {
             // Lazy, so that opening it builds what fits on the screen and not all of it.
             LazyVStack(alignment: .leading, spacing: 24) {
                 if isAboutPhone, model.hasPhoneNews { section("iPhone") { PhoneRows(phone: model.phone, focusRequest: model.focusRequest) } }
@@ -213,6 +213,7 @@ struct SettingsView: View {
                     row("Your data", note: dataNote) {
                         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.store.home.database]) }.buttonStyle(QuietButtonStyle())
                     }
+                    VaultRows(model: model) { page.scrollTo(VaultRows.card, anchor: .bottom) }
                     HStack {
                         Text(Self.version).font(Theme.small).foregroundStyle(Theme.ink3)
                         Spacer()
@@ -222,7 +223,7 @@ struct SettingsView: View {
             }
             .padding(.horizontal, Theme.gutter).padding(.top, 2).padding(.bottom, 40)
             .frame(maxWidth: 560).frame(maxWidth: .infinity)
-        }
+        } }
         .task(id: prefs.isOn(.ideas)) { if prefs.isOn(.ideas) { languages = await Transcriber.languages() } }
     }
 

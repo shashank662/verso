@@ -222,7 +222,7 @@ final class Player: NSObject, AVAudioPlayerDelegate {
     @ObservationIgnored private var player: AVAudioPlayer?
     @ObservationIgnored private var ticker: Task<Void, Never>?
 
-    @ObservationIgnored var open: (URL) throws -> AVAudioPlayer = { try AVAudioPlayer(contentsOf: $0) }
+    @ObservationIgnored var open: (URL) throws -> AVAudioPlayer = { try VoiceFiles.isSealed($0) ? AVAudioPlayer(data: VoiceFiles.contents($0)) : AVAudioPlayer(contentsOf: $0) }
 
     /// Returns false when the file can't be played.
     func toggle(_ id: Int, _ file: URL) -> Bool {

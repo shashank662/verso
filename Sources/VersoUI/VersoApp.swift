@@ -58,6 +58,11 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
     static func keepItSimple() { UserDefaults.standard.register(defaults: ["NSAutoFillHeuristicControllerEnabled": false, "AppleShowScrollBars": "WhenScrolling"]) }
 
     public func applicationWillFinishLaunching(_ notification: Notification) {
+        // An encrypted folder has to be unlocked first. macOS asks for that only once the app is running.
+        if (try? Vault.state()) == .off { open() }
+    }
+
+    private func open() {
         do { controller = try Controller() } catch {
             let alert = NSAlert()
             alert.alertStyle = .critical
@@ -79,7 +84,29 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
     public func applicationDidFinishLaunching(_ notification: Notification) {
         Task { await MaccyReader.clean() }
         signals = Self.quitOnSignal()
+        if let controller { controller.start() } else { Task { await unlock() } }
+    }
+
+    private func unlock() async {
+        let home = Home.standard
+        await Unlocking.run(home)
+        var trouble: (any Error)?
+        do { try await Unlocking.away { try Vault.settle(home) } } catch { trouble = error }
+        open()
         controller?.start()
+        // What is readable stays readable, and the next start goes on.
+        if trouble != nil { controller?.model.say("Not everything could be encrypted or decrypted yet. Check the space on your Mac and restart Verso.") }
+    }
+
+    /// The new one waits until this one has let go of the data.
+    func restart() {
+        let options = NSWorkspace.OpenConfiguration()
+        options.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: options) { _, error in
+            Task { @MainActor in
+                if error == nil { NSApp.terminate(nil) } else { self.controller?.model.say("Quit Verso and open it again to finish.") }
+            }
+        }
     }
 
     static func quitOnSignal() -> [any DispatchSourceSignal] {

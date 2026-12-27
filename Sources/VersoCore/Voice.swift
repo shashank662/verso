@@ -141,7 +141,7 @@ public enum VoiceFiles {
 
     /// Too small to hold even the shortest recording.
     private static let nothing = 1000
-    private static let unfinished = "recording-"
+    static let unfinished = "recording-"
 
     /// A crash during export can leave both copies. A retry may find either one already gone.
     static func remove(_ name: String, in folder: URL, keeping needed: Set<String>) -> Bool {
@@ -164,6 +164,31 @@ public enum VoiceFiles {
     /// Returns nil when there is nothing worth keeping, or when it cannot be read right now. In that case the file stays,
     /// and turns up again as an orphan at the next start.
     public static func finish(_ raw: URL) async -> Finished? {
+        guard let done = await finishOpenly(raw) else { return nil }
+        let file = raw.deletingLastPathComponent().appending(path: done.file)
+        // Should the disk be full, it is encrypted at the next start.
+        if Sealed.key(for: file.path) != nil, !Sealed.isSealedFile(file) {
+            try? Vault.replace(file, with: Sealed.pack(Data(contentsOf: file), for: file))
+        }
+        return done
+    }
+
+    /// Whether a recording is encrypted, so that no other app could play it.
+    public static func isSealed(_ url: URL) -> Bool { Sealed.isSealedFile(url) }
+
+    /// The sound itself.
+    public static func contents(_ url: URL) throws -> Data { try Sealed.unpack(Data(contentsOf: url), from: url) }
+
+    /// macOS reads and transcribes sound only from a file. An encrypted recording gets a readable copy for just that long.
+    static func open(_ url: URL) throws -> (file: URL, close: () -> Void) {
+        guard Sealed.isSealedFile(url) else { return (url, {}) }
+        let copy = url.deletingLastPathComponent().appending(path: ".\(UUID()).opened.\(url.pathExtension)")
+        let data = try contents(url)
+        guard FileManager.default.createFile(atPath: copy.path, contents: data, attributes: [.posixPermissions: 0o600]) else { throw CheckProblem("The recording couldn’t be opened.") }
+        return (copy, { unlink(copy.path) })
+    }
+
+    private static func finishOpenly(_ raw: URL) async -> Finished? {
         guard let (duration, peaks) = measure(raw) else {
             if let size = try? FileManager.default.attributesOfItem(atPath: raw.path)[.size] as? Int, size < nothing { unlink(raw.path) }
             return nil
@@ -199,6 +224,9 @@ public enum VoiceFiles {
 
     /// Length and waveform, read in small pieces so an hour-long recording needs no more memory than a short one.
     static func measure(_ url: URL) -> (duration: Double, peaks: [UInt8])? {
+        guard let opened = try? open(url) else { return nil }
+        defer { opened.close() }
+        let url = opened.file
         guard let file = try? AVAudioFile(forReading: url), file.length > 0 else { return nil }
         let duration = Double(file.length) / file.fileFormat.sampleRate
         let perPeak = max(1, AVAudioFrameCount(file.length / Int64(peakCount)))
@@ -278,7 +306,9 @@ public enum Transcriber {
             guard mayDownload else { throw Problem.needsDownload }
             try await install { try await request.downloadAndInstall() }
         }
-        let file = try AVAudioFile(forReading: url)
+        let opened = try VoiceFiles.open(url)
+        defer { opened.close() }
+        let file = try AVAudioFile(forReading: opened.file)
         let analyzer = SpeechAnalyzer(modules: [transcriber])
         // Collected at the same time as the file is read, or the analyzer would wait forever for someone to take its results.
         async let text = transcriber.results.reduce(into: "") { $0 += String($1.text.characters) }

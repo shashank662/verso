@@ -68,6 +68,7 @@ enum Drive {
             ("capture", capture),
             ("search", search),
             ("settings", settings),
+            ("encryption", encryption),
             ("sliders", sliders),
             ("done", done),
             ("keeping", keeping),

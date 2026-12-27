@@ -170,6 +170,9 @@ public final class AppModel {
     func checkNow(_ id: Int) { onActivity(); engine.checkNow(id) }
     @ObservationIgnored var tabChanged: () -> Void = {}
     @ObservationIgnored var quitByHand: @MainActor () -> Void = {}
+    @ObservationIgnored var restart: @MainActor () -> Void = {}
+    /// Tests bring a chip that doesn’t ask for a finger.
+    @ObservationIgnored var chip = Vault.Chip.real
     @ObservationIgnored var closePanel: () -> Void = {}
     @ObservationIgnored var askToNotify: () -> Void = {}
     /// Whether anybody is at the Mac. What is on the screen has not been read by itself.
@@ -646,6 +649,29 @@ public final class AppModel {
 
     func copy(_ text: String) {
         notebook.put(text)
+    }
+
+    /// Clipboard managers leave it out, and so does Verso’s own.
+    func copyPrivately(_ text: String) {
+        let item = NSPasteboardItem()
+        item.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+        item.setString(text, forType: .string)
+        notebook.board.clearContents()
+        notebook.board.writeObjects([item])
+    }
+
+    // MARK: Encryption
+
+    var isEncrypted: Bool { Vault.isOpen(store.home) }
+
+    /// The work is done at the next start, before anything is open.
+    func encrypt(_ code: RecoveryCode) {
+        do { try Vault.turnOn(code, store.home, chip: chip); restart() }
+        catch { say("That didn’t work. Encryption takes a login password on this Mac.") }
+    }
+
+    func decrypt() {
+        do { try Vault.turnOff(store.home); restart() } catch { say("That didn’t work. \(error.localizedDescription)") }
     }
 
     // MARK: Watches

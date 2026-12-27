@@ -168,7 +168,8 @@ struct IdeaRow: View {
         Button(idea.pinned ? "Unpin" : "Pin to the top") { model.store.setPinned(idea.id, !idea.pinned) }
         Button("Labels…") { isEditingLabels = true }
         Button("Copy text") { model.copy(idea.body) }.disabled(idea.body.isEmpty)
-        if let file = idea.audioFile { Button("Show recording in Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.store.home.voice.appending(path: file)]) } }
+        // Encrypted, no other app could do anything with it.
+        if let file = idea.audioFile, !Vault.isOpen(model.store.home) { Button("Show recording in Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.store.home.voice.appending(path: file)]) } }
         Divider()
         Button("Delete", role: .destructive) { model.delete(.idea(idea.id), name: "Idea") }
     }

@@ -286,6 +286,7 @@ public final class Controller {
         model.willAnswer = { [weak self] in self?.lastProblem = nil }
         model.onActivity = { [weak self] in self?.resumeIfNeeded() }
         model.quitByHand = { (NSApp.delegate as? VersoApp)?.quitByHand(nil) }
+        model.restart = { (NSApp.delegate as? VersoApp)?.restart() }
         model.closePanel = { [weak self] in self?.closePanel() }
         // The window stays exactly as it is, whichever tab is open.
         model.tabChanged = { [weak self] in if self?.panel?.isOpen == true { self?.showNote() } }

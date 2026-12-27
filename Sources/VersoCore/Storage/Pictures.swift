@@ -22,7 +22,7 @@ enum Pictures {
         guard fd >= 0 else { throw CheckProblem("The picture couldn’t be saved.") }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         do {
-            try file.write(contentsOf: data)
+            try file.write(contentsOf: Sealed.pack(data, for: url))
             // The row may be the only copy left once the other database lets go of it.
             if fcntl(fd, F_FULLFSYNC) != 0 { try file.synchronize() }
             try file.close()
@@ -40,9 +40,18 @@ enum Pictures {
         guard fd >= 0 else { throw missing }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         var info = stat()
-        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size > 0, info.st_size <= limit,
-              let bytes = try file.read(upToCount: limit + 1), bytes.count == info.st_size else { throw missing }
-        return bytes
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size > 0, info.st_size <= limit + Sealed.overhead,
+              let bytes = try file.read(upToCount: limit + Sealed.overhead + 1), bytes.count == info.st_size,
+              let picture = try? Sealed.unpack(bytes, from: folder.appending(path: name)), picture.count <= limit else { throw missing }
+        return picture
+    }
+
+    /// How large the picture itself is. nil if there is no such file.
+    static func size(_ name: String, in folder: URL) -> Int? {
+        var info = stat()
+        let url = folder.appending(path: name)
+        guard valid(name), lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+        return Int(info.st_size) - (Sealed.isSealedFile(url) ? Sealed.overhead : 0)
     }
 
     static func remove(_ name: String, in folder: URL) {
