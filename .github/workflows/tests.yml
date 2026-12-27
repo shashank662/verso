@@ -17,7 +17,9 @@ jobs:
   tests:
     # An Intel Mac: whoever changes Verso has an Apple chip on the desk.
     runs-on: macos-26-intel
-    timeout-minutes: 45
+    timeout-minutes: 30
+    env:
+      VERSO_SLOW: 5
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,22 +28,12 @@ jobs:
         run: sw_vers && swift --version
       - name: Build
         run: swift build --build-tests
-      # The tests in VersoIconTests draw the figure and the windows. This virtual Mac has no real graphics and takes many times longer,
-      # so they are only built here and run on your own Mac before every merge: see CONTRIBUTING.md.
-      - name: Unit tests without drawing
-        timeout-minutes: 25
-        env:
-          VERSO_SLOW: 5
-        run: |
-          swift test --skip-build --no-parallel --skip VersoIconTests > "$RUNNER_TEMP/tests.log" 2>&1
-          grep 'Test run with' "$RUNNER_TEMP/tests.log" | tail -1
-      # Only the errors, in short lines, and where it stopped. Very long output makes GitHub's log stall.
-      - name: What failed
-        if: failure()
-        run: |
-          test -f "$RUNNER_TEMP/tests.log" || exit 0
-          LC_ALL=C grep -aE '✘|Fatal error|error:' "$RUNNER_TEMP/tests.log" | cut -c1-600 | head -100 || true
-          echo "The last lines:"
-          tail -n 15 "$RUNNER_TEMP/tests.log" | LC_ALL=C cut -c1-600
+      # Only what doesn't depend on how fast this Mac is. It has no real graphics, takes many times longer than a desk and has
+      # frozen in the middle of a test, so anything with files, servers, windows or time in it was red without a fault in Verso.
+      # Those tests are still built here. Run them on your own Mac before every merge: see AGENTS.md.
+      - name: Logic
+        timeout-minutes: 10
+        run: Tests/github.sh --filter VersoLogicTests
       - name: The build script
+        if: ${{ !cancelled() }}
         run: zsh Tests/build-test.sh
