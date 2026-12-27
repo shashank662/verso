@@ -118,6 +118,12 @@ public final class Database {
         try execute("PRAGMA query_only = ON; PRAGMA cache_size = -1024;")
     }
 
+    /// A closed snapshot with no WAL. SQLite must not try to open missing sidecars.
+    package convenience init(immutable file: URL) throws {
+        try self.init(file.absoluteString + "?immutable=1", SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, patience: 500)
+        try execute("PRAGMA query_only = ON; PRAGMA cache_size = -1024;")
+    }
+
     public convenience init(path: String) throws {
         try self.init(opening: path)
         try prepareForWriting()
@@ -213,6 +219,21 @@ public final class Database {
         var result: [T] = []
         try forEachRow(sql, arguments) { result.append(try map($0)) }
         return result
+    }
+
+    /// Stream a long query on one connection, leaving its statement open across items.
+    package func cursor<T>(_ sql: String, map: @escaping (Row) throws -> T) throws -> () throws -> T? {
+        let statement = try prepare(sql, [])
+        var done = false
+        return {
+            guard !done, self.handle != nil else { return nil }
+            let code = sqlite3_step(statement)
+            if code == SQLITE_ROW { return try map(Row(statement: statement)) }
+            done = true
+            self.finish(statement)
+            guard code == SQLITE_DONE else { throw self.lastError(code) }
+            return nil
+        }
     }
 
     func forEachRow(_ sql: String, _ arguments: [any SQLBindable], _ body: (Row) throws -> Void) throws {

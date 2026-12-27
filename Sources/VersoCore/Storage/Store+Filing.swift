@@ -98,3 +98,87 @@ extension Store {
         return .clip(copy.id)
     }
 }
+
+/// Compare the original bytes, including file addresses. Page blocks belong to their page.
+package actor StandingPins {
+    private var reader: Database?
+    private let home: Home
+    package init(_ home: Home) { self.home = home }
+
+    package func match(_ copy: Copied) throws -> Int? {
+        let db = try reader ?? Database(reading: home.database.path)
+        reader = db
+        if let picture = copy.picture {
+            var cursor = 0
+            while let (id, file) = try db.first("""
+                SELECT id, file FROM live_blocks WHERE page_id IS NULL AND file IS NOT NULL AND id > ?
+                AND width = ? AND height = ? ORDER BY id LIMIT 1
+                """, cursor, copy.width, copy.height, map: { ($0.int(0), $0.text(1)) }) {
+                try Task.checkCancellation()
+                if (try? Pictures.read(file, in: home.notebook)) == picture { return id }
+                cursor = id
+            }
+            return nil
+        }
+        if !copy.formats.files.isEmpty { return try copy.formats.matchFiles(in: db, pins: true) }
+        return try db.first("""
+            SELECT id FROM live_blocks WHERE page_id IS NULL AND file IS NULL AND body = ? AND addresses = ? LIMIT 1
+            """, copy.text, copy.formats.addresses()) { $0.int(0) }
+    }
+}
+
+extension Store {
+    /// A nil result means the notebook changed while saving the picture. Match it again.
+    package func bringOverPin(_ copy: Copied, matching id: Int?, version: Int, date: Date, key: String, name: String,
+                              readPictures: Bool) async throws -> Bool? {
+        let file: String?
+        if id == nil, let data = copy.picture {
+            file = try await savePicture(data, width: copy.width ?? 0, height: copy.height ?? 0)
+        } else { file = nil }
+        do {
+            try Task.checkCancellation()
+            guard version == notebookVersion else {
+                if let file { Pictures.remove(file, in: home.notebook) }
+                return nil
+            }
+            guard !isReadOnly else { throw CheckProblem("Update Verso to change the notebook.") }
+            return try db.transaction {
+                let free = try Block.pinKeys.contains(key) && shortcuts()[key] == nil
+                if let id {
+                    let changed = try db.run("""
+                        UPDATE blocks SET pin_name = CASE WHEN pin_name = '' THEN ? ELSE pin_name END,
+                                          pin_key = CASE WHEN pin_key = '' THEN ? ELSE pin_key END
+                        WHERE id = ? AND ((pin_name = '' AND ? <> '') OR (pin_key = '' AND ?))
+                        """, name, free ? key : "", id, name, free)
+                    if changed > 0 { notebookVersion += 1 }
+                } else {
+                    _ = try insertBlock(nil, Clip.Kind(rawValue: copy.kind.rawValue) ?? .text, copy.text, copy.language ?? "",
+                                        file, copy.width ?? 0, copy.height ?? 0, copy.app ?? "", true, date,
+                                        needsWords: readPictures && file != nil, formats: copy.formats, bundleID: copy.bundleID ?? "",
+                                        pinName: name, pinKey: free ? key : "")
+                }
+                return free
+            }
+        } catch {
+            if let file { Pictures.remove(file, in: home.notebook) }
+            throw error
+        }
+    }
+}
+
+extension CopyFormats {
+    /// Maccy doesn't store the order. Preserve Verso's original order and repeated addresses.
+    func matchFiles(in db: Database, pins: Bool) throws -> Int? {
+        let wanted = files.map(\.absoluteString).sorted()
+        let source = pins ? "live_blocks WHERE page_id IS NULL AND" : "clips WHERE"
+        var id = 0
+        while let (next, saved) = try db.first("""
+            SELECT id, NULL, NULL, addresses FROM \(source) file_count = ? AND id > ? ORDER BY id LIMIT 1
+            """, files.count, id, map: { ($0.int(0), CopyFormats.read($0, at: 1)) }) {
+            try Task.checkCancellation()
+            if saved.files.map(\.absoluteString).sorted() == wanted { return next }
+            id = next
+        }
+        return nil
+    }
+}

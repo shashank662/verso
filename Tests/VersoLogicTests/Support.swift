@@ -71,13 +71,16 @@ enum Nasty {
     }
 }
 
+/// How many times longer than on somebody's own Mac things may take. GitHub's are slow, and the workflow says so with VERSO_SLOW.
+let slowness = ProcessInfo.processInfo.environment["VERSO_SLOW"].flatMap(Double.init) ?? 1
+
 /// Fails when something takes seconds. That is long enough for a busy machine running every test at once, and far too short for
 /// anything that grows with the square of its input.
 func expectQuick(_ comment: Comment = "", sourceLocation: SourceLocation = #_sourceLocation, _ work: () -> Void) {
     #if DEBUG
-    let limit = Duration.seconds(10)
+    let limit = Duration.seconds(10 * slowness)
     #else
-    let limit = Duration.seconds(3)
+    let limit = Duration.seconds(3 * slowness)
     #endif
     let time = ContinuousClock().measure(work)
     if ProcessInfo.processInfo.environment["SHOW_TIMES"] != nil { print("quick", time, sourceLocation.fileName, sourceLocation.line) }

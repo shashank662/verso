@@ -61,6 +61,26 @@ public final class Clips {
         return stored
     }
 
+    package enum Imported: Sendable {
+        case alreadyHere, outsideLimits
+        case widen(count: Int, oldest: Date)
+        case added(displaced: Int)
+    }
+
+    @ObservationIgnored private var imported = false
+
+    package func bringOver(_ copy: Copied, date: Date, readPictures: Bool, now: Date) async throws -> Imported {
+        let (result, changed) = try await archive.bringOver(copy, date, readPictures, now)
+        if changed { imported = true }
+        return result
+    }
+
+    package func publishImport() {
+        guard imported else { return }
+        imported = false
+        version += 1
+    }
+
     /// A copy made here keeps the original app, language and recognised words.
     @discardableResult
     public func recopy(_ id: Int, now: Date = .now) async throws -> Clip {
@@ -255,6 +275,50 @@ actor ClipArchive {
         }
     }
 
+    private static func digest(_ addresses: Data, _ picture: Data?, _ text: String) -> Data {
+        var hash = SHA256()
+        hash.update(data: Data([!addresses.isEmpty ? 2 : picture == nil ? 0 : 1]))
+        hash.update(data: !addresses.isEmpty ? addresses : picture ?? Data(text.utf8))
+        return Data(hash.finalize())
+    }
+
+    /// Reusing a historical copy must neither reset the clock nor replace a person's edits.
+    func bringOver(_ copy: Copied, _ date: Date, _ read: Bool, _ now: Date) throws -> (Clips.Imported, Bool) {
+        try Task.checkCancellation()
+        let old: (Int, Date)?
+        if copy.formats.files.isEmpty {
+            let digest = Self.digest(Data(), copy.picture, copy.text)
+            old = try db.first("SELECT id, created_at FROM clips WHERE digest = ?", digest) { ($0.int(0), $0.date(1)) }
+        } else if let id = try copy.formats.matchFiles(in: db, pins: false), let clip = try clip(id) {
+            old = (id, clip.createdAt)
+        } else { old = nil }
+        if let old {
+            // Converting between the 2001 and Unix epochs can lose a fraction of a microsecond.
+            let newer = date.timeIntervalSince(old.1) > 0.000001
+            if newer { try db.run("UPDATE clips SET created_at = ? WHERE id = ?", date, old.0) }
+            return (.alreadyHere, newer)
+        }
+        let count = try db.first("SELECT count(*) FROM clips") { $0.int(0) } ?? 0
+        let oldest = try db.first("SELECT created_at FROM clips ORDER BY created_at LIMIT 1") { $0.date(0) }
+        if count >= 1000, let oldest, date <= oldest { return (.outsideLimits, false) }
+        if let picture = copy.picture {
+            let newer = try db.first("SELECT sum(bytes) FROM clips WHERE file IS NOT NULL AND created_at >= ?", date) { $0.int(0) } ?? 0
+            if picture.count > limits.pictureBytes - newer { return (.outsideLimits, false) }
+        }
+        let first = min(oldest ?? date, date)
+        if count >= limits.count && limits.count < 1000 || limits.days.map({ first <= now - Double($0) * 86400 }) == true {
+            return (.widen(count: count + 1, oldest: first), false)
+        }
+        let entry = Clip(id: 0, kind: Clip.Kind(rawValue: copy.kind.rawValue) ?? .text, text: copy.text,
+                         language: copy.language ?? "", app: copy.app ?? "", bundleID: copy.bundleID ?? "", file: nil,
+                         width: copy.width ?? 0, height: copy.height ?? 0, bytes: copy.picture?.count ?? copy.text.utf8.count,
+                         createdAt: date, words: "", needsWords: read && copy.picture != nil, formats: copy.formats,
+                         fileCount: copy.formats.files.count)
+        _ = try add(entry, copy.picture, restoringAt: now)
+        let after = try db.first("SELECT count(*) FROM clips") { $0.int(0) } ?? count + 1
+        return (.added(displaced: count + 1 - after), true)
+    }
+
     func add(_ entry: Clip, _ picture: Data?, restoringAt now: Date? = nil) throws -> Clip {
         guard entry.text.utf8.count <= Clips.textLimit, entry.words.utf8.count <= Clips.textLimit,
               entry.language.utf8.count <= 256, entry.app.utf8.count <= 4096, entry.bundleID.utf8.count <= 4096,
@@ -266,10 +330,7 @@ actor ClipArchive {
         if let picture, picture.count > min(limits.pictureBytes, Pictures.limit) { throw CheckProblem("Choose a smaller picture.") }
         let addresses = try entry.formats.addresses()
         guard entry.fileCount == entry.formats.files.count else { throw CheckProblem("The file list is incomplete.") }
-        var hash = SHA256()
-        hash.update(data: Data([!addresses.isEmpty ? 2 : picture == nil ? 0 : 1]))
-        hash.update(data: !addresses.isEmpty ? addresses : picture ?? Data(entry.text.utf8))
-        let digest = Data(hash.finalize())
+        let digest = Self.digest(addresses, picture, entry.text)
         let old = try db.first("SELECT \(Self.fields) FROM clips WHERE digest = ?", digest, map: Self.row)
         if old != nil && entry.id != 0 { throw CheckProblem("That copy is here already.") }
         var file = old?.file

@@ -599,10 +599,14 @@ struct GmailTests {
         #expect(mails.last?.subject.hasPrefix("all work and no play all work") == true && mails.last?.subject.hasSuffix("…") == true)
     }
 
-    @Test(arguments: ["no end": "* OK " + String(repeating: "x", count: 1_100_000), "too many": String(repeating: "* OK Hello\r\n", count: 200_000), "too many numbers": "* SEARCH" + String(repeating: " 7", count: 600_000) + "\r\n",
-                      "too long": "* 1 FETCH (BODY[] {2100000}\r\n", "impossible": "* 1 FETCH (BODY[] {99999999999999999999999}\r\n", "a zero": "* SEARCH 7\0 8\r\n",
-                      "too much at once": String(repeating: "* 1 FETCH (UID 7 X {60000}\r\n\(String(repeating: "x", count: 60_000)))\r\n", count: 40)])
-    func tooMuch(_ name: String, _ answer: String) async throws {
+    // Only the names reach the log: a line of a million characters stalls GitHub.
+    private static let endless = ["no end": "* OK " + String(repeating: "x", count: 1_100_000), "too many": String(repeating: "* OK Hello\r\n", count: 200_000), "too many numbers": "* SEARCH" + String(repeating: " 7", count: 600_000) + "\r\n",
+                                  "too long": "* 1 FETCH (BODY[] {2100000}\r\n", "impossible": "* 1 FETCH (BODY[] {99999999999999999999999}\r\n", "a zero": "* SEARCH 7\0 8\r\n",
+                                  "too much at once": String(repeating: "* 1 FETCH (UID 7 X {60000}\r\n\(String(repeating: "x", count: 60_000)))\r\n", count: 40)]
+
+    @Test(arguments: endless.keys.sorted())
+    func tooMuch(_ name: String) async throws {
+        let answer = try #require(Self.endless[name])
         let office = try Self.office(at: 4) { _ in .say(answer) }
         #expect(await look(office) == .failure(senseless), "\(name)")
     }

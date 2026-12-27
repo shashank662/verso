@@ -76,6 +76,15 @@ extension Drive {
         expect(panel.isVisible && panel.styleMask.contains(.nonactivatingPanel) && panel.collectionBehavior.contains(.fullScreenAuxiliary), "nonactivating above full screen")
         expect(picker.rows.count == 1001 && picker.rows.first?.title == "Review follow-up" && picker.current?.id == .clip(latest.id), "pins then 1,000 copies, newest copy selected")
         expect(await hands.ready(with: ""), "always ready for search")
+        await hands.press("\u{f700}", code: 126)
+        await hands.press("k", code: 40, modifiers: .option)
+        expect(picker.message == "Press a letter for this pin. ⌫ removes it.", "a pin can be given a shortcut")
+        try await look("assign")
+        await hands.press("b", code: 11)
+        await eventually("the shortcut is visible without Command") { picker.current?.pinKey == "b" }
+        expect(try picker.query.isEmpty && store.shortcuts()["b"]?.id == pin, "the letter never reached search")
+        await hands.press("\u{f701}", code: 125)
+        picker.message = nil
         try await look("list")
         picker.command = true
         expect(await hands.sees("⇧⌘3–5 take screenshots. Use ⇧↩ for plain text."), "screenshot shortcuts are reserved")
@@ -97,6 +106,11 @@ extension Drive {
         await hands.press("\r", code: 36)
         await picker.action?.value
         expect(sent == 1 && !picker.open, "Return pastes once")
+        controller.toggleClipboard()
+        picker.query = "meeting"
+        await hands.key("b", code: 11, [.option, .command])
+        await picker.action?.value
+        expect(!picker.open && board.string(forType: .string)?.hasPrefix("Thank you") == true && sent == 1, "the pin wins over a pending search")
         allowed = false
         for i in 0..<2 {
             controller.toggleClipboard()

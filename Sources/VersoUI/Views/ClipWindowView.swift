@@ -99,6 +99,9 @@ struct ClipWindowView: View {
                                     Text("⌘\(shortcut)").font(Theme.smallStrong).foregroundStyle(Theme.ink2)
                                 }
                                 SourceIcon(bundleID: row.bundleID)
+                                if !row.pinKey.isEmpty {
+                                    Text("⌘\(row.pinKey.uppercased())").font(Theme.smallStrong).foregroundStyle(Theme.ink2)
+                                }
                             }
                             .padding(.horizontal, 10).frame(height: height - 2)
                             .background(chosen ? accent.color.opacity(0.14) : Color.clear, in: .rect(cornerRadius: Theme.corner))
@@ -109,6 +112,11 @@ struct ClipWindowView: View {
                         .accessibilityLabel(row.spoken(at: index, of: picker.rows.count))
                         .accessibilityHint(desk.options.pasteRightAway ? "Return to paste, Option Return to copy. Command Y to preview." : "Return to copy. Command Y to preview.")
                         .accessibilityAddTraits(chosen ? .isSelected : [])
+                        .contextMenu {
+                            if row.pinned, case .item(.block(let id)) = row.id {
+                                PinShortcutMenu(id: id, key: row.pinKey, shortcuts: picker.shortcuts) { picker.assign(id, $0) }
+                            }
+                        }
                         .id(row.id)
                     }
                 }.padding(.vertical, 3)

@@ -3,6 +3,9 @@ import Foundation
 import Testing
 @testable import VersoCore
 
+/// How many times longer than on somebody's own Mac things may take. GitHub's are slow, and the workflow says so with VERSO_SLOW.
+let slowness = ProcessInfo.processInfo.environment["VERSO_SLOW"].flatMap(Double.init) ?? 1
+
 /// Gives every test a home folder of its own and removes it afterwards.
 @MainActor
 class HomeTest {
@@ -84,8 +87,8 @@ func eventually(_ what: @autoclosure () -> String, within seconds: Double = 20, 
         let now = ContinuousClock.now
         waited += min(now - last, .milliseconds(100))
         last = now
-        if waited > .seconds(seconds) {
-            Issue.record("Still waiting after \(Int(seconds)) s: \(what())", sourceLocation: sourceLocation)
+        if waited > .seconds(seconds * slowness) {
+            Issue.record("Still waiting after \(Int(seconds * slowness)) s: \(what())", sourceLocation: sourceLocation)
             return false
         }
         try? await Task.sleep(for: .milliseconds(5))

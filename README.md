@@ -13,7 +13,7 @@ A little companion that floats on your Mac's screen. It keeps your ideas, tasks 
 
 ### Download
 
-**[Download Verso for Mac](https://github.com/shashank662/verso/releases/latest/download/Verso-1.0.dmg)**, about 16 MB. You need macOS 26 or later, on Apple silicon or Intel. No developer tools are needed.
+**[Download Verso for Mac](https://github.com/shashank662/verso/releases/latest/download/Verso-1.0.dmg)**, about 18 MB. You need macOS 26 or later, on Apple silicon or Intel. No developer tools are needed.
 
 1. Double-click `Verso-1.0.dmg`.
 2. Drag **Verso** onto **Applications**, then eject the Verso disk.
@@ -91,6 +91,8 @@ Keep text, code and pictures on pages, grouped into chapters and books. Pin a bl
 
 Copies stay on this Mac, out of Ask and iPhone alerts. Passwords marked as private and well-known kinds of keys are skipped. Verso also skips temporary copies and excludes Passwords and Keychain Access to start with. Unpinned copies stay out of daily backups and leave after seven days or 200 copies, whichever comes first. Change both limits in **Settings → Notebook**. Pictures in that list share 500 MB. Daily backups include what you write in books and pins. Their pictures stay in `Notebook/` and need a separate backup.
 
+In **Settings → Notebook**, choose **Bring over…** beside **Copies from Maccy** to copy your history and pins without changing Maccy. Verso skips private copies, keeps available pin letters and raises your limits as needed, up to the newest 1,000 copies and 500 MB of pictures.
+
 ### Clipboard window
 
 While Notebook is keeping copies, press **⇧⌘V** in any app. This takes over plain paste in apps that use those keys. Change or remove it in **Settings → Shortcuts that work in every app**. Type to search copies, pins and books, even with a typo. The newest copy starts selected below your pins.
@@ -103,6 +105,8 @@ While Notebook is keeping copies, press **⇧⌘V** in any app. This takes over 
 | ⇧Return or ⇧click | Use plain text |
 | ⌘1 through ⌘9 | Choose a visible row. Hold ⌘ to see numbers. Option copies. Shift uses plain text except on ⇧⌘3, ⇧⌘4 and ⇧⌘5, which macOS uses for screenshots. Use ⇧Return there |
 | ⌘P or ⌥P | Pin or unpin |
+| ⌥K, then a letter | Give the selected pin a shortcut. Press Delete to remove it or Escape to cancel. You can also choose **Shortcut** from the pin’s menu here or in Notebook |
+| ⌘ and the pin’s letter | Paste that pin, even while searching. Option copies and Shift uses plain text |
 | ⌘Delete or ⌥Delete, then ⌘Z | Delete a copy or loose pin. Press ⌘Z repeatedly to undo deletions made in the last five seconds |
 | ⌘Y, or Space on a picture with an empty search field | Show or hide the preview |
 | Escape or the shortcut again | Close |

@@ -79,6 +79,24 @@ extension Schema {
         \(index("blocks", 3, "body", stamp: "created_at", names: true))
         """
 
+    static let pinKeys = """
+        ALTER TABLE blocks ADD COLUMN pin_key TEXT NOT NULL DEFAULT ''
+            CHECK (pin_key = '' OR (pinned = 1 AND pin_key IN ('\(Block.pinKeys.joined(separator: "','"))')));
+        CREATE UNIQUE INDEX pin_keys ON blocks(pin_key) WHERE pin_key <> '';
+
+        -- A parent deletion also touches deleted_at. Keep the old letter for Undo, without reserving it.
+        ALTER TABLE blocks ADD COLUMN saved_pin_key TEXT NOT NULL DEFAULT '';
+        CREATE TRIGGER hide_pin_key AFTER UPDATE OF deleted_at ON blocks
+        WHEN new.pin_key <> '' AND NOT EXISTS (SELECT 1 FROM live_blocks WHERE id = new.id) BEGIN
+            UPDATE blocks SET saved_pin_key = pin_key, pin_key = '' WHERE id = new.id;
+        END;
+        CREATE TRIGGER restore_pin_key AFTER UPDATE OF deleted_at ON blocks
+        WHEN new.saved_pin_key <> '' AND EXISTS (SELECT 1 FROM live_blocks WHERE id = new.id) BEGIN
+            UPDATE blocks SET pin_key = CASE WHEN EXISTS (SELECT 1 FROM blocks WHERE pin_key = new.saved_pin_key AND pin_key <> '')
+                THEN '' ELSE saved_pin_key END, saved_pin_key = '' WHERE id = new.id;
+        END;
+        """
+
     /// Refresh the words of a whole branch only when it disappears or comes back.
     private static func index(_ table: String, _ tag: Int, _ text: String, stamp: String = "0", children: String = "", key: String = "", names: Bool = false) -> String {
         let info = names ? "language || ' ' || app || ' ' || pin_name || ' ' || code_parts(pin_name)" :

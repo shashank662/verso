@@ -13,6 +13,13 @@ struct NotebookSettings: View {
         SettingRow(title: "Keep what I copy", note: "Passwords marked as private and well-known kinds of keys are skipped.") {
             Toggle("Keep what I copy", isOn: option(\.enabled)).labelsHidden().toggleStyle(SwitchStyle())
         }
+        .task { await desk.maccy.find(in: desk.library) }
+        if !desk.maccy.folders.isEmpty {
+            SettingRow(title: "Copies from Maccy", note: desk.maccy.message) {
+                Button("Bring over…") { desk.maccy.start(desk) }
+                    .buttonStyle(QuietButtonStyle()).fixedSize().disabled(desk.maccy.task != nil || desk.store.isReadOnly)
+            }
+        }
         SettingRow(title: "Open the clipboard") {
             Picker("Clipboard position", selection: Binding(get: { desk.options.position ?? .pointer }, set: { value in
                 desk.change { $0.position = value }
@@ -36,12 +43,12 @@ struct NotebookSettings: View {
                 ForEach(NotebookDesk.Options.days, id: \.self) { days in
                     Text(days == 0 ? "Forever" : days == 1 ? "1 day" : "\(days) days").tag(days)
                 }
-            }.labelsHidden().fixedSize()
+            }.labelsHidden().fixedSize().disabled(desk.maccy.task != nil)
         }
         SettingRow(title: "Keep at most", note: "Up to 500 MB of pictures altogether.") {
             Picker("Keep at most", selection: option(\.count)) {
                 ForEach(NotebookDesk.Options.counts, id: \.self) { count in Text("\(count.formatted()) copies").tag(count) }
-            }.labelsHidden().fixedSize()
+            }.labelsHidden().fixedSize().disabled(desk.maccy.task != nil)
         }
         SettingRow(title: "Read words in pictures") {
             Toggle("Read words in pictures", isOn: option(\.readsPictures)).labelsHidden().toggleStyle(SwitchStyle())

@@ -17,7 +17,7 @@ final class InboxReplayTests: HomeTest {
         var filed: [String] = []
         engine.added = { filed += $0.map(\.title) }
         let duration = ContinuousClock().measure { engine.start() }
-        #expect(duration < .milliseconds(100))
+        #expect(duration < .milliseconds(100 * slowness))
         await eventually("the first portion arrives") { !filed.isEmpty }
         engine.stop()
         #expect(filed.count < names.count)

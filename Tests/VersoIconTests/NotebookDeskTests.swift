@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import Testing
 @testable import VersoCore
 @testable import VersoUI
@@ -940,5 +941,154 @@ extension NotebookDeskTests {
         #expect(returned.text == "older" && returned.id != original.id)
         #expect(window.current?.id == .clip(returned.id) && window.selected == 1)
         #expect(try store.pins().count == 1)
+    }
+}
+
+extension NotebookDeskTests {
+    @Test func pinLettersBeyondTheListAndDuringSearch() async throws {
+        let clips = try #require(desk.clips), window = ClipWindow(desk, testing: true)
+        defer { window.close() }
+        desk.change { $0.enabled = true }
+        let rich = CopyFormats(html: Data("<b>earlier</b>".utf8))
+        let copy = try await clips.add(text: "earlier", formats: rich)
+        let id = try await store.pin(copy, from: clips)
+        try store.setPinKey(id, "b")
+        for i in 0..<101 { try store.addBlock(to: nil, body: "Later \(i)") }
+        try await clips.add(text: "Ordinary")
+        window.begin()
+        await window.load()
+        #expect(window.hasMorePins && !window.rows.contains { $0.id == .item(.block(id)) })
+        #expect(!window.key(8, "c", .command) && !window.key(7, "x", .command))
+        #expect(window.key(40, "k", .option) && window.message == "Pin it first with ⌘P.")
+        #expect(window.key(115, "", []) && window.key(40, "k", .option))
+        #expect(window.key(11, "b", []) && window.message?.contains("earlier") == true)
+        #expect(window.key(53, "", []) && window.open && window.message == nil)
+        #expect(window.key(40, "k", .option) && window.key(8, "c", .command))
+        await window.load()
+        #expect(window.current?.spoken(at: 0, of: 100).contains("Command C") == true)
+        #expect(window.key(40, "k", .option) && window.key(51, "", []))
+        #expect(try store.shortcuts()["c"] == nil)
+        window.first = 57
+        window.query = "Ordinary"
+        let search = Task { await window.load() }
+        window.chooseWhenReady(1, [])
+        #expect(window.key(11, "b", .command, repeating: true) && window.action == nil)
+        #expect(window.key(11, "b", [.command, .option]))
+        #expect(window.key(11, "b", [.command, .shift]))
+        await window.action?.value
+        await search.value
+        #expect(!window.open && board.data(forType: .html) == rich.html)
+        window.begin()
+        window.query = "earlier"
+        await window.load()
+        #expect(window.current?.pinKey == "b")
+        #expect(window.key(11, "b", [.command, .shift, .option]))
+        await window.action?.value
+        #expect(board.string(forType: .string) == "earlier" && board.data(forType: .html) == nil)
+        window.begin()
+        #expect(window.key(11, "b", .command))
+        board.clearContents()
+        await window.action?.value
+        #expect(window.open && board.string(forType: .string) == nil)
+        #expect(window.key(11, "b", .command))
+        window.close()
+        #expect(board.string(forType: .string) == nil)
+    }
+}
+
+extension NotebookDeskTests {
+    @Test func assignmentEndsWhenTheContextChanges() async throws {
+        let window = ClipWindow(desk, testing: true)
+        defer { window.close() }
+        try store.addBlock(to: nil, body: "First")
+        try store.addBlock(to: nil, body: "Second")
+        window.begin()
+        window.query = "First"
+        await window.load()
+        #expect(window.key(40, "k", .option))
+        window.query = ""
+        #expect(!window.key(11, "b", []))
+        await window.load()
+        #expect(window.key(40, "k", .option))
+        window.preview.toggle()
+        #expect(!window.key(8, "c", []))
+        window.preview = false
+        #expect(window.key(40, "k", .option))
+        guard case .item(.block(let id)) = window.current?.id else { Issue.record("Missing pin"); return }
+        try store.delete(.block(id))
+        await window.load()
+        #expect(!window.key(2, "d", []))
+        #expect(try store.shortcuts().isEmpty)
+    }
+}
+
+extension NotebookDeskTests {
+    @Test(arguments: ["DVORAK-QWERTYCMD", "Russian", "Greek", "Hebrew", "Devanagari"])
+    func layoutLetters(_ name: String) async throws {
+        let filter = [kTISPropertyInputSourceID: "com.apple.keylayout." + name] as CFDictionary
+        let layouts = TISCreateInputSourceList(filter, true).takeRetainedValue() as! [TISInputSource]
+        let layout = try #require(layouts.first)
+        let pointer = try #require(TISGetInputSourceProperty(layout, kTISPropertyUnicodeKeyLayoutData))
+        let data = Unmanaged<CFData>.fromOpaque(pointer).takeUnretainedValue() as Data
+        let window = ClipWindow(desk, testing: true)
+        defer { window.close() }
+        func press(_ code: Int, _ flags: NSEvent.ModifierFlags) -> Bool {
+            func letters(_ mask: Int) -> String {
+                data.withUnsafeBytes { bytes in
+                    var dead: UInt32 = 0, count = 0, text = [UniChar](repeating: 0, count: 8)
+                    let status = UCKeyTranslate(bytes.bindMemory(to: UCKeyboardLayout.self).baseAddress, UInt16(code),
+                        UInt16(kUCKeyActionDown), UInt32(mask >> 8), UInt32(LMGetKbdType()),
+                        OptionBits(kUCKeyTranslateNoDeadKeysMask), &dead, text.count, &count, &text)
+                    return status == noErr ? String(utf16CodeUnits: text, count: count) : ""
+                }
+            }
+            return window.key(code, letters(0), flags, commandLetter: letters(cmdKey))
+        }
+        desk.change { $0.enabled = true }
+        let pin = try store.addBlock(to: nil, body: "Example")
+        window.begin()
+        await window.load()
+        #expect(press(kVK_ANSI_K, .option))
+        #expect(press(kVK_ANSI_B, []))
+        #expect(try store.shortcuts()["b"]?.id == pin)
+        #expect(press(kVK_ANSI_Y, .command) && window.preview)
+        #expect(press(kVK_ANSI_B, [.command, .option]))
+        await window.action?.value
+        #expect(board.string(forType: .string) == "Example")
+        window.begin()
+        await window.load()
+        #expect(press(kVK_ANSI_P, .command))
+        await window.action?.value
+        #expect(window.current?.pinned == false)
+        #expect(window.key(kVK_Delete, "", .command))
+        await window.action?.value
+        #expect(press(kVK_ANSI_Z, .command))
+        await window.action?.value
+        #expect(window.current?.title == "Example")
+    }
+}
+
+extension NotebookDeskTests {
+    @Test func assignmentCannotSurviveFailedClickOrMorePins() async throws {
+        let clips = try #require(desk.clips)
+        desk.change { $0.enabled = true }
+        let url = home.root.appending(path: "missing.txt")
+        let id = try await store.pin(clips.add(text: "missing.txt", formats: .init(files: [url])), from: clips)
+        let window = ClipWindow(desk, testing: true)
+        defer { window.close() }
+        window.begin()
+        await window.load()
+        #expect(window.key(40, "k", .option))
+        window.choose(window.selected, [])
+        await window.action?.value
+        #expect(window.message?.contains("missing") == true)
+        #expect(!window.key(11, "b", []))
+        #expect(try store.block(id)?.pinKey == "")
+        for i in 1...99 { try store.addBlock(to: nil, body: "Pin \(i)") }
+        await window.load()
+        #expect(window.hasMorePins && window.key(40, "k", .option))
+        window.morePins()
+        #expect(window.message == "All pins are shown.")
+        #expect(!window.key(8, "c", []))
     }
 }

@@ -22,6 +22,10 @@ final class NotebookDesk {
         var ids: Set<String> { Set(excluded.keys) }
     }
 
+    let maccy = MaccyImport()
+    var library: URL {
+        board.name == .general && !Home.isTrial ? URL.libraryDirectory : store.home.root.appending(path: "Library", directoryHint: .isDirectory)
+    }
     let store: Store
     let board: NSPasteboard
     let thumbnails = NSCache<NSString, CGImage>()
@@ -103,6 +107,7 @@ final class NotebookDesk {
     func ready() async { await opening?.value }
 
     func stop() {
+        maccy.stop()
         running = false
         watch.set(enabled: false)
         opening?.cancel()
@@ -132,6 +137,7 @@ final class NotebookDesk {
         let limitsChanged = next.limits != options.limits
         let changedPatterns = next.patterns != options.patterns
         let resumeReading = next.readsPictures && (!options.readsPictures || changedPatterns)
+        if changedPatterns || next.ids != options.ids || next.remote != options.remote { maccy.stop() }
         if changedPatterns { cancelReading() }
         let startCapture = next.enabled && !options.enabled
         options = next
@@ -229,6 +235,7 @@ final class NotebookDesk {
     }
 
     func clear() async {
+        maccy.stop()
         guard let clips else { return }
         generation &+= 1
         watch.refresh()
