@@ -1,6 +1,6 @@
 # Characters
 
-Verso comes with a spider. The [build with more characters](../README.md#to-build-it-yourself) also includes 14 looks. Right-click the figure and pick one under **Character**. A usable folder on your Mac takes precedence over a bundled look with the same name. Removing an imported copy makes the default available again.
+Verso comes with a spider. The [build with more characters](../README.md#to-build-it-yourself) also includes 15 looks. Right-click the figure and pick one under **Character**. A usable folder on your Mac takes precedence over a bundled look with the same name. Removing an imported copy makes the default available again.
 
 Verso mirrors characters from sheets on the right half of the screen so they look towards the middle. Leave text out of the pictures or it will read backwards. If your character was drawn facing left, click **Turn around** under **Icon** in Settings.
 
@@ -12,7 +12,7 @@ In Settings, choose the first theme to follow the figure, or use its menu to kee
 { "colours": { "ground": "#3B0D0D", "accent": "#F2C02A" }, "farewell": "flare", "carry": "suit" }
 ```
 
-Every field is optional. Use six hex digits per colour. Missing or invalid fields take their defaults from [Characters.json](../Support/Characters.json) by original name, then from the picture. Keep the file within 4 KiB. For the traces of a dismissed bubble, choose `leaf`, `flare`, `web`, `bolt`, `goldBolt`, `blueBolt`, `ring`, `blueRing`, `wing`, `star`, `goldStar`, `chip`, `drop`, `cut` or `gem`.
+Every field is optional. Use six hex digits per colour. Missing or invalid fields take their defaults from [Characters.json](../Support/Characters.json) by original name, then from the picture. Keep the file within 4 KiB. For the traces of a dismissed bubble, choose `leaf`, `flare`, `ember`, `web`, `bolt`, `goldBolt`, `blueBolt`, `ring`, `blueRing`, `wing`, `star`, `goldStar`, `chip`, `drop`, `cut` or `gem`.
 
 While you drag or throw a character it looks where it is going, and it turns into the screen again once it has landed. The `held` animation only plays on the way: held still, the character stands as usual. Draw it moving to the right. Characters normally lean into the movement. With `"carry": "suit"` they bank like an aircraft, with a jet at their back.
 
@@ -60,7 +60,7 @@ SHEETS
 6 news: holds up a sealed envelope, offers it
 7 good: delighted, arms wide, golden sparkles
 8 reminder: holds up a shaking alarm clock
-9 leaving: checks a watch, shoulders a bag, waves
+9 leaving: backpack on, checks a watch, waves, then sets off to the RIGHT the way it travels or through its own portal, one last wave over the shoulder
 10 trouble FIGHT: startled, red exclamation mark, blocks a blow
 11 strike FIGHT: two crossing blows leave a white X in the air
 12 finisher FIGHT: leaps, lands on one knee in a golden burst

@@ -2,7 +2,7 @@ import Foundation
 
 /// Only recognised choices travel with the pictures. A typo in one field needn't discard the others.
 struct CharacterTraits: Codable, Equatable, Sendable {
-    enum Trail: String, Codable { case leaf, flare, web, bolt, goldBolt, blueBolt, ring, blueRing, wing, star, goldStar, chip, drop, cut, gem }
+    enum Trail: String, Codable { case leaf, flare, ember, web, bolt, goldBolt, blueBolt, ring, blueRing, wing, star, goldStar, chip, drop, cut, gem }
     enum Carry: String, Codable { case swing, suit }
     var farewell: Trail?
     var carry: Carry?

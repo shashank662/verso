@@ -141,8 +141,7 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
     var rounds: Int? {
         switch self {
         case .idle, .speaking, .listening, .held, .doze: nil
-        case .leaving: 2
-        // One is enough for everything that tells a little story.
+        // One is enough for everything that tells a little story. Nobody goes home twice.
         default: 1
         }
     }
@@ -160,13 +159,15 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
         case .reminder: [0.18, 0.26, 0.48, 0.62, 0.62, 0.44, 0.30]
         // As long as it takes for the paint to appear.
         case .paint: [0.12, 0.16, 0.10, 0.14, 0.14, 0.24, 0.60]
+        // Time to see the watch, the wave and the way out.
+        case .leaving: [0.40, 0.35, 0.55, 0.40, 0.40, 0.35, 0.45]
         case .send: [0.18, 0.26, 0.34, 0.34, 0.10, 0.40, 0.45]
         // Somebody is in the middle of typing.
         case .paste: [0.10, 0.14, 0.12, 0.12, 0.18, 0.20, 0.24]
         case .held: [0.16, 0.13, 0.16, 0.13, 0.13, 0.16, 0.13]
         case .doze: [0.60, 0.40, 0.70, 0.80, 0.40, 0.35, 0.45]
         case .christmas, .newyear, .sankranti, .flag, .holi, .eid, .rakhi, .ganesh, .dussehra, .diwali: [0.34, 0.42, 0.46, 0.48, 0.48, 0.50, 0.62]
-        case .idle, .speaking, .listening, .idea, .task, .story, .noted, .done, .leaving, .hello, .news, .good, .price, .site, .page, .json, .feed, .mail, .gitlab, .meeting, .command, .file, .hook: []
+        case .idle, .speaking, .listening, .idea, .task, .story, .noted, .done, .hello, .news, .good, .price, .site, .page, .json, .feed, .mail, .gitlab, .meeting, .command, .file, .hook: []
         }
     }
 
@@ -239,7 +240,7 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
         case .done:
             ("celebrating something finished", ["crouching slightly, about to jump", "jumping, arms going up", "highest point, one fist in the air, a few pieces of confetti", "coming down, confetti falling", "landing softly", "thumbs up and a wide smile", "neutral, happy"])
         case .leaving:
-            ("noticing it is time to go home", ["neutral", "looking at a pocket watch", "one eyebrow raised at the viewer, still holding the watch", "putting on a small shoulder bag", "waving, hand to the left", "waving, hand to the right", "waving, warm smile"])
+            ("going home after work, wearing a small backpack in every frame", ["checking a wristwatch", "eyebrows raised, it is late", "a friendly wave", "turning to the right, ready to go", "setting off to the right in the way this character travels, or stepping into its own kind of portal", "well on the way, clothes and backpack trailing behind", "looking back over the shoulder, one last wave"])
         case .news:
             ("bringing a message", ["neutral", "perking up", "holding up a small sealed envelope", "waving the envelope to the left", "waving the envelope to the right", "holding it out towards the viewer", "neutral, waiting for a reaction"])
         case .good:
@@ -453,7 +454,7 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
         case .noted: "ties a red ribbon around one finger and holds it up"
         case .reminder: "holds up a small round alarm clock that shakes left and right, points at it"
         case .done: "jumps with a fist in the air, confetti, lands with a thumbs up"
-        case .leaving: "checks a pocket watch, raises an eyebrow, shoulders a small bag, waves goodbye"
+        case .leaving: "backpack on, checks a watch, waves, then sets off to the right the way it travels or through its own portal, one last wave over the shoulder, always the same size"
         case .strike: "two fast crossing slashes leave a white X in the air, then points the sword forward"
         case .finisher: "leaps with the sword overhead, crashes down on one knee in a burst of golden light, rises proudly"
         case .bug: "a small round cartoon beetle crawls in, drops into a low guard and aims the sword at it"

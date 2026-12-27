@@ -6,6 +6,7 @@
   "Iron Man": {"colours": {"ground": "#852E30", "accent": "#F2C02A"}, "farewell": "flare", "carry": "suit"},
   "Miles Morales": {"colours": {"ground": "#5A4C4B", "accent": "#ED4042"}, "farewell": "goldBolt"},
   "Miles Morales - hood down": {"colours": {"ground": "#564966", "accent": "#ED4A49"}, "farewell": "blueBolt"},
+  "Ryomen Sukuna": {"colours": {"ground": "#5E1A2A", "accent": "#FF7A5C"}, "farewell": "ember"},
   "Satoru Gojo": {"colours": {"ground": "#3A3170", "accent": "#5CC8F0"}, "farewell": "blueRing"},
   "Spider-Man": {"colours": {"ground": "#304E86", "accent": "#ED4A49"}, "farewell": "web"},
   "Thanos": {"colours": {"ground": "#5F3F7A", "accent": "#E1B942"}, "farewell": "gem"},

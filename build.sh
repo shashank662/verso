@@ -207,7 +207,7 @@ replaceApp() {
 
 # Personal pictures never enter a build. Only the archive pinned by this checkout can be unpacked.
 includeCharacters() {
-    local app=$1 option=$2 version=v3
+    local app=$1 option=$2 version=v4
     local archive=Verso-Characters-$version.zip
     local cache=build/$archive copy=$room/$archive older=(build/Verso-Characters-*.zip(N))
     if [[ -e $cache || -L $cache ]]; then

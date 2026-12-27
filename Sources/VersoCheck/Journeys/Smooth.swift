@@ -103,12 +103,11 @@ extension Drive {
         window.endPerformance()
         await eventually("the damaged file is replaced") { wave.exists && worker.process == nil }
         controller.perform([.leaving], else: nil)
-        await eventually("two rounds") { window.playing?.smooth != nil }
-        if let picture = window.stage?.picture, let first = picture.animation(forKey: "act"), let again = picture.animation(forKey: "again"), let end = picture.animation(forKey: "end"), let body = picture.animation(forKey: "body") {
-            expect(body.repeatCount == 2 && again.repeatCount == 1, "the body and the drawings both play twice")
-            expect(abs(end.beginTime + end.duration - first.beginTime - 3.4) < 0.001, "the return fits into 3.4 seconds")
-            expect(abs(again.duration - body.duration) < 0.0001, "the body stays in step")
-        } else { expect(false, "all three parts are handed over together") }
+        await eventually("a long goodbye") { window.playing?.smooth != nil }
+        if let picture = window.stage?.picture, let first = picture.animation(forKey: "act"), let end = picture.animation(forKey: "end"), let body = picture.animation(forKey: "body") {
+            expect(picture.animation(forKey: "again") == nil && body.repeatCount == 1, "nobody goes home twice")
+            expect(abs(end.beginTime + end.duration - first.beginTime - 3.4) < 0.001, "the whole goodbye fits into 3.4 seconds")
+        } else { expect(false, "all parts are handed over together") }
         window.endPerformance()
         icon.press(at: CGPoint(x: 400, y: 300), time: ProcessInfo.processInfo.systemUptime)
         var way = 0.0

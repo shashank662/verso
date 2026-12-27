@@ -83,7 +83,7 @@ extension CharacterColourTests {
         }
         let extra = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../Support/Characters.private.json")
         let hasPack = FileManager.default.fileExists(atPath: extra.path)
-        #expect(pairs.count == (hasPack ? 14 : 0))
+        #expect(pairs.count == (hasPack ? 15 : 0))
         #expect(CharacterTraits.defaults.values.filter { $0.carry == .suit }.count == (hasPack ? 1 : 0))
         #expect(CharacterTraits.named("Spider")?.farewell == .web)
         for pair in pairs + [0, 0xffffff, 0xff0000, 0x00ff00, 0x0000ff, 0x808080].map({ CharacterColours(ground: $0, accent: $0) }) {
