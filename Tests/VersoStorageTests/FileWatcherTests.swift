@@ -177,20 +177,24 @@ final class FileWatcherTests {
 
     @Test(arguments: [40, 300]) func aListReplacedWhileItCatchesUpLosesNothing(_ count: Int) async throws {
         for f in ["in", "other"] { try FileManager.default.createDirectory(atPath: path(f), withIntermediateDirectories: true) }
-        final class Box: @unchecked Sendable { var watcher: FileWatcher?; var isArmed = false }
+        final class Box: @unchecked Sendable { var watcher: FileWatcher?; var isArmed = false; let turn = NSLock() }
         let box = Box(), heard = Collector<String>(), one = path("in"), two = path("other")
         let own = FileWatcher { paths in
             heard.add(contentsOf: paths)
-            // The list is replaced in this very moment.
-            if box.isArmed, paths.contains(where: { $0.contains("/in/file") }) { box.isArmed = false; box.watcher?.watch([one]) }
+            // The list is replaced in this very moment. Never by two at once: the engine has a queue for that, and this has turns.
+            guard paths.contains(where: { $0.contains("/in/file") }), box.turn.try() else { return }
+            defer { box.turn.unlock() }
+            if box.isArmed { box.isArmed = false; box.watcher?.watch([one]) }
         }
         box.watcher = own
         defer { box.watcher = nil; own.stop() }
         own.watch([one])
         try await Task.sleep(for: .seconds(2))
         for i in 0..<count { try write("x", to: "in/file\(i)") }
-        box.isArmed = true
-        own.watch([one, two])
+        box.turn.withLock {
+            own.watch([one, two])
+            box.isArmed = true
+        }
         try await Task.sleep(for: .seconds(4))
         try write("x", to: "in/marker")
         await eventually("the marker") { heard.all.contains { $0.hasSuffix("/marker") } }

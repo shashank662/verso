@@ -38,6 +38,7 @@ public final class FileWatcher: @unchecked Sendable {
 
     /// Replaces whatever was being watched. Files are watched through their folder, because most editors save
     /// by writing a new file and swapping it in, which a watch on the file itself would lose.
+    /// `watch` and `stop` take turns: whoever uses this calls them one after the other, never at the same time.
     public func watch(_ paths: [String]) {
         // The new list takes over exactly where the old one got to, so a change that is still on its way is not lost.
         // Only once the old one has stopped is that certain.
