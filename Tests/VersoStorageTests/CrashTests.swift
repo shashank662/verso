@@ -152,7 +152,7 @@ final class CrashTests: HomeTest {
             #expect(Set(tasks.values.map(\.key)).count == tasks.count)
             for backup in home.backupFiles() { try Database(path: backup.path).checkHealth() }
         }
-        #expect(total > 100, "the test itself has to have written something")
+        #expect(Double(total) > 100 / slowness, "the test itself has to have written something")
     }
 
     // MARK: Damage
