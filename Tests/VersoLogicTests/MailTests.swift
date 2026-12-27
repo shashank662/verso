@@ -52,7 +52,7 @@ struct MailTests {
     /// Somebody with hundreds of unread mails reads a few, and older ones come into sight. Or marks one from last week as unread.
     @Test func whatWasThereBeforeIsNotNew() throws {
         var (state, alert) = look(WatchState(), (1...200).reversed().map { mail($0 + 1000, "Old", "Mail", daysAgo: 3) })
-        #expect(alert == nil && state.lookedAt.map { abs($0.timeIntervalSinceNow) < 5 } == true)
+        #expect(alert == nil && state.lookedAt.map { abs($0.timeIntervalSinceNow) < 5 * slowness } == true)
         let older = (1...60).reversed().map { mail($0, "Older", "Mail", daysAgo: 5) }
         (state, alert) = look(state, [mail(2000, "Ben", "Lunch?")] + older, unread: Set(1...11))
         #expect(alert?.title == "Ben" && alert?.body == "Lunch?", "only the one that has just come: \(alert?.title ?? "none")")

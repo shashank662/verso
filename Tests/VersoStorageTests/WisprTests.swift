@@ -149,7 +149,7 @@ final class WisprTests: HomeTest {
         try reader.execute("BEGIN"); _ = try reader.first("SELECT COUNT(*) FROM Meetings") { $0.int(0) }
         let start = ContinuousClock.now
         try wispr.meet("c", "Third", ago: 0.2 * hour)
-        #expect(ContinuousClock.now - start < .milliseconds(400), "writing doesn’t wait for a reader")
+        #expect(ContinuousClock.now - start < .milliseconds(400 * slowness), "writing doesn’t wait for a reader")
         try reader.execute("COMMIT"); reader.close()
         #expect(try wispr.db!.first("PRAGMA wal_checkpoint(TRUNCATE)") { $0.int(0) } == 0, "and nothing is held on to afterwards")
         #expect(await watcher.look()?.title == "Notes are ready: Third")

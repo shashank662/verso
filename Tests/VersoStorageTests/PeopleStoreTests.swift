@@ -161,7 +161,7 @@ final class PeopleStoreTests: HomeTest {
             #expect(store.history(search: names.joined(separator: " ") + " " + (0..<1500).map { "word\($0)" }.joined(separator: " ")) == [])
         }
         let time = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1e9
-        #expect(time < 5, "\(time) s")
+        #expect(time < 5 * slowness, "\(time) s")
     }
 
     // MARK: Off

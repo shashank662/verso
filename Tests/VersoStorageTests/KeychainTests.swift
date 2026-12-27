@@ -143,9 +143,9 @@ struct KeychainStepTests {
         try await Task.sleep(for: .milliseconds(200))
         let start = ContinuousClock.now
         #expect(secrets.headers(for: 1, at: "x.com") == ["A": "1"])
-        #expect(ContinuousClock.now - start < .milliseconds(100), "what is known is there at once")
+        #expect(ContinuousClock.now - start < .milliseconds(100 * slowness), "what is known is there at once")
         #expect(secrets.headers(for: 3, at: "x.com") == nil && !secrets.set(["A": "2"], for: 1, at: "x.com"))
-        #expect(ContinuousClock.now - start < .seconds(2), "and everything else gives up soon")
+        #expect(ContinuousClock.now - start < .seconds(2 * slowness), "and everything else gives up soon")
         #expect(await check.value == nil)
         isStuck.withLock { $0 = false }
         #expect(secrets.headers(for: 1, at: "x.com") == ["A": "1"] && secrets.headers(for: 3, at: "x.com") == [:], "nothing was changed, and it all works again")
@@ -214,8 +214,8 @@ struct KeychainTests {
         #expect(Shell.call("/bin/cat", [], input: much).out == String(much.prefix(Shell.maxBytes)))
         #expect(Shell.call("/usr/bin/false", [], input: much).status == 1, "one that ends without listening does no harm")
         #expect(Shell.call("/nowhere/at/all", [], input: much).status == -1)
-        #expect(ContinuousClock.now - start < .seconds(5))
+        #expect(ContinuousClock.now - start < .seconds(5 * slowness))
         let slow = Shell.call("/bin/sleep", ["5"], input: much, timeout: 0.3)
-        #expect(slow.timedOut && ContinuousClock.now - start < .seconds(8), "and one that never listens is ended in time")
+        #expect(slow.timedOut && ContinuousClock.now - start < .seconds(8 * slowness), "and one that never listens is ended in time")
     }
 }

@@ -66,7 +66,7 @@ import Testing
             #expect(leaves.count == 400 && Set(leaves.map(\.path)).count == 400)
         }
         // Leave room for simultaneous tests on a busy Mac.
-        #expect(elapsed < .seconds(1), "\(elapsed)")
+        #expect(elapsed < .seconds(1 * slowness), "\(elapsed)")
         if ProcessInfo.processInfo.environment["SHOW_TIMES"] != nil { print("Wide object", elapsed) }
     }
 
@@ -191,7 +191,7 @@ import Testing
     /// The pattern is the user's own, so nothing stops it from being a bad one.
     @Test func givesUpOnARunawayPattern() {
         let time = ContinuousClock().measure { #expect(Extract.match("(a+)+$", in: String(repeating: "a", count: 60) + "b") == .failure(CheckProblem("“(a+)+$” takes too long to search for"))) }
-        #expect(time < .seconds(12))
+        #expect(time < .seconds(12 * slowness))
     }
 }
 

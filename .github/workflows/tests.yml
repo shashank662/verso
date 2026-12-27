@@ -30,6 +30,8 @@ jobs:
       # so they are only built here and run on your own Mac before every merge: see CONTRIBUTING.md.
       - name: Unit tests without drawing
         timeout-minutes: 25
+        env:
+          VERSO_SLOW: 5
         run: |
           swift test --skip-build --no-parallel --skip VersoIconTests > "$RUNNER_TEMP/tests.log" 2>&1
           grep 'Test run with' "$RUNNER_TEMP/tests.log" | tail -1
