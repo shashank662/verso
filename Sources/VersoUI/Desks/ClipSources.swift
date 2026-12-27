@@ -43,15 +43,14 @@ enum ClipSource: String, CaseIterable, Identifiable, Sendable {
         case .flycut: ["Containers/com.generalarcade.flycut/Data/Library/Preferences/com.generalarcade.flycut.plist", "Preferences/com.generalarcade.flycut.plist"]
         case .jumpcut: ["Application Support/Jumpcut/JCEngine.save"]
         case .paste: ["Application Support/com.wiheads.paste-direct/db.sqlite", "Containers/com.wiheads.paste/Data/Library/Application Support/Paste/db.sqlite",
-                      "Containers/com.wiheads.paste-setapp/Data/Library/Application Support/Paste/db.sqlite"]
+                      "Containers/com.wiheads.paste-setapp/Data/Library/Application Support/Paste/db.sqlite", "Application Support/com.wiheads.paste/db.sqlite",
+                      "Application Support/com.wiheads.paste-setapp/db.sqlite", "Application Support/com.wiheads.paste/Paste.db"]
         case .raycast: ["Application Support/com.raycast.macos"]
         }
     }
 
-    /// The first that is there. One that macOS keeps from us counts as well, so that reading it can say what to do.
-    func place(in library: URL) -> URL? {
-        places.lazy.first { Self.isThere($0, in: library) }.map { library.appending(path: $0) }
-    }
+    /// All that seem to be there. One that macOS keeps from us counts as well, so that reading it can say what to do.
+    func places(in library: URL) -> [URL] { places.filter { Self.isThere($0, in: library) }.map { library.appending(path: $0) } }
 
     /// macOS tells people when one app looks into the container of another. Its name in the list of containers says enough, so nothing
     /// is touched before somebody has asked for it.
@@ -63,7 +62,7 @@ enum ClipSource: String, CaseIterable, Identifiable, Sendable {
         return access(library.appending(path: path).path, F_OK) == 0 || errno == EACCES || errno == EPERM
     }
 
-    @concurrent static func found(in library: URL) async -> [ClipSource] { allCases.filter { $0.place(in: library) != nil } }
+    @concurrent static func found(in library: URL) async -> [ClipSource] { allCases.filter { !$0.places(in: library).isEmpty } }
 
     // MARK: Reading
 
@@ -99,18 +98,27 @@ enum ClipSource: String, CaseIterable, Identifiable, Sendable {
         /// Not a letter, so nothing is said about one.
         static let pinned = "•"
 
-        func add(_ parts: [(type: String, data: Data?)], app: String = "", date: Date? = nil, isPinned: Bool = false, name: String = "") throws {
+        /// Before the name of an app whose identifier nobody can tell.
+        static let gone = "?"
+        /// Somebody’s whole history can be large, but not without end.
+        private var room = 2 << 30
+
+        /// `unsure` is when it can have been at the latest, if the app doesn’t say.
+        func add(_ parts: [(type: String, data: Data?)], app: String = "", date: Date? = nil, unsure: Date? = nil, isPinned: Bool = false, name: String = "") throws {
             try Task.checkCancellation()
-            guard !parts.isEmpty else { return }
             order += 1
-            let seconds = (date ?? start - order).timeIntervalSinceReferenceDate
+            room -= parts.reduce(0) { $0 + ($1.data?.count ?? 0) }
+            let seconds = (date ?? (unsure ?? start) - order).timeIntervalSinceReferenceDate
             let id = try db.insert("INSERT INTO ZHISTORYITEM (ZFIRSTCOPIEDAT, ZLASTCOPIEDAT, ZAPPLICATION, ZPIN, ZTITLE) VALUES (?, ?, ?, ?, ?)",
-                                   seconds, seconds, app, isPinned ? Self.pinned : "", name)
-            for part in parts { try db.run("INSERT INTO ZHISTORYITEMCONTENT (ZITEM, ZTYPE, ZVALUE) VALUES (?, ?, ?)", id, part.type, part.data) }
+                                   date == nil ? nil as Double? : seconds, seconds, app, isPinned ? Self.pinned : "", name)
+            for part in parts where room >= 0 { try db.run("INSERT INTO ZHISTORYITEMCONTENT (ZITEM, ZTYPE, ZVALUE) VALUES (?, ?, ?)", id, part.type, part.data) }
         }
 
-        func add(text: String, app: String = "", date: Date? = nil, isPinned: Bool = false, name: String = "") throws {
-            try add([(NSPasteboard.PasteboardType.string.rawValue, Data(text.utf8))], app: app, date: date, isPinned: isPinned, name: name)
+        /// Something is there that Verso can’t read. An entry without contents is counted as that.
+        func addUnreadable() throws { try add([]) }
+
+        func add(text: String, app: String = "", date: Date? = nil, unsure: Date? = nil, isPinned: Bool = false, name: String = "") throws {
+            try add([(NSPasteboard.PasteboardType.string.rawValue, Data(text.utf8))], app: app, date: date, unsure: unsure, isPinned: isPinned, name: name)
         }
     }
 
@@ -131,7 +139,9 @@ enum ClipSource: String, CaseIterable, Identifiable, Sendable {
     }
 
     private func bundle(_ path: String) -> String {
-        path.isEmpty ? "" : Bundle(path: path.hasPrefix("file://") ? URL(string: path)?.path ?? path : path)?.bundleIdentifier ?? ""
+        guard !path.isEmpty else { return "" }
+        let url = path.hasPrefix("file://") ? URL(string: path) ?? URL(filePath: path) : URL(filePath: path)
+        return Bundle(url: url)?.bundleIdentifier ?? Copies.gone + url.deletingPathExtension().lastPathComponent
     }
 
     // MARK: Alfred
@@ -147,9 +157,11 @@ enum ClipSource: String, CaseIterable, Identifiable, Sendable {
         struct File: Decodable { struct Snippet: Decodable { var snippet: String; var name: String? }; var alfredsnippet: Snippet }
         for home in settings {
             let snippets = home.appending(path: "Alfred.alfredpreferences/snippets")
-            let names = (try? FileManager.default.subpathsOfDirectory(atPath: snippets.path)) ?? []
+            var names: [String] = []
+            do { names = try FileManager.default.subpathsOfDirectory(atPath: snippets.path) }
+            catch { if access(snippets.path, F_OK) == 0 || errno != ENOENT { try copies.addUnreadable() } }
             for name in names.sorted().prefix(5000) where name.hasSuffix(".json") {
-                guard let data = try? contents(snippets.appending(path: name), limit: 2 << 20), let file = try? JSONDecoder().decode(File.self, from: data) else { continue }
+                guard let data = try? contents(snippets.appending(path: name), limit: 2 << 20), let file = try? JSONDecoder().decode(File.self, from: data) else { try copies.addUnreadable(); continue }
                 try copies.add(text: file.alfredsnippet.snippet, isPinned: true, name: file.alfredsnippet.name ?? "")
             }
             if !names.isEmpty { break }
@@ -171,7 +183,7 @@ enum ClipSource: String, CaseIterable, Identifiable, Sendable {
             switch row.type {
             case 0: try copies.add(text: row.item, app: app, date: date)
             case 1:
-                guard let data, let type = picture(data) else { continue }
+                guard let data, let type = picture(data) else { try copies.addUnreadable(); continue }
                 try copies.add([(type, data)], app: app, date: date)
             case 2:
                 var paths = row.item.hasPrefix("/") ? [row.item] : []
@@ -180,7 +192,7 @@ enum ClipSource: String, CaseIterable, Identifiable, Sendable {
                     let url = path.hasPrefix("file://") ? URL(string: path) : path.hasPrefix("/") ? URL(filePath: path) : nil
                     return url.map { (NSPasteboard.PasteboardType.fileURL.rawValue, Data($0.absoluteString.utf8)) }
                 }, app: app, date: date)
-            default: continue
+            default: try copies.addUnreadable()
             }
         }
     }
@@ -229,22 +241,28 @@ enum ClipSource: String, CaseIterable, Identifiable, Sendable {
         let data = try contents(place)
         guard let list = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { throw damaged }
         guard let store = list["store"] as? [String: Any] else { throw CheckProblem("Flycut hasn’t saved any copies. Quit it and try again.") }
-        try add(store["favoritesList"], copies, isPinned: true)
-        try add(store["jcList"], copies)
+        try add(store["favoritesList"], copies, place, isPinned: true)
+        try add(store["jcList"], copies, place)
     }
 
     private func jumpcut(_ copies: Copies, _ place: URL) throws {
         let data = try contents(place)
         guard let list = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { throw damaged }
-        try add(list["jcList"], copies)
+        try add(list["jcList"], copies, place)
     }
 
-    /// Flycut grew out of Jumpcut, and both still write the same list.
-    private func add(_ list: Any?, _ copies: Copies, isPinned: Bool = false) throws {
-        for entry in (list as? [[String: Any]] ?? []).prefix(2000) {
-            guard let text = entry["Contents"] as? String else { continue }
+    /// Flycut grew out of Jumpcut, and both still write the same list. What has no date can’t be newer than the oldest that has one, or
+    /// than the file.
+    private func add(_ list: Any?, _ copies: Copies, _ place: URL, isPinned: Bool = false) throws {
+        let entries = (list as? [[String: Any]] ?? []).prefix(2000).map { entry in
             let time = (entry["Timestamp"] as? NSNumber)?.doubleValue ?? 0
-            try copies.add(text: text, app: bundle(entry["AppBundleURL"] as? String ?? ""), date: time > 0 ? Date(timeIntervalSince1970: time) : nil, isPinned: isPinned)
+            return (text: entry["Contents"] as? String, app: entry["AppBundleURL"] as? String ?? "", date: time > 0 ? Date(timeIntervalSince1970: time) : nil)
+        }
+        let saved = (try? FileManager.default.attributesOfItem(atPath: place.path))?[.modificationDate] as? Date
+        let unsure = entries.compactMap(\.date).min() ?? saved
+        for entry in entries {
+            guard let text = entry.text else { try copies.addUnreadable(); continue }
+            try copies.add(text: text, app: bundle(entry.app), date: entry.date, unsure: unsure, isPinned: isPinned)
         }
     }
 
@@ -261,17 +279,17 @@ enum ClipSource: String, CaseIterable, Identifiable, Sendable {
         let mine = (lists.contains("ZRAWISLOCKED") ? "coalesce(l.ZRAWISLOCKED, 0) = 0" : "1") +
             (items.contains("ZIDENTIFIER") ? " AND coalesce(s.ZIDENTIFIER NOT LIKE 'onboarding-%', 1)" : "")
         let next = try db.cursor("""
-            SELECT coalesce(l.ZRAWTYPE, 0) = 2, coalesce(s.ZCREATEDAT, s.ZTIMESTAMP), s.ZTITLE, a.ZBUNDLEIDENTIFIER, d.ZRAWPASTEBOARDITEMS
+            SELECT coalesce(l.ZRAWTYPE, 0) = 2, coalesce(s.ZCREATEDAT, s.ZTIMESTAMP), s.ZTITLE, a.ZBUNDLEIDENTIFIER, CASE WHEN length(d.ZRAWPASTEBOARDITEMS) <= 50000000 THEN d.ZRAWPASTEBOARDITEMS END
             FROM ZITEMENTITY s JOIN ZITEMDATAENTITY d ON d.ZITEM = s.Z_PK LEFT JOIN ZLISTENTITY l ON l.Z_PK = s.ZLIST
             LEFT JOIN ZAPPLICATIONENTITY a ON a.Z_PK = s.ZSOURCEAPPLICATION
-            WHERE \(mine) AND length(d.ZRAWPASTEBOARDITEMS) <= 50000000
+            WHERE \(mine)
             ORDER BY 1 DESC, CASE WHEN l.ZRAWTYPE = 2 THEN l.Z_PK END, CASE WHEN l.ZRAWTYPE = 2 THEN s.ZDISPLAYORDERINPINBOARD END, 2 DESC LIMIT 3000
             """) { (isPinned: $0.bool(0), time: $0.double(1), name: $0.text(2), app: $0.text(3), data: $0.data(4)) }
         let extra = place.deletingLastPathComponent().appending(path: ".db_SUPPORT/_EXTERNAL_DATA")
         var seen = 0, understood = 0
         while let row = try next() {
             seen += 1
-            guard let content = external(row.data, extra), let parts = Self.items(in: content) else { continue }
+            guard let content = external(row.data, extra), let parts = Self.items(in: content) else { try copies.addUnreadable(); continue }
             understood += 1
             // Pinboards have an order and no letters.
             try copies.add(parts, app: row.app, date: row.isPinned ? nil : Date(timeIntervalSinceReferenceDate: row.time), isPinned: row.isPinned, name: row.name)
@@ -302,7 +320,9 @@ enum ClipSource: String, CaseIterable, Identifiable, Sendable {
         guard let items = found as? [[String: Any]], items.count <= 1000 else { return nil }
         return items.flatMap { item -> [(type: String, data: Data?)] in
             let values = item["dataByType"] as? [String: Any] ?? [:]
-            return (item["types"] as? [String] ?? []).map { type in
+            var seen = Set<String>()
+            // The same name a second time would only be the same bytes again.
+            return (item["types"] as? [String] ?? []).filter { seen.insert($0).inserted }.map { type in
                 (type, values[type] as? Data ?? (values[type] as? String).flatMap { Data(base64Encoded: $0) })
             }
         }

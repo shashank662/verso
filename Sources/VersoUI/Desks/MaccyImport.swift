@@ -12,6 +12,9 @@ final class MaccyImport {
     private(set) var message: String?
     private(set) var task: Task<Void, Never>?
     @ObservationIgnored private var opening = false
+    @ObservationIgnored private var abandoned: Task<Void, Never>?
+    /// Whether quitting has to wait for a moment.
+    var isBusy: Bool { task != nil || abandoned != nil }
     @ObservationIgnored private var generation = 0
     @ObservationIgnored var open: @Sendable ([URL]) async throws -> MaccyReader = { try await MaccyReader.open($0) }
     @ObservationIgnored var clock: () -> ContinuousClock.Instant = { .now }
@@ -31,13 +34,15 @@ final class MaccyImport {
         if opening {
             generation &+= 1
             self.task = nil
+            abandoned = task
             message = "Stopped. Bring over again to finish."
         }
     }
 
     func stopForQuit(wait: Duration = .seconds(2)) async {
         stop()
-        guard let task else { return }
+        // One that was given up may hold everything the other app has, in a folder of ours. It removes that when it ends.
+        guard let task = task ?? abandoned else { return }
         let (done, signal) = AsyncStream<Void>.makeStream()
         let alarm = Task { try await Task.sleep(for: wait); signal.finish() }
         Task { await task.value; signal.finish() }
@@ -47,8 +52,8 @@ final class MaccyImport {
 
     /// `file` is what somebody exported, for an app that can’t be read directly.
     func start(_ desk: NotebookDesk, from source: ClipSource = .maccy, file: URL? = nil) {
-        let place = source.needsFile ? file : source.place(in: desk.library)
-        guard task == nil, source == .maccy ? !folders.isEmpty : place != nil, desk.present(), !desk.store.isReadOnly else { return }
+        let places = source.needsFile ? [file].compactMap(\.self) : source.places(in: desk.library)
+        guard task == nil, source == .maccy ? !folders.isEmpty : !places.isEmpty, desk.present(), !desk.store.isReadOnly else { return }
         if !desk.running { desk.start() }
         guard desk.running else { return }
         message = "Looking for copies…"
@@ -63,7 +68,7 @@ final class MaccyImport {
             var opened: MaccyReader?
             do {
                 try Task.checkCancellation()
-                let reader = if source != .maccy, let place { try await MaccyReader.open(source, place) } else { try await open(folders) }
+                let reader = if source == .maccy { try await open(folders) } else { try await MaccyReader.open(source, places) }
                 opened = reader
                 try Task.checkCancellation()
                 opening = false
@@ -79,6 +84,7 @@ final class MaccyImport {
                 if !Task.isCancelled { message = (error as? CheckProblem)?.message ?? "Check the space on your Mac and try again." }
             }
             await opened?.close()
+            if generation != self.generation { abandoned = nil }
         }
     }
 
@@ -94,7 +100,7 @@ final class MaccyImport {
             switch item {
             case .excluded: result.excluded += 1
             case .unreadable: result.unreadable += 1
-            case .copy(let copy, let date, let pin, let name):
+            case .copy(let copy, let date, let isGuess, let pin, let name):
                 while true {
                     try Task.checkCancellation()
                     let version = store.notebookVersion
@@ -116,7 +122,7 @@ final class MaccyImport {
                         break
                     }
                     if existing != nil { result.here += 1; break }
-                    switch try await clips.bringOver(copy, date: stamp, readPictures: desk.options.readsPictures, now: now) {
+                    switch try await clips.bringOver(copy, date: stamp, isGuess: isGuess, readPictures: desk.options.readsPictures, now: now) {
                     case .alreadyHere: result.here += 1
                     case .outsideLimits: result.behind += 1
                     case .added(let displaced):

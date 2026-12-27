@@ -56,6 +56,8 @@ public struct DatabaseError: Error, CustomStringConvertible {
     /// The file itself is damaged, as opposed to a query going wrong.
     public var isCorruption: Bool { code & 0xff == SQLITE_CORRUPT || code & 0xff == SQLITE_NOTADB }
 
+    package var isFull: Bool { code & 0xff == SQLITE_FULL }
+
     /// Restoring a backup on the same disk won't help with any of these.
     var isStorageFailure: Bool {
         switch code & 0xff {

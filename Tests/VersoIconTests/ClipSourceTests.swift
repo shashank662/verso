@@ -81,7 +81,7 @@ import Testing
         try Data(#"{"alfredsnippet":{"snippet":"Thank you very much","uid":"ABC","name":"Thanks","keyword":"ty"}}"#.utf8).write(to: snippet)
         try Data("not a snippet".utf8).write(to: snippet.deletingLastPathComponent().appending(path: "broken.json"))
         let message = try await run(.alfred)
-        #expect(message.hasPrefix("Brought over 3 copies and 1 pin."), "\(message)")
+        #expect(message.hasPrefix("Brought over 3 copies and 1 pin.") && message.contains("3 unreadable") && message.contains("1 private or excluded"), "\(message)")
         #expect(!message.contains("letter"))
         let list = try await clips.list()
         #expect(list.first { $0.text == "Hello from Alfred" }?.bundleID == "com.apple.TextEdit")
@@ -190,7 +190,7 @@ import Testing
         try add(Data([1]) + plist("locked"), list: 3)
         try add(Data([1]) + plist("example"), id: "onboarding-1")
         let message = try await run(.paste)
-        #expect(message.hasPrefix("Brought over 4 copies and 1 pin."), "\(message)")
+        #expect(message.hasPrefix("Brought over 4 copies and 1 pin.") && message.contains("2 unreadable"), "\(message)")
         #expect(try await copies() == ["large one", "packed json", "packed list", "plain list"])
         #expect(try pins().map(\.pinName) == ["Named"])
         db.close()
@@ -235,5 +235,72 @@ import Testing
         desk.maccy.start(desk, from: .jumpcut)
         await desk.maccy.task?.value
         #expect(desk.maccy.message == MaccyReader.refused("Jumpcut").message)
+    }
+
+    /// Its identifier can’t be looked up any more, but its name is still in the path.
+    @Test func anExcludedAppThatIsGoneStaysExcluded() async throws {
+        desk.change { $0.excluded["com.agilebits.onepassword7"] = "1Password 7" }
+        func entry(_ text: String, _ app: String) -> [String: Any] { ["Contents": text, "Type": "NSStringPboardType", "AppBundleURL": app, "Timestamp": Int(now.timeIntervalSince1970)] }
+        let store: [String: Any] = ["jcList": [entry("one", "/Applications/1Password 7.app"), entry("two", "file:///Applications/Old/1Password.app/"), entry("three", "/Nowhere/Keychain Access.app"),
+                                               entry("fine", "/Applications/Gone Editor.app")]]
+        try PropertyListSerialization.data(fromPropertyList: ["store": store], format: .binary, options: 0).write(to: place("Preferences/com.generalarcade.flycut.plist"))
+        #expect(try await run(.flycut).contains("3 private or excluded"))
+        #expect(try await copies() == ["fine"])
+        #expect(try await clips.list().first?.bundleID == "")
+    }
+
+    @Test func aContainerLeftBehindDoesNotHideTheData() async throws {
+        _ = try place("Containers/com.generalarcade.flycut/x")
+        let store: [String: Any] = ["jcList": [["Contents": "here"]]]
+        try PropertyListSerialization.data(fromPropertyList: ["store": store], format: .binary, options: 0).write(to: place("Preferences/com.generalarcade.flycut.plist"))
+        #expect(try await run(.flycut).hasPrefix("Brought over 1 copy"))
+        try FileManager.default.removeItem(at: desk.library.appending(path: "Preferences/com.generalarcade.flycut.plist"))
+        #expect(try await run(.flycut) == "I couldn’t find Flycut’s copies. Open Flycut and try again.")
+    }
+
+    @Test func whatHasNoDateIsNotNew() async throws {
+        let mine = try await clips.add(text: "mine", now: now)
+        let time = Int(now.timeIntervalSince1970) - 3600
+        let store: [String: Any] = ["jcList": [["Contents": "undated one"], ["Contents": "dated", "Timestamp": time], ["Contents": "undated two"]]]
+        try PropertyListSerialization.data(fromPropertyList: ["store": store], format: .binary, options: 0).write(to: place("Preferences/com.generalarcade.flycut.plist"))
+        for _ in 0..<2 {
+            try await run(.flycut)
+            #expect(try await clips.list().map(\.text) == ["mine", "dated", "undated one", "undated two"])
+        }
+        #expect(try await clips.list().first?.id == mine.id)
+        // Jumpcut never says when. Its file does, a little, and that must not lift what is here already.
+        let file = try place("Application Support/Jumpcut/JCEngine.save")
+        try PropertyListSerialization.data(fromPropertyList: ["jcList": [["Contents": "undated two"], ["Contents": "jump"]]], format: .xml, options: 0).write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: now - 60], ofItemAtPath: file.path)
+        try await run(.jumpcut)
+        #expect(try await clips.list().map(\.text) == ["mine", "jump", "dated", "undated one", "undated two"])
+    }
+
+    @Test func aRepeatedNameIsReadOnce() {
+        let text = Data("x".utf8).base64EncodedString()
+        let json = Data(("[{\"types\":[" + Array(repeating: "\"a\"", count: 300).joined(separator: ",") + "],\"dataByType\":{\"a\":\"\(text)\"}}]").utf8)
+        #expect(ClipSource.items(in: json)?.count == 1)
+    }
+
+    /// Everything the other app has lies in a folder of ours by then.
+    @Test func quittingWaitsUntilTheFolderIsGone() async throws {
+        _ = try place("Application Support/Maccy/x")
+        await desk.maccy.find(in: desk.library)
+        var gone = false
+        desk.maccy.open = { _ in
+            try? await Task.sleep(for: .seconds(30))
+            // What was being read takes a moment to stop.
+            await Task.detached { _ = usleep(200_000) }.value
+            await MainActor.run { gone = true }
+            throw CancellationError()
+        }
+        desk.maccy.start(desk)
+        await Task.yield()
+        desk.maccy.stop()
+        #expect(desk.maccy.task == nil && desk.maccy.isBusy)
+        await desk.maccy.stopForQuit()
+        #expect(gone)
+        await Task.yield()
+        #expect(!desk.maccy.isBusy)
     }
 }

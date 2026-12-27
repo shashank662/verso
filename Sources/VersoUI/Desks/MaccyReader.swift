@@ -5,7 +5,8 @@ import VersoCore
 /// Only this reader sees Maccy's database or the unfiltered representations of a copy.
 actor MaccyReader {
     enum Item: Sendable {
-        case copy(Copied, date: Date, pin: String, name: String)
+        /// `isGuess` if the app doesn’t say when.
+        case copy(Copied, date: Date, isGuess: Bool, pin: String, name: String)
         case excluded, unreadable
     }
 
@@ -128,10 +129,15 @@ actor MaccyReader {
         try self.init(snapshot, Database(reading: path))
     }
 
-    @concurrent static func open(_ source: ClipSource, _ place: URL, root: URL = root) async throws -> MaccyReader {
+    @concurrent static func open(_ source: ClipSource, _ places: [URL], root: URL = root) async throws -> MaccyReader {
         await clean(root)
-        do { return try MaccyReader(source, place, root) }
-        catch is DatabaseError { throw damaged(source.title) }
+        for place in places {
+            // What an app that was replaced has left behind can be empty.
+            if access(place.path, F_OK) != 0, errno == ENOENT { continue }
+            do { return try MaccyReader(source, place, root) }
+            catch let error as DatabaseError { throw error.isFull ? CheckProblem("Free some space on your Mac and try again.") : damaged(source.title) }
+        }
+        throw CheckProblem("I couldn’t find \(source.title)’s copies. Open \(source.title) and try again.")
     }
 
     /// A private copy that is only read.
@@ -197,17 +203,23 @@ actor MaccyReader {
     }
 
     private func read(_ id: Int, _ options: NotebookDesk.Options) throws -> Item {
-        guard let (app, seconds, pin, title) = try db.first("""
+        guard let (app, seconds, pin, title, isGuess) = try db.first("""
             SELECT ZAPPLICATION, ZLASTCOPIEDAT, substr(ZPIN, 1, 2),
-                   CASE WHEN length(CAST(ZTITLE AS BLOB)) <= 256 THEN ZTITLE END
+                   CASE WHEN length(CAST(ZTITLE AS BLOB)) <= 256 THEN ZTITLE END, ZFIRSTCOPIEDAT IS NULL
             FROM ZHISTORYITEM WHERE Z_PK = ? AND coalesce(length(CAST(ZAPPLICATION AS BLOB)), 0) <= 4096
             AND typeof(ZLASTCOPIEDAT) IN ('real','integer')
-            """, id, map: { ($0.text(0), $0.double(1), $0.text(2).lowercased(), $0.text(3)) }),
+            """, id, map: { ($0.text(0), $0.double(1), $0.text(2).lowercased(), $0.text(3), $0.bool(4)) }),
               seconds.isFinite, abs(seconds) <= Date.distantFuture.timeIntervalSinceReferenceDate else { return .unreadable }
         var bundle = app
         let excluded = options.ids
         guard !bundle.utf8.contains(0) else { return .unreadable }
         guard !excluded.contains(bundle.lowercased()) else { return .excluded }
+        // An app that is gone can’t tell its identifier any more. Then its name has to do, and rather once too often.
+        if bundle.hasPrefix(ClipSource.Copies.gone) {
+            let name = Self.letters(String(bundle.dropFirst(ClipSource.Copies.gone.count)))
+            guard !name.isEmpty, !options.excluded.values.map(Self.letters).contains(where: { !$0.isEmpty && (name.contains($0) || $0.contains(name)) }) else { return .excluded }
+            bundle = ""
+        }
         let types = try db.query("""
             SELECT rowid, CASE WHEN length(CAST(ZTYPE AS BLOB)) <= 512 THEN ZTYPE END, CASE WHEN typeof(ZVALUE) = 'blob' THEN length(ZVALUE) ELSE -1 END
             FROM ZHISTORYITEMCONTENT WHERE ZITEM = ? ORDER BY rowid LIMIT 1025
@@ -289,8 +301,10 @@ actor MaccyReader {
         let hasOriginal = names.isDisjoint(with: PasteReader.pictures) && !names.isDisjoint(with: [.string, .fileURL, .URL])
         let severalTexts = values[.fileURL] == nil && (values[.string]?.count ?? 0) > 1
         let name = pin.isEmpty || !hasOriginal || severalTexts ? "" : Self.name(title, for: copy, patterns: patterns)
-        return .copy(copy, date: Date(timeIntervalSinceReferenceDate: seconds), pin: pin, name: name)
+        return .copy(copy, date: Date(timeIntervalSinceReferenceDate: seconds), isGuess: isGuess, pin: pin, name: name)
     }
+
+    private static func letters(_ name: String) -> String { String(name.lowercased().filter { $0.isLetter }) }
 
     private static func name(_ title: String, for copy: Copied, patterns: [String]) -> String {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
