@@ -13,9 +13,10 @@ final class NotebookDesk {
         // Absent from older settings. Preserve the person's exclusions and retention choices.
         var position: ClipPosition?
         var lastOrigin: CGPoint?
-        var copyOnly, remote: Bool?
+        var copyOnly, remote, quietPaste: Bool?
         var patterns: [String]?
         var pasteRightAway: Bool { copyOnly != true }
+        var actsOutPastes: Bool { quietPaste != true }
         var excluded = ["com.apple.passwords": "Passwords", "com.apple.keychainaccess": "Keychain Access"]
 
         var limits: Clips.Limits { .init(days: days == 0 ? nil : days, count: count) }

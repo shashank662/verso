@@ -174,6 +174,58 @@ struct HandSpeed {
     }
 }
 
+/// Which way something is going, and whether it is going anywhere at all. A trembling hand is no journey, and a short rest
+/// on the way is not the end of one.
+struct Journey {
+    /// Slower than this is standing still, in points a second.
+    static let slowest = 30.0
+    /// How long it has to stand still before that counts.
+    static let patience = 0.28
+    /// How far it has to go before it sets out, and before it turns round.
+    static let start = 6.0, turning = 24.0
+
+    /// Nil until it has gone somewhere sideways.
+    private(set) var goesLeft: Bool?
+    private(set) var isUnderway = false
+    /// The farthest it got in its direction. A way back is measured from there.
+    private var mark: Double?
+    private var rest: CGPoint?
+    private var movedAt = 0.0
+
+    mutating func begin(at place: CGPoint) { self = Journey(); (mark, rest) = (place.x, place) }
+
+    /// Every step, also those between two frames.
+    mutating func pass(_ place: CGPoint) {
+        guard let mark else { begin(at: place); return }
+        let way = place.x - mark
+        switch goesLeft {
+        case nil: if abs(way) >= Self.start { goesLeft = way < 0; self.mark = place.x }
+        case true?: if way < 0 { self.mark = place.x } else if way >= Self.turning { goesLeft = false; self.mark = place.x }
+        case false?: if way > 0 { self.mark = place.x } else if way <= -Self.turning { goesLeft = true; self.mark = place.x }
+        }
+    }
+
+    /// Something thrown goes where it was thrown. If the edge of the screen sends it back a little, it doesn't turn round for that.
+    mutating func fly(speed: Double, way: Double) {
+        if abs(speed) >= Self.slowest { goesLeft = speed < 0 } else if abs(way) >= Self.turning { goesLeft = way < 0 }
+    }
+
+    /// Once a frame. `time` only has to go forward.
+    mutating func look(at place: CGPoint, speed: Double, isFlying: Bool, time: Double) {
+        if speed >= Self.slowest { movedAt = time }
+        if isUnderway {
+            if time - movedAt > Self.patience { isUnderway = false; rest = place }
+        } else if speed >= Self.slowest, isFlying || rest.map({ hypot(place.x - $0.x, place.y - $0.y) >= Self.start }) ?? true {
+            isUnderway = true
+        }
+    }
+
+    /// Caught on the way. He keeps looking where he was going until the hand decides otherwise.
+    mutating func pause(at place: CGPoint) { (mark, rest, isUnderway) = (place.x, place, false) }
+
+    mutating func end() { self = Journey() }
+}
+
 /// Runs something in step with the screen, up to 120 times a second, for exactly as long as it moves.
 @MainActor
 final class Motion {

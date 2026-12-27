@@ -32,6 +32,13 @@ struct NotebookSettings: View {
                 desk.change { $0.copyOnly = !value }
             })).labelsHidden().toggleStyle(SwitchStyle())
         }
+        if desk.options.pasteRightAway {
+            SettingRow(title: "Act out each paste", note: "A second of your character’s own style. Not while animations are paused.") {
+                Toggle("Act out each paste", isOn: Binding(get: { desk.options.actsOutPastes }, set: { value in
+                    desk.change { $0.quietPaste = !value }
+                })).labelsHidden().toggleStyle(SwitchStyle())
+            }
+        }
         SettingRow(title: "Copies from my iPhone") {
             Toggle("Copies from my iPhone", isOn: Binding(get: { desk.options.remote == true }, set: { value in
                 desk.change { $0.remote = value }

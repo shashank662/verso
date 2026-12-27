@@ -242,6 +242,7 @@ struct SettingsView: View {
             case .done, .cleared, .leaving: model.hasPlans
             case .guarding: model.prefs.isOn(.watch)
             case .send: model.hasPhoneNews
+            case .paste: model.prefs.isOn(.notebook)
             default: true
             }
         }

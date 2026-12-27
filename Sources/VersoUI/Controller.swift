@@ -30,7 +30,17 @@ public final class Controller {
     private(set) var notes: [SpeechNote] = [] { didSet { rememberNotes(); settlePhone(oldValue) } }
 
     private let hotkeys = Hotkeys()
-    private(set) lazy var clipboard = ClipWindow(model.notebook, testing: isTest)
+    private(set) lazy var clipboard = {
+        let window = ClipWindow(model.notebook, testing: isTest)
+        window.onPasted = { [weak self] in self?.actOutPaste() }
+        return window
+    }()
+
+    /// Never over something he is saying or a voice note, and never while somebody drags him.
+    private func actOutPaste() {
+        guard model.notebook.options.actsOutPastes, open.isEmpty, !voice.isRecording, !iconWindow.icon.isHeld else { return }
+        perform([.paste], else: .happy)
+    }
 
     func toggleClipboard() {
         guard model.notebook.present(), model.notebook.options.enabled, !isSleeping else { return }
@@ -254,10 +264,11 @@ public final class Controller {
             lockScreen.check()
             closePanel(); makeWay(briefly: true); putWindowsAway(); clearScenery()
             isCarried = true
-            perform([.held], else: nil)
+            loadCarry()
         }
+        icon.onUnderway = { [weak self] _ in self?.showCarry() }
         icon.onMoved = { [weak self] in self?.iconMoved() }
-        // Past the middle he turns at once, and not only when he has landed.
+        // He looks where he is going, and into the screen again once he has landed.
         icon.onTravel = { [weak self] in self?.faceIcon() }
         icon.onHover = { [weak self] isHovering in self?.motion?.isHovering = isHovering; self?.prepare(isHovering); if isHovering { self?.resumeIfNeeded(); self?.lockScreen.check(); self?.wakeUp() } }
         icon.onPicture = { [weak self] in self?.useIcon($0) }
@@ -326,7 +337,7 @@ public final class Controller {
         }
         voice.onChange = { [weak self] isRecording in
             icon.setListening(isRecording)
-            if isRecording { self?.perform([.listening], else: nil) } else { self?.iconWindow.endPerformance() }
+            if isRecording { self?.perform([.listening], else: nil) } else if icon.travel == .still { self?.iconWindow.endPerformance() }    // a flight goes on
             self?.updatePill()
         }
         iconWindow.onStageChanged = { [weak self] in self?.fitBubble() }
@@ -799,6 +810,11 @@ public final class Controller {
     private func faceIcon(animated: Bool = true) {
         // On the lock screen he already stands where he will land.
         defer { if !iconWindow.icon.isHeld { lockScreen.refresh(iconWindow) } }
+        if let left = iconWindow.icon.goesLeft {
+            iconWindow.face(shownFile != nil && prefs.persona.turned(goingLeft: left), animated: animated)
+            return
+        }
+        if iconWindow.icon.isHeld { return }
         guard let screen = iconScreen else { return }
         let right = Placement.onRight(iconWindow.pictureFrame, in: screen.frame, was: onRight)
         onRight = right
@@ -813,7 +829,7 @@ public final class Controller {
             iconWindow.icon.fly(to: origin)
             if iconWindow.icon.isHeld, prefs.poses[Pose.held.rawValue] != nil {
                 isCarried = true
-                perform([.held], else: nil)
+                loadCarry()
             } else { endCarry() }
             faceIcon()
             // Put away until it lands. If it is there already, they come along at once.
@@ -831,7 +847,22 @@ public final class Controller {
     private func endCarry() {
         guard isCarried else { return }
         isCarried = false
+        carry = nil
         if iconWindow.icon.travel != .still { iconWindow.endPerformance() }
+    }
+
+    private func loadCarry() {
+        carry = nil
+        // Whatever he was doing stops when somebody takes hold of him.
+        if prefs.poses[Pose.held.rawValue] != nil { iconWindow.endPerformance() }
+        perform([.held], else: nil)
+    }
+
+    /// He only flies while he is on the way. Held still, he stands as usual.
+    private func showCarry() {
+        guard isCarried, let carry else { return }
+        if iconWindow.icon.isUnderway, prefs.motion != .never { iconWindow.perform(carry.act, rounds: nil, travel: carry.travel) }
+        else if iconWindow.icon.travel != .still { iconWindow.endPerformance() }
     }
 
     /// The icon has come to rest, after it was dragged, thrown or sent somewhere.
@@ -843,6 +874,7 @@ public final class Controller {
         faceIcon()
         updatePill()
         showNote()
+        if voice.isRecording, !iconWindow.isPerforming { perform([.listening], else: nil) }
     }
 
     private func rememberPlace() {
@@ -1120,6 +1152,8 @@ public final class Controller {
 
     private func showCharacter() {
         actLoad?.cancel(); actLoad = nil
+        // Somebody new doesn't fly like the one before.
+        carry = nil
         iconWindow.endPerformance()
         stopTrying()
         loadIcon()
@@ -1157,6 +1191,7 @@ public final class Controller {
         guard !model.isDressing, !character.poses.isEmpty, prefs.change(character.name, { $0.poses = [:] }) else { return }
         pictures.cancel(character.name, movesOnly: true)
         actLoad?.cancel(); actLoad = nil
+        carry = nil
         iconWindow.endPerformance()
         strippedCharacter = character.name
         model.say("Removed all animations") { [weak self] in
@@ -1181,6 +1216,8 @@ public final class Controller {
         let outfit = telling ? gesture : nil
         guard outfit != nil || !poses.isEmpty else { return }
         if outfit != nil, iconWindow.icon.isHeld || !iconWindow.isVisible { return }
+        // On the way he does nothing else. It would also throw out the flight that is still being read.
+        if isCarried, !previewing, !poses.contains(.held) { return }
         wakeUp()
         let pose = outfit == nil ? poses.first { prefs.poses[$0.rawValue] != nil } : nil
         // A hand can carry him across screens even while automatic movement is paused.
@@ -1226,9 +1263,13 @@ public final class Controller {
                 isDozing = true
             }
             if let act {
+                if pose == .held, !previewing {
+                    carry = (act, CarryStyle(character: prefs.persona.appearanceName, traits: prefs.persona.traits))
+                    showCarry()
+                    return
+                }
                 let rounds = seconds.map { max(1, Int(($0 / max(act.frames.length, 0.1)).rounded())) } ?? pose?.rounds
-                let travel: CarryStyle = pose == .held && !previewing ? CarryStyle(character: prefs.persona.appearanceName, traits: prefs.persona.traits) : .still
-                iconWindow.perform(act, rounds: act.isGesture ? 1 : rounds, travel: travel)
+                iconWindow.perform(act, rounds: act.isGesture ? 1 : rounds)
             } else if let reaction, outfit == nil { iconWindow.icon.react(reaction) }
         }
     }
@@ -1408,6 +1449,8 @@ public final class Controller {
         clearScenery()
         lockScreen.hide()
         iconWindow.orderOut(nil)
+        // Nothing lands that is out of sight.
+        endCarry()
         putWindowsAway()
         updatePill()
         showNote()
@@ -1800,6 +1843,8 @@ public final class Controller {
     private var push: CGVector?
     private var speakingUntil = Date.distantPast
     private var isCarried = false
+    /// How he looks on the way, ready for whenever he sets out.
+    private var carry: (act: Act, travel: CarryStyle)?
 
     func bubbleDragged(_ note: SpeechNote, isOver: Bool, hand: CGPoint = NSEvent.mouseLocation, at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         guard showing == note, let bubble, bubble.isVisible else { return }

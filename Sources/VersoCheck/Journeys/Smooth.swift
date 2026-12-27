@@ -110,10 +110,15 @@ extension Drive {
             expect(abs(again.duration - body.duration) < 0.0001, "the body stays in step")
         } else { expect(false, "all three parts are handed over together") }
         window.endPerformance()
-        icon.press(at: CGPoint(x: 400, y: 300), time: 1)
-        icon.drag(to: CGPoint(x: 420, y: 300), at: 2)
-        await eventually("held starts") { window.playing?.smooth != nil }
-        expect(window.performance == nil, "held goes on until released")
+        icon.press(at: CGPoint(x: 400, y: 300), time: ProcessInfo.processInfo.systemUptime)
+        var way = 0.0
+        while window.playing?.smooth == nil, way < 200 {
+            way += 1
+            icon.drag(to: CGPoint(x: 400 + way.truncatingRemainder(dividingBy: 100) * 2, y: 300 + way), at: ProcessInfo.processInfo.systemUptime)
+            await pause(12)
+        }
+        expect(window.playing?.smooth != nil, "held starts with the movement")
+        expect(window.performance == nil, "held goes on while he is on the way")
         icon.release(clicks: 1, at: 3)
         icon.land()
         await eventually("release ends the loop in the middle") { !window.isPerforming }

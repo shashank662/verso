@@ -4,7 +4,7 @@ import Foundation
 /// The occasions that can have an animation of their own. All but the first are optional: without one, the icon makes a
 /// small hop instead.
 enum Pose: String, CaseIterable, Identifiable, Sendable {
-    case idle, speaking, paint, listening, idea, task, story, noted, reminder, done, leaving, send, hello, held, doze
+    case idle, speaking, paint, listening, idea, task, story, noted, reminder, done, leaving, send, paste, hello, held, doze
     case strike, finisher, bug, squash, guarding, cleared
     case news, good, trouble
     case price, site, page, json, feed, mail, gitlab, meeting, command, file, hook
@@ -14,7 +14,7 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
     /// A rising line must still rise.
     var isOneWay: Bool { self == .price }
 
-    static let everyday: [Pose] = [.speaking, .paint, .listening, .idea, .task, .story, .noted, .reminder, .done, .leaving, .send, .hello, .held, .doze]
+    static let everyday: [Pose] = [.speaking, .paint, .listening, .idea, .task, .story, .noted, .reminder, .done, .leaving, .send, .paste, .hello, .held, .doze]
     /// The moments that deserve more than a nod.
     static let moves: [Pose] = [.strike, .finisher, .bug, .squash, .guarding, .cleared]
     static let alerts: [Pose] = [.news, .good, .trouble]
@@ -46,6 +46,7 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
         case .done: "Ticked off"
         case .leaving: "Logging out?"
         case .send: "Sent to iPhone"
+        case .paste: "Pasted"
         case .hello: "You’re back"
         case .held: "Being carried"
         case .doze: "Nobody around"
@@ -96,6 +97,7 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
         case .done: "party.popper"
         case .leaving: "figure.walk"
         case .send: "paperplane"
+        case .paste: "doc.on.clipboard"
         case .hello: "hand.wave"
         case .held: "hand.draw"
         case .doze: "moon.zzz"
@@ -159,6 +161,8 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
         // As long as it takes for the paint to appear.
         case .paint: [0.12, 0.16, 0.10, 0.14, 0.14, 0.24, 0.60]
         case .send: [0.18, 0.26, 0.34, 0.34, 0.10, 0.40, 0.45]
+        // Somebody is in the middle of typing.
+        case .paste: [0.10, 0.14, 0.12, 0.12, 0.18, 0.20, 0.24]
         case .held: [0.16, 0.13, 0.16, 0.13, 0.13, 0.16, 0.13]
         case .doze: [0.60, 0.40, 0.70, 0.80, 0.40, 0.35, 0.45]
         case .christmas, .newyear, .sankranti, .flag, .holi, .eid, .rakhi, .ganesh, .dussehra, .diwali: [0.34, 0.42, 0.46, 0.48, 0.48, 0.50, 0.62]
@@ -212,10 +216,12 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
             ("painting a broad stroke into the air above", ["neutral, a wide flat paintbrush appears in the right hand", "leaning to the left, the brush raised above the left shoulder, wet with dark blue paint", "sweeping the brush over the head to the right, a short dark blue stroke follows it", "the arm stretched far to the right, the stroke above the head at its longest", "sweeping back to the left, a few drops of dark blue paint fly off", "a last flick, the brush points up, eyes on the work", "the brush lowered, the free hand invites the viewer to look up, no paint left in the air"])
         case .send:
             ("sending off a paper plane", ["neutral, holding a sheet of paper", "folding it in half", "holding up a small white paper plane", "the arm drawn back, one eye closed, aiming up to the right", "throwing it, the arm stretched out", "the plane high up on the right with a short dotted trail, eyes following it", "one hand shading the eyes, smiling after it, the plane is gone"])
+        case .paste:
+            ("putting a small sheet of paper where it belongs, quickly and with this character's own signature power or tool", ["neutral, a small white sheet of paper appears at one side", "getting ready, the signature power or tool gathers", "it takes hold of the sheet", "the sheet races to the right", "the sheet is in place on the right with a small burst in this character's own style", "the burst is fading, a satisfied look", "neutral, nothing left in the air"])
         case .hello:
             ("greeting somebody who has come back", ["looking to the side, lost in thought", "noticing the viewer, eyes widen", "a bright smile, standing up straight", "one arm raised and waving, the hand to the left", "waving, the hand to the right", "a small bow, a hand on the chest", "neutral, friendly look"])
         case .held:
-            ("being carried through the air, as a seamless loop. In every frame the figure hangs by the back of its collar, as if held by an invisible hand: the head stays at exactly the same spot and size, the feet touch nothing", ["hanging still, arms slightly out, a surprised look down", "the legs swing to the left", "the legs far to the left, the coat follows", "the legs swing back through the middle, one foot paddling", "the legs swing to the right", "the legs far to the right, the coat follows, a look up", "the legs almost back in the middle"])
+            ("travelling to the right of the picture in the way this character would, as a seamless loop: flying, leaping, gliding, or swinging on a line held in the raised hand. The whole body turned to the right, the pose the same in every frame, the head always the same size, the feet touch nothing. Only the weight moves: both legs and the clothes swing together, a little later than the body, and nobody pedals", ["legs and clothes trailing a little behind, to the left", "the body rises, legs and clothes swing back", "legs and clothes farthest back", "the body at its highest, the legs come forward", "legs and clothes hang straight down", "the legs a little ahead, to the right", "almost back to frame 1"])
         case .doze:
             ("dozing off on both feet, as a seamless loop. Both hands rest on a walking cane in front in every frame", ["eyes closed, head upright, peaceful", "the head begins to sink", "the chin almost on the chest, a tiny round bubble at the nose", "the head at its lowest, the bubble at its largest", "the head comes up a little, the bubble shrinks", "one eye opens a crack, the bubble is gone", "eyes closed again, almost back to frame 1"])
         case .listening:
@@ -388,7 +394,7 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
     // MARK: For an agent
 
     /// Those seen most often come first, so that it is fine to stop early.
-    private static let bySight: [Pose] = [.speaking, .paint, .done, .task, .idea, .news, .good, .mail, .meeting, .gitlab, .leaving, .held, .listening, .noted, .send, .hello, .doze, .strike, .story]
+    private static let bySight: [Pose] = [.speaking, .paint, .done, .task, .idea, .news, .good, .mail, .meeting, .gitlab, .leaving, .held, .listening, .noted, .send, .paste, .hello, .doze, .strike, .story]
 
     /// Everything somebody needs who makes the sheets with an image generator and can work with files on their own.
     static func brief(for poses: [Pose]) -> String {
@@ -427,7 +433,7 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
     // MARK: One prompt for everything
 
     /// All but the idle loop, which comes first anyway. The ones seen most often lead, so that it is fine to stop early.
-    static let set: [Pose] = [.strike, .finisher, .bug, .squash, .guarding, .trouble, .cleared, .reminder, .done, .news, .leaving, .listening, .idea, .task, .story, .noted, .good] + watches.filter { ![.gitlab, .meeting].contains($0) } + [.speaking, .gitlab, .meeting, .paint, .send, .hello, .held, .doze] + festive
+    static let set: [Pose] = [.strike, .finisher, .bug, .squash, .guarding, .trouble, .cleared, .reminder, .done, .news, .leaving, .listening, .idea, .task, .story, .noted, .good] + watches.filter { ![.gitlab, .meeting].contains($0) } + [.speaking, .gitlab, .meeting, .paint, .send, .paste, .hello, .held, .doze] + festive
 
     /// The action in one line.
     private var brief: String {
@@ -436,8 +442,9 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
         case .speaking: "talks to the viewer, the mouth opens and closes in clearly different shapes, one hand gestures along, loops smoothly from frame 7 back to 1"
         case .paint: "sweeps a wide paintbrush over the head to the right and back, a dark blue stroke follows it, then lowers the brush and points up"
         case .send: "folds a sheet of paper into a small plane, aims and throws it up to the right, looks after it"
+        case .paste: "sends a small sheet of paper to the right in one quick move with its own signature power or tool, a small burst where it lands"
         case .hello: "looks up from a daydream, smiles, waves and bows a little"
-        case .held: "hangs in the air by the back of the collar, the head always at the same spot, the legs swing from side to side, loops smoothly from frame 7 back to 1"
+        case .held: "travels to the right in its own way (flies, leaps, glides or swings on a line), the same pose throughout, both legs and the clothes swing together a little late, nobody pedals, loops smoothly from frame 7 back to 1"
         case .doze: "both hands on a walking cane, dozes off standing up, the head sinks and comes back up, a small bubble at the nose grows and shrinks, loops smoothly from frame 7 back to 1"
         case .listening: "a hand cupped behind the ear in every frame, nods slowly, loops smoothly from frame 7 back to 1"
         case .idea: "looks up, raises a finger, a light bulb lights up above the head"

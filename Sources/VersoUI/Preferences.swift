@@ -40,6 +40,9 @@ struct Persona: Codable, Equatable, Identifiable {
         return inward && fromSheet ? onRight != reversed : reversed
     }
 
+    /// On the way he looks ahead, whether or not he looks into the screen at rest. A picture that isn't a sheet stays as it is.
+    func turned(goingLeft: Bool) -> Bool { turned(onRight: goingLeft, inward: true) }
+
     var id: String { name }
     var files: [String] { [file].compactMap { $0 } + poses.values }
 

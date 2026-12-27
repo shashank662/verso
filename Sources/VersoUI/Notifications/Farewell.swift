@@ -19,6 +19,7 @@ struct Farewell: Equatable {
         case .blueBolt: self.init(.bolt, [0x64ECFF, 0xFFD34E, 0x86BCFF])
         case .bolt: self.init(.bolt, [0x8CB9FF, 0xCAFCFF, 0x458AF9])
         case .ring: self.init(.ring, [0xFFD257, 0xFF8427, 0xFFAD43])
+        case .blueRing: self.init(.ring, [0x5CC8F0, 0xB235F7, 0xE4F8FF])
         case .wing: self.init(.wing, [0x343447, 0x52587D, 0x1C2031])
         case .star: self.init(.star, [0x4381E5, 0xF5F5FA, 0xED4557])
         case .chip: self.init(.chip, [0x89D45A, 0x53A852, 0xAC8BD8])

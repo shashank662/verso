@@ -99,6 +99,8 @@ final class ClipPanel: FloatingPanel {
 final class ClipWindow {
     let desk: NotebookDesk
     var paster: Paster
+    /// The keys are on their way to the other app.
+    @ObservationIgnored var onPasted: () -> Void = {}
     private let testing: Bool
     private(set) var panel: ClipPanel?
     private(set) var notice: FloatingPanel?
@@ -475,7 +477,7 @@ final class ClipWindow {
             }
             guard session == self.session, desk.present() else { return }
             switch outcome {
-            case .pasted: break
+            case .pasted: onPasted()
             case .permission: show("Copied. Press ⌘V, or let Verso paste for you…", permission: true)
             case .stopped(let reason): show(reason)
             case .cancelled: show(switched ? "Copied. The front app changed." : "The clipboard changed. Try again.")

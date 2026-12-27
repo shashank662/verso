@@ -1,6 +1,6 @@
 # Characters
 
-Verso comes with a spider. The [build with more characters](../README.md#to-build-it-yourself) also includes 13 looks. Right-click the figure and pick one under **Character**. A usable folder on your Mac takes precedence over a bundled look with the same name. Removing an imported copy makes the default available again.
+Verso comes with a spider. The [build with more characters](../README.md#to-build-it-yourself) also includes 14 looks. Right-click the figure and pick one under **Character**. A usable folder on your Mac takes precedence over a bundled look with the same name. Removing an imported copy makes the default available again.
 
 Verso mirrors characters from sheets on the right half of the screen so they look towards the middle. Leave text out of the pictures or it will read backwards. If your character was drawn facing left, click **Turn around** under **Icon** in Settings.
 
@@ -12,9 +12,9 @@ In Settings, choose the first theme to follow the figure, or use its menu to kee
 { "colours": { "ground": "#3B0D0D", "accent": "#F2C02A" }, "farewell": "flare", "carry": "suit" }
 ```
 
-Every field is optional. Use six hex digits per colour. Missing or invalid fields take their defaults from [Characters.json](../Support/Characters.json) by original name, then from the picture. Keep the file within 4 KiB. For the traces of a dismissed bubble, choose `leaf`, `flare`, `web`, `bolt`, `goldBolt`, `blueBolt`, `ring`, `wing`, `star`, `goldStar`, `chip`, `drop`, `cut` or `gem`.
+Every field is optional. Use six hex digits per colour. Missing or invalid fields take their defaults from [Characters.json](../Support/Characters.json) by original name, then from the picture. Keep the file within 4 KiB. For the traces of a dismissed bubble, choose `leaf`, `flare`, `web`, `bolt`, `goldBolt`, `blueBolt`, `ring`, `blueRing`, `wing`, `star`, `goldStar`, `chip`, `drop`, `cut` or `gem`.
 
-Characters normally `swing`. With `"carry": "suit"`, the figure faces the direction of flight during a drag or throw and keeps its last heading while hovering. Draw the `held` pose facing right so the back jet trails behind.
+While you drag or throw a character it looks where it is going, and it turns into the screen again once it has landed. The `held` animation only plays on the way: held still, the character stands as usual. Draw it moving to the right. Characters normally lean into the movement. With `"carry": "suit"` they bank like an aircraft, with a jet at their back.
 
 ## Make your own
 
@@ -85,7 +85,7 @@ SHEETS
 31 paint: sweeps a wide brush over the head, a dark blue stroke follows
 32 send: folds a paper plane, throws it up to the right
 33 hello: notices me, smiles, waves
-34 held LOOP: hangs by the collar, head always at the same spot, legs swing
+34 held LOOP: travels to the RIGHT in the way this character would (swings on a line, flies, leaps or glides), same pose throughout, both legs swing together a little and late, nobody pedals
 35 doze LOOP: asleep standing, head sinks and rises, bubble at the nose
 36 christmas: red hat, shakes a present, golden stars burst out
 37 newyear: party popper, confetti, raises a glass
@@ -97,6 +97,7 @@ SHEETS
 43 ganesh: marigold garland, tosses petals, offers white modak
 44 dussehra: shoots a glowing arrow up, golden sparks rain
 45 diwali: lights a clay lamp, swings a sparkler, palms together
+46 paste: sends a small white sheet of paper to the RIGHT in one quick move with its own power or tool, a small burst where it lands
 ```
 
 ## What the words mean
@@ -111,12 +112,14 @@ SHEETS
 | price, site, page, json, feed, mail, gitlab, meeting, command, file, hook | An alert from that kind of watch |
 | guarding | You add a watch |
 | leaving, hello, doze, held | The end of the day, you are back, nobody is around, you drag it |
-| paint, send | It has something to say and draws the balloon for it, or it sends something to your phone |
+| paint, send, paste | It has something to say and draws the balloon for it, it sends something to your phone, or you pasted from the clipboard window |
 | christmas, newyear, sankranti, flag, holi, eid, rakhi, ganesh, dussehra, diwali | That day. `flag` is for Republic Day and Independence Day. Unless you add a resting sheet, the last calm picture of each is what your character wears from three days before, so keep the hat on until the end |
 
 Seven drawings are enough for a move. On Macs that support it, your Mac draws the pictures in between, even for the small gesture that goes with a notification on a special day.
 
 If you make your own animated `held.png`, Verso normally matches the eyes to the idle sheet to keep the character the same size. For a centered side view with flames below the feet, you can set the PNG Description to `Verso boots 0.84` if the soles are 84% of the way down the visible drawing in frame one. Measure from the top of the head to the end of the flames, ignoring transparent margins. Verso accepts fractions from 0.65 to 1.
+
+For somebody who hangs from a rope or lies in the air, `Verso stands 0.7 0.4 0.1` in the same place says it all. It only works for an animated picture, because a sheet is cut up on the way in: standing, he would be 70% as tall as the first drawing, with his feet 40% from its left edge and 10% above its lower edge (a minus sign for below).
 
 No animation is ever shown for longer than about three seconds, whatever its file says.
 

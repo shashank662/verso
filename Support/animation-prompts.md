@@ -61,19 +61,20 @@ SHEETS
 29 Meeting notes: writes quickly into a small notebook with a quill, tears out the page and hands it to the viewer
 30 Painting his words: sweeps a wide paintbrush over the head to the right and back, a dark blue stroke follows it, then lowers the brush and points up
 31 Sent to iPhone: folds a sheet of paper into a small plane, aims and throws it up to the right, looks after it
-32 You’re back: looks up from a daydream, smiles, waves and bows a little
-33 Being carried: hangs in the air by the back of the collar, the head always at the same spot, the legs swing from side to side, loops smoothly from frame 7 back to 1
-34 Nobody around: both hands on a walking cane, dozes off standing up, the head sinks and comes back up, a small bubble at the nose grows and shrinks, loops smoothly from frame 7 back to 1
-35 Christmas: puts on a red hat with a white bobble, holds up a small present with a golden ribbon, shakes it next to the ear, the lid flies off and golden stars burst out, bows with the hat still on
-36 New Year: pulls the string of a golden party popper with eyes shut tight, streamers and confetti shoot up, looks up in delight, raises a glass to the viewer
-37 Makar Sankranti: throws up a small red and yellow diamond kite, leans back with both hands on the string, the kite swings left, then right, winds the string onto a wooden spool
-38 Flag of India: unrolls a small flag of India on a short pole, saffron on top, white with a small navy blue wheel, dark green #0B6623 at the bottom, it waves, a crisp salute, a proud smile
-39 Holi: throws a handful of pink powder into the air, clouds of pink, yellow and blue, a splash hits the shoulder, laughs with spots of colour on face and coat
-40 Raksha Bandhan: a red and gold thread is tied around the wrist, its golden flower shines, holds the wrist up proudly, offers a small box of sweets
-41 Ganesh Chaturthi: a garland of orange marigolds around the neck, tosses petals into the air, palms pressed together with the head bowed, offers a brass plate of small white dumplings
-42 Dussehra: lays an arrow on a wooden bow, its tip glows, shoots it up out of sight, golden sparks rain down, a satisfied nod
-43 Diwali: lights a small clay lamp on the open palm, sets it down next to two others, swings a sparkler that draws a ring of golden stars, palms pressed together between the lamps
-44 Eid: lights a small brass lantern, holds it high, a golden crescent moon and stars appear above, a hand on the chest and a slight bow
+32 Pasted: sends a small sheet of paper to the right in one quick move with its own signature power or tool, a small burst where it lands
+33 You’re back: looks up from a daydream, smiles, waves and bows a little
+34 Being carried: travels to the right in its own way (flies, leaps, glides or swings on a line), the same pose throughout, both legs and the clothes swing together a little late, nobody pedals, loops smoothly from frame 7 back to 1
+35 Nobody around: both hands on a walking cane, dozes off standing up, the head sinks and comes back up, a small bubble at the nose grows and shrinks, loops smoothly from frame 7 back to 1
+36 Christmas: puts on a red hat with a white bobble, holds up a small present with a golden ribbon, shakes it next to the ear, the lid flies off and golden stars burst out, bows with the hat still on
+37 New Year: pulls the string of a golden party popper with eyes shut tight, streamers and confetti shoot up, looks up in delight, raises a glass to the viewer
+38 Makar Sankranti: throws up a small red and yellow diamond kite, leans back with both hands on the string, the kite swings left, then right, winds the string onto a wooden spool
+39 Flag of India: unrolls a small flag of India on a short pole, saffron on top, white with a small navy blue wheel, dark green #0B6623 at the bottom, it waves, a crisp salute, a proud smile
+40 Holi: throws a handful of pink powder into the air, clouds of pink, yellow and blue, a splash hits the shoulder, laughs with spots of colour on face and coat
+41 Raksha Bandhan: a red and gold thread is tied around the wrist, its golden flower shines, holds the wrist up proudly, offers a small box of sweets
+42 Ganesh Chaturthi: a garland of orange marigolds around the neck, tosses petals into the air, palms pressed together with the head bowed, offers a brass plate of small white dumplings
+43 Dussehra: lays an arrow on a wooden bow, its tip glows, shoots it up out of sight, golden sparks rain down, a satisfied nod
+44 Diwali: lights a small clay lamp on the open palm, sets it down next to two others, swings a sparkler that draws a ring of golden stars, palms pressed together between the lamps
+45 Eid: lights a small brass lantern, holds it high, a golden crescent moon and stars appear above, a hand on the chest and a slight bow
 ```
 
 If one frame is off, say so: "3 again, frame 5 has a third arm".
@@ -406,6 +407,30 @@ Frames:
 7. one hand shading the eyes, smiling after it, the plane is gone
 ```
 
+### Pasted
+
+```
+Using exactly the character in the picture, make one sprite sheet for a short animation: putting a small sheet of paper where it belongs, quickly and with this character's own signature power or tool.
+
+- Wide image, 2048 x 1024: 4 columns by 2 rows of equal cells. No lines, numbers or text.
+- 7 frames, left to right, top to bottom. The 8th cell, bottom right, stays empty: only background.
+- Same face, hair, outfit, colours and outlines in every frame. Whole body visible and always the same size, about 60% of the cell height, so there is room for props and jumps. The feet stay on the same spot unless the action jumps.
+- Turned slightly to the RIGHT of the picture. Whatever the character holds, uses or fights is on that side.
+- Nothing crosses into the next cell.
+- Modern 2D cartoon, clean outlines, flat colours with one soft shadow tone, as in the picture. No pixel art, no 3D, no blur.
+- Slashes, sparks, smoke and light are solid shapes with crisp edges, never see-through.
+- Background: one flat pure green #00FF00, no ground shadow. Use that green nowhere else.
+
+Frames:
+1. neutral, a small white sheet of paper appears at one side
+2. getting ready, the signature power or tool gathers
+3. it takes hold of the sheet
+4. the sheet races to the right
+5. the sheet is in place on the right with a small burst in this character's own style
+6. the burst is fading, a satisfied look
+7. neutral, nothing left in the air
+```
+
 ### You’re back
 
 ```
@@ -433,7 +458,7 @@ Frames:
 ### Being carried
 
 ```
-Using exactly the character in the picture, make one sprite sheet for a short animation: being carried through the air, as a seamless loop. In every frame the figure hangs by the back of its collar, as if held by an invisible hand: the head stays at exactly the same spot and size, the feet touch nothing.
+Using exactly the character in the picture, make one sprite sheet for a short animation: travelling to the right of the picture in the way this character would, as a seamless loop: flying, leaping, gliding, or swinging on a line held in the raised hand. The whole body turned to the right, the pose the same in every frame, the head always the same size, the feet touch nothing. Only the weight moves: both legs and the clothes swing together, a little later than the body, and nobody pedals.
 
 - Wide image, 2048 x 1024: 4 columns by 2 rows of equal cells. No lines, numbers or text.
 - 7 frames, left to right, top to bottom. The 8th cell, bottom right, stays empty: only background.
@@ -445,13 +470,13 @@ Using exactly the character in the picture, make one sprite sheet for a short an
 - Background: one flat pure green #00FF00, no ground shadow. Use that green nowhere else.
 
 Frames:
-1. hanging still, arms slightly out, a surprised look down
-2. the legs swing to the left
-3. the legs far to the left, the coat follows
-4. the legs swing back through the middle, one foot paddling
-5. the legs swing to the right
-6. the legs far to the right, the coat follows, a look up
-7. the legs almost back in the middle
+1. legs and clothes trailing a little behind, to the left
+2. the body rises, legs and clothes swing back
+3. legs and clothes farthest back
+4. the body at its highest, the legs come forward
+5. legs and clothes hang straight down
+6. the legs a little ahead, to the right
+7. almost back to frame 1
 ```
 
 ### Nobody around
