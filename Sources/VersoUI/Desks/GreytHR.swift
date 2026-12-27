@@ -221,6 +221,12 @@ enum PortalProblem: Error {
         """#
     }
 
+    /// Earlier versions left the rules behind, with the company's address in them. This doesn't start WebKit for everybody.
+    static func forgetOldRules(in library: URL = .libraryDirectory, app: String? = Bundle.main.bundleIdentifier) {
+        guard let app else { return }
+        try? FileManager.default.removeItem(at: library.appending(path: "WebKit/\(app)/ContentRuleLists/ContentRuleList-VersoDaysOff"))
+    }
+
     static func rules(for company: URL) async throws -> WKContentRuleList {
         let store = WKContentRuleListStore.default(), name = "VersoDaysOff"
         let list = try await store?.compileContentRuleList(forIdentifier: name, encodedContentRuleList: contentRules(for: company))

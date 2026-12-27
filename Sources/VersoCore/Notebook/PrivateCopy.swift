@@ -46,10 +46,16 @@ extension Copied {
         return false
     }
 
+    /// Thirteen groups of four, or all of it in one piece.
+    private static let recoveryCodes = try? NSRegularExpression(pattern: #"(?<![A-Za-z0-9])(?:(?:[A-Za-z0-9]{4}[\s-]{1,2}){12}[A-Za-z0-9]{4}|[A-Za-z0-9]{52})(?![A-Za-z0-9])"#)
+
     static func containsSecret(_ text: String) -> Bool {
         guard let secrets else { return true }
-        // Verso's own, copied again from wherever it was put.
-        if text.utf8.count < 200, RecoveryCode(text) != nil { return true }
+        // Verso's own, copied again from wherever it was put, with or without a line about what it is.
+        let whole = NSRange(text.startIndex..., in: text)
+        for found in recoveryCodes?.matches(in: text, range: whole) ?? [] {
+            if let range = Range(found.range, in: text), RecoveryCode(String(text[range])) != nil { return true }
+        }
         return secrets.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
     }
 }

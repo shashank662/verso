@@ -296,7 +296,7 @@ enum ClipSource: String, CaseIterable, Identifiable, Sendable {
             FROM ZITEMENTITY s JOIN ZITEMDATAENTITY d ON d.ZITEM = s.Z_PK LEFT JOIN ZLISTENTITY l ON l.Z_PK = s.ZLIST
             LEFT JOIN ZAPPLICATIONENTITY a ON a.Z_PK = s.ZSOURCEAPPLICATION
             WHERE \(mine)
-            ORDER BY 1 DESC, CASE WHEN l.ZRAWTYPE = 2 THEN l.Z_PK END, CASE WHEN l.ZRAWTYPE = 2 THEN s.ZDISPLAYORDERINPINBOARD END, 2 DESC LIMIT 3000
+            ORDER BY 1 DESC, CASE WHEN l.ZRAWTYPE = 2 THEN l.Z_PK END, CASE WHEN l.ZRAWTYPE = 2 THEN s.ZDISPLAYORDERINPINBOARD END, 2 DESC, d.rowid LIMIT 3000
             """) { (isPinned: $0.bool(0), time: $0.double(1), name: $0.text(2), app: $0.text(3), id: $0.int(4)) }
         let extra = place.deletingLastPathComponent().appending(path: ".db_SUPPORT/_EXTERNAL_DATA")
         var seen = 0, understood = 0

@@ -22,7 +22,10 @@ struct PrivateCopyTests {
 
     @Test func versoKnowsItsOwnRecoveryCode() {
         let code = RecoveryCode.new().text
-        for copy in [code, "  " + code.lowercased() + "\n", code.replacingOccurrences(of: "-", with: " ")] { #expect(Copied.isPrivate(copy, patterns: [])) }
+        for copy in [code, "  " + code.lowercased() + "\n", code.replacingOccurrences(of: "-", with: " "), code.replacingOccurrences(of: "-", with: ""),
+                     "Verso recovery code: " + code, "Verso\n" + code + "\nKeep it safe.", code + "."] { #expect(Copied.isPrivate(copy, patterns: []), "\(copy)") }
+        // Fifty-two letters, but words
+        #expect(!Copied.isPrivate("remind Peter to bring the red tickets for the meeting on Friday", patterns: []))
     }
 
     @Test func harmlessLookalikes() {

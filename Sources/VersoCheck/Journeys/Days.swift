@@ -345,7 +345,7 @@ extension Drive {
         prefs.dressesUp = true
     }
 
-    private static func drawRest(to url: URL, fault: String = "") throws {
+    static func drawRest(to url: URL, fault: String = "") throws {
         let pen = CGContext(data: nil, width: 1200, height: 600, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         pen.setFillColor(CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1))
         pen.fill(CGRect(x: 0, y: 0, width: 1200, height: 600))

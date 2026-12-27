@@ -149,6 +149,7 @@ public final class Controller {
             playSound = { NSSound(named: $0)?.play() }
             model.calendars.source = SystemCalendars()
             model.daysOff.source = GreytHR()
+            GreytHR.forgetOldRules()
             lockScreen.lift = { SkyLight.shared?.lift($0) == true }
         }
     }
@@ -866,7 +867,7 @@ public final class Controller {
     private func loadCarry() {
         carry = nil
         // Whatever he was doing stops when somebody takes hold of him.
-        if prefs.poses[Pose.held.rawValue] != nil { iconWindow.endPerformance() }
+        if isChangingOver || prefs.poses[Pose.held.rawValue] != nil { farewell?.cancel(); iconWindow.endPerformance() }
         perform([.held], else: nil)
     }
 
@@ -1051,6 +1052,7 @@ public final class Controller {
             guard let loaded else {
                 iconWindow.icon.showMascot()
                 shownFile = nil
+                iconWindow.face(false, animated: false)
                 faceIcon(animated: false)
                 useIconAccent(nil)
                 arrive(nil)
@@ -1062,7 +1064,7 @@ public final class Controller {
             restingJob = rest
             planMoves()
             faceIcon(animated: false)
-            arrive(entrance)
+            arrive(size == prefs.iconSize ? entrance : nil)
             fitBubble()
             useIconAccent(loaded.accent)
             if size != prefs.iconSize { return loadIcon() }
@@ -1327,7 +1329,12 @@ public final class Controller {
         }
         actLoad?.cancel()
         actLoad = Task { [weak self] in
-            await next?.value
+            var waited = next
+            while let load = waited {
+                await load.value
+                guard let self, !Task.isCancelled else { return }
+                waited = shownFile != prefs.iconFile && iconLoad != load ? iconLoad : nil
+            }
             guard let (job, stance, size) = self?.footing(for: pose), !Task.isCancelled else { return }
             // Read when needed instead of kept in memory: these moments are rare.
             let act = await IconLoader.decode { () -> Act? in

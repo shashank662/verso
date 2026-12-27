@@ -26,17 +26,7 @@ struct Crossing: Sendable {
     static func arriving(_ act: Act) -> Crossing {
         // A film ends with the way back to the figure at rest, which is what stands there next.
         let film = act.smooth.map { film in film.frames(film.timeline.first.filter { $0.picture.from >= 1 } + film.timeline.end) }
-        let frames = film ?? act.frames
-        // One that somebody brought along can go on for long. It keeps its own pace, and the landing ends it.
-        guard frames.length > 2 * entrance else { return Crossing(act: act.showing(frames, for: entrance), leaves: false) }
-        var shown = [Double]()
-        for seconds in act.frames.durations {
-            let left = entrance - shown.reduce(0, +)
-            if left <= 0 { break }
-            shown.append(min(seconds, left))
-        }
-        let start = IconFrames(images: Array(act.frames.images.prefix(shown.count)), durations: shown, scale: act.frames.scale)
-        return Crossing(act: act.showing(start, for: entrance), leaves: false)
+        return Crossing(act: act.showing(film ?? act.frames, for: entrance), leaves: false)
     }
 
     struct Key: Equatable { var at, x, y, size, stretch, opacity: Double }
@@ -86,7 +76,18 @@ struct Crossing: Sendable {
 
 extension Act {
     /// Other drawings of the same figure, over after exactly this long.
-    fileprivate func showing(_ frames: IconFrames, for seconds: Double) -> Act {
+    fileprivate func showing(_ drawings: IconFrames, for seconds: Double) -> Act {
+        var frames = drawings
+        // One that somebody brought along can go on for long. It keeps its own pace and is only shown in part.
+        if frames.length > 2 * seconds {
+            var shown = [Double]()
+            for each in frames.durations {
+                let left = seconds - shown.reduce(0, +)
+                if left <= 0 { break }
+                shown.append(min(each, left))
+            }
+            frames = IconFrames(images: Array(frames.images.prefix(shown.count)), durations: shown, scale: frames.scale)
+        }
         let pace = frames.length > 0 ? seconds / frames.length : 1
         let paced = IconFrames(images: frames.images, durations: frames.durations.map { $0 * pace }, scale: frames.scale)
         return Act(frames: paced, frame: frame, stance: stance, body: nil, isOneWay: isOneWay)

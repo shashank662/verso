@@ -108,21 +108,20 @@ extension Drive {
             guard picker.rows.indices.contains(row), let frame = hands.find(picker.rows[row].spoken(at: row, of: picker.rows.count))?.frame else { return expect(false, "row \(row) is in sight") }
             place = CGPoint(x: frame.midX + dx, y: frame.midY)
             hands.mouse(.mouseMoved, panel.convertPoint(fromScreen: place))
-            await pause(120)
         }
         let kept = picker.selected
         picker.point(at: kept + 1, picker.rows[kept + 1].id)
         expect(picker.selected == kept, "a pointer that lies still chooses nothing")
         await hover(kept - 1)
-        expect(picker.selected == kept - 1 && picker.isPointed, "pointing chooses", "\(picker.selected) instead of \(kept - 1)")
+        await eventually("pointing chooses") { picker.selected == kept - 1 && picker.isPointed }
         await hover(kept - 3)
-        expect(picker.selected == kept - 3, "and follows the pointer")
+        await eventually("and follows the pointer") { picker.selected == kept - 3 }
         await hands.press("\u{f701}", code: 125)
         expect(picker.selected == kept - 2 && !picker.isPointed, "the arrow keys go on from there")
         picker.point(at: kept - 3, picker.rows[kept - 3].id)
         expect(picker.selected == kept - 2, "and the resting pointer doesn’t take it back")
         await hover(kept - 3, dx: 30)
-        expect(picker.selected == kept - 3, "until it is moved again")
+        await eventually("until it is moved again") { picker.selected == kept - 3 }
         await hands.type("meetign")
         await eventually("typo finds a copy") { picker.current?.id == .clip(latest.id) && picker.correction != nil }
         try await look("search")
