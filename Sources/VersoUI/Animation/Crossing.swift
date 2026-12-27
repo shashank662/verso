@@ -17,7 +17,7 @@ struct Crossing: Sendable {
     /// Nobody checks a watch before making room for somebody else: it starts with the wave. The script has it in the third
     /// of seven pictures, and a finer sheet has it at the same moment. Any other animation is played whole.
     static func leaving(_ act: Act) -> Crossing {
-        let count = act.frames.images.count, skipped = [7, 8, 15, 16].contains(count) ? count * 2 / 7 : 0
+        let count = act.frames.images.count, skipped = [7, 8, 14, 15, 16].contains(count) ? count * 2 / 7 : 0
         let frames = act.smooth.map { film in film.frames(film.timeline.first.filter { $0.picture.from > skipped }) }
             ?? IconFrames(images: Array(act.frames.images[skipped...]), durations: Array(act.frames.durations[skipped...]), scale: act.frames.scale)
         return Crossing(act: act.showing(frames, for: goodbye), leaves: true, isDrawn: frames.isAnimated)
@@ -26,7 +26,7 @@ struct Crossing: Sendable {
     static func arriving(_ act: Act) -> Crossing {
         // A film ends with the way back to the figure at rest, which is what stands there next.
         let film = act.smooth.map { film in film.frames(film.timeline.first.filter { $0.picture.from >= 1 } + film.timeline.end) }
-        return Crossing(act: act.showing(film ?? act.frames, for: entrance), leaves: false)
+        return Crossing(act: act.showing(film ?? act.frames, for: entrance, cut: true), leaves: false)
     }
 
     struct Key: Equatable { var at, x, y, size, stretch, opacity: Double }
@@ -76,10 +76,11 @@ struct Crossing: Sendable {
 
 extension Act {
     /// Other drawings of the same figure, over after exactly this long.
-    fileprivate func showing(_ drawings: IconFrames, for seconds: Double) -> Act {
+    fileprivate func showing(_ drawings: IconFrames, for seconds: Double, cut: Bool = false) -> Act {
         var frames = drawings
-        // One that somebody brought along can go on for long. It keeps its own pace and is only shown in part.
-        if frames.length > 2 * seconds {
+        // A loop that somebody brought along can go on for long. It keeps its own pace, and the landing ends it. A goodbye is never
+        // cut: at its end he leaves.
+        if cut, frames.length > 2 * seconds {
             var shown = [Double]()
             for each in frames.durations {
                 let left = seconds - shown.reduce(0, +)

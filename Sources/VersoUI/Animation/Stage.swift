@@ -218,9 +218,10 @@ final class Stage: FloatingPanel {
         turn.position = CGPoint(x: 0, y: -place.height / 2)
         face(like: icon, act, animated: false)
         put(act)
-        picture.contents = act.frames.images.last
+        picture.contents = act.frames.images.first
         if let drawings = act.frames.animation() {
             drawings.repeatCount = 1
+            drawings.fillMode = .forwards
             picture.add(drawings, forKey: "act")
         }
         for (key, animation) in zip(["body", "fade"], crossing.animations(foot: act.foot, height: act.stance.height)) { picture.add(animation, forKey: key) }

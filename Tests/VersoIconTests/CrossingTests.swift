@@ -17,7 +17,7 @@ struct CrossingTests {
                    smooth: film ? Film(timeline: line, pictures: pictures) : nil)
     }
 
-    @Test(arguments: [(7, 2), (8, 2), (15, 4), (16, 4), (3, 0), (30, 0)]) func theGoodbyeStartsWithTheWave(count: Int, skipped: Int) {
+    @Test(arguments: [(7, 2), (8, 2), (14, 4), (15, 4), (16, 4), (3, 0), (30, 0)]) func theGoodbyeStartsWithTheWave(count: Int, skipped: Int) {
         for film in [false, true] {
             let whole = act(count, film: film, each: 0.09), way = Crossing.leaving(whole)
             // Pictures number zero, the figure at rest, must not come back at the end.
@@ -27,6 +27,15 @@ struct CrossingTests {
         }
     }
 
+    /// The character pack: fourteen drawings, 3.04 seconds, and he sets off in the ninth.
+    @Test func thePackLeavesToTheEnd() {
+        let times = [0.26, 0.24, 0.3, 0.22, 0.24, 0.2, 0.16, 0.16, 0.16, 0.16, 0.16, 0.16, 0.2, 0.42], usual = act(14)
+        let whole = Act(frames: IconFrames(images: usual.frames.images, durations: times, scale: 2), frame: usual.frame, stance: usual.stance, body: nil, isOneWay: false)
+        let shown = Crossing.leaving(whole).act.frames
+        #expect(shown.images.count == 10 && zip(shown.images, usual.frames.images[4...]).allSatisfy { $0 === $1 })
+        #expect(abs(shown.length - Crossing.goodbye) < 0.001)
+    }
+
     @Test func theEntranceEndsAtRest() {
         let whole = act(7, film: true, each: 0.15), way = Crossing.arriving(whole)
         #expect(way.act.frames.images.last === whole.smooth!.pictures[.init(0)])
@@ -34,13 +43,12 @@ struct CrossingTests {
         #expect(Crossing.goodbye + Crossing.entrance <= Pose.longest)
     }
 
-    @Test(arguments: [false, true]) func aLongWayKeepsItsPace(film: Bool) {
+    @Test(arguments: [false, true]) func aLongLoopKeepsItsPace(film: Bool) {
         let whole = act(20, film: film), own = film ? whole.smooth!.frames(whole.smooth!.timeline.first.filter { $0.picture.from >= 1 }) : whole.frames
-        for way in [Crossing.arriving(whole), .leaving(act(20, film: film))] {
-            let shown = way.act.frames
-            #expect(zip(shown.durations.dropLast(), own.durations).allSatisfy { abs($0 - $1) < 0.001 }, "\(shown.durations)")
-            #expect(shown.images.count < own.images.count / 3 && abs(shown.length - way.seconds) < 0.001)
-        }
+        let shown = Crossing.arriving(whole).act.frames
+        #expect(zip(shown.durations.dropLast(), own.durations).allSatisfy { abs($0 - $1) < 0.001 }, "\(shown.durations)")
+        #expect(shown.images.count < own.images.count / 3 && abs(shown.length - Crossing.entrance) < 0.001)
+        #expect(Crossing.leaving(whole).act.frames.images.last === whole.frames.images.last || film, "a goodbye is played to its end")
     }
 
     @Test func everybodyIsGoneAndThenInPlace() {
