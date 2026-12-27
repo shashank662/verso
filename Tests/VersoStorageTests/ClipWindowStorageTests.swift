@@ -77,8 +77,11 @@ import Testing
         #expect(try store.block(1)?.body == "older" && store.block(1)?.pinName == "")
         let rich = CopyFormats(rtf: Data("formatted".utf8), html: Data("<b>word</b>".utf8))
         let copy = try await clips.add(text: "ordinary", bundleID: "test.writer", formats: rich)
-        try await clips.delete(copy.id)
-        #expect(try await clips.undoDelete(copy.id))
+        let (wait, release) = AsyncStream<Void>.makeStream()
+        defer { release.finish() }
+        clips.waitForUndo = { for await _ in wait { break } }
+        try await clips.delete(copy.id, now: copy.createdAt)
+        #expect(try await clips.undoDelete(copy.id, now: copy.createdAt + 1))
         #expect(try await clips.clip(copy.id)?.formats == rich)
         let id = try await store.pin(copy, from: clips)
         try store.namePin(id, "Lighthouse")
