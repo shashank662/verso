@@ -1067,3 +1067,28 @@ extension NotebookDeskTests {
         #expect(window.current?.title == "Example")
     }
 }
+
+extension NotebookDeskTests {
+    @Test func assignmentCannotSurviveFailedClickOrMorePins() async throws {
+        let clips = try #require(desk.clips)
+        desk.change { $0.enabled = true }
+        let url = home.root.appending(path: "missing.txt")
+        let id = try await store.pin(clips.add(text: "missing.txt", formats: .init(files: [url])), from: clips)
+        let window = ClipWindow(desk, testing: true)
+        defer { window.close() }
+        window.begin()
+        await window.load()
+        #expect(window.key(40, "k", .option))
+        window.choose(window.selected, [])
+        await window.action?.value
+        #expect(window.message?.contains("missing") == true)
+        #expect(!window.key(11, "b", []))
+        #expect(try store.block(id)?.pinKey == "")
+        for i in 1...99 { try store.addBlock(to: nil, body: "Pin \(i)") }
+        await window.load()
+        #expect(window.hasMorePins && window.key(40, "k", .option))
+        window.morePins()
+        #expect(window.message == "All pins are shown.")
+        #expect(!window.key(8, "c", []))
+    }
+}

@@ -123,7 +123,11 @@ final class ClipWindow {
     var command = false
     var first = 0
     var preview = false { didSet { if preview != oldValue { endAssignment() } } }
-    var message: String?
+    private var feedback: String?
+    var message: String? {
+        get { assigning?.prompt ?? feedback }
+        set { assigning = nil; feedback = newValue }
+    }
     private(set) var rows: [ClipRow] = []
     private(set) var selected = 0 { didSet { if selected != oldValue { endAssignment() } } }
     private(set) var loaded: String?
@@ -132,7 +136,7 @@ final class ClipWindow {
     private static let undoHint = "Deleted   ⌘Z Undo"
     @ObservationIgnored private var expiry: Task<Void, Never>?
     private var busy = false
-    private var assigning: Int?
+    private var assigning: (id: Int, prompt: String)?
     private(set) var shortcuts: Store.Shortcuts = [:]
     private(set) var hasMorePins = false
     private static let portion = 100
@@ -241,7 +245,6 @@ final class ClipWindow {
         follow = nil
         hasMorePins = false
         shortcuts = [:]
-        assigning = nil
     }
 
     func close() {
@@ -257,6 +260,7 @@ final class ClipWindow {
     }
 
     func morePins() {
+        endAssignment()
         guard hasMorePins, open, query.isEmpty, desk.present() else { return }
         do {
             let offset = rows.prefix(while: { $0.pinned }).count
@@ -312,7 +316,7 @@ final class ClipWindow {
             selected = index ?? (neighbour ? max(0, min(selected, rows.count - 1)) : start)
             if text != loaded { first = 0 }
             loaded = text
-            if let assigning, current?.id != .item(.block(assigning)) || current?.pinned != true { endAssignment() }
+            if let assigning, current?.id != .item(.block(assigning.id)) || current?.pinned != true { endAssignment() }
             correction = spelling
             hasMorePins = more
             if let choice = queuedChoice {
@@ -332,7 +336,6 @@ final class ClipWindow {
 
     private func endAssignment() {
         guard assigning != nil else { return }
-        assigning = nil
         message = nil
     }
 
@@ -342,7 +345,7 @@ final class ClipWindow {
         let mods = flags.intersection([.command, .control, .option, .shift])
         // The Command layer can be Latin even when typing produces a different alphabet.
         let letter = commandLetter ?? character
-        if let id = assigning {
+        if let id = assigning?.id {
             guard !repeating else { return true }
             if code == kVK_Escape {
                 endAssignment()
@@ -357,8 +360,7 @@ final class ClipWindow {
                 message = current?.pinned == true ? "Choose a pinned block." : "Pin it first with ⌘P."
                 return true
             }
-            assigning = id
-            message = "Press a letter for this pin. ⌫ removes it."
+            assigning = (id, "Press a letter for this pin. ⌫ removes it.")
             return true
         }
         if mods.contains(.command), !mods.contains(.control), Block.pinKeys.contains(letter),
@@ -408,9 +410,12 @@ final class ClipWindow {
         guard open, !busy, desk.present() else { return }
         do {
             try desk.store.setPinKey(id, key)
-            assigning = nil
             message = key.isEmpty ? "Shortcut removed" : "Shortcut set to ⌘\(key.uppercased())"
-        } catch { message = (error as? CheckProblem)?.message ?? "Couldn’t save the shortcut. Try again." }
+        } catch {
+            let reason = (error as? CheckProblem)?.message ?? "Couldn’t save the shortcut. Try again."
+            if assigning?.id == id { assigning = (id, reason) }
+            else { message = reason }
+        }
     }
 
     static func number(_ code: Int, _ character: String) -> Int? {
@@ -421,6 +426,7 @@ final class ClipWindow {
     }
 
     private func run(_ work: @escaping @MainActor () async throws -> Void) {
+        endAssignment()
         guard !busy, open, desk.present(), desk.options.enabled else { return }
         busy = true
         message = nil
