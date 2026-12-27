@@ -104,10 +104,13 @@ extension Drive {
         expect(picker.current?.id == .clip(file.id), "file addresses form one row")
         try await look("files")
         // The pointer chooses too, once a hand moves it. Lying still while the list moves under it, it doesn't.
+        let isLocked = Presence.isLocked()
+        if isLocked { print("    the screen is locked, so real pointer events are left out") }
         func hover(_ row: Int, dx: CGFloat = 0) async {
             guard picker.rows.indices.contains(row), let frame = hands.find(picker.rows[row].spoken(at: row, of: picker.rows.count))?.frame else { return expect(false, "row \(row) is in sight") }
             place = CGPoint(x: frame.midX + dx, y: frame.midY)
-            hands.mouse(.mouseMoved, panel.convertPoint(fromScreen: place))
+            // Behind the lock screen no window hears of the pointer. The rest can still be looked at.
+            if isLocked { picker.point(at: row, picker.rows[row].id) } else { hands.mouse(.mouseMoved, panel.convertPoint(fromScreen: place)) }
         }
         let kept = picker.selected
         picker.point(at: kept + 1, picker.rows[kept + 1].id)
