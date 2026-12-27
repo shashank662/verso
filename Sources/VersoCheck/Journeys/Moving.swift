@@ -50,9 +50,10 @@ extension Drive {
             let way = screen.minX + part * screen.width - window.pictureFrame.midX
             await pull(window, by: CGVector(dx: way, dy: 0), steps: 5, letGo: false)
             expect(icon.isHeld && icon.isTurned == (way < 0), "in the hand he looks where he is going", "\(way)")
-            await eventually("he flies on the way or already stands still in the hand") { window.isPerforming || !icon.isUnderway }
             await eventually("held still, he stands") { !window.isPerforming && icon.isHeld && !icon.isAway }
             expect(icon.isTurned == (way < 0), "and still looks the same way")
+            // Let go too early, and it is a throw.
+            await pause(150)
             icon.release(clicks: 1)
             await eventually("put down, he turns into the screen") { !icon.isHeld && !window.isPerforming && icon.isTurned == turned }
         }
@@ -87,7 +88,32 @@ extension Drive {
             expect(Motion.running == 0, "nothing runs while he hangs there")
             for i in 0..<20 { icon.drag(to: CGPoint(x: screen.midX + 30 + Double(i) * 8, y: there.y + 200), at: now); await pause(8) }
             expect(window.isPerforming && !icon.isTurned, "and sets out again with the hand")
-        }
+
+            // Interrupted under a hand that then rests
+            func sweep(_ steps: Int = 25) async { for i in 0..<steps { icon.drag(to: CGPoint(x: screen.midX + 200 - Double(i) * 6, y: there.y + 150), at: now); await pause(8) } }
+            await sweep()
+            expect(window.isPerforming, "(flying)")
+            controller.placeIcon()
+            expect(!window.isPerforming && !icon.isAway, "a change of displays ends the flight, also in a hand")
+            await sweep()
+            icon.press(at: middle(), time: now)
+            expect(!window.isPerforming && !icon.isAway, "so does a second press after a lost release")
+            await sweep()
+            let news = SpeechNote(title: "News", text: "While he is on his way.")
+            controller.perform([.strike], else: nil)
+            await pause(120)
+            await sweep(10)
+            expect(window.isPerforming && icon.travel == .swing, "nothing else takes over on the way", "\(news.title)")
+            controller.become("Dot")
+            await pause(60)
+            await sweep()
+            expect(!window.isPerforming, "somebody new doesn't fly like the one before")
+            controller.become("Blue")
+            icon.release(clicks: 1, at: now)
+            await eventually("(down)") { !icon.isHeld && !window.isPerforming && icon.stance.middle < icon.size * 0.4 }
+            icon.press(at: middle(), time: now)
+            icon.drag(to: CGPoint(x: middle().x + 5, y: middle().y), at: now)
+        } else { print("  – [facing] the display is asleep, so nothing can be said about flying in the hand") }
         icon.drag(to: there, at: now)
         await pause(150)
         icon.release(clicks: 1, at: now)
@@ -126,6 +152,10 @@ extension Drive {
         expect(!window.isPerforming && !icon.isAway, "a hand that catches him stops the flight")
         icon.release(clicks: 1, at: now)
         await eventually("(put down)") { !icon.isHeld && !window.isPerforming }
+        window.setFrameOrigin(CGPoint(x: window.frame.minX, y: screen.midY - 200))
+        icon.fly(to: CGPoint(x: window.pictureFrame.minX + 4, y: window.pictureFrame.minY + 160))
+        expect(icon.goesLeft == nil, "sent straight up later, the old direction is forgotten")
+        await eventually("(up there)") { !icon.isHeld }
         await drop(at: 0.25, turned: false)
 
         func checkFeet(_ pose: Pose) {
@@ -220,6 +250,17 @@ extension Drive {
             suit.face(true, animated: true)
             expect(stage.turn.transform.m11 == 1 && stage.turn.animation(forKey: "turn") == nil, "the suit faces right without folding")
         }
+        // Reversed, he still ends up looking the way he was going.
+        again.prefs.persona.isReversed = true
+        suit.icon.press(at: CGPoint(x: suit.pictureFrame.midX, y: suit.pictureFrame.midY), time: now)
+        let from = CGPoint(x: suit.pictureFrame.midX, y: suit.pictureFrame.midY)
+        for i in 1...30 { suit.icon.drag(to: CGPoint(x: from.x - Double(i) * 8, y: from.y), at: now); await pause(8) }
+        await eventually("(held still)") { !suit.isPerforming }
+        expect(suit.icon.goesLeft == true && !suit.icon.isTurned, "a reversed suit keeps its own direction when it stands still")
+        suit.icon.release(clicks: 1, at: now)
+        await eventually("(landed)") { !suit.icon.isHeld && !suit.isPerforming }
+        again.prefs.persona.isReversed = nil
+        await eventually("(as before)") { suit.icon.turn.animation(forKey: "turn") == nil }
         expect(suit.icon.turn.animation(forKey: "turn") == nil, "landing cannot reveal a half-turned picture")
         again.placeIcon()
         await pause(80)

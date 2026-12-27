@@ -38,7 +38,7 @@ public final class Controller {
 
     /// Never over something he is saying or a voice note, and never while somebody drags him.
     private func actOutPaste() {
-        guard model.notebook.options.actsOutPastes, notes.isEmpty, !voice.isRecording, !iconWindow.icon.isHeld else { return }
+        guard model.notebook.options.actsOutPastes, open.isEmpty, !voice.isRecording, !iconWindow.icon.isHeld else { return }
         perform([.paste], else: .happy)
     }
 
@@ -861,7 +861,7 @@ public final class Controller {
     /// He only flies while he is on the way. Held still, he stands as usual.
     private func showCarry() {
         guard isCarried, let carry else { return }
-        if iconWindow.icon.isUnderway { iconWindow.perform(carry.act, rounds: nil, travel: carry.travel) }
+        if iconWindow.icon.isUnderway, prefs.motion != .never { iconWindow.perform(carry.act, rounds: nil, travel: carry.travel) }
         else if iconWindow.icon.travel != .still { iconWindow.endPerformance() }
     }
 
@@ -1151,6 +1151,8 @@ public final class Controller {
 
     private func showCharacter() {
         actLoad?.cancel(); actLoad = nil
+        // Somebody new doesn't fly like the one before.
+        carry = nil
         iconWindow.endPerformance()
         stopTrying()
         loadIcon()
@@ -1188,6 +1190,7 @@ public final class Controller {
         guard !model.isDressing, !character.poses.isEmpty, prefs.change(character.name, { $0.poses = [:] }) else { return }
         pictures.cancel(character.name, movesOnly: true)
         actLoad?.cancel(); actLoad = nil
+        carry = nil
         iconWindow.endPerformance()
         strippedCharacter = character.name
         model.say("Removed all animations") { [weak self] in
@@ -1212,6 +1215,8 @@ public final class Controller {
         let outfit = telling ? gesture : nil
         guard outfit != nil || !poses.isEmpty else { return }
         if outfit != nil, iconWindow.icon.isHeld || !iconWindow.isVisible { return }
+        // On the way he does nothing else. It would also throw out the flight that is still being read.
+        if isCarried, !previewing, !poses.contains(.held), !poses.contains(.listening) { return }
         wakeUp()
         let pose = outfit == nil ? poses.first { prefs.poses[$0.rawValue] != nil } : nil
         // A hand can carry him across screens even while automatic movement is paused.

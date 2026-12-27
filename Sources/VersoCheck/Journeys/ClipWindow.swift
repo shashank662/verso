@@ -135,6 +135,19 @@ extension Drive {
         await pause(400)
         expect(sent == 3 && !window.isPerforming, "or not, if somebody switches it off")
         desk.change { $0.quietPaste = nil }
+        controller.say(SpeechNote(title: "Ready", text: "Here we go."))
+        await pasteAgain()
+        await pause(400)
+        expect(sent == 4 && !window.isPerforming, "nor over something he is saying")
+        controller.notes.forEach(controller.dismiss)
+        let spot = CGPoint(x: window.pictureFrame.midX, y: window.pictureFrame.midY)
+        window.icon.press(at: spot)
+        window.icon.drag(to: CGPoint(x: spot.x - 20, y: spot.y), at: ProcessInfo.processInfo.systemUptime)
+        controller.clipboard.onPasted()
+        await pause(400)
+        expect(window.icon.isHeld && !window.isPerforming, "nor in somebody's hand")
+        window.icon.release(clicks: 1)
+        await eventually("(put down)") { !window.icon.isHeld }
         sent = 1
         controller.toggleClipboard()
         picker.query = "meeting"

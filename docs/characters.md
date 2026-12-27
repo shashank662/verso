@@ -12,7 +12,7 @@ In Settings, choose the first theme to follow the figure, or use its menu to kee
 { "colours": { "ground": "#3B0D0D", "accent": "#F2C02A" }, "farewell": "flare", "carry": "suit" }
 ```
 
-Every field is optional. Use six hex digits per colour. Missing or invalid fields take their defaults from [Characters.json](../Support/Characters.json) by original name, then from the picture. Keep the file within 4 KiB. For the traces of a dismissed bubble, choose `leaf`, `flare`, `web`, `bolt`, `goldBolt`, `blueBolt`, `ring`, `wing`, `star`, `goldStar`, `chip`, `drop`, `cut` or `gem`.
+Every field is optional. Use six hex digits per colour. Missing or invalid fields take their defaults from [Characters.json](../Support/Characters.json) by original name, then from the picture. Keep the file within 4 KiB. For the traces of a dismissed bubble, choose `leaf`, `flare`, `web`, `bolt`, `goldBolt`, `blueBolt`, `ring`, `blueRing`, `wing`, `star`, `goldStar`, `chip`, `drop`, `cut` or `gem`.
 
 While you drag or throw a character it looks where it is going, and it turns into the screen again once it has landed. The `held` animation only plays on the way: held still, the character stands as usual. Draw it moving to the right. Characters normally lean into the movement. With `"carry": "suit"` they bank like an aircraft, with a jet at their back.
 
@@ -119,7 +119,7 @@ Seven drawings are enough for a move. On Macs that support it, your Mac draws th
 
 If you make your own animated `held.png`, Verso normally matches the eyes to the idle sheet to keep the character the same size. For a centered side view with flames below the feet, you can set the PNG Description to `Verso boots 0.84` if the soles are 84% of the way down the visible drawing in frame one. Measure from the top of the head to the end of the flames, ignoring transparent margins. Verso accepts fractions from 0.65 to 1.
 
-For somebody who hangs from a rope or lies in the air, `Verso stands 0.7 0.4 0.1` says it all: standing, he would be 70% as tall as the first drawing, with his feet 40% from its left edge and 10% above its lower edge (a minus sign for below).
+For somebody who hangs from a rope or lies in the air, `Verso stands 0.7 0.4 0.1` in the same place says it all. It only works for an animated picture, because a sheet is cut up on the way in: standing, he would be 70% as tall as the first drawing, with his feet 40% from its left edge and 10% above its lower edge (a minus sign for below).
 
 No animation is ever shown for longer than about three seconds, whatever its file says.
 

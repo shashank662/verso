@@ -93,8 +93,6 @@ final class IconWindow: FloatingPanel {
         performance?.cancel()
         performance = nil
         guard let stage else { return }
-        // A suit follows its own bank. Whoever stood on the stage last hands over without a jump.
-        if let left = stage.thruster?.facesLeft { icon.turn.face(left, animated: false) }
         // The usual picture is back before the other one goes, so there is never a gap.
         icon.isAway = false
         self.stage = nil
@@ -502,7 +500,7 @@ final class IconView: NSView {
         // still out of place, however often it is pressed before it is let go properly.
         wasFlying = flight != nil || isDragging || (pressedAt != nil && wasFlying)
         isCaught = flight.map { hypot($0.x.velocity, $0.y.velocity) > 60 || hypot($0.x.value - $0.x.destination, $0.y.value - $0.y.destination) > 6 } ?? false
-        let wasUnderway = flight != nil && journey.isUnderway
+        let wasUnderway = isUnderway
         flight = nil
         pressedAt = point
         if wasFlying { journey.pause(at: held.origin) }
@@ -562,7 +560,7 @@ final class IconView: NSView {
                 Glide(now.minY, velocity: speed.dy, in: room.minY...max(room.minY, room.maxY - size), overshoot: size / 2))
             return
         }
-        if wasFlying { onMoved() }
+        if wasFlying { journey.end(); onMoved() }
         // The second half of a double-click would close what the first half just opened.
         if !isCaught, clicks < 2 { onClick() }
     }
@@ -617,11 +615,14 @@ final class IconView: NSView {
 
     /// Stops where it is, right now.
     func halt() {
+        let wasUnderway = isUnderway
         flight = nil
         journey.end()
         motion.stop()
         swing = Sprung(0, spring: .loose)
         lean(0)
+        // The hand may still be there, and nothing else would tell that he has stopped.
+        if wasUnderway { onUnderway(false) }
     }
 
     /// Straight to where it was going.
