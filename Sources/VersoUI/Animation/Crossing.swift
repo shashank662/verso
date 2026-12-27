@@ -26,7 +26,17 @@ struct Crossing: Sendable {
     static func arriving(_ act: Act) -> Crossing {
         // A film ends with the way back to the figure at rest, which is what stands there next.
         let film = act.smooth.map { film in film.frames(film.timeline.first.filter { $0.picture.from >= 1 } + film.timeline.end) }
-        return Crossing(act: act.showing(film ?? act.frames, for: entrance), leaves: false)
+        let frames = film ?? act.frames
+        // One that somebody brought along can go on for long. It keeps its own pace, and the landing ends it.
+        guard frames.length > 2 * entrance else { return Crossing(act: act.showing(frames, for: entrance), leaves: false) }
+        var shown = [Double]()
+        for seconds in act.frames.durations {
+            let left = entrance - shown.reduce(0, +)
+            if left <= 0 { break }
+            shown.append(min(seconds, left))
+        }
+        let start = IconFrames(images: Array(act.frames.images.prefix(shown.count)), durations: shown, scale: act.frames.scale)
+        return Crossing(act: act.showing(start, for: entrance), leaves: false)
     }
 
     struct Key: Equatable { var at, x, y, size, stretch, opacity: Double }

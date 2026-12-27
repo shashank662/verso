@@ -552,7 +552,12 @@ public final class Controller {
             controller.faceIcon()
             controller.fitBubble()
         }
-        observe({ [$0.prefs.iconSize] }) { $0.resizeIcon(); $0.loadIcon() }
+        observe({ [$0.prefs.iconSize] }) {
+            $0.resizeIcon()
+            // The next character is on the way already, and looks at the size again on arriving. Starting over with every step
+            // of the slider would keep the place empty.
+            if !$0.isChangingOver { $0.loadIcon() }
+        }
         observe({ [$0.prefs.celebrates, $0.prefs.dressesUp, $0.prefs.skippedDays, $0.prefs.poses] }) { $0.refreshOutfit() }
         observe({ [$0.prefs.poses, $0.prefs.motion] }) { $0.planMoves() }
         observe({ [$0.prefs.iconBackground, $0.prefs.isCartoon] }) { $0.loadIcon() }
@@ -821,7 +826,8 @@ public final class Controller {
             return
         }
         if iconWindow.icon.isHeld { return }
-        guard let screen = iconScreen else { return }
+        // Whoever is still leaving goes the way they set out.
+        guard let screen = iconScreen, shownFile == prefs.iconFile || !isChangingOver else { return }
         let right = Placement.onRight(iconWindow.pictureFrame, in: screen.frame, was: onRight)
         onRight = right
         iconWindow.face(shownFile != nil && prefs.persona.turned(onRight: right, inward: prefs.looksInward), animated: animated)
@@ -970,6 +976,8 @@ public final class Controller {
             guard !Task.isCancelled else { return }
             await self?.iconWindow.performance?.value
             await iconLoad?.value
+            // Somebody who has just come in gets to land first.
+            await self?.iconWindow.performance?.value
             guard !Task.isCancelled else { return }
             self?.perform([], else: nil, telling: true)
             try? await Task.sleep(for: tryOnTime)
@@ -1057,6 +1065,7 @@ public final class Controller {
             arrive(entrance)
             fitBubble()
             useIconAccent(loaded.accent)
+            if size != prefs.iconSize { return loadIcon() }
             if voice.isRecording, !iconWindow.isPerforming { perform([.listening], else: nil) }
         }
     }
@@ -1072,6 +1081,8 @@ public final class Controller {
     }
 
     // MARK: From one character to the next
+
+    private var isChangingOver: Bool { farewell != nil || iconWindow.isLeaving }
 
     private var mayCross: Bool {
         !isStopped && !isCareful && allowsMotion && iconWindow.isVisible && !iconWindow.icon.isHeld && !voice.isRecording && welcome?.isOpen != true
@@ -1306,12 +1317,18 @@ public final class Controller {
             return
         }
         // Like standby, an act can cross displays while it is playing.
-        let folder = store.home.icon, size = prefs.iconSize, scale: CGFloat = 2
-        let job = moveJob(pose), idle = prefs.iconFile.map { folder.appending(path: $0) }, cartoon = prefs.isCartoon
-        let stance = pose?.isOneWay == true ? iconWindow.icon.screenStance : iconWindow.icon.stance
+        let folder = store.home.icon, scale: CGFloat = 2, idle = prefs.iconFile.map { folder.appending(path: $0) }, cartoon = prefs.isCartoon
         let name = pose.flatMap { prefs.poses[$0.rawValue] }
+        // Something has happened, or a hand is here. That doesn't wait for a goodbye, only for the one it is meant for.
+        let next = shownFile != prefs.iconFile ? iconLoad : nil
+        if next != nil {
+            farewell?.cancel()
+            if iconWindow.isLeaving { iconWindow.endPerformance() }
+        }
         actLoad?.cancel()
         actLoad = Task { [weak self] in
+            await next?.value
+            guard let (job, stance, size) = self?.footing(for: pose), !Task.isCancelled else { return }
             // Read when needed instead of kept in memory: these moments are rare.
             let act = await IconLoader.decode { () -> Act? in
                 if let ready = job?.read() { return ready }
@@ -1347,6 +1364,11 @@ public final class Controller {
                 iconWindow.perform(act, rounds: act.isGesture ? 1 : rounds)
             } else if let reaction, outfit == nil { iconWindow.icon.react(reaction) }
         }
+    }
+
+    /// Where an act starts from: the figure as it stands now.
+    private func footing(for pose: Pose?) -> (job: SmoothJob?, stance: Stance, size: Double) {
+        (moveJob(pose), pose?.isOneWay == true ? iconWindow.icon.screenStance : iconWindow.icon.stance, prefs.iconSize)
     }
 
     /// Sets or, with nil, clears the animation for an occasion. Accepts sprite sheets, animations and single pictures.
@@ -1937,7 +1959,7 @@ public final class Controller {
 
     /// Moves the icon as if it were saying this. An animation made for the occasion goes first and does its own thing.
     private func speak(for seconds: Double) {
-        let isBusy = gesture != nil || iconWindow.isPerforming || actLoad != nil
+        let isBusy = gesture != nil || iconWindow.isPerforming || actLoad != nil || isChangingOver
         speakingUntil = .now.addingTimeInterval(seconds)
         if !isBusy, prefs.poses[Pose.paint.rawValue] != nil { perform([.paint], else: nil); return }
         if !isBusy, prefs.poses[Pose.speaking.rawValue] != nil { perform([.speaking], else: nil, for: seconds) } else { iconWindow.speak(for: seconds) }

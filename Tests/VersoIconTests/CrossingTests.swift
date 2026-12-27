@@ -3,14 +3,14 @@ import Testing
 @testable import VersoUI
 
 struct CrossingTests {
-    private func act(_ count: Int, film: Bool = false) -> Act {
+    private func act(_ count: Int, film: Bool = false, each: Double = 0.4) -> Act {
         let images = (0...count).map { shade in
             let page = CGContext(data: nil, width: 20, height: 20, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
             page.setFillColor(CGColor(gray: Double(shade) / 20, alpha: 1))
             page.fill(CGRect(x: 0, y: 0, width: 20, height: 20))
             return page.makeImage()!
         }
-        let times = Array(repeating: 0.4, count: count), line = Timeline.move(times, rounds: 1)
+        let times = Array(repeating: each, count: count), line = Timeline.move(times, rounds: 1)
         let frames = IconFrames(images: Array(images.dropFirst()), durations: times, scale: 2)
         let pictures = Dictionary(uniqueKeysWithValues: line.pictures.map { ($0, images[$0.from]) })
         return Act(frames: frames, frame: CGRect(x: 0, y: 0, width: 10, height: 10), stance: Stance(height: 10, bottom: 0, middle: 5), body: nil, isOneWay: false,
@@ -28,10 +28,16 @@ struct CrossingTests {
     }
 
     @Test func theEntranceEndsAtRest() {
-        let whole = act(7, film: true), way = Crossing.arriving(whole)
+        let whole = act(7, film: true, each: 0.15), way = Crossing.arriving(whole)
         #expect(way.act.frames.images.last === whole.smooth!.pictures[.init(0)])
         #expect(abs(way.act.frames.length - Crossing.entrance) < 0.001)
         #expect(Crossing.goodbye + Crossing.entrance <= Pose.longest)
+    }
+
+    @Test(arguments: [false, true]) func aLongWayInKeepsItsPace(film: Bool) {
+        let whole = act(20, film: film), shown = Crossing.arriving(whole).act.frames
+        #expect(shown.images.count == 3 && abs(shown.durations[0] - 0.4) < 0.001, "each picture shows for \(shown.durations[0]) s")
+        #expect(abs(shown.length - Crossing.entrance) < 0.001)
     }
 
     @Test func everybodyIsGoneAndThenInPlace() {

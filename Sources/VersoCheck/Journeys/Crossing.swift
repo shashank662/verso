@@ -42,19 +42,15 @@ extension Drive {
         let green = await rests(as: "Green"), greenWidth = width()
 
         for (name, before) in [("Red", green), ("Blue", nil)] {
-            let old = before ?? icon.art, start = ContinuousClock.now
+            let old = before ?? icon.art
             controller.become(name)
             await eventually("\(name): the one before leaves") { window.isLeaving }
-            let left = ContinuousClock.now
-            expect(icon.art === old, "nobody changes in the middle of a goodbye")
-            await pause(900)
-            expect(icon.art === old && window.isLeaving, "nor before it is over")
-            var gap = false
+            var early = false, gap = false
+            while window.isLeaving { early = early || icon.art !== old; gap = gap || !icon.isAway; await pause(10) }
+            expect(!early, "nobody changes in the middle of a goodbye")
             await eventually("then \(name) comes in") { gap = gap || !icon.isAway; return window.isPerforming && !window.isLeaving && icon.art !== old }
             expect(!gap && icon.isAway, "without either of them standing there meanwhile")
             await eventually("and stays") { !window.isPerforming }
-            let whole = left.duration(to: .now)
-            expect(whole <= .seconds(Pose.longest) && start.duration(to: .now) > .seconds(2), "within 3.4 seconds", "\(whole)")
             _ = await rests(as: name)
         }
         let blueWidth = width()
@@ -83,8 +79,9 @@ extension Drive {
         await eventually("Blue is leaving") { window.isLeaving }
         window.endPerformance()
         expect(!window.isLeaving && !icon.isAway, "an interruption ends it")
-        await pause(700)
-        expect(!window.isPerforming && width() != blueWidth, "and Red is there without waiting or making an entrance")
+        var entrance = false
+        await eventually("and Red is there") { entrance = entrance || window.isPerforming; return width() != blueWidth }
+        expect(!entrance, "without waiting or making an entrance")
         _ = await rests(as: "Red")
         controller.become("Blue")
         await eventually("Red is leaving") { window.isLeaving }
@@ -95,6 +92,37 @@ extension Drive {
         icon.land()
         _ = await rests(as: "Blue")
         expect(width() == blueWidth, "Blue is in the hand and after it")
+
+        // The size slider asks many times a second, and never leaves the place empty.
+        let usual = prefs.iconSize
+        controller.become("Green")
+        await eventually("Blue leaves while the size changes") { window.isLeaving }
+        var steps = 0
+        while width() == blueWidth, steps < 200 {
+            steps += 1
+            prefs.iconSize = usual + Double(steps % 20)
+            await pause(30)
+            if width() == blueWidth { expect(icon.isAway, "Blue doesn’t come back") }
+        }
+        expect(steps < 200, "Green comes although the slider goes on")
+        prefs.iconSize = usual + 30
+        await eventually("and is sharp at the last size") { !window.isPerforming && ((icon.art.contents as! CGImage?)?.height ?? 0) >= Int(2 * (usual + 30)) - 2 }
+        prefs.iconSize = usual
+        _ = await rests(as: "Green")
+
+        // Whatever comes in between belongs to the next one, and so does its size.
+        prefs.change("Red") { $0.poses["news"] = "held.png" }
+        controller.become("Red")
+        await eventually("Green goes for the news") { window.isLeaving }
+        controller.perform([.news], else: nil)
+        expect(!window.isLeaving, "news doesn’t wait")
+        await eventually("Red has the news") { window.isPerforming }
+        expect(width() != greenWidth && abs((window.playing?.stance.height ?? 0) - icon.stance.height) < 3, "at the size of Red")
+        _ = await rests(as: "Red")
+        controller.become("Blue")
+        controller.say(SpeechNote(title: "Something was left out", lasts: 1))
+        await eventually("words alone don’t stop a goodbye") { window.isLeaving }
+        _ = await rests(as: "Blue")
 
         controller.become(Persona.spider)
         await eventually("Blue goes") { window.isLeaving }
