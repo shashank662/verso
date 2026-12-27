@@ -103,6 +103,8 @@ While Notebook is keeping copies, press **⇧⌘V** in any app. This takes over 
 | ⇧Return or ⇧click | Use plain text |
 | ⌘1 through ⌘9 | Choose a visible row. Hold ⌘ to see numbers. Option copies. Shift uses plain text except on ⇧⌘3, ⇧⌘4 and ⇧⌘5, which macOS uses for screenshots. Use ⇧Return there |
 | ⌘P or ⌥P | Pin or unpin |
+| ⌥K, then a letter | Give the selected pin a shortcut. Press Delete to remove it or Escape to cancel. You can also choose **Shortcut** from the pin’s menu here or in Notebook |
+| ⌘ and the pin’s letter | Paste that pin, even while searching. Option copies and Shift uses plain text |
 | ⌘Delete or ⌥Delete, then ⌘Z | Delete a copy or loose pin. Press ⌘Z repeatedly to undo deletions made in the last five seconds |
 | ⌘Y, or Space on a picture with an empty search field | Show or hide the preview |
 | Escape or the shortcut again | Close |

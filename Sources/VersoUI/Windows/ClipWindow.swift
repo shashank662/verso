@@ -42,10 +42,11 @@ struct ClipRow: Identifiable {
     let files: Int
     func spoken(at index: Int, of count: Int) -> String {
         let type = files > 0 ? "File" : kind == .image ? "Picture" : kind == .link ? "Link" : kind == .code ? "Code" : ""
-        return [pinned ? "Pinned" : "", type == label ? "" : type, label, "\(index + 1) of \(count)"]
+        return [pinned ? "Pinned" : "", type == label ? "" : type, label, pinKey.isEmpty ? "" : "Command \(pinKey.uppercased())", "\(index + 1) of \(count)"]
             .filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
+    var pinKey = ""
     var named = false
     var label: String { !named && files > 1 ? "\(files) files" : title.isEmpty ? "Picture" : title.oneLine }
 
@@ -58,6 +59,7 @@ struct ClipRow: Identifiable {
         pinned = true
         switch pin {
         case .block(let block):
+            pinKey = block.pinKey
             named = !block.pinName.isEmpty
             (title, bundleID, kind, files) = (block.pinName.isEmpty ? block.body : block.pinName, block.bundleID, block.kind, block.fileCount)
         case .page(let page):
@@ -65,7 +67,10 @@ struct ClipRow: Identifiable {
         }
     }
 
-    init(_ hit: NotebookHit) {
+    init(_ hit: NotebookHit, shortcuts: Store.Shortcuts) {
+        if case .item(.block(let id)) = hit.id {
+            pinKey = shortcuts.first { $0.value.id == id }?.key ?? ""
+        }
         named = hit.named
         (id, title, bundleID, kind, pinned, files) = (hit.id, hit.preview, hit.bundleID, hit.kind, hit.pinned, hit.fileCount)
     }
@@ -126,6 +131,8 @@ final class ClipWindow {
     private static let undoHint = "Deleted   ⌘Z Undo"
     @ObservationIgnored private var expiry: Task<Void, Never>?
     private var busy = false
+    private var assigning: Int?
+    private(set) var shortcuts: Store.Shortcuts = [:]
     private(set) var hasMorePins = false
     private static let portion = 100
     var current: ClipRow? { rows.indices.contains(selected) && loaded == query ? rows[selected] : nil }
@@ -232,6 +239,8 @@ final class ClipWindow {
         queuedChoice = nil
         follow = nil
         hasMorePins = false
+        shortcuts = [:]
+        assigning = nil
     }
 
     func close() {
@@ -265,6 +274,7 @@ final class ClipWindow {
         lookup &+= 1
         let ticket = lookup, text = query
         do {
+            let letters = try desk.store.shortcuts()
             let result: [ClipRow], spelling: String?, more: Bool
             if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 let version = desk.store.notebookVersion
@@ -284,7 +294,7 @@ final class ClipWindow {
             } else {
                 try await Task.sleep(for: .milliseconds(65))
                 let found = try await desk.store.searchNotebook(text, clips: desk.clips, limit: 200)
-                result = found.hits.map(ClipRow.init)
+                result = found.hits.map { ClipRow($0, shortcuts: letters) }
                 more = false
                 spelling = found.corrections.isEmpty ? nil : text.split { !$0.isLetter && !$0.isNumber }
                     .map { found.corrections[String($0)]?.first ?? String($0) }.joined(separator: " ")
@@ -293,6 +303,7 @@ final class ClipWindow {
             let chosen = follow ?? (rows.indices.contains(selected) ? rows[selected].id : nil)
             follow = nil
             let neighbour = loaded == text && chosen != nil
+            shortcuts = letters
             rows = result
             let index = rows.firstIndex { $0.id == chosen }
             if index == nil { preview = false }
@@ -319,6 +330,34 @@ final class ClipWindow {
     func key(_ code: Int, _ character: String, _ flags: NSEvent.ModifierFlags, repeating: Bool = false) -> Bool {
         guard open else { return false }
         let mods = flags.intersection([.command, .control, .option, .shift])
+        if let id = assigning {
+            guard !repeating else { return true }
+            if code == kVK_Escape {
+                assigning = nil
+                message = nil
+            } else if code == kVK_Delete || character.count == 1 && !mods.contains(.control) && !mods.contains(.option) {
+                assign(id, code == kVK_Delete ? "" : character)
+            }
+            return true
+        }
+        if mods == .option && character == "k" {
+            guard !repeating, !busy, desk.present() else { return true }
+            guard let row = current, row.pinned, case .item(.block(let id)) = row.id else {
+                message = current?.pinned == true ? "Choose a pinned block." : "Pin it first with ⌘P."
+                return true
+            }
+            assigning = id
+            message = "Press a letter for this pin. ⌫ removes it."
+            return true
+        }
+        if mods.contains(.command), !mods.contains(.control), Block.pinKeys.contains(character),
+           desk.present(), let owner = try? desk.store.shortcuts()[character] {
+            if !repeating && !busy {
+                queuedChoice = nil
+                choose(.item(.block(owner.id)), mods)
+            }
+            return true
+        }
         if code == kVK_Escape { close(); return true }
         let step: Int? = switch code {
         case kVK_UpArrow: -1
@@ -354,6 +393,15 @@ final class ClipWindow {
         return true
     }
 
+    func assign(_ id: Int, _ key: String) {
+        guard open, !busy, desk.present() else { return }
+        do {
+            try desk.store.setPinKey(id, key)
+            assigning = nil
+            message = key.isEmpty ? "Shortcut removed" : "Shortcut set to ⌘\(key.uppercased())"
+        } catch { message = (error as? CheckProblem)?.message ?? "Couldn’t save the shortcut. Try again." }
+    }
+
     static func number(_ code: Int, _ character: String) -> Int? {
         if let digit = Int(character), (1...9).contains(digit) { return digit }
         // Shift and several layouts turn the number row into punctuation.
@@ -385,7 +433,11 @@ final class ClipWindow {
     func choose(_ index: Int, _ flags: NSEvent.ModifierFlags) {
         guard rows.indices.contains(index), loaded == query, !busy else { return }
         selected = index
-        let id = rows[index].id, before = desk.board.changeCount
+        choose(rows[index].id, flags)
+    }
+
+    private func choose(_ id: NotebookHit.ID, _ flags: NSEvent.ModifierFlags) {
+        let before = desk.board.changeCount
         run { [self, session, target] in
             guard desk.board.changeCount == before else { throw CheckProblem("The clipboard changed. Try again.") }
             let written = try await desk.write(id, plain: flags.contains(.shift))

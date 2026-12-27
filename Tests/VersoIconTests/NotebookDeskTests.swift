@@ -942,3 +942,55 @@ extension NotebookDeskTests {
         #expect(try store.pins().count == 1)
     }
 }
+
+extension NotebookDeskTests {
+    @Test func pinLettersBeyondTheListAndDuringSearch() async throws {
+        let clips = try #require(desk.clips), window = ClipWindow(desk, testing: true)
+        defer { window.close() }
+        desk.change { $0.enabled = true }
+        let rich = CopyFormats(html: Data("<b>earlier</b>".utf8))
+        let copy = try await clips.add(text: "earlier", formats: rich)
+        let id = try await store.pin(copy, from: clips)
+        try store.setPinKey(id, "b")
+        for i in 0..<101 { try store.addBlock(to: nil, body: "Later \(i)") }
+        try await clips.add(text: "Ordinary")
+        window.begin()
+        await window.load()
+        #expect(window.hasMorePins && !window.rows.contains { $0.id == .item(.block(id)) })
+        #expect(!window.key(8, "c", .command) && !window.key(7, "x", .command))
+        #expect(window.key(40, "k", .option) && window.message == "Pin it first with ⌘P.")
+        #expect(window.key(115, "", []) && window.key(40, "k", .option))
+        #expect(window.key(11, "b", []) && window.message?.contains("earlier") == true)
+        #expect(window.key(53, "", []) && window.open && window.message == nil)
+        #expect(window.key(40, "k", .option) && window.key(8, "c", .command))
+        await window.load()
+        #expect(window.current?.spoken(at: 0, of: 100).contains("Command C") == true)
+        #expect(window.key(40, "k", .option) && window.key(51, "", []))
+        #expect(try store.shortcuts()["c"] == nil)
+        window.first = 57
+        window.query = "Ordinary"
+        let search = Task { await window.load() }
+        window.chooseWhenReady(1, [])
+        #expect(window.key(11, "b", .command, repeating: true) && window.action == nil)
+        #expect(window.key(11, "b", [.command, .option]))
+        #expect(window.key(11, "b", [.command, .shift]))
+        await window.action?.value
+        await search.value
+        #expect(!window.open && board.data(forType: .html) == rich.html)
+        window.begin()
+        window.query = "earlier"
+        await window.load()
+        #expect(window.current?.pinKey == "b")
+        #expect(window.key(11, "b", [.command, .shift, .option]))
+        await window.action?.value
+        #expect(board.string(forType: .string) == "earlier" && board.data(forType: .html) == nil)
+        window.begin()
+        #expect(window.key(11, "b", .command))
+        board.clearContents()
+        await window.action?.value
+        #expect(window.open && board.string(forType: .string) == nil)
+        #expect(window.key(11, "b", .command))
+        window.close()
+        #expect(board.string(forType: .string) == nil)
+    }
+}

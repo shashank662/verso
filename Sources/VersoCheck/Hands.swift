@@ -236,8 +236,8 @@ struct Hands {
     func escape() async { await command(#selector(NSResponder.cancelOperation(_:))) }
 
     /// A key without a field to type into. Straight to the window: macOS only knows the one that really has the keyboard.
-    func press(_ characters: String, code: UInt16) async {
-        if let event = press(characters, code: code, []) { window.sendEvent(event) }
+    func press(_ characters: String, code: UInt16, modifiers: NSEvent.ModifierFlags = []) async {
+        if let event = press(characters, code: code, modifiers) { window.sendEvent(event) }
         try? await Task.sleep(for: .milliseconds(80))
     }
 

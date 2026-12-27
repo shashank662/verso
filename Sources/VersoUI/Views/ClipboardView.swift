@@ -5,6 +5,7 @@ struct ClipboardView: View {
     let model: AppModel, desk: NotebookDesk
     let leaveSearch: () -> Void
     @State private var pins: [NotebookPin] = []
+    @State private var shortcuts: Store.Shortcuts = [:]
     @State private var locations: [NotebookItem: String] = [:]
     @State private var copies: [Clip] = []
     @State private var folded: Set<String> = []
@@ -21,7 +22,7 @@ struct ClipboardView: View {
                     SectionHeader(title: "Pinned", count: morePins ? nil : pins.count, isFolded: fold("Pinned"))
                     if !folded.contains("Pinned") {
                         ForEach(pins) { pin in
-                            CopyRow(desk: desk, pin: pin, location: locations[pin.id] ?? "")
+                            CopyRow(desk: desk, pin: pin, shortcuts: shortcuts, location: locations[pin.id] ?? "")
                         }
                         if morePins { Button("More pins") { Task { await loadPins(after: pins.count) } }.buttonStyle(QuietButtonStyle()) }
                     }
@@ -107,6 +108,7 @@ struct ClipboardView: View {
             let places = try await Store.locations(in: desk.store.home, of: rows.map(\.id))
             guard !Task.isCancelled, desk.store.notebookVersion == version, offset == 0 || pins.count == offset else { return }
             if offset == 0 { pins = []; locations = [:] }
+            shortcuts = try desk.store.shortcuts()
             pins += rows
             locations.merge(places) { _, new in new }
             morePins = rows.count == portion
@@ -131,6 +133,7 @@ private struct CopyRow: View {
     let desk: NotebookDesk
     var clip: Clip?
     var pin: NotebookPin?
+    var shortcuts: Store.Shortcuts = [:]
     var location = ""
     @State private var hovering = false
     @State private var naming = false
@@ -182,6 +185,10 @@ private struct CopyRow: View {
                     Text(detail).font(Theme.small).foregroundStyle(Theme.ink2).lineLimit(1)
                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
             }.buttonStyle(.plain).multilineTextAlignment(.leading)
+            if let block, !block.pinKey.isEmpty {
+                Text("⌘\(block.pinKey.uppercased())").font(Theme.smallStrong).foregroundStyle(Theme.ink2)
+                    .accessibilityLabel("Command \(block.pinKey.uppercased())")
+            }
         }
         .padding(.horizontal, 10).padding(.vertical, 7)
         .background(hovering ? Theme.hover : Theme.raised, in: .rect(cornerRadius: Theme.corner))
@@ -232,7 +239,12 @@ private struct CopyRow: View {
     @ViewBuilder private var menu: some View {
         if case .page = pin { Button("Open in book", action: copy) } else { Button("Copy", action: copy) }
         Button(pin == nil ? "Pin" : "Unpin", action: toggle)
-        if let block { Button("Name pin…") { name = block.pinName; naming = true } }
+        if let block {
+            Button("Name pin…") { name = block.pinName; naming = true }
+            PinShortcutMenu(id: block.id, key: block.pinKey, shortcuts: shortcuts) { key in
+                desk.perform { try desk.store.setPinKey(block.id, key) }
+            }
+        }
         if let block, block.pageID != nil { Button("Open in book") { desk.perform { try desk.open(.block(block.id)) } } }
         else if clip != nil || block != nil { Button("To book…") { desk.destination = id } }
         if kind == .image { Button("Preview picture") { desk.preview = id } }
@@ -252,6 +264,24 @@ private struct CopyRow: View {
                 if let clip { desk.run { try await desk.removeCopy(clip.id) } }
                 if let pin { desk.remove(pin.id) }
             }
+        }
+    }
+}
+
+struct PinShortcutMenu: View {
+    let id: Int, key: String, shortcuts: Store.Shortcuts
+    let set: @MainActor (String) -> Void
+
+    var body: some View {
+        Menu("Shortcut") {
+            Picker("Shortcut", selection: Binding(get: { key }, set: set)) {
+                Text("None").tag("")
+                ForEach(Block.pinKeys, id: \.self) { letter in
+                    let other = shortcuts[letter].flatMap { $0.id == id ? nil : $0.label.oneLine }
+                    Text("⌘\(letter.uppercased())" + (other.map { "   \($0)" } ?? ""))
+                        .tag(letter).disabled(other != nil)
+                }
+            }.pickerStyle(.inline).labelsHidden()
         }
     }
 }

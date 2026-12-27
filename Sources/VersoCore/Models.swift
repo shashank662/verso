@@ -229,6 +229,8 @@ public struct Block: Identifiable, Hashable, Sendable {
     public var formats = CopyFormats()
     public var fileCount = 0
     public var pinName = ""
+    public var pinKey = ""
+    public static let pinKeys = "bcdefghijklmnorstux".map(String.init)
     public var bundleID = ""
 }
 

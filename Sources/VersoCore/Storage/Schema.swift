@@ -264,7 +264,8 @@ enum Schema {
         CREATE INDEX alerts_waiting ON alerts (created_at DESC, id DESC) WHERE seen = 0 AND silent = 0;
         """,
         notebook,
-        clipboardWindow
+        clipboardWindow,
+        pinKeys
     ]
 
     static func version(_ db: Database) throws -> Int {
