@@ -104,13 +104,23 @@ public enum Vault {
     }
 
     private static func save(_ lock: Lock, _ home: Home) throws {
-        try JSONEncoder().encode(lock).write(to: file(home), options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file(home).path)
+        try replace(file(home), with: JSONEncoder().encode(lock))
     }
 
     public static func state(_ home: Home = .standard) throws -> State {
         if try lock(home) != nil { return .on }
-        return try Sealed.kind(ofDatabase: home.database.path) == .sealed ? .needsCode : .off
+        switch try Sealed.kind(ofDatabase: home.database.path) {
+        case .sealed: return .needsCode
+        // Whoever can read their data isn’t kept from it by something that lies next to it.
+        case .plain: return .off
+        // Damaged or gone. An encrypted backup can still bring it back, but not without the code.
+        case .none, .other: return owner(home) == nil ? .off : .needsCode
+        }
+    }
+
+    /// The key that most of the folder belongs to, going by the first database that says so.
+    private static func owner(_ home: Home) -> Data? {
+        ([home.database] + home.backupFiles() + [home.clips.appending(path: "clips.sqlite")]).lazy.compactMap(Sealed.owner).first
     }
 
     /// Whether this folder is open with a key right now.
@@ -133,7 +143,8 @@ public enum Vault {
 
     /// Also only prepares it.
     public static func turnOff(_ home: Home, _ isLeaving: Bool = true) throws {
-        guard var lock = try lock(home) else { return }
+        // Without a chip there is no lock, only the code. It has to be asked for once more, but it knows what to do then.
+        guard var lock = try lock(home) ?? Sealed.key(for: home.database.path).map({ Lock(chip: Data(), capsule: Data(), secret: Data(), check: $0.check) }) else { return }
         lock.isLeaving = isLeaving
         try save(lock, home)
     }
@@ -178,22 +189,17 @@ public enum Vault {
         catch { throw Problem.cancelled }
         guard let secret = try? AES.GCM.open(AES.GCM.SealedBox(combined: lock.secret), using: shared) else { throw Problem.needsCode }
         let key = VaultKey(secret)
-        guard key.check == lock.check else { throw Problem.needsCode }
+        // A database from another time, brought back by hand, can belong to another code.
+        guard key.check == lock.check, owner(home).map({ $0 == key.id }) ?? true else { throw Problem.needsCode }
         Sealed.use(key, for: home)
     }
 
     /// On another Mac, or after the chip has lost its key. Makes a new lock for this Mac, so the code is only needed once.
     public static func unlock(_ home: Home, with code: RecoveryCode, chip: Chip = .real) throws {
         let key = VaultKey(code.secret), lock = try lock(home)
-        if let lock { guard key.check == lock.check else { throw Problem.wrongCode } }
+        // What is there decides, and only then the lock: that may be the wrong one.
+        guard owner(home).map({ $0 == key.id }) ?? (lock.map { $0.check == key.check } ?? true) else { throw Problem.wrongCode }
         Sealed.use(key, for: home)
-        do {
-            // Without the lock file only the database can tell whether this is the right code.
-            if lock == nil, try Sealed.kind(ofDatabase: home.database.path) == .sealed { _ = try Database(reading: home.database.path).first("PRAGMA user_version") { $0.int(0) } }
-        } catch let error as DatabaseError where error.isCorruption {
-            Sealed.use(nil, for: home)
-            throw Problem.wrongCode
-        }
         // Should this Mac have no such chip, the code is asked for again next time.
         try? makeLock(code, home, chip)
         if lock?.isLeaving == true { try? turnOff(home) }
@@ -238,13 +244,23 @@ public enum Vault {
     private static func convertAny(_ file: URL, _ sealing: Bool) throws {
         guard file.pathExtension == "sqlite" else { return try convert(file: file, sealing) }
         do { try convert(file, sealing) } catch let error as DatabaseError where error.isCorruption {
-            // Whoever opens the ones in use repairs them or puts them aside. The next start then goes on.
-            guard !["verso.sqlite", "clips.sqlite"].contains(file.lastPathComponent) else { throw error }
+            // Opening the main one repairs it. The next start then goes on.
+            guard file.lastPathComponent != "verso.sqlite" else { throw error }
+            if file.lastPathComponent == "clips.sqlite" { return try convertAny(setAside(file), sealing) }
             // A damaged one is kept just as it is, only that nobody else can read it, or everybody again.
             if sealing { try convert(file: file, true) } else { try openPages(of: file) }
         }
         // One that was set aside has a log of its own next to it.
         if file.lastPathComponent.hasPrefix("damaged-"), sealing, try Sealed.kind(ofDatabase: file.path) == .other { try convert(file: file, true) }
+    }
+
+    /// The clipboard may be switched off, so nobody else would do this. It starts empty again, as after any damage.
+    private static func setAside(_ clips: URL) throws -> URL {
+        let target = clips.deletingLastPathComponent().appending(path: "damaged-\(UUID()).sqlite")
+        for end in ["-wal", "-shm", ""] where FileManager.default.fileExists(atPath: clips.path + end) {
+            try FileManager.default.moveItem(atPath: clips.path + end, toPath: target.path + end)
+        }
+        return target
     }
 
     /// For an encrypted database that SQLite can’t open any more. Whatever pages are still good become readable, for somebody who
@@ -259,7 +275,7 @@ public enum Vault {
     private static func clean(_ home: Home) {
         for folder in [home.root, home.voice, home.notebook, home.clips, home.clips.appending(path: "Pictures", directoryHint: .isDirectory), home.backups] {
             for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-            where name.wholeMatch(of: /\.[A-Fa-f0-9-]{36}\.(converting(-wal|-shm|-journal)?|opened\.(m4a|aac))/) != nil {
+            where name.wholeMatch(of: /\.[A-Fa-f0-9-]{36}\.(converting(\.partial)?(-wal|-shm|-journal)?|opened\.(m4a|aac))/) != nil {
                 unlink(folder.appending(path: name).path)
             }
         }

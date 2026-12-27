@@ -1,3 +1,4 @@
+import CommonCrypto
 import CryptoKit
 import Darwin
 import Foundation
@@ -6,7 +7,7 @@ import Synchronization
 
 /// What unlocks a data folder. Everything comes from the recovery code, so that code alone is enough to read the data on another Mac.
 struct VaultKey: Sendable {
-    let database, files: SymmetricKey
+    let database, log, files: SymmetricKey
     /// Tells a right code from a wrong one without giving anything away.
     let check: Data
 
@@ -14,9 +15,12 @@ struct VaultKey: Sendable {
         func key(_ use: String) -> SymmetricKey {
             HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: secret), info: Data("Verso \(use) 1".utf8), outputByteCount: 32)
         }
-        (database, files) = (key("database"), key("files"))
+        (database, log, files) = (key("database"), key("log"), key("files"))
         check = key("check").withUnsafeBytes { Data($0) }
     }
+
+    /// Written into everything it encrypts. What belongs to another key must never pass for damaged.
+    var id: Data { check.prefix(4) }
 }
 
 /// Encrypts what Verso keeps on disk with AES-256-GCM, once its folder has a key. Without one, everything stays as it always was.
@@ -26,8 +30,8 @@ enum Sealed {
     enum Kind { case none, plain, sealed, other }
 
     static let magic = Data("Verso sealed 1\0\0".utf8), greeting = Data("SQLite format 3\0".utf8)
-    private static let fileMagic = Data("Verso sealed f\0\0".utf8)
-    /// The beginning, a nonce of 12 bytes and a tag of 16.
+    private static let fileMagic = Data("Verso file 1".utf8)
+    /// The beginning with the id of the key, a nonce of 12 bytes and a tag of 16.
     static let overhead = 16 + 12 + 16
 
     // MARK: Keys
@@ -52,19 +56,20 @@ enum Sealed {
 
     // MARK: Whole files
 
-    static func isSealed(_ data: Data) -> Bool { data.count >= overhead && data.prefix(16) == fileMagic }
+    static func isSealed(_ data: Data) -> Bool { data.count >= overhead && data.prefix(12) == fileMagic }
 
     /// Unchanged for a folder without a key.
     static func pack(_ data: Data, for url: URL) throws -> Data {
         guard let key = key(for: url.path), !isSealed(data) else { return data }
-        guard let box = try AES.GCM.seal(data, using: key.files, authenticating: fileMagic).combined else { throw CheckProblem("That couldn’t be encrypted.") }
-        return fileMagic + box
+        let start = fileMagic + key.id
+        guard let box = try AES.GCM.seal(data, using: key.files, authenticating: start).combined else { throw CheckProblem("That couldn’t be encrypted.") }
+        return start + box
     }
 
     static func unpack(_ data: Data, from url: URL) throws -> Data {
         guard isSealed(data) else { return data }
-        guard let key = key(for: url.path) else { throw locked }
-        return try AES.GCM.open(AES.GCM.SealedBox(combined: data.dropFirst(16)), using: key.files, authenticating: fileMagic)
+        guard let key = key(for: url.path), data.dropFirst(12).prefix(4) == key.id else { throw locked }
+        return try AES.GCM.open(AES.GCM.SealedBox(combined: data.dropFirst(16)), using: key.files, authenticating: data.prefix(16))
     }
 
     static let locked = CheckProblem("Unlock Verso to read this.")
@@ -82,7 +87,16 @@ enum Sealed {
         return Data(bytes.prefix(got))
     }
 
-    static func isSealedFile(_ url: URL) -> Bool { (try? beginning(url.path, 16)) == fileMagic }
+    static func isSealedFile(_ url: URL) -> Bool { (try? beginning(url.path, 12)) == fileMagic }
+
+    /// Which key an encrypted file or database belongs to. nil if it isn’t encrypted, or too damaged to tell.
+    static func owner(_ url: URL) -> Data? {
+        if isSealedFile(url) { return (try? beginning(url.path, 16))?.suffix(4) }
+        guard let start = try? beginning(url.path, 24), start.count == 24, start.prefix(16) == magic else { return nil }
+        let size = start.withUnsafeBytes(PageFile.size)
+        guard size >= 512, let page = try? beginning(url.path, size), page.count == size else { return nil }
+        return page.suffix(4)
+    }
 
     // MARK: Databases
 
@@ -139,7 +153,7 @@ enum Sealed {
     /// Every page that still opens, as it was. The others stay as they are.
     static func openPages(_ data: Data, isLog: Bool, of database: URL) throws -> Data {
         guard let key = key(for: database.path) else { throw locked }
-        return PageFile(isLog: isLog, key: key.database).openAll([UInt8](data))
+        return PageFile(isLog: isLog, key: key).openAll([UInt8](data))
     }
 
     fileprivate static func mayWriteJournal(_ name: String) -> Bool { fresh.withLock { $0.contains(name) } }
@@ -160,9 +174,9 @@ private final class PageFile {
     static let head = MemoryLayout<Head>.stride
     typealias FilePointer = UnsafeMutablePointer<sqlite3_file>
 
-    private let isLog: Bool, key: SymmetricKey
+    private let isLog: Bool, keys: VaultKey, key: SymmetricKey
     private var page = 0
-    init(isLog: Bool, key: SymmetricKey) { (self.isLog, self.key) = (isLog, key) }
+    init(isLog: Bool, key: VaultKey) { (self.isLog, keys, self.key) = (isLog, key, key.database) }
 
     // MARK: One page
 
@@ -180,6 +194,7 @@ private final class PageFile {
         if first { out.replaceSubrange(0..<16, with: Sealed.magic) }
         out.replaceSubrange(body..<(body + 12), with: Data(box.nonce))
         out.replaceSubrange((body + 12)..<(body + 28), with: box.tag)
+        out.replaceSubrange((body + 28)..., with: keys.id)
         return out
     }
 
@@ -202,12 +217,28 @@ private final class PageFile {
         var all = bytes, at = Int(start) + Int(lead)
         while at + size <= all.count {
             var page = Array(all[at..<(at + size)])
-            if open(&page, Int64(at)) { all.replaceSubrange(at..<(at + size), with: page) }
+            if open(&page, Int64(at)) {
+                all.replaceSubrange(at..<(at + size), with: page)
+                var header = Array(all[(at - Int(lead))..<at])
+                if isLog, turn(&header, kCCDecrypt) { all.replaceSubrange((at - 24)..<at, with: header) }
+            }
             at += size + Int(lead)
         }
         // Otherwise it would count as encrypted for ever.
         if !isLog, all.prefix(16).elementsEqual(Sealed.magic) { all.replaceSubrange(0..<16, with: Sealed.greeting) }
         return Data(all)
+    }
+
+    /// SQLite puts checksums of the readable page into the log, and with them anybody could try out what a page says. Bytes 8 to 23
+    /// of what comes before a page are exactly one block of AES, which holds them together with two numbers that change every time.
+    private func turn(_ header: inout [UInt8], _ operation: Int) -> Bool {
+        let block = Array(header[8..<24]), key = keys.log.withUnsafeBytes { Array($0) }
+        var out = [UInt8](repeating: 0, count: 16), count = 0
+        let status: CCCryptorStatus = CCCrypt(CCOperation(operation), CCAlgorithm(kCCAlgorithmAES), CCOptions(kCCOptionECBMode),
+                                              key, key.count, nil, block, block.count, &out, out.count, &count)
+        guard status == CCCryptorStatus(kCCSuccess), count == 16 else { return false }
+        header.replaceSubrange(8..<24, with: out)
+        return true
     }
 
     // MARK: Reading and writing
@@ -221,7 +252,7 @@ private final class PageFile {
         UnsafeMutableRawPointer(file!).assumingMemoryBound(to: Head.self).pointee.state?.takeUnretainedValue()
     }
 
-    private static func size(inDatabase bytes: UnsafeRawBufferPointer) -> Int {
+    static func size(inDatabase bytes: UnsafeRawBufferPointer) -> Int {
         let size = Int(bytes[16]) << 8 | Int(bytes[17])
         return size == 1 ? 65536 : size
     }
@@ -238,7 +269,7 @@ private final class PageFile {
         return size
     }
 
-    /// A log begins with 32 bytes, and each page in it with 24. Those hold numbers and checksums and stay as they are.
+    /// A log begins with 32 bytes, and each page in it with 24.
     private var start: Int64 { isLog ? 32 : 0 }
     private var lead: Int64 { isLog ? 24 : 0 }
 
@@ -253,8 +284,11 @@ private final class PageFile {
             let begin = start + (at - start) / unit * unit, body = begin + lead
             if at < body {
                 let part = min(end, body) - at
-                let result = methods.xRead(real, to + Int(at - offset), Int32(part), at)
-                guard result == SQLITE_OK else { return result }
+                var header = [UInt8](repeating: 0, count: 24)
+                let result = methods.xRead(real, &header, 24, begin)
+                guard result == SQLITE_OK else { memset(to + Int(at - offset), 0, Int(end - at)); return result }
+                guard turn(&header, kCCDecrypt) else { return SQLITE_IOERR }
+                header.withUnsafeBytes { _ = memcpy(to + Int(at - offset), $0.baseAddress! + Int(at - begin), Int(part)) }
                 at += part
                 continue
             }
@@ -262,7 +296,8 @@ private final class PageFile {
             let result = methods.xRead(real, &bytes, Int32(size), body)
             guard result == SQLITE_OK else { memset(to + Int(at - offset), 0, Int(end - at)); return result }
             if !open(&bytes, body) {
-                guard isLog else { return SQLITE_NOTADB }
+                // Another key is no damage. Taken for one, the database would be set aside.
+                guard isLog else { return isFirst(body) && Data(bytes.suffix(4)) != keys.id ? SQLITE_AUTH : SQLITE_NOTADB }
                 // The end of a log can be half written after a power cut. Its checksum then doesn't fit, and SQLite stops there as always.
                 for i in bytes.indices { bytes[i] = 0xEE }
             }
@@ -297,9 +332,11 @@ private final class PageFile {
         while at < from.count {
             let inFrame = Int((offset + Int64(at) - 32) % Int64(size + 24))
             if inFrame < 24 {
-                let part = min(from.count - at, 24 - inFrame)
-                all += from[at..<(at + part)]
-                at += part
+                guard inFrame == 0, from.count - at >= 24 else { return failedWrite }
+                var header = Array(from[at..<(at + 24)])
+                guard turn(&header, kCCEncrypt) else { return failedWrite }
+                all += header
+                at += 24
             } else {
                 guard inFrame == 24, from.count - at >= size,
                       let sealed = seal(UnsafeRawBufferPointer(rebasing: from[at..<(at + size)]), offset + Int64(at)) else { return failedWrite }
@@ -318,7 +355,7 @@ private final class PageFile {
         var state: PageFile?
         if flags & (SQLITE_OPEN_MAIN_DB | SQLITE_OPEN_WAL) != 0 {
             guard let key = Sealed.key(for: path) else { return SQLITE_CANTOPEN }
-            state = PageFile(isLog: isLog, key: key.database)
+            state = PageFile(isLog: isLog, key: key)
         } else {
             // A journal or a temporary file would hold readable pages. Encrypted databases keep theirs in memory, or use the log.
             guard flags & SQLITE_OPEN_MAIN_JOURNAL != 0, Sealed.mayWriteJournal(path) else { return SQLITE_CANTOPEN }

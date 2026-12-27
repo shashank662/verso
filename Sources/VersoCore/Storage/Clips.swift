@@ -442,13 +442,13 @@ actor ClipArchive {
     func clear() throws {
         let directory = folder.deletingLastPathComponent()
         let path = db.path, fresh = directory.appending(path: "empty-\(UUID()).sqlite").path
-        defer { unlink(fresh) }
+        defer { for end in ["", "-journal", "-wal", "-shm"] { unlink(fresh + end) } }
         // Never reuse the id of a pending OCR result, undo or copy action.
         let last = try db.first("SELECT seq FROM sqlite_sequence WHERE name = 'clips'") { $0.int(0) } ?? 0
         let replacement = try Self.database(fresh)
         try replacement.run("INSERT INTO sqlite_sequence(name, seq) VALUES ('clips', ?)", last)
         replacement.close()
-        // This actor owns the only connection. DELETE journalling leaves no open WAL.
+        // This actor owns the only connection, and what is in its log is going anyway.
         for suffix in ["-journal", "-wal", "-shm"] {
             if unlink(path + suffix) != 0 && errno != ENOENT { throw CheckProblem("The clipboard journal couldn’t be removed.") }
         }

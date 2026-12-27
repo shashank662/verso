@@ -109,6 +109,11 @@ public final class Database {
         }
     }
 
+    /// For attaching a file to this one, which may be encrypted while the other isn’t.
+    func address(of path: String) throws -> String {
+        isSealed ? URL(filePath: path).absoluteString + "?vfs=" + (try Self.isSealed(path) ? Sealed.vfs : Sealed.plainVFS) : path
+    }
+
     /// SQLite keeps this many bytes of every page free, also in copies it makes.
     private static func leaveRoom(_ handle: OpaquePointer?) {
         var room = Int32(Sealed.reserved)
@@ -118,7 +123,7 @@ public final class Database {
     private init(_ path: String, _ flags: Int32, patience: Int32) throws {
         self.path = path
         isSealed = try Self.isSealed(path)
-        let code = sqlite3_open_v2(path, &handle, flags | SQLITE_OPEN_NOMUTEX | SQLITE_OPEN_EXRESCODE, isSealed ? Sealed.vfs : nil)
+        let code = sqlite3_open_v2(path, &handle, flags | SQLITE_OPEN_NOMUTEX | SQLITE_OPEN_EXRESCODE | (isSealed ? SQLITE_OPEN_URI : 0), isSealed ? Sealed.vfs : nil)
         guard code == SQLITE_OK else {
             let error = lastError(code)
             sqlite3_close_v2(handle)
@@ -367,7 +372,7 @@ public final class Database {
             usleep(20_000)
         }
         guard access(partial, F_OK) != 0 else { throw DatabaseError(code: SQLITE_BUSY, message: "a backup is already in progress") }
-        defer { unlink(partial) }
+        defer { for end in ["", "-journal"] { unlink(partial + end) } }
         let target = URL(filePath: partial).absoluteString + "?vfs=" + (sealing ? Sealed.vfs : Sealed.plainVFS)
         code = Sealed.making(partial) { sqlite3_exec(source, "VACUUM INTO '\(target.replacingOccurrences(of: "'", with: "''"))'", nil, nil, nil) }
         guard code == SQLITE_OK else { throw DatabaseError(code: code, message: String(cString: sqlite3_errmsg(source))) }

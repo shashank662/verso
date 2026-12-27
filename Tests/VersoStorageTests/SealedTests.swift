@@ -374,4 +374,136 @@ final class SealedTests: HomeTest {
         try Vault.forget(home)
         #expect(try Vault.next(home) == nil && Vault.state(home) == .off)
     }
+
+    // MARK: Two keys, and none
+
+    /// Encrypted twice with two codes, and then an old copy put back by hand.
+    @Test func dataOfAnotherCodeIsNotDamaged() async throws {
+        let count = try await fill(), first = RecoveryCode.new(), second = RecoveryCode.new()
+        try Vault.turnOn(first, home, chip: chip())
+        try Vault.unlock(home, chip: chip())
+        try Vault.settle(home)
+        let old = home.root.appending(path: "old.sqlite")
+        try Database.snapshot(of: home.database.path, to: old.path)
+        try Vault.turnOff(home)
+        try Vault.settle(home)
+        try Vault.turnOn(second, home, chip: chip())
+        try Vault.unlock(home, chip: chip())
+        try Vault.settle(home)
+        for end in ["-wal", "-shm"] { unlink(home.database.path + end) }
+        #expect(rename(old.path, home.database.path) == 0)
+        // Opening it with the wrong key says so, and touches nothing.
+        #expect(throws: DatabaseError.self) { try Store(home: self.home) }
+        do { _ = try Store(home: home) } catch let error as DatabaseError { #expect(!error.isCorruption) }
+        Sealed.use(nil, for: home)
+        #expect(throws: Vault.Problem.needsCode) { try Vault.unlock(self.home, chip: self.chip()) }
+        #expect(throws: Vault.Problem.wrongCode) { try Vault.unlock(self.home, with: second, chip: self.chip()) }
+        try Vault.unlock(home, with: first, chip: chip())
+        let store = try openStore()
+        #expect(store.ideas.count == count && store.recoveryNote == nil)
+        #expect(try !FileManager.default.contentsOfDirectory(atPath: home.root.path).contains { $0.hasPrefix("damaged-") && $0 != "damaged-1.sqlite" })
+    }
+
+    @Test func aBackupStillAsksForTheCode() async throws {
+        let count = try await fill(), code = RecoveryCode.new()
+        try Vault.turnOn(code, home, chip: chip())
+        try Vault.unlock(home, chip: chip())
+        try Vault.settle(home)
+        Sealed.use(nil, for: home)
+        try FileManager.default.removeItem(at: Vault.file(home))
+        for end in ["", "-wal", "-shm"] { unlink(home.database.path + end) }
+        #expect(try Vault.state(home) == .needsCode)
+        #expect(throws: Vault.Problem.wrongCode) { try Vault.unlock(self.home, with: .new(), chip: self.chip()) }
+        try Vault.unlock(home, with: code, chip: chip())
+        #expect(try openStore().ideas.count == count)
+    }
+
+    @Test func itCanBeTurnedOffWithoutAChip() async throws {
+        _ = try await fill()
+        let code = RecoveryCode.new(), none = Vault.Chip(make: { throw Vault.Problem.unavailable }, open: { _, _ in throw Vault.Problem.needsCode })
+        try Vault.turnOn(code, home, chip: chip())
+        try Vault.unlock(home, chip: chip())
+        try Vault.settle(home)
+        Sealed.use(nil, for: home)
+        try FileManager.default.removeItem(at: Vault.file(home))
+        try Vault.unlock(home, with: code, chip: none)
+        try Vault.turnOff(home)
+        Sealed.use(nil, for: home)
+        #expect(throws: Vault.Problem.needsCode) { try Vault.unlock(self.home, chip: none) }
+        try Vault.unlock(home, with: code, chip: none)
+        try Vault.settle(home)
+        #expect(try Vault.state(home) == .off && Sealed.kind(ofDatabase: home.database.path) == .plain)
+    }
+
+    // MARK: What is left lying around
+
+    @Test func halfMadeCopiesGo() async throws {
+        _ = try await fill()
+        for end in [".partial", ".partial-journal", "-wal", ""] { try Data(Self.word.utf8).write(to: file(".\(UUID()).converting" + end)) }
+        try seal()
+        #expect(readable().isEmpty)
+        #expect(try !FileManager.default.contentsOfDirectory(atPath: home.root.path).contains { $0.contains(".converting") })
+    }
+
+    @Test func aDamagedClipboardIsSetAsideOnTheWayOut() async throws {
+        _ = try await fill()
+        try seal()
+        let clips = home.clips.appending(path: "clips.sqlite")
+        for end in ["-wal", "-shm"] { unlink(clips.path + end) }
+        var bytes = try Data(contentsOf: clips)
+        for page in 1..<(bytes.count / 4096) { bytes[page * 4096 + 2000] ^= 1 }
+        try bytes.write(to: clips)
+        try Vault.turnOff(home)
+        try Vault.settle(home)
+        #expect(try Vault.state(home) == .off)
+        let again = try await Clips(home: home)
+        #expect(try await again.list().isEmpty)
+        try await again.add(text: "new")
+        #expect(try await again.list().count == 1)
+    }
+
+    @Test func clearingTheClipboardLeavesNoFiles() async throws {
+        Sealed.use(key, for: home)
+        let clips = try await Clips(home: home)
+        for _ in 0..<3 { try await clips.add(text: Self.word); try await clips.clear() }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: home.clips.path).filter { $0.hasPrefix("empty-") } == [])
+    }
+
+    /// The same damage without a key is repaired from the data itself, not from yesterday’s backup.
+    @Test func aReadableDatabaseIsRebuiltWhileThereIsAKey() async throws {
+        do {
+            let store = try openStore()
+            for i in 0..<100 { store.addIdea("\(Self.word) \(i)") }
+            try home.backUp()
+            for i in 0..<50 { store.addIdea("later \(i)") }
+            store.db.close()
+            let damage = Shell.call("/usr/bin/sqlite3", [home.database.path, "DELETE FROM search_docsize"], input: nil, timeout: 10)
+            #expect(damage.status == 0)
+        }
+        Sealed.use(key, for: home)
+        let store = try openStore()
+        #expect(store.ideas.count == 150 && store.recoveryNote?.contains("rebuilt") == true)
+        #expect(try Sealed.kind(ofDatabase: home.database.path) == .sealed)
+    }
+
+    /// Each page in the log comes with checksums of what it says. They must not be there to try guesses on.
+    @Test func theLogSaysNothingAboutItsPages() throws {
+        func frames(_ path: String) throws -> [Data] {
+            let log = try Data(contentsOf: URL(filePath: path + "-wal"))
+            return stride(from: 32, to: log.count - 4119, by: 4120).map { log.subdata(in: $0..<($0 + 24)) }
+        }
+        var found: [[Data]] = []
+        for isSealed in [false, true] {
+            Sealed.use(isSealed ? key : nil, for: home)
+            let db = try Database(path: file("\(isSealed).sqlite").path)
+            try db.execute("CREATE TABLE t (x TEXT)")
+            for i in 0..<5 { try db.run("INSERT INTO t VALUES (?)", "\(i)") }
+            found.append(try frames(db.path))
+            #expect(try db.first("SELECT count(*) FROM t") { $0.int(0) } == 5)
+            let salt = try Data(contentsOf: URL(filePath: db.path + "-wal")).subdata(in: 16..<24)
+            // Bytes 8 to 15 repeat the salt of the log. Encrypted, they don’t.
+            #expect(found.last!.allSatisfy { ($0.subdata(in: 8..<16) == salt) != isSealed })
+        }
+        #expect(found[0].count > 3 && found[1].count > 3)
+    }
 }
