@@ -120,12 +120,12 @@ final class ClipWindow {
     private var follow: NotebookHit.ID?
     var query = "" {
         didSet {
-            if query != oldValue { choosesAfresh = choosesAfresh || isPointed; restPointer(); endAssignment(); preview = false; message = nil; queuedChoice = nil; follow = nil; lookup &+= 1 }
+            if query != oldValue { restPointer(); endAssignment(); preview = false; message = nil; queuedChoice = nil; follow = nil; lookup &+= 1 }
         }
     }
     var command = false
     var first = 0
-    var preview = false { didSet { if preview != oldValue { restPointer(); endAssignment() } } }
+    var preview = false { didSet { if preview != oldValue { isMeant = isMeant || preview; restPointer(); endAssignment() } } }
     private var feedback: String?
     var message: String? {
         get { assigning?.prompt ?? feedback }
@@ -135,8 +135,9 @@ final class ClipWindow {
     private(set) var selected = 0 { didSet { if selected != oldValue { endAssignment() } } }
     /// The pointer chose it, so it is in sight already and nothing has to scroll.
     @ObservationIgnored private(set) var isPointed = false
-    /// A search begins with its best match. A row the pointer happened to lie on when the typing began doesn't count as a choice.
-    @ObservationIgnored private var choosesAfresh = false
+    /// Chosen with a key or looked at in the preview, so a search keeps it. Any other search begins with its best match, wherever
+    /// the pointer happened to lie when the typing began.
+    @ObservationIgnored private var isMeant = false
     @ObservationIgnored var pointer: () -> CGPoint = { NSEvent.mouseLocation }
     /// How long something can still be brought back is measured with this.
     @ObservationIgnored var clock: () -> Date = { .now }
@@ -193,7 +194,7 @@ final class ClipWindow {
         target = paster.front()
         switched = false
         restPointer()
-        choosesAfresh = false
+        isMeant = false
         open = true
     }
 
@@ -215,6 +216,7 @@ final class ClipWindow {
         }
         guard selected != index else { return }
         isPointed = true
+        isMeant = false
         selected = index
     }
 
@@ -341,8 +343,7 @@ final class ClipWindow {
                     .map { found.corrections[String($0)]?.first ?? String($0) }.joined(separator: " ")
             }
             guard !Task.isCancelled, lookup == ticket, text == query, desk.present() else { return }
-            let chosen = follow ?? (!choosesAfresh && rows.indices.contains(selected) ? rows[selected].id : nil)
-            choosesAfresh = false
+            let chosen = follow ?? (loaded == text || isMeant ? rows.indices.contains(selected) ? rows[selected].id : nil : nil)
             follow = nil
             let neighbour = loaded == text && chosen != nil
             shortcuts = letters
@@ -420,6 +421,7 @@ final class ClipWindow {
         default: mods == .control ? (character == "n" ? 1 : character == "p" ? -1 : nil) : nil
         }
         if let step {
+            isMeant = true
             restPointer()
             selected = max(0, min(rows.count - 1, selected + step))
             if !testing, let current, desk.present(), NSWorkspace.shared.isVoiceOverEnabled {

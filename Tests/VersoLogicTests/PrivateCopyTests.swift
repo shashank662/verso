@@ -28,7 +28,7 @@ struct PrivateCopyTests {
         for lead in ["Verso code ", "This code ", "My Mac\ncode\n", "Verso Mac2 "] {
             for _ in 0..<20 { #expect(Copied.isPrivate(lead + RecoveryCode.new().text + " keep it safe", patterns: []), "\(lead)") }
         }
-        for dash in ["–", " - ", "-\r\n"] { #expect(Copied.isPrivate(code.replacingOccurrences(of: "-", with: dash), patterns: []), "\(dash)") }
+        for dash in ["–", " - ", "-\r\n", "\u{2010}", "\u{2011}", "\u{2212}"] { #expect(Copied.isPrivate(code.replacingOccurrences(of: "-", with: dash), patterns: []), "\(dash)") }
         // Fifty-two letters, but words
         #expect(!Copied.isPrivate("remind Peter to bring the red tickets for the meeting on Friday", patterns: []))
     }
@@ -38,6 +38,11 @@ struct PrivateCopyTests {
         let numbers = (0..<1000).map { String(1000 + $0 * 7919 % 9000) }, hex = (0..<600).map { String(format: "%04x", $0 * 40503 % 65536) }
         for size in [13, 100, 1000] { #expect(!Copied.isPrivate(numbers.prefix(size).joined(separator: "\n"), patterns: [])) }
         #expect(!Copied.isPrivate((1950...2015).map(String.init).joined(separator: "\t"), patterns: []))
+        for start in 0..<200 {
+            let rooms = (0..<60).map { String(format: "R%03d", ($0 * 7 + start * 3) % 1000) }.joined(separator: "\n")
+            #expect(!Copied.isPrivate(rooms, patterns: []), "from \(start * 3)")
+        }
+        #expect(!Copied.isPrivate((1...60).map { String(format: "TC%02d", $0) }.joined(separator: " "), patterns: []))
         #expect(!Copied.isPrivate(hex.joined(separator: " "), patterns: []))
     }
 

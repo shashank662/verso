@@ -1149,3 +1149,49 @@ extension NotebookDeskTests {
         #expect(!window.key(8, "c", []))
     }
 }
+
+extension NotebookDeskTests {
+    private func searchWindow() async throws -> ClipWindow {
+        let clips = try #require(desk.clips), window = ClipWindow(desk, testing: true)
+        desk.change { $0.enabled = true }
+        for text in ["mail mango", "note about the mango", "meadow", "mango", "the long note about a mango and more"] { try await clips.add(text: text) }
+        return window
+    }
+    private func list(_ w: ClipWindow) -> String { "\(w.rows.map(\.title)) selected \(w.selected)" }
+
+    @Test func aSearchStartsWithItsBestMatchUnlessARowWasMeant() async throws {
+        for disturbance in ["none", "copy", "preview"] {
+            let window = try await searchWindow(); defer { window.close() }
+            var place = CGPoint.zero; window.pointer = { place }
+            window.begin(); await window.load()
+            place.x = 50
+            let row = try #require(window.rows.firstIndex { $0.title == "note about the mango" })
+            window.point(at: row, window.rows[row].id)
+            #expect(window.selected == row && window.isPointed)
+            if disturbance == "copy" { try await desk.clips?.add(text: "something else"); await window.load() }
+            if disturbance == "preview" { for _ in 0..<2 { #expect(window.key(16, "y", .command)) } }
+            #expect(window.current?.title == "note about the mango")
+            window.query = "mango"; await window.load()
+            #expect(disturbance == "preview" ? window.current?.title == "note about the mango" : window.selected == 0, "\(disturbance): \(list(window))")
+        }
+    }
+    @Test func soItDoesWithEveryLetter() async throws {
+        let window = try await searchWindow(); defer { window.close() }
+        var place = CGPoint.zero; window.pointer = { place }
+        window.begin(); await window.load()
+        place.x = 50
+        let row = try #require(window.rows.firstIndex { $0.title == "note about the mango" })
+        window.point(at: row, window.rows[row].id)
+        for end in 1...5 {
+            window.query = String("mango".prefix(end)); await window.load()
+        }
+        #expect(window.selected == 0, "\(list(window))")
+    }
+    @Test func andWithNothingChosen() async throws {
+        let window = try await searchWindow(); defer { window.close() }
+        window.pointer = { .zero }
+        window.begin(); await window.load()
+        window.query = "mango"; await window.load()
+        #expect(window.selected == 0, "\(list(window))")
+    }
+}

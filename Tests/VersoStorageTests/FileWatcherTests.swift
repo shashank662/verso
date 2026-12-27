@@ -159,6 +159,45 @@ final class FileWatcherTests {
         await waitFor("a.txt")
     }
 
+    /// What happened before anybody watched the folder is no news, even if the others have been quiet for long.
+    @Test func aFolderAddedLaterTellsNoOldNews() async throws {
+        for f in ["quiet", "busy"] { try FileManager.default.createDirectory(atPath: path(f), withIntermediateDirectories: true) }
+        watcher.watch([path("quiet")])
+        try await Task.sleep(for: .seconds(2))
+        // Nobody watches this folder yet.
+        try write("x", to: "busy/gone.txt"); try write("x", to: "busy/before.txt")
+        try await Task.sleep(for: .seconds(1))
+        try FileManager.default.removeItem(atPath: path("busy/gone.txt"))
+        try FileManager.default.moveItem(atPath: path("busy/before.txt"), toPath: path("busy/renamed.txt"))
+        try await Task.sleep(for: .seconds(3))
+        watcher.watch([path("quiet"), path("busy")])
+        try await waitForAMarker(in: "busy")
+        #expect(seen("busy").filter { !$0.hasPrefix("marker") } == [], "what happened before it was watched is told as news")
+    }
+
+    @Test(arguments: [40, 300]) func aListReplacedWhileItCatchesUpLosesNothing(_ count: Int) async throws {
+        for f in ["in", "other"] { try FileManager.default.createDirectory(atPath: path(f), withIntermediateDirectories: true) }
+        final class Box: @unchecked Sendable { var watcher: FileWatcher?; var isArmed = false }
+        let box = Box(), heard = Collector<String>(), one = path("in"), two = path("other")
+        let own = FileWatcher { paths in
+            heard.add(contentsOf: paths)
+            // The list is replaced in this very moment.
+            if box.isArmed, paths.contains(where: { $0.contains("/in/file") }) { box.isArmed = false; box.watcher?.watch([one]) }
+        }
+        box.watcher = own
+        defer { box.watcher = nil; own.stop() }
+        own.watch([one])
+        try await Task.sleep(for: .seconds(2))
+        for i in 0..<count { try write("x", to: "in/file\(i)") }
+        box.isArmed = true
+        own.watch([one, two])
+        try await Task.sleep(for: .seconds(4))
+        try write("x", to: "in/marker")
+        await eventually("the marker") { heard.all.contains { $0.hasSuffix("/marker") } }
+        let all = heard.all.map { ($0 as NSString).lastPathComponent }.filter { $0.hasPrefix("file") }
+        #expect(Set(all).count == count, "\(count - Set(all).count) files were never told")
+    }
+
     @Test func stoppingReallyStops() async throws {
         try write("x", to: "a.txt")
         watcher.watch([path("a.txt"), path("marker")])

@@ -28,10 +28,12 @@ public struct RecoveryCode: Sendable, Equatable {
         return stride(from: 0, to: letters.count, by: 4).map { String(letters[$0..<($0 + 4)]) }.joined(separator: "-")
     }
 
+    private static let dashes: Set<Character> = ["-", "\u{2010}", "\u{2011}", "\u{2012}", "\u{2013}", "\u{2014}", "\u{2015}", "\u{2212}"]
+
     /// Forgives spaces, dashes, small letters and the usual mix-ups.
     public init?(_ text: String) {
         var bits: [Bool] = []
-        for letter in text.uppercased() where !letter.isWhitespace && !"-–—".contains(letter) {
+        for letter in text.uppercased() where !letter.isWhitespace && !Self.dashes.contains(letter) {
             let clear: Character = letter == "O" ? "0" : letter == "I" || letter == "L" ? "1" : letter
             guard bits.count < 260, let value = Self.letters.firstIndex(of: clear) else { return nil }
             bits += (0..<5).map { value & (16 >> $0) != 0 }

@@ -129,11 +129,13 @@ extension Drive {
         func inSight() -> Bool {
             hands.find(picker.current?.spoken(at: picker.selected, of: picker.rows.count) ?? "")?.frame.intersects(panel.frame.insetBy(dx: 0, dy: 50)) == true
         }
+        /// The window hears of the wheel. The list is moved by hand, because AppKit animates that, and nothing moves on a display that sleeps.
         func wheel() {
             guard let list = hands.lists.max(by: { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }),
                   let turn = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -37, wheel2: 0, wheel3: 0).flatMap(NSEvent.init) else { return expect(false, "a list to scroll") }
             panel.sendEvent(turn)
-            list.scrollWheel(with: turn)
+            list.contentView.scroll(to: CGPoint(x: 0, y: list.contentView.bounds.minY + 37))
+            list.reflectScrolledClipView(list.contentView)
         }
         await hands.press("\u{f701}", code: 125)
         for _ in 0..<20 { wheel(); await pause(16) }

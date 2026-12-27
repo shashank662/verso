@@ -12,11 +12,13 @@ public final class FileWatcher: @unchecked Sendable {
 
     // These are only touched on `queue`, or while no stream is running.
     /// What to watch, and since when. What happened before that is not news.
-    private var targets: [String: TimeInterval] = [:]
+    private var targets: [String: (start: TimeInterval, after: FSEventStreamEventId)] = [:]
     private var lastDelivery: TimeInterval = 0
     /// The last event that really arrived here. The system’s own count is one step ahead: it goes up before an event is handed
     /// over, and stopping the stream in that moment throws the event away.
     private var heard: FSEventStreamEventId = 0
+    /// The highest one of the current stream. What happened before it began comes in no order, so this counts only once all of that is here.
+    private var highest: FSEventStreamEventId = 0, isCaughtUp = false
     /// Lets a test throw a delivery away, as the system does in that moment.
     var isCutOff: @Sendable ([String]) -> Bool = { _ in false }
     /// How a file looked when it was last reported, or nil when it was gone.
@@ -43,7 +45,9 @@ public final class FileWatcher: @unchecked Sendable {
         stop()
         if isFirst { heard = FSEventsGetCurrentEventId() }
         let now = Date.now.timeIntervalSince1970
-        targets = Dictionary(paths.map { ($0, targets[$0] ?? now) }) { first, _ in first }
+        (highest, isCaughtUp) = (heard, false)
+        let new = (start: now, after: FSEventsGetCurrentEventId())
+        targets = Dictionary(paths.map { ($0, targets[$0] ?? new) }) { first, _ in first }
         lastDelivery = now
         let folders = Set(paths.map { path -> String in
             var isFolder: ObjCBool = false
@@ -56,8 +60,11 @@ public final class FileWatcher: @unchecked Sendable {
             let watcher = Unmanaged<FileWatcher>.fromOpaque(info!).takeUnretainedValue()
             let list = Unmanaged<CFArray>.fromOpaque(paths).takeUnretainedValue() as! [String]
             if watcher.isCutOff(list) { return }
-            watcher.heard = UnsafeBufferPointer(start: ids, count: count).reduce(watcher.heard, max)
-            let changed = watcher.realChanges(Array(zip(list, UnsafeBufferPointer(start: flags, count: count))))
+            let numbers = UnsafeBufferPointer(start: ids, count: count), marks = UnsafeBufferPointer(start: flags, count: count)
+            watcher.highest = numbers.reduce(watcher.highest, max)
+            if marks.contains(where: { $0 & UInt32(kFSEventStreamEventFlagHistoryDone) != 0 }) { watcher.isCaughtUp = true }
+            if watcher.isCaughtUp { watcher.heard = watcher.highest }
+            let changed = watcher.realChanges(list.indices.map { (list[$0], marks[$0], numbers[$0]) })
             if !changed.isEmpty { watcher.onChange(changed) }
         }
         let flags = UInt32(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagWatchRoot)
@@ -68,16 +75,16 @@ public final class FileWatcher: @unchecked Sendable {
         self.stream = stream
     }
 
-    private func realChanges(_ events: [(path: String, flags: UInt32)]) -> [String] {
+    private func realChanges(_ events: [(path: String, flags: UInt32, id: FSEventStreamEventId)]) -> [String] {
         // A folder is watched with everything below it. For a file in the home folder that is nearly every change on this
         // Mac, so what nobody asked about is dropped here, before it costs anything more.
-        let wanted = targets.map { path, start in let real = Self.realPath(path); return (real: real, inside: FileCheck.inside(real), start: start) }
+        let wanted = targets.map { path, from in let real = Self.realPath(path); return (real: real, inside: FileCheck.inside(real), start: from.start, after: from.after) }
         let now = Date.now.timeIntervalSince1970
         defer { lastDelivery = now }
-        return events.compactMap { path, flags in
+        return events.compactMap { path, flags, id in
             if let ignored, FileCheck.inside(path).hasPrefix(ignored) { return nil }
             if flags & UInt32(kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagRootChanged) != 0 { return FileCheck.inside(path) }
-            let watchers = wanted.filter { path == $0.real || path.hasPrefix($0.inside) }
+            let watchers = wanted.filter { id > $0.after && (path == $0.real || path.hasPrefix($0.inside)) }
             guard let start = watchers.map(\.start).min() else { return nil }
             return isRealChange(path, flags, since: Self.oldest(start: start, lastDelivery: lastDelivery, now: now), isTarget: watchers.contains { $0.real == path }) ? path : nil
         }

@@ -48,7 +48,7 @@ extension Copied {
 
     /// Thirteen groups of four, or all of it in one piece.
     /// Looked for at every word: the ones before it may have four letters too.
-    private static let recoveryCodes = try? NSRegularExpression(pattern: #"(?<![A-Za-z0-9])(?=((?:[A-Za-z0-9]{4}[\s–—-]{1,3}){12}[A-Za-z0-9]{4}|[A-Za-z0-9]{52})(?![A-Za-z0-9]))"#)
+    private static let recoveryCodes = try? NSRegularExpression(pattern: #"(?<![A-Za-z0-9])(?=((?:[A-Za-z0-9]{4}[\s\u2010-\u2015\u2212-]{1,3}){12}[A-Za-z0-9]{4}|[A-Za-z0-9]{52})(?![A-Za-z0-9]))"#)
 
     static func containsSecret(_ text: String) -> Bool {
         guard let secrets else { return true }
@@ -58,8 +58,9 @@ extension Copied {
         recoveryCodes?.enumerateMatches(in: text, range: whole) { match, _, stop in
             guard let match else { return }
             let words = source.substring(with: match.range(at: 1))
-            // Never without a digit and a letter after F, or every sixteenth row of years, card numbers or hex would be one.
-            guard words.utf8.contains(where: { 0x30...0x39 ~= $0 }), words.utf8.contains(where: { 0x67...0x7A ~= $0 | 0x20 && $0 > 0x40 }), RecoveryCode(words) != nil else { return }
+            // One in sixteen passes the code's own check by accident. A list of rooms, years or hex uses few different letters and
+            // digits. A code has more than sixteen, but for one in ten million.
+            guard words.utf8.contains(where: { 0x30...0x39 ~= $0 }), Set(words.uppercased().filter { $0.isLetter || $0.isNumber }).count > 16, RecoveryCode(words) != nil else { return }
             found = true
             stop.pointee = true
         }
