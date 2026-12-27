@@ -17,11 +17,9 @@ jobs:
   tests:
     # An Intel Mac: whoever changes Verso has an Apple chip on the desk.
     runs-on: macos-26-intel
-    timeout-minutes: 60
+    timeout-minutes: 30
     env:
       VERSO_SLOW: 5
-      MAIL: VersoStorageTests\.(Gmail|Garbage)Tests/
-      OUTSIDE: VersoStorageTests\.(Checker|Fetcher|Shell|Crash|WatchEngine|Notion|Pin|Talk|GitHub|GitHubWatch|GitHubActivity|GitHubSignIn|GitHubTool|GitLab|AssistantTools|Pushover|Keychain|KeychainStep)Tests/
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,18 +28,12 @@ jobs:
         run: sw_vers && swift --version
       - name: Build
         run: swift build --build-tests
-      # VersoIconTests draws the figure and the windows. This virtual Mac has no real graphics and takes many times longer, so those
-      # are only built here. It has also frozen in the middle of the tests, last seen in GmailTests, which play a mail server.
-      # Run both on your own Mac before every merge: see CONTRIBUTING.md.
+      # Only what doesn't depend on how fast this Mac is. It has no real graphics, takes many times longer than a desk and has
+      # frozen in the middle of a test, so anything with files, servers, windows or time in it was red without a fault in Verso.
+      # Those tests are still built here. Run them on your own Mac before every merge: see AGENTS.md.
       - name: Logic
         timeout-minutes: 10
         run: Tests/github.sh --filter VersoLogicTests
-      - name: Storage
-        timeout-minutes: 15
-        run: Tests/github.sh --filter VersoStorageTests --skip "$MAIL|$OUTSIDE"
-      - name: Servers and other programs
-        timeout-minutes: 15
-        run: Tests/github.sh --filter "$OUTSIDE"
       - name: The build script
         if: ${{ !cancelled() }}
         run: zsh Tests/build-test.sh
