@@ -587,4 +587,21 @@ final class SealedTests: HomeTest {
         try Vault.settle(home)
         #expect(try Database(reading: file("damaged-8.sqlite").path).first("SELECT x FROM t") { $0.text(0) } == Self.word)
     }
+
+    /// By the rules of POSIX, closing any file handle gives up all locks the process has on that file.
+    @Test(arguments: [false, true]) func anotherLookDoesNotTouchTheFile(_ isSealed: Bool) throws {
+        if isSealed { Sealed.use(key, for: home) }
+        let path = file("one.sqlite").path
+        let first = try Database(path: path)
+        try first.execute("CREATE TABLE t (x TEXT)")
+        try Database(reading: path).execute("SELECT 1")
+        // Unreadable for a moment: whoever has to look again fails.
+        chmod(path, 0)
+        defer { chmod(path, 0o600) }
+        var info = stat()
+        #expect(stat(path, &info) == 0 && access(path, R_OK) != 0)
+        // SQLite may still have a handle of its own to use.
+        do { _ = try Database(reading: path) }
+        catch let error as DatabaseError { #expect(!error.message.hasPrefix("could not open"), "\(error)") }
+    }
 }

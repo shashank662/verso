@@ -37,7 +37,9 @@ enum Sealed {
 
     // MARK: Keys
 
-    private static let keys = Mutex<[String: VaultKey]>([:])
+    private static let keys = Mutex<(all: [String: VaultKey], turn: Int)>(([:], 0))
+    /// Goes up with every change of keys.
+    static var turn: Int { keys.withLock { $0.turn } }
 
     private static func names(_ root: URL) -> Set<String> {
         // SQLite hands over the real path, and /tmp and /var are links on macOS.
@@ -48,11 +50,14 @@ enum Sealed {
 
     static func use(_ key: VaultKey?, for home: Home) {
         let names = names(home.root)
-        keys.withLock { keys in for name in names { keys[name] = key } }
+        keys.withLock { keys in
+            for name in names { keys.all[name] = key }
+            keys.turn += 1
+        }
     }
 
     static func key(for path: String) -> VaultKey? {
-        keys.withLock { keys in keys.isEmpty ? nil : keys.first { path.hasPrefix($0.key + "/") }?.value }
+        keys.withLock { keys in keys.all.isEmpty ? nil : keys.all.first { path.hasPrefix($0.key + "/") }?.value }
     }
 
     // MARK: Whole files

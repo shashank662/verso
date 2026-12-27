@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import SQLite3
+import Synchronization
 
 /// Anything that can be bound to a `?` in a statement.
 public protocol SQLBindable {
@@ -98,18 +99,32 @@ public final class Database {
     /// Whether a file is encrypted, or is going to be because it is new. Without the key it must never pass for a damaged one:
     /// that would be set aside.
     private static func isSealed(_ path: String) throws -> Bool {
-        let hasKey = Sealed.key(for: path) != nil
+        var info = stat()
+        // Looking into a file means opening and closing it once more, and by the rules of POSIX that can take away the locks another
+        // connection of this process holds. So each file is only looked at once, before anything has it open.
+        let file = stat(path, &info) == 0 ? info.st_ino : 0
+        if file != 0, let answer = seen.withLock({ $0[path] }), answer.file == file, answer.turn == Sealed.turn { return answer.isSealed }
+        let hasKey = Sealed.key(for: path) != nil, isSealed: Bool
         switch try Sealed.kind(ofDatabase: path) {
-        case .plain, .other: return false
-        case .none where !hasKey: return false
+        case .plain: isSealed = false
+        case .other: return false
+        case .none: return try hasKey && ready()
         case .sealed where !hasKey: throw DatabaseError(code: SQLITE_AUTH, message: "The data is locked.")
-        case .sealed where Sealed.key(for: path).flatMap({ Sealed.belongs(URL(filePath: path), to: $0) }) == false:
+        case .sealed:
             // Another key is no damage either.
-            throw DatabaseError(code: SQLITE_AUTH, message: "The data belongs to another recovery code.")
-        case .none, .sealed:
-            guard Sealed.isReady else { throw DatabaseError(code: SQLITE_ERROR, message: "Encryption isn’t available.") }
-            return true
+            if let key = Sealed.key(for: path), Sealed.belongs(URL(filePath: path), to: key) == false {
+                throw DatabaseError(code: SQLITE_AUTH, message: "The data belongs to another recovery code.")
+            }
+            isSealed = try ready()
         }
+        seen.withLock { $0[path] = (file, Sealed.turn, isSealed) }
+        return isSealed
+    }
+    private static let seen = Mutex<[String: (file: ino_t, turn: Int, isSealed: Bool)]>([:])
+
+    private static func ready() throws -> Bool {
+        guard Sealed.isReady else { throw DatabaseError(code: SQLITE_ERROR, message: "Encryption isn’t available.") }
+        return true
     }
 
     /// For attaching a file to this one, which may be encrypted while the other isn’t.
