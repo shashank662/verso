@@ -261,14 +261,14 @@ output=$found code=0
 check "the sources do without macros whose plug-in only comes with Xcode" '[[ -z $found ]]'
 
 fresh "private character release"
-archive=Verso-Characters-v3.zip
+archive=Verso-Characters-v4.zip
 standIn gh 'cp "$FAKE/pack.zip" "${@[-1]}"'
 mkdir -p "$fake/Robin Red"
 print artwork > "$fake/Robin Red/idle.png"
 (cd "$fake" && zip -q pack.zip "Robin Red/idle.png")
 print -r -- "$(shasum -a 256 < "$fake/pack.zip" | cut -d ' ' -f 1)  $archive" > "$source/Support/Characters.sha256"
 run install --characters
-check "an explicit request fetches the pinned private release" '(( code == 0 )) && [[ $calls == *"gh release download characters-v3 --repo github.com/shashank662/verso --pattern $archive --output build/.verso-build."*"/$archive"* ]]'
+check "an explicit request fetches the pinned private release" '(( code == 0 )) && [[ $calls == *"gh release download characters-v4 --repo github.com/shashank662/verso --pattern $archive --output build/.verso-build."*"/$archive"* ]]'
 check "the signed app contains the pictures without writing to personal data" 'isInstalled && [[ -f "$app/Contents/Resources/Characters/Robin Red/idle.png" && ! -e "$data" ]]'
 run
 check "later builds use the verified local copy offline" '(( code == 0 )) && [[ $calls != *"gh release"* && -f "$source/build/Verso.app/Contents/Resources/Characters/Robin Red/idle.png" ]]'
