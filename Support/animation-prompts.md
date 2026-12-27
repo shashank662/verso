@@ -62,7 +62,7 @@ SHEETS
 30 Painting his words: sweeps a wide paintbrush over the head to the right and back, a dark blue stroke follows it, then lowers the brush and points up
 31 Sent to iPhone: folds a sheet of paper into a small plane, aims and throws it up to the right, looks after it
 32 You’re back: looks up from a daydream, smiles, waves and bows a little
-33 Being carried: hangs in the air by the back of the collar, the head always at the same spot, the legs swing from side to side, loops smoothly from frame 7 back to 1
+33 Being carried: travels to the right in its own way (flies, leaps, glides or swings on a line), the same pose throughout, both legs and the clothes swing together a little late, nobody pedals, loops smoothly from frame 7 back to 1
 34 Nobody around: both hands on a walking cane, dozes off standing up, the head sinks and comes back up, a small bubble at the nose grows and shrinks, loops smoothly from frame 7 back to 1
 35 Christmas: puts on a red hat with a white bobble, holds up a small present with a golden ribbon, shakes it next to the ear, the lid flies off and golden stars burst out, bows with the hat still on
 36 New Year: pulls the string of a golden party popper with eyes shut tight, streamers and confetti shoot up, looks up in delight, raises a glass to the viewer
@@ -433,7 +433,7 @@ Frames:
 ### Being carried
 
 ```
-Using exactly the character in the picture, make one sprite sheet for a short animation: being carried through the air, as a seamless loop. In every frame the figure hangs by the back of its collar, as if held by an invisible hand: the head stays at exactly the same spot and size, the feet touch nothing.
+Using exactly the character in the picture, make one sprite sheet for a short animation: travelling to the right of the picture in the way this character would, as a seamless loop: flying, leaping, gliding, or swinging on a line held in the raised hand. The whole body turned to the right, the pose the same in every frame, the head always the same size, the feet touch nothing. Only the weight moves: both legs and the clothes swing together, a little later than the body, and nobody pedals.
 
 - Wide image, 2048 x 1024: 4 columns by 2 rows of equal cells. No lines, numbers or text.
 - 7 frames, left to right, top to bottom. The 8th cell, bottom right, stays empty: only background.
@@ -445,13 +445,13 @@ Using exactly the character in the picture, make one sprite sheet for a short an
 - Background: one flat pure green #00FF00, no ground shadow. Use that green nowhere else.
 
 Frames:
-1. hanging still, arms slightly out, a surprised look down
-2. the legs swing to the left
-3. the legs far to the left, the coat follows
-4. the legs swing back through the middle, one foot paddling
-5. the legs swing to the right
-6. the legs far to the right, the coat follows, a look up
-7. the legs almost back in the middle
+1. legs and clothes trailing a little behind, to the left
+2. the body rises, legs and clothes swing back
+3. legs and clothes farthest back
+4. the body at its highest, the legs come forward
+5. legs and clothes hang straight down
+6. the legs a little ahead, to the right
+7. almost back to frame 1
 ```
 
 ### Nobody around

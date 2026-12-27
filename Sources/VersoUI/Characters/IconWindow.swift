@@ -93,6 +93,8 @@ final class IconWindow: FloatingPanel {
         performance?.cancel()
         performance = nil
         guard let stage else { return }
+        // A suit follows its own bank. Whoever stood on the stage last hands over without a jump.
+        if let left = stage.thruster?.facesLeft { icon.turn.face(left, animated: false) }
         // The usual picture is back before the other one goes, so there is never a gap.
         icon.isAway = false
         self.stage = nil
@@ -116,6 +118,8 @@ final class IconView: NSView {
     var onMoved: () -> Void = {}
     /// Every step of the way, in a hand and in the air.
     var onTravel: () -> Void = {}
+    /// It has set out, or it stands still in the hand. Landing is told by `onMoved`.
+    var onUnderway: (Bool) -> Void = { _ in }
     var onDragStart: () -> Void = {}
     var onHover: (Bool) -> Void = { _ in }
     var onPicture: (URL) -> Void = { _ in }
@@ -169,6 +173,11 @@ final class IconView: NSView {
     private var hand = HandSpeed()
     /// On its way by itself, after it was thrown or sent somewhere.
     private var flight: (x: Glide, y: Glide)?
+    private var journey = Journey()
+    /// The way it is going while it is held, or nil if it hasn't gone anywhere sideways yet.
+    var goesLeft: Bool? { isHeld ? journey.goesLeft : nil }
+    /// Going somewhere at this moment, and not only held.
+    var isUnderway: Bool { isHeld && journey.isUnderway }
     /// The press stopped it in the middle of that.
     private var wasFlying = false
     /// It was not as good as there yet, so the press was meant to catch it. Letting go is not a click.
@@ -493,8 +502,11 @@ final class IconView: NSView {
         // still out of place, however often it is pressed before it is let go properly.
         wasFlying = flight != nil || isDragging || (pressedAt != nil && wasFlying)
         isCaught = flight.map { hypot($0.x.velocity, $0.y.velocity) > 60 || hypot($0.x.value - $0.x.destination, $0.y.value - $0.y.destination) > 6 } ?? false
+        let wasUnderway = flight != nil && journey.isUnderway
         flight = nil
         pressedAt = point
+        if wasFlying { journey.pause(at: held.origin) }
+        if wasUnderway { onUnderway(false) }
         let now = held, room = Placement.room(around: now, hand: point, displays: displays())
         // Caught past an edge, it has to go on from there without a jump.
         pictureStart = CGPoint(x: Physics.unstretched(now.minX, in: room.minX...max(room.minX, room.maxX - size), dimension: size),
@@ -523,6 +535,8 @@ final class IconView: NSView {
             // It starts from where it is, without a jump by the distance that was needed to be sure.
             start = CGPoint(x: start.x + (point.x - start.x) * slack / far, y: start.y + (point.y - start.y) * slack / far)
             pressedAt = start
+            // Caught in the air it is still on the same journey.
+            if !wasFlying { journey.begin(at: held.origin) }
             onDragStart()
         }
         let free = CGRect(x: pictureStart.x + point.x - start.x, y: pictureStart.y + point.y - start.y, width: size, height: size)
@@ -573,7 +587,9 @@ final class IconView: NSView {
     /// Windows sit on whole points. Left to itself, macOS would always round down, and an icon would stop just short of an edge.
     private func put(_ x: Double, _ y: Double) {
         window?.setFrameOrigin(CGPoint(x: (x - IconWindow.margin).rounded(), y: (y - IconWindow.margin).rounded()))
-        if isHeld { onTravel() }
+        guard isHeld else { return }
+        if flight == nil { journey.pass(CGPoint(x: x, y: y)) }
+        onTravel()
     }
 
     /// Sends the picture somewhere, with whatever speed it has.
@@ -586,11 +602,13 @@ final class IconView: NSView {
     private func fly(_ x: Glide, _ y: Glide) {
         guard !Motion.isReduced, !(x.isAtRest && y.isAtRest) else {
             put(x.destination, y.destination)
+            journey.end()
             onMoved()
             move()
             return
         }
         flight = (x, y)
+        journey.fly(speed: x.velocity, way: x.destination - x.value)
         // The flight's clock starts now, whatever the swinging was up to.
         motion.stop()
         swing.aim(at: 0, now: 0)
@@ -600,6 +618,7 @@ final class IconView: NSView {
     /// Stops where it is, right now.
     func halt() {
         flight = nil
+        journey.end()
         motion.stop()
         swing = Sprung(0, spring: .loose)
         lean(0)
@@ -615,20 +634,26 @@ final class IconView: NSView {
     }
 
     private func step(_ before: Double, _ time: Double) -> Bool {
-        var speed = isDragging ? hand.velocity(at: ProcessInfo.processInfo.systemUptime).dx : 0
+        let clock = ProcessInfo.processInfo.systemUptime, pull = isDragging ? hand.velocity(at: clock) : .zero
+        var speed = pull.dx, pace = hypot(pull.dx, pull.dy)
         var hasLanded = false
         if var (x, y) = flight {
             x.advance(to: time); y.advance(to: time)
             flight = (x, y)
-            speed = x.velocity
-            if x.isAtRest, y.isAtRest { flight = nil; hasLanded = true; put(x.destination, y.destination) } else { put(x.value, y.value) }
+            (speed, pace) = (x.velocity, hypot(x.velocity, y.velocity))
+            if x.isAtRest, y.isAtRest { flight = nil; hasLanded = true; journey.end(); put(x.destination, y.destination) } else { put(x.value, y.value) }
         }
         // Hangs from its top and trails behind the movement, like anything held between two fingers.
         swing.aim(at: travel.angle(dx: speed), now: before)
         swing.advance(to: time)
         lean(swing.value)
         if hasLanded { onMoved() }
-        return flight != nil || !swing.isAtRest(within: 0.002) || abs(swing.target) > 0.002
+        if isHeld {
+            let was = journey.isUnderway
+            journey.look(at: held.origin, speed: pace, isFlying: flight != nil, time: clock)
+            if journey.isUnderway != was { onUnderway(!was) }
+        }
+        return isUnderway || flight != nil || !swing.isAtRest(within: 0.002) || abs(swing.target) > 0.002
     }
 
     private func lean(_ angle: Double) {

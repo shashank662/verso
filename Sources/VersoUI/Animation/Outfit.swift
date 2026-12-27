@@ -62,20 +62,31 @@ struct Outfit: Sendable {
     struct Carry {
         let height: Double, foot: CGPoint
 
+        private init(height: Double, foot: CGPoint) { (self.height, self.foot) = (height, foot) }
+
+        /// `Verso boots 0.84`: the soles are 84% of the way down the first picture, in its middle.
+        /// `Verso stands 0.7 0.4 0.1`: a figure at rest is 70% as tall as the first picture, and its feet would be 40% from
+        /// the left and 10% above the lower edge. For somebody who hangs from a rope or flies. Margins don't count.
+        private static func marked(_ move: URL) -> Carry? {
+            guard let source = CGImageSourceCreateWithURL(move as CFURL, nil),
+                  let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let png = properties[kCGImagePropertyPNGDictionary] as? [CFString: Any],
+                  let mark = png[kCGImagePropertyPNGDescription] as? String, mark.utf8.count <= 40 else { return nil }
+            let words = mark.split(separator: " "), numbers = words.dropFirst(2).compactMap { Double($0) }
+            guard words.first == "Verso", numbers.count == words.count - 2 else { return nil }
+            if words[1] == "boots", numbers.count == 1, (0.65...1).contains(numbers[0]) {
+                return Carry(height: numbers[0], foot: CGPoint(x: 0.5, y: 1 - numbers[0]))
+            }
+            if words[1] == "stands", numbers.count == 3, (0.4...1.5).contains(numbers[0]), (0...1).contains(numbers[1]), (-0.6...0.6).contains(numbers[2]) {
+                return Carry(height: numbers[0], foot: CGPoint(x: numbers[1], y: numbers[2]))
+            }
+            return nil
+        }
+
         init?(move: URL, idle: URL) {
             guard Resting.applies(to: idle) else { return nil }
-            // A profile may show only one eye. A centered drawing can mark the boot line
-            // as a fraction of the first frame's visible height, measured from the top.
-            let prefix = "Verso boots "
-            if let source = CGImageSourceCreateWithURL(move as CFURL, nil),
-               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-               let png = properties[kCGImagePropertyPNGDictionary] as? [CFString: Any],
-               let mark = png[kCGImagePropertyPNGDescription] as? String, mark.hasPrefix(prefix),
-               mark.utf8.count <= 24, let fraction = Double(mark.dropFirst(prefix.count)), (0.65...1).contains(fraction) {
-                height = fraction
-                foot = CGPoint(x: 0.5, y: 1 - fraction)
-                return
-            }
+            // A profile may show only one eye, so a drawing can say it itself.
+            if let own = Self.marked(move) { self = own; return }
             guard let reference = try? Outfit.pictures(idle),
                   let face = Face(reference), face.concentrated,
                   let first = IconLoader.thumbnail(move, side: 384), let pixels = Pixels(first),

@@ -146,6 +146,75 @@ struct TravelTests {
         }
     }
 
+    @Test func aFlyingFigureCanSayHowItWouldStand() throws {
+        try inFolder { folder in
+            let idle = folder.appending(path: "stand.rest.png"), move = folder.appending(path: "held.png")
+            try SpriteSheet.write(SpriteSheet.restingSequence((0...2).map { drawing(lid: $0) }), to: idle)
+            let flight = draw(160, 240) { $0.box(rgb(0xC11929), 30, 20, 100, 200) }
+            let usual = Stance(height: 86, bottom: 4, middle: 47)
+            for (mark, fits) in [("Verso stands 0.75 0.4 0.1", true), ("Verso stands 0.75 0.4 -0.2", true), ("Verso stands 0.75 0.4", false), ("Verso stands 0.75 0.4 0.1 1", false),
+                                 ("Verso stands 9 0.4 0.1", false), ("Verso stands 0.75 nan 0.1", false), ("Verso stands 0.75 0.4 x", false), ("Verso", false), ("", false)] {
+                let output = try #require(CGImageDestinationCreateWithURL(move as CFURL, "public.png" as CFString, 1, nil))
+                CGImageDestinationAddImage(output, flight, [kCGImagePropertyPNGDictionary: [kCGImagePropertyPNGDescription: mark]] as CFDictionary)
+                try #require(CGImageDestinationFinalize(output))
+                let carry = Outfit.Carry(move: move, idle: idle)
+                #expect((carry != nil) == fits, "\(mark)")
+                guard fits else { continue }
+                #expect(carry?.height == 0.75 && carry?.foot.x == 0.4)
+                // The same size as at rest, and the feet on the same spot.
+                let act = try Act.load(move, pose: .held, size: 100, scale: 2, takingOverFrom: usual, like: idle)
+                #expect(abs(act.stance.height - usual.height) < 1.2)
+                #expect(abs(act.frame.minX + act.stance.middle - usual.middle) < 0.1 && abs(act.frame.minY + act.stance.bottom - usual.bottom) < 0.1)
+            }
+        }
+    }
+
+    @Test func aJourneyIgnoresTremorsAndSmallStepsBack() {
+        var journey = Journey()
+        func go(_ x: Double) { journey.pass(CGPoint(x: x, y: 0)) }
+        journey.begin(at: CGPoint(x: 100, y: 0))
+        go(104); go(97)
+        #expect(journey.goesLeft == nil)
+        go(93)
+        #expect(journey.goesLeft == true)
+        go(20); go(43)
+        #expect(journey.goesLeft == true, "a small step back")
+        go(44)
+        #expect(journey.goesLeft == false)
+        go(300); go(277)
+        #expect(journey.goesLeft == false)
+        go(276)
+        #expect(journey.goesLeft == true)
+        journey.pause(at: CGPoint(x: 276, y: 0))
+        #expect(journey.goesLeft == true && !journey.isUnderway, "caught, he keeps looking the same way")
+        journey.fly(speed: 900, way: 0)
+        #expect(journey.goesLeft == false)
+        journey.fly(speed: 0, way: -10)
+        #expect(journey.goesLeft == false, "the last bit into the screen is no journey")
+        journey.fly(speed: 0, way: -30)
+        #expect(journey.goesLeft == true)
+        journey.end()
+        #expect(journey.goesLeft == nil)
+    }
+
+    @Test func aJourneyLastsWhileSomethingMoves() {
+        var journey = Journey()
+        journey.begin(at: .zero)
+        func look(_ x: Double, _ speed: Double, _ time: Double, flying: Bool = false) -> Bool {
+            journey.look(at: CGPoint(x: x, y: 0), speed: speed, isFlying: flying, time: time)
+            return journey.isUnderway
+        }
+        #expect(!look(3, 200, 1), "a twitch")
+        #expect(!look(9, 20, 1.1), "too slow")
+        #expect(look(9, 200, 1.2))
+        #expect(look(9, 0, 1.45), "a short rest")
+        #expect(look(12, 90, 1.5) && look(12, 0, 1.75))
+        #expect(!look(12, 0, 1.8))
+        #expect(!look(14, 90, 1.9) && look(19, 90, 2))
+        journey.end()
+        #expect(look(0, 40, 5, flying: true), "something thrown is on its way at once")
+    }
+
     @Test func unrelatedMotionKeepsTheOrdinaryFit() throws {
         try inFolder { folder in
             let idle = folder.appending(path: "stand.rest.png"), move = folder.appending(path: "move.png")

@@ -215,7 +215,7 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
         case .hello:
             ("greeting somebody who has come back", ["looking to the side, lost in thought", "noticing the viewer, eyes widen", "a bright smile, standing up straight", "one arm raised and waving, the hand to the left", "waving, the hand to the right", "a small bow, a hand on the chest", "neutral, friendly look"])
         case .held:
-            ("being carried through the air, as a seamless loop. In every frame the figure hangs by the back of its collar, as if held by an invisible hand: the head stays at exactly the same spot and size, the feet touch nothing", ["hanging still, arms slightly out, a surprised look down", "the legs swing to the left", "the legs far to the left, the coat follows", "the legs swing back through the middle, one foot paddling", "the legs swing to the right", "the legs far to the right, the coat follows, a look up", "the legs almost back in the middle"])
+            ("travelling to the right of the picture in the way this character would, as a seamless loop: flying, leaping, gliding, or swinging on a line held in the raised hand. The whole body turned to the right, the pose the same in every frame, the head always the same size, the feet touch nothing. Only the weight moves: both legs and the clothes swing together, a little later than the body, and nobody pedals", ["legs and clothes trailing a little behind, to the left", "the body rises, legs and clothes swing back", "legs and clothes farthest back", "the body at its highest, the legs come forward", "legs and clothes hang straight down", "the legs a little ahead, to the right", "almost back to frame 1"])
         case .doze:
             ("dozing off on both feet, as a seamless loop. Both hands rest on a walking cane in front in every frame", ["eyes closed, head upright, peaceful", "the head begins to sink", "the chin almost on the chest, a tiny round bubble at the nose", "the head at its lowest, the bubble at its largest", "the head comes up a little, the bubble shrinks", "one eye opens a crack, the bubble is gone", "eyes closed again, almost back to frame 1"])
         case .listening:
@@ -437,7 +437,7 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
         case .paint: "sweeps a wide paintbrush over the head to the right and back, a dark blue stroke follows it, then lowers the brush and points up"
         case .send: "folds a sheet of paper into a small plane, aims and throws it up to the right, looks after it"
         case .hello: "looks up from a daydream, smiles, waves and bows a little"
-        case .held: "hangs in the air by the back of the collar, the head always at the same spot, the legs swing from side to side, loops smoothly from frame 7 back to 1"
+        case .held: "travels to the right in its own way (flies, leaps, glides or swings on a line), the same pose throughout, both legs and the clothes swing together a little late, nobody pedals, loops smoothly from frame 7 back to 1"
         case .doze: "both hands on a walking cane, dozes off standing up, the head sinks and comes back up, a small bubble at the nose grows and shrinks, loops smoothly from frame 7 back to 1"
         case .listening: "a hand cupped behind the ear in every frame, nods slowly, loops smoothly from frame 7 back to 1"
         case .idea: "looks up, raises a finger, a light bulb lights up above the head"
