@@ -274,7 +274,7 @@ struct PinShortcutMenu: View {
 
     var body: some View {
         Menu("Shortcut") {
-            Picker("Shortcut", selection: Binding(get: { key }, set: set)) {
+            Picker("Shortcut", selection: Binding(get: { key }, set: { value in set(value) })) {
                 Text("None").tag("")
                 ForEach(Block.pinKeys, id: \.self) { letter in
                     let other = shortcuts[letter].flatMap { $0.id == id ? nil : $0.label.oneLine }
