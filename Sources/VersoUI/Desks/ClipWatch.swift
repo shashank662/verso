@@ -488,12 +488,11 @@ final class PasteReader: Sendable {
         func decode(_ app: ClipWatch.App, patterns: [String] = [], budget: Duration = .milliseconds(100),
                     timedOut: () -> Void = {}, excluded: () -> Void = {}, tooLarge: () -> Void) -> Copied? {
             var parts: [String] = [], formats = CopyFormats(), keepFormats = true, namesOnly = false, privateWords = false
+            func hidden(_ text: String) -> Bool { Copied.isPrivate(text, patterns: patterns, budget: budget, timedOut: timedOut) }
             func allowed(_ text: String) -> Bool {
-                if Copied.isPrivate(text, patterns: patterns, budget: budget, timedOut: timedOut) {
-                    excluded()
-                    return false
-                }
-                return true
+                guard hidden(text) else { return true }
+                excluded()
+                return false
             }
             // Hidden metadata can disqualify the formatting, never an otherwise safe plain copy.
             // Still examine every readable representation, even after discarding another one.
@@ -501,14 +500,14 @@ final class PasteReader: Sendable {
                 guard data.count <= Copied.textLimit else { return nil }
                 if html {
                     guard let raw = PasteReader.markup(data), !raw.utf8.contains(0) else { return nil }
-                    if !allowed(raw) { keepFormats = false }
+                    if hidden(raw) { keepFormats = false }
                     let joined = Extract.readableText(html: raw, separateTags: false)
                     if !allowed(joined) { privateWords = true }
                     return Extract.readableText(html: raw)
                 }
                 guard data.starts(with: #"{\rtf"#.utf8) else { return nil }
                 if let raw = String(data: data, encoding: .isoLatin1) {
-                    if !allowed(raw) { keepFormats = false }
+                    if hidden(raw) { keepFormats = false }
                 } else { keepFormats = false }
                 return NSAttributedString(rtf: data, documentAttributes: nil)?.string
             }

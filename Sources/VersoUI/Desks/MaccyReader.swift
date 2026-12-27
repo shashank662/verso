@@ -61,10 +61,7 @@ actor MaccyReader {
             owner = Darwin.open(pending, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
             guard owner >= 0, flock(owner, LOCK_EX | LOCK_NB) == 0,
                   rename(pending, folder.appending(path: "owner").path) == 0 else {
-                let error = MaccyReader.failure()
-                if owner >= 0 { Darwin.close(owner) }
-                try? FileManager.default.removeItem(at: folder)
-                throw error
+                throw MaccyReader.failure()  // deinit closes and removes what is there.
             }
         }
 
@@ -225,6 +222,8 @@ actor MaccyReader {
         // representation of each type and keep the items that have the preferred type.
         var items: [NSPasteboardItem] = []
         for (type, parts) in values where type == .fileURL || values[.fileURL] == nil {
+            // With a different number of parts nobody can say which text a format belongs to.
+            if type == .html || type == .rtf, let texts = values[.string], texts.count != parts.count { continue }
             for (index, data) in parts.enumerated() {
                 if index == items.count { items.append(NSPasteboardItem()) }
                 guard items[index].setData(data, forType: type) else { return .unreadable }
@@ -263,7 +262,7 @@ actor MaccyReader {
         }
         // Rich-only titles can include list markers and layout whitespace added by Maccy.
         let hasOriginal = names.isDisjoint(with: PasteReader.pictures) && !names.isDisjoint(with: [.string, .fileURL, .URL])
-        let name = pin.isEmpty || !hasOriginal ? "" : Self.name(title, for: copy, patterns: patterns)
+        let name = pin.isEmpty || !hasOriginal || (values[.string]?.count ?? 0) > 1 ? "" : Self.name(title, for: copy, patterns: patterns)
         return .copy(copy, date: Date(timeIntervalSinceReferenceDate: seconds), pin: pin, name: name)
     }
 

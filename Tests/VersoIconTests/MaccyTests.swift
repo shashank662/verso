@@ -509,6 +509,30 @@ extension MaccyTests {
         #expect(try await clips.list().map(\.text).sorted() == ["a\nb", "c"])
     }
 
+    /// A private address inside the markup costs the formatting, as for a live copy, and never the copy.
+    @Test func privateMarkupCostsOnlyTheFormatting() async throws {
+        desk.change { $0.patterns = ["hidden"] }
+        try item("Read the report", extra: [(.html, Data("<a href='https://example.com/?t=hidden'>Read the report</a>".utf8))])
+        try item("My pin", pin: "b", extra: [(.html, Data("<a href='https://example.com/?t=hidden'>My pin</a>".utf8))])
+        try item(extra: [(.png, try png(draw(16, 20))), (.html, Data("<img src='https://example.com/a.png?t=hidden'>".utf8))])
+        try item("fine", extra: [(.html, Data("<b>hidden</b>".utf8))])
+        #expect(try await run().contains("1 private or excluded"))
+        let copies = try await clips.list()
+        #expect(copies.count == 2 && copies.contains { $0.kind == .image })
+        #expect(copies.first { $0.text == "Read the report" }?.formats.html.isEmpty == true)
+        #expect(try store.pins().count == 1)
+    }
+
+    @Test func formatsAndNamesOfSeveralTextsAreNotGuessed() async throws {
+        try item(extra: [(.html, Data("<b>second</b>".utf8)), (.string, Data("first".utf8)), (.html, Data("<b>first</b>".utf8))])
+        try item(pin: "b", title: "one", extra: [(.string, Data("one".utf8)), (.string, Data("two".utf8))])
+        try await run()
+        let copy = try #require(try await clips.list().first)
+        #expect(copy.text == "first" && copy.formats.html.isEmpty)
+        guard case .block(let pin) = try #require(try store.pins().first) else { Issue.record("no pin"); return }
+        #expect(pin.body == "one\ntwo" && pin.pinName.isEmpty && pin.pinKey == "b")
+    }
+
     @Test func shuffledTitlesAndRecognisedWords() async throws {
         for (i, key) in ["b", "c", "d", "e"].enumerated() {
             let files = ["one \(i)", "two \(i)"].map { URL(filePath: "/tmp/\($0)") }
