@@ -37,9 +37,9 @@ cd verso
 
 If anything is missing, it says what and how to get it. A minute or two later Verso is on your screen, and the app in `~/Applications`.
 
-**More characters.** The download comes with a spider. For the 13 extra looks, use `./build.sh install --characters` in place of the last command. You need [GitHub CLI](https://cli.github.com), signed in. The first build downloads about 791 MiB from the `characters-v2` release. It checks the archive against [the pinned checksum](Support/Characters.sha256) before putting the pictures inside the signed app. Later builds reuse the archive offline. For an offline first build, place the release file at `build/Verso-Characters-v2.zip` yourself.
+**More characters.** The download comes with a spider. For the 14 extra looks, use `./build.sh install --characters` in place of the last command. You need [GitHub CLI](https://cli.github.com), signed in. The first build downloads about 857 MiB from the `characters-v3` release. It checks the archive against [the pinned checksum](Support/Characters.sha256) before putting the pictures inside the signed app. Later builds reuse the archive offline. For an offline first build, place the release file at `build/Verso-Characters-v3.zip` yourself.
 
-Choose a figure under **Settings → Character**. Personal folders take priority and saved characters keep their own pictures. The download contains 45 actions for each look. The app never needs a GitHub login to play them. A build without the archive or flag keeps the built-in spider and any characters on your Mac.
+Choose a figure under **Settings → Character**. Personal folders take priority and saved characters keep their own pictures. The download contains 46 pictures for each look: one at rest and 45 moves. The app never needs a GitHub login to play them. A build without the archive or flag keeps the built-in spider and any characters on your Mac.
 
 | | |
 |---|---|
