@@ -926,8 +926,8 @@ extension NotebookDeskTests {
         let pin = try store.addBlock(to: nil, body: "pinned word")
         try store.setPinKey(pin, "i")
         try await clips.add(text: "ordinary")
-        var posts: [String?] = [], front = true
-        window.paster = Paster(front: { front ? PasteTarget(pid: 424242) : nil }, secure: { true }, permitted: { true }, key: { 9 },
+        var posts: [String?] = [], front = true, secure = true
+        window.paster = Paster(front: { front ? PasteTarget(pid: 424242) : nil }, secure: { secure }, permitted: { true }, key: { 9 },
                                post: { [board] _, _ in posts.append(board.string(forType: .string)); return true })
         func pick(_ title: String) async throws {
             window.begin()
@@ -952,6 +952,24 @@ extension NotebookDeskTests {
         window.choose(try #require(window.rows.firstIndex { $0.title == "pinned word" }), [])
         await window.action?.value
         #expect(posts.count == 2)
+        front = true
+        // The password field can also get the keyboard while the window is open.
+        for (title, count) in [("ordinary", 2), ("pinned word", 3)] {
+            secure = false
+            window.begin()
+            await window.load()
+            secure = true
+            window.choose(try #require(window.rows.firstIndex { $0.title == title }), [])
+            await window.action?.value
+            #expect(posts.count == count, "\(title)")
+        }
+        // A Return before the list is there picks something nobody has seen.
+        try await clips.clear()
+        window.begin()
+        window.chooseWhenReady(nil, [])
+        await window.load()
+        await window.action?.value
+        #expect(posts.count == 3 && board.string(forType: .string) == "pinned word")
     }
 }
 

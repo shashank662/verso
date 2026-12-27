@@ -323,7 +323,7 @@ final class ClipWindow {
             hasMorePins = more
             if let choice = queuedChoice {
                 queuedChoice = nil
-                choose(choice.number.map { $0 - 1 } ?? selected, choice.flags)
+                choose(choice.number.map { $0 - 1 } ?? selected, choice.flags, seen: false)
             }
         } catch {
             guard !Task.isCancelled, lookup == ticket, text == query else { return }
@@ -449,10 +449,11 @@ final class ClipWindow {
         else { choose(number.map { first + $0 - 1 } ?? selected, flags) }
     }
 
-    func choose(_ index: Int, _ flags: NSEvent.ModifierFlags) {
+    /// A Return pressed before the list was there may land on a pin nobody has seen. That one gets no way into a password field.
+    func choose(_ index: Int, _ flags: NSEvent.ModifierFlags, seen: Bool = true) {
         guard rows.indices.contains(index), loaded == query, !busy else { return }
         selected = index
-        choose(rows[index].id, flags, pinned: rows[index].pinned)
+        choose(rows[index].id, flags, pinned: seen && rows[index].pinned)
     }
 
     private func choose(_ id: NotebookHit.ID, _ flags: NSEvent.ModifierFlags, pinned: Bool) {
