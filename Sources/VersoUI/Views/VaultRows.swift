@@ -40,7 +40,7 @@ struct VaultRows: View {
                         .fixedSize(horizontal: false, vertical: true).accessibilityLabel("Recovery code: \(code.text)")
                     FlowLayout(spacing: 6) {
                         // The usual note at the bottom would cover these buttons.
-                        Button(hasCopied ? "Copied" : "Copy code") { model.copyPrivately(code.text); hasCopied = true }.buttonStyle(QuietButtonStyle())
+                        Button(hasCopied ? "Copied for 3 minutes" : "Copy code") { model.copyPrivately(code.text); hasCopied = true }.buttonStyle(QuietButtonStyle())
                         Button("I’ve saved it. Encrypt and restart") { if model.encrypt(code) { self.code = nil } }.buttonStyle(QuietButtonStyle())
                         Button("Cancel") { self.code = nil }.buttonStyle(QuietButtonStyle())
                     }

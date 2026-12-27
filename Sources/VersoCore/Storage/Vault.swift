@@ -163,7 +163,10 @@ public enum Vault {
     public static func canForget(_ home: Home) -> Bool {
         guard let lock = try? lock(home), !lock.isLeaving else { return false }
         // What an earlier code has left behind doesn’t need this lock.
-        return !everything(home).contains { isSealed($0) && Sealed.carries($0, id: VaultKey.id(lock.check)) }
+        // Before anything is unlocked, a database without its beginning can’t be told by the key. What is written on its pages will do.
+        return !everything(home).contains {
+            (isSealed($0) || $0.pathExtension == "sqlite" && (try? Sealed.kind(ofDatabase: $0.path)) == .other) && Sealed.carries($0, id: VaultKey.id(lock.check))
+        }
     }
     public static func forget(_ home: Home) throws {
         guard canForget(home) else { throw Problem.inUse }

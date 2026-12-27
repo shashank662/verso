@@ -509,7 +509,7 @@ final class SealedTests: HomeTest {
 
     // MARK: Damage must not look like another code
 
-    @Test(arguments: ["the id", "the second half", "everything but the beginning"]) func theRightCodeOpensADamagedFirstPage(_ what: String) async throws {
+    @Test(arguments: ["the id", "the second half", "everything but the beginning", "every page end", "zeros from there on", "ones from there on", "the only page"]) func theRightCodeOpensADamagedFirstPage(_ what: String) async throws {
         let count = try await fill(), code = RecoveryCode.new()
         try Vault.turnOn(code, home, chip: chip())
         try Vault.unlock(home, chip: chip())
@@ -518,6 +518,10 @@ final class SealedTests: HomeTest {
         var bytes = try Data(contentsOf: home.database)
         switch what {
         case "the id": bytes[4095] ^= 1
+        case "every page end": for page in 0..<(bytes.count / 4096) { bytes.replaceSubrange((page * 4096 + 4064)..<((page + 1) * 4096), with: Data(count: 32)) }
+        case "zeros from there on": bytes.replaceSubrange(32..., with: Data(count: bytes.count - 32))
+        case "ones from there on": bytes.replaceSubrange(32..., with: Data(repeating: 0xFF, count: bytes.count - 32))
+        case "the only page": bytes = bytes.prefix(4096); bytes[4095] ^= 1; bytes[3000] ^= 1
         case "the second half": bytes.replaceSubrange(2048..<4096, with: Data(count: 2048))
         default: bytes.replaceSubrange(32..<4096, with: Data(count: 4064))
         }
@@ -603,5 +607,17 @@ final class SealedTests: HomeTest {
         // SQLite may still have a handle of its own to use.
         do { _ = try Database(reading: path) }
         catch let error as DatabaseError { #expect(!error.message.hasPrefix("could not open"), "\(error)") }
+    }
+
+    @Test func theLockStaysForADatabaseWithoutItsBeginning() throws {
+        do { let store = try openStore(); store.addIdea(Self.word); store.db.close() }
+        try seal()
+        for end in ["-wal", "-shm"] { unlink(home.database.path + end) }
+        var bytes = try Data(contentsOf: home.database)
+        bytes[3] ^= 1
+        try bytes.write(to: home.database)
+        for url in home.backupFiles() { try FileManager.default.removeItem(at: url) }
+        Sealed.use(nil, for: home)
+        #expect(!Vault.canForget(home))
     }
 }

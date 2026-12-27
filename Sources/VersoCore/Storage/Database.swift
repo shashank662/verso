@@ -101,7 +101,7 @@ public final class Database {
     private static func isSealed(_ path: String) throws -> Bool {
         var info = stat()
         // Looking into a file means opening and closing it once more, and by the rules of POSIX that can take away the locks another
-        // connection of this process holds. So each file is only looked at once, before anything has it open.
+        // connection of this process holds. So a file isn’t looked at again without a reason.
         let file = stat(path, &info) == 0 ? info.st_ino : 0
         if file != 0, let answer = seen.withLock({ $0[path] }), answer.file == file, answer.turn == Sealed.turn { return answer.isSealed }
         let hasKey = Sealed.key(for: path) != nil, isSealed: Bool

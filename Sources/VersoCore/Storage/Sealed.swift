@@ -125,8 +125,9 @@ enum Sealed {
         let pages = pages(url)
         if pages.contains(where: { PageFile(isLog: false, key: key).opens($0.bytes, $0.offset) }) { return true }
         let ids = Set(pages.map { Data($0.bytes.suffix(4)) })
-        // Every page carries the id. They all have to agree on another one.
-        return (try? kind(ofDatabase: url.path)) == .sealed && ids.count == 1 && ids.first != key.id ? false : nil
+        // Every page carries the id. Several have to agree on another one, and it mustn’t look like something that was wiped.
+        guard (try? kind(ofDatabase: url.path)) == .sealed, pages.count > 1, ids.count == 1, let id = ids.first, id != key.id, Set(id).count > 1 else { return nil }
+        return false
     }
 
     /// The same without the key, going by what is written on the files.
