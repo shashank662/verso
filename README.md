@@ -241,6 +241,7 @@ Your codes for Pushover and the key are kept in the login Keychain, like the tok
 | `Clipboard/` | Unpinned copies and their pictures |
 | `Voice/` | Recordings, as ordinary `.m4a` files |
 | `Backups/` | One copy a day, the last seven |
+| `lock.json` | Only with [encryption](#encrypting-it): what this Mac’s security chip needs to open the rest |
 | `Icon/` | Your own characters and animations |
 | `Characters/` | Optional: more characters for the list. One folder for each, named after the character, with at least an `idle.png` sprite sheet in it. It is in the list the next time you open Settings. Choosing it takes a copy, and choosing it again after you changed the sheets takes the new ones. |
 
