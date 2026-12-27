@@ -61,7 +61,7 @@ extension Drive {
         guard let panel = controller.panel else { return expect(false, "Settings open") }
         let hands = Hands(window: panel)
         await eventually("the small panel opens") { panel.isOpen && !panel.isTravelling }
-        await hands.click(Persona.restoreSpider, role: "AXButton")
+        expect(await hands.click(Persona.restoreSpider, role: "AXButton"), "Settings have a button for the spider")
         await eventually("Settings restore the spider with no second character") { prefs.iconFile == nil && icon.art is MascotLayer }
     }
 
