@@ -3,10 +3,11 @@ import Foundation
 
 /// Holds a reply back until the test says so.
 final class Gate: @unchecked Sendable {
-    private let semaphore = DispatchSemaphore(value: 0)
+    private let semaphore = DispatchSemaphore(value: 0), patience: DispatchTimeInterval
+    init(patience: DispatchTimeInterval = .seconds(30)) { self.patience = patience }
     func open() { semaphore.signal() }
     /// Lets everyone through once open. Gives up after a while, so a failed test does not leave threads behind.
-    func pass() { if semaphore.wait(timeout: .now() + 30) == .success { semaphore.signal() } }
+    func pass() { if semaphore.wait(timeout: .now() + patience) == .success { semaphore.signal() } }
 }
 
 /// A small web server on 127.0.0.1 that does exactly what a test tells it to, including behaving badly.
