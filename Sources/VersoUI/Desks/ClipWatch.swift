@@ -486,10 +486,14 @@ final class PasteReader: Sendable {
         case text([Data], CopyFormats), rich([Data], html: Bool, extra: CopyFormats), files([Data]), picture(Data, limit: Int)
 
         func decode(_ app: ClipWatch.App, patterns: [String] = [], budget: Duration = .milliseconds(100),
-                    timedOut: () -> Void = {}, tooLarge: () -> Void) -> Copied? {
+                    timedOut: () -> Void = {}, excluded: () -> Void = {}, tooLarge: () -> Void) -> Copied? {
             var parts: [String] = [], formats = CopyFormats(), keepFormats = true, namesOnly = false, privateWords = false
             func allowed(_ text: String) -> Bool {
-                !Copied.isPrivate(text, patterns: patterns, budget: budget, timedOut: timedOut)
+                if Copied.isPrivate(text, patterns: patterns, budget: budget, timedOut: timedOut) {
+                    excluded()
+                    return false
+                }
+                return true
             }
             // Hidden metadata can disqualify the formatting, never an otherwise safe plain copy.
             // Still examine every readable representation, even after discarding another one.

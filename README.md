@@ -91,6 +91,8 @@ Keep text, code and pictures on pages, grouped into chapters and books. Pin a bl
 
 Copies stay on this Mac, out of Ask and iPhone alerts. Passwords marked as private and well-known kinds of keys are skipped. Verso also skips temporary copies and excludes Passwords and Keychain Access to start with. Unpinned copies stay out of daily backups and leave after seven days or 200 copies, whichever comes first. Change both limits in **Settings → Notebook**. Pictures in that list share 500 MB. Daily backups include what you write in books and pins. Their pictures stay in `Notebook/` and need a separate backup.
 
+In **Settings → Notebook**, choose **Bring over…** beside **Copies from Maccy** to copy your history and pins without changing Maccy. Verso skips private copies, keeps available pin letters and raises your limits as needed, up to the newest 1,000 copies and 500 MB of pictures.
+
 ### Clipboard window
 
 While Notebook is keeping copies, press **⇧⌘V** in any app. This takes over plain paste in apps that use those keys. Change or remove it in **Settings → Shortcuts that work in every app**. Type to search copies, pins and books, even with a typo. The newest copy starts selected below your pins.

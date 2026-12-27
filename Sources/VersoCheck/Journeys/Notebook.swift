@@ -42,6 +42,10 @@ extension Drive {
                 prefs.appearance = side == "dark" ? .dark : .light
                 await pause(320)
                 // Switching the appearance can lay out the long settings list again.
+                if name.hasPrefix("maccy"), let row = await hands.waitFor("Bring over…", role: "AXButton") {
+                    hands.scroll(to: row.frame)
+                    await pause(200)
+                }
                 if name == "settings" || name == "clear" {
                     let button = name == "settings" ? "Clear unpinned copies…" : "Clear"
                     for _ in 0..<3 {
@@ -126,6 +130,9 @@ extension Drive {
         await hands.click("Pin", role: "AXButton")
         await eventually("pin goes to the notebook") { (try? store.pins().count) == 1 }
         expect(try await clips.list().isEmpty, "the clipboard lets it go")
+        MenuHand.titles = []
+        await hands.click("More for this copy")
+        expect(MenuHand.titles.contains("Shortcut"), "the pin has its own shortcut submenu")
         RowButtonsForTests.areAlwaysMade = false
         part = "notebook books"
         await hands.click("Books", role: "AXButton")
@@ -158,6 +165,7 @@ extension Drive {
             try store.editBlock(code.id, body: "kubectl rollout restart \\\n  deploy/web -n staging\nkubectl rollout status deploy/web")
             await doubleClick("Pin block")
             expect(try store.block(code.id)?.pinned == true, "a double click pins the code once")
+            try store.setPinKey(code.id, "r")
         }
         try store.addPage("Check the logs", to: chapter)
         let other = try store.addChapter("Production", to: book)
@@ -185,6 +193,7 @@ extension Drive {
         try await clips.add(kind: .image, app: "Preview", picture: picture, width: image.width, height: image.height, words: "Build failed")
         await hands.click("Clipboard", role: "AXButton")
         expect(await hands.sees("Preview picture"), "pictures have previews")
+        expect(await hands.sees("Command R"), "the pin's shortcut is available to VoiceOver")
         await look("clipboard")
         await hands.click("Preview picture")
         await look("preview")
@@ -243,6 +252,25 @@ extension Drive {
         } else { expect(false, "a finished idea for search") }
 
         part = "notebook settings"
+        let source = desk.library.appending(path: "Application Support/Maccy", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        let db = try Database(path: source.appending(path: "Storage.sqlite").path)
+        try db.execute("""
+            CREATE TABLE ZHISTORYITEM (Z_PK INTEGER PRIMARY KEY, ZFIRSTCOPIEDAT TIMESTAMP, ZLASTCOPIEDAT TIMESTAMP,
+                                       ZAPPLICATION VARCHAR, ZPIN VARCHAR, ZTITLE VARCHAR);
+            CREATE TABLE ZHISTORYITEMCONTENT (Z_PK INTEGER PRIMARY KEY, ZITEM INTEGER, ZTYPE VARCHAR, ZVALUE BLOB);
+            """)
+        let date = (Date.now - 40 * 86400).timeIntervalSinceReferenceDate
+        for i in 1...3 {
+            try db.run("INSERT INTO ZHISTORYITEM VALUES (?, ?, ?, ?, ?, ?)", i, date, date, i == 3 ? "com.apple.Passwords" : "", i == 2 ? "b" : "", "Welcome")
+            try db.run("INSERT INTO ZHISTORYITEMCONTENT VALUES (?, ?, ?, ?)", i, i, "public.utf8-plain-text", Data("Book list \(i)".utf8))
+        }
+        db.close()
+        let (go, resume) = AsyncStream<Void>.makeStream()
+        desk.maccy.open = { folders in
+            for await _ in go { break }
+            return try await MaccyReader.open(folders)
+        }
         controller.showPanel(settings: true)
         expect(await hands.sees("Keep what I copy"), "settings include the clipboard")
         if let row = await hands.waitFor("Clear unpinned copies…", role: "AXButton") {
@@ -260,6 +288,16 @@ extension Drive {
         await hands.click("Clear", role: "AXButton")
         await eventually("a clear finishes") { model.toast?.text == "Cleared unpinned copies" }
         expect(try await clips.list().isEmpty && store.pins().count == 2, "only unpinned copies go")
+        expect(await hands.sees("Copies from Maccy"), "only a local Maccy folder reveals the import")
+        await look("maccy-before")
+        expect(await hands.click("Bring over…", role: "AXButton"), "import is an explicit choice")
+        expect(await hands.sees("Looking for copies…"), "the panel still answers during access")
+        await look("maccy-during")
+        resume.finish()
+        await desk.maccy.task?.value
+        expect(await hands.sees("Brought over 1 copy and 1 pin."), "the result stays beside the button")
+        expect(try await clips.list().count == 1 && store.pins().count == 3 && desk.options.days == 0, "one private copy stays behind")
+        await look("maccy-after")
         await hands.click("Notebook", role: "AXCheckBox")
         expect(!model.tabs.contains(.notebook), "the tab can be hidden")
         model.show(.notebook)
