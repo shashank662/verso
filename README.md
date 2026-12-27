@@ -220,7 +220,7 @@ Your codes for Pushover and the key are kept in the login Keychain, like the tok
 
 ### Make it yours
 
-**Character.** It starts as a spider. Have an image generator [draw anybody you like](docs/characters.md) and drop the folder on the figure. For several characters, put their folders in `Characters/` under [your data](#your-data). They look towards the middle of the screen, whichever side you put them on.
+**Character.** It starts as a spider. Have an image generator [draw anybody you like](docs/characters.md) and drop the folder on the figure. For several characters, put their folders in `Characters/` under [your data](#your-data). They look towards the middle of the screen, whichever side you put them on. When you choose somebody else, the one before says goodbye and leaves, and the new one arrives the way they travel. With **Movement → Never** they simply swap places.
 
 **Picture.** Any picture or animation works too: GIF, WebP, APNG, HEIC, PNG, JPEG, SVG or PDF. In Settings you can take its background away, cut it to a circle, or give it a cartoon finish.
 

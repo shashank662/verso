@@ -10,6 +10,10 @@ final class IconWindow: FloatingPanel {
     private(set) var stage: Stage?
     private(set) var performance: Task<Void, Never>?
     private(set) var playing: Act?
+    /// Over once the one who was here has gone, or something else has come in between.
+    private(set) var departure: Task<Void, Never>?
+    /// The one who was here is on the way out or gone, and the next one hasn't come yet.
+    var isLeaving: Bool { departure != nil }
     /// An animation came to its own end.
     var onPerformed: () -> Void = {}
     /// A raised prop or a jump can extend past the standing figure.
@@ -50,12 +54,40 @@ final class IconWindow: FloatingPanel {
     /// A carried figure leans with the icon until it lands. A timed preview stays upright.
     func perform(_ act: Act, rounds: Int?, travel: CarryStyle = .still) {
         guard isVisible else { return }
+        let stage = takeStage()
+        icon.travel = travel
+        let length = stage.play(act, at: pictureFrame, like: icon, rounds: rounds, travel: travel)
+        show(act, on: stage, travel: travel)
+        // It may be in the middle of a sentence.
+        if talkingUntil > .now, icon.mayHop, !Motion.isReduced { stage.speak(for: talkingUntil.timeIntervalSinceNow, act) }
+        guard let length else { return }
+        finish(after: length)
+    }
+
+    /// Whoever leaves stays gone until the next one comes, or anything else happens here.
+    func perform(_ crossing: Crossing) {
+        guard isVisible else { return }
+        let stage = takeStage()
+        icon.travel = .still
+        let length = stage.play(crossing, at: pictureFrame, like: icon)
+        if crossing.leaves { departure = Task { try? await Task.sleep(for: .seconds(length)) } }
+        show(crossing.act, on: stage, travel: .still)
+        // Should nobody come after all, the usual picture is better than an empty spot.
+        finish(after: crossing.leaves ? length + 5 : length)
+    }
+
+    private func takeStage() -> Stage {
         performance?.cancel()
+        performance = nil
+        departure?.cancel()
+        departure = nil
         let stage = stage ?? Stage()
         stage.opacity = icon.currentOpacity
         icon.onFade = { [weak self] in self?.stage?.opacity = $0 }
-        icon.travel = travel
-        let length = stage.play(act, at: pictureFrame, like: icon, rounds: rounds, travel: travel)
+        return stage
+    }
+
+    private func show(_ act: Act, on stage: Stage, travel: CarryStyle) {
         stage.lean(travel == .still ? 0 : icon.swing.value)
         icon.onLean = { [weak stage] in if travel != .still { stage?.lean($0) } }
         playing = act
@@ -66,9 +98,9 @@ final class IconWindow: FloatingPanel {
         }
         icon.isAway = true
         onStageChanged()
-        // It may be in the middle of a sentence.
-        if talkingUntil > .now, icon.mayHop, !Motion.isReduced { stage.speak(for: talkingUntil.timeIntervalSinceNow, act) }
-        guard let length else { return }
+    }
+
+    private func finish(after length: Double) {
         performance = Task { [weak self] in
             try? await Task.sleep(for: .seconds(length))
             guard !Task.isCancelled else { return }
@@ -92,6 +124,8 @@ final class IconWindow: FloatingPanel {
         playing = nil
         performance?.cancel()
         performance = nil
+        departure?.cancel()
+        departure = nil
         guard let stage else { return }
         // The usual picture is back before the other one goes, so there is never a gap.
         icon.isAway = false
@@ -316,6 +350,27 @@ final class IconView: NSView {
         outfitExtent = other.outfitExtent
         showPicture()
     }
+
+    /// The usual picture as it stands, for somebody without drawings of a way out or in.
+    var still: Act? {
+        var image = picture?.images.first, room = artFrame
+        if art is MascotLayer {
+            let mascot = MascotLayer(size: size)
+            if let pin { mascot.wear(pin) }
+            let side = Int((size * 2).rounded(.up))
+            let page = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            page?.scaleBy(x: 2, y: 2)
+            if let page { mascot.render(in: page) }
+            image = page?.makeImage()
+        }
+        guard let image else { return nil }
+        let fit = min(room.width / Double(image.width), room.height / Double(image.height))
+        room = CGRect(x: room.midX - Double(image.width) * fit / 2, y: room.midY - Double(image.height) * fit / 2, width: Double(image.width) * fit, height: Double(image.height) * fit)
+        let own = Stance(height: stance.height, bottom: stance.bottom - room.minY, middle: stance.middle - room.minX)
+        return Act(frames: IconFrames(images: [image], durations: [0], scale: 1 / fit), frame: room, stance: own, body: nil, isOneWay: false)
+    }
+
+    var hangs: Bool { art is MascotLayer }
 
     nonisolated static func stance(of picture: IconFrames, at size: CGFloat) -> Stance {
         let fit = size / max(picture.pointSize.width, picture.pointSize.height, 1)

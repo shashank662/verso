@@ -88,6 +88,7 @@ enum Drive {
             ("sliding", sliding),
             ("talking", talking),
             ("steady", steady),
+            ("crossing", crossing),
             ("flicking", flicking),
             ("lasting", lasting),
             ("days", days),

@@ -175,9 +175,7 @@ final class Stage: FloatingPanel {
         turn.bounds = CGRect(origin: .zero, size: place.size)
         turn.position = CGPoint(x: 0, y: place.midY - pivot)
         face(like: icon, act, animated: false)
-        for key in ["act", "again", "end", "body", "talk"] { picture.removeAnimation(forKey: key) }
-        picture.frame = act.frame
-        picture.contentsScale = act.frames.scale
+        put(act)
         // With Reduce Motion on, one telling picture from the middle is shown for a moment instead.
         let isStill = Motion.isReduced
         picture.contents = isStill ? act.frames.images[act.frames.images.count / 2] : act.frames.images.last
@@ -198,6 +196,35 @@ final class Stage: FloatingPanel {
             picture.add(body, forKey: "body")
         }
         return rounds.map { frames.length * Double($0) }
+    }
+
+    private func put(_ act: Act) {
+        for key in ["act", "again", "end", "body", "talk", "fade"] { picture.removeAnimation(forKey: key) }
+        picture.frame = act.frame
+        picture.contentsScale = act.frames.scale
+    }
+
+    /// Goes, or comes. Whoever has left stays gone until something else plays here.
+    func play(_ crossing: Crossing, at place: CGRect, like icon: IconView) -> Double {
+        CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
+        thruster?.layer.removeFromSuperlayer()
+        thruster = nil
+        self.icon = icon
+        let act = crossing.act, room = crossing.room(height: act.stance.height), half = place.width / 2
+        let reach = max(half - act.frame.minX + room.left, act.frame.maxX - half + room.right)
+        setFrame(CGRect(x: place.midX - reach, y: place.minY + act.frame.minY - room.bottom, width: 2 * reach, height: act.frame.height + room.top + room.bottom).integral, display: false)
+        hook.position = CGPoint(x: place.midX - frame.minX, y: place.maxY - frame.minY)
+        turn.bounds = CGRect(origin: .zero, size: place.size)
+        turn.position = CGPoint(x: 0, y: -place.height / 2)
+        face(like: icon, act, animated: false)
+        put(act)
+        picture.contents = act.frames.images.last
+        if let drawings = act.frames.animation() {
+            drawings.repeatCount = 1
+            picture.add(drawings, forKey: "act")
+        }
+        for (key, animation) in zip(["body", "fade"], crossing.animations(foot: act.foot, height: act.stance.height)) { picture.add(animation, forKey: key) }
+        return crossing.seconds
     }
 
     private func play(_ film: Film, _ act: Act, rounds: Int?) -> Double? {
