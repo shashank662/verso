@@ -27,9 +27,14 @@ struct GreytHRTests {
         let url = try #require(source.address("acme"))
         #expect(url.absoluteString == "https://acme.greythr.com")
         #expect(source.address("https://Acme.greythr.com/") == url)
-        for wrong in ["", "http://acme.greythr.com", "https://acme.greythr.com.evil.com", "https://acme.greythr.com:443",
-                      "https://a@acme.greythr.com", "https://greythr.com", "https://a.greythr.com?x", "a.b", "-foo", "a-", "https://a.greythr.com/path"] {
-            #expect(source.address(wrong) == nil)
+        // Copied from the browser, with whatever comes after the domain
+        for typed in ["acme.greythr.com", " https://acme.greythr.com/v3/portal/ess/home?tab=1#top "] { #expect(source.address(typed) == url, "\(typed)") }
+        // A company may have an address of its own.
+        for typed in ["hr.example.com", "https://hr.example.com/uas/portal/auth/login"] { #expect(source.address(typed)?.absoluteString == "https://hr.example.com", "\(typed)") }
+        for own in ["greythr.example.com", "greythr.example.co.in", "greythr.abc.com", "greythr.xyz.in", "my-greythr.example.org"] { #expect(source.address(own)?.host() == own, "\(own)") }
+        for wrong in ["", "http://acme.greythr.com", "https://acme.greythr.com.evil.com", "https://acme.greythr.com:443", "https://acme-greythr.com", "https://my.greythr.co",
+                      "https://a@acme.greythr.com", "https://greythr.com", "www.greythr.com", "www", "greythr.co.in", "acme.greythr.co.in", "login.acme-greythr.com", "https://a.b.greythr.com", "a.b", "10.0.0.1", "-foo", "a-", "a..com", "acme greythr"] {
+            #expect(source.address(wrong) == nil, "\(wrong)")
         }
         let hosts = ["acme.greythr.com", ".greythr.com", "other.greythr.com", "example.invalid", "notgreythr.com"]
         let cookies = hosts.enumerated().compactMap { i, host in
@@ -42,10 +47,23 @@ struct GreytHRTests {
         let wrong = URL(string: "https://other.greythr.com")!
         let rejected = (try? GreytHR.cookies(saved, for: wrong)) == nil
         #expect(rejected)
+        // What greytHR set for everybody has no business at another address.
+        let own = URL(string: "https://hr.example.com")!
+        let theirs = try GreytHR.cookies(GreytHR.session(cookies + [#require(HTTPCookie(properties: [.domain: "hr.example.com", .name: "own", .path: "/", .value: "simulation", .secure: "TRUE"]))], for: own), for: own)
+        #expect(theirs.map(\.name) == ["own"])
         // A successful first visit can stand on its own, even with no reusable cookies.
         let none = try GreytHR.session([], for: url)
         do { _ = try GreytHR.cookies(none, for: url); Testing.Issue.record("An empty session must ask for sign-in") }
         catch PortalProblem.expired {}
+    }
+
+    /// Without this the empty window would stay for five minutes, and nobody would say why.
+    @Test func anAddressWhereNobodyLives() {
+        let source = GreytHR()
+        #expect(!source.givesUp(on: URLError(.cancelled), isFirst: true))
+        #expect(source.givesUp(on: URLError(.cannotFindHost), isFirst: true) && !source.givesUp(on: URLError(.cannotFindHost), isFirst: false))
+        #expect(source.givesUp(on: NSError(domain: NSURLErrorDomain, code: -1003), isFirst: true) && !source.givesUp(on: NSError(domain: NSURLErrorDomain, code: -999), isFirst: true))
+        #expect(!source.givesUp(on: NSError(domain: "WebKitErrorDomain", code: 102), isFirst: true))
     }
 
     @Test func assetsAndSignIn() async throws {

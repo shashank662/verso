@@ -274,7 +274,12 @@ struct WatchDraft: Identifiable, Equatable {
         opened = saved.map { .init(headers: $0, version: watch.headerVersion) }
         pendingID = watch.id
         labels = watch.labels
-        if kind != .mail && kind != .notion, !headers.isEmpty { origin = watch.source.address; aside = nil }
+        if kind != .mail && kind != .notion, !headers.isEmpty {
+            // What was typed can have been tidied up on saving. Another address typed since has a token of its own.
+            if kind.forge != nil, source?.address == watch.source.address, let saved = watch.source.address { target = saved }
+            origin = watch.source.address
+            aside = nil
+        }
     }
 
     /// To be called when the address was changed. What came with one server is taken out for any other. It is back as soon as
@@ -296,6 +301,33 @@ struct WatchDraft: Identifiable, Equatable {
 
     private var cleanTarget: String { target.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    /// People paste the page they are looking at. GitHub never lives in a folder, so everything after the domain can go. GitLab may,
+    /// but what comes from “/-/” on is always a page of a project.
+    private static func server(_ url: URL, _ kind: Kind) -> URL {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false), url.user == nil, url.password == nil else { return url }
+        (parts.query, parts.fragment) = (nil, nil)
+        if kind == .github {
+            parts.path = ""
+            let host = parts.host?.lowercased() ?? ""
+            if ["www.github.com", "api.github.com"].contains(host) { parts.host = "github.com" }
+            if host.hasPrefix("api."), host.hasSuffix(".ghe.com") { parts.host = String(host.dropFirst(4)) }
+        } else if let page = parts.path.range(of: "/-/") { parts.path = String(parts.path[..<page.lowerBound]) }
+        return parts.url ?? url
+    }
+
+    /// What to try when a server doesn’t answer as it should. A wrong token has words of its own.
+    func hint(_ result: CheckResult) -> String? {
+        guard let forge = kind.forge else { return nil }
+        switch result {
+        case .down(let reason, let wait):
+            // Somebody is there, only busy.
+            if wait != nil || reason.contains("HTTP 429") || reason.contains("HTTP 5") { return nil }
+        case .unreadable(let reason) where !reason.contains("token") && !reason.contains("sign") && !reason.contains("Sign"): break
+        default: return nil
+        }
+        return "Check the address. Enter it only up to the end of the domain, such as https://\(forge.rawValue).yourcompany.com" + (forge == .gitlab ? ", with its folder if it has one." : ".")
+    }
+
     /// The full address, with https:// added when it was left out.
     private var address: String? {
         guard let url = Fetcher.webURL(cleanTarget) else { return nil }
@@ -305,7 +337,7 @@ struct WatchDraft: Identifiable, Equatable {
             while result.hasSuffix("/") { result.removeLast() }
             return result
         }
-        let server = trimmed(url.absoluteString)
+        let server = trimmed(Self.server(url, kind).absoluteString)
         if let savedServer, trimmed(savedServer) == server { return savedServer }
         return server
     }
