@@ -136,6 +136,12 @@ enum Sealed {
         return sqlite3_vfs_register(own, 0) == SQLITE_OK
     }()
 
+    /// Every page that still opens, as it was. The others stay as they are.
+    static func openPages(_ data: Data, isLog: Bool, of database: URL) throws -> Data {
+        guard let key = key(for: database.path) else { throw locked }
+        return PageFile(isLog: isLog, key: key.database).openAll([UInt8](data))
+    }
+
     fileprivate static func mayWriteJournal(_ name: String) -> Bool { fresh.withLock { $0.contains(name) } }
 }
 
@@ -187,6 +193,21 @@ private final class PageFile {
         if first { out.replaceSubrange(0..<16, with: Sealed.greeting) }
         for i in body..<out.count { out[i] = 0 }
         return true
+    }
+
+    func openAll(_ bytes: [UInt8]) -> Data {
+        guard bytes.count >= 32 else { return Data(bytes) }
+        let size = isLog ? Int(bytes[8]) << 24 | Int(bytes[9]) << 16 | Int(bytes[10]) << 8 | Int(bytes[11]) : bytes.withUnsafeBytes(Self.size)
+        guard size >= 512, size <= 65536, size.nonzeroBitCount == 1 else { return Data(bytes) }
+        var all = bytes, at = Int(start) + Int(lead)
+        while at + size <= all.count {
+            var page = Array(all[at..<(at + size)])
+            if open(&page, Int64(at)) { all.replaceSubrange(at..<(at + size), with: page) }
+            at += size + Int(lead)
+        }
+        // Otherwise it would count as encrypted for ever.
+        if !isLog, all.prefix(16).elementsEqual(Sealed.magic) { all.replaceSubrange(0..<16, with: Sealed.greeting) }
+        return Data(all)
     }
 
     // MARK: Reading and writing

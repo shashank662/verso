@@ -262,4 +262,116 @@ final class SealedTests: HomeTest {
         #expect(RecoveryCode("") == nil)
         #expect(RecoveryCode(text.replacing("0", with: "o").replacing("1", with: "l"))?.text == text)
     }
+
+    // MARK: Nothing is lost with the lock
+
+    private func seal() throws {
+        try Vault.turnOn(.new(), home, chip: chip())
+        try Vault.unlock(home, chip: chip())
+        try Vault.settle(home)
+    }
+
+    @Test func theLockStaysWhileAnythingNeedsIt() async throws {
+        _ = try await fill()
+        try seal()
+        // Turning off is interrupted after the database.
+        try Vault.turnOff(home)
+        let copy = file("plain.sqlite")
+        try Database.snapshot(of: home.database.path, to: copy.path, sealing: false)
+        for end in ["-wal", "-shm"] { unlink(home.database.path + end) }
+        #expect(rename(copy.path, home.database.path) == 0)
+        #expect(!Vault.canForget(home))
+        #expect(throws: Vault.Problem.inUse) { try Vault.forget(self.home) }
+        // Nor by changing one's mind, or by setting it up again
+        try Vault.turnOff(home, false)
+        #expect(!Vault.canForget(home))
+        #expect(throws: Vault.Problem.inUse) { try Vault.turnOn(.new(), self.home, chip: self.chip()) }
+        try Vault.turnOff(home)
+        try Vault.settle(home)
+        #expect(try Vault.state(home) == .off && readable().count >= 6)
+    }
+
+    @Test func aDamagedRecordingDoesNotHoldUpTheRest() async throws {
+        _ = try await fill()
+        for i in 0..<4 { try Data("\(Self.word) \(i)".utf8).write(to: home.voice.appending(path: "note \(i).m4a")) }
+        try seal()
+        let bad = home.voice.appending(path: "note 1.m4a")
+        var bytes = try Data(contentsOf: bad)
+        bytes[40] ^= 1
+        try bytes.write(to: bad)
+        try Vault.turnOff(home)
+        do { try Vault.settle(home); Issue.record("it has to say so") }
+        catch let problem as Vault.Unfinished { #expect(problem.damaged == ["note 1.m4a"] && problem.waiting.isEmpty) }
+        for i in [0, 2, 3] { #expect(try Data(contentsOf: home.voice.appending(path: "note \(i).m4a")) == Data("\(Self.word) \(i)".utf8)) }
+        // Nobody can open that one any more, so the lock has nothing left to do.
+        #expect(try Vault.state(home) == .off && Data(contentsOf: bad) == bytes)
+    }
+
+    @Test func whatCannotBeWrittenIsTriedAgain() async throws {
+        _ = try await fill()
+        try seal()
+        try Vault.turnOff(home)
+        chmod(home.voice.path, 0o500)
+        do { try Vault.settle(home); Issue.record("it has to say so") }
+        catch let problem as Vault.Unfinished { #expect(problem.waiting == ["2026 note.m4a"] && problem.damaged.isEmpty) }
+        #expect(try Vault.state(home) == .on && Vault.isOpen(home) && Vault.next(home) == false)
+        chmod(home.voice.path, 0o700)
+        try Vault.settle(home)
+        #expect(try Vault.state(home) == .off)
+        #expect(try Data(contentsOf: home.voice.appending(path: "2026 note.m4a")) == Data(Self.word.utf8))
+    }
+
+    /// The damaged file is kept for somebody who wants to save something from it, so it must not stay encrypted without a lock.
+    @Test func aDamagedDatabaseThatWasSetAsideBecomesReadableToo() async throws {
+        let count = try await fill()
+        try seal()
+        var bytes = try Data(contentsOf: home.database)
+        for page in 0..<(bytes.count / 4096) where page % 3 == 1 { bytes[page * 4096 + 2000] ^= 1 }
+        try bytes.write(to: home.database)
+        do { let store = try openStore(); #expect(store.recoveryNote != nil && store.ideas.count == count) }
+        let aside = try #require(FileManager.default.contentsOfDirectory(atPath: home.root.path).first { $0.hasPrefix("damaged-") && $0.hasSuffix(".sqlite") && $0 != "damaged-1.sqlite" })
+        #expect(readable().isEmpty)
+        // A start in between leaves it alone.
+        try Vault.settle(home)
+        #expect(try Sealed.kind(ofDatabase: file(aside).path) == .sealed)
+        try Vault.turnOff(home)
+        try Vault.settle(home)
+        #expect(try Vault.state(home) == .off && Sealed.kind(ofDatabase: file(aside).path) == .plain)
+        #expect(readable().contains(aside))
+    }
+
+    /// While it is being turned off, a damaged database is repaired first. The start after that goes on.
+    @Test func turningOffWaitsForARepair() async throws {
+        let count = try await fill()
+        try seal()
+        try Vault.turnOff(home)
+        var bytes = try Data(contentsOf: home.database)
+        for page in 1..<(bytes.count / 4096) { bytes[page * 4096 + 2000] ^= 1 }
+        try bytes.write(to: home.database)
+        #expect(throws: Vault.Unfinished.self) { try Vault.settle(self.home) }
+        #expect(Vault.isOpen(home))
+        #expect(try openStore().ideas.count == count)
+        try Vault.settle(home)
+        #expect(try Vault.state(home) == .off)
+        #expect(try openStore().ideas.count == count)
+    }
+
+    @Test func aLockOfANewerVersionIsLeftAlone() throws {
+        do { _ = try openStore() }
+        let newer = Data(#"{"version": 2, "somethingElse": true}"#.utf8)
+        try newer.write(to: Vault.file(home))
+        #expect(throws: Vault.Problem.newer) { try Vault.state(self.home) }
+        #expect(throws: Vault.Problem.newer) { try Vault.unlock(self.home, with: .new(), chip: self.chip()) }
+        #expect(throws: Vault.Problem.newer) { try Vault.turnOn(.new(), self.home, chip: self.chip()) }
+        #expect(!Vault.canForget(home))
+        #expect(try Data(contentsOf: Vault.file(home)) == newer)
+    }
+
+    @Test func itCanBeCalledOffBeforeTheRestart() async throws {
+        _ = try await fill()
+        try Vault.turnOn(.new(), home, chip: chip())
+        #expect(Vault.next(home) == true)
+        try Vault.forget(home)
+        #expect(try Vault.next(home) == nil && Vault.state(home) == .off)
+    }
 }

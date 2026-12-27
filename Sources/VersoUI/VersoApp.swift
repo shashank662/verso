@@ -5,6 +5,9 @@ import VersoCore
 @MainActor
 public final class VersoApp: NSObject, NSApplicationDelegate {
     private var controller: Controller?
+    /// Here early, because macOS hands over a click on a notification as soon as the app has started.
+    private lazy var notifier = SystemNotifier()
+    private var startsAgain = false
     private var signals: [any DispatchSourceSignal] = []
 
     /// On a disk image, or in the place where macOS runs a fresh download, start at login would point to something that is gone
@@ -58,12 +61,13 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
     static func keepItSimple() { UserDefaults.standard.register(defaults: ["NSAutoFillHeuristicControllerEnabled": false, "AppleShowScrollBars": "WhenScrolling"]) }
 
     public func applicationWillFinishLaunching(_ notification: Notification) {
+        _ = notifier
         // An encrypted folder has to be unlocked first. macOS asks for that only once the app is running.
         if (try? Vault.state()) == .off { open() }
     }
 
     private func open() {
-        do { controller = try Controller() } catch {
+        do { controller = try Controller(notifier: notifier) } catch {
             let alert = NSAlert()
             alert.alertStyle = .critical
             alert.messageText = "Verso can’t open its data"
@@ -94,19 +98,23 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
         do { try await Unlocking.away { try Vault.settle(home) } } catch { trouble = error }
         open()
         controller?.start()
-        // What is readable stays readable, and the next start goes on.
-        if trouble != nil { controller?.model.say("Not everything could be encrypted or decrypted yet. Check the space on your Mac and restart Verso.") }
+        if let trouble { controller?.tellAboutConverting(trouble) }
     }
 
-    /// The new one waits until this one has let go of the data.
     func restart() {
-        let options = NSWorkspace.OpenConfiguration()
-        options.createsNewApplicationInstance = true
-        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: options) { _, error in
-            Task { @MainActor in
-                if error == nil { NSApp.terminate(nil) } else { self.controller?.model.say("Quit Verso and open it again to finish.") }
-            }
-        }
+        startsAgain = true
+        NSApp.terminate(nil)
+    }
+
+    /// The new one waits until this one has let go of the data. Whoever macOS keeps running is started by macOS again, which it does
+    /// after every exit that isn’t a success.
+    private func startAgain() {
+        if ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] == LoginItem.label { exit(1) }
+        let open = Process()
+        open.executableURL = URL(filePath: "/usr/bin/open")
+        open.arguments = ["-n", Bundle.main.bundlePath]
+        try? open.run()
+        open.waitUntilExit()
     }
 
     static func quitOnSignal() -> [any DispatchSourceSignal] {
@@ -162,6 +170,7 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
                 }
                 controller.showPanel(notebook ? .notebook : .calendar)
             }
+            if !quit { startsAgain = false }
             sender.reply(toApplicationShouldTerminate: quit)
         }
         return .terminateLater
@@ -177,7 +186,10 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
         return alert
     }
 
-    public func applicationWillTerminate(_ notification: Notification) { controller?.stop() }
+    public func applicationWillTerminate(_ notification: Notification) {
+        controller?.stop()
+        if startsAgain { startAgain() }
+    }
     public func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
     /// Never seen, but it is what makes ⌘C, ⌘V and ⌘Z work in text fields.

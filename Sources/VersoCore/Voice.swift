@@ -307,8 +307,9 @@ public enum Transcriber {
             try await install { try await request.downloadAndInstall() }
         }
         let opened = try VoiceFiles.open(url)
-        defer { opened.close() }
-        let file = try AVAudioFile(forReading: opened.file)
+        // Once it is open the readable copy needs no name, so nothing stays behind however this ends.
+        let file: AVAudioFile
+        do { defer { opened.close() }; file = try AVAudioFile(forReading: opened.file) }
         let analyzer = SpeechAnalyzer(modules: [transcriber])
         // Collected at the same time as the file is read, or the analyzer would wait forever for someone to take its results.
         async let text = transcriber.results.reduce(into: "") { $0 += String($1.text.characters) }

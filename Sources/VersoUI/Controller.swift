@@ -152,8 +152,8 @@ public final class Controller {
     }
 
     /// The app as installed.
-    public convenience init() throws {
-        try self.init(home: .standard, notifier: SystemNotifier(), secrets: KeychainSecrets(home: .standard), pushover: Pushover(), board: .general)
+    convenience init(notifier: any Notifier) throws {
+        try self.init(home: .standard, notifier: notifier, secrets: KeychainSecrets(home: .standard), pushover: Pushover(), board: .general)
         phone.reachOut { [weak model] in model?.visit($0) }
     }
 
@@ -1930,6 +1930,11 @@ public final class Controller {
             say(SpeechNote(title: "I can’t see your calendars any more", text: "So I can’t tell you about birthdays. The settings say what to do, under Calendars.", mood: .warn,
                            choices: [.init(title: "Settings", isMain: true) { [weak self] in self?.showPanel(settings: true) }], warning: warning))
         }
+    }
+
+    func tellAboutConverting(_ problem: any Error) {
+        let words = Unlocking.words(converting: problem)
+        say(SpeechNote(title: words.title, text: words.text, mood: .warn))
     }
 
     private func rememberNotes(until: Date? = nil) {

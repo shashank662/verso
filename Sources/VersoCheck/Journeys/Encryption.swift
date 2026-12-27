@@ -39,6 +39,12 @@ extension Drive {
         await hands.click("I’ve saved it. Encrypt and restart", role: "AXButton")
         await eventually("it restarts") { restarts == 1 }
         expect((try! Vault.state(home)) == .on && Vault.canForget(home), "nothing is encrypted before the next start")
+        expect(await hands.sees("Verso encrypts everything the next time it starts."), "it says what is going to happen")
+        await hands.click("Don’t encrypt", role: "AXButton")
+        await eventually("it can be called off until then") { (try! Vault.state(home)) == .off }
+        await hands.click("Set up…", role: "AXButton")
+        await hands.click("I’ve saved it. Encrypt and restart", role: "AXButton")
+        await eventually("and set up again") { restarts == 2 && (try! Vault.state(home)) == .on }
         controller.stop()
         model.store.db.close()
 

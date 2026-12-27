@@ -239,7 +239,7 @@ Your codes for Pushover and the key are kept in the login Keychain, like the tok
 | `verso.sqlite` | Everything written down |
 | `Notebook/` | Pictures in books and pins |
 | `Clipboard/` | Unpinned copies and their pictures |
-| `Voice/` | Recordings, as ordinary `.m4a` files |
+| `Voice/` | Recordings, as ordinary `.m4a` files unless encrypted |
 | `Backups/` | One copy a day, the last seven |
 | `lock.json` | Only with [encryption](#encrypting-it): what this Mac’s security chip needs to open the rest |
 | `Icon/` | Your own characters and animations |
@@ -252,7 +252,7 @@ The pictures your Mac draws for smooth moves are in `~/Library/Caches/local.vers
 Any program you run can read those files. If you would rather it couldn’t, choose **Settings → Verso → Encrypt my data**. It is off to start with.
 
 1. Verso shows you a **recovery code**. Keep it somewhere other than this Mac, such as a password manager on your phone or on paper. If the Mac breaks or is erased, only this code opens your data, and nobody can make you a new one.
-2. Verso restarts and asks for Touch ID or your login password, now and at every start. Then it encrypts what is there. Until you have unlocked it, it doesn’t show up or remind you of anything.
+2. Verso restarts and asks for Touch ID or your login password, now and at every start. Then it encrypts what is there. Until you have unlocked it, it doesn’t show up. Reminders you get as macOS notifications still ring, because macOS keeps those itself, and their words with them.
 
 Encrypted are the databases with everything you write and copy, their backups, pictures and finished recordings, with AES-256-GCM. The key can only be opened by your Mac’s security chip, with ML-KEM-1024. Both are meant to withstand quantum computers.
 

@@ -14,10 +14,15 @@ struct VaultRows: View {
     @State private var hasCopied = false
 
     var body: some View {
-        if model.isEncrypted {
+        if let encrypts = model.converting {
+            SettingRow(title: "Encrypt my data", note: encrypts ? "Verso encrypts everything the next time it starts." : "Verso makes everything readable the next time it starts.") {
+                Button(encrypts ? "Don’t encrypt" : "Keep it encrypted") { model.keepAsItIs() }.buttonStyle(QuietButtonStyle())
+                Button("Restart") { model.restart() }.buttonStyle(QuietButtonStyle())
+            }
+        } else if model.isEncrypted {
             SettingRow(title: "Encrypt my data", note: isTurningOff ? "Any program you run can read Verso’s files again." : "On. Verso asks for Touch ID or your password each time it starts.") {
                 if isTurningOff { Button("Cancel") { isTurningOff = false }.buttonStyle(QuietButtonStyle()) }
-                Button(isTurningOff ? "Turn off and restart" : "Turn off…") { if isTurningOff { model.decrypt() } else { isTurningOff = true } }
+                Button(isTurningOff ? "Turn off and restart" : "Turn off…") { if isTurningOff { isTurningOff = false; model.decrypt() } else { isTurningOff = true } }
                     .buttonStyle(QuietButtonStyle())
             }
         } else {
@@ -31,12 +36,12 @@ struct VaultRows: View {
                     Text("Keep this recovery code outside this Mac").font(Theme.body.weight(.semibold))
                     Text("If this Mac breaks or is erased, only this code opens your data. Nobody can make you a new one.")
                         .font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
-                    Text(code.text).font(.system(size: 13, design: .monospaced)).textSelection(.enabled)
+                    Text(code.text).font(.system(size: 13, design: .monospaced))
                         .fixedSize(horizontal: false, vertical: true).accessibilityLabel("Recovery code: \(code.text)")
                     FlowLayout(spacing: 6) {
                         // The usual note at the bottom would cover these buttons.
                         Button(hasCopied ? "Copied" : "Copy code") { model.copyPrivately(code.text); hasCopied = true }.buttonStyle(QuietButtonStyle())
-                        Button("I’ve saved it. Encrypt and restart") { model.encrypt(code) }.buttonStyle(QuietButtonStyle())
+                        Button("I’ve saved it. Encrypt and restart") { if model.encrypt(code) { self.code = nil } }.buttonStyle(QuietButtonStyle())
                         Button("Cancel") { self.code = nil }.buttonStyle(QuietButtonStyle())
                     }
                 }

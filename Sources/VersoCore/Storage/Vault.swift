@@ -62,7 +62,11 @@ public enum Vault {
         case needsCode
     }
 
-    public enum Problem: Error, Equatable { case cancelled, wrongCode, needsCode, unavailable, newer }
+    public enum Problem: Error, Equatable {
+        case cancelled, wrongCode, needsCode, unavailable, newer
+        /// There is a lock already, and something that only it opens.
+        case inUse
+    }
 
     /// The security chip. Tests bring their own, because the real one asks for a finger.
     public struct Chip: Sendable {
@@ -92,9 +96,11 @@ public enum Vault {
 
     private static func lock(_ home: Home) throws -> Lock? {
         guard FileManager.default.fileExists(atPath: file(home).path) else { return nil }
-        guard let lock = try? JSONDecoder().decode(Lock.self, from: Data(contentsOf: file(home))) else { return nil }
-        guard lock.version == 1 else { throw Problem.newer }
-        return lock
+        // The version first: a newer one may have other fields altogether.
+        struct Version: Decodable { var version: Int }
+        let data = try Data(contentsOf: file(home))
+        if let version = try? JSONDecoder().decode(Version.self, from: data), version.version > 1 { throw Problem.newer }
+        return try? JSONDecoder().decode(Lock.self, from: data)
     }
 
     private static func save(_ lock: Lock, _ home: Home) throws {
@@ -114,23 +120,50 @@ public enum Vault {
 
     /// Only prepares it. What is there gets encrypted at the next start, once the chip has proven that it opens the lock.
     public static func turnOn(_ code: RecoveryCode, _ home: Home, chip: Chip = .real) throws {
+        // Replacing a lock would throw away the only key to what it has encrypted.
+        guard try state(home) == .off || canForget(home) else { throw Problem.inUse }
+        try makeLock(code, home, chip)
+    }
+
+    private static func makeLock(_ code: RecoveryCode, _ home: Home, _ chip: Chip) throws {
         let made = try chip.make()
         guard let secret = try AES.GCM.seal(code.secret, using: made.shared).combined else { throw Problem.unavailable }
         try save(Lock(chip: made.chip, capsule: made.capsule, secret: secret, check: VaultKey(code.secret).check), home)
     }
 
     /// Also only prepares it.
-    public static func turnOff(_ home: Home) throws {
+    public static func turnOff(_ home: Home, _ isLeaving: Bool = true) throws {
         guard var lock = try lock(home) else { return }
-        lock.isLeaving = true
+        lock.isLeaving = isLeaving
         try save(lock, home)
     }
 
-    /// Nothing has been encrypted yet, so it can simply be left alone.
-    public static func canForget(_ home: Home) -> Bool { (try? Sealed.kind(ofDatabase: home.database.path)) == .plain }
+    /// What the next start is going to do: true for encrypting, false for decrypting, nil for nothing.
+    public static func next(_ home: Home) -> Bool? {
+        guard let lock = try? lock(home) else { return nil }
+        return isOpen(home) ? (lock.isLeaving ? false : nil) : true
+    }
+
+    /// Only while nothing at all has been encrypted. One forgotten recording would be lost with the lock.
+    public static func canForget(_ home: Home) -> Bool {
+        guard let lock = try? lock(home), !lock.isLeaving else { return false }
+        return !everything(home).contains(where: isSealed)
+    }
     public static func forget(_ home: Home) throws {
-        guard canForget(home) else { return }
+        guard canForget(home) else { throw Problem.inUse }
         try FileManager.default.removeItem(at: file(home))
+    }
+
+    private static func isSealed(_ url: URL) -> Bool { Sealed.isSealedFile(url) || (try? Sealed.kind(ofDatabase: url.path)) == .sealed }
+
+    /// Every file that gets encrypted, the databases first.
+    private static func everything(_ home: Home) -> [URL] {
+        var all = [home.database] + home.backupFiles() + [home.clips.appending(path: "clips.sqlite")]
+        for folder in [home.root, home.voice, home.notebook, home.clips, home.clips.appending(path: "Pictures", directoryHint: .isDirectory)] {
+            let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isRegularFileKey])) ?? []
+            all += files.filter { isPrivate($0, in: folder, home) }.sorted { $0.path < $1.path }
+        }
+        return all
     }
 
     // MARK: Opening
@@ -162,38 +195,64 @@ public enum Vault {
             throw Problem.wrongCode
         }
         // Should this Mac have no such chip, the code is asked for again next time.
-        try? turnOn(code, home, chip: chip)
+        try? makeLock(code, home, chip)
         if lock?.isLeaving == true { try? turnOff(home) }
     }
 
     // MARK: Converting
 
+    /// Some files stayed as they were. `damaged` ones can’t be opened by anybody any more.
+    public struct Unfinished: Error {
+        public var waiting: [String], damaged: [String]
+    }
+
     /// Brings the folder to where it should be. It may be stopped at any moment and goes on at the next start: every file says itself
-    /// whether it is encrypted, and each is replaced in one step.
+    /// whether it is encrypted, and each is replaced in one step. One that can’t be converted doesn’t hold up the others, and the lock
+    /// stays for as long as anything still needs it.
     public static func settle(_ home: Home) throws {
         guard isOpen(home), let lock = try lock(home) else { return }
         let sealing = !lock.isLeaving
         clean(home)
         do { try convert(home.database, sealing) } catch {
             // Without its key a readable folder stays what it is, and an ordinary start can repair it.
-            if sealing, canForget(home) { Sealed.use(nil, for: home) }
-            throw error
+            if sealing, canForget(home) { Sealed.use(nil, for: home); throw error }
         }
-        for backup in home.backupFiles() {
-            do { try convert(backup, sealing) } catch let error as DatabaseError where error.isCorruption { try convert(file: backup, sealing) }
-        }
-        let clips = home.clips.appending(path: "clips.sqlite")
-        do { try convert(clips, sealing) } catch let error as DatabaseError where error.isCorruption { /* It is replaced when it is opened. */ }
-        for folder in [home.root, home.voice, home.notebook, home.clips, home.clips.appending(path: "Pictures", directoryHint: .isDirectory)] {
-            for file in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isRegularFileKey])) ?? [] where isPrivate(file, in: folder, home) {
-                try convert(file: file, sealing)
+        var waiting: [String] = [], damaged: [String] = []
+        for file in everything(home) {
+            do {
+                try convertAny(file, sealing)
+            } catch CryptoKitError.authenticationFailure {
+                damaged.append(file.lastPathComponent)
+            } catch {
+                waiting.append(file.lastPathComponent)
             }
         }
-        guard sealing else {
+        // The key and the lock only go once nothing is left that they could open.
+        if !sealing, waiting.isEmpty, everything(home).allSatisfy({ !isSealed($0) || damaged.contains($0.lastPathComponent) }) {
             Sealed.use(nil, for: home)
-            try FileManager.default.removeItem(at: self.file(home))
-            return
+            try FileManager.default.removeItem(at: file(home))
         }
+        guard waiting.isEmpty, damaged.isEmpty else { throw Unfinished(waiting: waiting, damaged: damaged) }
+    }
+
+    private static func convertAny(_ file: URL, _ sealing: Bool) throws {
+        guard file.pathExtension == "sqlite" else { return try convert(file: file, sealing) }
+        do { try convert(file, sealing) } catch let error as DatabaseError where error.isCorruption {
+            // Whoever opens the ones in use repairs them or puts them aside. The next start then goes on.
+            guard !["verso.sqlite", "clips.sqlite"].contains(file.lastPathComponent) else { throw error }
+            // A damaged one is kept just as it is, only that nobody else can read it, or everybody again.
+            if sealing { try convert(file: file, true) } else { try openPages(of: file) }
+        }
+        // One that was set aside has a log of its own next to it.
+        if file.lastPathComponent.hasPrefix("damaged-"), sealing, try Sealed.kind(ofDatabase: file.path) == .other { try convert(file: file, true) }
+    }
+
+    /// For an encrypted database that SQLite can’t open any more. Whatever pages are still good become readable, for somebody who
+    /// wants to try and save something. The log goes first, because the database is what tells that there is still work to do.
+    private static func openPages(of database: URL) throws {
+        let log = URL(filePath: database.path + "-wal")
+        if FileManager.default.fileExists(atPath: log.path) { try replace(log, with: Sealed.openPages(Data(contentsOf: log), isLog: true, of: database)) }
+        try replace(database, with: Sealed.openPages(Data(contentsOf: database), isLog: false, of: database))
     }
 
     /// What an interrupted start or a crash while a recording was open has left.
@@ -210,7 +269,12 @@ public enum Vault {
     private static func isPrivate(_ file: URL, in folder: URL, _ home: Home) -> Bool {
         guard (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { return false }
         let name = file.lastPathComponent
-        if folder == home.root || folder == home.clips { return name.hasPrefix("damaged-") }
+        // The log of an encrypted one is encrypted already, and the shared memory next to it holds only numbers.
+        if folder == home.root || folder == home.clips {
+            guard name.hasPrefix("damaged-"), !name.hasSuffix("-shm") else { return false }
+            guard name.hasSuffix("-wal") || name.hasSuffix("-journal") else { return true }
+            return (try? Sealed.kind(ofDatabase: String(file.path.dropLast(name.hasSuffix("-wal") ? 4 : 8)))) != .sealed
+        }
         if folder == home.voice { return !name.hasPrefix(".") && !name.hasPrefix(VoiceFiles.unfinished) }
         return Pictures.valid(name)
     }

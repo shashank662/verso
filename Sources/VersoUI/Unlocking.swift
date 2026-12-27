@@ -9,7 +9,7 @@ enum Unlocking {
         var problem: (any Error)?
         while true {
             if let failed = problem {
-                guard ask(home, failed) else { return }
+                guard await question(home, failed) else { return }
             }
             do {
                 guard try Vault.state(home) != .off, !Vault.isOpen(home) else { return }
@@ -31,18 +31,36 @@ enum Unlocking {
         }
     }
 
-    static func words(for problem: any Error) -> (title: String, text: String) {
-        switch problem as? Vault.Problem {
+    /// A question that stands in the way of the main queue would also keep a request to quit waiting.
+    private static func question(_ home: Home, _ problem: any Error) async -> Bool {
+        await withCheckedContinuation { done in
+            RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { done.resume(returning: ask(home, problem)) } }
+        }
+    }
+
+    static func words(converting problem: any Error) -> (title: String, text: String) {
+        guard let problem = problem as? Vault.Unfinished else { return ("Your data isn’t encrypted yet", "Something was wrong with the database. Restart Verso to try again.") }
+        func list(_ names: [String]) -> String { names.prefix(3).joined(separator: ", ") + (names.count > 3 ? " and \(names.count - 3) more" : "") }
+        var text: [String] = []
+        if !problem.waiting.isEmpty { text.append("Still to do: \(list(problem.waiting)). Check the space on your Mac and restart Verso.") }
+        if !problem.damaged.isEmpty { text.append("Damaged, so nobody can open it any more: \(list(problem.damaged)).") }
+        return (problem.waiting.isEmpty ? "Some files are damaged" : "Some files couldn’t be converted", text.joined(separator: " "))
+    }
+
+    static func words(for problem: any Error, canForget: Bool = false) -> (title: String, text: String) {
+        // Nothing has been encrypted yet, so there is nothing to be locked out of.
+        if canForget { return ("Encrypt your data now?", "Verso needs Touch ID or your password first. Nothing has been encrypted yet.") }
+        return switch problem as? Vault.Problem {
         case .needsCode, .unavailable: ("Verso needs your recovery code", "This Mac’s security chip can’t open your data. The recovery code still can.")
         case .wrongCode: ("That code doesn’t fit", "Check it letter by letter and try again.")
         case .newer: ("Update Verso to open your data", "A newer version of Verso encrypted it.")
-        case .cancelled, nil: ("Verso is locked", "Your data is encrypted. Unlock it with Touch ID or your password.")
+        case .cancelled, .inUse, nil: ("Verso is locked", "Your data is encrypted. Unlock it with Touch ID or your password.")
         }
     }
 
     /// Returns false when there is nothing left to unlock.
     private static func ask(_ home: Home, _ problem: any Error) -> Bool {
-        let words = words(for: problem), alert = NSAlert(), canForget = Vault.canForget(home)
+        let canForget = Vault.canForget(home), words = words(for: problem, canForget: canForget), alert = NSAlert()
         (alert.messageText, alert.informativeText) = words
         let isNewer = problem as? Vault.Problem == .newer
         let needsCode = [.needsCode, .unavailable, .wrongCode].contains(problem as? Vault.Problem)
@@ -54,7 +72,7 @@ enum Unlocking {
             do { try Vault.unlock(home, with: code); return false } catch { return ask(home, error) }
         }
         if !isNewer {
-            if !needsCode { add("Unlock") { true } }
+            if !needsCode || canForget { add(canForget ? "Encrypt" : "Unlock") { true } }
             // Nothing has been encrypted yet, so nobody has to unlock anything.
             if canForget { add("Don’t encrypt") { do { try Vault.forget(home); return false } catch { return true } } }
             else { add("Use recovery code…", enterCode) }
@@ -70,6 +88,7 @@ enum Unlocking {
         alert.messageText = "Enter your recovery code"
         alert.informativeText = "Dashes and capital letters don’t matter."
         field.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+        field.setAccessibilityLabel("Recovery code")
         field.cell?.wraps = true
         field.cell?.isScrollable = false
         alert.accessoryView = field
