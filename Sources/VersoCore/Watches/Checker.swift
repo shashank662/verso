@@ -112,9 +112,13 @@ public struct Checker: Sendable {
         guard GitLab.isSafe(server) else { return .unreadable("The address has to start with https, or others could read the token on its way") }
         guard GitHub.isServer(server) else { return .unreadable("That isn’t a web address") }
         // Pins only need to know that the server is away. A watch can also tell when the Mac is offline.
-        let failure = Mutex<(any Error)?>(nil)
+        let failure = Mutex<(any Error)?>(nil), trouble = Mutex<Int?>(nil)
         let get: Pin.Source.Get = { address, headers in
-            do { return try await fetcher.get(address, headers: headers) }
+            do {
+                let reply = try await fetcher.get(address, headers: headers)
+                if reply.status >= 500 { trouble.withLock { $0 = reply.status } }
+                return reply
+            }
             catch {
                 // A missing job list is retried separately from the rest of the watch.
                 if !address.hasSuffix(GitHub.jobsPath) { failure.withLock { $0 = error } }
@@ -144,7 +148,7 @@ public struct Checker: Sendable {
             if error == .refused { return .unreadable("GitHub doesn’t accept its token any more") }
             // Discussions have their own retry queue. A failed transfer matters here only if the look itself failed.
             if let reason = failure.withLock({ $0 }) { throw reason }
-            return .down("GitHub didn’t answer", retryAfter: await source.retryAfter)
+            return .down(trouble.withLock { $0 }.map(Self.explain) ?? "GitHub didn’t answer", retryAfter: await source.retryAfter)
         }
     }
 

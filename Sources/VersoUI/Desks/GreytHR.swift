@@ -47,7 +47,7 @@ enum PortalProblem: Error {
         guard parts.count > 1, parts.allSatisfy({ $0.wholeMatch(of: name) != nil }), parts.last?.wholeMatch(of: /[a-z][a-z0-9-]+/) != nil else { return nil }
         if host == "greythr.com" || host.hasSuffix(".greythr.com") { return parts.count == 3 && parts[0] != "www" ? URL(string: "https://" + host) : nil }
         // A company may call its own address greythr.company.com. A domain that is only named after greytHR belongs to somebody else.
-        let ending = parts.count > 2 && parts.suffix(2).allSatisfy({ $0.count < 4 }) ? 3 : 2
+        let ending = parts.count > 2 && parts[parts.count - 1].count == 2 && ["co", "com", "net", "org", "gov", "ac", "edu"].contains(parts[parts.count - 2]) ? 3 : 2
         guard !parts.suffix(ending).contains(where: { $0.contains("greythr") }), !host.contains("greythr.com.") else { return nil }
         return URL(string: "https://" + host)
     }
@@ -275,7 +275,11 @@ enum PortalProblem: Error {
         let isFirst = web == nil && view === windows.first?.contentView && view.backForwardList.currentItem == nil
         if view === web || givesUp(on: error, isFirst: isFirst), problem == nil { problem = .unavailable }
     }
-    func givesUp(on error: any Error, isFirst: Bool) -> Bool { isFirst && (error as NSError).code != NSURLErrorCancelled }
+    func givesUp(on error: any Error, isFirst: Bool) -> Bool {
+        // Stepping up to https stops the first load too, and WebKit has an error of its own for that.
+        let error = error as NSError
+        return isFirst && error.domain == NSURLErrorDomain && error.code != NSURLErrorCancelled
+    }
     func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         if view === web && problem == nil { problem = .unavailable }
     }

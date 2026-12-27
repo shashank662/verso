@@ -275,10 +275,10 @@ struct WatchDraft: Identifiable, Equatable {
         pendingID = watch.id
         labels = watch.labels
         if kind != .mail && kind != .notion, !headers.isEmpty {
+            // What was typed can have been tidied up on saving. Another address typed since has a token of its own.
+            if kind.forge != nil, source?.address == watch.source.address, let saved = watch.source.address { target = saved }
             origin = watch.source.address
             aside = nil
-            // What was typed can have been tidied up on saving.
-            if kind.forge != nil, let origin { target = origin }
         }
     }
 

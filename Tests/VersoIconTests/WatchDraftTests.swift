@@ -80,5 +80,9 @@ struct CompanyAddressTests {
         let watch = Watch(id: 3, name: "GitHub", source: try #require(draft.source), rule: .everything)
         draft.retryStarting(watch, saved: nil)
         #expect(draft.target == "https://acme.ghe.com" && !draft.headers.isEmpty)
+        // Meanwhile somebody has typed another server and its token.
+        (draft.target, draft.token) = ("https://code.example.org", "another")
+        draft.retryStarting(watch, saved: nil)
+        #expect(draft.target == "https://code.example.org" && draft.headers.isEmpty)
     }
 }

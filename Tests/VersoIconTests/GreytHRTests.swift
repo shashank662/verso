@@ -31,7 +31,7 @@ struct GreytHRTests {
         for typed in ["acme.greythr.com", " https://acme.greythr.com/v3/portal/ess/home?tab=1#top "] { #expect(source.address(typed) == url, "\(typed)") }
         // A company may have an address of its own.
         for typed in ["hr.example.com", "https://hr.example.com/uas/portal/auth/login"] { #expect(source.address(typed)?.absoluteString == "https://hr.example.com", "\(typed)") }
-        for own in ["greythr.example.com", "greythr.example.co.in", "my-greythr.example.org"] { #expect(source.address(own)?.host() == own, "\(own)") }
+        for own in ["greythr.example.com", "greythr.example.co.in", "greythr.abc.com", "greythr.xyz.in", "my-greythr.example.org"] { #expect(source.address(own)?.host() == own, "\(own)") }
         for wrong in ["", "http://acme.greythr.com", "https://acme.greythr.com.evil.com", "https://acme.greythr.com:443", "https://acme-greythr.com", "https://my.greythr.co",
                       "https://a@acme.greythr.com", "https://greythr.com", "www.greythr.com", "www", "greythr.co.in", "acme.greythr.co.in", "login.acme-greythr.com", "https://a.b.greythr.com", "a.b", "10.0.0.1", "-foo", "a-", "a..com", "acme greythr"] {
             #expect(source.address(wrong) == nil, "\(wrong)")
@@ -63,6 +63,7 @@ struct GreytHRTests {
         #expect(!source.givesUp(on: URLError(.cancelled), isFirst: true))
         #expect(source.givesUp(on: URLError(.cannotFindHost), isFirst: true) && !source.givesUp(on: URLError(.cannotFindHost), isFirst: false))
         #expect(source.givesUp(on: NSError(domain: NSURLErrorDomain, code: -1003), isFirst: true) && !source.givesUp(on: NSError(domain: NSURLErrorDomain, code: -999), isFirst: true))
+        #expect(!source.givesUp(on: NSError(domain: "WebKitErrorDomain", code: 102), isFirst: true))
     }
 
     @Test func assetsAndSignIn() async throws {
