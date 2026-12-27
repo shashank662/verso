@@ -199,7 +199,7 @@ import Testing
         #expect(try await run().contains("1 copy"))
         try Data("bad".utf8).write(to: container.appending(path: "Storage.sqlite"))
         try item("Not imported")
-        #expect(try await run() == MaccyReader.damaged.message)
+        #expect(try await run() == MaccyReader.damaged().message)
         #expect(try await clips.list().count == 1)
     }
 
@@ -220,12 +220,12 @@ import Testing
     @Test func badOrRefusedSourceAndStopping() async throws {
         let before = desk.options
         try db.execute("DROP TABLE ZHISTORYITEMCONTENT")
-        #expect(try await run() == MaccyReader.damaged.message)
+        #expect(try await run() == MaccyReader.damaged().message)
         db.close()
         try Data("broken".utf8).write(to: URL(filePath: db.path))
-        #expect(try await run() == MaccyReader.damaged.message)
-        desk.maccy.open = { _ in throw MaccyReader.refused }
-        #expect(try await run() == MaccyReader.refused.message)
+        #expect(try await run() == MaccyReader.damaged().message)
+        desk.maccy.open = { _ in throw MaccyReader.refused() }
+        #expect(try await run() == MaccyReader.refused().message)
         desk.maccy.open = { _ in try await Task.sleep(for: .seconds(60)); throw CancellationError() }
         desk.maccy.start(desk)
         desk.stop()

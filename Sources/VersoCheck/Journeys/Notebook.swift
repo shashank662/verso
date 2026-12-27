@@ -298,6 +298,24 @@ extension Drive {
         expect(await hands.sees("Brought over 1 copy and 1 pin."), "the result stays beside the button")
         expect(try await clips.list().count == 1 && store.pins().count == 3 && desk.options.days == 0, "one private copy stays behind")
         await look("maccy-after")
+        // With a second app there is a choice.
+        try FileManager.default.createDirectory(at: desk.library.appending(path: "Application Support/com.raycast.macos"), withIntermediateDirectories: true)
+        let list = desk.library.appending(path: "Application Support/Jumpcut/JCEngine.save")
+        try FileManager.default.createDirectory(at: list.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: ["jcList": [["Contents": "From Jumpcut"]]], format: .xml, options: 0).write(to: list)
+        await desk.maccy.find(in: desk.library)
+        expect(await hands.sees("Copies from another app"), "several apps share one row")
+        desk.maccy.choose(.jumpcut)
+        expect(await hands.sees("Quit Jumpcut first, so that it saves its latest copies."), "and each says what it needs")
+        await look("maccy-choice")
+        await hands.click("Bring over…", role: "AXButton")
+        await desk.maccy.task?.value
+        expect(await hands.sees("Brought over 1 copy and 0 pins."), "another app comes over as well")
+        desk.maccy.choose(.raycast)
+        var asked = false
+        model.presentPicker = { _, answer in asked = true; answer(.cancel) }
+        await hands.click("Choose file…", role: "AXButton")
+        expect(asked && desk.maccy.task == nil, "Raycast wants a file, and cancelling does nothing")
         await hands.click("Notebook", role: "AXCheckBox")
         expect(!model.tabs.contains(.notebook), "the tab can be hidden")
         model.show(.notebook)

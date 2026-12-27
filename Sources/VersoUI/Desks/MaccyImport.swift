@@ -5,6 +5,10 @@ import VersoCore
 @MainActor @Observable
 final class MaccyImport {
     private(set) var folders: [URL] = []
+    /// Every app found on this Mac that Verso can read.
+    private(set) var sources: [ClipSource] = []
+    var chosen: ClipSource?
+    var source: ClipSource? { chosen.flatMap { sources.contains($0) ? $0 : nil } ?? sources.first }
     private(set) var message: String?
     private(set) var task: Task<Void, Never>?
     @ObservationIgnored private var opening = false
@@ -14,9 +18,11 @@ final class MaccyImport {
     @ObservationIgnored var match: @MainActor (StandingPins, Copied) async throws -> Int? = { try await $0.match($1) }
 
     func find(in library: URL) async {
-        let found = await MaccyReader.folders(in: library)
-        if !Task.isCancelled, task == nil { folders = found }
+        let found = await MaccyReader.folders(in: library), others = await ClipSource.found(in: library)
+        if !Task.isCancelled, task == nil { (folders, sources) = (found, (found.isEmpty ? [] : [.maccy]) + others) }
     }
+
+    func choose(_ source: ClipSource) { (chosen, message) = (source, nil) }
 
     func stop() {
         guard let task else { return }
@@ -39,8 +45,10 @@ final class MaccyImport {
         alarm.cancel()
     }
 
-    func start(_ desk: NotebookDesk) {
-        guard task == nil, !folders.isEmpty, desk.present(), !desk.store.isReadOnly else { return }
+    /// `file` is what somebody exported, for an app that can’t be read directly.
+    func start(_ desk: NotebookDesk, from source: ClipSource = .maccy, file: URL? = nil) {
+        let place = source.needsFile ? file : source.place(in: desk.library)
+        guard task == nil, source == .maccy ? !folders.isEmpty : place != nil, desk.present(), !desk.store.isReadOnly else { return }
         if !desk.running { desk.start() }
         guard desk.running else { return }
         message = "Looking for copies…"
@@ -55,7 +63,7 @@ final class MaccyImport {
             var opened: MaccyReader?
             do {
                 try Task.checkCancellation()
-                let reader = try await open(folders)
+                let reader = if source != .maccy, let place { try await MaccyReader.open(source, place) } else { try await open(folders) }
                 opened = reader
                 try Task.checkCancellation()
                 opening = false
@@ -63,7 +71,7 @@ final class MaccyImport {
                 await desk.ready()
                 await desk.pruning?.value
                 guard let clips = desk.clips else { throw CheckProblem("Open Notebook and try again.") }
-                let result = try await bringOver(reader, desk, clips)
+                let result = try await bringOver(reader, desk, clips, source.title)
                 try Task.checkCancellation()
                 message = result
                 desk.readPictures()
@@ -74,7 +82,7 @@ final class MaccyImport {
         }
     }
 
-    private func bringOver(_ reader: MaccyReader, _ desk: NotebookDesk, _ clips: Clips) async throws -> String {
+    private func bringOver(_ reader: MaccyReader, _ desk: NotebookDesk, _ clips: Clips, _ app: String) async throws -> String {
         let start = desk.options, store = desk.store, pins = StandingPins(store.home)
         var result = Result(), seen = 0
         var refresh = clock() + .milliseconds(500)
@@ -102,6 +110,7 @@ final class MaccyImport {
                         if existing != nil { result.here += 1 }
                         else {
                             result.pins += 1
+                            if pin != ClipSource.Copies.pinned { result.lettered += 1 }
                             if kept { result.letters += 1 }
                         }
                         break
@@ -126,7 +135,7 @@ final class MaccyImport {
                 refresh = clock() + .milliseconds(500)
             }
         }
-        return result.summary(start, desk.options)
+        return result.summary(start, desk.options, app)
     }
 
     /// Save before inserting the first copy that wouldn't survive a restart.
@@ -146,16 +155,16 @@ final class MaccyImport {
     }
 
     private struct Result {
-        var copies = 0, pins = 0, letters = 0, here = 0, excluded = 0, unreadable = 0, behind = 0, displaced = 0
+        var copies = 0, pins = 0, lettered = 0, letters = 0, here = 0, excluded = 0, unreadable = 0, behind = 0, displaced = 0
 
-        func summary(_ old: NotebookDesk.Options, _ new: NotebookDesk.Options) -> String {
+        func summary(_ old: NotebookDesk.Options, _ new: NotebookDesk.Options, _ app: String) -> String {
             var words = ["Brought over \(copies) \(copies == 1 ? "copy" : "copies") and \(pins) \(pins == 1 ? "pin" : "pins")."]
-            if pins == 1 { words.append(letters == 1 ? "The pin kept its letter." : "That letter was unavailable.") }
-            if pins > 1 { words.append("\(letters) with their letter, \(pins - letters) without.") }
+            if pins == 1, lettered == 1 { words.append(letters == 1 ? "The pin kept its letter." : "That letter was unavailable.") }
+            if pins > 1, lettered > 0 { words.append("\(letters) with their letter, \(pins - letters) without.") }
             if here > 0 { words.append("\(here) already here.") }
             if excluded > 0 { words.append("\(excluded) private or excluded.") }
             if unreadable > 0 { words.append("\(unreadable) unreadable or too large.") }
-            if behind > 0 { words.append("\(behind) older \(behind == 1 ? "copy" : "copies") stayed in Maccy.") }
+            if behind > 0 { words.append("\(behind) older \(behind == 1 ? "copy" : "copies") stayed in \(app).") }
             if displaced > 0 { words.append("\(displaced) older \(displaced == 1 ? "copy" : "copies") made room for newer ones.") }
             if new.days != old.days {
                 words.append(new.days == 0 ? "Copies are now kept forever." : "Copies are now kept for \(new.days) days.")

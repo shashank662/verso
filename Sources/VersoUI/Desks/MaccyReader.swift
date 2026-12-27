@@ -9,18 +9,18 @@ actor MaccyReader {
         case excluded, unreadable
     }
 
-    // macOS 26 asks. macOS 27 refuses without a question and only has the switch.
-    static let refused = CheckProblem("macOS didn’t let me read Maccy’s copies. Allow Verso in System Settings → Privacy & Security → Files & Folders, then try again.")
-    static let damaged = CheckProblem("I couldn’t read this Maccy database. Check it in Maccy and try again.")
+    // macOS 26 asks. macOS 27 refuses without a question, and doesn’t always list Verso under Files & Folders.
+    static func refused(_ app: String = "Maccy") -> CheckProblem {
+        CheckProblem("macOS didn’t let me read \(app)’s copies. In System Settings → Privacy & Security, allow Verso under Files & Folders, or under Full Disk Access until this is done. Then try again.")
+    }
+    static func damaged(_ app: String = "Maccy") -> CheckProblem {
+        CheckProblem("I couldn’t read this \(app) database. Check it in \(app) and try again.")
+    }
 
     @concurrent static func folders(in library: URL) async -> [URL] {
         ["Containers/org.p0deje.Maccy/Data/Library/Application Support/Maccy", "Application Support/Maccy"]
+            .filter { ClipSource.isThere($0, in: library) }
             .map { library.appending(path: $0, directoryHint: .isDirectory) }
-            .filter {
-                var info = stat()
-                if stat($0.path, &info) == 0 { return info.st_mode & S_IFMT == S_IFDIR }
-                return errno == EACCES || errno == EPERM
-            }
     }
 
     static let root = FileManager.default.temporaryDirectory.appending(path: "Verso-Maccy", directoryHint: .isDirectory)
@@ -54,7 +54,7 @@ actor MaccyReader {
         init(_ root: URL) throws {
             if mkdir(root.path, 0o700) != 0, errno != EEXIST { throw MaccyReader.failure() }
             var info = stat()
-            guard lstat(root.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid() else { throw MaccyReader.damaged }
+            guard lstat(root.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid() else { throw MaccyReader.damaged() }
             folder = root.appending(path: "\(getpid())-\(UUID())", directoryHint: .isDirectory)
             guard mkdir(folder.path, 0o700) == 0 else { throw MaccyReader.failure() }
             // Publish the marker only once the lock is held. Another cleanup may race open().
@@ -95,18 +95,18 @@ actor MaccyReader {
                 if errno == ENOENT { continue }
                 throw failure()
             }
-            guard info.st_mode & S_IFMT == S_IFREG else { throw damaged }
+            guard info.st_mode & S_IFMT == S_IFREG else { throw damaged() }
             do { return try MaccyReader(path, root, copy) }
-            catch is DatabaseError { throw damaged }
+            catch is DatabaseError { throw damaged() }
         }
         throw CheckProblem("I couldn’t find Maccy’s copies. Open Maccy and try again.")
     }
 
-    private static func failure() -> CheckProblem {
+    static func failure(_ app: String = "Maccy") -> CheckProblem {
         switch errno {
-        case EACCES, EPERM: refused
+        case EACCES, EPERM: refused(app)
         case ENOSPC, EDQUOT: CheckProblem("Free some space on your Mac and try again.")
-        default: damaged
+        default: damaged(app)
         }
     }
 
@@ -114,31 +114,55 @@ actor MaccyReader {
     // Give SQLite private copy-on-write files. A checkpoint between the two clones needs a retry.
     private init(_ path: String, _ root: URL, _ copy: Copy) throws {
         let snapshot = try Snapshot(root)
-        self.snapshot = snapshot
-        let local = snapshot.folder.appending(path: "Storage.sqlite", directoryHint: .notDirectory).path
+        let db = try Self.copy(URL(filePath: path), to: snapshot.folder.appending(path: "Storage.sqlite", directoryHint: .notDirectory), copy: copy)
+        try self.init(snapshot, db)
+    }
+
+    /// Copies of another app, put into the same tables.
+    private init(_ source: ClipSource, _ place: URL, _ root: URL) throws {
+        let snapshot = try Snapshot(root), path = snapshot.folder.appending(path: "Storage.sqlite", directoryHint: .notDirectory).path
+        let copies = try ClipSource.Copies(path)
+        defer { copies.db.close() }
+        try copies.db.transaction { try source.fill(copies, from: place, in: snapshot.folder) }
+        copies.db.close()
+        try self.init(snapshot, Database(reading: path))
+    }
+
+    @concurrent static func open(_ source: ClipSource, _ place: URL, root: URL = root) async throws -> MaccyReader {
+        await clean(root)
+        do { return try MaccyReader(source, place, root) }
+        catch is DatabaseError { throw damaged(source.title) }
+    }
+
+    /// A private copy that is only read.
+    static func copy(_ original: URL, to file: URL, _ app: String = "Maccy", copy: Copy = { copyfile($0, $1, nil, $2) }) throws -> Database {
+        let path = original.path, local = file.path
         let flags = UInt32(COPYFILE_DATA | COPYFILE_CLONE | COPYFILE_NOFOLLOW | COPYFILE_EXCL)
         for attempt in 0..<3 {
             try Task.checkCancellation()
             var before = stat(), after = stat(), copied = stat()
             guard lstat(path, &before) == 0, before.st_mode & S_IFMT == S_IFREG,
-                  copy(path, local, flags) == 0 else { throw Self.failure() }
+                  copy(path, local, flags) == 0 else { throw failure(app) }
             try Task.checkCancellation()
-            guard lstat(local, &copied) == 0, copied.st_mode & S_IFMT == S_IFREG else { throw Self.damaged }
+            guard lstat(local, &copied) == 0, copied.st_mode & S_IFMT == S_IFREG else { throw damaged(app) }
             if copy(path + "-wal", local + "-wal", flags) == 0 {
                 var wal = stat()
-                guard lstat(local + "-wal", &wal) == 0, wal.st_mode & S_IFMT == S_IFREG else { throw Self.damaged }
+                guard lstat(local + "-wal", &wal) == 0, wal.st_mode & S_IFMT == S_IFREG else { throw damaged(app) }
                 if wal.st_size == 0 { unlink(local + "-wal") }
-            } else if errno != ENOENT { throw Self.failure() }
-            guard lstat(path, &after) == 0 else { throw Self.failure() }
+            } else if errno != ENOENT { throw failure(app) }
+            guard lstat(path, &after) == 0 else { throw failure(app) }
             if before.st_ino == after.st_ino, before.st_mtimespec.tv_sec == after.st_mtimespec.tv_sec,
                before.st_mtimespec.tv_nsec == after.st_mtimespec.tv_nsec { break }
-            guard attempt < 2 else { throw CheckProblem("Maccy is busy. Try again in a moment.") }
+            guard attempt < 2 else { throw CheckProblem("\(app) is busy. Try again in a moment.") }
             unlink(local)
             unlink(local + "-wal")
         }
 
-        let db = try FileManager.default.fileExists(atPath: local + "-wal")
-            ? Database(reading: local) : Database(immutable: URL(filePath: local))
+        return try FileManager.default.fileExists(atPath: local + "-wal") ? Database(reading: local) : Database(immutable: file)
+    }
+
+    private init(_ snapshot: Snapshot, _ db: Database) throws {
+        self.snapshot = snapshot
         snapshot.database = db
         try db.execute("PRAGMA trusted_schema = OFF; PRAGMA temp_store = MEMORY; BEGIN")
         try Task.checkCancellation()
@@ -146,7 +170,7 @@ actor MaccyReader {
               try db.first("""
                 SELECT count(*) FROM sqlite_schema WHERE type = 'table'
                 AND upper(name) IN ('ZHISTORYITEM', 'ZHISTORYITEMCONTENT')
-                """, map: { $0.int(0) }) == 2 else { throw Self.damaged }
+                """, map: { $0.int(0) }) == 2 else { throw Self.damaged() }
         try db.execute("""
             SELECT Z_PK, ZAPPLICATION, ZFIRSTCOPIEDAT, ZLASTCOPIEDAT, ZPIN, ZTITLE FROM ZHISTORYITEM LIMIT 0;
             SELECT rowid, ZITEM, ZTYPE, ZVALUE FROM ZHISTORYITEMCONTENT LIMIT 0;
@@ -167,7 +191,7 @@ actor MaccyReader {
             return try autoreleasepool { try read(id, options) }
         } catch {
             snapshot.close()
-            if error is DatabaseError { throw Self.damaged }
+            if error is DatabaseError { throw Self.damaged() }
             throw error
         }
     }

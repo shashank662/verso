@@ -9,14 +9,24 @@ struct NotebookSettings: View {
         }
     }
 
+    private func bringOver(_ source: ClipSource) {
+        guard source.needsFile else { return desk.maccy.start(desk, from: source) }
+        desk.chooseExport { desk.maccy.start(desk, from: source, file: $0) }
+    }
+
     var body: some View {
         SettingRow(title: "Keep what I copy", note: "Passwords marked as private and well-known kinds of keys are skipped.") {
             Toggle("Keep what I copy", isOn: option(\.enabled)).labelsHidden().toggleStyle(SwitchStyle())
         }
         .task { await desk.maccy.find(in: desk.library) }
-        if !desk.maccy.folders.isEmpty {
-            SettingRow(title: "Copies from Maccy", note: desk.maccy.message) {
-                Button("Bring over…") { desk.maccy.start(desk) }
+        if let source = desk.maccy.source {
+            SettingRow(title: desk.maccy.sources.count == 1 ? "Copies from \(source.title)" : "Copies from another app", note: desk.maccy.message ?? source.note) {
+                if desk.maccy.sources.count > 1 {
+                    Picker("App", selection: Binding(get: { source }, set: { desk.maccy.choose($0) })) {
+                        ForEach(desk.maccy.sources) { Text($0.title).tag($0) }
+                    }.labelsHidden().fixedSize().disabled(desk.maccy.task != nil)
+                }
+                Button(source.needsFile ? "Choose file…" : "Bring over…") { bringOver(source) }
                     .buttonStyle(QuietButtonStyle()).fixedSize().disabled(desk.maccy.task != nil || desk.store.isReadOnly)
             }
         }
