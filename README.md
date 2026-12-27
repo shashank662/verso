@@ -246,6 +246,26 @@ Your codes for Pushover and the key are kept in the login Keychain, like the tok
 
 The pictures your Mac draws for smooth moves are in `~/Library/Caches/local.verso/`. They can go at any time, and it draws them again.
 
+### Encrypting it
+
+Any program you run can read those files. If you would rather it couldn’t, choose **Settings → Verso → Encrypt my data**. It is off to start with.
+
+1. Verso shows you a **recovery code**. Keep it somewhere other than this Mac, such as a password manager on your phone or on paper. If the Mac breaks or is erased, only this code opens your data, and nobody can make you a new one.
+2. Verso restarts and asks for Touch ID or your login password, now and at every start. Then it encrypts what is there. Until you have unlocked it, it doesn’t show up or remind you of anything.
+
+Encrypted are the databases with everything you write and copy, their backups, pictures and finished recordings, with AES-256-GCM. The key can only be opened by your Mac’s security chip, with ML-KEM-1024. Both are meant to withstand quantum computers.
+
+What it doesn’t do:
+
+- It protects the files. A program that watches your screen or keyboard, or changes Verso itself, can still see what you see.
+- Pictures of characters stay readable, and so do events from the `verso` command until Verso has read them, and a recording while you make it or while it is being turned into text. Tokens stay in the Keychain as before.
+- Copies made earlier, for example by Time Machine, stay as they were. Turn on FileVault as well: it covers the whole disk, including what has been deleted.
+- A Verso from before this feature can’t open encrypted data and would start empty. Turn encryption off before you go back to one.
+
+Turn it off in the same place, and everything becomes readable again.
+
+### If something is damaged
+
 If the database is damaged, Verso keeps the damaged file and tries to rebuild the indexes from your saved data. If that fails, it restores the newest good backup. It tells you what happened.
 
 ## How it is made
