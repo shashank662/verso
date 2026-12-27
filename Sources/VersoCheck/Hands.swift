@@ -170,23 +170,37 @@ struct Hands {
         try? await Task.sleep(for: .milliseconds(180))
     }
 
-    @discardableResult
-    func click(_ text: String, role: String? = nil) async -> Bool {
-        guard let first = await waitFor(text, role: role) else { return false }
-        if !window.frame.insetBy(dx: 0, dy: 8).contains(first.frame) {
-            scroll(to: first.frame)
-            try? await Task.sleep(for: .milliseconds(250))
-        }
-        // Lists slide while they change. Click where it came to rest, not where it was first seen.
+    /// Where something came to rest, or nil when it is gone. Lists slide while they change, and a page that has just been opened
+    /// is still being laid out.
+    private func rest(_ text: String, role: String?) async -> CGRect? {
         var last = CGRect.null
         for _ in 0..<20 {
-            guard let now = find(text, role: role)?.frame else { return false }
+            guard let now = find(text, role: role)?.frame else { return nil }
             if now == last { break }
             last = now
             try? await Task.sleep(for: .milliseconds(50))
         }
-        await click(last)
-        return true
+        return last
+    }
+
+    /// False when it isn’t there or can’t be reached, and then nothing was clicked.
+    @discardableResult
+    func click(_ text: String, role: String? = nil) async -> Bool {
+        // Long pages are built as they are scrolled. That moves what was found, or takes it away again, so it is looked for anew.
+        for _ in 0..<5 {
+            guard await waitFor(text, role: role) != nil else { return false }
+            guard var place = await rest(text, role: role) else { continue }
+            if !window.frame.insetBy(dx: 0, dy: 8).contains(place) {
+                scroll(to: place)
+                try? await Task.sleep(for: .milliseconds(250))
+                guard let now = await rest(text, role: role) else { continue }
+                place = now
+            }
+            guard window.frame.contains(CGPoint(x: place.midX, y: place.midY)) else { continue }
+            await click(place)
+            return true
+        }
+        return false
     }
 
     // MARK: Keyboard

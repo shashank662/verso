@@ -139,6 +139,26 @@ final class FileWatcherTests {
         }
     }
 
+    /// Replacing the list while a change is being handed over makes the system drop that change, although it counts as delivered.
+    @Test func aChangeThatWasCutOffComesAgain() async throws {
+        try write("x", to: "a.txt"); try write("x", to: "b.txt")
+        let cut = Collector<String>()
+        watcher.isCutOff = { paths in
+            guard cut.count == 1, paths.contains(where: { $0.hasSuffix("/a.txt") }) else { return false }
+            cut.add("a.txt")
+            return true
+        }
+        watcher.watch([path("a.txt"), path("marker")])
+        try await waitForAMarker("marker")
+        changes.removeAll()
+        cut.add("from now on")
+        try append("y", to: "a.txt")
+        await eventually("the change is cut off") { cut.count == 2 }
+        #expect(seen("a.txt") == [])
+        watcher.watch([path("a.txt"), path("b.txt")])
+        await waitFor("a.txt")
+    }
+
     @Test func stoppingReallyStops() async throws {
         try write("x", to: "a.txt")
         watcher.watch([path("a.txt"), path("marker")])
