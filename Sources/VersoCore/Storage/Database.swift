@@ -103,6 +103,9 @@ public final class Database {
         case .plain, .other: return false
         case .none where !hasKey: return false
         case .sealed where !hasKey: throw DatabaseError(code: SQLITE_AUTH, message: "The data is locked.")
+        case .sealed where Sealed.key(for: path).flatMap({ Sealed.belongs(URL(filePath: path), to: $0) }) == false:
+            // Another key is no damage either.
+            throw DatabaseError(code: SQLITE_AUTH, message: "The data belongs to another recovery code.")
         case .none, .sealed:
             guard Sealed.isReady else { throw DatabaseError(code: SQLITE_ERROR, message: "Encryption isn’t available.") }
             return true

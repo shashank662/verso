@@ -43,8 +43,8 @@ enum Unlocking {
         func list(_ names: [String]) -> String { names.prefix(3).joined(separator: ", ") + (names.count > 3 ? " and \(names.count - 3) more" : "") }
         var text: [String] = []
         if !problem.waiting.isEmpty { text.append("Still to do: \(list(problem.waiting)). Check the space on your Mac and restart Verso.") }
-        if !problem.damaged.isEmpty { text.append("Damaged, so nobody can open it any more: \(list(problem.damaged)).") }
-        return (problem.waiting.isEmpty ? "Some files are damaged" : "Some files couldn’t be converted", text.joined(separator: " "))
+        if !problem.damaged.isEmpty { text.append("These don’t open with your code, because they are damaged or from another code: \(list(problem.damaged)).") }
+        return (problem.waiting.isEmpty ? "Some files stayed encrypted" : "Some files couldn’t be converted", text.joined(separator: " "))
     }
 
     static func words(for problem: any Error, canForget: Bool = false) -> (title: String, text: String) {

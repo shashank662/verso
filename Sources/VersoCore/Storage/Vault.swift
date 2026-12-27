@@ -114,13 +114,17 @@ public enum Vault {
         // Whoever can read their data isn’t kept from it by something that lies next to it.
         case .plain: return .off
         // Damaged or gone. An encrypted backup can still bring it back, but not without the code.
-        case .none, .other: return owner(home) == nil ? .off : .needsCode
+        case .none, .other: return databases(home).contains(where: isSealed) ? .needsCode : .off
         }
     }
 
-    /// The key that most of the folder belongs to, going by the first database that says so.
-    private static func owner(_ home: Home) -> Data? {
-        ([home.database] + home.backupFiles() + [home.clips.appending(path: "clips.sqlite")]).lazy.compactMap(Sealed.owner).first
+    private static func databases(_ home: Home) -> [URL] { [home.database] + home.backupFiles() + [home.clips.appending(path: "clips.sqlite")] }
+
+    /// Whether this is the key to what is there. The database in use has the first word. nil if nothing can say so.
+    private static func fits(_ key: VaultKey, _ home: Home) -> Bool? {
+        if let answer = Sealed.belongs(home.database, to: key) { return answer }
+        let others = databases(home).dropFirst().compactMap { Sealed.belongs($0, to: key) }
+        return others.contains(true) ? true : others.isEmpty ? nil : false
     }
 
     /// Whether this folder is open with a key right now.
@@ -158,14 +162,23 @@ public enum Vault {
     /// Only while nothing at all has been encrypted. One forgotten recording would be lost with the lock.
     public static func canForget(_ home: Home) -> Bool {
         guard let lock = try? lock(home), !lock.isLeaving else { return false }
-        return !everything(home).contains(where: isSealed)
+        // What an earlier code has left behind doesn’t need this lock.
+        return !everything(home).contains { isSealed($0) && Sealed.carries($0, id: VaultKey.id(lock.check)) }
     }
     public static func forget(_ home: Home) throws {
         guard canForget(home) else { throw Problem.inUse }
         try FileManager.default.removeItem(at: file(home))
     }
 
-    private static func isSealed(_ url: URL) -> Bool { Sealed.isSealedFile(url) || (try? Sealed.kind(ofDatabase: url.path)) == .sealed }
+    private static func isSealed(_ url: URL) -> Bool {
+        if Sealed.isSealedFile(url) { return true }
+        switch try? Sealed.kind(ofDatabase: url.path) {
+        case .sealed: return true
+        // The beginning can be gone while the rest is still good, and still encrypted.
+        case .other where url.pathExtension == "sqlite": return Sealed.key(for: url.path).flatMap { Sealed.belongs(url, to: $0) } == true
+        default: return false
+        }
+    }
 
     /// Every file that gets encrypted, the databases first.
     private static func everything(_ home: Home) -> [URL] {
@@ -190,7 +203,7 @@ public enum Vault {
         guard let secret = try? AES.GCM.open(AES.GCM.SealedBox(combined: lock.secret), using: shared) else { throw Problem.needsCode }
         let key = VaultKey(secret)
         // A database from another time, brought back by hand, can belong to another code.
-        guard key.check == lock.check, owner(home).map({ $0 == key.id }) ?? true else { throw Problem.needsCode }
+        guard key.check == lock.check, fits(key, home) != false else { throw Problem.needsCode }
         Sealed.use(key, for: home)
     }
 
@@ -198,7 +211,7 @@ public enum Vault {
     public static func unlock(_ home: Home, with code: RecoveryCode, chip: Chip = .real) throws {
         let key = VaultKey(code.secret), lock = try lock(home)
         // What is there decides, and only then the lock: that may be the wrong one.
-        guard owner(home).map({ $0 == key.id }) ?? (lock.map { $0.check == key.check } ?? true) else { throw Problem.wrongCode }
+        guard fits(key, home) ?? (lock?.check == key.check) else { throw Problem.wrongCode }
         Sealed.use(key, for: home)
         // Should this Mac have no such chip, the code is asked for again next time.
         try? makeLock(code, home, chip)
@@ -207,7 +220,7 @@ public enum Vault {
 
     // MARK: Converting
 
-    /// Some files stayed as they were. `damaged` ones can’t be opened by anybody any more.
+    /// Some files stayed as they were. `damaged` ones don’t open with this key, so the lock is no use to them.
     public struct Unfinished: Error {
         public var waiting: [String], damaged: [String]
     }
@@ -225,6 +238,8 @@ public enum Vault {
         }
         var waiting: [String] = [], damaged: [String] = []
         for file in everything(home) {
+            // A database can have taken in its own log a moment ago.
+            guard FileManager.default.fileExists(atPath: file.path) else { continue }
             do {
                 try convertAny(file, sealing)
             } catch CryptoKitError.authenticationFailure {
@@ -243,6 +258,11 @@ public enum Vault {
 
     private static func convertAny(_ file: URL, _ sealing: Bool) throws {
         guard file.pathExtension == "sqlite" else { return try convert(file: file, sealing) }
+        if !sealing, try Sealed.kind(ofDatabase: file.path) == .other, isSealed(file), !Sealed.isSealedFile(file) {
+            // Opening the main one brings back a backup and sets this one aside. Then it is its turn.
+            guard file.lastPathComponent != "verso.sqlite" else { throw DatabaseError(code: SQLITE_CORRUPT, message: "The database is damaged.") }
+            return try openPages(of: file.lastPathComponent == "clips.sqlite" ? setAside(file) : file)
+        }
         do { try convert(file, sealing) } catch let error as DatabaseError where error.isCorruption {
             // Opening the main one repairs it. The next start then goes on.
             guard file.lastPathComponent != "verso.sqlite" else { throw error }
@@ -285,7 +305,7 @@ public enum Vault {
     private static func isPrivate(_ file: URL, in folder: URL, _ home: Home) -> Bool {
         guard (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { return false }
         let name = file.lastPathComponent
-        // The log of an encrypted one is encrypted already, and the shared memory next to it holds only numbers.
+        // The log of an encrypted one is encrypted already, and the shared memory next to it is made anew each time.
         if folder == home.root || folder == home.clips {
             guard name.hasPrefix("damaged-"), !name.hasSuffix("-shm") else { return false }
             guard name.hasSuffix("-wal") || name.hasSuffix("-journal") else { return true }

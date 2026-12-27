@@ -258,7 +258,7 @@ Encrypted are the databases with everything you write and copy, their backups, p
 
 What it doesn’t do:
 
-- It protects the files. A program that watches your screen or keyboard, or changes Verso itself, can still see what you see.
+- It protects the files. A program that watches your screen or keyboard, or changes Verso itself, can still see what you see. One that reads Verso’s files all the time while it runs could test guesses at a short text you just saved.
 - Pictures of characters stay readable, and so do events from the `verso` command until Verso has read them, and a recording while you make it or while it is being turned into text. Tokens stay in the Keychain as before.
 - Copies made earlier, for example by Time Machine, stay as they were. Turn on FileVault as well: it covers the whole disk, including what has been deleted.
 - A Verso from before this feature can’t open encrypted data and would start empty. Turn encryption off before you go back to one.

@@ -506,4 +506,85 @@ final class SealedTests: HomeTest {
         }
         #expect(found[0].count > 3 && found[1].count > 3)
     }
+
+    // MARK: Damage must not look like another code
+
+    @Test(arguments: ["the id", "the second half", "everything but the beginning"]) func theRightCodeOpensADamagedFirstPage(_ what: String) async throws {
+        let count = try await fill(), code = RecoveryCode.new()
+        try Vault.turnOn(code, home, chip: chip())
+        try Vault.unlock(home, chip: chip())
+        try Vault.settle(home)
+        for end in ["-wal", "-shm"] { unlink(home.database.path + end) }
+        var bytes = try Data(contentsOf: home.database)
+        switch what {
+        case "the id": bytes[4095] ^= 1
+        case "the second half": bytes.replaceSubrange(2048..<4096, with: Data(count: 2048))
+        default: bytes.replaceSubrange(32..<4096, with: Data(count: 4064))
+        }
+        try bytes.write(to: home.database)
+        for way in ["chip", "code"] {
+            Sealed.use(nil, for: home)
+            #expect(throws: Vault.Problem.wrongCode) { try Vault.unlock(self.home, with: .new(), chip: self.chip()) }
+            if way == "chip" { try Vault.unlock(home, chip: chip()) } else { try Vault.unlock(home, with: code, chip: chip()) }
+        }
+        let store = try openStore()
+        #expect(store.ideas.count == count)
+        #expect((store.recoveryNote == nil) == (what == "the id"))
+    }
+
+    @Test func filesNoLongerOpenedDoNotHoldTheLock() async throws {
+        _ = try await fill()
+        for i in 0..<3 { try Data("\(Self.word) \(i)".utf8).write(to: home.voice.appending(path: "note \(i).m4a")) }
+        try seal()
+        func change(_ i: Int, _ body: (inout Data) -> Void) throws {
+            let url = home.voice.appending(path: "note \(i).m4a")
+            var bytes = try Data(contentsOf: url)
+            body(&bytes)
+            try bytes.write(to: url)
+        }
+        try change(0) { $0[13] ^= 1 }
+        try change(1) { $0 = $0.prefix(30) }
+        try Vault.turnOff(home)
+        do { try Vault.settle(home); Issue.record("it has to say so") }
+        catch let problem as Vault.Unfinished { #expect(problem.damaged == ["note 0.m4a", "note 1.m4a"] && problem.waiting.isEmpty) }
+        #expect(try Vault.state(home) == .off)
+        // They don’t stand in the way of a new code, or of thinking better of it.
+        try Vault.turnOn(.new(), home, chip: chip())
+        #expect(Vault.canForget(home))
+        try Vault.turnOn(.new(), home, chip: chip())
+        try Vault.forget(home)
+        #expect(try Vault.state(home) == .off)
+    }
+
+    @Test func aDatabaseWithoutItsBeginningBecomesReadableAgain() async throws {
+        _ = try await fill()
+        try seal()
+        for url in home.backupFiles() { try FileManager.default.removeItem(at: url) }
+        for end in ["-wal", "-shm"] { unlink(home.database.path + end) }
+        var bytes = try Data(contentsOf: home.database)
+        bytes[3] ^= 1
+        try bytes.write(to: home.database)
+        try Vault.turnOff(home)
+        #expect(throws: Vault.Unfinished.self) { try Vault.settle(self.home) }
+        #expect(Vault.isOpen(home))
+        do { let store = try openStore(); #expect(store.recoveryNote != nil); store.db.close() }
+        try Vault.settle(home)
+        #expect(try Vault.state(home) == .off)
+        #expect(readable("\(Self.word) 99").contains { $0.hasPrefix("damaged-") })
+    }
+
+    @Test func aHealthyDatabaseThatWasSetAsideTakesInItsLog() async throws {
+        _ = try await fill()
+        let aside = file("damaged-7.sqlite")
+        do {
+            let db = try Database(path: aside.path)
+            try db.execute("PRAGMA wal_autocheckpoint = 0; CREATE TABLE t (x TEXT); INSERT INTO t VALUES ('\(Self.word)')")
+            for end in ["", "-wal"] { try FileManager.default.copyItem(atPath: aside.path + end, toPath: file("damaged-8.sqlite").path + end) }
+        }
+        try seal()
+        #expect(readable().isEmpty)
+        try Vault.turnOff(home)
+        try Vault.settle(home)
+        #expect(try Database(reading: file("damaged-8.sqlite").path).first("SELECT x FROM t") { $0.text(0) } == Self.word)
+    }
 }

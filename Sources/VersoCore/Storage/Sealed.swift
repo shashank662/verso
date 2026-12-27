@@ -20,7 +20,8 @@ struct VaultKey: Sendable {
     }
 
     /// Written into everything it encrypts. What belongs to another key must never pass for damaged.
-    var id: Data { check.prefix(4) }
+    var id: Data { Self.id(check) }
+    static func id(_ check: Data) -> Data { check.prefix(4) }
 }
 
 /// Encrypts what Verso keeps on disk with AES-256-GCM, once its folder has a key. Without one, everything stays as it always was.
@@ -56,7 +57,7 @@ enum Sealed {
 
     // MARK: Whole files
 
-    static func isSealed(_ data: Data) -> Bool { data.count >= overhead && data.prefix(12) == fileMagic }
+    static func isSealed(_ data: Data) -> Bool { data.prefix(12) == fileMagic }
 
     /// Unchanged for a folder without a key.
     static func pack(_ data: Data, for url: URL) throws -> Data {
@@ -68,8 +69,14 @@ enum Sealed {
 
     static func unpack(_ data: Data, from url: URL) throws -> Data {
         guard isSealed(data) else { return data }
-        guard let key = key(for: url.path), data.dropFirst(12).prefix(4) == key.id else { throw locked }
-        return try AES.GCM.open(AES.GCM.SealedBox(combined: data.dropFirst(16)), using: key.files, authenticating: data.prefix(16))
+        guard let key = key(for: url.path) else { throw locked }
+        // Cut off, it can’t be opened by any key.
+        guard data.count >= overhead else { throw CryptoKitError.authenticationFailure }
+        return try contents(data, key)
+    }
+
+    private static func contents(_ data: Data, _ key: VaultKey) throws -> Data {
+        try AES.GCM.open(AES.GCM.SealedBox(combined: data.dropFirst(16)), using: key.files, authenticating: data.prefix(16))
     }
 
     static let locked = CheckProblem("Unlock Verso to read this.")
@@ -89,13 +96,38 @@ enum Sealed {
 
     static func isSealedFile(_ url: URL) -> Bool { (try? beginning(url.path, 12)) == fileMagic }
 
-    /// Which key an encrypted file or database belongs to. nil if it isn’t encrypted, or too damaged to tell.
-    static func owner(_ url: URL) -> Data? {
-        if isSealedFile(url) { return (try? beginning(url.path, 16))?.suffix(4) }
-        guard let start = try? beginning(url.path, 24), start.count == 24, start.prefix(16) == magic else { return nil }
-        let size = start.withUnsafeBytes(PageFile.size)
-        guard size >= 512, let page = try? beginning(url.path, size), page.count == size else { return nil }
-        return page.suffix(4)
+    /// A few pages of a database, the first and others spread over the whole file, each with its place.
+    private static func pages(_ url: URL) -> [(offset: Int64, bytes: [UInt8])] {
+        guard let start = try? beginning(url.path, 32), start.count == 32, let file = try? FileHandle(forReadingFrom: url) else { return [] }
+        defer { try? file.close() }
+        let said = start.withUnsafeBytes(PageFile.size), size = said >= 512 && said.nonzeroBitCount == 1 ? said : 4096
+        guard let length = try? file.seekToEnd() else { return [] }
+        let count = Int(length) / size
+        return Set((0..<8).map { $0 * max(count - 1, 0) / 7 }).sorted().compactMap { number in
+            guard number < count, (try? file.seek(toOffset: UInt64(number * size))) != nil, let page = try? file.read(upToCount: size), page.count == size else { return nil }
+            return (Int64(number * size), [UInt8](page))
+        }
+    }
+
+    /// Whether a file or database was encrypted with this key. Any page that opens proves it. nil if it is too damaged to tell: a damaged
+    /// page must never pass for one of another key, or somebody with the right code would be turned away.
+    static func belongs(_ url: URL, to key: VaultKey) -> Bool? {
+        if isSealedFile(url) {
+            guard let data = try? Data(contentsOf: url), data.count >= overhead else { return nil }
+            if (try? contents(data, key)) != nil { return true }
+            return data.dropFirst(12).prefix(4) == key.id ? nil : false
+        }
+        let pages = pages(url)
+        if pages.contains(where: { PageFile(isLog: false, key: key).opens($0.bytes, $0.offset) }) { return true }
+        let ids = Set(pages.map { Data($0.bytes.suffix(4)) })
+        // Every page carries the id. They all have to agree on another one.
+        return (try? kind(ofDatabase: url.path)) == .sealed && ids.count == 1 && ids.first != key.id ? false : nil
+    }
+
+    /// The same without the key, going by what is written on the files.
+    static func carries(_ url: URL, id: Data) -> Bool {
+        if isSealedFile(url) { return (try? beginning(url.path, 16))?.suffix(4) == id }
+        return pages(url).contains { Data($0.bytes.suffix(4)) == id }
     }
 
     // MARK: Databases
@@ -210,9 +242,16 @@ private final class PageFile {
         return true
     }
 
+    func opens(_ bytes: [UInt8], _ offset: Int64) -> Bool {
+        var page = bytes
+        return open(&page, offset)
+    }
+
     func openAll(_ bytes: [UInt8]) -> Data {
         guard bytes.count >= 32 else { return Data(bytes) }
-        let size = isLog ? Int(bytes[8]) << 24 | Int(bytes[9]) << 16 | Int(bytes[10]) << 8 | Int(bytes[11]) : bytes.withUnsafeBytes(Self.size)
+        var size = isLog ? Int(bytes[8]) << 24 | Int(bytes[9]) << 16 | Int(bytes[10]) << 8 | Int(bytes[11]) : bytes.withUnsafeBytes(Self.size)
+        // The beginning may be just what is damaged.
+        if !isLog, size < 512 || size.nonzeroBitCount != 1 { size = 4096 }
         guard size >= 512, size <= 65536, size.nonzeroBitCount == 1 else { return Data(bytes) }
         var all = bytes, at = Int(start) + Int(lead)
         while at + size <= all.count {
@@ -296,8 +335,7 @@ private final class PageFile {
             let result = methods.xRead(real, &bytes, Int32(size), body)
             guard result == SQLITE_OK else { memset(to + Int(at - offset), 0, Int(end - at)); return result }
             if !open(&bytes, body) {
-                // Another key is no damage. Taken for one, the database would be set aside.
-                guard isLog else { return isFirst(body) && Data(bytes.suffix(4)) != keys.id ? SQLITE_AUTH : SQLITE_NOTADB }
+                guard isLog else { return SQLITE_NOTADB }
                 // The end of a log can be half written after a power cut. Its checksum then doesn't fit, and SQLite stops there as always.
                 for i in bytes.indices { bytes[i] = 0xEE }
             }
