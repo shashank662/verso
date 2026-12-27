@@ -48,6 +48,7 @@ final class TestServer: @unchecked Sendable {
     private let lock = NSLock()
     private var seen: [Request] = []
     private var busy = 0
+    private var clients = Set<Int32>()
     private var most = 0
     private var respond: @Sendable (Request) -> Reply
 
@@ -104,14 +105,19 @@ final class TestServer: @unchecked Sendable {
     /// The largest number of requests that were being answered at the same moment.
     var peak: Int { lock.withLock { most } }
 
+    /// How many still wait for an answer that the other side has hung up on.
+    var abandoned: Int {
+        lock.withLock { clients.count { var byte: UInt8 = 0; return recv($0, &byte, 1, MSG_PEEK | MSG_DONTWAIT) == 0 } }
+    }
+
     private func serve(_ client: Int32) {
         defer { close(client) }
         var yes: Int32 = 1
         setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
         _ = fcntl(client, F_SETFD, FD_CLOEXEC)
         guard let request = read(client) else { return }
-        let respond = lock.withLock { seen.append(request); busy += 1; most = max(most, busy); return self.respond }
-        defer { lock.withLock { busy -= 1 } }
+        let respond = lock.withLock { seen.append(request); clients.insert(client); busy += 1; most = max(most, busy); return self.respond }
+        defer { lock.withLock { busy -= 1; clients.remove(client) } }
 
         let reply = respond(request)
         reply.gate?.pass()
