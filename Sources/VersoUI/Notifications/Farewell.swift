@@ -14,6 +14,7 @@ struct Farewell: Equatable {
     init(character: String, traits: CharacterTraits? = nil) {
         switch traits?.farewell ?? CharacterTraits.named(character)?.farewell ?? .leaf {
         case .flare: self.init(.flare, [0x56E9FF, 0xFFF6BB, 0xFF9429])
+        case .ember: self.init(.flare, [0xFF6A13, 0xFFC53A, 0xD4142A])
         case .web: self.init(.web, [0xB4DCFF, 0xE94758, 0x598EFF])
         case .goldBolt: self.init(.bolt, [0xFFCA36, 0xFFF6BA, 0xEF3659])
         case .blueBolt: self.init(.bolt, [0x64ECFF, 0xFFD34E, 0x86BCFF])
