@@ -151,7 +151,7 @@ While you’re off, personal occasions follow the weekend schedule and the eveni
 
 **greytHR.** Choose **Connect…**, enter the company name from its web address, or the whole address if your company has its own, and sign in on greytHR’s own page. Verso reads general holidays and approved leave in that same window. Optional and restricted holidays only count once approved as leave. If the history has more pages, Verso adds the approved dates it sees and removes requests shown as cancelled, withdrawn or rejected. Other known leave stays until a complete read. It keeps holiday names and dates, and calls all leave “Leave”. The sign-in cookies go into the login Keychain. They give access to your account, so keep them as private as your password. Disconnect removes the sign-in and the dates from greytHR.
 
-There’s no official way for an employee’s app to read these dates. Verso reads the pages you can see, so a change to those pages can stop it working. It looks again at most once a day during work, while you’re at the Mac. For these later visits it uses the saved cookies, with scripts, pictures, fonts and styles from greytHR’s own hosts. If the session ends or the cookies alone aren’t enough, sign in again in Settings. If a page has changed, the last dates stay and **Copy what I saw** copies its structure without the words on it.
+There’s no official way for an employee’s app to read these dates. Verso reads the pages you can see, so a change to those pages can stop it working. It looks again at most once a day during work, while you’re at the Mac. For these later visits it uses the saved cookies, with scripts, pictures, fonts and styles from greytHR’s own hosts and your company’s address. If the session ends or the cookies alone aren’t enough, sign in again in Settings. If a page has changed, the last dates stay and **Copy what I saw** copies its structure without the words on it.
 
 ### Watchlist
 
@@ -262,6 +262,7 @@ What it doesn’t do:
 
 - It protects the files. A program that watches your screen or keyboard, or changes Verso itself, can still see what you see. One that reads Verso’s files all the time while it runs could test guesses at a short text you just saved.
 - Pictures of characters stay readable, and so do events from the `verso` command until Verso has read them, and a recording while you make it or while it is being turned into text. Tokens stay in the Keychain as before.
+- Copies you bring over stay readable in the other app, and for a moment in a temporary folder that only you can open.
 - Copies made earlier, for example by Time Machine, stay as they were. Turn on FileVault as well: it covers the whole disk, including what has been deleted.
 - A Verso from before this feature can’t open encrypted data and would start empty. Turn encryption off before you go back to one.
 

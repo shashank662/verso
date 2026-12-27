@@ -222,7 +222,10 @@ enum PortalProblem: Error {
     }
 
     static func rules(for company: URL) async throws -> WKContentRuleList {
-        let list = try await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "VersoDaysOff", encodedContentRuleList: contentRules(for: company))
+        let store = WKContentRuleListStore.default(), name = "VersoDaysOff"
+        let list = try await store?.compileContentRuleList(forIdentifier: name, encodedContentRuleList: contentRules(for: company))
+        // WebKit keeps them in a readable file of its own, with the company's address. The list in hand goes on without it.
+        try? await store?.removeContentRuleList(forIdentifier: name)
         guard let list else { throw PortalProblem.unavailable }
         return list
     }

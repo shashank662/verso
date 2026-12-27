@@ -139,6 +139,7 @@ extension Drive {
             controller.announce([controller.store.happen(title)])
             await eventually(title) { window.isPerforming }
         }
+        await eventually("the new character has come in") { !window.isPerforming }
         func drawn() -> Bool {
             guard let act = window.playing else { return false }
             return act.smooth == nil && act.frames.durations == Resting.gesture.map(\.seconds) && Set(act.frames.images.map(ObjectIdentifier.init)).count == 4

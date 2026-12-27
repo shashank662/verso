@@ -69,6 +69,8 @@ struct GreytHRTests {
     @Test func assetsAndSignIn() async throws {
         let rules = try GreytHR.contentRules(for: company)
         _ = try await GreytHR.rules(for: company)
+        // WebKit's own file with the address in it is gone again.
+        #expect(await WKContentRuleListStore.default().availableIdentifiers()?.contains("VersoDaysOff") != true)
         let list = try #require(JSONSerialization.jsonObject(with: Data(rules.utf8)) as? [[String: [String: Any]]])
         func allowed(_ url: String, _ type: String) -> Bool {
             var allowed = true

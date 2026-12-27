@@ -48,6 +48,8 @@ extension Copied {
 
     static func containsSecret(_ text: String) -> Bool {
         guard let secrets else { return true }
+        // Verso's own, copied again from wherever it was put.
+        if text.utf8.count < 200, RecoveryCode(text) != nil { return true }
         return secrets.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
     }
 }

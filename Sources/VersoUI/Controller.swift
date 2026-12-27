@@ -1085,7 +1085,7 @@ public final class Controller {
     private var isChangingOver: Bool { farewell != nil || iconWindow.isLeaving }
 
     private var mayCross: Bool {
-        !isStopped && !isCareful && allowsMotion && iconWindow.isVisible && !iconWindow.icon.isHeld && !voice.isRecording && welcome?.isOpen != true
+        !isStopped && !isCareful && !screenLocked && allowsMotion && iconWindow.isVisible && !iconWindow.icon.isHeld && !voice.isRecording && welcome?.isOpen != true
     }
 
     /// The drawings of a character who may not be the one in `prefs` any more.

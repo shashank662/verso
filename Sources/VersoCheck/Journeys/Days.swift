@@ -83,7 +83,7 @@ extension Drive {
         prefs.iconSize = 62
         await eventually("the new size has its own pictures") { icon.art !== before && icon.size == 62 && icon.art.frame.width == 86 && icon.outfitExtent != nil && icon.stance.height > usual.height * 1.2 }
         controller.chooseSpider()
-        expect(icon.art is MascotLayer && icon.outfitExtent == nil, "another character has its own clothes")
+        await eventually("another character has its own clothes") { icon.art is MascotLayer && icon.outfitExtent == nil }
         controller.become("Blue")
         await eventually("the new character dresses too") { icon.outfitExtent != nil }
         prefs.poses["christmas"] = nil

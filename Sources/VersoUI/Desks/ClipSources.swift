@@ -288,21 +288,22 @@ enum ClipSource: String, CaseIterable, Identifiable, Sendable {
         guard items.isSuperset(of: ["ZLIST", "ZSOURCEAPPLICATION", "ZDISPLAYORDERINPINBOARD", "ZCREATEDAT", "ZTIMESTAMP", "ZTITLE"]),
               try columns("ZITEMDATAENTITY", db).isSuperset(of: ["ZITEM", "ZRAWPASTEBOARDITEMS"]), lists.isSuperset(of: ["ZNAME", "ZRAWTYPE"]),
               try columns("ZAPPLICATIONENTITY", db).contains("ZBUNDLEIDENTIFIER") else { throw CheckProblem("I can’t read copies of this version of Paste.") }
-        // What is locked there stays there. So do the examples Paste itself brings.
+        // Sort only ids and dates, never pictures. What is locked there stays there. So do the examples Paste itself brings.
         let mine = (lists.contains("ZRAWISLOCKED") ? "coalesce(l.ZRAWISLOCKED, 0) = 0" : "1") +
             (items.contains("ZIDENTIFIER") ? " AND coalesce(s.ZIDENTIFIER NOT LIKE 'onboarding-%', 1)" : "")
         let next = try db.cursor("""
-            SELECT coalesce(l.ZRAWTYPE, 0) = 2, coalesce(s.ZCREATEDAT, s.ZTIMESTAMP), s.ZTITLE, a.ZBUNDLEIDENTIFIER, CASE WHEN length(d.ZRAWPASTEBOARDITEMS) <= 50000000 THEN d.ZRAWPASTEBOARDITEMS END
+            SELECT coalesce(l.ZRAWTYPE, 0) = 2, coalesce(s.ZCREATEDAT, s.ZTIMESTAMP), s.ZTITLE, a.ZBUNDLEIDENTIFIER, d.rowid
             FROM ZITEMENTITY s JOIN ZITEMDATAENTITY d ON d.ZITEM = s.Z_PK LEFT JOIN ZLISTENTITY l ON l.Z_PK = s.ZLIST
             LEFT JOIN ZAPPLICATIONENTITY a ON a.Z_PK = s.ZSOURCEAPPLICATION
             WHERE \(mine)
             ORDER BY 1 DESC, CASE WHEN l.ZRAWTYPE = 2 THEN l.Z_PK END, CASE WHEN l.ZRAWTYPE = 2 THEN s.ZDISPLAYORDERINPINBOARD END, 2 DESC LIMIT 3000
-            """) { (isPinned: $0.bool(0), time: $0.double(1), name: $0.text(2), app: $0.text(3), data: $0.data(4)) }
+            """) { (isPinned: $0.bool(0), time: $0.double(1), name: $0.text(2), app: $0.text(3), id: $0.int(4)) }
         let extra = place.deletingLastPathComponent().appending(path: ".db_SUPPORT/_EXTERNAL_DATA")
         var seen = 0, understood = 0
         while let row = try next() {
             seen += 1
-            guard let content = external(row.data, extra), let parts = Self.items(in: content) else { try copies.addUnreadable(); continue }
+            let data = try db.first("SELECT CASE WHEN length(ZRAWPASTEBOARDITEMS) <= 50000000 THEN ZRAWPASTEBOARDITEMS END FROM ZITEMDATAENTITY WHERE rowid = ?", row.id) { $0.data(0) }
+            guard let data, let content = external(data, extra), let parts = Self.items(in: content) else { try copies.addUnreadable(); continue }
             understood += 1
             // Pinboards have an order and no letters.
             try copies.add(parts, app: row.app, date: row.isPinned ? nil : Date(timeIntervalSinceReferenceDate: row.time), isPinned: row.isPinned, name: row.name)

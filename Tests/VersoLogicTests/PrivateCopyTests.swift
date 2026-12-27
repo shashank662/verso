@@ -20,6 +20,11 @@ struct PrivateCopyTests {
         #expect(Copied(text: "abcd efgh ijkl mnop") == nil && Copied(text: " abcd efgh ijkl mnop\n") == nil)
     }
 
+    @Test func versoKnowsItsOwnRecoveryCode() {
+        let code = RecoveryCode.new().text
+        for copy in [code, "  " + code.lowercased() + "\n", code.replacingOccurrences(of: "-", with: " ")] { #expect(Copied.isPrivate(copy, patterns: [])) }
+    }
+
     @Test func harmlessLookalikes() {
         let samples = ["593fb0489fa4b12a7b358578d192c13a8f223144", "e612cb1c-7419-46a0-9968-32363fad3205",
                        ".sk-button:hover { background: #fff; }", ".task-management-dashboard-vertical",
