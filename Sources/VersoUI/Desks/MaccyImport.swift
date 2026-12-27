@@ -12,9 +12,9 @@ final class MaccyImport {
     private(set) var message: String?
     private(set) var task: Task<Void, Never>?
     @ObservationIgnored private var opening = false
-    @ObservationIgnored private var abandoned: Task<Void, Never>?
+    @ObservationIgnored private var abandoned: [Int: Task<Void, Never>] = [:]
     /// Whether quitting has to wait for a moment.
-    var isBusy: Bool { task != nil || abandoned != nil }
+    var isBusy: Bool { task != nil || !abandoned.isEmpty }
     @ObservationIgnored private var generation = 0
     @ObservationIgnored var open: @Sendable ([URL]) async throws -> MaccyReader = { try await MaccyReader.open($0) }
     @ObservationIgnored var clock: () -> ContinuousClock.Instant = { .now }
@@ -32,9 +32,9 @@ final class MaccyImport {
         task.cancel()
         // macOS may still be asking for access. The abandoned call owns only its snapshot.
         if opening {
+            abandoned[generation] = task
             generation &+= 1
             self.task = nil
-            abandoned = task
             message = "Stopped. Bring over again to finish."
         }
     }
@@ -42,10 +42,14 @@ final class MaccyImport {
     func stopForQuit(wait: Duration = .seconds(2)) async {
         stop()
         // One that was given up may hold everything the other app has, in a folder of ours. It removes that when it ends.
-        guard let task = task ?? abandoned else { return }
+        let tasks = abandoned.values + [task].compactMap(\.self)
+        guard !tasks.isEmpty else { return }
         let (done, signal) = AsyncStream<Void>.makeStream()
         let alarm = Task { try await Task.sleep(for: wait); signal.finish() }
-        Task { await task.value; signal.finish() }
+        Task {
+            for task in tasks { await task.value }
+            signal.finish()
+        }
         for await _ in done {}
         alarm.cancel()
     }
@@ -78,13 +82,13 @@ final class MaccyImport {
                 guard let clips = desk.clips else { throw CheckProblem("Open Notebook and try again.") }
                 let result = try await bringOver(reader, desk, clips, source.title)
                 try Task.checkCancellation()
-                message = result
+                message = [result, reader.refusal].compactMap(\.self).joined(separator: " ")
                 desk.readPictures()
             } catch {
                 if !Task.isCancelled { message = (error as? CheckProblem)?.message ?? "Check the space on your Mac and try again." }
             }
             await opened?.close()
-            if generation != self.generation { abandoned = nil }
+            abandoned[generation] = nil
         }
     }
 

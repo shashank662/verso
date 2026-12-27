@@ -303,4 +303,50 @@ import Testing
         await Task.yield()
         #expect(!desk.maccy.isBusy)
     }
+
+    /// A few large pictures must not cost the text behind them.
+    @Test func whatIsTooLargeLeavesRoomForTheRest() throws {
+        let copies = try ClipSource.Copies(home.root.appending(path: "copies.sqlite").path, room: 1000)
+        defer { copies.db.close() }
+        try copies.add([("public.png", Data(count: 2000))])
+        try copies.add(text: "kept")
+        try copies.add([("public.utf8-plain-text", Data(count: Copied.textLimit + 1))])
+        try copies.add(text: String(repeating: "x", count: 990))
+        try copies.add(text: "kept too")
+        #expect(try copies.db.query("SELECT ZITEM FROM ZHISTORYITEMCONTENT ORDER BY 1") { $0.int(0) } == [2, 3, 4])
+        #expect(try copies.db.first("SELECT ZVALUE IS NULL FROM ZHISTORYITEMCONTENT WHERE ZITEM = 3") { $0.bool(0) } == true)
+        #expect(try copies.db.first("SELECT count(*) FROM ZHISTORYITEM") { $0.int(0) } == 5)
+    }
+
+    @Test func quittingWaitsForEveryOneThatWasGivenUp() async throws {
+        _ = try place("Application Support/Maccy/x")
+        await desk.maccy.find(in: desk.library)
+        var ended = 0, started = 0
+        desk.maccy.open = { _ in
+            let slow = await MainActor.run { started += 1; return started == 2 }
+            try? await Task.sleep(for: .seconds(30))
+            await Task.detached { _ = usleep(slow ? 400_000 : 10_000) }.value
+            await MainActor.run { ended += 1 }
+            throw CancellationError()
+        }
+        for i in 1...2 {
+            desk.maccy.start(desk)
+            while started < i { await Task.yield() }
+            desk.maccy.stop()
+        }
+        while ended < 1 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(desk.maccy.isBusy)
+        await desk.maccy.stopForQuit()
+        #expect(ended == 2)
+    }
+
+    @Test func snippetsOutOfReachAreMentioned() async throws {
+        let folder = try place("Application Support/Alfred/Alfred.alfredpreferences/snippets/x").deletingLastPathComponent()
+        chmod(folder.path, 0)
+        defer { chmod(folder.path, 0o700) }
+        await desk.maccy.find(in: desk.library)
+        desk.maccy.start(desk, from: .alfred)
+        await desk.maccy.task?.value
+        #expect(desk.maccy.message?.contains("kept the snippets from me") == true && desk.maccy.message?.contains("Files & Folders") == true)
+    }
 }

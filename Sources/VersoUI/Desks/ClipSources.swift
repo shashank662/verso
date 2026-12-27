@@ -85,7 +85,8 @@ enum ClipSource: String, CaseIterable, Identifiable, Sendable {
         /// Snippets have no date. This keeps them in their order, the first one newest.
         private var order = 0.0
         private let start = Date.now
-        init(_ path: String) throws {
+        init(_ path: String, room: Int = 2 << 30) throws {
+            self.room = room
             db = try Database(path: path)
             try db.execute("""
                 PRAGMA journal_mode = DELETE; PRAGMA synchronous = OFF;
@@ -95,23 +96,32 @@ enum ClipSource: String, CaseIterable, Identifiable, Sendable {
                 """)
         }
 
+        /// What else to say if a part of it is out of reach.
+        var refused: String?
+
         /// Not a letter, so nothing is said about one.
         static let pinned = "•"
 
         /// Before the name of an app whose identifier nobody can tell.
         static let gone = "?"
         /// Somebody’s whole history can be large, but not without end.
-        private var room = 2 << 30
+        private var room: Int
 
         /// `unsure` is when it can have been at the latest, if the app doesn’t say.
         func add(_ parts: [(type: String, data: Data?)], app: String = "", date: Date? = nil, unsure: Date? = nil, isPinned: Bool = false, name: String = "") throws {
             try Task.checkCancellation()
             order += 1
-            room -= parts.reduce(0) { $0 + ($1.data?.count ?? 0) }
+            // What Verso wouldn’t take anyway must not use up the room of the others. Its name stays, because that can say “private”.
+            let parts: [(type: String, data: Data?)] = parts.map { part in
+                let fits = (part.data?.count ?? 0) <= MaccyReader.limit(.init(part.type))
+                return (part.type, fits ? part.data : nil)
+            }
+            let size = parts.reduce(0) { $0 + ($1.data?.count ?? 0) }, fits = size <= room
+            if fits { room -= size }
             let seconds = (date ?? (unsure ?? start) - order).timeIntervalSinceReferenceDate
             let id = try db.insert("INSERT INTO ZHISTORYITEM (ZFIRSTCOPIEDAT, ZLASTCOPIEDAT, ZAPPLICATION, ZPIN, ZTITLE) VALUES (?, ?, ?, ?, ?)",
                                    date == nil ? nil as Double? : seconds, seconds, app, isPinned ? Self.pinned : "", name)
-            for part in parts where room >= 0 { try db.run("INSERT INTO ZHISTORYITEMCONTENT (ZITEM, ZTYPE, ZVALUE) VALUES (?, ?, ?)", id, part.type, part.data) }
+            for part in parts where fits { try db.run("INSERT INTO ZHISTORYITEMCONTENT (ZITEM, ZTYPE, ZVALUE) VALUES (?, ?, ?)", id, part.type, part.data) }
         }
 
         /// Something is there that Verso can’t read. An entry without contents is counted as that.
@@ -159,7 +169,10 @@ enum ClipSource: String, CaseIterable, Identifiable, Sendable {
             let snippets = home.appending(path: "Alfred.alfredpreferences/snippets")
             var names: [String] = []
             do { names = try FileManager.default.subpathsOfDirectory(atPath: snippets.path) }
-            catch { if access(snippets.path, F_OK) == 0 || errno != ENOENT { try copies.addUnreadable() } }
+            catch let error as CocoaError {
+                if error.code == .fileReadNoPermission { copies.refused = "macOS kept the snippets from me. \(MaccyReader.permission)" }
+                else if error.code != .fileReadNoSuchFile { try copies.addUnreadable() }
+            }
             for name in names.sorted().prefix(5000) where name.hasSuffix(".json") {
                 guard let data = try? contents(snippets.appending(path: name), limit: 2 << 20), let file = try? JSONDecoder().decode(File.self, from: data) else { try copies.addUnreadable(); continue }
                 try copies.add(text: file.alfredsnippet.snippet, isPinned: true, name: file.alfredsnippet.name ?? "")

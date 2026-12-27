@@ -12,8 +12,11 @@ actor MaccyReader {
 
     // macOS 26 asks. macOS 27 refuses without a question, and doesn’t always list Verso under Files & Folders.
     static func refused(_ app: String = "Maccy") -> CheckProblem {
-        CheckProblem("macOS didn’t let me read \(app)’s copies. In System Settings → Privacy & Security, allow Verso under Files & Folders, or under Full Disk Access until this is done. Then try again.")
+        CheckProblem("macOS didn’t let me read \(app)’s copies. \(permission)")
     }
+    static let permission = "In System Settings → Privacy & Security, allow Verso under Files & Folders, or under Full Disk Access until this is done. Then try again."
+    /// A part that was out of reach.
+    let refusal: String?
     static func damaged(_ app: String = "Maccy") -> CheckProblem {
         CheckProblem("I couldn’t read this \(app) database. Check it in \(app) and try again.")
     }
@@ -126,7 +129,7 @@ actor MaccyReader {
         defer { copies.db.close() }
         try copies.db.transaction { try source.fill(copies, from: place, in: snapshot.folder) }
         copies.db.close()
-        try self.init(snapshot, Database(reading: path))
+        try self.init(snapshot, Database(reading: path), refusal: copies.refused)
     }
 
     @concurrent static func open(_ source: ClipSource, _ places: [URL], root: URL = root) async throws -> MaccyReader {
@@ -167,7 +170,8 @@ actor MaccyReader {
         return try FileManager.default.fileExists(atPath: local + "-wal") ? Database(reading: local) : Database(immutable: file)
     }
 
-    private init(_ snapshot: Snapshot, _ db: Database) throws {
+    private init(_ snapshot: Snapshot, _ db: Database, refusal: String? = nil) throws {
+        self.refusal = refusal
         self.snapshot = snapshot
         snapshot.database = db
         try db.execute("PRAGMA trusted_schema = OFF; PRAGMA temp_store = MEMORY; BEGIN")
@@ -202,6 +206,11 @@ actor MaccyReader {
         }
     }
 
+    static func limit(_ type: NSPasteboard.PasteboardType) -> Int {
+        type == .tiff ? Copied.tiffLimit : PasteReader.pictures.contains(type) ? Copied.pictureLimit :
+            type == .fileURL ? CopyFormats.addressLimit : type == PasteReader.source ? 512 : Copied.textLimit
+    }
+
     private func read(_ id: Int, _ options: NotebookDesk.Options) throws -> Item {
         guard let (app, seconds, pin, title, isGuess) = try db.first("""
             SELECT ZAPPLICATION, ZLASTCOPIEDAT, substr(ZPIN, 1, 2),
@@ -234,8 +243,7 @@ actor MaccyReader {
         for (row, type, size) in types {
             try Task.checkCancellation()
             guard [.string, .URL, .rtf, .html, .fileURL, PasteReader.source].contains(type) || PasteReader.pictures.contains(type) else { continue }
-            let limit = type == .tiff ? Copied.tiffLimit : PasteReader.pictures.contains(type) ? Copied.pictureLimit :
-                type == .fileURL ? CopyFormats.addressLimit : type == PasteReader.source ? 512 : Copied.textLimit
+            let limit = Self.limit(type)
             guard size >= 0, size <= min(remaining, limit) else {
                 if type == PasteReader.source { return .excluded }
                 if type == .rtf || type == .html || PasteReader.pictures.contains(type) { continue }
