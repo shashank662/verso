@@ -83,7 +83,8 @@ final class ClipPanel: FloatingPanel {
     private func handle(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, (firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
         return picker?.key(Int(event.keyCode), event.charactersIgnoringModifiers?.lowercased() ?? "",
-                           event.modifierFlags, repeating: event.isARepeat) == true
+                           event.modifierFlags, repeating: event.isARepeat,
+                           commandLetter: event.characters(byApplyingModifiers: .command)?.lowercased()) == true
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool { handle(event) || super.performKeyEquivalent(with: event) }
@@ -116,15 +117,15 @@ final class ClipWindow {
     private var follow: NotebookHit.ID?
     var query = "" {
         didSet {
-            if query != oldValue { preview = false; message = nil; queuedChoice = nil; follow = nil; lookup &+= 1 }
+            if query != oldValue { endAssignment(); preview = false; message = nil; queuedChoice = nil; follow = nil; lookup &+= 1 }
         }
     }
     var command = false
     var first = 0
-    var preview = false
+    var preview = false { didSet { if preview != oldValue { endAssignment() } } }
     var message: String?
     private(set) var rows: [ClipRow] = []
-    private(set) var selected = 0
+    private(set) var selected = 0 { didSet { if selected != oldValue { endAssignment() } } }
     private(set) var loaded: String?
     private(set) var correction: String?
     private var deleted: [(id: NotebookHit.ID, until: Date)] = []
@@ -311,6 +312,7 @@ final class ClipWindow {
             selected = index ?? (neighbour ? max(0, min(selected, rows.count - 1)) : start)
             if text != loaded { first = 0 }
             loaded = text
+            if let assigning, current?.id != .item(.block(assigning)) || current?.pinned != true { endAssignment() }
             correction = spelling
             hasMorePins = more
             if let choice = queuedChoice {
@@ -321,26 +323,35 @@ final class ClipWindow {
             guard !Task.isCancelled, lookup == ticket, text == query else { return }
             queuedChoice = nil
             follow = nil
+            endAssignment()
             rows = []
             loaded = text
             message = (error as? CheckProblem)?.message ?? "Try searching again."
         }
     }
 
-    func key(_ code: Int, _ character: String, _ flags: NSEvent.ModifierFlags, repeating: Bool = false) -> Bool {
+    private func endAssignment() {
+        guard assigning != nil else { return }
+        assigning = nil
+        message = nil
+    }
+
+    func key(_ code: Int, _ character: String, _ flags: NSEvent.ModifierFlags, repeating: Bool = false,
+             commandLetter: String? = nil) -> Bool {
         guard open else { return false }
         let mods = flags.intersection([.command, .control, .option, .shift])
+        // The Command layer can be Latin even when typing produces a different alphabet.
+        let letter = commandLetter ?? character
         if let id = assigning {
             guard !repeating else { return true }
             if code == kVK_Escape {
-                assigning = nil
-                message = nil
-            } else if code == kVK_Delete || character.count == 1 && !mods.contains(.control) && !mods.contains(.option) {
-                assign(id, code == kVK_Delete ? "" : character)
+                endAssignment()
+            } else if code == kVK_Delete || letter.count == 1 && !mods.contains(.control) && !mods.contains(.option) {
+                assign(id, code == kVK_Delete ? "" : letter)
             }
             return true
         }
-        if mods == .option && character == "k" {
+        if mods == .option && letter == "k" {
             guard !repeating, !busy, desk.present() else { return true }
             guard let row = current, row.pinned, case .item(.block(let id)) = row.id else {
                 message = current?.pinned == true ? "Choose a pinned block." : "Pin it first with ⌘P."
@@ -350,8 +361,8 @@ final class ClipWindow {
             message = "Press a letter for this pin. ⌫ removes it."
             return true
         }
-        if mods.contains(.command), !mods.contains(.control), Block.pinKeys.contains(character),
-           desk.present(), let owner = try? desk.store.shortcuts()[character] {
+        if mods.contains(.command), !mods.contains(.control), Block.pinKeys.contains(letter),
+           desk.present(), let owner = try? desk.store.shortcuts()[letter] {
             if !repeating && !busy {
                 queuedChoice = nil
                 choose(.item(.block(owner.id)), mods)
@@ -379,15 +390,15 @@ final class ClipWindow {
             if !repeating { chooseWhenReady(nil, mods) }
         } else if mods.contains(.command), let digit = Self.number(code, character) {
             if !repeating { chooseWhenReady(digit, mods) }
-        } else if (mods == .option || mods == .command) && character == "p" {
+        } else if (mods == .option || mods == .command) && letter == "p" {
             if !repeating { pin() }
         } else if (mods == .option || mods == .command) && code == kVK_Delete {
             if !repeating { remove() }
-        } else if mods == .command && character == "z" {
+        } else if mods == .command && letter == "z" {
             expireDeletions(at: .now)
             guard !deleted.isEmpty else { return false }
             if !repeating { undo() }
-        } else if mods == .command && character == "y" || code == kVK_Space && query.isEmpty && current?.kind == .image {
+        } else if mods == .command && letter == "y" || code == kVK_Space && query.isEmpty && current?.kind == .image {
             if !repeating && current != nil { preview.toggle() }
         } else { return false }
         return true
