@@ -159,13 +159,15 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
         case .reminder: [0.18, 0.26, 0.48, 0.62, 0.62, 0.44, 0.30]
         // As long as it takes for the paint to appear.
         case .paint: [0.12, 0.16, 0.10, 0.14, 0.14, 0.24, 0.60]
+        // Time to see the watch, the wave and the way out.
+        case .leaving: [0.40, 0.35, 0.55, 0.40, 0.40, 0.35, 0.45]
         case .send: [0.18, 0.26, 0.34, 0.34, 0.10, 0.40, 0.45]
         // Somebody is in the middle of typing.
         case .paste: [0.10, 0.14, 0.12, 0.12, 0.18, 0.20, 0.24]
         case .held: [0.16, 0.13, 0.16, 0.13, 0.13, 0.16, 0.13]
         case .doze: [0.60, 0.40, 0.70, 0.80, 0.40, 0.35, 0.45]
         case .christmas, .newyear, .sankranti, .flag, .holi, .eid, .rakhi, .ganesh, .dussehra, .diwali: [0.34, 0.42, 0.46, 0.48, 0.48, 0.50, 0.62]
-        case .idle, .speaking, .listening, .idea, .task, .story, .noted, .done, .leaving, .hello, .news, .good, .price, .site, .page, .json, .feed, .mail, .gitlab, .meeting, .command, .file, .hook: []
+        case .idle, .speaking, .listening, .idea, .task, .story, .noted, .done, .hello, .news, .good, .price, .site, .page, .json, .feed, .mail, .gitlab, .meeting, .command, .file, .hook: []
         }
     }
 
