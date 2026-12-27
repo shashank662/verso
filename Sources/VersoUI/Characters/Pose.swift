@@ -141,8 +141,7 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
     var rounds: Int? {
         switch self {
         case .idle, .speaking, .listening, .held, .doze: nil
-        case .leaving: 2
-        // One is enough for everything that tells a little story.
+        // One is enough for everything that tells a little story. Nobody goes home twice.
         default: 1
         }
     }
@@ -239,7 +238,7 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
         case .done:
             ("celebrating something finished", ["crouching slightly, about to jump", "jumping, arms going up", "highest point, one fist in the air, a few pieces of confetti", "coming down, confetti falling", "landing softly", "thumbs up and a wide smile", "neutral, happy"])
         case .leaving:
-            ("noticing it is time to go home", ["neutral", "looking at a pocket watch", "one eyebrow raised at the viewer, still holding the watch", "putting on a small shoulder bag", "waving, hand to the left", "waving, hand to the right", "waving, warm smile"])
+            ("going home after work, wearing a small backpack in every frame", ["checking a wristwatch", "eyebrows raised, it is late", "a friendly wave", "setting off to the right in the way this character travels, or stepping into its own kind of portal", "farther away and smaller, towards the upper right", "very small in the distance", "gone, only a small glint is left where it was last seen"])
         case .news:
             ("bringing a message", ["neutral", "perking up", "holding up a small sealed envelope", "waving the envelope to the left", "waving the envelope to the right", "holding it out towards the viewer", "neutral, waiting for a reaction"])
         case .good:
@@ -453,7 +452,7 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
         case .noted: "ties a red ribbon around one finger and holds it up"
         case .reminder: "holds up a small round alarm clock that shakes left and right, points at it"
         case .done: "jumps with a fist in the air, confetti, lands with a thumbs up"
-        case .leaving: "checks a pocket watch, raises an eyebrow, shoulders a small bag, waves goodbye"
+        case .leaving: "backpack on, checks a watch, waves, then leaves to the right the way it travels or through its own portal, getting smaller, only a glint is left in frame 7"
         case .strike: "two fast crossing slashes leave a white X in the air, then points the sword forward"
         case .finisher: "leaps with the sword overhead, crashes down on one knee in a burst of golden light, rises proudly"
         case .bug: "a small round cartoon beetle crawls in, drops into a low guard and aims the sword at it"

@@ -40,7 +40,7 @@ SHEETS
 8 Reminder rings: holds up a small round alarm clock that shakes left and right, points at it
 9 Ticked off: jumps with a fist in the air, confetti, lands with a thumbs up
 10 Any alert: holds up a sealed envelope, waves it, offers it to the viewer
-11 Logging out?: checks a pocket watch, raises an eyebrow, shoulders a small bag, waves goodbye
+11 Logging out?: backpack on, checks a watch, waves, then leaves to the right the way it travels or through its own portal, getting smaller, only a glint is left in frame 7
 12 Recording: a hand cupped behind the ear in every frame, nods slowly, loops smoothly from frame 7 back to 1
 13 Idea saved: looks up, raises a finger, a light bulb lights up above the head
 14 Task added: takes out a notebook, writes a line, snaps it shut
@@ -362,7 +362,7 @@ Frames:
 ### Logging out?
 
 ```
-Using exactly the character in the picture, make one sprite sheet for a short animation: noticing it is time to go home.
+Using exactly the character in the picture, make one sprite sheet for a short animation: going home after work, wearing a small backpack in every frame.
 
 - Wide image, 2048 x 1024: 4 columns by 2 rows of equal cells. No lines, numbers or text.
 - 7 frames, left to right, top to bottom. The 8th cell, bottom right, stays empty: only background.
@@ -374,13 +374,13 @@ Using exactly the character in the picture, make one sprite sheet for a short an
 - Background: one flat pure green #00FF00, no ground shadow. Use that green nowhere else.
 
 Frames:
-1. neutral
-2. looking at a pocket watch
-3. one eyebrow raised at the viewer, still holding the watch
-4. putting on a small shoulder bag
-5. waving, hand to the left
-6. waving, hand to the right
-7. waving, warm smile
+1. checking a wristwatch
+2. eyebrows raised, it is late
+3. a friendly wave
+4. setting off to the right in the way this character travels, or stepping into its own kind of portal
+5. farther away and smaller, towards the upper right
+6. very small in the distance
+7. gone, only a small glint is left where it was last seen
 ```
 
 ### Sent to iPhone
