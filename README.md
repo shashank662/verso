@@ -111,7 +111,7 @@ While Notebook is keeping copies, press **⇧⌘V** in any app. This takes over 
 | ⌘Y, or Space on a picture with an empty search field | Show or hide the preview |
 | Escape or the shortcut again | Close |
 
-Without Accessibility access, Verso copies and leaves **⌘V** to you. Choose **Allow…** to let Verso paste. If you switch apps or secure input is on, it only copies. Turn off **Paste right away** in **Settings → Notebook** to always copy. Choose where the window opens there, too.
+Without Accessibility access, Verso copies and leaves **⌘V** to you. Choose **Allow…** to let Verso paste. If you switch apps, it only copies. The same goes for a password field, unless you pick a pin. Turn off **Paste right away** in **Settings → Notebook** to always copy. Choose where the window opens there, too.
 
 Verso keeps up to 1 MB of RTF and HTML together with the text. For up to 100 Finder files it remembers only their addresses. For larger selections it keeps the names as text. Keep the originals in place. Use **Name pin…** in Notebook to give a pin a searchable name. The window’s **…** menu and the figure’s right-click menu let you skip the next copy for up to five minutes or pause for an hour. Settings also lets you exclude text with up to five regular expressions and opt into copies from your iPhone.
 

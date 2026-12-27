@@ -32,7 +32,7 @@ struct Paster {
             down.flags = .maskCommand
             up.flags = .maskCommand
             // Some apps miss process-targeted events. Recheck after allocating both session events.
-            guard !IsSecureEventInputEnabled(), destination()?.pid == pid else { return false }
+            guard destination()?.pid == pid else { return false }
             down.post(tap: .cgSessionEventTap)
             up.post(tap: .cgSessionEventTap)
             return true
@@ -74,25 +74,27 @@ struct Paster {
     }
 
     /// Only called after closing the panel. Never reactivate an app or retry a post.
-    func paste(into target: PasteTarget?, current: () -> Bool) async -> Outcome {
+    /// `anywhere` is for a pin somebody picks: it may go into a password field as well. An ordinary copy never does.
+    func paste(into target: PasteTarget?, anywhere: Bool = false, current: () -> Bool) async -> Outcome {
         guard let target, target.pid > 0, target.pid != getpid() else { return .stopped("Copied. Switch to your app and press ⌘V.") }
         let changed = Outcome.stopped("Copied. The front app changed. Press ⌘V where you want it.")
         let protected = Outcome.stopped("Copied. Secure input is on. Press ⌘V to paste.")
         guard front() == target else { return changed }
-        guard !secure() else { return protected }
+        guard anywhere || !secure() else { return protected }
         guard permitted() else { return .permission }
         for _ in 0..<65 {
             guard !Task.isCancelled, current() else { return .cancelled }
             guard front() == target else { return changed }
-            guard !secure() else { return protected }
+            guard anywhere || !secure() else { return protected }
             if !modifiersHeld() {
                 guard let code = key() else { return .stopped("Copied. Press ⌘V with your keyboard layout.") }
                 guard !Task.isCancelled, current() else { return .cancelled }
                 guard front() == target else { return changed }
-                guard !secure() else { return protected }
+                guard anywhere || !secure() else { return protected }
                 guard permitted() else { return .permission }
                 if !modifiersHeld() {
                     guard front() == target else { return changed }
+                    guard anywhere || !secure() else { return protected }
                     return post(target.pid, code) ? .pasted : .stopped("Copied. Press ⌘V to paste.")
                 }
             }

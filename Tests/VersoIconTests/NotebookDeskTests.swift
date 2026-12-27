@@ -918,6 +918,41 @@ extension NotebookDeskTests {
         await window.action?.value
         #expect(posts == 0 && board.string(forType: .string) == "safe")
     }
+
+    @Test func onlyAPinGoesIntoAPasswordField() async throws {
+        let clips = try #require(desk.clips), window = ClipWindow(desk, testing: true)
+        desk.change { $0.enabled = true }
+        defer { window.close() }
+        let pin = try store.addBlock(to: nil, body: "pinned word")
+        try store.setPinKey(pin, "i")
+        try await clips.add(text: "ordinary")
+        var posts: [String?] = [], front = true
+        window.paster = Paster(front: { front ? PasteTarget(pid: 424242) : nil }, secure: { true }, permitted: { true }, key: { 9 },
+                               post: { [board] _, _ in posts.append(board.string(forType: .string)); return true })
+        func pick(_ title: String) async throws {
+            window.begin()
+            await window.load()
+            window.choose(try #require(window.rows.firstIndex { $0.title == title }), [])
+            await window.action?.value
+        }
+        try await pick("ordinary")
+        #expect(posts.isEmpty && board.string(forType: .string) == "ordinary")
+        try await pick("pinned word")
+        #expect(posts == ["pinned word"])
+        // By its letter as well
+        window.begin()
+        await window.load()
+        #expect(window.key(34, "i", .command))
+        await window.action?.value
+        #expect(posts == ["pinned word", "pinned word"])
+        // Every other guard still counts for a pin.
+        window.begin()
+        await window.load()
+        front = false
+        window.choose(try #require(window.rows.firstIndex { $0.title == "pinned word" }), [])
+        await window.action?.value
+        #expect(posts.count == 2)
+    }
 }
 
 extension NotebookDeskTests {
