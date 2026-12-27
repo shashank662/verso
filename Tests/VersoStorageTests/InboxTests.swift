@@ -104,16 +104,28 @@ final class InboxTests: HomeTest {
         #expect(drain().map(\.title) == [long])
     }
 
-    @Test(.timeLimit(.minutes(1)))
-    func linksPipesAndFoldersAreRefusedWithoutHanging() throws {
-        let secret = file("secret.json")
+    @Test func linksPipesAndFoldersAreRefusedWithoutHanging() async throws {
+        let secret = file("secret.json"), pipe = home.inbox.appending(path: "2-pipe.json").path
         try Data("{\"title\": \"secret\"}".utf8).write(to: secret)
         try FileManager.default.createSymbolicLink(at: home.inbox.appending(path: "1-link.json"), withDestinationURL: secret)
-        #expect(mkfifo(home.inbox.appending(path: "2-pipe.json").path, 0o600) == 0)
+        #expect(mkfifo(pipe, 0o600) == 0)
         try FileManager.default.createDirectory(at: home.inbox.appending(path: "3-folder.json/inside"), withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(atPath: home.inbox.appending(path: "4-dangling.json").path, withDestinationPath: "/nowhere")
         try put("{\"title\": \"good\"}", as: "5.json")
-        #expect(drain().map(\.title) == ["good"])
+        // On a thread of its own, because one that hangs can’t report it. A time limit for the whole test would also count the
+        // minutes in which other tests keep the main thread busy.
+        let read = Collector<[String]>()
+        Thread.detachNewThread { [inbox = home.inbox] in
+            var titles: [String] = []
+            Inbox.drain(inbox) { titles.append($0.title); return true }
+            read.add(titles)
+        }
+        guard await eventually("the inbox has been read", { read.count == 1 }) else {
+            // Somebody who writes lets go of the thread that waits at the pipe.
+            close(open(pipe, O_RDWR | O_NONBLOCK))
+            return
+        }
+        #expect(read.all == [["good"]])
         #expect(waiting == [])
         #expect(FileManager.default.fileExists(atPath: secret.path), "what a link points to is not touched")
     }
