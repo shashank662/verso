@@ -48,7 +48,7 @@ struct CrossingTests {
         let shown = Crossing.arriving(whole).act.frames
         #expect(zip(shown.durations.dropLast(), own.durations).allSatisfy { abs($0 - $1) < 0.001 }, "\(shown.durations)")
         #expect(shown.images.count < own.images.count / 3 && abs(shown.length - Crossing.entrance) < 0.001)
-        #expect(Crossing.leaving(whole).act.frames.images.last === whole.frames.images.last || film, "a goodbye is played to its end")
+        #expect(Crossing.leaving(whole).act.frames.images.last === whole.frames.images.last, "a goodbye is played to its end")
     }
 
     @Test func everybodyIsGoneAndThenInPlace() {

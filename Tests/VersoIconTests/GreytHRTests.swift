@@ -22,6 +22,19 @@ import WebKit
 struct GreytHRTests {
     private let company = URL(string: "https://example.invalid")!
 
+    @Test func onlyTheOldRulesGo() throws {
+        let library = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), manager = FileManager.default
+        defer { try? manager.removeItem(at: library) }
+        let files = ["local.verso", "another.app"].flatMap { app in ["VersoDaysOff", "Other"].map { library.appending(path: "WebKit/\(app)/ContentRuleLists/ContentRuleList-\($0)") } }
+        for file in files {
+            try manager.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data([1]).write(to: file)
+        }
+        GreytHR.forgetOldRules(in: library, app: nil)
+        for _ in 0..<2 { GreytHR.forgetOldRules(in: library, app: "local.verso") }
+        #expect(files.map { manager.fileExists(atPath: $0.path) } == [false, true, true, true])
+    }
+
     @Test func addressesAndCookies() throws {
         let source = GreytHR()
         let url = try #require(source.address("acme"))

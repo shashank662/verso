@@ -47,15 +47,23 @@ extension Copied {
     }
 
     /// Thirteen groups of four, or all of it in one piece.
-    private static let recoveryCodes = try? NSRegularExpression(pattern: #"(?<![A-Za-z0-9])(?:(?:[A-Za-z0-9]{4}[\s-]{1,2}){12}[A-Za-z0-9]{4}|[A-Za-z0-9]{52})(?![A-Za-z0-9])"#)
+    /// Looked for at every word: the ones before it may have four letters too.
+    private static let recoveryCodes = try? NSRegularExpression(pattern: #"(?<![A-Za-z0-9])(?=((?:[A-Za-z0-9]{4}[\s–—-]{1,3}){12}[A-Za-z0-9]{4}|[A-Za-z0-9]{52})(?![A-Za-z0-9]))"#)
 
     static func containsSecret(_ text: String) -> Bool {
         guard let secrets else { return true }
         // Verso's own, copied again from wherever it was put, with or without a line about what it is.
-        let whole = NSRange(text.startIndex..., in: text)
-        for found in recoveryCodes?.matches(in: text, range: whole) ?? [] {
-            if let range = Range(found.range, in: text), RecoveryCode(String(text[range])) != nil { return true }
+        let whole = NSRange(text.startIndex..., in: text), source = text as NSString
+        var found = false
+        recoveryCodes?.enumerateMatches(in: text, range: whole) { match, _, stop in
+            guard let match else { return }
+            let words = source.substring(with: match.range(at: 1))
+            // Never without a digit and a letter after F, or every sixteenth row of years, card numbers or hex would be one.
+            guard words.utf8.contains(where: { 0x30...0x39 ~= $0 }), words.utf8.contains(where: { 0x67...0x7A ~= $0 | 0x20 && $0 > 0x40 }), RecoveryCode(words) != nil else { return }
+            found = true
+            stop.pointee = true
         }
-        return secrets.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+        if found { return true }
+        return secrets.firstMatch(in: text, range: whole) != nil
     }
 }

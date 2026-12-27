@@ -91,6 +91,7 @@ final class ClipPanel: FloatingPanel {
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .flagsChanged { picker?.command = event.modifierFlags.contains(.command) }
+        if event.type == .scrollWheel, event.momentumPhase.isEmpty { picker?.releasePointer() }
         if !handle(event) { super.sendEvent(event) }
     }
 }
@@ -119,12 +120,12 @@ final class ClipWindow {
     private var follow: NotebookHit.ID?
     var query = "" {
         didSet {
-            if query != oldValue { restPointer(); endAssignment(); preview = false; message = nil; queuedChoice = nil; follow = nil; lookup &+= 1 }
+            if query != oldValue { choosesAfresh = choosesAfresh || isPointed; restPointer(); endAssignment(); preview = false; message = nil; queuedChoice = nil; follow = nil; lookup &+= 1 }
         }
     }
     var command = false
     var first = 0
-    var preview = false { didSet { if preview != oldValue { endAssignment() } } }
+    var preview = false { didSet { if preview != oldValue { restPointer(); endAssignment() } } }
     private var feedback: String?
     var message: String? {
         get { assigning?.prompt ?? feedback }
@@ -134,6 +135,8 @@ final class ClipWindow {
     private(set) var selected = 0 { didSet { if selected != oldValue { endAssignment() } } }
     /// The pointer chose it, so it is in sight already and nothing has to scroll.
     @ObservationIgnored private(set) var isPointed = false
+    /// A search begins with its best match. A row the pointer happened to lie on when the typing began doesn't count as a choice.
+    @ObservationIgnored private var choosesAfresh = false
     @ObservationIgnored var pointer: () -> CGPoint = { NSEvent.mouseLocation }
     /// Where the pointer was when the list last moved under it. Only a hand moves it away from there.
     @ObservationIgnored private var restingPointer: CGPoint?
@@ -188,6 +191,7 @@ final class ClipWindow {
         target = paster.front()
         switched = false
         restPointer()
+        choosesAfresh = false
         open = true
     }
 
@@ -196,6 +200,9 @@ final class ClipWindow {
         restingPointer = pointer()
         isPointed = false
     }
+
+    /// Scrolling is a hand on the mouse too.
+    func releasePointer() { restingPointer = nil }
 
     func point(at index: Int, _ id: NotebookHit.ID) {
         guard open, !busy, !preview, assigning == nil, loaded == query, rows.indices.contains(index), rows[index].id == id else { return }
@@ -332,7 +339,8 @@ final class ClipWindow {
                     .map { found.corrections[String($0)]?.first ?? String($0) }.joined(separator: " ")
             }
             guard !Task.isCancelled, lookup == ticket, text == query, desk.present() else { return }
-            let chosen = follow ?? (rows.indices.contains(selected) ? rows[selected].id : nil)
+            let chosen = follow ?? (!choosesAfresh && rows.indices.contains(selected) ? rows[selected].id : nil)
+            choosesAfresh = false
             follow = nil
             let neighbour = loaded == text && chosen != nil
             shortcuts = letters

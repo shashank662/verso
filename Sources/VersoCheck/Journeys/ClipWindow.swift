@@ -122,6 +122,36 @@ extension Drive {
         expect(picker.selected == kept - 2, "and the resting pointer doesn’t take it back")
         await hover(kept - 3, dx: 30)
         await eventually("until it is moved again") { picker.selected == kept - 3 }
+        // Far down the list
+        func inSight() -> Bool {
+            hands.find(picker.current?.spoken(at: picker.selected, of: picker.rows.count) ?? "")?.frame.intersects(panel.frame.insetBy(dx: 0, dy: 50)) == true
+        }
+        func wheel() {
+            guard let list = hands.lists.max(by: { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }),
+                  let turn = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -37, wheel2: 0, wheel3: 0).flatMap(NSEvent.init) else { return expect(false, "a list to scroll") }
+            panel.sendEvent(turn)
+            list.scrollWheel(with: turn)
+        }
+        await hands.press("\u{f701}", code: 125)
+        for _ in 0..<20 { wheel(); await pause(16) }
+        await eventually("the wheel has moved the list") { picker.first > picker.selected + 9 }
+        let under = picker.first + 4
+        picker.point(at: under, picker.rows[under].id)
+        expect(picker.selected == under, "after the wheel the row under a still pointer is chosen")
+        await hands.key("y", code: 16, .command)
+        await eventually("it is previewed") { picker.preview }
+        await hands.key("y", code: 16, .command)
+        await eventually("back from the preview the same row is chosen, and in sight") { !picker.preview && picker.selected == under && inSight() }
+        picker.point(at: under - 2, picker.rows[under - 2].id)
+        expect(picker.selected == under, "and the pointer lies still again")
+        let early = picker.rows.indices.filter { picker.rows[$0].title.hasPrefix("Earlier copy 9") }
+        guard early.count > 20 else { return expect(false, "copies to search") }
+        picker.releasePointer()
+        picker.point(at: early[15], picker.rows[early[15]].id)
+        await hands.type("earlier copy")
+        await eventually("typing starts with the best match, not with what the pointer lay on") { picker.loaded == "earlier copy" && picker.selected == 0 }
+        picker.query = ""
+        await eventually("the whole list again") { picker.loaded == "" && picker.rows.count > 900 }
         await hands.type("meetign")
         await eventually("typo finds a copy") { picker.current?.id == .clip(latest.id) && picker.correction != nil }
         try await look("search")
