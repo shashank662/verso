@@ -747,7 +747,7 @@ final class IconView: NSView {
         let board = info.draggingPasteboard
         if let file = (board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL])?.first {
             if file.hasDirectoryPath { return .folder(file) }
-            guard Controller.canBePicture(file) else { return nil }
+            guard Wardrobe.canBePicture(file) else { return nil }
             return .picture(file)
         }
         if let link = (board.readObjects(forClasses: [NSURL.self]) as? [URL])?.first { return .text(link.absoluteString) }

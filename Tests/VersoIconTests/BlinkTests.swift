@@ -83,7 +83,7 @@ struct BlinkTests {
         for (name, picture, isTaken, isForRest) in [("christmas.png", party, true, false), ("christmas-rest.png", party, false, false), ("Christmas rest.png", calm, true, true), ("christmas.png", calm, true, true), ("Gemini_1.png", calm, true, true)] {
             let url = folder.appending(path: name)
             try png(picture).write(to: url)
-            switch await Controller.importPicture(url, pose: .christmas, into: home, background: .keep) {
+            switch await Wardrobe.importPicture(url, pose: .christmas, into: home, background: .keep) {
             case .success(let picture):
                 let file = picture.file
                 #expect(isTaken && file.hasSuffix(Resting.mark) == isForRest, "\(name)")

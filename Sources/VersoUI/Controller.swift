@@ -65,11 +65,10 @@ public final class Controller {
     /// Set once the notes from the last time are back. Until then an empty list means nothing.
     private var remembersNotes = false
     private var hiding: Task<Void, Never>?
-    private var sampling: Task<Void, Never>?
+    private(set) var wardrobe: Wardrobe!
     private var iconLoad: Task<Void, Never>?
     /// The character before is still on the way out. The next one waits for that.
     private var farewell: Task<Void, Never>?
-    private let pictures: CharacterImports
     private var refusedSheets: [String: String] = [:]
     private var folderImport: Task<Void, Never>?
     /// A folder can replace every slot. Only the last choice made while it was being read still matters.
@@ -131,7 +130,7 @@ public final class Controller {
         if !isTest { smoothing = Smoothing() }
         launchGuard = LaunchGuard(file: home.root.appending(path: "starts"))
         prefs = Preferences(store: store)
-        pictures = CharacterImports(prefs, in: home.icon)
+        let pictures = CharacterImports(prefs, in: home.icon)
         // A test must never look into the notes or the mail of whoever runs it.
         engine = WatchEngine(store: store, checker: isTest ? Checker(wispr: home.root.appending(path: "Wispr Flow", directoryHint: .isDirectory), mail: mail ?? NoMail(), notion: notion) : Checker(), secrets: secrets)
         voice = VoiceDesk(store: store, prefs: prefs)
@@ -139,6 +138,7 @@ public final class Controller {
         // A test must never ask anybody anything either.
         model = AppModel(store: store, engine: engine, prefs: prefs, voice: voice, ask: AskDesk(store: store, prefs: prefs, line: line ?? (isTest ? DeadLine() : AssistantTools(home: home))), phone: phone, board: board)
         iconWindow = IconWindow(size: prefs.iconSize)
+        wardrobe = Wardrobe(self, pictures: pictures)
         if isTest { model.notebook.origin = { ("Writer", "test.writer") } }
         model.notebook.present = { [weak self] in
             guard let self else { return false }
@@ -201,8 +201,7 @@ public final class Controller {
 
     private func pickUp() {
         if prefs.isOn(.notebook) { model.notebook.start() }
-        sampling = Task { [pictures] in await pictures.sampleOldPictures() }
-        pictures.finishRemovals()
+        wardrobe.start()
         Task { await model.findLocalCharacters() }
         Task { await voice.pickUp() }
         model.ask.pickUp()
@@ -235,8 +234,7 @@ public final class Controller {
         if screenLocked { notifier.clearLocked() }
         nextLook = nil
         folderImport?.cancel()
-        pictures.cancel()
-        sampling?.cancel()
+        wardrobe.stopImports()
         lockScreen.hide()
         smoothing?.stop()
         stopTrying()
@@ -314,11 +312,11 @@ public final class Controller {
             removeResting: { [weak self] pose in
                 guard let self, !isStopped else { return }
                 if model.isDressing { nextLook = { [weak self] in self?.model.actions.removeResting(pose) }; return }
-                pictures.replace(pose, with: nil, resting: true) { _ in }
+                wardrobe.pictures.replace(pose, with: nil, resting: true) { _ in }
             },
             renameCharacter: { [weak self] old, name in
                 guard let self, !self.model.isDressing, self.prefs.change(old, { $0.name = name }) else { return false }
-                if old != name { pictures.cancel(old) }
+                if old != name { wardrobe.pictures.cancel(old) }
                 if strippedCharacter == old { strippedCharacter = name }
                 return true
             },
@@ -1207,7 +1205,7 @@ public final class Controller {
     func useIcon(_ url: URL?) {
         guard !isStopped else { return }
         if model.isDressing { nextLook = { [weak self] in self?.useIcon(url) }; return }
-        let job = pictures.replace(.idle, with: url) { [weak self] result in
+        let job = wardrobe.pictures.replace(.idle, with: url) { [weak self] result in
             guard let self else { return }
             switch result {
             case .success(let file):
@@ -1277,7 +1275,7 @@ public final class Controller {
         let wasHere = prefs.persona.name == gone.name
         let kept = prefs.pinned?.name == gone.name ? prefs.colourChoice : nil
         guard prefs.forget(gone.name) else { return }
-        pictures.cancel(gone.name)
+        wardrobe.pictures.cancel(gone.name)
         refusedSheets[gone.name] = nil
         if wasHere { showCharacter() }
         let fallback = prefs.persona.name
@@ -1286,13 +1284,13 @@ public final class Controller {
             let select = wasHere && prefs.persona.name == fallback && !model.isDressing
             if prefs.restore(gone, at: index, select: select, pin: kept == prefs.colourChoice), select { showCharacter() }
         }
-        pictures.keepForUndo(gone.files)
+        wardrobe.pictures.keepForUndo(gone.files)
     }
 
     private func removeAnimations() {
         let character = prefs.persona
         guard !model.isDressing, !character.poses.isEmpty, prefs.change(character.name, { $0.poses = [:] }) else { return }
-        pictures.cancel(character.name, movesOnly: true)
+        wardrobe.pictures.cancel(character.name, movesOnly: true)
         actLoad?.cancel(); actLoad = nil
         carry = nil
         iconWindow.endPerformance()
@@ -1303,7 +1301,7 @@ public final class Controller {
             guard let name = strippedCharacter else { return }
             prefs.change(name) { $0.poses.merge(character.poses) { current, _ in current } }
         }
-        pictures.keepForUndo(Array(character.poses.values))
+        wardrobe.pictures.keepForUndo(Array(character.poses.values))
     }
 
     // MARK: Animations for occasions
@@ -1398,7 +1396,7 @@ public final class Controller {
         if pose == .idle { useIcon(url); return }
         guard !isStopped else { return }
         if model.isDressing { nextLook = { [weak self] in self?.usePose(pose, url) }; return }
-        let job = pictures.replace(pose, with: url) { [weak self] result in
+        let job = wardrobe.pictures.replace(pose, with: url) { [weak self] result in
             guard let self else { return }
             switch result {
             case .success(nil): return
@@ -1414,10 +1412,10 @@ public final class Controller {
     /// Takes over a whole folder of sheets. With an "idle" among them it is somebody new, named after the folder. Without one, they
     /// are new moves for whoever is here.
     func learnMoves(in folder: URL) {
-        learnMoves { Self.sheetSets(in: folder) }
+        learnMoves { Wardrobe.sheetSets(in: folder) }
     }
 
-    private func learnMoves(pack: LocalCharacter? = nil, _ collect: @escaping @Sendable () -> [SheetSet]) {
+    private func learnMoves(pack: LocalCharacter? = nil, _ collect: @escaping @Sendable () -> [Wardrobe.SheetSet]) {
         guard !isStopped else { return }
         if model.isDressing { nextLook = { [weak self] in self?.learnMoves(pack: pack, collect) }; return }
         let before = prefs.persona, current = before.name
@@ -1432,7 +1430,7 @@ public final class Controller {
                 if !isStopped { next?() }
                 iconWindow.icon.isImporting = model.isDressing || changingPictures > 0
             }
-            await pictures.finishPictures()
+            await wardrobe.pictures.finishPictures()
             let sets = await Task.detached { collect() }.value
             guard !Task.isCancelled else { return }
             // A drop may have given this character its own picture while we waited.
@@ -1446,7 +1444,7 @@ public final class Controller {
             for set in sets {
                 let whole = set.sheets[.idle] != nil
                 let who = prefs.persona(named: set.name)?.name ?? (whole ? set.name : current)
-                let report = await pictures.install(set, for: who, revision: pack?.changed, fingerprint: pack?.fingerprint)
+                let report = await wardrobe.pictures.install(set, for: who, revision: pack?.changed, fingerprint: pack?.fingerprint)
                 guard !Task.isCancelled else { return }
                 if let pack { refusedSheets[pack.name] = report.refused.isEmpty ? nil : pack.fingerprint }
                 if let problem = report.problem {

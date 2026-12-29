@@ -4,7 +4,7 @@ import CryptoKit
 
 /// Sheets that stay on this Mac. Choosing one imports a copy, so removing a character leaves the originals alone.
 struct LocalCharacter: Identifiable, Sendable {
-    let sheets: Controller.SheetSet
+    let sheets: Wardrobe.SheetSet
     /// The app's own sheets are read-only. Their build dates aren't local edits.
     let isBundled: Bool
     let changed: Date?
@@ -29,7 +29,7 @@ struct LocalCharacter: Identifiable, Sendable {
     }
 
     /// Sorted names make this stable across scans and restarts. No picture data is needed.
-    private static func revision(of set: Controller.SheetSet) -> (Date?, String) {
+    private static func revision(of set: Wardrobe.SheetSet) -> (Date?, String) {
         var newest: Date?, hash = SHA256()
         let files = Array(set.sheets.values) + Array(set.rests.values)
         for file in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
@@ -74,7 +74,7 @@ struct LocalCharacter: Identifiable, Sendable {
     static func inFolder(_ folder: URL, bundled: URL? = nil, known: [LocalCharacter] = [], saved: Set<String> = []) -> [LocalCharacter] {
         var seen: Set<String> = [Persona.spider.lowercased()]
         func read(_ directory: URL, isBundled: Bool) -> [LocalCharacter] {
-            Controller.sheetSets(in: directory, childrenOnly: true).compactMap { set in
+            Wardrobe.sheetSets(in: directory, childrenOnly: true).compactMap { set in
                 let key = set.name.lowercased()
                 guard !seen.contains(key), let idle = set.sheets[.idle] else { return nil }
                 let (changed, fingerprint): (Date?, String?) = isBundled ? (nil, nil) : revision(of: set)

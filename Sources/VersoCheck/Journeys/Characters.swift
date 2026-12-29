@@ -21,7 +21,7 @@ extension Drive {
         guard setrlimit(RLIMIT_FSIZE, &small) == 0 else { return expect(false, "limit the file size") }
         defer { setrlimit(RLIMIT_FSIZE, &old) }
         for (url, pose) in [(sheet, Pose.done), (gif, .idle)] {
-            let result = await Controller.importPicture(url, pose: pose, into: home.icon, background: .keep)
+            let result = await Wardrobe.importPicture(url, pose: pose, into: home.icon, background: .keep)
             guard case .failure(.save) = result else { return expect(false, "a full disk gives a save error", "\(result)") }
         }
         let left = try FileManager.default.contentsOfDirectory(atPath: home.icon.path)

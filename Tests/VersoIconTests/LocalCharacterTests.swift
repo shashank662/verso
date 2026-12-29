@@ -35,10 +35,10 @@ struct LocalCharacterTests {
             try pack("Pip", in: root)
             let pip = root.appending(path: "Pip")
             try Data("{}".utf8).write(to: pip.appending(path: "idle.json"))
-            #expect(Controller.sheetSets(in: pip).first?.sheets[.idle]?.lastPathComponent == "idle.png")
+            #expect(Wardrobe.sheetSets(in: pip).first?.sheets[.idle]?.lastPathComponent == "idle.png")
             #expect(LocalCharacter.inFolder(root).map(\.name) == ["Pip"])
             try Data("note".utf8).write(to: root.appending(path: "page.html"))
-            #expect(Controller.sheetSets(in: root).map(\.name) == ["Pip"])
+            #expect(Wardrobe.sheetSets(in: root).map(\.name) == ["Pip"])
         }
     }
 
