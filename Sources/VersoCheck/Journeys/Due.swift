@@ -36,11 +36,35 @@ extension Drive {
         expect(controller.model.captureDraft == "Half a thought", "and keeps what was written", controller.model.captureDraft)
         finish(controller)
 
+        // Due in the middle of a word, and then somebody goes on somewhere else.
+        controller = try await fresh()
+        controller.toggleCapture(); await pause(400)
+        expect(await !ring(controller, "Take the bread out"), "(waiting)")
+        controller.hasKeyboard = { _ in false }
+        controller.capture?.onResignKey?()
+        await eventually("it comes as soon as they are gone") { controller.bubble?.isVisible == true && controller.capture?.isOpen == false }
+        finish(controller)
+
+        // A voice note is running and a reminder is waiting. The keyboard only comes with the shortcut.
+        controller = try await fresh()
+        var key: NSWindow?
+        controller.giveKeyboard = { key = $0 }
+        controller.hasKeyboard = { key === $0 }
+        controller.voice.state = .recording(since: .now); controller.voice.onChange(true)
+        await pause(300)
+        _ = await ring(controller, "Take the bread out")
+        controller.toggleCapture(); await pause(400)
+        expect(controller.capture?.isOpen == true, "quick capture opens while something is recorded and something is due")
+        controller.voice.cancel(); finish(controller)
+
         controller = try await fresh()
         controller.announce([controller.store.happen("Something from this morning", .warning)])
         await pause(300)
         expect(await ring(controller, "Call Anna"), "a reminder goes in front of old news")
         expect(controller.notes.count == 2, "which waits behind it", "\(controller.notes.map(\.title))")
+        controller.say(SpeechNote(title: "Voice note saved", lasts: 60))
+        _ = await ring(controller, "Water the plants")
+        expect(controller.notes.map(\.title) == ["Voice note saved", "Call Anna", "Water the plants", "Something from this morning"], "a passing remark isn’t put off", "\(controller.notes.map(\.title))")
         finish(controller)
 
         // The question of the evening.
@@ -57,9 +81,14 @@ extension Drive {
         controller.wrapUp(now: at(15))
         controller.lookAtClock(now: at(15, 1))
         expect(asks(controller), "somebody can wrap up in the afternoon")
+        controller.notes.first(where: \.isWrapUp)?.choices.first?.press { controller.notes.first(where: \.isWrapUp).map(controller.dismiss) }
+        controller.lookAtClock(now: at(19))
+        expect(!asks(controller), "and be done for today")
+        controller.prefs.wrappedUpDay = ""
+        controller.wrapUp(now: at(15))
         controller.notes.first(where: \.isWrapUp).map(controller.dismiss)
         controller.lookAtClock(now: at(19))
-        expect(asks(controller), "and is asked in the evening all the same")
+        expect(asks(controller), "or only look, and is asked in the evening all the same")
         controller.notes.first(where: \.isWrapUp).map(controller.dismiss)
         controller.lookAtClock(now: at(19, 5))
         expect(!asks(controller), "once")
@@ -68,31 +97,40 @@ extension Drive {
         expect(!asks(controller), "and not into the next day")
         finish(controller)
 
-        // Put off, and then Verso is updated.
+        // Before its time and after it: put off, or not answered yet, and then Verso is updated.
+        for minutes in [23 * 60 + 59, 0] {
+            for isPutOff in [true, false] where isPutOff || minutes == 0 {
+                controller = try await fresh()
+                (controller.prefs.wrapsUp, controller.prefs.wrapUpMinutes) = (true, minutes)
+                half(controller)
+                controller.wrapUp()
+                if isPutOff { controller.notes.first(where: \.isWrapUp)?.choices.last?.press { controller.notes.first(where: \.isWrapUp).map(controller.dismiss) } }
+                expect(asks(controller) != isPutOff, "it can be put off")
+                let home = controller.store.home, until = controller.wrapUpSnooze ?? .now
+                controller.stop()
+                for window in [controller.iconWindow, controller.bubble].compactMap({ $0 }) { window.orderOut(nil) }
+                controller = try await fresh(home)
+                if isPutOff { controller.lookAtClock(now: until.addingTimeInterval(-60)); expect(!asks(controller), "not before the time") }
+                controller.lookAtClock(now: until.addingTimeInterval(1))
+                expect(asks(controller) == calendar.isDate(until.addingTimeInterval(1), inSameDayAs: .now), "and then it is back, evening at \(minutes), put off \(isPutOff)")
+                finish(controller)
+            }
+        }
+        // It can be there for hours. What comes due meanwhile goes first.
         controller = try await fresh()
-        controller.prefs.wrapsUp = true
         half(controller)
         controller.wrapUp()
-        controller.notes.first(where: \.isWrapUp)?.choices.last?.press { controller.notes.first(where: \.isWrapUp).map(controller.dismiss) }
-        let until = controller.wrapUpSnooze, home = controller.store.home
-        expect(until != nil && !asks(controller), "it can be put off")
-        controller.stop()
-        for window in [controller.iconWindow, controller.bubble].compactMap({ $0 }) { window.orderOut(nil) }
-        controller = try await fresh(home)
-        expect(controller.wrapUpSnooze.map { abs($0.timeIntervalSince(until ?? .distantPast)) < 1 } == true, "which survives a restart")
-        if let until, calendar.isDate(until, inSameDayAs: .now), calendar.isWorkday(.now) {
-            controller.lookAtClock(now: until.addingTimeInterval(1))
-            expect(asks(controller), "and then it is back")
-        }
+        expect(await ring(controller, "Call Anna") && asks(controller), "a reminder doesn’t wait behind the question")
         finish(controller)
 
         let (panel, hands) = try await open(.ideas)
         panel.store.addIdea("A garden with a pond")
+        for number in 1...60 { panel.store.addIdea("Thought \(number)") }
         await pause(300)
         expect(await hands.click("Today"), "a section can be folded")
-        await eventually("(it is)") { hands.find("A garden with a pond") == nil }
-        panel.model.findIdea = panel.store.ideas.first?.id
-        await eventually("what is looked for is unfolded") { hands.find("A garden with a pond") != nil }
+        await eventually("(it is)") { hands.find("Thought 60") == nil }
+        panel.model.findIdea = panel.store.ideas.first { $0.body.hasPrefix("A garden") }?.id
+        await eventually("what is looked for is unfolded, and in sight") { hands.find("A garden with a pond").map { hands.window.frame.contains($0.frame) } == true }
         finish(panel)
     }
 }

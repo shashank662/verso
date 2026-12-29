@@ -605,7 +605,8 @@ extension Drive {
             var fixed = true, faded = false
             for i in 1...36 where window.isVisible {
                 window.motion.advance(to: Double(i) / 120)
-                fixed = fixed && page == window.surface?.content.frame && header == window.surface?.header?.frame
+                // The small ones are emptied once they are gone.
+                if let surface = window.surface { fixed = fixed && page == surface.content.frame && header == surface.header?.frame }
                 if i == 10 { expect(window.surface?.pages.alphaValue == 0, "the words are gone after 80 ms") }
                 if window.isVisible && solidity(window) < 1 { faded = true; expect(max(window.frame.width, window.frame.height) < 40, "only the square disappears") }
             }

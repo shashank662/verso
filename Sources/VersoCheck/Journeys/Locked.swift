@@ -500,7 +500,7 @@ extension Drive {
         // Verso is updated in the evening, before anybody has answered.
         store.unfinishIssue(half)
         controller.lockChanged(true)
-        controller.wrapUp()
+        controller.wrapUp(automatic: true)
         expect(asks && shown, "(asked today)")
         prefs.litDay = WrapUp.day(.now, calendar)
         controller.stop()
@@ -513,10 +513,10 @@ extension Drive {
         again.prefs.wrapUpMinutes = 0
         again.start()
         await again.refreshPermission()
-        expect(again.prefs.wrappedUpDay.isEmpty, "after a restart it hasn’t been answered")
-        // Only a test has to look for itself. And on a weekend nobody is asked.
+        expect(again.wrapUpSnooze != nil, "after a restart it hasn’t been answered")
+        // Only a test has to look for itself.
         again.lookAtClock()
-        expect(again.notes.contains(where: \.isWrapUp) == calendar.isWorkday(.now) && litAgain == 0, "so it is back, and the screen stays as it is", "\(litAgain)")
+        expect(again.notes.contains(where: \.isWrapUp) && litAgain == 0, "so it is back, and the screen stays as it is", "\(litAgain)")
         again.stop()
         // The same when it was only looked at by hand before: then the screen hasn’t been lit that day.
         again.prefs.litDay = ""

@@ -1276,6 +1276,13 @@ public final class Controller {
                 model.captureKind = all[(index + step + all.count) % all.count]
             }
             window.isKept = false
+            // Something due may have been waiting for whoever was typing here.
+            window.onResignKey = { [weak self, weak window] in
+                Task {
+                    try? await Task.sleep(for: .milliseconds(50))
+                    if let self, let window, window.isOpen, !self.hasKeyboard(window) { self.showNote() }
+                }
+            }
             return window
         }()
         capture = window
@@ -1284,8 +1291,8 @@ public final class Controller {
             if let self, let capture, capture.isOpen { fit(capture) }
         })), corner: 16)
         fit(window)
-        updatePill()
         giveKeyboard(window)
+        updatePill()
     }
 
     // MARK: Doing something
@@ -1402,8 +1409,9 @@ public final class Controller {
             notes.removeAll { $0.lasts != nil && $0.alerts.isEmpty && !(keepsAnswers && $0.answer != nil) }
             notes.insert(note, at: 0)
         } else if !note.reminders.isEmpty {
-            // It is about right now. An old notice nobody has answered must not stand in front of it.
-            notes.insert(note, at: notes.firstIndex { !$0.isUrgent } ?? notes.endIndex)
+            // It is about right now. An old notice nobody has answered must not stand in front of it, nor the question of the evening,
+            // which can be there for hours. A passing remark still goes first.
+            notes.insert(note, at: notes.firstIndex { ($0.isWrapUp || !$0.isUrgent) && ($0.lasts == nil || !$0.alerts.isEmpty) } ?? notes.endIndex)
         } else { notes.append(note) }
         showNote()
     }
@@ -1687,7 +1695,7 @@ public final class Controller {
         if !back.isEmpty { whileAway(back.map(\.0), back.compactMap(\.1)) }
         let alerts = waiting.filter { $0.1 == nil }.map(\.0)
         let reminders = left.compactMap { entry in store.reminders.first { $0.id == entry.reminder && !isOver($0.id, entry.rang ?? "") } }
-        if left.contains(where: { $0.wrapUp == true }), prefs.wrappedUpDay == WrapUp.day(.now, store.calendar) { (isAskedAgain, prefs.wrappedUpDay) = (prefs.litDay == prefs.wrappedUpDay, "") }
+        if left.contains(where: { $0.wrapUp == true }), prefs.wrappedUpDay == WrapUp.day(.now, store.calendar) { (isAskedAgain, wrapUpSnooze) = (prefs.litDay == prefs.wrappedUpDay, .now) }
         tell(alerts)
         if reminders.count > 3 { say(ringing(reminders)) } else { reminders.forEach { say(ringing([$0])) } }
         // Only now: with the first of them back, the list would otherwise forget the others for a moment.
@@ -1927,7 +1935,7 @@ public final class Controller {
         if now < lastLook { rememberNotes(until: now) }
         lastLook = now
         // Yesterday's question does not carry over into a new day.
-        if let until = wrapUpSnooze, !store.calendar.isDate(until, inSameDayAs: now) || now >= until.addingTimeInterval(wrapUpPatience) { wrapUpSnooze = nil }
+        if let until = wrapUpSnooze, !WrapUp.isFromToday(until, now: now, calendar: store.calendar) || now >= until.addingTimeInterval(wrapUpPatience) { wrapUpSnooze = nil }
         if let question = notes.first(where: \.isWrapUp), !store.calendar.isDate(question.askedAt, inSameDayAs: now) || question.automaticWrapUp && WrapUp.skips(now, store.calendar, prefs.calendarChoices) {
             removeNote(question)
         }
@@ -1992,7 +2000,7 @@ public final class Controller {
         wrapUpSnooze = nil
         let isClear = !always && model.openToday(at: now).isEmpty
         // Looking by hand in the afternoon isn’t the answer to the question in the evening.
-        let isEvening = now >= store.calendar.startOfDay(for: now).addingTimeInterval(Double(prefs.wrapUpMinutes) * 60)
+        let isEvening = now >= WrapUp.start(on: now, minutes: prefs.wrapUpMinutes, calendar: store.calendar)
         if automatic || isEvening && (!isClear || !asksAnyway) { prefs.wrappedUpDay = WrapUp.day(now, store.calendar) }
         model.now = now
         notes.removeAll { $0.isWrapUp }
@@ -2000,10 +2008,13 @@ public final class Controller {
         note.askedAt = now
         if !isClear {
             note.choices = [
-                .init(title: "I’m done for today", isMain: true) {},
+                .init(title: "I’m done for today", isMain: true) { [weak self] in
+                    guard let self else { return }
+                    prefs.wrappedUpDay = WrapUp.day(now, store.calendar)
+                },
                 .init(title: "In 15 minutes") { [weak self] in
                     guard let self else { return }
-                    wrapUpSnooze = Date.now.addingTimeInterval(15 * 60)
+                    wrapUpSnooze = Date.now.addingTimeInterval(WrapUp.later)
                     planReminders()
                 },
             ]

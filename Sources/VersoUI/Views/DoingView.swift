@@ -16,7 +16,7 @@ struct DoingView: View {
             SaveProblem(store: model.store)
             FlowLayout(spacing: 6) {
                 if let verb = doing.verb { part(verb.title, "the action") }
-                if let target = doing.target { part(name(of: target), "the item") }
+                if let target = doing.target { part(name(of: target), "the item", widest: doing.verb == .snooze ? 150 : 190) }
                 if doing.verb?.hasGoal == true, doing.target != nil { Text(doing.verb == .move ? "to" : "until").foregroundStyle(Theme.ink2).frame(height: 28) }
                 field(doing)
                 if doing.verb?.hasGoal == true, doing.target == nil {
@@ -76,8 +76,8 @@ struct DoingView: View {
             .overlay(Outline(shape: RoundedRectangle(cornerRadius: 8), color: isFocused ? model.accent.color : Theme.line, width: isFocused ? 1.5 : 1))
     }
 
-    private func part(_ title: String, _ what: String) -> some View {
-        Text(title).font(Theme.body.weight(.medium)).lineLimit(1).truncationMode(.tail).frame(maxWidth: 230).fixedSize(horizontal: true, vertical: false)
+    private func part(_ title: String, _ what: String, widest: CGFloat = 190) -> some View {
+        Text(title).font(Theme.body.weight(.medium)).lineLimit(1).truncationMode(.tail).frame(maxWidth: widest).fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 10).frame(height: 28)
             .background(model.accent.color.opacity(0.16), in: .rect(cornerRadius: 8))
             .accessibilityLabel("\(title), \(what)")

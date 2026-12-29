@@ -15,6 +15,11 @@ enum WrapUp {
     /// While the Mac is locked at the set time, it looks again this often until patience runs out.
     static let lookAgain: TimeInterval = 3 * 60
 
+    /// "In 15 minutes".
+    static let later: TimeInterval = 15 * 60
+    /// It is about the day somebody pressed it on. Left over from another, it must not stand in the way of today's question.
+    static func isFromToday(_ snoozedUntil: Date, now: Date, calendar: Calendar) -> Bool { calendar.isDate(snoozedUntil.addingTimeInterval(-later), inSameDayAs: now) }
+
     static func start(on day: Date, minutes: Int, calendar: Calendar) -> Date {
         calendar.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: day, matchingPolicy: .nextTime) ?? day
     }
@@ -28,8 +33,7 @@ enum WrapUp {
 
     /// `handled` is the last day it was asked or answered.
     static func isTime(now: Date, minutes: Int, handled: String, snoozedUntil: Date?, calendar: Calendar, choices: CalendarChoices = .init(), patience: TimeInterval = patience) -> Bool {
-        // "In 15 minutes" is about that evening. Left over from another day, it must not stand in the way of today's question.
-        if let snoozedUntil, handled == day(now, calendar), now < snoozedUntil.addingTimeInterval(patience) { return now >= snoozedUntil }
+        if let snoozedUntil, isFromToday(snoozedUntil, now: now, calendar: calendar), now < snoozedUntil.addingTimeInterval(patience) { return now >= snoozedUntil }
         guard calendar.isWorkday(now), !skips(now, calendar, choices) else { return false }
         let start = start(on: now, minutes: minutes, calendar: calendar)
         return handled != day(now, calendar) && now >= start && now < start.addingTimeInterval(patience)
