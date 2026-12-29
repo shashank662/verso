@@ -25,7 +25,7 @@ enum ClipPosition: String, CaseIterable, Codable {
         }
     }
 
-    /// Room for about fifteen rows, and for enough of a long line to tell it from the next one.
+    /// Room for about fifteen rows, one more than Page Down goes, and for enough of a long line to tell it from the next one.
     static let size = CGSize(width: 440, height: 520)
 
     func frame(pointer: CGPoint, in screen: CGRect, last: CGPoint?) -> CGRect {
@@ -416,8 +416,8 @@ final class ClipWindow {
         let step: Int? = switch code {
         case kVK_UpArrow: -1
         case kVK_DownArrow: 1
-        case kVK_PageUp: -9
-        case kVK_PageDown: 9
+        case kVK_PageUp: -14
+        case kVK_PageDown: 14
         case kVK_Home: -rows.count
         case kVK_End: rows.count
         default: mods == .control ? (character == "n" ? 1 : character == "p" ? -1 : nil) : nil

@@ -333,8 +333,11 @@ extension Drive {
         // Gone for a while, a lid that closes, and another screen
         choose("Hide for an hour")
         expect(!window.isVisible && !setup.isVisible, "with him gone it isn’t left behind")
+        // An app went full screen meanwhile, and macOS left both out of its space.
+        try await Spaces.leaveOut(window)
+        try await Spaces.leaveOut(setup)
         controller.unhide()
-        await eventually("and comes back with him") { isBack() }
+        await eventually("and comes back with him, where somebody can see it") { isBack() && window.isOnActiveSpace && setup.isOnActiveSpace }
         controller.sleep()
         await eventually("closing the lid changes nothing") { isBack() }
         controller.prefs.place = Placement.place(of: CGRect(x: 40, y: 500, width: 76, height: 76), on: (Placement.id(of: NSScreen.screens[0]), NSScreen.screens[0].frame))

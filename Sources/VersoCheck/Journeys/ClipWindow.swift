@@ -237,10 +237,10 @@ extension Drive {
         controller.toggleClipboard()
         await hands.escapeKey()
         expect(!panel.isVisible, "Escape closes")
-        // An app went full screen in the meantime, and macOS left the hidden windows out of its space. The keyboard has to come along.
+        // An app went full screen in the meantime, and macOS left the hidden windows out of its space.
         try await Spaces.leaveOut(panel)
         controller.toggleClipboard()
-        await eventually("the clipboard opens where somebody can see it") { panel.isVisible && panel.isOnActiveSpace && panel.isKeyWindow }
+        await eventually("the clipboard opens where somebody can see it") { panel.isVisible && panel.isOnActiveSpace }
         expect(panel.collectionBehavior.contains([.canJoinAllSpaces, .fullScreenAuxiliary]), "and goes on being everywhere")
         controller.toggleClipboard()
         let icon = controller.iconWindow

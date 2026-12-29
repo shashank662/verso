@@ -26,11 +26,13 @@ public struct Home: Sendable {
     public init(root: URL) { self.root = root }
 
     public func prepare() throws {
-        for folder in [root, voice, icon, inbox, backups, characters] {
+        for folder in [root, voice, icon, inbox, backups] {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             // It may have been there already, made by someone less careful.
             try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
         }
+        // A place for somebody’s own characters. It may be a link to a disk that isn’t there right now, and Verso opens without it.
+        try? FileManager.default.createDirectory(at: characters, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
     }
 
     /// One Verso at a time works with this folder. The claim ends with the process, however it ends, and no helper inherits it.

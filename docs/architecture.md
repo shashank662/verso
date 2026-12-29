@@ -33,16 +33,19 @@ flowchart LR
         planning["Planning"]
         notebook["Notebook"]
         storage["Storage"]
+        secrets["Secrets"]
     end
     verso --> controller
     check --> controller
     cli -->|a file in Inbox| watches
-    controller --> desks & figure & watches & planning & storage
+    controller --> desks & figure & watches & planning & storage & integrations
     figure --> views --> controller
-    desks --> storage & notebook & integrations
+    views --> storage
+    desks --> storage & notebook & integrations & watches
+    desks --> secrets
     watches --> integrations & storage
     storage --> sqlite[("SQLite")]
-    watches --> keychain[("Keychain")]
+    watches --> secrets --> keychain[("Keychain")]
 ```
 
 ## Classes
@@ -149,7 +152,7 @@ What the model can't do itself, such as closing the panel or changing the figure
 
 ## What reaches outside
 
-Everything that touches the world is behind a protocol. Tests and `VersoCheck` put a stand-in there, so they never use somebody's real accounts.
+Accounts, calendars, assistants and notifications are behind a protocol. Tests and `VersoCheck` put a stand-in there, so they never use the real ones. Two ways out have none: web requests go through `Fetcher`, which tests point at a server of their own, and small things such as opening a link or asking `glab` and `gh` are closures on `AppModel`.
 
 ```mermaid
 classDiagram
@@ -194,6 +197,7 @@ classDiagram
     Secrets <|.. KeychainSecrets
     Secrets <|.. MemorySecrets
     PhoneLine <|.. Pushover
+    MailLine <|.. Gmail
     AssistantLine <|.. AssistantTools
     Notifier <|.. SystemNotifier
     CalendarSource <|-- EventSource
@@ -207,6 +211,7 @@ classDiagram
     Controller --> Notifier
     CalendarDesk --> CalendarSource
     DayOffDesk --> DayOffSource
+    DayOffDesk --> Secrets
     Checker --> MailLine
 ```
 
@@ -302,7 +307,8 @@ sequenceDiagram
     Note over C: tomorrow at 6
     C->>C: lookAtClock()
     alt Verso says it (the default)
-        C->>B: say(SpeechNote)
+        C->>C: say(SpeechNote)
+        C->>B: the bubble, with Done and later
         P->>B: Done, 10 minutes or 1 hour
     else chosen in Settings
         Note over C: macOS shows the notification it was given by planReminders()
@@ -323,20 +329,20 @@ sequenceDiagram
     loop when the next check is due, at most four at once
         E->>K: headers for this watch and this address
         E->>H: check(source), off the main actor
-        H-->>E: found, same, down or unreadable
+        H-->>E: found, same, offline, down or unreadable
         E->>E: is the watch still the same as before?
         E->>J: judge(watch, result)
         J-->>E: the new state, and a draft if it is news
         E->>S: record(state, draft)
     end
-    E->>C: announce(alerts), one call for the whole pass
-    alt private, and still working hours
-        C->>C: keep it until work is over
+    E->>C: announce(alerts), together, but at most ten seconds late
+    alt private during work, or work outside of it
+        C->>C: keep it until its time has come
     else
         C->>C: perform(pose), and the bubble or macOS says it
     end
-    C->>T: tellPhone()
-    Note over T: only if set up, and nobody is at the Mac
+    C->>T: offer(alert)
+    Note over T: only if set up. Waits until nobody is<br/>at the Mac, unless "always" is chosen
 ```
 
 A changed file goes from `FileWatcher` through `FileCheck` to `Store`, and a script's `verso notify` through `Inbox`. Both end in the same `announce`.
@@ -353,7 +359,8 @@ sequenceDiagram
     participant L as ClipWindow
     participant X as Paster
     P->>O: ⌘C
-    W->>W: poll(), once a second: has something been copied?
+    W->>W: poll(): has something been copied?
+    Note over W: once a second, every three in Low Power Mode,<br/>and when another app comes to the front
     alt private, a key, or an app to leave out
         W->>W: not kept
     else
@@ -361,7 +368,8 @@ sequenceDiagram
         N->>D: add()
     end
     P->>L: ⇧⌘V
-    L->>D: search and list
+    L->>N: search and list
+    Note over N: copies come from Clips, pins and pages from Store
     P->>L: choose a row
     L->>N: write(id) to the clipboard
     L->>L: close
@@ -415,8 +423,13 @@ stateDiagram-v2
     denied --> watching: Always Allow
     watching --> paused: Pause for an hour
     paused --> watching: time is up, or Resume
+    watching --> needsPermission: macOS has changed its mind
     watching --> off: locked, asleep or switched off
+    off --> paused: back before the time is up
+    paused --> off: locked, asleep or switched off
 ```
+
+The three states without permission also go to `off` when the Mac is locked, asleep or the clipboard is switched off, and to each other when macOS says something else.
 
 ⇧⌘V only belongs to Verso in the state `watching`.
 
@@ -432,15 +445,18 @@ stateDiagram-v2
     starting --> blocked: no microphone allowed
     starting --> recording: the microphone runs
     starting --> failed: it can't start
-    recording --> idle: finished and saved, or cancelled
+    recording --> idle: finished, or cancelled
     recording --> failed: interrupted, and what was said is kept if possible
+    idle --> failed: the finished recording could not be saved
+    blocked --> starting: start()
+    failed --> starting: start()
     blocked --> idle: dismissProblem()
     failed --> idle: dismissProblem()
 ```
 
 ## Database
 
-`verso.sqlite`, without the notebook. Copies have a file of their own, `Clipboard/clips.sqlite`.
+`verso.sqlite`, without the notebook, the search index and two small lists for tidying up (`received`, `discarded_recordings`). Copies have a file of their own, `Clipboard/clips.sqlite`.
 
 ```mermaid
 erDiagram

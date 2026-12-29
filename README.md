@@ -278,7 +278,7 @@ If the database is damaged, Verso keeps the damaged file and tries to rebuild th
 
 ### Why it is light
 
-- The figure's animation is handed to the window server once. Verso's own process sleeps while it plays. At rest that is about twenty small pictures (1 MB), shown at 20 frames a second.
+- The figure's animation is handed to the window server once. Verso's own process sleeps while it plays. At rest that is up to 26 small pictures (about 1 MB), shown at 20 frames a second.
 - Whatever slides, glides or springs runs in step with the screen, up to 120 times a second, and for exactly as long as it moves.
 - A window that changes its size lays out its content once, for the final size. It is built when opened and released soon after closing.
 - One timer covers the whole app and lines up with other wake-ups. File changes and script events come from the kernel, so nothing polls for them.

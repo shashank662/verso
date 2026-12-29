@@ -58,8 +58,8 @@ enum Resting {
         var all = breaths.map { Moment(air: $0) }
         let still = [0, 0.85, 1, 1.1].compactMap(levels.firstIndex)
         var next = open + .random(in: 0...(mostOpen - open), using: &dice), i = 0
-        // It has to be two seconds from the last one to the end, too, where it starts over.
-        while i + blink.count <= all.count {
+        // The first one waits two seconds, so there are at least two where the minute starts over. It ends with open eyes.
+        while i + blink.count < all.count {
             let part = breaths[i..<(i + blink.count)]
             guard Double(i) / rate >= next, still.contains(breaths[i]), part.allSatisfy({ $0 == breaths[i] }) else { i += 1; continue }
             for (k, eyes) in blink.enumerated() { all[i + k].eyes = eyes }

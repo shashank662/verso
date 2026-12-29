@@ -20,6 +20,19 @@ final class StoreTests: HomeTest {
         }
     }
 
+    /// Somebody keeps their characters on another disk, and the disk isn’t there.
+    @Test func opensWithoutThePlaceForCharacters() throws {
+        let files = FileManager.default, link = home.root.appending(path: "Characters", directoryHint: .notDirectory).path, disk = home.root.appending(path: "disk")
+        _ = try openStore()
+        try files.removeItem(atPath: link)
+        try files.createSymbolicLink(atPath: link, withDestinationPath: disk.path)
+        #expect(try openStore().problem == nil)
+        // Back again, it is theirs, with whatever rights it has.
+        try files.createDirectory(at: disk, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        #expect(try openStore().problem == nil)
+        #expect(try files.attributesOfItem(atPath: disk.path)[.posixPermissions] as? Int == 0o755)
+    }
+
     // MARK: Ideas
 
     @Test func ideas() throws {

@@ -226,11 +226,24 @@ enum SheetTool {
         try SpriteSheet.write(animated, to: animatedURL)
     }
 
+    /// Breathed out, the eyes go from open to shut and back in five pictures. nil without a blink like that.
+    private static func shut(_ loop: IconFrames) -> Int? {
+        let all = loop.images
+        return all.indices.dropFirst(2).dropLast(2).first { all[$0 - 2] === all[0] && all[$0 + 2] === all[0] }
+    }
+
+    /// Now and then chance leaves such a blink out of the minute. Then it gets another go.
+    private static func withBlink(_ load: () throws -> IconFrames) rethrows -> IconFrames {
+        var loop = try load()
+        for _ in 0..<4 where shut(loop) == nil { loop = try load() }
+        return loop
+    }
+
     /// The resting figure at 90 points on a Retina screen, enlarged three times. The lines mark the eyes and soles.
     static func outfit(_ file: String, _ costumes: [String], to target: String) throws {
         try protect([file] + costumes, from: [URL(filePath: target)])
         let size: CGFloat = 90, scale: CGFloat = 2, margin = IconWindow.margin, side = size + 2 * margin
-        let url = URL(filePath: file), idle = try Outfit.pictures(url), usual = try Resting.load(url, size: size, scale: scale, cartoon: false)
+        let url = URL(filePath: file), idle = try Outfit.pictures(url), usual = try withBlink { try Resting.load(url, size: size, scale: scale, cartoon: false) }
         let view = IconView(size: size)
         view.show(usual, isResting: true)
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
@@ -250,8 +263,7 @@ enum SheetTool {
         page.interpolationQuality = .high
         page.setFillColor(Theme.hex(0x232638).cgColor); page.fill(CGRect(x: 0, y: 0, width: width, height: height))
         func draw(_ loop: IconFrames, _ column: Int, gesture: [CGImage] = []) {
-            // Breathed out, the eyes go from open to shut and back in five pictures. Without a blink there is no such place.
-            let all = loop.images, blink = all.indices.dropFirst(2).dropLast(2).first { all[$0 - 2] === all[0] && all[$0 + 2] === all[0] } ?? 0
+            let blink = shut(loop) ?? 0
             let w = loop.pointSize.width, h = loop.pointSize.height
             var pictures = [loop.images[0], loop.images[blink]]
             if column == 0 { pictures += Array(repeating: loop.images[0], count: rows - 2) }
@@ -266,7 +278,8 @@ enum SheetTool {
             let resting = atRest(file)
             guard let cut = Outfit.choose(idle: idle, festive: festive, resting: resting) else { throw IconProblem.unreadable }
             let took = ContinuousClock.now - start
-            guard let dressed = cut.draw(idle: idle, festive: festive, stance: stance, size: size, scale: scale, margin: margin) else { throw IconProblem.unreadable }
+            guard var dressed = cut.draw(idle: idle, festive: festive, stance: stance, size: size, scale: scale, margin: margin) else { throw IconProblem.unreadable }
+            for _ in 0..<4 where cut.blinks && shut(dressed.frames) == nil { dressed = cut.draw(idle: idle, festive: festive, stance: stance, size: size, scale: scale, margin: margin) ?? dressed }
             print("Column \(i + 2): picture \(cut.index + 1), \(cut.blinks ? "blinks" : "eyes unchanged"), analysis \(took), with loop \(ContinuousClock.now - start)")
             let pictures = Set(dressed.frames.images.map(ObjectIdentifier.init)).count, first = dressed.frames.images[0]
             print("\(pictures) pictures of \(first.width)×\(first.height), \(pictures * first.bytesPerRow * first.height / 1024) KiB, \(String(format: "%.2f", dressed.frames.length)) s")

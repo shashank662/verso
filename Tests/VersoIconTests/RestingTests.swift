@@ -65,7 +65,7 @@ struct RestingTests {
             var dice = Dice(seed: seed)
             let moments = Resting.moments(using: &dice), count = moments.count
             minutes.insert(moments)
-            #expect(Double(count) == Resting.length * Resting.rate)
+            #expect(Double(count) == Resting.length * Resting.rate && moments[0].eyes == 0 && moments[count - 1].eyes == 0)
             let starts = moments.indices.filter { moments[$0].eyes == 1 && moments[($0 + count - 1) % count].eyes == 0 }
             for (n, start) in starts.enumerated() {
                 #expect(moments[start..<start + 5].map(\.eyes) == [1, 2, 2, 1, 1] && Set(moments[start..<start + 5].map(\.air)).count == 1)
@@ -76,7 +76,7 @@ struct RestingTests {
         }
         #expect(minutes.count == 60)
         #expect(gaps.min()! >= Resting.open && gaps.max()! < 15, "\(gaps.min()!) to \(gaps.max()!)")
-        // About as many soon after the last one as late.
+        // Some soon after the last one, some late. Most come at the next breath.
         let sorted = gaps.sorted()
         #expect(sorted[sorted.count / 10] < 3.2 && sorted[sorted.count * 9 / 10] > 6, "no fixed beat")
     }

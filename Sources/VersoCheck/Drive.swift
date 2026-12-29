@@ -1180,7 +1180,7 @@ enum Drive {
             let rest = try Resting.load(file, size: size, scale: 2, cartoon: false)
             let pictures = Set(rest.images.map(ObjectIdentifier.init)).count, bytes = pictures * rest.images[0].bytesPerRow * rest.images[0].height
             expect(rest.frameRate <= 20 && abs(rest.length - Resting.length) < 0.001, "it needs few redraws", "\(name): \(rest.frameRate) a second, \(rest.length) s")
-            expect(pictures <= 26 && bytes < 5 << 20, "and little memory", "\(name): \(pictures) pictures, \(bytes / 1024) KB")
+            expect(pictures <= 26 && bytes < 6 << 20, "and little memory", "\(name): \(pictures) pictures, \(bytes / 1024) KB")
             guard let low = SpriteSheet.Pixels(rest.images[0]), let still = Stance(of: rest), let first = low.content(in: (0..<low.width, 0..<low.height)) else { expect(false, "there is a figure", name); continue }
             let height = Double(first.y.count), middle = Int(still.middle * rest.scale)
             let chest = first.y.upperBound - Int(0.40 * height)

@@ -61,7 +61,7 @@ The source folders belong to existing SwiftPM targets. No separate file list is 
 
 It takes no code. [Here’s how to make your own](docs/characters.md). Keep the pictures in Verso’s data folder and out of this repository.
 
-Characters from films, comics and games belong to their owners. Their pictures, names and colours stay out of Git, the releases and the disk image. Colours travel in a `character.json` beside the pictures. `Support/Characters.json` is for the built-in spider only.
+Characters from films, comics and games belong to their owners. Their pictures, names and colours stay out of Git, the releases and the disk image. Colours travel in a `character.json` beside the pictures. `Support/Characters.json` is for the built-in spider only. For characters of your own without such a file, `Support/Characters.private.json` in the same form goes into your builds, but never into Git or the disk image.
 
 ## The rules of the house
 

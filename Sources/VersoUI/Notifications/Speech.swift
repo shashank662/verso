@@ -264,6 +264,8 @@ final class SpeechWindow: FloatingPanel {
         guard !isUp else { return }
         animationBehavior = .none
         balloon.layoutSubtreeIfNeeded()
+        // The window can be shown before the next lines have run, and would flash.
+        balloon.holdBack()
         orderFrontRegardless()
         if isNew { balloon.pop() } else { balloon.fadeIn() }
     }
