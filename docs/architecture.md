@@ -396,7 +396,7 @@ sequenceDiagram
     participant X as Paster
     P->>O: ⌘C
     W->>W: poll(): has something been copied?
-    Note over W: once a second, every three in Low Power Mode,<br/>and when another app comes to the front
+    Note over W: once a second, every three in Low Power Mode,<br/>when another app comes to the front, and at ⇧⌘V
     alt private, a key, or an app to leave out
         W->>W: not kept
     else

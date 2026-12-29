@@ -14,6 +14,9 @@ enum Spaces {
         let id = unsafeBitCast(connection, to: Connection.self)()
         let all = unsafeBitCast(displays, to: Displays.self)(id)?.takeRetainedValue() as? [[String: Any]] ?? []
         let current = all.compactMap { ($0["Current Space"] as? [String: Any])?["ManagedSpaceID"] as? Int }
+        // macOS 27 takes no window out that belongs on every space, and needs a moment to hear that this one no longer does.
+        window.collectionBehavior = []
+        try? await Task.sleep(for: .milliseconds(150))
         unsafeBitCast(remove, to: Remove.self)(id, [window.windowNumber] as CFArray, current as CFArray)
         // AppKit hears of it a moment later.
         for _ in 0..<40 where window.isOnActiveSpace { try? await Task.sleep(for: .milliseconds(50)) }
