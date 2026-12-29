@@ -59,10 +59,13 @@ struct Timeline: Codable, Equatable, Sendable {
         var result = Timeline()
         result.swing = swing
         // Standing still for a moment at every drawing is what makes a fast move stutter.
-        let n = times.count, beats = [0.3] + times, isFine = swing?.isFine == true, share = isFine ? 0.45 : 0.3
-        func half(_ a: Int, _ b: Int) -> Double { min(0.14, share * min(beats[a], beats[b])) }
+        let n = times.count, beats = [0.3] + times, isFine = swing?.isFine == true
         // One refresh at either end makes the first and last picture exactly the one in the icon.
-        let refresh = 1.0 / 60, tail = min(0.14, beats[n] * share)
+        let refresh = 1.0 / 60
+        /// Half of the way to the next drawing. The drawing itself is the sharpest picture, so it has to be there for one refresh.
+        func half(of beat: Double) -> Double { min(0.14, isFine ? max(0.3 * beat, min(0.45 * beat, (beat - refresh) / 2)) : 0.3 * beat) }
+        func half(_ a: Int, _ b: Int) -> Double { half(of: min(beats[a], beats[b])) }
+        let tail = half(of: beats[n])
         result.lead = refresh + (swing?.out ?? 2 * half(0, 1)) - half(0, 1)
         result.beats = times
         func round(after previous: Int) -> [Step] {
@@ -121,7 +124,7 @@ struct SmoothJob: Codable, Hashable, Sendable {
         if pose == Pose.held.rawValue { parts.append("face-fit-1") }
         if cartoon { parts.append("cartoon-1") }
         // From before the arms had time to go up, and from before there were pictures enough for it.
-        if move != nil, pose != Pose.held.rawValue { parts.append("swing-2") }
+        if move != nil, pose != Pose.held.rawValue { parts.append("swing-3") }
         return SHA256.hash(data: Data(parts.joined(separator: "\0").utf8)).map { String(format: "%02x", $0) }.joined()
     }
     var file: URL { home.ready.appending(path: name + ".plist") }
@@ -212,15 +215,29 @@ extension SmoothJob {
         do { try Self.write(Self.build, to: note); return true } catch { return false }
     }
 
-    func tidy(keeping wanted: Set<String>, now: Date = .now) {
-        let keys: Set<URLResourceKey> = [.isRegularFileKey, .contentModificationDateKey]
+    /// Films of the other characters stay as long as there is room for them. The ones that were worn last go last.
+    static let roomForOthers = 1 << 30
+
+    /// `wanted` is what the figure on the screen needs. What nobody needs any more goes after three days.
+    func tidy(keeping wanted: Set<String>, others: Set<String> = [], room: Int = roomForOthers, now: Date = .now) {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey]
         guard Self.isFolder(home.ready), let files = try? FileManager.default.contentsOfDirectory(at: home.ready, includingPropertiesForKeys: Array(keys)) else { return }
+        var waiting: [(file: URL, date: Date, size: Int)] = []
         for file in files {
             guard let match = file.lastPathComponent.wholeMatch(of: /([a-f0-9]{64})\.(plist|failed)(\.part)?/),
-                  !wanted.contains(String(match.1)) || match.3 != nil,
-                  let info = try? file.resourceValues(forKeys: keys), info.isRegularFile == true,
-                  let date = info.contentModificationDate, now.timeIntervalSince(date) > 3 * 86400 else { continue }
-            unlink(file.path)
+                  let info = try? file.resourceValues(forKeys: keys), info.isRegularFile == true, let date = info.contentModificationDate else { continue }
+            let name = String(match.1), age = now.timeIntervalSince(date)
+            if match.3 == nil, wanted.contains(name) {
+                // Worn today.
+                if match.2 == "plist", age > 86400 { try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: file.path) }
+            } else if match.3 == nil, others.contains(name) {
+                if match.2 == "plist" { waiting.append((file, date, info.fileSize ?? 0)) }
+            } else if age > 3 * 86400 { unlink(file.path) }
+        }
+        var used = 0
+        for (file, _, size) in waiting.sorted(by: { $0.date > $1.date }) {
+            used += size
+            if used > room { unlink(file.path) }
         }
     }
 }
@@ -279,11 +296,12 @@ final class Smoothing {
                 let worked = !Task.isCancelled ? await run(job) : false
                 if worked || Task.isCancelled { unlink(job.note.path) }
                 unlink(job.file.appendingPathExtension("part").path)
-                guard worked, !Task.isCancelled else { return }
-                await Task.detached(priority: .utility) { [wanted, otherLooks] in
-                    job.tidy(keeping: wanted.union(await otherLooks?.value ?? []))
-                }.value
             }
+            // Once, after the last of them, also when all of them were there already.
+            guard queue.isEmpty, !Task.isCancelled else { return }
+            await Task.detached(priority: .utility) { [wanted, otherLooks] in
+                job.tidy(keeping: wanted, others: await otherLooks?.value ?? [])
+            }.value
         }
     }
 

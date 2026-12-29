@@ -32,7 +32,7 @@ final class Between {
 
     private func pass(_ a: CGImage, _ b: CGImage, _ phases: [Int], white: Bool) async throws -> [VTFrameProcessorFrame] {
         let outputs = try phases.map { try frame($0) }
-        guard let parameters = try VTLowLatencyFrameInterpolationParameters(sourceFrame: frame(16, b, white: white), previousFrame: frame(0, a, white: white), interpolationPhase: phases.map { Float($0) / 16 }, destinationFrames: outputs) else { throw IconProblem.unreadable }
+        guard let parameters = try VTLowLatencyFrameInterpolationParameters(sourceFrame: frame(8, b, white: white), previousFrame: frame(0, a, white: white), interpolationPhase: phases.map { Float($0) / 8 }, destinationFrames: outputs) else { throw IconProblem.unreadable }
         // The other overloads can raise an Objective-C exception.
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
             processor.process(parameters: parameters) { _, error in
@@ -50,7 +50,18 @@ final class Between {
         return result
     }
 
-    func pictures(_ a: CGImage, _ b: CGImage, _ phases: [Int]) async throws -> [CGImage] {
+    /// The places are sixteenths of the way. macOS knows only eighths: asked for one in between it hands out the next eighth, twice.
+    /// So the picture half way is made first, and then what lies on either side of it.
+    func pictures(_ a: CGImage, _ b: CGImage, _ places: [Int]) async throws -> [CGImage] {
+        guard places.contains(where: { $0 % 2 == 1 }) else { return try await eighths(a, b, places.map { $0 / 2 }) }
+        let half = try await eighths(a, b, [4])[0], before = places.filter { $0 < 8 }, after = places.filter { $0 > 8 }
+        var found = [8: half]
+        if !before.isEmpty { for (place, image) in zip(before, try await eighths(a, half, before)) { found[place] = image } }
+        if !after.isEmpty { for (place, image) in zip(after, try await eighths(half, b, after.map { $0 - 8 })) { found[place] = image } }
+        return places.map { found[$0]! }
+    }
+
+    private func eighths(_ a: CGImage, _ b: CGImage, _ phases: [Int]) async throws -> [CGImage] {
         guard let left = SpriteSheet.Pixels(a), let right = SpriteSheet.Pixels(b), left.width == Int(area.width), left.height == Int(area.height), right.width == left.width, right.height == left.height else { throw IconProblem.unreadable }
         // A still drawing loses colour along sharp edges in 4:2:0, even when nothing moves.
         if left.bytes == right.bytes { return Array(repeating: a, count: phases.count) }

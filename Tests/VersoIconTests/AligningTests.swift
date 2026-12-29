@@ -72,7 +72,10 @@ import Testing
                 func goesOn(_ a: Timeline.Picture, _ b: Timeline.Picture) -> Bool { a.from != b.from || a.to != b.to || a == b || a.sixteenth < b.sixteenth }
                 #expect(zip(all, all.dropFirst()).allSatisfy { goesOn($0.picture, $1.picture) })
                 // The beats keep their length. Only the way out and back is longer: the middle of it is where they used to begin and end.
-                let share = isFine ? 0.45 : 0.3, half = min(0.14, share * min(0.3, beats[0])), last = min(0.14, share * min(0.3, beats[n-1]))
+                func part(_ beat: Double) -> Double { min(0.14, isFine ? max(0.3 * beat, min(0.45 * beat, (beat - 1.0 / 60) / 2)) : 0.3 * beat) }
+                let half = part(min(0.3, beats[0])), last = part(min(0.3, beats[n-1]))
+                // Every drawing gets at least one refresh, wherever there is time for it.
+                if isFine { #expect(all.filter { $0.picture.sixteenth == 0 }.allSatisfy { $0.seconds > 0.0166 }) }
                 #expect(abs(line.lead - (1.0 / 60 + 0.3 - half)) < 0.000001)
                 let whole: Double = beats.reduce(0, +), expected: Double = whole + 2.0 / 60 + 0.3 - half + 0.25 - last
                 #expect(abs(line.length(rounds: 1) - expected) < 0.000001)

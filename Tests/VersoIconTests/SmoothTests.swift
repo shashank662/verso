@@ -63,6 +63,22 @@ struct SmoothTests {
         }
     }
 
+    /// Every sixteenth is a place of its own, further on than the one before.
+    @Test(.enabled(if: Between.supported, "This Mac has no low latency frame interpolation"))
+    func everyStepGoesOn() async throws {
+        let painter = try Between(width: 160, height: 100)
+        func square(_ x: Double) -> CGImage { draw(160, 100) { $0.box(rgb(0xDC4422), x, 20, 54, 54) } }
+        let images = try await painter.pictures(square(16), square(48), Array(1...15))
+        let centres = try images.map { image in
+            let p = try #require(SpriteSheet.Pixels(image))
+            var mass = 0.0, moment = 0.0
+            for i in stride(from: 0, to: p.bytes.count, by: 4) { let a = Double(p.bytes[i+3]); mass += a; moment += (Double(i / 4 % 160) + 0.5) * a }
+            return moment / mass
+        }
+        #expect(centres.count == 15 && zip(centres, centres.dropFirst()).allSatisfy { $0 + 0.5 < $1 }, "\(centres.map { ($0 * 10).rounded() / 10 })")
+        #expect(centres[0] > 43.2 && centres[14] < 74.8, "and none of them is a drawing already")
+    }
+
     @Test func beatsAndCuts() {
         for beats in [[0.3], Pose.strike.beats, Array(repeating: 0.65, count: 16), [0.06, 0.12, 0.26, 0.4]] {
             for rounds: Int? in [1, 2, nil] {
@@ -120,7 +136,7 @@ struct SmoothTests {
     @Test func names() {
         let first = job(URL(filePath: "/tmp"))
         // Existing films survive an update. A new name means all moves are drawn once more, the last time because there are twice as many pictures now.
-        #expect(first.name == "0aa9912e1d9deb01add926797ae9f6acb9eeb81323d70ca27abe9c8f5b2985db")
+        #expect(first.name == "d9dc21db220bfba73b8b017b398dc5feac77629205dff6301ae41871578c1616")
         var cartoon = first
         cartoon.cartoon = true
         #expect(cartoon.name != "cc3f211cb52675aaf50e8c5c88e2c55de6c1b9e5b8fff6228178b2785516cb73")
@@ -133,6 +149,32 @@ struct SmoothTests {
         a = first; a.cartoon = true; names.insert(a.name)
         a = first; a.background = "circle"; names.insert(a.name)
         #expect(names.count == 8)
+    }
+
+    @Test func onlySoMuchRoomForOthers() throws {
+        try inFolder { folder in
+            let job = job(folder), files = FileManager.default
+            try job.home.prepare()
+            func put(_ letter: String, days: Double, ending: String = "plist") throws -> URL {
+                let file = job.home.ready.appending(path: String(repeating: letter, count: 64) + "." + ending)
+                try SmoothJob.write(Data(count: 1000), to: file)
+                try files.setAttributes([.modificationDate: Date.now - days * 86400], ofItemAtPath: file.path)
+                return file
+            }
+            func names(_ letters: String) -> Set<String> { Set(letters.map { String(repeating: $0, count: 64) }) }
+            let here = try put("a", days: 40), b = try put("b", days: 1), c = try put("c", days: 9), d = try put("d", days: 20), old = try put("e", days: 4), young = try put("f", days: 2), failed = try put("c", days: 9, ending: "failed")
+            let foreign = job.home.ready.appending(path: "notes.txt")
+            try Data("mine".utf8).write(to: foreign)
+            job.tidy(keeping: names("a"), others: names("bcd"), room: 2500)
+            func there(_ file: URL) -> Bool { files.fileExists(atPath: file.path) }
+            #expect(there(here) && there(b) && there(c) && !there(d), "the one worn longest ago goes first")
+            #expect(!there(old) && there(young) && there(failed) && there(foreign))
+            // Being worn counts, not when it was drawn.
+            let date = try #require(try here.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+            #expect(date > Date.now - 60)
+            job.tidy(keeping: names("b"), others: names("ac"), room: 1000)
+            #expect(there(here) && there(b) && !there(c))
+        }
     }
 
     @Test func shortOrFast() throws {
