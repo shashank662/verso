@@ -179,7 +179,7 @@ extension SmoothJob {
             // An arm that goes all the way up needs its time, however short the beats are. Where hardly anything moves, nobody has to wait.
             // Pasting and painting go with something that happens on the screen right then.
             let whole = occasion == .paste || occasion == .paint ? 0.16 : 0.3
-            func time(_ a: Int, _ b: Int, _ usual: Double) -> Double { max(usual, between(a, b).moved < 0.07 ? 0.12 : whole) }
+            func time(_ a: Int, _ b: Int, _ usual: Double) -> Double { max(usual, between(a, b).isCalm ? 0.12 : whole) }
             var beats = line.beats
             let count = beats.count
             // With seven drawings the body moves along with the beats, so those stay as they are.

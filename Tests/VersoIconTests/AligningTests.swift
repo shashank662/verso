@@ -27,6 +27,7 @@ import Testing
             // The feet stand ten points above the edge, so a smaller figure also has to come down a little.
             #expect(abs(found.way.scale - scale) < 0.02 && abs(found.way.x * height - x) < 3 && abs(found.way.y * height - 10 * (1 - scale)) < 3.5, "\(scale) \(x): \(found)")
             #expect(found.rest < 20)
+            #expect(!Alignment.between(figure(), figure(scale: scale, x: x * 2)).isCalm, "the whole figure somewhere else")
         }
     }
 
@@ -41,7 +42,10 @@ import Testing
         pen.setFillColor(CGColor(srgbRed: 0.4, green: 0.6, blue: 0.5, alpha: 1)); pen.fill(CGRect(x: 0, y: 0, width: 240, height: 260)); pen.draw(photo, in: CGRect(x: 0, y: 0, width: 240, height: 260))
         let near = pen.makeImage()!
         pen.fill(CGRect(x: 0, y: 0, width: 240, height: 260)); pen.draw(photo, in: CGRect(x: 20, y: 0, width: 200, height: 217))
-        #expect(Alignment.between(near, pen.makeImage()!).way == .none)
+        let far = Alignment.between(near, pen.makeImage()!)
+        #expect(far.way == .none && far.moved > 0 && far.rest > 0)
+        pen.setFillColor(CGColor(srgbRed: 0.9, green: 0.5, blue: 0.1, alpha: 1)); pen.fill(CGRect(x: 0, y: 0, width: 240, height: 260))
+        #expect(!Alignment.between(near, pen.makeImage()!).isCalm, "another photo altogether")
         let empty = CGContext(data: nil, width: 240, height: 260, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()!
         #expect(Alignment.between(empty, figure()).way == .none && Alignment.between(figure(), empty).way == .none)
     }

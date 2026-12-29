@@ -24,6 +24,8 @@ struct Alignment: Equatable {
         var rest: Double
         /// The part of both figures together that is clearly something else then. One arm that goes up is hardly any of the average.
         var moved: Double
+        /// Nobody would see it jump. A figure that is drawn a step further on still has to get there.
+        var isCalm: Bool { moved < 0.07 && max(abs(way.scale - 1), abs(way.x), abs(way.y)) < 0.07 }
     }
 
     static func between(_ a: CGImage, _ b: CGImage) -> Found {
@@ -32,8 +34,7 @@ struct Alignment: Equatable {
         // Only where the first one is drawn: what the second one holds in its hand says nothing about its body. The head and the trunk
         // count, because arms and legs are what moves.
         let spots = stride(from: 0, to: width * height, by: 1).filter { from[$0 * 4 + 3] > 128 }
-        // A picture without a figure has edges that would show.
-        guard spots.count > 60, spots.count < width * height * 9 / 10 else { return Found(way: .none, rest: 0, moved: 0) }
+        guard spots.count > 60 else { return Found(way: .none, rest: 0, moved: 0) }
         /// `exact` reads between the points of the small picture. At this size half a point is a visible step.
         func cost(_ look: Alignment, _ spots: [Int], exact: Bool = true) -> Double {
             let t = look.transform(1, CGSize(width: width, height: height))
@@ -69,7 +70,8 @@ struct Alignment: Equatable {
             return Found(way: look, rest: rest, moved: both == 0 ? 0 : Double(other) / Double(both))
         }
         let still = cost(.none, spots)
-        guard still > 6 else { return result(.none, still) }
+        // A picture without a figure has edges, and they would show if it moved.
+        guard still > 6, spots.count < width * height * 9 / 10 else { return result(.none, still) }
         // First roughly, with a few of the spots. The best few are then looked at more closely, because the very best of the rough ones can
         // be a wrong size that happens to lie well.
         let few = stride(from: 0, to: spots.count, by: 7).map { spots[$0] }, more = stride(from: 0, to: spots.count, by: 3).map { spots[$0] }, step = 1 / Double(height)
