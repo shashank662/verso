@@ -61,7 +61,7 @@ import VersoCore
     func turnOn(_ code: RecoveryCode, in folder: URL) -> Bool {
         // The code of the restored backup is still on its way, and would take the place of this one.
         problem = Restore.owesSignIns(store.home) ? "Your restore isn’t complete yet. Unlock the Keychain and try again in a minute." : objection(to: folder)
-        guard problem == nil else { return false }
+        guard problem == nil else { look(); return false }
         guard BackupKey.keep(BackupKey(code), in: secrets) else { problem = "The code couldn’t be kept in your Keychain. Try again."; return false }
         choice = Choice(often: BackupFolder.Often.daily.rawValue, folder: folder.path, parts: Self.usualParts, since: clock())
         run()

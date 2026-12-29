@@ -1556,7 +1556,7 @@ public final class Controller {
     }
 
     func tellAboutFailedRestore() {
-        say(SpeechNote(title: "Your backup couldn’t be restored", text: "Verso was updated in between, so everything is as it was before. Restore it once more in Settings.", mood: .warn))
+        say(SpeechNote(title: "Your backup couldn’t be restored", text: "Verso was updated in between. Restore it once more in Settings. Should anything of yours be missing now, it is in Verso’s folder, under “Before restore”.", mood: .warn))
     }
 
     func tellAboutSignIns(_ outcome: Restore.Outcome) {
