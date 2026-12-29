@@ -363,7 +363,7 @@ extension CharacterImportTests {
             pictures.replace(.done, with: source) { _ in }
             await pictures.finishPictures()
         }
-        let pack = LocalCharacter(sheets: set, isBundled: false, changed: .now, fingerprint: "second", portrait: nil, colours: .quiet)
+        let pack = LocalCharacter(sheets: set, changed: .now, fingerprint: "second", portrait: nil, colours: .quiet)
         #expect(!pack.needsImport(over: Preferences(store: store).persona))
         try checkFiles()
     }

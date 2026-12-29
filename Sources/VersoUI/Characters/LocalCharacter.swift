@@ -5,8 +5,6 @@ import CryptoKit
 /// Sheets that stay on this Mac. Choosing one imports a copy, so removing a character leaves the originals alone.
 struct LocalCharacter: Identifiable, Sendable {
     let sheets: Wardrobe.SheetSet
-    /// The app's own sheets are read-only. Their build dates aren't local edits.
-    let isBundled: Bool
     let changed: Date?
     let fingerprint: String?
     let portrait: CGImage?
@@ -15,7 +13,7 @@ struct LocalCharacter: Identifiable, Sendable {
     var id: String { name }
 
     func importedDate(of character: Persona) -> Date? {
-        guard !isBundled, character.appearanceName.caseInsensitiveCompare(name) == .orderedSame else { return nil }
+        guard character.appearanceName.caseInsensitiveCompare(name) == .orderedSame else { return nil }
         return character.importedAt
     }
 
@@ -23,7 +21,7 @@ struct LocalCharacter: Identifiable, Sendable {
     /// recorded import date are indistinguishable from pictures somebody dropped.
     func needsImport(over known: Persona?) -> Bool {
         guard let known else { return true }
-        guard let taken = importedDate(of: known) else { return !isBundled && known.files.isEmpty && known.originalName == nil }
+        guard let taken = importedDate(of: known) else { return known.files.isEmpty && known.originalName == nil }
         if let fingerprint, let previous = known.sheetFingerprint { return fingerprint != previous }
         return taken < (changed ?? .distantPast)
     }
@@ -58,38 +56,31 @@ struct LocalCharacter: Identifiable, Sendable {
 
     /// A half-written picture, a failed listing or a folder beyond the scan limit
     /// is no reason to let go of the last good colours.
-    static func refresh(_ pin: CharacterTheme, from found: [LocalCharacter], in folder: URL, bundled: URL?) -> CharacterTheme? {
-        func missing(in root: URL) -> Bool {
-            var info = stat()
-            return lstat(root.appending(component: pin.name).path, &info) != 0 && errno == ENOENT
+    static func refresh(_ pin: CharacterTheme, from found: [LocalCharacter], in folder: URL) -> CharacterTheme? {
+        if let guest = found.first(where: { $0.name == pin.name && $0.portrait != nil }) {
+            return CharacterTheme(name: guest.name, colours: guest.colours)
         }
-        let guest = found.first { $0.name == pin.name && $0.portrait != nil }
-        if guest?.isBundled ?? true, !missing(in: folder) { return pin }
-        if let guest { return CharacterTheme(name: guest.name, colours: guest.colours) }
-        if let bundled, !missing(in: bundled) { return pin }
-        return nil
+        var info = stat()
+        guard lstat(folder.appending(component: pin.name).path, &info) != 0, errno == ENOENT else { return pin }
+        // The whole Characters folder may point to a disk that isn't here.
+        return stat(folder.path, &info) == 0 ? nil : pin
     }
 
-    /// A usable personal folder takes precedence over a default with the same name.
-    static func inFolder(_ folder: URL, bundled: URL? = nil, known: [LocalCharacter] = [], saved: Set<String> = []) -> [LocalCharacter] {
+    static func inFolder(_ folder: URL, known: [LocalCharacter] = [], saved: Set<String> = []) -> [LocalCharacter] {
         var seen: Set<String> = [Persona.spider.lowercased()]
-        func read(_ directory: URL, isBundled: Bool) -> [LocalCharacter] {
-            Wardrobe.sheetSets(in: directory, childrenOnly: true).compactMap { set in
-                let key = set.name.lowercased()
-                guard !seen.contains(key), let idle = set.sheets[.idle] else { return nil }
-                let (changed, fingerprint): (Date?, String?) = isBundled ? (nil, nil) : revision(of: set)
-                let same = known.first { $0.sheets == set && $0.fingerprint == fingerprint && $0.isBundled == isBundled }
-                let image = same?.portrait ?? portrait(idle)
-                // A damaged idle is worth reporting to someone who already has this character.
-                guard image != nil || (!isBundled && saved.contains(key)) else { return nil }
-                seen.insert(key)
-                let colours = same?.colours ?? (image.map(CharacterColours.sample) ?? .quiet)
-                    .applying(CharacterTraits.named(set.name)).applying(set.traits)
-                return LocalCharacter(sheets: set, isBundled: isBundled, changed: changed, fingerprint: fingerprint, portrait: image, colours: colours)
-            }
+        let characters: [LocalCharacter] = Wardrobe.sheetSets(in: folder, childrenOnly: true).compactMap { set in
+            let key = set.name.lowercased()
+            guard !seen.contains(key), let idle = set.sheets[.idle] else { return nil }
+            let (changed, fingerprint) = revision(of: set)
+            let same = known.first { $0.sheets == set && $0.fingerprint == fingerprint }
+            let image = same?.portrait ?? portrait(idle)
+            // A damaged idle is worth reporting to someone who already has this character.
+            guard image != nil || saved.contains(key) else { return nil }
+            seen.insert(key)
+            let colours = same?.colours ?? (image.map(CharacterColours.sample) ?? .quiet)
+                .applying(CharacterTraits.named(set.name)).applying(set.traits)
+            return LocalCharacter(sheets: set, changed: changed, fingerprint: fingerprint, portrait: image, colours: colours)
         }
-        var characters = read(folder, isBundled: false)
-        if let bundled { characters += read(bundled, isBundled: true) }
         return characters.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 }

@@ -240,11 +240,10 @@ public final class AppModel {
         if let characterScan { await characterScan.value; return }
         let folder = store.home.characters, known = localCharacters, pin = prefs.pinned
         let saved = Set(prefs.personas.map { $0.name.lowercased() })
-        let bundled = Bundle.main.bundleURL.pathExtension == "app" ? Bundle.main.resourceURL?.appending(path: "Characters", directoryHint: .isDirectory) : nil
         let scan = Task {
             let (found, current) = await Task.detached(priority: .utility) {
-                let found = LocalCharacter.inFolder(folder, bundled: bundled, known: known, saved: saved)
-                return (found, pin.flatMap { LocalCharacter.refresh($0, from: found, in: folder, bundled: bundled) })
+                let found = LocalCharacter.inFolder(folder, known: known, saved: saved)
+                return (found, pin.flatMap { LocalCharacter.refresh($0, from: found, in: folder) })
             }.value
             characterScan = nil
             localCharacters = found
