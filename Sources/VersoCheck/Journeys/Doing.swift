@@ -97,10 +97,11 @@ extension Drive {
         await eventually("Escape closes it") { controller.doing?.isOpen == false }
         controller.toggleDoing(); await pause(300)
         controller.hasKeyboard = { _ in false }
+        controller.doingSettles = 60
         window.onResignKey?()
         await pause(150)
         expect(window.isOpen, "a keyboard lost while it opens is taken back")
-        await pause(300)
+        controller.doingSettles = 0
         window.onResignKey?()
         await eventually("going on in another app closes it too") { controller.doing?.isOpen == false }
         controller.toggleDoing(); await pause(300)
