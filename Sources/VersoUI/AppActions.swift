@@ -38,7 +38,7 @@ import VersoCore
     /// Shows an item in its own page.
     var reveal: (Doing.Target) -> Void
     /// Says it beside the figure, with the way back, because the window it would be in is closed.
-    var saidElsewhere: (String, (@MainActor () -> Void)?) -> Void
+    var saidElsewhere: (String, @escaping @MainActor () -> Void) -> Void
     /// Opens Settings where the iPhone is.
     var setUpPhone: () -> Void
 

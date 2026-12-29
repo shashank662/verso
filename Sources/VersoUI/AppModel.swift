@@ -143,8 +143,9 @@ public final class AppModel {
     }
 
     /// The sentence in the window that does something with what is there already, and the line chosen in its list.
-    var doing = Doing() { didSet { if doing != oldValue { doingChoice = 0 } } }
-    var doingChoice = 0
+    var doing = Doing()
+    var doingChoice: Doing.Effect?
+    @ObservationIgnored var doingStock: Doing.Stock?
 
     private(set) var toast: Toast? {
         didSet {

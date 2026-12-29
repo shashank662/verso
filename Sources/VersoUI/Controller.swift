@@ -322,7 +322,7 @@ public final class Controller {
             isAttended: { [phone] in phone.isSomebodyHere },
             reveal: { [weak self] in self?.reveal($0) },
             saidElsewhere: { [weak self] text, undo in
-                self?.say(SpeechNote(title: text, mood: .good, choices: undo.map { undo in [.init(title: "Undo") { undo() }] } ?? [], lasts: 8))
+                self?.say(SpeechNote(title: text, mood: .good, choices: [.init(title: "Undo", action: undo)], lasts: 8))
             },
             setUpPhone: { [weak self] in
                 // Settings may be open at another place.
@@ -1285,6 +1285,7 @@ public final class Controller {
         resumeIfNeeded()
         closePanel()
         closeCapture()
+        clipboard.close()
         makeWay(briefly: true)
         applyLook()
         model.startDoing()
@@ -1293,7 +1294,10 @@ public final class Controller {
             window.onCancel = { [weak self] in self?.closeDoing() }
             window.onArrow = { [weak self] step in self?.model.moveChoice(by: step); return true }
             window.onTab = { [weak self] step in self?.model.moveChoice(by: step) }
-            window.onBack = { [weak self] in self?.model.unfill() == true }
+            window.onBack = { [weak self] in self?.model.emptyBlank() == true }
+            window.takesHeldReturn = false
+            // Nothing in it is worth keeping, and what needs saying would wait behind it.
+            window.onResignKey = { [weak self] in self?.closeDoing() }
             return window
         }()
         doing = window

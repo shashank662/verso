@@ -83,7 +83,11 @@ final class DoingTests: HomeTest {
         let anna = try #require(store.reminders.first { $0.title == "Call Anna" }), calendar = store.calendar
         let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.date(bySettingHour: 9, minute: 0, second: 0, of: now)!)!
         var (doing, found) = try typed("snooze anna to tomorrow 9am")
-        #expect(doing.target == .reminder(anna.id) && found.first?.effect == .act(.snooze(reminder: anna.id, until: tomorrow)))
+        #expect(doing.target == .reminder(anna.id) && found.first?.effect == .act(.snooze(reminder: anna.id, .typed("tomorrow 9am"))))
+        #expect(Doing.date("tomorrow 9am", now: now, calendar) == tomorrow && Doing.date("2 hours", now: now, calendar) == now.addingTimeInterval(7200))
+        #expect(Doing.date("yesterday", now: now, calendar) == nil && Doing.date("blue", now: now, calendar) == nil && Doing.date("every day", now: now, calendar) == nil)
+        for words in ["snooze anna tomorrow 9am", "snooze anna until tomorrow 9am"] { #expect(try typed(words).1.first?.effect == .act(.snooze(reminder: anna.id, .typed("tomorrow 9am"))), "\(words)") }
+        #expect(try typed("snooze anna for 2 hours").1.first?.effect == .act(.snooze(reminder: anna.id, .typed("2 hours"))) && typed("snooze anna 30 min").1.first?.effect == .act(.snooze(reminder: anna.id, .typed("30 min"))))
         (doing, found) = try typed("snooze ")
         #expect(found.map(\.title) == ["Call Anna"], "one without a time never rings")
         _ = doing.choose(found[0])
@@ -124,5 +128,80 @@ final class DoingTests: HomeTest {
     @Test func oddTextIsNoTrouble() throws {
         for text in ["move İİİ to done", "move 👩‍👩‍👧 to ", "    ", "move  to  to ", "done", "snooze to to to", "move \u{0}to\n"] { _ = try typed(text) }
         #expect(try typed("move  to done").1.count <= Doing.most)
+    }
+
+    private func add(_ title: String) throws -> VersoCore.Issue {
+        let made = store.addIssue(title: title, project: store.projects[0].id)
+        return try issue(title, made)
+    }
+    private func issue(_ title: String, _ id: Int?) throws -> VersoCore.Issue { try #require(store.issues.first { $0.id == id }) }
+
+    /// Return must never take something else than what was meant.
+    @Test func theFullTitleWins() throws {
+        _ = try stock()
+        let page = try add("Login page"), shop = try add("Login page of the shop")
+        #expect(try typed("done login page").1.first?.effect == .act(.finish(.issue(page.id))))
+        #expect(try typed("done login page of").1.first?.effect == .act(.finish(.issue(shop.id))))
+    }
+
+    @Test func toDoIsNotDone() throws {
+        _ = try stock()
+        let task = try add("Fix login for customer"), first = try column { $0.id == task.columnID }
+        #expect(first.name == "To do")
+        for words in ["move fix login for customer to to do", "move customer to do", "mark customer as to do"] {
+            let (doing, found) = try typed(words)
+            #expect(!found.contains { $0.effect == .act(.finish(.issue(task.id))) }, "\(words)")
+            #expect(doing.hint(try stock()) == "It’s there already.", "\(words)")
+        }
+        let progress = try column { $0.projectID == task.projectID && !$0.isDone && $0.id != first.id }
+        store.moveIssue(task.id, to: progress.id)
+        for words in ["move fix login for customer to to do", "move customer to do"] { #expect(try typed(words).1.map(\.effect) == [.act(.move(issue: task.id, column: first.id))], "\(words)") }
+    }
+
+    @Test func otherWaysToSayIt() throws {
+        _ = try stock()
+        let cafe = Doing.Effect.act(.finish(.issue(try issue("Café menu").id)))
+        for words in ["mark as done cafe", "mark done cafe", "mark cafe as done", " done cafe", "Done: cafe", "done\u{A0}cafe", "DONE cafe"] { #expect(try typed(words).1.first?.effect == cafe, "\(words)") }
+    }
+
+    @Test func returnTakesNothingUnasked() throws {
+        _ = try stock()
+        #expect(try [typed(""), typed("done "), typed("done l")].map(\.0.picksFirst) == [false, false, true])
+        var (doing, found) = try typed("cafe")
+        _ = doing.choose(found[0])
+        #expect(!doing.picksFirst, "ticking off comes first in that list")
+        (doing, found) = try typed("move cafe")
+        _ = doing.choose(found[0])
+        #expect(try doing.picksFirst && doing.suggestions(stock()).last?.title == "Done")
+    }
+
+    @Test func aRepeatingReminderOfATaskHasItsOwnLine() throws {
+        _ = try stock()
+        let page = try issue("Fix login page")
+        store.addReminder(title: "Check the server", due: Due(now.addingTimeInterval(3600), hasTime: true, calendar: store.calendar), repeats: .daily, issue: page.id)
+        #expect(try typed("done check server").1.map(\.title) == ["Check the server"])
+    }
+
+    @Test func whatIsGoneOffersNothing() throws {
+        var (doing, found) = try typed("cafe")
+        _ = doing.choose(found[0])
+        let cafe = try issue("Café menu")
+        store.delete(.issue(cafe.id))
+        found = doing.suggestions(try stock())
+        #expect(try found.isEmpty && doing.hint(stock()).contains("gone"))
+        let calendar = store.calendar, none = Doing.Stock(issues: store.issues, columns: store.columns, reminders: [], ideas: [], now: now, calendar: calendar) { _ in [] }
+        #expect(!Doing().suggestions(none).contains { $0.effect == .verb(.snooze) }, "without reminders there is nothing to snooze")
+    }
+
+    /// A voice note is one long line.
+    @Test func longLinesDontHoldUpTheKeys() throws {
+        store = try openStore()
+        for number in 0..<200 { store.addIdea("\(number) " + String(repeating: "word to word ", count: 800)) }
+        let stock = try stock(), clock = ContinuousClock()
+        var doing = Doing()
+        doing.text = "move word to word to word to done"
+        doing.settle(stock)
+        let time = clock.measure { for _ in 0..<5 { _ = doing.suggestions(stock) } } / 5
+        #expect(time < .milliseconds(150), "\(time), and a tenth of that when optimised")
     }
 }
