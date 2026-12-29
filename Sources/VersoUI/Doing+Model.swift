@@ -25,6 +25,11 @@ extension AppModel {
     /// What was typed may finish a word of the sentence. Only once the field has let go of the letter: before that it would write the
     /// old text back.
     func settleDoing() {
+        // Pasted along with a line, and nothing would match any more. This comes back here.
+        if doing.text.contains(where: \.isNewline) {
+            doing.text = doing.text.split(whereSeparator: \.isNewline).joined(separator: " ")
+            return
+        }
         doing.settle(stock)
         chooseFirst()
     }

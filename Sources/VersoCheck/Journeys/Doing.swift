@@ -127,6 +127,29 @@ extension Drive {
         controller.toggleCapture(); await pause(400)
         expect(controller.doing?.isOpen == false && controller.capture?.isOpen == true, "writing something down takes its place")
         controller.toggleCapture(); await pause(300)
+        // Left with a key, and straight into something else: once at once, once when it is long gone.
+        for wait in [60, 1500] {
+            controller.toggleDoing(); await pause(500)
+            await hands.type("mo")
+            await hands.escape(); await pause(wait)
+            controller.toggleCapture(); await pause(700)
+            if let capture = controller.capture { await Hands(window: capture).type("still here") }
+            expect(model.captureDraft == "still here", "the next window has the cursor, after \(wait) ms", model.captureDraft)
+            model.captureDraft = ""
+            controller.toggleCapture(); await pause(300)
+            controller.showPanel(.ideas); await pause(700)
+            if let panel = controller.panel { await Hands(window: panel).type("here too") }
+            expect(model.ideaDraft == "here too", "and so has the main one", model.ideaDraft)
+            model.ideaDraft = ""
+            controller.closePanel(); await pause(500)
+        }
+        expect(controller.doing?.contentView == nil, "nothing of it stays behind")
+        controller.toggleDoing(); await pause(500)
+        await hands.type("done\nbank\n")
+        expect(model.doing.verb == .done && !model.doing.text.contains { $0.isNewline } && model.doingChoices.first?.title.contains("bank") == true, "a pasted line break is a space", model.doing.text)
+        controller.sleep()
+        expect(controller.doing?.isOpen == false, "it goes when the Mac sleeps")
+        controller.wake(); await pause(300)
         for feature in [Feature.tasks, .reminders, .ideas] { model.setFeature(feature, on: false) }
         controller.toggleDoing(); await pause(300)
         expect(controller.doing?.isOpen == false, "with nothing to do it on, it isn’t there")

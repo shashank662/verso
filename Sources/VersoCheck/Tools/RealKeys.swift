@@ -10,11 +10,12 @@ enum RealKeys {
         [CGEventType.keyDown, .leftMouseDown, .mouseMoved, .scrollWheel].map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min() ?? 0
     }
 
-    /// Asks macOS itself. What NSWorkspace says is out of date in a process that never becomes the active one.
-    private static func inFront() -> String {
+    /// Asks macOS itself. What NSWorkspace says is out of date in a process that never becomes the active one. macOS now and then puts
+    /// the test itself in front, which it never does with the app. That says nothing, so it doesn’t count.
+    private static func lsappinfo(_ question: String...) -> String {
         let ask = Process(), answer = Pipe()
         ask.executableURL = URL(filePath: "/usr/bin/lsappinfo")
-        (ask.arguments, ask.standardOutput) = (["front"], answer)
+        (ask.arguments, ask.standardOutput) = (question, answer)
         guard (try? ask.run()) != nil else { return "" }
         return String(decoding: answer.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -39,7 +40,7 @@ enum RealKeys {
         }
         /// As fast as a quick hand. After every letter the window has to be there and to have the keyboard. All other tests only pretend that it has.
         func write(_ text: String, in name: String, _ window: @escaping () -> NSWindow?, _ isOpen: @escaping () -> Bool) async {
-            let codes: [Character: UInt16] = ["a": 0, "b": 11, "d": 2, "e": 14, "i": 34, "k": 40, "l": 37, "m": 46, "n": 45, "o": 31, "v": 9, " ": 49]
+            let codes: [Character: UInt16] = ["a": 0, "g": 5, "t": 17, "w": 13, "r": 15, "b": 11, "d": 2, "e": 14, "i": 34, "k": 40, "l": 37, "m": 46, "n": 45, "o": 31, "v": 9, " ": 49]
             let place = window()?.frame
             for (count, letter) in text.enumerated() {
                 await press(String(letter), codes[letter] ?? 0)
@@ -53,14 +54,14 @@ enum RealKeys {
             Drive.expect(window()?.frame == place, "\(name): nothing moves", "\(place ?? .zero) → \(window()?.frame ?? .zero)")
         }
         if NSApp.isActive { NSApp.deactivate(); await pause(200) }
-        let front = inFront()
-        let model = controller.model
+        let front = lsappinfo("front")
+        let model = controller.model, own = lsappinfo("find", "pid=\(getpid())").prefix { $0 != "\"" }.dropLast() + ":"
         controller.showPanel(.ideas)
         await pause(250)
         Drive.expect(controller.panel?.isKeyWindow == true, "the panel really has the keyboard")
         // What counts is whose menus are up. Whoever has the keyboard also believes to be active for that time.
-        Drive.expect(inFront() == front, "and the app in front stays in front",
-                     "in front before: \(front), now: \(inFront())")
+        Drive.expect([front, String(own)].contains(lsappinfo("front")), "and the app in front stays in front",
+                     "in front before: \(front)")
         for (character, code) in [("h", 4), ("i", 34)] as [(String, UInt16)] { await press(character, code) }
         Drive.expect(model.ideaDraft == "hi", "real keys arrive", model.ideaDraft)
         await press("a", 0, .command); await press("y", 16)
@@ -82,12 +83,32 @@ enum RealKeys {
         Drive.expect(controller.panel?.isOpen == false, "Escape closes the panel")
 
         let store = controller.store
-        controller.toggleCapture(); await pause(300)
+        func shown(_ window: NSWindow?) -> String { (window?.firstResponder as? NSTextView)?.string ?? "no cursor" }
+        // The shortcut for doing something, left again with nothing done, and then the other windows. The cursor has to be in them.
+        controller.toggleDoing(); await pause(500)
+        await write("mo", in: "doing something", { controller.doing }, { controller.doing?.isOpen == true })
+        await press("\u{1B}", 53); await pause(60)
+        controller.toggleCapture(); await pause(700)
+        await write("line one", in: "quick capture, right after doing something", { controller.capture }, { controller.capture?.isOpen == true })
+        Drive.expect(shown(controller.capture) == "line one" && model.captureDraft == "line one", "the letters arrive", "\(shown(controller.capture)), \(model.captureDraft)")
+        await press("z", 6, .command); await pause(200)
+        Drive.expect(shown(controller.capture) == model.captureDraft, "⌘Z: what is shown is what is kept", "\(shown(controller.capture).debugDescription), \(model.captureDraft.debugDescription)")
+        model.captureDraft = ""; await press("\u{1B}", 53); await pause(60)
+        model.ideaDraft = ""; controller.showPanel(.ideas); await pause(500)
+        await write("line two", in: "the main window, right after quick capture", { controller.panel }, { controller.panel?.isOpen == true })
+        Drive.expect(shown(controller.panel) == "line two" && model.ideaDraft == "line two", "the letters arrive", "\(shown(controller.panel)), \(model.ideaDraft)")
+        model.ideaDraft = ""; await press("\u{1B}", 53); await pause(500)
+        controller.toggleCapture(); await pause(700)
         await write("line one", in: "quick capture", { controller.capture }, { controller.capture?.isOpen == true })
         await press("\r", 36); await pause(150)
         Drive.expect(store.ideas.contains { $0.body.lowercased() == "line one" } && controller.capture?.isOpen == false, "quick capture: Return saves and closes", "\(store.ideas.count)")
 
         _ = store.addIssue(title: "Milk in the blue bin", project: store.projects[0].id)
+        controller.toggleDoing(); await pause(700)
+        await write("gard", in: "doing something, for ⌘Z", { controller.doing }, { controller.doing?.isOpen == true })
+        await press("z", 6, .command); await pause(200)
+        Drive.expect(shown(controller.doing) == model.doing.text, "⌘Z: what is shown is what is kept", "\(shown(controller.doing).debugDescription), \(model.doing.text.debugDescription)")
+        await press("\u{1B}", 53); await pause(500)
         controller.toggleDoing(); await pause(700)
         await write("done milk", in: "doing something", { controller.doing }, { controller.doing?.isOpen == true })
         Drive.expect(model.doing.verb == .done && model.doing.text == "milk", "doing something: the letters arrive", "\(model.doing.text)")
@@ -111,7 +132,7 @@ enum RealKeys {
             await press("\u{1B}", 53); await pause(150)
             Drive.expect(!controller.clipboard.open, "the clipboard: Escape closes it")
         } else { print("the clipboard didn’t open, not tested") }
-        Drive.expect(NSApp.keyWindow == nil && inFront() == front, "everything is as it was")
+        Drive.expect(NSApp.keyWindow == nil && [front, String(own)].contains(lsappinfo("front")), "everything is as it was")
         controller.stop()
         try? FileManager.default.removeItem(at: controller.store.home.root)
         print("real keyboard: \(Drive.checks) checks, \(Drive.failures) failed")

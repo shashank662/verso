@@ -47,6 +47,8 @@ public final class Controller {
 
     func toggleClipboard() {
         guard model.notebook.present(), model.notebook.options.enabled, !isSleeping else { return }
+        // One window at a time, and what is chosen goes to the app behind them.
+        if !clipboard.open { closeCapture(); closeDoing(); if !model.isPinned { closePanel() } }
         clipboard.toggle(keyboard: giveKeyboard)
     }
     private var motion: MotionPolicy?
@@ -687,7 +689,7 @@ public final class Controller {
         tellLockScreen()
         // It may have been changed in System Settings since.
         if isLocked, prefs.tellsWhenLocked { Task { await refreshPermission() } }
-        if isLocked { clipboard.close() }
+        if isLocked { clipboard.close(); closeDoing() }
         // The two unlock observers may run in either order.
         if prefs.isOn(.notebook), model.notebook.options.enabled { model.notebook.watch.refresh() }
         releaseIfNeeded()
@@ -793,6 +795,7 @@ public final class Controller {
         unlockedAt = .distantPast
         isSleeping = true
         clipboard.close()
+        closeDoing()
         model.flush()
         model.settleEvents()
         model.saveDrafts()
@@ -1099,6 +1102,7 @@ public final class Controller {
         for i in notes.indices { notes[i].isAside = true }
         if let capture, capture.isOpen { model.saveDrafts(); capture.leave() }
         doing?.leave()
+        clipboard.close()
         panelRelease?.cancel()
         let window = panel ?? makePanel()
         panel = window
@@ -1252,6 +1256,7 @@ public final class Controller {
         resumeIfNeeded()
         closePanel()
         closeDoing()
+        clipboard.close()
         makeWay(briefly: true)
         model.now = .now
         applyLook()
@@ -1267,6 +1272,7 @@ public final class Controller {
                 guard !all.isEmpty else { return }
                 model.captureKind = all[(index + step + all.count) % all.count]
             }
+            window.isKept = false
             return window
         }()
         capture = window
@@ -1308,6 +1314,7 @@ public final class Controller {
             window.onTab = { [weak self] step in self?.model.moveChoice(by: step) }
             window.onBack = { [weak self] in self?.model.emptyBlank() == true }
             window.takesHeldReturn = false
+            window.isKept = false
             // Nothing in it is worth keeping, and what needs saying would wait behind it.
             window.onResignKey = { [weak self, weak window] in
                 // The keyboard can go for a moment while the window before this one is still leaving.
@@ -1320,7 +1327,7 @@ public final class Controller {
             return window
         }()
         doing = window
-        window.fill(with: ClickThroughHost(rootView: DoingView(model: model, close: { [weak self] in self?.closeDoing() }, resized: { [weak self] in
+        window.fill(with: ClickThroughHost(rootView: DoingView(model: model, isOpen: { [weak window] in window?.isOpen == true }, close: { [weak self] in self?.closeDoing() }, resized: { [weak self] in
             if let self, let doing, doing.isOpen { fit(doing) }
         })), corner: 16)
         fit(window)

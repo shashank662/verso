@@ -4,6 +4,7 @@ import VersoCore
 /// "Move ‹which task?› to ‹where?›" from any app: shortcut, a few letters, Return.
 struct DoingView: View {
     @Bindable var model: AppModel
+    let isOpen: () -> Bool
     let close: () -> Void
     let resized: () -> Void
     @FocusState private var isFocused: Bool
@@ -66,7 +67,7 @@ struct DoingView: View {
         return Field(prompt, text: $model.doing.text)
             .textFieldStyle(.plain).font(.system(size: 14.5)).focused($isFocused).takesFocus($isFocused)
             // There is nothing else to type into. A window that is just closing can take the keyboard along.
-            .onChange(of: isFocused) { if !isFocused { Task { isFocused = true; asked += 1 } } }
+            .onChange(of: isFocused) { if !isFocused, isOpen() { Task { if isOpen() { isFocused = true; asked += 1 } } } }
             .keepsText(doing.text, when: isFocused, asked: asked)
             .onSubmit { if model.takeChoice() { close() } }
             .onChange(of: model.doing.text) { model.settleDoing() }

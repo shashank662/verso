@@ -73,6 +73,8 @@ class FloatingPanel: NSPanel {
     }
 
     func empty() { orderOut(nil); (contentView, surface) = (nil, nil) }
+    /// Otherwise what is in it goes with it. A field in a closed window can still take the cursor from the next one.
+    var isKept = true
 
     /// Puts the glass underneath, or leaves it out when nothing shines through anyway, which spares the graphics chip the work.
     func layGlass() {
@@ -171,6 +173,7 @@ class FloatingPanel: NSPanel {
         }
         grow(.closing)
         ignoresMouseEvents = true
+        if !isKept { makeFirstResponder(nil) }
         guard isKeyWindow else { return }
         // Only a window that goes gives the keyboard back. So it goes and is here again in the same moment, without it.
         NSAnimationContext.runAnimationGroup { context in
@@ -183,6 +186,7 @@ class FloatingPanel: NSPanel {
     override func orderOut(_ sender: Any?) {
         super.orderOut(sender)
         if way != .travelling || motion.isRunning { put(at: home) }
+        if !isKept { (contentView, surface) = (nil, nil) }
     }
 
     private func sides(of box: CGRect) -> [CGFloat] { [box.minX, box.minY, box.maxX, box.maxY] }
