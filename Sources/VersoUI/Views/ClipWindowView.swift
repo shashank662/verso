@@ -7,7 +7,9 @@ struct ClipWindowView: View {
     @FocusState private var focused: Bool
     private var desk: NotebookDesk { picker.desk }
     private var accent: Accent { desk.model?.accent ?? Look.shared.accent }
-    private let height: CGFloat = 37
+    /// Closer together and a little smaller than elsewhere: this is a long list, and most of it should be in sight.
+    private let height: CGFloat = 28
+    private let words = Font.system(size: 12), chosenWords = Font.system(size: 12, weight: .semibold), code = Font.system(size: 11, design: .monospaced)
 
     var body: some View {
         VStack(spacing: 0) {
@@ -38,11 +40,15 @@ struct ClipWindowView: View {
                 else if desk.failed { empty("Clipboard unavailable", "Open Notebook to try again.") }
                 else if picker.loaded == nil && picker.query.isEmpty { list }
                 else if picker.loaded != picker.query { ProgressView().controlSize(.small) }
-                else if let row = picker.current, picker.preview { ClipPreview(desk: desk, row: row).id(row.id) }
                 else if picker.rows.isEmpty {
                     if !picker.query.isEmpty { empty("Nothing found", "Try the beginning of a word.") }
                     else { empty("Ready for your next copy", desk.watch.state.instruction ?? "Copy text, a picture or a file in another app.") }
-                } else { list }
+                } else {
+                    // The list stays where it is behind a preview. Built anew, it could come back at another place.
+                    let row = picker.preview ? picker.current : nil
+                    list.opacity(row == nil ? 1 : 0).allowsHitTesting(row == nil).accessibilityHidden(row != nil)
+                        .overlay { if let row { ClipPreview(desk: desk, row: row).id(row.id) } }
+                }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
             footer.font(Theme.small).foregroundStyle(Theme.ink2).padding(.horizontal, 12).frame(minHeight: 33)
@@ -91,9 +97,9 @@ struct ClipWindowView: View {
                             picker.choose(index, NSApp.currentEvent?.modifierFlags ?? [])
                         } label: {
                             HStack(spacing: 9) {
-                                ClipIcon(desk: desk, row: row).frame(width: 24, height: 24)
+                                ClipIcon(desk: desk, row: row).font(words).frame(width: 20, height: 20)
                                 if row.pinned { Image(systemName: "pin.fill").font(Theme.small).foregroundStyle(accent.color) }
-                                Text(row.label).font(row.kind == .code ? Theme.code : chosen ? Theme.strong : Theme.body)
+                                Text(row.label).font(row.kind == .code ? code : chosen ? chosenWords : words)
                                     .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                                 if picker.command && (1...9).contains(shortcut) {
                                     Text("⌘\(shortcut)").font(Theme.smallStrong).foregroundStyle(Theme.ink2)
@@ -169,7 +175,7 @@ private struct SourceIcon: View {
             if let image { Image(nsImage: image).resizable().scaledToFit() }
             else if !bundleID.isEmpty { Image(systemName: "app").foregroundStyle(Theme.ink2) }
         }
-        .frame(width: 17, height: 17)
+        .frame(width: 15, height: 15)
         .task(id: bundleID) {
             image = nil
             if !bundleID.isEmpty, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {

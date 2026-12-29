@@ -30,8 +30,8 @@ struct OutfitTests {
         let stance = Stance(height: 86, bottom: 1, middle: 45)
         let dressed = try #require(cut.draw(idle: usual, festive: festive, stance: stance, size: 90, scale: 2, margin: 12))
         let loop = dressed.frames
-        #expect(abs(loop.length - Double(Resting.moments.count) / Resting.rate) < 0.001)
-        #expect(Set(loop.images.map(ObjectIdentifier.init)).count == 20)
+        #expect(abs(loop.length - Resting.length) < 0.001)
+        #expect((20...26).contains(Set(loop.images.map(ObjectIdentifier.init)).count))
         let open = Pixels(loop.images[0]), visible = try #require(open.visible)
         #expect(abs(visible.bottom - 201) <= 1 && visible.top < 24 && visible.top > 2)
         #expect(open[95, 76].brightness < 70)
@@ -158,7 +158,7 @@ struct OutfitTests {
         #expect(masked.isResting && !masked.closes)
         let faces = (0..<7).map { festive($0, mask: true) }
         let loop = try #require(Resting.loop(IconFrames(images: faces, durations: [], scale: 1), side: 48, scale: 1))
-        #expect(Set(loop.images.map(ObjectIdentifier.init)).count == 18 && abs(loop.length - 15) < 0.001)
+        #expect(Set(loop.images.map(ObjectIdentifier.init)).count == 18 && abs(loop.length - Resting.length) < 0.001)
         var action = shots
         action[1] = figure(hat: true)
         #expect(SpriteSheet.blink(action)?.isResting == false)
@@ -209,8 +209,8 @@ struct OutfitTests {
         let stance = Stance(height: 64, bottom: 2, middle: 36)
         let dressed = try #require(cut.draw(idle: idle, festive: shots, stance: stance, size: 72, scale: 1, margin: 12))
         let loop = dressed.frames
-        #expect(abs(loop.length - 15) < 0.001 && loop.frameRate == 20)
-        #expect(Set(loop.images.map(ObjectIdentifier.init)).count == 20 && loop.images.first === loop.images.last)
+        #expect(abs(loop.length - Resting.length) < 0.001 && loop.frameRate == 20)
+        #expect((20...26).contains(Set(loop.images.map(ObjectIdentifier.init)).count) && loop.images.first === loop.images.last)
         let drawings = try #require(cut.draw(idle: idle, festive: shots, stance: stance, size: 72, scale: 1, margin: 12, drawingsOnly: true))
         let act = try #require(Act.gesture(drawings.frames, stance: stance))
         let frames = act.frames

@@ -181,7 +181,7 @@ private func difference(_ a: Pixels, _ b: Pixels) -> Double {
         #expect(difference(try stage.picture(at: 5000), try stage.picture(at: 5001)) > 0.3)
         // Eyes are the darkest thing in the face, so they are counted there while open and while closed.
         func eyes(_ pixels: Pixels) -> Int { (60...100).reduce(0) { sum, y in sum + (44...100).count { pixels[$0, y].brightness < 45 && pixels[$0, y].a > 250 } } }
-        let (open, closed) = (eyes(try stage.picture(at: 1.9)), eyes(try stage.picture(at: 2.2)))
+        let (open, closed) = (eyes(try stage.picture(at: 1.9)), eyes(try stage.picture(at: 2.1)))
         #expect(closed * 3 < open, "open \(open), closed \(closed)")
     }
 

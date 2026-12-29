@@ -34,9 +34,9 @@ Verso runs a second copy of itself with `--draw-between` to let VideoToolbox dra
 
 ## Make a disk image
 
-Run `./build.sh dmg`. Share `build/Verso-1.0.dmg` and the [three steps for opening it](README.md#download). The app and command run on both Apple silicon and Intel. The build number is the commit count, or 1 without Git. The disk leaves out the character pack and its defaults, even if you have both. It leaves your normal build and installed app alone.
+Run `./build.sh dmg`. Share `build/Verso-1.0.dmg` and the [three steps for opening it](README.md#download). The app and command run on both Apple silicon and Intel. The build number is the commit count, or 1 without Git. It only has the spider, whatever characters and colours you keep yourself. It leaves your normal build and installed app alone.
 
-The README links to the newest release: `gh release create v1.0 build/Verso-1.0.dmg --target main --latest`. The character packs are releases too, so only the one with the app may be the latest. With a new version, change `CFBundleShortVersionString` and the file name in the README.
+The README links to the newest release: `gh release create v1.0 build/Verso-1.0.dmg --target main --latest`. With a new version, change `CFBundleShortVersionString` and the file name in the README.
 
 The Finder layout and background are ready to copy in `Support/Disk/`. To change them, follow the first lines of `layout.py` and `paper.swift`. Commit the new `Layout` and `Paper.tiff` with the scripts.
 
@@ -49,7 +49,7 @@ The Finder layout and background are ready to copy in `Support/Disk/`. To change
 | `Sources/verso-cli` | The `verso` command |
 | `Sources/VersoCheck` | Walks through the app, takes pictures, checks sheets |
 
-Within each target, start with the feature you’re changing.
+[How Verso works](docs/architecture.md) has UML diagrams of the parts and of what happens in which order. Within each target, start with the feature you’re changing.
 
 - In `VersoCore`, `Storage` owns migrations and transactions. `Watches` handles scheduling, checking and incoming events. `Integrations` contains adapters for individual services. `Planning` covers dates, reminders and text entry.
 - In `VersoUI`, start at `Controller` for window coordination or `AppModel` for commands from the views. `Characters` handles imports and the floating figure. `Animation` handles stance, motion and playback. `Notifications` contains the speech bubble, placement and dismissal effects. The service desks live in `Desks`.
@@ -61,11 +61,7 @@ The source folders belong to existing SwiftPM targets. No separate file list is 
 
 It takes no code. [Here’s how to make your own](docs/characters.md). Keep the pictures in Verso’s data folder and out of this repository.
 
-For the optional build with more characters, `./build.sh --characters` fetches a versioned ZIP from a GitHub release. Regular builds use the cached ZIP in the ignored `build/` directory if present. To build without it, move the archive out of that directory. The app reads the bundled pictures from `Contents/Resources/Characters` and only copies a character into personal storage when selected.
-
-The looks in the pack belong to their owners, so the disk image never contains them, and the pack can be taken away without touching anything else: delete its releases and `Support/Characters.private.json`. `Support/Characters.json` is for the built-in spider.
-
-Keep release artwork separate from Git and the code licence. Each archive contains only `<look>/<pose>.png` playback files. Exclude editing sheets, personal imports and application data. When the pack changes, use a new release tag and filename, update the pin in `Support/Characters.sha256`, and test both build paths.
+Characters from films, comics and games belong to their owners. Their pictures, names and colours stay out of Git, the releases and the disk image. Colours travel in a `character.json` beside the pictures. `Support/Characters.json` is for the built-in spider only. For characters of your own without such a file, `Support/Characters.private.json` in the same form goes into your builds, but never into Git or the disk image.
 
 ## The rules of the house
 

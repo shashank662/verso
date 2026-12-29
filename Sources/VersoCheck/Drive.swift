@@ -1179,8 +1179,8 @@ enum Drive {
             guard let file = try SpriteSheet.convert(try save(Sheets.draw(columns, rows, count: count, size: CGSize(width: 1024, height: 1024), resting: true), "rest.png"), into: folder, pose: .idle), Resting.applies(to: file) else { expect(false, "an idle sheet becomes a resting figure", name); continue }
             let rest = try Resting.load(file, size: size, scale: 2, cartoon: false)
             let pictures = Set(rest.images.map(ObjectIdentifier.init)).count, bytes = pictures * rest.images[0].bytesPerRow * rest.images[0].height
-            expect(rest.frameRate <= 20 && (12...18).contains(rest.length), "it needs few redraws", "\(name): \(rest.frameRate) a second, \(rest.length) s")
-            expect(pictures <= 20 && bytes < 5 << 20, "and little memory", "\(name): \(pictures) pictures, \(bytes / 1024) KB")
+            expect(rest.frameRate <= 20 && abs(rest.length - Resting.length) < 0.001, "it needs few redraws", "\(name): \(rest.frameRate) a second, \(rest.length) s")
+            expect(pictures <= 26 && bytes < 6 << 20, "and little memory", "\(name): \(pictures) pictures, \(bytes / 1024) KB")
             guard let low = SpriteSheet.Pixels(rest.images[0]), let still = Stance(of: rest), let first = low.content(in: (0..<low.width, 0..<low.height)) else { expect(false, "there is a figure", name); continue }
             let height = Double(first.y.count), middle = Int(still.middle * rest.scale)
             let chest = first.y.upperBound - Int(0.40 * height)
@@ -1209,9 +1209,10 @@ enum Drive {
             expect(feet <= 1, "with both feet on the ground", "\(name): \(feet) pixels")
             expect(abs(still.height - size / 1.036) < size * 0.05 || size == 160, "and is as tall as the icon", "\(name): \(still.height)")
         }
-        let eyes = Resting.moments.map(\.eyes)
-        expect(Set(eyes) == [0, 1, 2] && zip([0] + eyes, eyes).count(where: { $0 != 2 && $1 == 2 }) == 4, "it blinks four times")
-        expect(Resting.moments.first?.air == 0 && Resting.moments.last?.air == 0 && zip(Resting.moments, Resting.moments.dropFirst()).allSatisfy { abs($0.air - $1.air) <= 2 }, "the breath has no jumps, also where it starts over")
+        var dice = SystemRandomNumberGenerator()
+        let moments = Resting.moments(using: &dice)
+        expect(Set(moments.map(\.eyes)) == [0, 1, 2], "it blinks")
+        expect(moments.first?.air == 0 && moments.last?.air == 0 && zip(moments, moments.dropFirst()).allSatisfy { abs($0.air - $1.air) <= 2 }, "the breath has no jumps, also where it starts over")
         expect(SpriteSheet.restingPoses(Array(repeating: Sheets.draw(1, 1, count: 1, size: CGSize(width: 20, height: 20)), count: 5)) == nil, "a sheet with a script of its own is played as it is")
     }
 

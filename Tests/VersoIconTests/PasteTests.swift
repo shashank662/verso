@@ -69,7 +69,7 @@ import Testing
         for mode in ClipPosition.allCases {
             for point in [CGPoint.zero, CGPoint(x: -1300, y: 860), CGPoint(x: -70, y: 100)] {
                 let frame = mode.frame(pointer: point, in: area, last: .zero)
-                #expect(area.contains(frame) && frame.size == CGSize(width: 360, height: 420))
+                #expect(area.contains(frame) && frame.size == ClipPosition.size)
             }
         }
         let last = CGPoint(x: -1100, y: 120)

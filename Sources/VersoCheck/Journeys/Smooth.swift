@@ -132,8 +132,8 @@ extension Drive {
         expect(other.name != larger.name, "the resting figure matters")
         worker.delay = .seconds(20)
         prefs.poses["christmas.rest"] = "hat.rest.png"
-        func breathes() -> Bool { abs((icon.art.animation(forKey: "frames")?.duration ?? 0) - 15) < 0.01 }
-        await eventually("the outfit starts with three breaths") { icon.outfitExtent != nil && breathes() }
+        func breathes() -> Bool { abs((icon.art.animation(forKey: "frames")?.duration ?? 0) - Resting.length) < 0.01 }
+        await eventually("the outfit starts with breathing") { icon.outfitExtent != nil && breathes() }
         let hat = job(nil, outfit: "hat.rest.png"), dressed = icon.art
         func news(_ title: String) async {
             controller.announce([controller.store.happen(title)])

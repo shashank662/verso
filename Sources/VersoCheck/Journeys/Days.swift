@@ -37,7 +37,7 @@ extension Drive {
         await eventually("already dressed at the start") { icon.outfitExtent != nil }
         let usual = icon.stance, accent = controller.model.accent, tall = window.figure.height
         expect(tall > usual.height + 3 && icon.art.frame.width == window.frame.width, "the hat can use the margin", "\(window.figure), \(usual)")
-        expect(abs((icon.art.animation(forKey: "frames")?.duration ?? 0) - Double(Resting.moments.count) / Resting.rate) < 0.01, "the ordinary breathing loop")
+        expect(abs((icon.art.animation(forKey: "frames")?.duration ?? 0) - Resting.length) < 0.01, "the ordinary breathing loop")
         icon.setMoving(false)
         expect(icon.art.animation(forKey: "frames") == nil && icon.art.contents != nil, "the dressed figure can hold still")
         controller.say(SpeechNote(title: "Ready", text: "Here we go."))
@@ -129,7 +129,7 @@ extension Drive {
         controller.start(now: day(18))
         icon.setMoving(true)
         func dressed(_ window: IconWindow) -> Bool {
-            window.icon.outfitExtent != nil && window.figure.height > window.icon.stance.height + 4 && abs((window.icon.art.animation(forKey: "frames")?.duration ?? 0) - 15) < 0.01
+            window.icon.outfitExtent != nil && window.figure.height > window.icon.stance.height + 4 && abs((window.icon.art.animation(forKey: "frames")?.duration ?? 0) - Resting.length) < 0.01
         }
         func preview() -> Bool { dressed(window) && window.playing?.frames.durations == Resting.gesture.map(\.seconds) }
         let rest = folder.appending(path: "CHRISTMAS_rest.png")
@@ -239,7 +239,7 @@ extension Drive {
         }
         func picture() -> CALayer? { window.stage?.picture }
         guard let loop = dressed.animation(forKey: "frames") as? CAKeyframeAnimation, let pictures = loop.values as? [CGImage] else { return expect(false, "a breathing loop") }
-        expect(abs(loop.duration - 15) < 0.01 && loop.repeatCount.isInfinite && !window.isPerforming, "three breaths, however long he waits")
+        expect(abs(loop.duration - Resting.length) < 0.01 && loop.repeatCount.isInfinite && !window.isPerforming, "a minute of breathing, however long he waits")
         let calm = Stance(of: IconFrames(images: pictures, durations: [], scale: 1))
         expect(pictures.allSatisfy { (Stance(of: IconFrames(images: [$0], durations: [], scale: 1))?.height ?? .infinity) <= (calm?.height ?? 0) + 2 }, "the present never rises in the repeating pictures")
         // Ask the loop for another five rounds. It has no second part waiting to play.
@@ -248,7 +248,7 @@ extension Drive {
             let t = seconds.truncatingRemainder(dividingBy: loop.duration) / loop.duration
             return pictures[times.lastIndex { $0 <= t } ?? 0]
         }
-        expect((1...5).allSatisfy { at(15 * Double($0) + 0.27) === at(0.27) }, "even after a minute only the breathing repeats")
+        expect((1...5).allSatisfy { at(Resting.length * Double($0) + 0.27) === at(0.27) }, "and only the breathing repeats")
         guard let file = prefs.poses["christmas.rest"] else { return expect(false, "a resting sheet") }
         let fitting = Outfit.Fitting(idle: home.appending(path: "still.png"), festive: home.appending(path: file))
         for scale in [1.0, 2] {
@@ -287,7 +287,7 @@ extension Drive {
             print("    stage \(stage.frame), balloon \(balloon.frame)")
         }
         await window.performance?.value
-        expect(ContinuousClock.now - start <= .seconds(3.4) && !window.isPerforming && icon.art === dressed && !icon.isAway && abs((dressed.animation(forKey: "frames")?.duration ?? 0) - 15) < 0.01, "back to breathing in the outfit within 3.4 seconds")
+        expect(ContinuousClock.now - start <= .seconds(3.4) && !window.isPerforming && icon.art === dressed && !icon.isAway && abs((dressed.animation(forKey: "frames")?.duration ?? 0) - Resting.length) < 0.01, "back to breathing in the outfit within 3.4 seconds")
         clear()
         controller.announce([store.happen("Delivered", .good), store.happen("Signed for", .good)])
         await gesture("good news together gets one gesture")

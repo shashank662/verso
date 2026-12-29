@@ -58,8 +58,32 @@ struct RestingTests {
         #expect((1.7...1.9).contains(farthest) && (1.4...1.6).contains(highest))
     }
 
+    /// Never two within two seconds, also where the minute starts over, and never the same minute twice.
+    @Test func blinksWhenChanceHasIt() {
+        var gaps: [Double] = [], minutes: Set<[Resting.Moment]> = []
+        for seed in 0..<60 as Range<UInt64> {
+            var dice = Dice(seed: seed)
+            let moments = Resting.moments(using: &dice), count = moments.count
+            minutes.insert(moments)
+            #expect(Double(count) == Resting.length * Resting.rate && moments[0].eyes == 0 && moments[count - 1].eyes == 0)
+            let starts = moments.indices.filter { moments[$0].eyes == 1 && moments[($0 + count - 1) % count].eyes == 0 }
+            for (n, start) in starts.enumerated() {
+                #expect(moments[start..<start + 5].map(\.eyes) == [1, 2, 2, 1, 1] && Set(moments[start..<start + 5].map(\.air)).count == 1)
+                let next = n + 1 < starts.count ? starts[n + 1] : starts[0] + count
+                gaps.append(Double(next - start - 5) / Resting.rate)
+            }
+            #expect((6...20).contains(starts.count), "\(starts.count) in a minute")
+        }
+        #expect(minutes.count == 60)
+        #expect(gaps.min()! >= Resting.open && gaps.max()! < 15, "\(gaps.min()!) to \(gaps.max()!)")
+        // Some soon after the last one, some late. Most come at the next breath.
+        let sorted = gaps.sorted()
+        #expect(sorted[sorted.count / 10] < 3.2 && sorted[sorted.count * 9 / 10] > 6, "no fixed beat")
+    }
+
     @Test func rhythm() throws {
-        let air = Resting.moments.map(\.air), breaths = air.split(separator: 0)
+        var dice = Dice(seed: 1)
+        let air = Resting.moments(using: &dice).map(\.air), breaths = air.split(separator: 0)
         #expect(air.first == 0 && air.last == 0)
         #expect(zip(air, air.dropFirst()).allSatisfy { abs($0 - $1) <= 1 })
         #expect((12...14).contains(Double(breaths.count) * 60 * Resting.rate / Double(air.count)))

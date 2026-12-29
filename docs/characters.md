@@ -1,6 +1,6 @@
 # Characters
 
-Verso comes with a spider. The [build with more characters](../README.md#to-build-it-yourself) also includes 15 looks. Right-click the figure and pick one under **Character**. A usable folder on your Mac takes precedence over a bundled look with the same name. Removing an imported copy makes the default available again.
+Verso comes with a spider, and [others can move in](../README.md#more-characters). Right-click the figure and pick one under **Character**.
 
 Verso mirrors characters from sheets on the right half of the screen so they look towards the middle. Leave text out of the pictures or it will read backwards. If your character was drawn facing left, click **Turn around** under **Icon** in Settings.
 
@@ -9,7 +9,7 @@ Verso mirrors characters from sheets on the right half of the screen so they loo
 In Settings, choose the first theme to follow the figure, or use its menu to keep one character’s colours. Verso takes them from the resting picture unless you put a `character.json` beside the sheets (also accepted above a `sheets/` folder).
 
 ```json
-{ "colours": { "ground": "#3B0D0D", "accent": "#F2C02A" }, "farewell": "flare", "carry": "suit" }
+{ "colours": { "ground": "#2F4A3C", "accent": "#8FD19E" }, "farewell": "leaf", "carry": "suit" }
 ```
 
 Every field is optional. Use six hex digits per colour. Missing or invalid fields take their defaults from [Characters.json](../Support/Characters.json) by original name, then from the picture. Keep the file within 4 KiB. For the traces of a dismissed bubble, choose `leaf`, `flare`, `ember`, `web`, `bolt`, `goldBolt`, `blueBolt`, `ring`, `blueRing`, `wing`, `star`, `goldStar`, `chip`, `drop`, `cut` or `gem`.
@@ -32,7 +32,7 @@ Several characters to choose from? Put their folders into `~/Library/Application
 
 If a frame is off, say so: "3 again, frame 5 has a third arm". To check sheets before you use them: `swift run VersoCheck check preview "My Character/"*.png`
 
-Characters from films and games belong to somebody. What you make for your own screen is between you and the generator. Don't add such pictures to this repository or pass them on.
+Characters from films and games belong to somebody. What you make for your own screen is between you and the generator. Don't add such pictures to this repository.
 
 ## The prompt
 

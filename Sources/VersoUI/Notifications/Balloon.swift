@@ -207,7 +207,15 @@ final class Balloon: NSView {
 
     // MARK: Coming and going
 
+    /// Out of sight until it fades in.
+    func holdBack() { show(0) }
+    private func show(_ opacity: Float) {
+        CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
+        cloud.layer?.opacity = opacity
+    }
+
     func fadeIn() {
+        show(1)
         let appear = CABasicAnimation(keyPath: "opacity")
         (appear.fromValue, appear.toValue, appear.duration) = (0, 1, 0.12)
         cloud.layer?.add(appear, forKey: "appear")

@@ -148,13 +148,14 @@ private enum Moves {
     }
 
     static func blink(_ eyes: CALayer) {
-        var values = [1.0], times = [0.0]
-        // Irregular, with one double blink.
-        for start in [2.1, 5.9, 6.3, 11.2, 14.6, 19.8] {
+        // A minute of it, as for everybody else. The window server repeats that by itself.
+        var values = [1.0], times = [0.0], start = Resting.open
+        while start < 58 {
             values += [1, 0.09, 0.09, 1]
             times += [start, start + 0.08, start + 0.12, start + 0.24]
+            start += 0.24 + .random(in: Resting.open...Resting.mostOpen)
         }
-        forever(keyframes(.tall, values + [1], at: times + [23]), eyes)
+        forever(keyframes(.tall, values + [1], at: times + [times.last! + Resting.open]), eyes)
     }
 
     /// Every value is an extreme, reached and left softly.

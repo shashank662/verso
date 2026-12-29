@@ -25,6 +25,10 @@ To **update**, download it again, quit Verso, drag in the new copy and choose **
 
 If you built Verso yourself before, run `./build.sh uninstall` first, or you will have two. Your data stays.
 
+### More characters
+
+Verso comes with a spider. [Making your own character](docs/characters.md) takes a prompt and no code. Folders with characters go into `~/Library/Application Support/Verso/Characters/`, and then they are listed under **Settings → Character**.
+
 ### To build it yourself
 
 You need macOS 26 or later, and either Apple's Command Line Tools or Xcode, 26 or later. If `git` works in your terminal, you have one of them. If not, run `xcode-select --install` first.
@@ -36,10 +40,6 @@ cd verso
 ```
 
 If anything is missing, it says what and how to get it. A minute or two later Verso is on your screen, and the app in `~/Applications`.
-
-**More characters.** The download comes with a spider. For the 15 extra looks, use `./build.sh install --characters` in place of the last command. You need [GitHub CLI](https://cli.github.com), signed in. The first build downloads about 901 MiB from the `characters-v4` release. It checks the archive against [the pinned checksum](Support/Characters.sha256) before putting the pictures inside the signed app. Later builds reuse the archive offline. For an offline first build, place the release file at `build/Verso-Characters-v4.zip` yourself.
-
-Choose a figure under **Settings → Character**. Personal folders take priority and saved characters keep their own pictures. The download contains 46 pictures for each look: one at rest and 45 moves. The app never needs a GitHub login to play them. A build without the archive or flag keeps the built-in spider and any characters on your Mac.
 
 | | |
 |---|---|
@@ -226,7 +226,7 @@ Your codes for Pushover and the key are kept in the login Keychain, like the tok
 
 **On the lock screen.** Switch it on in Settings, under Icon, and he stays where you put him when you lock your Mac. Only the figure shows. Nothing you wrote down or heard about goes with him. macOS has no official way to do this, so a later version may take it away again. Then he simply isn’t there.
 
-**Animations.** Every occasion can have its own: a bug fixed, a reminder ringing, each kind of watch, and so on. Settings, Animations has a slot for each. It takes an animation, a still picture, or a sprite sheet on plain green, blue or magenta. Verso finds the grid, removes the backdrop, evens out small wobbles, and keeps the figure the same size in all of them. An idle sheet becomes a figure that takes three quiet breaths in fifteen seconds. The chest fills, the shoulders follow and the head barely moves. On Macs that support it, seven drawings are enough for a smooth move. Your Mac draws the pictures in between for next time. "Copy one prompt for all of them" gives you the text for an image generator, which is also in [Support/animation-prompts.md](Support/animation-prompts.md). Without an animation, the figure makes a small hop.
+**Animations.** Every occasion can have its own: a bug fixed, a reminder ringing, each kind of watch, and so on. Settings, Animations has a slot for each. It takes an animation, a still picture, or a sprite sheet on plain green, blue or magenta. Verso finds the grid, removes the backdrop, evens out small wobbles, and keeps the figure the same size in all of them. An idle sheet becomes a figure that takes three quiet breaths in fifteen seconds and blinks when chance has it, never twice within two seconds. The chest fills, the shoulders follow and the head barely moves. On Macs that support it, seven drawings are enough for a smooth move. Your Mac draws the pictures in between for next time. "Copy one prompt for all of them" gives you the text for an image generator, which is also in [Support/animation-prompts.md](Support/animation-prompts.md). Without an animation, the figure makes a small hop.
 
 **Theme.** The colours follow your character to start with. In Settings, open the menu on the first theme to keep one character’s colours even when you switch figures. Or choose Tokyo Night, Catppuccin, Rosé Pine, Flexoki, Kanagawa, Everforest and Verso's own, each light and dark. Windows follow the Liquid Glass slider in System Settings, Appearance, also while they are open. Or set your own opacity, down to clear glass. It changes what is behind the words, never the colours of the theme.
 
@@ -278,7 +278,7 @@ If the database is damaged, Verso keeps the damaged file and tries to rebuild th
 
 ### Why it is light
 
-- The figure's animation is handed to the window server once. Verso's own process sleeps while it plays. At rest that is about twenty small pictures (1 MB), shown at 20 frames a second.
+- The figure's animation is handed to the window server once. Verso's own process sleeps while it plays. At rest that is up to 26 small pictures (about 1 MB), shown at 20 frames a second.
 - Whatever slides, glides or springs runs in step with the screen, up to 120 times a second, and for exactly as long as it moves.
 - A window that changes its size lays out its content once, for the final size. It is built when opened and released soon after closing.
 - One timer covers the whole app and lines up with other wake-ups. File changes and script events come from the kernel, so nothing polls for them.
@@ -297,4 +297,4 @@ Theme palettes, each under its own open licence: [Catppuccin](https://github.com
 
 ## Licence
 
-The code uses the [MIT licence](LICENSE). What comes from others is listed under Credits. Your own pictures stay with your data. The pictures in the character pack belong to their owners. They are distributed separately and are not under the code licence.
+The code uses the [MIT licence](LICENSE). What comes from others is listed under Credits. Your own pictures stay with your data.

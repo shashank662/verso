@@ -25,8 +25,11 @@ enum ClipPosition: String, CaseIterable, Codable {
         }
     }
 
+    /// Room for about fifteen rows, one more than Page Down goes, and for enough of a long line to tell it from the next one.
+    static let size = CGSize(width: 440, height: 520)
+
     func frame(pointer: CGPoint, in screen: CGRect, last: CGPoint?) -> CGRect {
-        let size = CGSize(width: min(360, screen.width), height: min(420, screen.height))
+        let size = CGSize(width: min(Self.size.width, screen.width), height: min(Self.size.height, screen.height))
         let middle = CGPoint(x: screen.midX - size.width / 2, y: screen.midY - size.height / 2)
         let point = CGPoint(x: pointer.x - 24, y: pointer.y - size.height + 23)
         let origin = self == .last ? last ?? middle : self == .pointer ? point : middle
@@ -166,8 +169,7 @@ final class ClipWindow {
     /// Warm the hosting view once when capture starts. No search or clipboard data until the key is pressed.
     func prepare() {
         guard !open, panel?.surface == nil, desk.present(), desk.watch.state == .watching else { return }
-        let size = CGSize(width: 360, height: 420)
-        let window = makePanel(size)
+        let window = makePanel(ClipPosition.size)
         window.contentView?.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
     }
@@ -414,8 +416,8 @@ final class ClipWindow {
         let step: Int? = switch code {
         case kVK_UpArrow: -1
         case kVK_DownArrow: 1
-        case kVK_PageUp: -9
-        case kVK_PageDown: 9
+        case kVK_PageUp: -14
+        case kVK_PageDown: 14
         case kVK_Home: -rows.count
         case kVK_End: rows.count
         default: mods == .control ? (character == "n" ? 1 : character == "p" ? -1 : nil) : nil

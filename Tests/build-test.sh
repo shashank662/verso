@@ -260,19 +260,8 @@ found=$(grep -rnE '^[^/]*(@(Entry|Animatable|AnimatableIgnored|Previewable|Model
 output=$found code=0
 check "the sources do without macros whose plug-in only comes with Xcode" '[[ -z $found ]]'
 
-fresh "private character release"
-archive=Verso-Characters-v4.zip
-standIn gh 'cp "$FAKE/pack.zip" "${@[-1]}"'
-mkdir -p "$fake/Robin Red"
-print artwork > "$fake/Robin Red/idle.png"
-(cd "$fake" && zip -q pack.zip "Robin Red/idle.png")
-print -r -- "$(shasum -a 256 < "$fake/pack.zip" | cut -d ' ' -f 1)  $archive" > "$source/Support/Characters.sha256"
-run install --characters
-check "an explicit request fetches the pinned private release" '(( code == 0 )) && [[ $calls == *"gh release download characters-v4 --repo github.com/shashank662/verso --pattern $archive --output build/.verso-build."*"/$archive"* ]]'
-check "the signed app contains the pictures without writing to personal data" 'isInstalled && [[ -f "$app/Contents/Resources/Characters/Robin Red/idle.png" && ! -e "$data" ]]'
-run
-check "later builds use the verified local copy offline" '(( code == 0 )) && [[ $calls != *"gh release"* && -f "$source/build/Verso.app/Contents/Resources/Characters/Robin Red/idle.png" ]]'
-part="a disk to share"
+fresh "a disk to share"
+run install
 disk=$source/build/Verso-1.0.dmg
 stage=$fake/staged
 resources=$stage/Verso.app/Contents/Resources
@@ -295,7 +284,6 @@ standIn hdiutil '
     [[ ! -e $FAKE/fail-disk ]] || exit 1
     print finished > "${@[-1]}"'
 someData; installed=$(stat -f %i "$app"); print "17 local.verso" > "$fake/runs"
-# Keep the same test after the optional defaults have been removed from the checkout.
 print '{}' > "$source/Support/Characters.private.json"
 run
 check "the regular build includes the optional file and keeps its version" '(( code == 0 )) && cmp "$source/Support/Characters.private.json" "$source/build/Verso.app/Contents/Resources/Characters.private.json" && [[ $(plutil -extract CFBundleVersion raw "$source/build/Verso.app/Contents/Info.plist") == 1 ]]'
@@ -312,7 +300,7 @@ check "only the finished image takes its place" '(( code == 0 )) && [[ $(<"$disk
 check "both programs are built for both chips" '[[ $calls == *"--arch arm64 --arch x86_64 --product Verso"*"--arch arm64 --arch x86_64 --product verso-cli"* ]]'
 check "the signed app has the commit count" '[[ $(plutil -extract CFBundleVersion raw "$stage/Verso.app/Contents/Info.plist") == 274 ]] && /usr/bin/codesign --verify --strict --deep "$stage/Verso.app"'
 check "the link, background and layout are in place" '[[ $(readlink "$stage/Applications") == /Applications ]] && cmp "$stage/.DS_Store" "$source/Support/Disk/Layout" && cmp "$stage/.background.tiff" "$source/Support/Disk/Paper.tiff"'
-check "only public defaults, even with a cached pack" '[[ ! -e "$resources/Characters" && ! -e "$resources/Characters.private.json" && -f "$source/build/$archive" && $calls != *"gh release"* ]] && cmp "$source/Support/Characters.json" "$resources/Characters.json"'
+check "only the public defaults" '[[ ! -e "$resources/Characters" && ! -e "$resources/Characters.private.json" ]] && cmp "$source/Support/Characters.json" "$resources/Characters.json"'
 check "nothing installed, quit, started or removed" '[[ $(stat -f %i "$app") == $installed && -e "$source/build/Verso.app/old" && -e "$data/verso.sqlite" && -s "$fake/runs" && $calls != *kill* && $calls != *"open "* && $calls != *security* && $calls != *launchctl* ]]'
 touch "$fake/no-git"; run dmg
 check "without Git the build number stays one" '(( code == 0 )) && [[ $(plutil -extract CFBundleVersion raw "$stage/Verso.app/Contents/Info.plist") == 1 ]]'
@@ -323,25 +311,8 @@ check "and so is a folder of that name" '(( code == 1 )) && [[ -d "$disk" && -z 
 rmdir "$disk"; print x > "$disk"
 rm "$disk" "$source/Support/Characters.private.json"; run
 check "a normal build needs no private file" '(( code == 0 )) && [[ ! -e "$source/build/Verso.app/Contents/Resources/Characters.private.json" ]]'
-run dmg --characters
-check "the pack cannot be requested with an image" '(( code == 2 )) && [[ -z $calls ]]'
-
-part="private character release"
-print damaged > "$source/build/$archive"
-run install
-check "a damaged cache leaves both working apps alone" '(( code != 0 )) && [[ $calls != *"gh release"* && -f "$source/build/Verso.app/Contents/Resources/Characters/Robin Red/idle.png" ]] && isInstalled'
-rm -f "$source/build/$archive"
-print damaged > "$fake/pack.zip"
 run --characters
-check "a bad download is never cached" '(( code != 0 )) && [[ $output == *"checksum"* && ! -e "$source/build/$archive" ]]'
-rm -f "$fake/pack.zip"
-run --characters
-check "a failed download does not silently build without characters" '(( code != 0 )) && [[ ! -e "$source/build/$archive" && -f "$source/build/Verso.app/Contents/Resources/Characters/Robin Red/idle.png" ]]'
-
-fresh "an older character pack"
-mkdir -p "$source/build"; print artwork > "$source/build/Verso-Characters-v1.zip"
-run install
-check "an older pack isn’t used, and it says how to get the new one" '(( code == 0 )) && [[ $output == *"newer character pack"*"--characters"* && $calls != *"gh release"* && ! -e "$app/Contents/Resources/Characters/Robin Red" ]] && isInstalled'
+check "the option for more characters is gone, and nothing is built instead" '(( code == 2 )) && [[ -z $calls ]]'
 
 fresh "Intel"
 standIn sysctl 'exit 1'; run
