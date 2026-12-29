@@ -49,7 +49,7 @@ The Finder layout and background are ready to copy in `Support/Disk/`. To change
 | `Sources/verso-cli` | The `verso` command |
 | `Sources/VersoCheck` | Walks through the app, takes pictures, checks sheets |
 
-[How Verso works](docs/architecture.md) has flowcharts of what happens where. Within each target, start with the feature you’re changing.
+[How Verso works](docs/architecture.md) has UML diagrams of the parts and of what happens in which order. Within each target, start with the feature you’re changing.
 
 - In `VersoCore`, `Storage` owns migrations and transactions. `Watches` handles scheduling, checking and incoming events. `Integrations` contains adapters for individual services. `Planning` covers dates, reminders and text entry.
 - In `VersoUI`, start at `Controller` for window coordination or `AppModel` for commands from the views. `Characters` handles imports and the floating figure. `Animation` handles stance, motion and playback. `Notifications` contains the speech bubble, placement and dismissal effects. The service desks live in `Desks`.

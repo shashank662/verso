@@ -1,143 +1,469 @@
 # How Verso works
 
-What the code does, and where. Start with the first chart. The others follow one thing each, from what somebody does to what they see. Change the chart when you change the way.
+UML diagrams of the code: what there is, who uses whom, and what happens in which order. Start with the components, then follow the sequence of what you want to change. Names are those in the code, with the main members only. When a change makes a diagram wrong, change the diagram too.
 
-## The parts
+| To find out | Look at |
+| --- | --- |
+| which module does what | [Components](#components) |
+| who holds whom, and what can be replaced in a test | [Classes](#classes), [What reaches outside](#what-reaches-outside), [Windows](#windows) |
+| what happens in which order | [Start](#sequence-verso-starts), [a reminder](#sequence-a-reminder), [a watch](#sequence-a-watch-notices-something), [the clipboard](#sequence-copy-and-paste), [another character](#sequence-another-character) |
+| which states there are | [Clipboard](#states-the-clipboard), [voice notes](#states-a-voice-note) |
+| what is saved | [Database](#database) |
 
-`VersoCore` keeps and works things out, and knows no windows. `VersoUI` shows them. Everything on a screen goes through `Controller`, `AppModel` or one of the desks.
+## Components
+
+`VersoCore` keeps and works things out, and knows no windows. `VersoUI` shows them.
 
 ```mermaid
-flowchart TB
-    app["Verso<br/>the app"] --> controller
-    cli["verso-cli<br/>the verso command"] -->|a file| inbox
-
-    subgraph ui["VersoUI: what you see"]
-        controller["Controller<br/>opens and closes the windows,<br/>decides what is said and when"]
-        model["AppModel<br/>what the windows show,<br/>and what a click does"]
-        views["Views<br/>SwiftUI pages"]
-        windows["Windows, Characters,<br/>Animation, Notifications<br/>figure, panel, speech bubble"]
-        desks["Desks<br/>clipboard, calendar, assistants,<br/>voice, iPhone, days off, pins"]
-        prefs["Preferences"]
+flowchart LR
+    subgraph programs["Programs"]
+        verso["«executable»<br/>Verso"]
+        cli["«executable»<br/>verso-cli"]
+        check["«executable»<br/>VersoCheck<br/>drives the windows, for tests"]
     end
-
-    subgraph core["VersoCore: no windows"]
-        engine["WatchEngine<br/>when to check what"]
-        checker["Checker<br/>one check"]
-        integrations["Integrations<br/>GitLab, GitHub, Notion, Gmail …"]
-        planning["Planning<br/>typed text, dates, reminders"]
-        store["Store and Clips<br/>everything that is saved"]
-        secrets["Secrets<br/>tokens"]
-        inbox["Inbox<br/>a folder for scripts"]
+    subgraph ui["«module» VersoUI"]
+        controller["Controller, AppModel"]
+        desks["Desks"]
+        views["Views"]
+        figure["Windows, Characters,<br/>Animation, Notifications"]
     end
-
-    controller --> model
-    controller --> windows
-    windows --> views
-    views --> model
-    model --> desks
-    model --> prefs
-    model --> planning
-    model --> engine
-    controller --> engine
-    desks --> store
-    model --> store
-    prefs --> store
-    engine --> checker --> integrations
-    engine --> store
-    engine --> secrets
-    inbox --> engine
-    store --> disk[("SQLite files")]
-    secrets --> keychain[("Keychain")]
+    subgraph core["«module» VersoCore"]
+        watches["Watches"]
+        integrations["Integrations"]
+        planning["Planning"]
+        notebook["Notebook"]
+        storage["Storage"]
+    end
+    verso --> controller
+    check --> controller
+    cli -->|a file in Inbox| watches
+    controller --> desks & figure & watches & planning & storage
+    figure --> views --> controller
+    desks --> storage & notebook & integrations
+    watches --> integrations & storage
+    storage --> sqlite[("SQLite")]
+    watches --> keychain[("Keychain")]
 ```
 
-`VersoCheck` is not in the chart. It drives the same `Controller` with throwaway data and stand-ins for everything outside.
+## Classes
 
-## Something is typed
+`Controller` coordinates. `AppModel` is what the views see. Each desk has one subject of its own. A filled diamond means: made by it, and gone with it.
 
 ```mermaid
-flowchart LR
-    type["Somebody types<br/>book a table friday 8pm"] --> parse["QuickParse<br/>what it means"]
-    parse --> hint["The line under the field"]
-    type -->|Return| model["AppModel<br/>addReminder, addIssue, addIdea"]
-    model --> store["Store"]
-    store -->|saved| page["The list shows it"]
-    store -->|it failed| keep["The words stay in the field,<br/>and Verso says so"]
-    store -->|remindersChanged| plan["Controller.planReminders<br/>the time of the next ring"]
-    plan --> timer["One timer"]
-    timer --> look["Controller.lookAtClock"]
-    look --> say["Controller.say<br/>speech bubble"]
-    plan -.->|if chosen in Settings| macos["macOS notification"]
+classDiagram
+    direction TB
+    class Controller {
+        +start()
+        +stop()
+        +showPanel(tab)
+        +say(SpeechNote)
+        +announce([Alert])
+        +perform([Pose])
+        +become(name)
+        -notes [SpeechNote]
+    }
+    class AppModel {
+        <<Observable>>
+        +tab Tab
+        +addIdea(text) Bool
+        +addReminder(Parsed) Bool
+        +addIssue(Parsed) Issue
+        +save(WatchDraft) Bool
+        +toast Toast
+    }
+    class Store {
+        <<Observable>>
+        +ideas, issues, reminders
+        +watches, alerts, chats
+        +problem String
+        +remindersChanged()
+        +watchesChanged()
+    }
+    class WatchEngine {
+        +start()
+        +checkNow(id)
+        +announce([Alert])
+        -running, at most 4
+    }
+    class Preferences {
+        <<Observable>>
+        +persona Persona
+        +usesBubble Bool
+    }
+    class Checker {
+        <<struct>>
+        +check(WatchSource) CheckResult
+    }
+    class NotebookDesk {
+        <<Observable>>
+        +receive(Copied)
+        +write(id) Written
+    }
+    class Clips {
+        <<Observable>>
+        +add() Clip
+        +list() [Clip]
+    }
+    class ClipWatch {
+        +state State
+    }
+    class ClipWindow {
+        +toggle()
+        +choose(index)
+    }
+    class PhoneDesk
+    class VoiceDesk
+    class AskDesk
+    class CalendarDesk
+    class EventBook
+    class DayOffDesk
+    class PinDesk
+
+    Controller *-- AppModel
+    Controller *-- Store
+    Controller *-- WatchEngine
+    Controller *-- Preferences
+    Controller *-- VoiceDesk
+    Controller *-- PhoneDesk
+    Controller *-- ClipWindow
+    AppModel --> Store
+    AppModel --> WatchEngine
+    AppModel --> Preferences
+    AppModel --> AskDesk
+    AppModel *-- NotebookDesk
+    AppModel *-- CalendarDesk
+    AppModel *-- EventBook
+    AppModel *-- DayOffDesk
+    AppModel *-- "0..1" PinDesk
+    EventBook --> CalendarDesk
+    NotebookDesk *-- ClipWatch
+    NotebookDesk *-- "0..1" Clips
+    NotebookDesk --> Store
+    ClipWindow --> NotebookDesk
+    Preferences --> Store
+    WatchEngine --> Store
+    WatchEngine --> Checker
 ```
 
-Files: `Planning/QuickParse.swift`, `AppModel.swift`, `Storage/Store+Tasks.swift`, `Planning/ReminderPlan.swift`, `Controller.swift` (Reminders).
+What the model can't do itself, such as closing the panel or changing the figure, it asks for through closures that `Controller.connect()` fills in.
 
-## A watch notices something
+## What reaches outside
+
+Everything that touches the world is behind a protocol. Tests and `VersoCheck` put a stand-in there, so they never use somebody's real accounts.
 
 ```mermaid
-flowchart LR
-    due["WatchEngine<br/>one timer, at most four checks at once"] --> checker["Checker"]
-    files["FileWatcher<br/>a file has changed"] --> filecheck["FileCheck<br/>what is new in it?"]
-    filecheck --> store
-    checker --> judge["WatchJudge<br/>is that news?"]
-    judge -->|no| wait["Wait for the next time.<br/>After a failure, longer"]
-    judge -->|yes| store["Store<br/>an alert"]
-    script["A script<br/>verso notify"] --> inbox["Inbox"] --> store
-    store --> announce["Controller.announce"]
-    announce --> hour{"Private, and<br/>still working hours?"}
-    hour -->|yes| later["Kept until work is over"]
-    hour -->|no| how{"Speech bubble or<br/>macOS notification?"}
-    how --> bubble["Speech bubble,<br/>and the figure acts it out"]
-    how --> macos["macOS notification"]
-    announce --> phone["PhoneDesk<br/>nobody at the Mac? iPhone, if set up"]
+classDiagram
+    direction LR
+    class Secrets {
+        <<protocol>>
+        +headers(watch, address)
+        +set(headers, watch, address)
+    }
+    class PhoneLine {
+        <<protocol>>
+        +send(PhoneMessage) PhoneOutcome
+    }
+    class MailLine {
+        <<protocol>>
+        +look(address, password) MailLook
+    }
+    class AssistantLine {
+        <<protocol>>
+        +ask(AssistantQuestion)
+        +threads(place)
+    }
+    class Notifier {
+        <<protocol>>
+        +plan([PlannedRing])
+        +post(Alert)
+    }
+    class CalendarSource {
+        <<protocol>>
+        +look(windows)
+    }
+    class EventSource {
+        <<protocol>>
+        +add(EventFields)
+        +change(Occurrence)
+        +remove(Occurrence)
+    }
+    class DayOffSource {
+        <<protocol>>
+        +read(company) DayOffReport
+    }
+    Secrets <|.. KeychainSecrets
+    Secrets <|.. MemorySecrets
+    PhoneLine <|.. Pushover
+    AssistantLine <|.. AssistantTools
+    Notifier <|.. SystemNotifier
+    CalendarSource <|-- EventSource
+    CalendarSource <|.. SystemCalendars
+    EventSource <|.. SystemCalendars
+    DayOffSource <|.. GreytHR
+    WatchEngine --> Secrets
+    PhoneDesk --> PhoneLine
+    PhoneDesk --> Secrets
+    AskDesk --> AssistantLine
+    Controller --> Notifier
+    CalendarDesk --> CalendarSource
+    DayOffDesk --> DayOffSource
+    Checker --> MailLine
 ```
 
-Files: `Watches/`, `Integrations/`, `Controller.swift` (What is still to be said), `Notifications/`, `Desks/PhoneDesk.swift`.
-
-## Something is copied
+## Windows
 
 ```mermaid
-flowchart LR
-    copy["⌘C in any app"] --> watch["ClipWatch<br/>looks once a second"]
-    watch --> private{"Marked as private,<br/>a known kind of key,<br/>or an app to leave out?"}
-    private -->|yes| nothing["Not kept"]
-    private -->|no| desk["NotebookDesk.receive"]
-    desk --> clips["Clips<br/>a database of its own"]
-    keys["⇧⌘V"] --> window["ClipWindow<br/>search and choose"]
-    clips --> window
-    window -->|Return, a click, ⌘1 to ⌘9| board["The clipboard"]
-    board --> paster["Paster<br/>⌘V into the app you were in"]
-    paster -->|not allowed, or a password field| notice["Copied. Press ⌘V yourself"]
+classDiagram
+    direction TB
+    class NSPanel
+    class FloatingPanel {
+        +fill(content)
+        +appear(place, source)
+        +leave()
+        +orderFrontRegardless()
+        shows on every space, takes the keyboard without the app
+    }
+    class IconWindow {
+        the figure
+        +icon IconView
+    }
+    class SpeechWindow {
+        the speech bubble
+    }
+    class Stage {
+        plays one animation, over the figure
+    }
+    class ClipPanel {
+        the clipboard
+    }
+    class SceneryWindow {
+        a special day
+    }
+    class Parting {
+        a bubble that leaves
+    }
+    NSPanel <|-- FloatingPanel
+    FloatingPanel <|-- IconWindow
+    FloatingPanel <|-- SpeechWindow
+    FloatingPanel <|-- Stage
+    FloatingPanel <|-- ClipPanel
+    FloatingPanel <|-- SceneryWindow
+    FloatingPanel <|-- Parting
+    IconWindow *-- "0..1" Stage
 ```
 
-An ordinary copy never goes into a password field. A pin does if somebody picks it.
+The panel, quick capture, the recorder and the setup are plain `FloatingPanel`s with a SwiftUI page in them.
 
-Files: `Desks/ClipWatch.swift`, `Notebook/PrivateCopy.swift`, `Desks/NotebookDesk.swift`, `Storage/Clips.swift`, `Windows/ClipWindow.swift`, `Desks/Paste.swift`.
-
-## A character moves in
+## Sequence: Verso starts
 
 ```mermaid
-flowchart LR
-    folder["A folder with pictures<br/>dropped on the figure, or in Characters/"] --> sheet["SpriteSheet<br/>cuts out the drawings"]
-    sheet --> imports["CharacterImports<br/>copies them into Icon/"]
-    imports --> persona["Preferences<br/>a Persona: pictures, colours, ways"]
-    persona --> controller["Controller.become"]
-    controller --> goodbye["Crossing<br/>the old one leaves"]
-    controller --> load["IconLoader and Resting<br/>breath and blinks, worked out once"]
-    load --> icon["IconWindow<br/>Core Animation repeats it"]
-    goodbye --> icon
-    moment["Something happens<br/>Controller.perform"] --> pose["Pose<br/>which animation fits"]
-    pose --> stage["Stage<br/>plays it once, over the figure"]
-    stage --> icon
+sequenceDiagram
+    participant A as VersoApp
+    participant C as Controller
+    participant S as Store
+    participant W as IconWindow
+    participant E as WatchEngine
+    A->>A: is another Verso using this data?
+    A->>C: init
+    C->>S: open the database, or restore a backup
+    A->>C: start()
+    C->>C: connect() the parts
+    C->>W: load the character and show it
+    C->>C: restoreNotes(), lookAtClock()
+    Note over C: what came due while Verso was closed
+    alt crashed several times in a row
+        C->>C: leave the watches alone and ask first
+    else
+        C->>E: start()
+    end
 ```
 
-Files: `Characters/`, `Animation/`, `Controller.swift` (The icon, Characters, Animations for occasions).
+## Sequence: a reminder
+
+```mermaid
+sequenceDiagram
+    actor P as Person
+    participant V as View
+    participant M as AppModel
+    participant S as Store
+    participant C as Controller
+    participant B as SpeechWindow
+    P->>V: "call mom tomorrow at 6", Return
+    V->>M: addReminder(QuickParse.Parsed)
+    M->>S: addReminder(title, due)
+    alt it can't be saved
+        S-->>M: nil, and problem says why
+        M-->>V: false, the words stay in the field
+    else
+        S->>C: remindersChanged()
+        C->>C: planReminders(), one timer for the next ring
+        M-->>V: true, the field is empty again
+    end
+    Note over C: tomorrow at 6
+    C->>C: lookAtClock()
+    alt Verso says it (the default)
+        C->>B: say(SpeechNote)
+        P->>B: Done, 10 minutes or 1 hour
+    else chosen in Settings
+        Note over C: macOS shows the notification it was given by planReminders()
+    end
+```
+
+## Sequence: a watch notices something
+
+```mermaid
+sequenceDiagram
+    participant E as WatchEngine
+    participant K as Secrets
+    participant H as Checker
+    participant J as WatchJudge
+    participant S as Store
+    participant C as Controller
+    participant T as PhoneDesk
+    loop when the next check is due, at most four at once
+        E->>K: headers for this watch and this address
+        E->>H: check(source), off the main actor
+        H-->>E: found, same, down or unreadable
+        E->>E: is the watch still the same as before?
+        E->>J: judge(watch, result)
+        J-->>E: the new state, and a draft if it is news
+        E->>S: record(state, draft)
+    end
+    E->>C: announce(alerts), one call for the whole pass
+    alt private, and still working hours
+        C->>C: keep it until work is over
+    else
+        C->>C: perform(pose), and the bubble or macOS says it
+    end
+    C->>T: tellPhone()
+    Note over T: only if set up, and nobody is at the Mac
+```
+
+A changed file goes from `FileWatcher` through `FileCheck` to `Store`, and a script's `verso notify` through `Inbox`. Both end in the same `announce`.
+
+## Sequence: copy and paste
+
+```mermaid
+sequenceDiagram
+    actor P as Person
+    participant O as Other app
+    participant W as ClipWatch
+    participant N as NotebookDesk
+    participant D as Clips
+    participant L as ClipWindow
+    participant X as Paster
+    P->>O: ⌘C
+    W->>W: poll(), once a second: has something been copied?
+    alt private, a key, or an app to leave out
+        W->>W: not kept
+    else
+        W->>N: receive(Copied)
+        N->>D: add()
+    end
+    P->>L: ⇧⌘V
+    L->>D: search and list
+    P->>L: choose a row
+    L->>N: write(id) to the clipboard
+    L->>L: close
+    L->>X: paste(into the app from before)
+    alt allowed, and no password field
+        X->>O: ⌘V
+    else
+        L->>P: "Copied. Press ⌘V to paste."
+    end
+```
+
+An ordinary copy never goes into a password field by itself. A pin does if somebody picks it.
+
+## Sequence: another character
+
+```mermaid
+sequenceDiagram
+    actor P as Person
+    participant C as Controller
+    participant F as Preferences
+    participant I as CharacterImports
+    participant R as Resting
+    participant W as IconWindow
+    P->>C: pick(name)
+    opt known already
+        C->>F: become(name)
+        C->>W: the old one says goodbye (Crossing)
+        C->>R: load() the breath and a minute of blinks
+        R-->>W: Core Animation repeats it by itself
+    end
+    opt new, or its pictures have changed
+        C->>I: cut out the drawings and copy them into Icon/
+        I->>F: save the Persona
+        C->>W: show the new pictures
+    end
+```
+
+## States: the clipboard
+
+`ClipWatch.State`. `refresh()` decides it again whenever one of these things changes.
+
+```mermaid
+stateDiagram-v2
+    [*] --> off
+    off --> watching: switched on, and macOS allows it
+    off --> needsPermission: macOS hasn't been asked yet
+    off --> askEveryTime: macOS asks each time
+    off --> denied: macOS says no
+    needsPermission --> watching: Always Allow
+    askEveryTime --> watching: Always Allow
+    denied --> watching: Always Allow
+    watching --> paused: Pause for an hour
+    paused --> watching: time is up, or Resume
+    watching --> off: locked, asleep or switched off
+```
+
+⇧⌘V only belongs to Verso in the state `watching`.
+
+## States: a voice note
+
+`VoiceDesk.State`
+
+```mermaid
+stateDiagram-v2
+    [*] --> idle
+    idle --> starting: start()
+    starting --> idle: cancel()
+    starting --> blocked: no microphone allowed
+    starting --> recording: the microphone runs
+    starting --> failed: it can't start
+    recording --> idle: finished and saved, or cancelled
+    recording --> failed: interrupted, and what was said is kept if possible
+    blocked --> idle: dismissProblem()
+    failed --> idle: dismissProblem()
+```
+
+## Database
+
+`verso.sqlite`, without the notebook. Copies have a file of their own, `Clipboard/clips.sqlite`.
+
+```mermaid
+erDiagram
+    projects ||--o{ columns : has
+    projects ||--o{ issues : has
+    columns ||--o{ issues : holds
+    issues ||--o{ steps : "is made of"
+    issues ||--o{ activity : "remembers"
+    issues |o--o{ reminders : "may ring"
+    watches ||--o| watch_texts : "last text"
+    watches ||--o{ samples : "numbers over time"
+    watches |o--o{ alerts : noticed
+    chats ||--o{ messages : contains
+    ideas
+    history
+    settings
+```
+
+A change to the tables is a new step at the end of `Storage/Schema.swift`. Older databases still have to open.
 
 ## Who may do what
 
-These hold the parts together. A change that breaks one needs a good reason.
-
 - **`VersoCore` never imports AppKit or SwiftUI.** What needs a window belongs in `VersoUI`.
 - **Views draw, the model decides.** A view may hand a finished edit straight to `Store`. As soon as something has to be decided, it goes through `AppModel` or a desk.
-- **`Controller` decides which windows are open** and what is said. A page asks for it through a closure on `AppModel`. Only what belongs to one window opens from there, such as the notice of the clipboard window.
+- **`Controller` decides which windows are open** and what is said. Only what belongs to one window opens from there, such as the notice of the clipboard window.
 - **`Store`, `AppModel`, the desks and the windows live on the main actor.** Network, decoding and drawing happen elsewhere, and what comes back is checked: is it still wanted, is it still the newest?
-- **What reaches outside can be replaced**: `Secrets`, `Checker`, `PhoneLine`, `MailLine`, `AssistantLine`, `CalendarSource`, `DayOffSource`, `Notifier`, the pasteboard. That is how `VersoCheck` and the tests leave the real ones alone.

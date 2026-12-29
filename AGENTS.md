@@ -51,7 +51,7 @@ GitHub is no place to try things out. When a run fails, find the cause here, loo
 | `Sources/VersoCheck` | Drives the windows and checks what happens. Also the tools for sheets |
 | `Tests` | `VersoLogicTests` and `VersoStorageTests` need no window. `VersoIconTests` has everything that uses `VersoUI` |
 
-- `CONTRIBUTING.md` says more about each folder, and `docs/architecture.md` shows in flowcharts how things go from one part to the next. Change the chart when you change the way.
+- `CONTRIBUTING.md` says more about each folder, and `docs/architecture.md` has UML diagrams of the parts and the order of events. Change the diagram when you change the way.
 - A setting is a property in `Preferences.swift`: saved in `didSet`, read with a default in `init`, no migration. Its row is in `Views/SettingsView.swift`. The notebook keeps its own in `NotebookDesk.Options`, with rows in `Views/NotebookSettings.swift`.
 - The clipboard has two faces: the window (`Windows/ClipWindow.swift`, `Views/ClipWindowView.swift`, journey `clipwindow`) and the page in the notebook (`Views/ClipboardView.swift`, journey `notebook`). Both use `NotebookDesk` and `Clips`.
 
