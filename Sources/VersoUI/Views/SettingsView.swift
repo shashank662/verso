@@ -152,8 +152,8 @@ struct SettingsView: View {
                             FilterChip(title: SettingWords.macOS, isOn: !prefs.usesBubble) { prefs.usesBubble = false; model.askToNotify() }
                         }
                         if prefs.usesBubble {
-                            row("Also on the lock screen", note: "Only while your Mac is locked. Choose in System Settings whether macOS shows the words.") {
-                                Toggle("Also on the lock screen", isOn: $prefs.tellsWhenLocked).labelsHidden().toggleStyle(SwitchStyle())
+                            row("Also while locked", note: "As a notification on the lock screen, until you unlock. System Settings decides whether the words show there.") {
+                                Toggle("Also while locked", isOn: $prefs.tellsWhenLocked).labelsHidden().toggleStyle(SwitchStyle())
                                     .onChange(of: prefs.tellsWhenLocked) { _, on in if on { model.askToNotify() } }
                             }
                         }

@@ -190,71 +190,111 @@ extension Drive {
         expect(again.prefs.staysWhenLocked && again.store.setting("icon.locked") == "1", "the switch stays on across a restart")
         again.stop()
     }
+    /// While the Mac is locked, the lock screen shows just what is waiting right now.
     private static func lockedNotes() async throws {
         let controller = try await makeController(demo: false), prefs = controller.prefs, store = controller.store
         defer { finish(controller) }
         guard let notifier = controller.notifier as? FakeNotifier else { return expect(false, "a stand-in for macOS") }
+        func shown() -> [String] { notifier.locked.map(\.title) }
+        func alert(_ title: String, _ body: String, from watch: Int) -> Alert? { store.record(watch, state: WatchState(), draft: AlertDraft(title: title, body: body, link: "")) }
         prefs.usesBubble = true
         prefs.wrapsUp = false
         controller.start()
         await controller.refreshPermission()
         controller.lockChanged(true)
-        let off = SpeechNote(title: "Off")
-        controller.say(off)
-        expect(!prefs.tellsWhenLocked && notifier.locked.isEmpty, "nothing on the lock screen by default")
-        controller.dismiss(off)
+        controller.say(SpeechNote(title: "Off"))
+        expect(!prefs.tellsWhenLocked && shown().isEmpty, "nothing on the lock screen by default")
+        controller.lockChanged(false)
         prefs.tellsWhenLocked = true
+        controller.lockChanged(true)
+        expect(shown().isEmpty, "what was in sight before isn’t told again")
+        controller.notes.forEach(controller.dismiss)
         var sounds: [String] = []
         controller.playSound = { sounds.append($0) }
-        let watch = store.addWatch(name: "Build", source: .hook(key: "build"), rule: .everything, paused: true) ?? 0
-        guard let alert = store.record(watch, state: WatchState(), draft: AlertDraft(title: "Build done", body: "All clear", link: "")) else { return expect(false, "an alert") }
-        controller.announce([alert])
-        let later = Date.now.addingTimeInterval(120)
-        store.addReminder(title: "Call Anna", due: Due(later, hasTime: true, calendar: store.calendar), notes: "Ask about lunch")
+
+        let build = store.addWatch(name: "Build", source: .hook(key: "build"), rule: .everything, paused: true) ?? 0
+        guard let done = alert("Build done", "All clear", from: build) else { return expect(false, "an alert") }
+        controller.announce([done])
+        /// Every look at the clock is some minutes after the one before.
+        func at(_ minutes: Double) -> Date { Date.now.addingTimeInterval(minutes * 60) }
+        func due(_ minutes: Double) -> Due { Due(at(minutes), hasTime: true, calendar: store.calendar) }
+        let later = at(5)
+        let anna = store.addReminder(title: "Call Anna", due: due(4), notes: "Ask about lunch") ?? 0
         controller.lookAtClock(now: later)
         controller.lookAtClock(now: later)
-        expect(notifier.locked.map(\.title) == ["Build done", "Call Anna"] && notifier.locked.map(\.body) == ["All clear", "Ask about lunch"], "one copy of each, with the words from the bubble")
-        expect(sounds.isEmpty && notifier.locked.allSatisfy(\.sound), "only macOS makes the sound")
-        let passing = SpeechNote(title: "Saved", lasts: 3)
-        controller.say(passing)
-        expect(notifier.locked.count == 2, "passing remarks stay on the desktop")
-        controller.dismiss(passing)
+        expect(shown() == ["Build done", "Call Anna"] && notifier.locked.map(\.body) == ["All clear", "Ask about lunch"] && notifier.lockedNews == 2, "one copy of each, with the words from the bubble")
+        expect(sounds == ["Pop", "Glass"], "with Verso’s own sound, once each", "\(sounds)")
+        controller.say(SpeechNote(title: "Saved", lasts: 3))
+        expect(shown().count == 2, "passing remarks stay on the desktop")
+        // Ticked off on the iPhone or by a script.
+        store.completeReminder(anna)
+        await eventually("what is dealt with elsewhere goes from there too") { shown() == ["Build done"] }
+        let three = (1...4).compactMap { store.addReminder(title: "Thing \($0)", due: due(9)) }
+        sounds = []
+        controller.lookAtClock(now: at(10))
+        expect(shown().last == "4 reminders are due" && sounds == ["Glass"], "several at once are one, with one sound", "\(shown()) \(sounds)")
+        let words = notifier.locked.last?.body
+        store.completeReminder(three[0])
+        await eventually("and its words follow") { shown().last == "3 reminders are due" && notifier.locked.last?.body != words && shown().count == 2 }
+        three.dropFirst().forEach { store.completeReminder($0) }
+        await eventually("(done)") { shown() == ["Build done"] }
+
         controller.model.calendars.chosen = .work
         let mailbox = store.addWatch(name: "Mail", source: .mail(address: "anna@gmail.com", picks: MailPicks(profile: .personal)), rule: .everything, paused: true) ?? 0
-        guard let letter = store.record(mailbox, state: WatchState(), draft: AlertDraft(title: "Mum", body: "Call me", link: "https://mail.google.com/mail/")) else { return expect(false, "a letter") }
+        guard let letter = alert("Mum", "Call me", from: mailbox) else { return expect(false, "a letter") }
         controller.announce([letter])
-        expect(controller.model.isHeldBack(letter) && notifier.locked.count == 2, "no private mail at work")
+        expect(controller.model.isHeldBack(letter) && shown() == ["Build done"], "no private mail during work")
         controller.model.calendars.chosen = .personal
-        await eventually("private mail gets its turn while locked") { notifier.locked.last?.title == "Mum" }
-        controller.lookAtClock(now: later)
-        expect(notifier.locked.count == 3, "the next look does not repeat the letter")
+        await eventually("it gets its turn after work, still locked") { shown() == ["Build done", "Mum"] }
+        controller.model.calendars.chosen = .work
+        await eventually("and is taken away again when work begins") { shown() == ["Build done"] }
+        controller.model.calendars.chosen = .personal
+        await eventually("(after work)") { shown().contains("Mum") }
+
+        controller.sleep()
+        expect(shown() == ["Build done", "Mum"], "they are still there for whoever opens the lid")
+        // A new day or a changed clock can be reported before the Mac has said that it is awake.
+        store.addReminder(title: "While asleep", due: due(14))
+        controller.lookAtClock(now: at(15))
+        expect(shown().contains("While asleep"), "what comes due during sleep is there as well")
+        controller.wake()
         controller.lockChanged(false)
-        expect(notifier.locked.isEmpty && controller.bubble?.isVisible == true && controller.notes.first?.title == "Build done", "unlocking leaves the original bubble")
+        expect(shown().isEmpty && controller.notes.contains { $0.title == "Mum" } && controller.bubble?.isVisible == true, "unlocking takes them away and leaves the bubble")
         controller.say(SpeechNote(title: "At the desk"))
-        expect(notifier.locked.isEmpty, "no copies while unlocked")
+        expect(shown().isEmpty, "no copies while somebody can see him")
+
+        // The lid closes before macOS says that the Mac is locked.
+        controller.sleep()
+        store.addReminder(title: "Lid closed", due: due(19))
+        controller.isScreenLocked = { true }
+        controller.wake()
+        controller.lookAtClock(now: at(20))
         controller.lockChanged(true)
+        expect(shown() == ["Lid closed"], "a lock that is reported late loses nothing", "\(shown())")
+
         prefs.usesBubble = false
         controller.say(SpeechNote(title: "macOS already tells me"))
-        expect(notifier.locked.isEmpty, "no extra copy when macOS tells you")
+        expect(shown().isEmpty, "no extra copy when macOS tells you anyway")
         prefs.usesBubble = true
         notifier.allowed = false
         await controller.refreshPermission()
         controller.say(SpeechNote(title: "No permission"))
-        expect(notifier.locked.isEmpty, "no copies without permission")
+        expect(shown().isEmpty, "none without permission")
         notifier.allowed = true
         await controller.refreshPermission()
-        controller.say(SpeechNote(title: "Before sleep"))
-        expect(notifier.locked.count == 1, "new notes return with permission")
-        controller.sleep()
-        expect(notifier.locked.count == 1, "they are still there for whoever opens the lid")
-        controller.wake()
-        controller.lockChanged(false)
-        expect(notifier.locked.isEmpty, "until the Mac is unlocked")
-        controller.lockChanged(true)
-        controller.say(SpeechNote(title: "Before quitting"))
-        expect(notifier.locked.count == 1, "and it goes on after waking")
+        expect(shown().contains("No permission"), "and everything that is waiting once there is one")
+        let home = store.home
         controller.stop()
-        expect(notifier.locked.isEmpty, "quitting clears lock screen notifications")
+        expect(shown().isEmpty, "quitting leaves nothing behind")
+
+        // Verso is started again, by macOS after a crash for example, and the Mac is still locked.
+        let again = try await makeController(demo: false, at: home)
+        defer { finish(again) }
+        guard let next = again.notifier as? FakeNotifier else { return expect(false, "(a stand-in)") }
+        again.isScreenLocked = { true }
+        again.start()
+        await again.refreshPermission()
+        await eventually("after a restart while locked it all comes back") { next.locked.contains { $0.title == "Mum" } && next.locked.contains { $0.title == "Lid closed" } }
     }
 
     private static func interruptedDrags() async throws {
