@@ -1590,6 +1590,7 @@ public final class Controller {
         for i in notes.indices { notes[i].isAside = true }
         if let capture, capture.isOpen { model.saveDrafts(); capture.leave() }
         panelRelease?.cancel()
+        if panel?.isLost == true { releasePanel() }
         let window = panel ?? makePanel()
         panel = window
         model.focusRequest += 1
@@ -1747,6 +1748,7 @@ public final class Controller {
         // Starts as an idea, unless something half-written is waiting to be finished.
         model.prepareCapture(kind)
         guard model.captureKinds.contains(model.captureKind) else { showPanel(settings: true); return }
+        if let capture, capture.isLost { capture.empty(); self.capture = nil }
         let window = capture ?? {
             let window = FloatingPanel(size: CGSize(width: 440, height: 130))
             window.onCancel = { [weak self] in self?.closeCapture() }
@@ -1783,6 +1785,7 @@ public final class Controller {
             showNote()
             return
         }
+        if let pill, pill.isLost { pill.empty(); self.pill = nil }
         if pill == nil {
             let window = FloatingPanel(size: CGSize(width: 340, height: 48))
             window.takesKeys = false
@@ -1839,6 +1842,7 @@ public final class Controller {
         showWelcome(isSettingUp && isFree && next == nil)
         guard let note = next, isFree else { hideBubble(); return }
         model.notesWaiting = open.count - 1
+        if let bubble, bubble.isLost { bubble.empty(); self.bubble = nil }
         let window = bubble ?? SpeechWindow(), isAnother = showing != note
         bubble = window
         if window.isVisible, let showing, showing == note, showing.title == note.title, showing.text == note.text, showing.details == note.details { fitBubble(); readIfNeeded(note); return }

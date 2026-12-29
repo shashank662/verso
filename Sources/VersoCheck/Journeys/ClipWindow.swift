@@ -237,13 +237,21 @@ extension Drive {
         controller.toggleClipboard()
         await hands.escapeKey()
         expect(!panel.isVisible, "Escape closes")
+        // An app went full screen in the meantime, and macOS left the hidden windows out of its space.
+        if await Spaces.leaveOut(panel) {
+            expect(panel.isLost, "a window that would open out of sight is noticed")
+            controller.toggleClipboard()
+            expect(picker.panel !== panel && picker.panel?.isVisible == true && picker.panel?.isOnActiveSpace == true && !panel.isVisible, "and a new one opens where somebody can see it")
+            controller.toggleClipboard()
+            expect(picker.panel?.isVisible == false && picker.panel?.isLost == false, "which is used again")
+        } else { print("    macOS has no way to leave a window out of a space, so that part is left out") }
         for pin in try store.pins() { try store.delete(pin.id) }
         try await clips.clear()
         controller.toggleClipboard()
         await eventually("empty clipboard") { picker.loaded == "" && picker.rows.isEmpty }
         try await look("empty")
         controller.toggleClipboard()
-        expect(!panel.isVisible, "second press closes")
+        expect(picker.panel?.isVisible == false, "second press closes")
         desk.pause()
         expect(controller.activeShortcuts["clipboard"] == nil, "pause gives the key back")
         desk.change { $0.enabled = false }

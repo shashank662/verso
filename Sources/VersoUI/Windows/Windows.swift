@@ -39,6 +39,10 @@ class FloatingPanel: NSPanel {
         animationBehavior = .none
     }
 
+    /// When an app goes full screen while a window is hidden, macOS can leave the window out of that space. Opening it again
+    /// doesn’t help, and it only shows elsewhere. A new window shows everywhere.
+    var isLost: Bool { !isVisible && windowNumber > 0 && !isOnActiveSpace }
+
     // MARK: What it shows
 
     private(set) var surface: Surface?

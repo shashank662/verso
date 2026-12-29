@@ -228,6 +228,7 @@ final class ClipWindow {
         guard let screen = previous ?? NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main else { return }
         begin()
         guard open else { return }
+        if let panel, panel.isLost { panel.empty(); self.panel = nil }
         let frame = position.frame(pointer: point, in: screen.visibleFrame, last: saved)
         let window = makePanel(frame.size)
         command = !testing && NSEvent.modifierFlags.contains(.command)
