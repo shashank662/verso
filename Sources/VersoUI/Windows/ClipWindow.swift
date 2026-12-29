@@ -25,8 +25,11 @@ enum ClipPosition: String, CaseIterable, Codable {
         }
     }
 
+    /// Room for about fifteen rows, and for enough of a long line to tell it from the next one.
+    static let size = CGSize(width: 440, height: 520)
+
     func frame(pointer: CGPoint, in screen: CGRect, last: CGPoint?) -> CGRect {
-        let size = CGSize(width: min(360, screen.width), height: min(420, screen.height))
+        let size = CGSize(width: min(Self.size.width, screen.width), height: min(Self.size.height, screen.height))
         let middle = CGPoint(x: screen.midX - size.width / 2, y: screen.midY - size.height / 2)
         let point = CGPoint(x: pointer.x - 24, y: pointer.y - size.height + 23)
         let origin = self == .last ? last ?? middle : self == .pointer ? point : middle
@@ -166,8 +169,7 @@ final class ClipWindow {
     /// Warm the hosting view once when capture starts. No search or clipboard data until the key is pressed.
     func prepare() {
         guard !open, panel?.surface == nil, desk.present(), desk.watch.state == .watching else { return }
-        let size = CGSize(width: 360, height: 420)
-        let window = makePanel(size)
+        let window = makePanel(ClipPosition.size)
         window.contentView?.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
     }

@@ -67,7 +67,7 @@ extension Drive {
             for side in ["light", "dark"] {
                 controller.prefs.appearance = side == "dark" ? .dark : .light
                 await pause(180)
-                try clipboardPictures(window ?? panel, folder: folder, name: name + "-" + side)
+                try clipboardPictures(window ?? picker.panel ?? panel, folder: folder, name: name + "-" + side)
             }
         }
         panel.displayIfNeeded()
