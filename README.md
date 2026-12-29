@@ -123,6 +123,8 @@ Switch on **Tasks have a person** in Settings, and a task can say who is on it: 
 
 The figure says alerts and reminders itself, with no more noise than a short sound, which you can switch off. What it says stays until you answer, also through a restart. Good news leaves by itself after a while, but only if somebody was at the Mac to read it. When several things wait, Clear all puts them away at once: alerts stay in their list, reminders stay open. If you would rather have macOS notifications, choose them in Settings.
 
+Turn on **Also on the lock screen** to get macOS notifications while your Mac is locked. System Settings controls whether the words show there, and when you unlock, the notifications go away and the bubble stays.
+
 Drag a speech bubble to put it somewhere comfortable. Verso remembers its position relative to the figure, even after a restart. Double-click the title to restore automatic placement. Animated figures leave room overhead by putting the bubble beside them when there’s space. A quick flick dismisses it. The last traces fade like leaves, sparks or little shapes that depend on the character. Reduce Motion skips this effect.
 
 On weekdays at 7 pm, unless you have the day or the afternoon off, it asks whether you are logging out and lists what is still open, ready to tick. It says nothing when everything is closed out, or while the Mac is asleep or locked. Time and switch are in Settings.
@@ -224,7 +226,7 @@ Your codes for Pushover and the key are kept in the login Keychain, like the tok
 
 **Picture.** Any picture or animation works too: GIF, WebP, APNG, HEIC, PNG, JPEG, SVG or PDF. In Settings you can take its background away, cut it to a circle, or give it a cartoon finish.
 
-**On the lock screen.** Switch it on in Settings, under Icon, and he stays where you put him when you lock your Mac. Only the figure shows. Nothing you wrote down or heard about goes with him. macOS has no official way to do this, so a later version may take it away again. Then he simply isn’t there.
+**On the lock screen.** Switch it on in Settings, under Icon, and he stays where you put him when you lock your Mac. The figure brings no badge or speech bubble with him. Lock screen notifications have their own switch under Alerts and reminders. macOS has no official way to do this, so a later version may take it away again. Then he simply isn’t there.
 
 **Animations.** Every occasion can have its own: a bug fixed, a reminder ringing, each kind of watch, and so on. Settings, Animations has a slot for each. It takes an animation, a still picture, or a sprite sheet on plain green, blue or magenta. Verso finds the grid, removes the backdrop, evens out small wobbles, and keeps the figure the same size in all of them. An idle sheet becomes a figure that takes three quiet breaths in fifteen seconds and blinks when chance has it, never twice within two seconds. The chest fills, the shoulders follow and the head barely moves. On Macs that support it, seven drawings are enough for a smooth move. Your Mac draws the pictures in between for next time. "Copy one prompt for all of them" gives you the text for an image generator, which is also in [Support/animation-prompts.md](Support/animation-prompts.md). Without an animation, the figure makes a small hop.
 

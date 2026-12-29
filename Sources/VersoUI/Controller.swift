@@ -97,6 +97,8 @@ public final class Controller {
     var playSound: (String) -> Void = { _ in }
     var announceToVoiceOver: (String) -> Void = { _ in }
     private var screenLocked = false
+    private var tellsWhenLocked: Bool { screenLocked && prefs.usesBubble && prefs.tellsWhenLocked && permission == true && !isStopped && !isSleeping }
+    private var waitingToTell: Set<UUID> = []
     /// Tests leave the keyboard with whoever is using this Mac.
     var giveKeyboard: (NSWindow) -> Void = { $0.makeKey() }
     /// Whether somebody is at the Mac. Tests answer for themselves.
@@ -228,6 +230,7 @@ public final class Controller {
         engine.stop()
         rememberNotes(until: lastLook)
         isStopped = true
+        if screenLocked { notifier.clearLocked() }
         nextLook = nil
         folderImport?.cancel()
         pictures.cancel()
@@ -678,6 +681,7 @@ public final class Controller {
 
     func lockChanged(_ isLocked: Bool) {
         if isLocked { model.flush(); model.saveDrafts(); model.events.revealed = false }
+        if !isLocked { notifier.clearLocked() }
         screenLocked = isLocked
         if isLocked { clipboard.close() }
         // The two unlock observers may run in either order.
@@ -767,6 +771,7 @@ public final class Controller {
     func sleep() {
         releaseIfNeeded()
         isSleeping = true
+        if screenLocked { notifier.clearLocked() }
         clipboard.close()
         model.flush()
         model.settleEvents()
@@ -1812,7 +1817,10 @@ public final class Controller {
             // A passing remark is about this moment. It goes first, briefly, and what needs an answer returns after it.
             notes.removeAll { $0.lasts != nil && $0.alerts.isEmpty }
             notes.insert(note, at: 0)
-        } else { notes.append(note) }
+        } else {
+            if !notes.contains(note) { waitingToTell.insert(note.id) }
+            notes.append(note)
+        }
         showNote()
     }
 
@@ -1834,6 +1842,14 @@ public final class Controller {
         let isCovered = panel?.isOpen == true, isFree = capture?.isOpen != true && pill?.isOpen != true && iconWindow.isVisible && !iconWindow.icon.isHeld
         // While somebody is setting up, only what is about right now goes first. The rest is said afterwards.
         let open = open, next = open.first { isSettingUp ? $0.isUrgent : !isCovered || !$0.isAside }
+        // A private note waits for its hours, even if there’s another bubble ahead of it.
+        if !waitingToTell.isEmpty {
+            waitingToTell.formIntersection(notes.map(\.id))
+            for note in open {
+                guard waitingToTell.remove(note.id) != nil, tellsWhenLocked else { continue }
+                notifier.postLocked(title: note.title, body: note.text, sound: prefs.hasSound)
+            }
+        }
         // A reminder interrupts the questions even when somebody is typing through them.
         if isSettingUp, isFree, next != nil, welcome?.isOpen == true { resumesTyping = welcome?.isKeyWindow == true }
         showWelcome(isSettingUp && isFree && next == nil)
@@ -2109,13 +2125,13 @@ public final class Controller {
         perform(Pose.candidates(for: main, source: source), else: alerts.allSatisfy { $0.level == .good } ? .happy : .alert, telling: main.level != .warning)
         if let kinds {
             whileAway(alerts, zip(all, kinds).compactMap { model.isHeldBack($0.0) ? nil : $0.1 })
-            chime("Pop")
+            chime("Pop", mirrored: true)
             return
         }
         // macOS keeps what it has shown in a list of its own, where private things would still be when work begins. So he always
         // says those himself.
         let own = speaksUp ? alerts : alerts.filter(model.isTimed), others = speaksUp ? [] : alerts.filter { !model.isTimed($0) }
-        if !own.isEmpty { tell(own); chime("Pop") }
+        if !own.isEmpty { tell(own); chime("Pop", mirrored: true) }
         if others.count > 3 {
             let note = summary(of: others)
             notifier.post(summary: note.title, body: note.text, sound: prefs.hasSound) { [weak self] in self?.refused(note) }
@@ -2190,7 +2206,9 @@ public final class Controller {
         Task { await refreshPermission() }
     }
 
-    private func chime(_ name: String) { if prefs.hasSound { playSound(name) } }
+    private func chime(_ name: String, mirrored: Bool = false) {
+        if prefs.hasSound, !mirrored || !tellsWhenLocked { playSound(name) }
+    }
 
     // MARK: Assistants
 
@@ -2331,7 +2349,7 @@ public final class Controller {
         let unsaid = due.filter { reminder in !shown.contains(reminder.id) && !notes.contains { $0.reminders.contains { $0.id == reminder.id && $0.due == reminder.due } } }
         guard !unsaid.isEmpty else { return }
         if unsaid.count > 3 { say(ringing(unsaid)) } else { unsaid.forEach { say(ringing([$0])) } }
-        chime("Glass")
+        chime("Glass", mirrored: true)
     }
 
     private func wrapUpText(at now: Date) -> String {
@@ -2390,10 +2408,11 @@ public final class Controller {
         defer { for mention in new { tellPhone(.init(mention: mention.keys.min())) } }
         perform([.reminder], else: new.allSatisfy(\.kind.isHappy) ? .happy : .alert, telling: true)
         let said = Mention.bundles(new).map(desk.note)
+        waitingToTell.formUnion(said.map(\.id))
         // What is about to start goes in front of anything else that is waiting. A birthday can wait its turn.
         notes = said.filter { $0.mentions[0].start != nil } + notes + said.filter { $0.mentions[0].start == nil }
         showNote()
-        chime("Glass")
+        chime("Glass", mirrored: true)
     }
 
     func respond(to response: NotificationResponse) {
@@ -2525,7 +2544,7 @@ public final class Controller {
 
     /// Asks the first time something needs it, when the reason is obvious. At most once per start, whatever the answer.
     private func askToNotify() {
-        guard !prefs.usesBubble, !isAsking, !hasAsked else { return }
+        guard !prefs.usesBubble || prefs.tellsWhenLocked, !isAsking, !hasAsked else { return }
         isAsking = true
         Task {
             if await notifier.isAllowed() == nil { hasAsked = true; _ = await notifier.ask() }

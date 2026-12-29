@@ -220,6 +220,7 @@ public final class Preferences {
     }
 
     /// Verso says alerts and reminders itself, in a speech bubble. Otherwise they are macOS notifications.
+    var tellsWhenLocked: Bool { didSet { store.set("alerts.locked", tellsWhenLocked ? "1" : "0") } }
     var usesBubble: Bool { didSet { store.set("alerts.bubble", usesBubble ? "1" : "0") } }
     /// Distance between the centres, in screen points. A new display or character can use the same spot.
     var bubbleOffset: CGSize? { didSet { if bubbleOffset != oldValue { save("alerts.offset", bubbleOffset) } } }
@@ -389,6 +390,7 @@ public final class Preferences {
         appearance = store.setting("look.appearance").flatMap(Appearance.init) ?? .system
         opacity = store.setting("look.opacity").flatMap(Double.init).map { min(max($0, 0), 1) }
         useIconAccent = flag("look.accentFromIcon", false)
+        tellsWhenLocked = flag("alerts.locked", false)
         usesBubble = flag("alerts.bubble", true)
         bubbleOffset = decoded("alerts.offset")
         savedUntil = store.setting("alerts.until").flatMap(Double.init).map(Date.init(timeIntervalSince1970:))

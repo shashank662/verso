@@ -341,6 +341,7 @@ sequenceDiagram
     else
         C->>C: perform(pose), and the bubble or macOS says it
     end
+    C->>SystemNotifier: optionally copy a new bubble to macOS while locked, clear on unlock
     C->>T: offer(alert)
     Note over T: only if set up. Waits until nobody is<br/>at the Mac, unless "always" is chosen
 ```

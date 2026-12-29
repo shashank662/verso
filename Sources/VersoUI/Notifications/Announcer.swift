@@ -19,12 +19,16 @@ protocol Notifier: AnyObject {
     /// `refused` is called when macOS will not show it, so that it can be said in another way.
     func post(_ alert: Alert, sound: Bool, refused: @escaping @MainActor () -> Void)
     func post(summary: String, body: String, sound: Bool, refused: @escaping @MainActor () -> Void)
+    func postLocked(title: String, body: String, sound: Bool)
+    func clearLocked()
     /// Takes away the shown reminder notifications that are over: the reminder, and when it rang.
     func clearReminders(where isOver: @escaping @MainActor (Int, String) -> Bool)
 }
 
 extension Notifier {
     func isReady() {}
+    func postLocked(title: String, body: String, sound: Bool) {}
+    func clearLocked() {}
 }
 
 enum NotificationResponse: Equatable {
@@ -58,6 +62,7 @@ final class SystemNotifier: NSObject, Notifier, UNUserNotificationCenterDelegate
         waiting.forEach(onResponse)
     }
     private func answer(_ response: NotificationResponse) { if early == nil { onResponse(response) } else { early?.append(response) } }
+    private var locked: Set<String> = []
     private var planning: Task<Void, Never>?
     /// What macOS has taken on, by the id of the ring. Also the ones that have rung already, for a while.
     private var booked: [String: Date] = [:]
@@ -144,6 +149,27 @@ final class SystemNotifier: NSObject, Notifier, UNUserNotificationCenterDelegate
         send(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil), refused: refused)
     }
 
+    func postLocked(title: String, body: String, sound: Bool) {
+        let id = "locked-\(UUID())", content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = sound ? .default : nil
+        locked.insert(id)
+        Task { [center] in
+            guard locked.contains(id) else { return }
+            try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+            // An unlock can come while macOS is taking the note.
+            if !locked.contains(id) { center.removeDeliveredNotifications(withIdentifiers: [id]) }
+        }
+    }
+
+    func clearLocked() {
+        let ids = Array(locked)
+        locked.removeAll()
+        center.removePendingNotificationRequests(withIdentifiers: ids)
+        center.removeDeliveredNotifications(withIdentifiers: ids)
+    }
+
     func clearReminders(where isOver: @escaping @MainActor (Int, String) -> Bool) {
         Task { [center] in
             let over = await center.deliveredNotifications().map(\.request).filter { request in
@@ -159,6 +185,7 @@ final class SystemNotifier: NSObject, Notifier, UNUserNotificationCenterDelegate
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        guard !response.notification.request.identifier.hasPrefix("locked-") else { return }
         let info = response.notification.request.content.userInfo
         let action = response.actionIdentifier
         let result: NotificationResponse

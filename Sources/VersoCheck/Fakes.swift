@@ -9,6 +9,9 @@ final class FakeNotifier: Notifier {
     var allowed: Bool? = true
     var planned: [PlannedRing] = []
     var posted: [Alert] = []
+    var locked: [(title: String, body: String, sound: Bool)] = []
+    func postLocked(title: String, body: String, sound: Bool) { locked.append((title, body, sound)) }
+    func clearLocked() { locked.removeAll() }
     var summaries: [String] = []
     var asked = 0
     func isAllowed() async -> Bool? { allowed }
