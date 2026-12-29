@@ -74,7 +74,7 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
             if error is Controller.NewerDatabase {
                 alert.informativeText = "A newer version of Verso saved this database. Update Verso to open it. Your data is still in \(Home.standard.root.path)."
             } else {
-                alert.informativeText = "\(error)\n\nThe folder is \(Home.standard.root.path). Check that the disk isn’t full and that you can write there."
+                alert.informativeText = "\(error.plainReason)\n\nThe folder is \(Home.standard.root.path). Check that the disk isn’t full and that you can write there."
             }
             alert.addButton(withTitle: "Show Folder")
             alert.addButton(withTitle: "Quit")

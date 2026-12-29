@@ -203,7 +203,7 @@ public final class Store {
     func write<T>(_ body: () throws -> T) -> T? {
         guard !isReadOnly else { return nil }
         do { return try db.transaction(body) } catch {
-            problem = "That couldn’t be saved. \((error as? CheckProblem)?.message ?? "\(error)")"
+            problem = "That couldn’t be saved. \(error.plainReason)"
             try? reloadAll()
             return nil
         }
