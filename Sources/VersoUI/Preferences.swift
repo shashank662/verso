@@ -343,7 +343,7 @@ public final class Preferences {
     var tabs: [String] { didSet { save("panel.tabs", tabs) } }
 
     var shortcuts: [String: Shortcut] {
-        didSet { _ = store.setTogether([("shortcuts", encoded(shortcuts)), ("shortcuts.clipboardKnown", "1")]) }
+        didSet { _ = store.setTogether([("shortcuts", encoded(shortcuts)), ("shortcuts.clipboardKnown", "1"), ("shortcuts.doingKnown", "1")]) }
     }
     /// One size for all tabs, so that nothing moves when another one is opened. nil until somebody pulls at an edge.
     var panelSize: CGSize? { didSet { saveSoon("panel.size", encoded(panelSize)) } }
@@ -422,9 +422,9 @@ public final class Preferences {
         tabs = decoded("panel.tabs") ?? []
         var keys = decoded("shortcuts") ?? Shortcut.standard
         // A missing key in an old dictionary means it hasn't been offered yet. Later it means "None".
-        let clipboard = Shortcut.Action.clipboard.rawValue
-        if store.setting("shortcuts.clipboardKnown") == nil, keys[clipboard] == nil, !keys.values.contains(where: { $0 == Shortcut.standard[clipboard] }) {
-            keys[clipboard] = Shortcut.standard[clipboard]
+        for new in [Shortcut.Action.clipboard.rawValue, Shortcut.Action.doing.rawValue]
+        where store.setting("shortcuts.\(new)Known") == nil && keys[new] == nil && !keys.values.contains(where: { $0 == Shortcut.standard[new] }) {
+            keys[new] = Shortcut.standard[new]
         }
         shortcuts = keys
         // Every tab used to have a size of its own. The one that most of them had is what somebody is used to.

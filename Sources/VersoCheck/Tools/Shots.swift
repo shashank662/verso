@@ -186,6 +186,19 @@ enum Shots {
         await panel("done", .done)
         await panel("search", .ideas) { model.isSearching = true; model.searchText = "quiz" }
         await panel("settings", .ideas) { model.showsSettings = true }
+        if wanted("doing") {
+            for (name, text) in [("start", ""), ("items", "move "), ("goal", "move spinner to "), ("whole", "done re")] {
+                controller.showDoing()
+                model.doing.text = text
+                model.settleDoing()
+                model.settleDoing()
+                if name == "goal", model.doing.target == nil, let first = controller.store.issues.first(where: { $0.completedAt == nil }) {
+                    _ = model.choose(.init(title: "", detail: "", effect: .target(.issue(first.id))))
+                }
+                await shoot("doing-" + name, controller.doing)
+                controller.toggleDoing()
+            }
+        }
         if wanted("backup") {
             let desk = model.backups, folder = controller.store.home.root.deletingLastPathComponent().appending(path: "Backups \(UUID())", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
