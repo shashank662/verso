@@ -87,7 +87,9 @@ Do something with what is there already, from any app, with `⌥Space`:
 - `snooze anna to tomorrow 9am`, and `open bank`
 - With only a few letters of a title you choose the item first, and then what to do with it.
 
-Backspace goes back a blank. A bubble next to the figure offers **Undo**. Should another app use the same keys, such as ChatGPT, choose other ones in Settings.
+A title that begins with one of these words is found too: `finish the report` ticks off “Finish the report”. The line that Return takes is always the highlighted one.
+
+Backspace goes back a blank. A bubble next to the figure offers **Undo**. Should another app use the same keys, such as ChatGPT, choose other ones in Settings. `⌥Space` no longer types a no-break space then.
 
 Ticking something off moves it to **Done**, which is never cleaned up. Deleting an idea, task, reminder or watch can be undone right away.
 

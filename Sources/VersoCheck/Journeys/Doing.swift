@@ -24,15 +24,22 @@ extension Drive {
         let hands = Hands(window: window)
         expect(window.isOpen && !window.frame.intersects(controller.iconWindow.pictureFrame), "next to the figure, not over it")
         expect(await hands.sees("Mark as done") && hands.find("Snooze") != nil, "it says what it can do")
+        await hands.enter()
+        expect(model.doing == Doing() && window.isOpen, "a Return before anything is chosen does nothing")
         await hands.type("move login")
         expect(model.doing.verb == .move && model.doing.text == "login", "the verb becomes part of the sentence", model.doing.text)
         expect(hands.find("Fix login page") != nil && hands.find("Login tests") != nil && hands.find("Write to the bank") == nil, "the list has what fits")
+        func place() -> Int? { model.doingChoices.firstIndex { $0.effect == model.doingChoice } }
+        await eventually("the first one is chosen") { place() == 0 }
         await hands.press("\u{F701}", code: 125)
-        expect(model.doingChoice == 1, "the arrow keys go through it", "\(model.doingChoice)")
+        expect(place() == 1, "the arrow keys go through it", "\(place() ?? -1)")
         await hands.press("\u{F701}", code: 125)
-        expect(model.doingChoice == 0, "and around its end")
+        expect(place() == 0, "and around its end")
+        let shown = model.doingChoice
+        _ = store.addIssue(title: "Login just arrived", project: project)
+        expect(model.doingChoice == shown && place() == 1, "what comes in meanwhile isn’t chosen in its place")
         let fix = issue("Fix login page")
-        model.doingChoice = model.doingChoices.firstIndex { $0.effect == .target(.issue(fix.id)) } ?? 0
+        model.doingChoice = .target(.issue(fix.id))
         await hands.enter()
         await eventually("Return fills the blank") { model.doing.target == .issue(fix.id) && model.doing.text.isEmpty }
         expect(await hands.sees(progress.name), "then come the columns")
@@ -45,6 +52,7 @@ extension Drive {
         await eventually("and it closes itself") { controller.doing?.isOpen == false }
         await eventually("the bubble says so, with a way back") { controller.notes.contains { $0.title == "\(fix.key) moved to \(progress.name)" && $0.choices.map(\.title) == ["Undo"] } }
         controller.notes.first { $0.title.hasPrefix(fix.key) }?.choices.first?.action()
+        expect(model.toast == nil, "once, and not in the main window as well")
         expect(store.issue(fix.id)?.columnID == fix.columnID, "which works", column(store.issue(fix.id)?.columnID ?? 0))
 
         controller.toggleDoing()
@@ -82,6 +90,9 @@ extension Drive {
         expect(window.isOpen, "and Return does nothing then")
         await hands.escape()
         await eventually("Escape closes it") { controller.doing?.isOpen == false }
+        controller.toggleDoing(); await pause(300)
+        window.onResignKey?()
+        await eventually("going on in another app closes it too") { controller.doing?.isOpen == false }
         controller.toggleDoing(); await pause(300)
         controller.toggleCapture(); await pause(400)
         expect(controller.doing?.isOpen == false && controller.capture?.isOpen == true, "writing something down takes its place")

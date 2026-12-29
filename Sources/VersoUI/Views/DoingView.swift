@@ -7,9 +7,10 @@ struct DoingView: View {
     let close: () -> Void
     let resized: () -> Void
     @FocusState private var isFocused: Bool
+    @State private var asked = 0
 
     var body: some View {
-        let doing = model.doing, found = model.doingChoices, chosen = model.doingChoice
+        let doing = model.doing, found = model.doingChoices
         VStack(alignment: .leading, spacing: 9) {
             SaveProblem(store: model.store)
             FlowLayout(spacing: 6) {
@@ -24,24 +25,25 @@ struct DoingView: View {
                 }
             }
             if found.isEmpty {
-                Text(doing.blank == .goal ? "Nothing like that here. Backspace goes back." : "Nothing open fits that.").font(Theme.small).foregroundStyle(Theme.ink2).frame(height: 28)
+                Text(model.doingHint).font(Theme.small).foregroundStyle(Theme.ink2).frame(height: 28)
             } else {
                 VStack(spacing: 1) {
-                    ForEach(Array(found.enumerated()), id: \.element.id) { index, suggestion in
+                    ForEach(found) { suggestion in
+                        let isChosen = suggestion.effect == model.doingChoice
                         Button { choose(suggestion) } label: {
                             HStack(spacing: 9) {
-                                Image(systemName: symbol(suggestion.effect)).font(.system(size: 12)).foregroundStyle(index == chosen ? model.accent.color : Theme.ink2).frame(width: 18)
+                                Image(systemName: symbol(suggestion.effect)).font(.system(size: 12)).foregroundStyle(isChosen ? model.accent.color : Theme.ink2).frame(width: 18)
                                 Text(suggestion.title).lineLimit(1)
                                 Spacer(minLength: 8)
                                 Text(WatchJudge.clip(suggestion.detail, to: 40)).font(Theme.small).foregroundStyle(Theme.ink2).lineLimit(1).fixedSize()
                             }
                             .padding(.horizontal, 9).frame(height: 30)
-                            .background(index == chosen ? model.accent.color.opacity(0.16) : .clear, in: .rect(cornerRadius: 8))
+                            .background(isChosen ? model.accent.color.opacity(0.16) : .clear, in: .rect(cornerRadius: 8))
                             .contentShape(.rect)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel([suggestion.title, suggestion.detail].filter { !$0.isEmpty }.joined(separator: ", "))
-                        .accessibilityAddTraits(index == chosen ? .isSelected : [])
+                        .accessibilityAddTraits(isChosen ? .isSelected : [])
                     }
                 }
             }
@@ -55,14 +57,15 @@ struct DoingView: View {
     private func field(_ doing: Doing) -> some View {
         let prompt = switch doing.blank {
         case .start: "Do something: done, move, snooze, open"
-        case .target: doing.verb == .done || doing.verb == .open ? "which one?" : doing.verb == .move ? "which task?" : "which reminder?"
+        case .target: doing.verb == .move ? "which task?" : doing.verb == .snooze ? "which reminder?" : "which one?"
         case .goal: doing.verb == nil ? "what?" : doing.verb == .move ? "where?" : "when?"
         }
         return Field(prompt, text: $model.doing.text)
             .textFieldStyle(.plain).font(.system(size: 14.5)).focused($isFocused).takesFocus($isFocused)
             // There is nothing else to type into. A window that is just closing can take the keyboard along.
-            .onChange(of: isFocused) { if !isFocused { Task { isFocused = true } } }
-            .onSubmit { if model.doingChoices.indices.contains(model.doingChoice) { choose(model.doingChoices[model.doingChoice]) } }
+            .onChange(of: isFocused) { if !isFocused { Task { isFocused = true; asked += 1 } } }
+            .keepsText(doing.text, when: isFocused, asked: asked)
+            .onSubmit { if model.takeChoice() { close() } }
             .onChange(of: model.doing.text) { model.settleDoing() }
             .padding(.horizontal, 10).frame(width: doing.blank == .start ? 416 : doing.blank == .target ? 210 : 128, height: 30)
             .background(Theme.raised, in: .rect(cornerRadius: 8))

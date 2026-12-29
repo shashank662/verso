@@ -268,6 +268,10 @@ class FloatingPanel: NSPanel {
     var onArrow: ((Int) -> Bool)?
     /// Backspace in an empty field.
     var onBack: (() -> Bool)?
+    /// A Return that is still held down counts once.
+    var takesHeldReturn = true
+    var onResignKey: (() -> Void)?
+    override func resignKey() { super.resignKey(); onResignKey?() }
     override func sendEvent(_ event: NSEvent) {
         guard way != .closing else { return }
         // Whoever clicks while it still opens aims at where things will be. So they are there at once.
@@ -288,7 +292,8 @@ class FloatingPanel: NSPanel {
            onArrow?(event.keyCode == 125 ? 1 : -1) == true { return }
         if event.type == .keyDown, event.keyCode == 51, event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
            let field = firstResponder as? NSTextView, field.string.isEmpty, onBack?() == true { return }
-        if let onTab, event.type == .keyDown, event.keyCode == 48, event.modifierFlags.isDisjoint(with: [.command, .control, .option]) {
+        if !takesHeldReturn, event.type == .keyDown, event.isARepeat, event.keyCode == 36 || event.keyCode == 76 { return }
+        if let onTab, event.type == .keyDown, event.keyCode == 48, (firstResponder as? NSTextView)?.hasMarkedText() != true, event.modifierFlags.isDisjoint(with: [.command, .control, .option]) {
             onTab(event.modifierFlags.contains(.shift) ? -1 : 1)
             return
         }
