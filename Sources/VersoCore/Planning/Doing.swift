@@ -160,7 +160,8 @@ public struct Doing: Equatable, Sendable {
         // The full name of a column decides, also of the one it is in: "to do" is not the beginning of "done".
         // A reminder has no columns, and it still isn't done because of one.
         let project = if case .issue(let id) = target { stock.issues.first { $0.id == id }?.projectID } else { Int?.none }
-        for words in tries {
+        // The "to" has gone into the sentence already, and nobody writes it twice: "move login to do".
+        for words in tries + (verb == .snooze ? [] : ["to " + tries[0]]) where verb != .snooze && !(project == nil && Self.date(words, now: stock.now, stock.calendar) != nil) {
             guard let column = stock.columns.first(where: { (project == nil || $0.projectID == project) && Self.plain($0.name) == Self.plain(words) }) else { continue }
             return goals(of: target, words, stock).filter { Self.leads($0, to: column) }
         }
@@ -211,7 +212,7 @@ public struct Doing: Equatable, Sendable {
             if let rank = Self.rank(typed, entry.plain, entry.words, entry.key) { found.append((rank + (isOver ? 10 : 0), entry)) }
         }
         // As they came otherwise: that is the order of the pages.
-        let best = found.enumerated().sorted { ($0.element.rank, $0.offset) < ($1.element.rank, $1.offset) }.prefix(Self.most).map(\.element)
+        let best = found.enumerated().sorted { a, b in let (full, other) = (a.element.rank % 10 > 0 ? 1 : 0, b.element.rank % 10 > 0 ? 1 : 0); return (full, a.element.rank, a.offset) < (other, b.element.rank, b.offset) }.prefix(Self.most).map(\.element)
         return best.map { rank, entry in
             let detail = switch entry.target {
             case .issue(let id): "\(issues[id]?.key ?? "") · \(column(of: id, stock)?.name ?? "")"
@@ -273,13 +274,15 @@ public struct Doing: Equatable, Sendable {
         let typed = Self.plain(words), isFree = verb == nil
         var result: [(rank: Int, line: Suggestion)] = []
         /// The beginning of a word counts, and not just any letters in it.
-        func add(_ title: String, _ action: Action, detail: String = "", as names: String..., behind: Bool = false) {
+        func add(_ title: String, _ action: Action, detail: String = "", as names: [String], behind: Bool = false) {
             guard let rank = typed.isEmpty ? 0 : ([title] + names).compactMap({ Self.rank(typed, Self.plain($0), Self.words(Self.plain($0)), "") }).min(), rank < 3 else { return }
             result.append((rank * 2 + (behind && !typed.isEmpty ? 1 : 0), Suggestion(title: title, detail: detail, effect: .act(action))))
         }
         // "to do" is in "Move to done" as well, and means another column.
         let isMove = isFree && typed.hasPrefix("move to don")
-        func addDone(_ title: String) { add(title, .finish(target), as: "Done", "Mark as done", "Finished", "Completed", isMove ? "Move to Done" : "Done", behind: isFree) }
+        let project = if case .issue(let id) = target { stock.issues.first { $0.id == id }?.projectID } else { Int?.none }
+        let ends = stock.columns.filter { $0.isDone && (project == nil || $0.projectID == project) }.map(\.name)
+        func addDone(_ title: String) { add(title, .finish(target), as: ["Done", "Mark as done", "Finished", "Completed"] + ends + (isMove ? ["Move to Done"] : []), behind: isFree) }
         switch target {
         case .issue(let id):
             guard let issue = stock.issues.first(where: { $0.id == id }) else { return [] }
@@ -290,7 +293,7 @@ public struct Doing: Equatable, Sendable {
                 for column in columns where column.id != issue.columnID {
                     // The tick knows best where on that column it belongs.
                     if column.id == end?.id, !isOver { if !isFree { addDone(column.name) } }
-                    else { add(isFree ? "Move to \(column.name)" : column.name, .move(issue: id, column: column.id), as: column.name) }
+                    else { add(isFree ? "Move to \(column.name)" : column.name, .move(issue: id, column: column.id), as: [column.name]) }
                 }
             }
         case .reminder(let id):
@@ -298,14 +301,15 @@ public struct Doing: Equatable, Sendable {
             if verb != .snooze { addDone(isFree ? Verb.done.title : "Done") }
             guard reminder.ringsAt(calendar: stock.calendar) != nil else { break }
             func label(_ date: Date) -> String { Due(date, hasTime: true, calendar: stock.calendar).label(now: stock.now, calendar: stock.calendar) }
-            let times = stock.times(reminder)
-            for time in times { add(isFree ? "Snooze: \(time.title)" : time.title, .snooze(reminder: id, .usual(time.title)), detail: label(time.date), as: time.title) }
+            // "Until 10" isn’t the beginning of "10 minutes".
+            let times = !typed.isEmpty && typed.allSatisfy(\.isNumber) ? [] : stock.times(reminder)
+            for time in times { add(isFree ? "Snooze: \(time.title)" : time.title, .snooze(reminder: id, .usual(time.title)), detail: label(time.date), as: [time.title]) }
             if !times.contains(where: { Self.plain($0.title) == typed }), let date = Self.date(words, now: stock.now, stock.calendar) {
-                add(isFree ? "Snooze: \(label(date))" : label(date), .snooze(reminder: id, .typed(typed)), as: words)
+                add(isFree ? "Snooze: \(label(date))" : label(date), .snooze(reminder: id, .typed(typed)), as: [words])
             }
         case .idea: if verb != .snooze { addDone(isFree ? Verb.done.title : "Done") }
         }
-        if isFree { add(Verb.open.title, .open(target), detail: "in Verso") }
+        if isFree { add(Verb.open.title, .open(target), detail: "in Verso", as: []) }
         return result.enumerated().sorted { ($0.element.rank, $0.offset) < ($1.element.rank, $1.offset) }.map(\.element.line)
     }
 
