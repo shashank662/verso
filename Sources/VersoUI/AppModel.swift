@@ -36,7 +36,7 @@ public final class AppModel {
     let phone: PhoneDesk
     let player = Player()
 
-    var tab = Tab.ideas { didSet { if tab != oldValue { notebook.dismissOverlays(); clearNotice(); tabChanged() } } }
+    var tab = Tab.ideas { didSet { if tab != oldValue { notebook.dismissOverlays(); clearNotice(); actions.tabChanged() } } }
     /// The tabs in the user's own order. Asking is left out where there is nobody to ask.
     var tabs: [Tab] {
         let pages = tabOrder.filter { prefs.isOn($0) && ($0 != .ask || ask.isAvailable) }
@@ -45,8 +45,6 @@ public final class AppModel {
     var confirming: Feature?
     var featuresRequest = 0
     var hasWatchDraft: Bool { editingWatch != nil && editingWatch != watchBefore || interrupted != nil }
-    @ObservationIgnored var featureChanged: (Feature, Bool) -> Void = { _, _ in }
-    @ObservationIgnored var savedWhileOff: (Feature) -> Void = { _ in }
     var tabOrder: [Tab] {
         var seen: Set<Tab> = []
         var order = prefs.tabs.compactMap(Tab.init)
@@ -165,24 +163,12 @@ public final class AppModel {
     var shortcutHint: String?
     @ObservationIgnored var shortcutMonitor: Any?
 
-    // Things only the app itself can do.
-    @ObservationIgnored var willAnswer: () -> Void = {}
-    @ObservationIgnored var onActivity: () -> Void = {}
-    func checkNow(_ id: Int) { onActivity(); engine.checkNow(id) }
-    @ObservationIgnored var tabChanged: () -> Void = {}
-    @ObservationIgnored var quitByHand: @MainActor () -> Void = {}
-    @ObservationIgnored var restart: @MainActor () -> Void = {}
+    @ObservationIgnored var actions = AppActions.none
+
+    func checkNow(_ id: Int) { actions.onActivity(); engine.checkNow(id) }
     /// Tests bring a chip that doesn’t ask for a finger.
     @ObservationIgnored var chip = Vault.Chip.real
     @ObservationIgnored private var privateCopy: Int?
-    @ObservationIgnored var closePanel: () -> Void = {}
-    @ObservationIgnored var askToNotify: () -> Void = {}
-    /// Whether anybody is at the Mac. What is on the screen has not been read by itself.
-    @ObservationIgnored var isAttended: () -> Bool = { true }
-    @ObservationIgnored var chooseIcon: () -> Void = {}
-    @ObservationIgnored var useIcon: (URL?) -> Void = { _ in }
-    @ObservationIgnored var learnMoves: (URL) -> Void = { _ in }
-    @ObservationIgnored var chooseFolder: () -> Void = {}
     /// Opens a page or another app. Tests only write down which.
     @ObservationIgnored var browse: (URL) -> Void = { NSWorkspace.shared.open($0) }
     /// Opens a link in this app and no other.
@@ -191,25 +177,6 @@ public final class AppModel {
     @ObservationIgnored var app: (_ link: URL) -> (place: URL, id: String)? = { link in
         NSWorkspace.shared.urlForApplication(toOpen: link).flatMap { place in Bundle(url: place)?.bundleIdentifier.map { (place, $0) } }
     }
-    @ObservationIgnored var recordShortcut: (Bool) -> Void = { _ in }
-    /// Shows on the icon that something went well. Plays the first of these that has an animation.
-    @ObservationIgnored var happy: ([Pose]) -> Void = { _ in }
-    @ObservationIgnored var removeAnimations: () -> Void = {}
-    @ObservationIgnored var removeResting: (Pose) -> Void = { _ in }
-    @ObservationIgnored var usePose: (Pose, URL?) -> Void = { _, _ in }
-    @ObservationIgnored var choosePose: (Pose) -> Void = { _ in }
-    @ObservationIgnored var tryPose: (Pose) -> Void = { _ in }
-    @ObservationIgnored var tryFestival: (Festival) -> Void = { _ in }
-    @ObservationIgnored var become: (String) -> Void = { _ in }
-    @ObservationIgnored var chooseSpider: () -> Void = {}
-    @ObservationIgnored var forget: (String) -> Void = { _ in }
-    @ObservationIgnored var renameCharacter: (String, String) -> Bool = { _, _ in false }
-    /// Opens Settings where the iPhone is.
-    @ObservationIgnored var setUpPhone: () -> Void = {}
-    /// Asks the questions of the first start again.
-    @ObservationIgnored var setUp: () -> Void = {}
-    /// Takes over what somebody has on this Mac anyway: a command line tool’s sign-in, or the notes of Wispr Flow.
-    @ObservationIgnored var connect: (WatchDraft.Kind) async -> Void = { _ in }
     /// What Verso would like to remark while somebody is setting up. It is written there then, and not said over his head.
     var remark: SpeechNote?
     // These reach out of Verso's own folder, so tests put something else here.
@@ -273,11 +240,10 @@ public final class AppModel {
         if let characterScan { await characterScan.value; return }
         let folder = store.home.characters, known = localCharacters, pin = prefs.pinned
         let saved = Set(prefs.personas.map { $0.name.lowercased() })
-        let bundled = Bundle.main.bundleURL.pathExtension == "app" ? Bundle.main.resourceURL?.appending(path: "Characters", directoryHint: .isDirectory) : nil
         let scan = Task {
             let (found, current) = await Task.detached(priority: .utility) {
-                let found = LocalCharacter.inFolder(folder, bundled: bundled, known: known, saved: saved)
-                return (found, pin.flatMap { LocalCharacter.refresh($0, from: found, in: folder, bundled: bundled) })
+                let found = LocalCharacter.inFolder(folder, known: known, saved: saved)
+                return (found, pin.flatMap { LocalCharacter.refresh($0, from: found, in: folder) })
             }.value
             characterScan = nil
             localCharacters = found
@@ -419,7 +385,7 @@ public final class AppModel {
         guard let id = store.addIdea(parsed.title, labels: parsed.labels + labels(from: .ideas, ideaFilter)) else { return false }
         let idea = store.ideas.first { $0.id == id }
         reveal(&ideaFilter, idea, labels: idea?.labels ?? [])
-        if prefs.isOn(.ideas) { happy([.idea]) } else { saved(.ideas) }
+        if prefs.isOn(.ideas) { actions.happy([.idea]) } else { saved(.ideas) }
         return true
     }
 
@@ -430,8 +396,8 @@ public final class AppModel {
         let reminder = store.reminders.first { $0.id == id }
         reveal(&reminderFilter, reminder, labels: reminder?.labels ?? [])
         guard prefs.isOn(.reminders) else { saved(.reminders); return true }
-        if parsed.due != nil { askToNotify() }
-        happy([.noted])
+        if parsed.due != nil { actions.askToNotify() }
+        actions.happy([.noted])
         return true
     }
 
@@ -452,19 +418,19 @@ public final class AppModel {
         let issue = store.issue(id)
         reveal(&issueFilter, issue, labels: issue?.labels ?? [], person: issue?.person ?? "")
         guard prefs.isOn(.tasks) else { saved(.tasks); return issue }
-        happy(Pose.candidates(adding: parsed.kind, parsed.priority))
+        actions.happy(Pose.candidates(adding: parsed.kind, parsed.priority))
         return issue
     }
 
     /// Puts to-dos from an alert on the board that is on screen. Returns the new tasks, or nil when that could not be saved.
     @discardableResult
     func addTasks(from alert: Alert, _ picks: [Int]) -> [Int]? {
-        willAnswer()
+        actions.willAnswer()
         let notion = store.watches.contains { $0.id == alert.watchID && $0.source.isNotion }
         guard let project, let tasks = store.addTasks(from: alert.id, picks, project: project.id, labels: [notion ? "notion" : "meeting"]) else { return nil }
         guard !tasks.isEmpty else { return [] }
         guard prefs.isOn(.tasks) else { saved(.tasks); return tasks }
-        happy([.task])
+        actions.happy([.task])
         say(tasks.count == 1 ? "Added to \(project.name)" : "\(tasks.count) tasks added to \(project.name)") { [store] in store.takeBack(tasks, from: alert.id) }
         return tasks
     }
@@ -478,12 +444,12 @@ public final class AppModel {
         flush()
         if player.playing == idea.id { player.stop() }
         guard store.finishIdea(idea.id) else { return }
-        happy([.done])
+        actions.happy([.done])
         say("Moved to Done") { [store] in store.unfinishIdea(idea.id) }
     }
 
     func finish(_ issue: Issue) {
-        willAnswer()
+        actions.willAnswer()
         finishing(issue.id) { store.finishIssue(issue.id) }
     }
 
@@ -498,7 +464,7 @@ public final class AppModel {
         let hadPlans = !openToday(at: .now).isEmpty
         move()
         guard store.issue(id)?.completedAt != nil else { return }
-        happy(Pose.candidates(finishing: current.kind, current.priority, clearsDay: hadPlans && openToday(at: .now).isEmpty))
+        actions.happy(Pose.candidates(finishing: current.kind, current.priority, clearsDay: hadPlans && openToday(at: .now).isEmpty))
         say("\(current.key) moved to Done") { [store] in store.unfinishIssue(current) }
     }
 
@@ -509,12 +475,12 @@ public final class AppModel {
     }
 
     func finish(_ reminder: Reminder) {
-        willAnswer()
+        actions.willAnswer()
         flush()
         guard let current = same(reminder) else { return }
         let hadPlans = !openToday(at: .now).isEmpty
         guard store.completeReminder(reminder.id) else { return }
-        happy([hadPlans && openToday(at: .now).isEmpty ? .cleared : nil, .done].compactMap { $0 })
+        actions.happy([hadPlans && openToday(at: .now).isEmpty ? .cleared : nil, .done].compactMap { $0 })
         let next = store.reminders.first { $0.id == reminder.id }?.due
         say(next.map { "Done. Next: \($0.label(now: .now, calendar: calendar))" } ?? "Moved to Done") { [store] in store.uncompleteReminder(current) }
     }
@@ -549,8 +515,8 @@ public final class AppModel {
             if isLong { parsed.title = head }
             guard let id = store.addReminder(title: parsed.title, due: parsed.due, repeats: parsed.repeats, notes: notes, labels: parsed.labels + idea.labels, fromIdea: idea.id) else { return }
             guard prefs.isOn(.reminders) else { saved(.reminders); return }
-            happy([.noted])
-            if parsed.due != nil { askToNotify() }
+            actions.happy([.noted])
+            if parsed.due != nil { actions.askToNotify() }
             say(parsed.due.map { "Reminder set: \($0.label(now: .now, calendar: calendar))" } ?? "Became a reminder without a date") { [store] in
                 store.undoConversion(of: idea.id, into: .reminder(id))
             }
@@ -599,7 +565,7 @@ public final class AppModel {
     }
 
     func snooze(_ reminder: Reminder, _ choice: Snooze) {
-        willAnswer()
+        actions.willAnswer()
         flush()
         guard let current = same(reminder) else { return }
         let until = choice.date(from: .now, calendar: calendar)
@@ -677,7 +643,7 @@ public final class AppModel {
     func encrypt(_ code: RecoveryCode) -> Bool {
         do {
             try withMutation(keyPath: \.converting) { try Vault.turnOn(code, store.home, chip: chip) }
-            restart()
+            actions.restart()
             return true
         } catch {
             say(error as? Vault.Problem == .unavailable || error is LAError ? "Encryption takes a login password and Apple’s security chip." : "That couldn’t be set up. Check the space on your Mac and try again.")
@@ -686,7 +652,7 @@ public final class AppModel {
     }
 
     func decrypt() {
-        do { try withMutation(keyPath: \.converting) { try Vault.turnOff(store.home) }; restart() } catch { say("That didn’t work. Check the space on your Mac and try again.") }
+        do { try withMutation(keyPath: \.converting) { try Vault.turnOff(store.home) }; actions.restart() } catch { say("That didn’t work. Check the space on your Mac and try again.") }
     }
 
     /// Somebody thought better of it before the restart.
@@ -889,14 +855,14 @@ public final class AppModel {
             if case .github(let server, _) = source { prefs.gitLabPages[server] = .init(requests: true, author: .me) }
             let watch = store.watches.first { $0.id == id }
             reveal(&watchFilter, watch, labels: watch?.labels ?? [])
-            if prefs.isOn(.watch) { happy([.guarding]) }
+            if prefs.isOn(.watch) { actions.happy([.guarding]) }
         }
         if !activate {
             if editingWatch?.session == draft.session { (editingWatch, watchPage) = (nil, .list) }
             if interrupted?.draft.session == draft.session { interrupted = nil }
         }
         guard prefs.isOn(.watch) else { saved(.watch); return true }
-        askToNotify()
+        actions.askToNotify()
         engine.checkAfterSave(id, newSignIn: newSignIn)
         return true
     }

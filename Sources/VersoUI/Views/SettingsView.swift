@@ -21,8 +21,8 @@ struct SettingsView: View {
 
     func dropIcon(_ urls: [URL]) -> Bool {
         guard let url = urls.first(where: \.isFileURL) else { return false }
-        if url.hasDirectoryPath || (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true { model.learnMoves(url) }
-        else { model.useIcon(url) }
+        if url.hasDirectoryPath || (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true { model.actions.learnMoves(url) }
+        else { model.actions.useIcon(url) }
         return true
     }
 
@@ -43,7 +43,7 @@ struct SettingsView: View {
                             Text("Drop a GIF, WebP, APNG or any picture here or straight onto the icon. A folder of sheets works too.").font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 0)
-                        Button("Choose…") { model.chooseIcon() }.buttonStyle(QuietButtonStyle())
+                        Button("Choose…") { model.actions.chooseIcon() }.buttonStyle(QuietButtonStyle())
                     }
                     .padding(12).background(isDropping ? model.accent.color.opacity(Contrast.labelTint) : Theme.raised, in: .rect(cornerRadius: 12))
                     .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(isDropping ? model.accent.color : Theme.line, style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
@@ -84,7 +84,7 @@ struct SettingsView: View {
                     HStack(spacing: 8) {
                         Button("Copy one prompt for all of them") { model.copy(Pose.promptForAll) }.buttonStyle(QuietButtonStyle())
                         if !prefs.poses.isEmpty {
-                            Button("Remove all") { model.removeAnimations() }.buttonStyle(QuietButtonStyle(tint: Theme.late)).disabled(model.isDressing)
+                            Button("Remove all") { model.actions.removeAnimations() }.buttonStyle(QuietButtonStyle(tint: Theme.late)).disabled(model.isDressing)
                         }
                     }
                     ForEach(animations, id: \.0) { group in
@@ -149,12 +149,12 @@ struct SettingsView: View {
                     section(prefs.isOn(.reminders) ? "Alerts and reminders" : "Alerts") {
                         row("Who tells you", note: prefs.usesBubble ? "Drag a bubble to move it. Double-click its title to reset. Flick to dismiss." : model.canNotify ? "In the top right corner, also while Verso isn’t running." : nil) {
                             FilterChip(title: "Verso", isOn: prefs.usesBubble) { prefs.usesBubble = true }
-                            FilterChip(title: SettingWords.macOS, isOn: !prefs.usesBubble) { prefs.usesBubble = false; model.askToNotify() }
+                            FilterChip(title: SettingWords.macOS, isOn: !prefs.usesBubble) { prefs.usesBubble = false; model.actions.askToNotify() }
                         }
                         if prefs.usesBubble {
                             row("Also while locked", note: "As a notification on the lock screen, until you unlock. System Settings decides whether the words show there.") {
                                 Toggle("Also while locked", isOn: $prefs.tellsWhenLocked).labelsHidden().toggleStyle(SwitchStyle())
-                                    .onChange(of: prefs.tellsWhenLocked) { _, on in if on { model.askToNotify() } }
+                                    .onChange(of: prefs.tellsWhenLocked) { _, on in if on { model.actions.askToNotify() } }
                             }
                         }
                         if !prefs.usesBubble || prefs.tellsWhenLocked, !model.canNotify {
@@ -206,7 +206,7 @@ struct SettingsView: View {
                         })
                         .labelsHidden().toggleStyle(SwitchStyle())
                     }
-                    row("First steps", note: "The few questions from the first start.") { Button("Set up again") { model.setUp() }.buttonStyle(QuietButtonStyle()) }
+                    row("First steps", note: "The few questions from the first start.") { Button("Set up again") { model.actions.setUp() }.buttonStyle(QuietButtonStyle()) }
                     row("Terminal command", note: "Lets scripts send alerts, ideas, tasks and reminders. Try: verso help") {
                         Button(hasCommand ? "Remove" : "Install verso") {
                             if hasCommand { CommandTool.remove() } else {
@@ -223,7 +223,7 @@ struct SettingsView: View {
                     HStack {
                         Text(Self.version).font(Theme.small).foregroundStyle(Theme.ink3)
                         Spacer()
-                        Button("Quit Verso", action: model.quitByHand).buttonStyle(QuietButtonStyle())
+                        Button("Quit Verso", action: model.actions.quitByHand).buttonStyle(QuietButtonStyle())
                     }
                 }
             }
@@ -298,24 +298,24 @@ struct CharacterPicker: View {
         let menus = access.usesMenu && !isShort
         LazyVGrid(columns: [GridItem(.adaptive(minimum: menus ? 90 : 62, maximum: menus ? 108 : 80), spacing: 6, alignment: .leading)], spacing: 8) {
             ForEach(prefs.personas) { persona in
-                CharacterFace(name: persona.name, isHere: persona.name == here, revision: persona.file, load: { [home = model.store.home.icon] in persona.file.flatMap { IconLoader.thumbnail(home.appending(path: $0), side: 88) } }) { model.become(persona.name) }
+                CharacterFace(name: persona.name, isHere: persona.name == here, revision: persona.file, load: { [home = model.store.home.icon] in persona.file.flatMap { IconLoader.thumbnail(home.appending(path: $0), side: 88) } }) { model.actions.become(persona.name) }
                     .rowMenu("More for \(persona.name)", available: !isShort && !model.isDressing) {
                         if !isShort && !model.isDressing {
-                            Button("Choose") { model.become(persona.name) }
+                            Button("Choose") { model.actions.become(persona.name) }
                             Button("Rename…") { (renaming, newName) = (persona.name, persona.name) }
-                            if prefs.personas.count > 1 { Button("Remove", role: .destructive) { model.forget(persona.name) } }
+                            if prefs.personas.count > 1 { Button("Remove", role: .destructive) { model.actions.forget(persona.name) } }
                         }
                     }
             }
             ForEach(model.localGuests) { guest in
-                CharacterFace(name: guest.name, isHere: false, revision: guest.fingerprint, load: { guest.portrait }) { model.become(guest.name) }
+                CharacterFace(name: guest.name, isHere: false, revision: guest.fingerprint, load: { guest.portrait }) { model.actions.become(guest.name) }
             }
-            if prefs.persona(named: Persona.spider) == nil { CharacterFace(name: Persona.spider, isHere: false, load: { nil }) { model.chooseSpider() } }
+            if prefs.persona(named: Persona.spider) == nil { CharacterFace(name: Persona.spider, isHere: false, load: { nil }) { model.actions.chooseSpider() } }
         }
         // Somebody may have been put into the folder since.
         .task { await model.findLocalCharacters() }
         if prefs.persona(named: Persona.spider)?.file != nil {
-            Button(Persona.restoreSpider) { model.chooseSpider() }.buttonStyle(QuietButtonStyle())
+            Button(Persona.restoreSpider) { model.actions.chooseSpider() }.buttonStyle(QuietButtonStyle())
         }
         if let old = renaming {
             HStack(spacing: 8) {
@@ -331,7 +331,7 @@ struct CharacterPicker: View {
         let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name.count <= 24 else { model.say("A name has 1 to 24 letters"); return }
         if name != old, let other = model.prefs.persona(named: name), other.name != old { model.say("There is a \(other.name) already"); return }
-        if model.renameCharacter(old, name) { renaming = nil }
+        if model.actions.renameCharacter(old, name) { renaming = nil }
     }
 }
 
@@ -556,7 +556,7 @@ struct PoseSlot: View {
         let file = celebration ?? rest
         let remove = festival == nil ? "Remove" : celebration == nil ? "Remove resting state" : "Remove celebration"
         let title = festival?.title ?? (pose == .gitlab ? "GitLab and GitHub" : pose.title)
-        Button { if let festival { model.tryFestival(festival) } else if file == nil { model.choosePose(pose) } else { model.tryPose(pose) } } label: {
+        Button { if let festival { model.actions.tryFestival(festival) } else if file == nil { model.actions.choosePose(pose) } else { model.actions.tryPose(pose) } } label: {
             HStack(spacing: 8) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 7).fill(Theme.hover)
@@ -590,11 +590,11 @@ struct PoseSlot: View {
         .overlay(alignment: .trailing) {
             RowButtons(when: isHovering) {
                 IconButton(symbol: "doc.on.doc", name: "Copy a prompt for this animation", size: 22) { model.copy(pose.prompt) }
-                if festival != nil, file == nil { IconButton(symbol: "plus", name: "Choose an animation", size: 22) { model.choosePose(pose) } }
+                if festival != nil, file == nil { IconButton(symbol: "plus", name: "Choose an animation", size: 22) { model.actions.choosePose(pose) } }
                 if file != nil {
                     IconButton(symbol: "xmark", name: remove, size: 22) {
                         guard RowClick.accepts() else { return }
-                        if celebration != nil { model.usePose(pose, nil) } else { model.removeResting(pose) }
+                        if celebration != nil { model.actions.usePose(pose, nil) } else { model.actions.removeResting(pose) }
                     }
                 }
             }
@@ -603,20 +603,20 @@ struct PoseSlot: View {
         .onHover { isHovering = $0 }
         .dropDestination(for: URL.self) { urls, _ in
             guard let url = urls.first(where: \.isFileURL) else { return false }
-            model.usePose(pose, url)
+            model.actions.usePose(pose, url)
             return true
         } isTargeted: { isTargeted = $0 }
         .rowMenu("More for \(title)") {
-            if let festival { Button("See it now") { model.tryFestival(festival) } }
-            else if file != nil { Button("Play") { model.tryPose(pose) } }
-            Button("Choose…") { model.choosePose(pose) }
+            if let festival { Button("See it now") { model.actions.tryFestival(festival) } }
+            else if file != nil { Button("Play") { model.actions.tryPose(pose) } }
+            Button("Choose…") { model.actions.choosePose(pose) }
             Button("Copy prompt") { model.copy(pose.prompt) }
             if let festival {
                 Button("Copy prompt for resting") { model.copy(pose.restingPrompt) }
                 Button("I don’t celebrate this") { model.prefs.skippedDays.insert(festival.rawValue) }
             }
-            if celebration != nil { Button(remove, role: .destructive) { model.usePose(pose, nil) } }
-            if rest != nil { Button("Remove resting state", role: .destructive) { model.removeResting(pose) } }
+            if celebration != nil { Button(remove, role: .destructive) { model.actions.usePose(pose, nil) } }
+            if rest != nil { Button("Remove resting state", role: .destructive) { model.actions.removeResting(pose) } }
         }
         .task(id: file) {
             guard let file else { picture = nil; return }

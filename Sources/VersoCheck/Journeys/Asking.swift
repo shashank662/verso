@@ -345,7 +345,7 @@ extension Drive {
         model.app = PretendLine.app
         var visited: [URL] = [], hasChosen = false
         model.visitIn = { link, _ in visited.append(link) }
-        model.chooseFolder = { hasChosen = true }
+        model.actions.chooseFolder = { hasChosen = true }
 
         let asksWhich = await hands.sees("Which project?"); expect(asksWhich, "it needs to know the project")
         await hands.type("Fix it")

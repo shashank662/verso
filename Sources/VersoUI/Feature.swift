@@ -176,10 +176,10 @@ extension AppModel {
         if !usesWorkHours { daysOff.cancel() }
         if !tabs.contains(tab) { tab = tabs.first ?? .done }
         if let recordingShortcut, !uses(recordingShortcut) { stopRecordingShortcut() }
-        featureChanged(feature, on)
+        actions.featureChanged(feature, on)
     }
 
     func saved(_ feature: Feature) {
-        if !prefs.isOn(feature) { savedWhileOff(feature) }
+        if !prefs.isOn(feature) { actions.savedWhileOff(feature) }
     }
 }

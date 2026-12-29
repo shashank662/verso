@@ -31,7 +31,7 @@ struct AssistantChips: View {
                         Toggle(Self.name(folder), isOn: Binding { desk.folder == folder } set: { _ in desk.folder = folder })
                     }
                     if !desk.folders.isEmpty { Divider() }
-                    Button("Choose a project…") { model.chooseFolder() }
+                    Button("Choose a project…") { model.actions.chooseFolder() }
                     if !desk.folder.isEmpty { Button("Forget “\(Self.name(desk.folder))”") { desk.forgetFolder(desk.folder) } }
                 } label: {
                     HStack(spacing: 4) {
@@ -66,7 +66,7 @@ private struct ChatList: View {
             if let problem = desk.signedOut.contains(desk.current) ? desk.current.signedOut : desk.threadsProblem { Text(problem).font(Theme.small).foregroundStyle(Theme.warn).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Theme.gutter).padding(.bottom, 8) }
             if desk.needsFolder {
                 EmptyNote(title: "Which project?", text: "Threads in T3 Code belong to a project. Choose the folder of one that you have there.")
-                Button("Choose a project…") { model.chooseFolder() }.buttonStyle(PrimaryButtonStyle()).padding(.top, -44)
+                Button("Choose a project…") { model.actions.chooseFolder() }.buttonStyle(PrimaryButtonStyle()).padding(.top, -44)
             } else if entries.isEmpty {
                 if desk.isLooking { ProgressView().controlSize(.small).padding(.top, 56) } else {
                     EmptyNote(title: "Nothing asked yet", text: desk.current == .t3code ? "What you ask here becomes a thread in T3 Code. It works in the project itself, as if you had started it there." : "The answer comes here, and no app opens. You can close me meanwhile: I’ll tell you when it’s there.")

@@ -53,6 +53,8 @@ extension Optional: SQLBindable where Wrapped: SQLBindable {
 public struct DatabaseError: Error, CustomStringConvertible {
     public let code: Int32
     public let message: String
+    /// The message is one of ours, for people. SQLite’s own are for developers.
+    var isPlain = false
     public var description: String { "SQLite error \(code): \(message)" }
     /// The file itself is damaged, as opposed to a query going wrong.
     public var isCorruption: Bool { code & 0xff == SQLITE_CORRUPT || code & 0xff == SQLITE_NOTADB }
@@ -65,6 +67,49 @@ public struct DatabaseError: Error, CustomStringConvertible {
         case SQLITE_FULL, SQLITE_BUSY, SQLITE_LOCKED, SQLITE_IOERR, SQLITE_READONLY, SQLITE_CANTOPEN, SQLITE_PERM: true
         default: false
         }
+    }
+}
+
+extension DatabaseError {
+    /// Something with a file went wrong before SQLite had a say. The reason is in `errno`.
+    init(file message: String, _ number: Int32 = errno) {
+        let code = switch number {
+        case ENOSPC, EDQUOT: SQLITE_FULL
+        case EACCES, EPERM, EROFS, ENOENT, ENOTDIR: SQLITE_CANTOPEN
+        default: SQLITE_IOERR
+        }
+        self.init(code: code, message: message)
+    }
+
+    /// Why, for people. nil when only a code is known.
+    fileprivate var known: String? {
+        if isPlain { return message }
+        return switch code & 0xff {
+        case SQLITE_FULL: "Your disk is full. Free up some space."
+        case SQLITE_BUSY, SQLITE_LOCKED: "Something else is using Verso’s data right now."
+        case SQLITE_READONLY, SQLITE_PERM, SQLITE_CANTOPEN: "Verso can’t write to its folder."
+        case SQLITE_IOERR: "The disk didn’t answer."
+        case SQLITE_CORRUPT, SQLITE_NOTADB: "Verso’s data is damaged. Restart Verso, and it looks for the last good backup."
+        default: nil
+        }
+    }
+}
+
+extension Error {
+    /// What went wrong, in words that help. nil when nobody but a developer could do anything with it.
+    public var knownReason: String? {
+        if let problem = self as? CheckProblem { return problem.message }
+        if let error = self as? DatabaseError { return error.known }
+        if let error = self as? POSIXError { return DatabaseError(file: "", error.code.rawValue).known }
+        return (self as? CocoaError).map { $0.code == .fileWriteOutOfSpace ? "Your disk is full. Free up some space." : $0.localizedDescription }
+    }
+    /// The same, with the code when there is nothing better, for whoever asks for help.
+    public var plainReason: String { knownReason ?? "Something went wrong. (Code \((self as? DatabaseError)?.code ?? Int32((self as NSError).code)))" }
+    package var isDamage: Bool { (self as? DatabaseError)?.isCorruption == true }
+    /// It may well work the next time.
+    var isPassing: Bool {
+        guard let error = self as? DatabaseError, !error.isPlain else { return false }
+        return error.known == nil || [SQLITE_BUSY, SQLITE_LOCKED, SQLITE_IOERR].contains(error.code & 0xff)
     }
 }
 
@@ -111,11 +156,11 @@ public final class Database {
         case .plain: isSealed = false
         case .other: return false
         case .none: return try hasKey && ready()
-        case .sealed where !hasKey: throw DatabaseError(code: SQLITE_AUTH, message: "The data is locked.")
+        case .sealed where !hasKey: throw DatabaseError(code: SQLITE_AUTH, message: "The data is locked.", isPlain: true)
         case .sealed:
             // Another key is no damage either.
             if let key = Sealed.key(for: path), Sealed.belongs(URL(filePath: path), to: key) == false {
-                throw DatabaseError(code: SQLITE_AUTH, message: "The data belongs to another recovery code.")
+                throw DatabaseError(code: SQLITE_AUTH, message: "The data belongs to another recovery code.", isPlain: true)
             }
             isSealed = try ready()
         }
@@ -125,7 +170,7 @@ public final class Database {
     private static let seen = Mutex<[String: (file: ino_t, turn: Int, isSealed: Bool)]>([:])
 
     private static func ready() throws -> Bool {
-        guard Sealed.isReady else { throw DatabaseError(code: SQLITE_ERROR, message: "Encryption isn’t available.") }
+        guard Sealed.isReady else { throw DatabaseError(code: SQLITE_ERROR, message: "Encryption isn’t available.", isPlain: true) }
         return true
     }
 
@@ -368,7 +413,7 @@ public final class Database {
     /// `sealing` says otherwise.
     public static func snapshot(of path: String, to destination: String, sealing: Bool? = nil) throws {
         let isSealed = try Self.isSealed(path), sealing = sealing ?? isSealed
-        guard !sealing || Sealed.isReady else { throw DatabaseError(code: SQLITE_ERROR, message: "Encryption isn’t available.") }
+        guard !sealing || Sealed.isReady else { throw DatabaseError(code: SQLITE_ERROR, message: "Encryption isn’t available.", isPlain: true) }
         var source: OpaquePointer?
         var code = sqlite3_open_v2(path, &source, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX | SQLITE_OPEN_URI, isSealed ? Sealed.vfs : nil)
         defer { sqlite3_close_v2(source) }
@@ -381,7 +426,7 @@ public final class Database {
         // SQLite must create the file itself. Lock its folder against cleanup until it is in place. A lock belongs to whoever has the
         // file open, so no other program may take it along.
         let folder = Darwin.open(URL(filePath: destination).deletingLastPathComponent().path, O_RDONLY | O_CLOEXEC)
-        guard folder >= 0 else { throw DatabaseError(code: SQLITE_IOERR, message: "could not start the backup") }
+        guard folder >= 0 else { throw DatabaseError(file: "could not start the backup") }
         defer { Darwin.close(folder) }
         // A disk that has no locks still gets its backups. A program that is just being started holds on to the lock of the last backup
         // for a moment, so one look is not enough.
@@ -400,7 +445,7 @@ public final class Database {
         let file = Darwin.open(partial, O_RDONLY)
         defer { Darwin.close(file) }
         guard file >= 0, fcntl(file, F_FULLFSYNC) == 0 || fsync(file) == 0, rename(partial, destination) == 0 else {
-            throw DatabaseError(code: SQLITE_IOERR, message: "could not move the backup into place")
+            throw DatabaseError(file: "could not move the backup into place")
         }
     }
 }

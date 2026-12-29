@@ -140,7 +140,7 @@ final class CharacterImportTests {
 
     @Test func aWholePackCommitsItsRevisionAndPicturesTogether() async throws {
         let speaking = try broken("speaking.png")
-        let pack = Controller.SheetSet(name: "Blue", sheets: [.idle: source, .done: source, .speaking: speaking])
+        let pack = Wardrobe.SheetSet(name: "Blue", sheets: [.idle: source, .done: source, .speaking: speaking])
         let revision = Date.now
         let partial = await pictures.install(pack, for: "Blue", revision: revision)
         #expect(partial.refused == ["speaking.png"])
@@ -158,7 +158,7 @@ final class CharacterImportTests {
     }
 
     @Test func aNewCharacterNeedsAUsableIdleEvenWithGoodMoves() async throws {
-        let pack = Controller.SheetSet(name: "Blue", sheets: [.idle: try broken("idle.png"), .done: source, .bug: try broken("bug.png")])
+        let pack = Wardrobe.SheetSet(name: "Blue", sheets: [.idle: try broken("idle.png"), .done: source, .bug: try broken("bug.png")])
         let before = try snapshot()
         let result = await pictures.install(pack, for: pack.name, revision: .now)
         #expect(result.refused == ["idle.png"] && result.learned.isEmpty)
@@ -170,7 +170,7 @@ final class CharacterImportTests {
 
     @Test(arguments: [true, false])
     func aBrokenRefreshLeavesEveryPictureAndSettingAlone(_ local: Bool) async throws {
-        var pack = Controller.SheetSet(name: "Blue", sheets: [.idle: source, .done: source, .speaking: source])
+        var pack = Wardrobe.SheetSet(name: "Blue", sheets: [.idle: source, .done: source, .speaking: source])
         let revision = Date.now
         _ = await pictures.install(pack, for: pack.name, revision: revision)
         #expect(prefs.change(pack.name) { $0.isReversed = true })
@@ -187,7 +187,7 @@ final class CharacterImportTests {
 
     @Test(arguments: [true, false])
     func aFailedSaveIsNotABadPicture(_ known: Bool) async throws {
-        let pack = Controller.SheetSet(name: "Blue", sheets: [.idle: source, .speaking: source])
+        let pack = Wardrobe.SheetSet(name: "Blue", sheets: [.idle: source, .speaking: source])
         if known { _ = await pictures.install(pack, for: pack.name, revision: .now) }
         let before = try snapshot(), everyone = prefs.personas, selected = prefs.persona
         store.problem = "An earlier problem."
@@ -204,7 +204,7 @@ final class CharacterImportTests {
     }
 
     @Test func cancellationLeavesNoPicturesOrSettings() async throws {
-        let pack = Controller.SheetSet(name: "Blue", sheets: [.idle: source, .done: source])
+        let pack = Wardrobe.SheetSet(name: "Blue", sheets: [.idle: source, .done: source])
         let before = try snapshot()
         let job = Task { await pictures.install(pack, for: pack.name, revision: .now) }
         job.cancel()
@@ -219,7 +219,7 @@ extension CharacterImportTests {
     @Test func theCopyOutlivesTheLinkAndTheOriginal() async throws {
         let link = home.root.appending(path: "link.png")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
-        let name = try await Controller.importPicture(link, pose: .done, into: home.icon, background: .keep).get().file
+        let name = try await Wardrobe.importPicture(link, pose: .done, into: home.icon, background: .keep).get().file
         try FileManager.default.removeItem(at: source)
         _ = try IconLoader.load(home.icon.appending(path: name), size: 76, scale: 2, background: .keep)
     }
@@ -231,7 +231,7 @@ extension CharacterImportTests {
         try handle.truncate(atOffset: UInt64(IconLoader.maxFileBytes + 1))
         try handle.close()
         for file in [huge, home.root] {
-            let result = await Controller.importPicture(file, pose: .idle, into: home.icon, background: .keep)
+            let result = await Wardrobe.importPicture(file, pose: .idle, into: home.icon, background: .keep)
             guard case .failure(.picture(let problem)) = result else { Testing.Issue.record("Expected a picture error"); return }
             #expect(problem.message == (file == huge ? IconProblem.tooLarge.message : IconProblem.unreadable.message))
             try checkFiles()
@@ -248,7 +248,7 @@ extension CharacterImportTests {
 
     @Test func failedWritesLeaveNoPicture() async throws {
         for file in [source, try restingSheet("idle.png")] {
-            let result = await Controller.importPicture(file, pose: .idle, into: source, background: .keep)
+            let result = await Wardrobe.importPicture(file, pose: .idle, into: source, background: .keep)
             guard case .failure(.save) = result else { Testing.Issue.record("Expected a save error"); return }
             try checkFiles()
         }
@@ -282,10 +282,10 @@ extension CharacterImportTests {
         for (ground, gap, pattern) in [(0xffffff, nil as Int?, false), (0x999999, nil, false), (0xffffff, nil, true), (0x00ff00, 2, false)] {
             let file = try figures(on: ground, missing: gap, patterned: pattern)
             let reason = gap == nil ? "The background has to be plain green" : "Frame 3 is missing"
-            let result = await Controller.importPicture(file, pose: .done, into: home.icon, background: .keep)
+            let result = await Wardrobe.importPicture(file, pose: .done, into: home.icon, background: .keep)
             guard case .failure(let problem) = result else { Testing.Issue.record("Accepted an unusable sheet"); return }
             #expect(problem.message.contains(reason))
-            let set = Controller.SheetSet(name: "Robin", sheets: [.idle: file])
+            let set = Wardrobe.SheetSet(name: "Robin", sheets: [.idle: file])
             let report = await pictures.install(set, for: set.name, revision: nil)
             #expect(report.problem == .missingIdle(CheckProblem(problem.message)))
             try checkFiles()
@@ -325,7 +325,7 @@ extension CharacterImportTests {
         for (picture, limit) in [(try largePicture(sheet: true), SpriteSheet.maxPixels),
                                  (hollowPNG(width: 14000, height: 14000), IconLoader.maxPixels)] {
             try picture.write(to: source)
-            let result = await Controller.importPicture(source, pose: .done, into: home.icon, background: .keep)
+            let result = await Wardrobe.importPicture(source, pose: .done, into: home.icon, background: .keep)
             guard case .failure(let problem) = result else { Testing.Issue.record("Expected a size error"); return }
             #expect(problem.message.contains("\(limit / 1_000_000) megapixels"), "\(problem.message)")
             try checkFiles()
@@ -341,7 +341,7 @@ extension CharacterImportTests {
         let idle = folder.appending(path: "idle.png")
         try FileManager.default.copyItem(at: restingSheet("idle.png"), to: idle)
         if traits { try Data(#"{"carry":"suit"}"#.utf8).write(to: folder.appending(path: "character.json")) }
-        let drop = Controller.SheetSet(name: "Finch", sheets: [.idle: source])
+        let drop = Wardrobe.SheetSet(name: "Finch", sheets: [.idle: source])
         _ = await pictures.install(drop, for: drop.name, revision: nil)
         for offset in [-60.0, 60.0] {
             try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(offset)], ofItemAtPath: idle.path)
@@ -354,16 +354,16 @@ extension CharacterImportTests {
 
     @Test(arguments: [false, true])
     func aMoveAddedByHandSurvivesChoosingAgain(_ folder: Bool) async throws {
-        let set = Controller.SheetSet(name: "Pip", sheets: [.idle: source, .done: source])
+        let set = Wardrobe.SheetSet(name: "Pip", sheets: [.idle: source, .done: source])
         _ = await pictures.install(set, for: set.name, revision: .now, fingerprint: "first")
         if folder {
-            let extra = Controller.SheetSet(name: set.name, sheets: [.done: source])
+            let extra = Wardrobe.SheetSet(name: set.name, sheets: [.done: source])
             _ = await pictures.install(extra, for: set.name, revision: nil)
         } else {
             pictures.replace(.done, with: source) { _ in }
             await pictures.finishPictures()
         }
-        let pack = LocalCharacter(sheets: set, isBundled: false, changed: .now, fingerprint: "second", portrait: nil, colours: .quiet)
+        let pack = LocalCharacter(sheets: set, changed: .now, fingerprint: "second", portrait: nil, colours: .quiet)
         #expect(!pack.needsImport(over: Preferences(store: store).persona))
         try checkFiles()
     }
@@ -482,7 +482,7 @@ extension CharacterImportTests {
 extension CharacterImportTests {
     @Test func aLateDrawingCannotReplaceTheNextChoice() async throws {
         let (finished, signal) = AsyncStream<Bool>.makeStream()
-        let result = await Controller.stagePicture(into: home.icon, limit: .milliseconds(30)) { staging in
+        let result = await Wardrobe.stagePicture(into: home.icon, limit: .milliseconds(30)) { staging in
             let late = staging.appending(path: "late.png")
             try? Data([1]).write(to: late)
             do { try await Task.sleep(for: .seconds(300)) } catch {}
@@ -503,7 +503,7 @@ extension CharacterImportTests {
         let folder = home.root.appending(path: "Finch")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try svg.write(to: folder.appending(path: "idle.svg"))
-        let set = try #require(Controller.sheetSets(in: folder).first)
+        let set = try #require(Wardrobe.sheetSets(in: folder).first)
         let report = await pictures.install(set, for: set.name, revision: nil)
         #expect(report.arrived && prefs.persona.name == "Finch" && prefs.iconFile?.hasSuffix(".png") == true)
         try checkFiles()
@@ -513,7 +513,7 @@ extension CharacterImportTests {
         for (ext, data) in [("svg", svg), ("pdf", pdf { $0.box(rgb(0x7A4BE0), 20, 20, 160, 60) })] {
             let drawing = home.root.appending(path: "portrait.\(ext)")
             try data.write(to: drawing)
-            let saved = try await Controller.importPicture(drawing, pose: .idle, into: home.icon, background: .keep).get()
+            let saved = try await Wardrobe.importPicture(drawing, pose: .idle, into: home.icon, background: .keep).get()
             #expect(saved.file.hasSuffix(".png"))
             let copy = home.icon.appending(path: saved.file)
             let image = try #require(IconLoader.thumbnail(copy, side: 1024))

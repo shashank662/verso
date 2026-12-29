@@ -888,7 +888,7 @@ enum Drive {
         } else { expect(false, "shortcuts are listed", hands.things().map(\.label).filter { !$0.isEmpty }.joined(separator: ", ")) }
 
         var listening = false
-        model.recordShortcut = { listening = $0 }
+        model.actions.recordShortcut = { listening = $0 }
         await hands.click("⌃⌥K", role: "AXButton")
         await hands.click("⌃⌥⌘V", role: "AXButton")
         expect(listening && hands.things().count { $0.label == "Press keys…" } == 1, "only the last field listens")
@@ -937,10 +937,10 @@ enum Drive {
         let kept = prefs.iconFile
         let broken = controller.store.home.root.appending(path: "broken.gif")
         try Data("GIF89a this is not a picture".utf8).write(to: broken)
-        controller.useIcon(broken)
+        controller.wardrobe.useIcon(broken)
         await eventually("a broken file is refused with a message", seconds: 6) { controller.notes.contains { $0.title == "I can’t wear that" } }
         expect(prefs.iconFile == kept, "and the old icon stays")
-        controller.useIcon(nil)
+        controller.wardrobe.useIcon(nil)
         await eventually("the spider comes back") { prefs.iconFile == nil && model.accent == Accent() }
 
         let again = Preferences(store: controller.store)

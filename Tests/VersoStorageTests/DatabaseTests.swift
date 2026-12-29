@@ -200,4 +200,24 @@ final class DatabaseTests: HomeTest {
         #expect(try db.first("PRAGMA fullfsync") { $0.int(0) } == 1)
         #expect(try db.first("PRAGMA foreign_keys") { $0.int(0) } == 1)
     }
+
+    /// Nobody can do anything with “SQLite error 13: database or disk is full”.
+    @Test func aFailedSaveSaysWhatHelps() throws {
+        let store = try openStore()
+        try store.db.execute("PRAGMA query_only = ON")
+        #expect(store.addIdea("Milk") == nil)
+        #expect(store.problem == "That couldn’t be saved. Verso can’t write to its folder.")
+        for code in [1, 5, 6, 8, 10, 11, 13, 14, 19, 26, 266, 1811] as [Int32] {
+            let error = DatabaseError(code: code, message: "database disk image is malformed"), reason = error.plainReason
+            #expect(!reason.contains("SQL") && !reason.contains("malformed") && reason.contains("(Code") == (error.knownReason == nil), "\(code): \(reason)")
+        }
+        // What Verso has to say itself is never replaced by a code.
+        #expect(DatabaseError(code: 1, message: "It was left in place.", isPlain: true).plainReason == "It was left in place.")
+        for (number, words) in [(ENOSPC, "full"), (EACCES, "can’t write"), (ENOENT, "can’t write"), (EIO, "didn’t answer")] {
+            errno = number
+            #expect(DatabaseError(file: "could not start the backup").plainReason.contains(words))
+            #expect(POSIXError(.init(rawValue: number)!).plainReason.contains(words))
+        }
+        #expect(CheckProblem("Too long.").plainReason == "Too long." && CocoaError(.fileWriteOutOfSpace).plainReason.contains("full"))
+    }
 }

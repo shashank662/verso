@@ -35,56 +35,23 @@ struct LocalCharacterTests {
             try pack("Pip", in: root)
             let pip = root.appending(path: "Pip")
             try Data("{}".utf8).write(to: pip.appending(path: "idle.json"))
-            #expect(Controller.sheetSets(in: pip).first?.sheets[.idle]?.lastPathComponent == "idle.png")
+            #expect(Wardrobe.sheetSets(in: pip).first?.sheets[.idle]?.lastPathComponent == "idle.png")
             #expect(LocalCharacter.inFolder(root).map(\.name) == ["Pip"])
             try Data("note".utf8).write(to: root.appending(path: "page.html"))
-            #expect(Controller.sheetSets(in: root).map(\.name) == ["Pip"])
+            #expect(Wardrobe.sheetSets(in: root).map(\.name) == ["Pip"])
         }
     }
 
-    @Test func bundledCharactersAreDefaultsAndKeepTheirPortraits() throws {
+    @Test func anUnavailableCharactersFolderKeepsPinnedColours() throws {
         try inFolder { root in
-            let mine = root.appending(path: "Mine"), bundled = root.appending(path: "Bundled")
-            try pack("Robin", in: bundled)
-            try pack("Spider", in: bundled)
-            let first = LocalCharacter.inFolder(mine, bundled: bundled)
-            #expect(first.map(\.name) == ["Robin"])
-            let robin = try #require(first.first)
-            #expect(robin.changed == nil)
-            #expect(robin.needsImport(over: nil))
-            #expect(!robin.needsImport(over: Persona(name: "Robin")))
-            #expect(!robin.needsImport(over: Persona(name: "Robin", file: "missing.png")))
-            let next = LocalCharacter.inFolder(mine, bundled: bundled, known: first)
-            #expect(next.first?.portrait === robin.portrait)
-            #expect(!FileManager.default.fileExists(atPath: mine.path))
-        }
-    }
+            let folder = root.appending(path: "Characters")
+            let disk = root.appending(path: "Disk")
+            try FileManager.default.createSymbolicLink(at: folder, withDestinationURL: disk)
+            let pin = CharacterTheme(name: "Robin", colours: .quiet)
+            #expect(LocalCharacter.refresh(pin, from: [], in: folder) == pin)
 
-    @Test func onlyUsablePersonalFoldersOverrideTheMatchingDefault() throws {
-        try inFolder { root in
-            let mine = root.appending(path: "Mine"), bundled = root.appending(path: "Bundled")
-            try pack("Robin", in: bundled)
-            try pack("Finch", in: bundled)
-            try pack("robin", in: mine)
-            try pack("Wren", in: mine)
-            let personal = LocalCharacter.inFolder(mine)
-            #expect(personal.map(\.name) == ["robin", "Wren"])
-            let merged = LocalCharacter.inFolder(mine, bundled: bundled, known: personal)
-            #expect(merged.map(\.name) == ["Finch", "robin", "Wren"])
-            let robin = try #require(merged.first { $0.name == "robin" })
-            #expect(robin.changed != nil)
-            #expect(robin.portrait === personal.first?.portrait)
-            #expect(robin.needsImport(over: Persona(name: "Robin")))
-            #expect(!robin.needsImport(over: Persona(name: "Robin", importedAt: robin.changed)))
-
-            let idle = mine.appending(path: "robin/idle.png")
-            try Data("broken".utf8).write(to: idle)
-            try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(30)], ofItemAtPath: idle.path)
-            let fallback = LocalCharacter.inFolder(mine, bundled: bundled, known: merged)
-            #expect(fallback.map(\.name) == ["Finch", "Robin", "Wren"])
-            let restored = try #require(fallback.first { $0.name == "Robin" })
-            #expect(restored.changed == nil)
-            #expect(restored.portrait !== robin.portrait)
+            try FileManager.default.createDirectory(at: disk, withIntermediateDirectories: true)
+            #expect(LocalCharacter.refresh(pin, from: [], in: folder) == nil)
         }
     }
 }

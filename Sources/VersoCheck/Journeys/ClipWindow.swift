@@ -59,7 +59,7 @@ extension Drive {
         let latest = try await clips.add(text: "Meeting notes for Friday", app: "TextEdit", bundleID: "com.apple.TextEdit")
         expect(picker.panel?.isVisible == false && picker.rows.isEmpty && picker.loaded == nil, "preparation leaves all private rows unloaded")
         // As far away as possible from the real pointer. It belongs to whoever works here, and would choose rows as well.
-        if let area = NSScreen.main?.visibleFrame {
+        if let area = NSScreen.main?.visibleFrame, ProcessInfo.processInfo.environment["VERSO_HOVER"] == nil {
             let real = NSEvent.mouseLocation, size = ClipPosition.size
             let corner = CGPoint(x: real.x < area.midX ? area.maxX - size.width : area.minX, y: real.y < area.midY ? area.maxY - size.height : area.minY)
             desk.change { $0.position = .last; $0.lastOrigin = corner }
@@ -124,9 +124,10 @@ extension Drive {
         for _ in 0..<20 where !isDeaf && picker.selected != kept - 1 { await pause(25) }
         if picker.selected != kept - 1 {
             isDeaf = true
-            print("    the real pointer is somewhere else, so the list is told directly where it points")
             await hover(kept - 1)
         }
+        // SwiftUI only listens where the real pointer is, and that one can't be borrowed.
+        if isDeaf { print("    NOT CHECKED: that the rows themselves notice a pointer. That takes VERSO_HOVER=1, an unlocked Mac, and a mouse that is left alone meanwhile") }
         await eventually("pointing chooses") { picker.selected == kept - 1 && picker.isPointed }
         await hover(kept - 3)
         await eventually("and follows the pointer") { picker.selected == kept - 3 }
@@ -185,7 +186,7 @@ extension Drive {
         try SpriteSheet.write([(drawn(0), 1)], to: store.home.icon.appending(path: "blue.rest.png"))
         try SpriteSheet.write((0..<7).map { (drawn($0), 0.15) }, to: wave)
         controller.prefs.add(Persona(name: "Blue", file: "blue.rest.png", poses: ["paste": "wave.png"]))
-        controller.become("Blue")
+        controller.wardrobe.become("Blue")
         await eventually("(the new look is there)") { window.icon.art.contents != nil && !(window.icon.art is MascotLayer) }
         controller.notes.forEach(controller.dismiss)
         func pasteAgain() async {

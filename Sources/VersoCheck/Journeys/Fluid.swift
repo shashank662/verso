@@ -64,7 +64,7 @@ extension Drive {
         for i in 0..<60 { controller.store.addIdea("Idea number \(i) with a sentence of ordinary length to lay out", labels: ["label\(i % 7)"]) }
         controller.start()
         // A picture of one's own, if there is one to try.
-        if let own = ProcessInfo.processInfo.environment["VERSO_ICON"] { controller.useIcon(URL(filePath: own)); await pause(2500) }
+        if let own = ProcessInfo.processInfo.environment["VERSO_ICON"] { controller.wardrobe.useIcon(URL(filePath: own)); await pause(2500) }
         await pause(500)
         let model = controller.model, meter = Stutter()
         var worst: [(String, Double)] = []

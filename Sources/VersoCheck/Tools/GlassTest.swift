@@ -56,7 +56,7 @@ extension GlassTest {
         controller.prefs.appearance = .dark
         controller.start()
         let window = controller.iconWindow, screen = NSScreen.screens[0]
-        controller.useIcon(URL(filePath: icon))
+        controller.wardrobe.useIcon(URL(filePath: icon))
         window.icon.halt(); window.setFrameOrigin(CGPoint(x: screen.visibleFrame.maxX - 260, y: screen.visibleFrame.minY + 150))
         let area = CGRect(x: window.frame.midX - 260, y: window.frame.minY - 20, width: 460, height: 330).intersection(screen.frame)
         let backdrop = NSPanel(contentRect: area, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)

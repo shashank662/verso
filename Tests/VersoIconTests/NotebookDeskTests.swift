@@ -63,7 +63,7 @@ final class NotebookDeskTests {
         #expect(model.captureDraft.isEmpty && model.captureKind == .task)
         #expect(model.saveDrafts() && store.setting("drafts")?.contains("Only an idea") == true)
         var offered: [Feature] = []
-        model.savedWhileOff = { offered.append($0) }
+        model.actions.savedWhileOff = { offered.append($0) }
         #expect(model.addIdea("Dropped"))
         #expect(offered == [.ideas] && model.count(of: .ideas) == 0)
         model.setFeature(.ideas, on: true)

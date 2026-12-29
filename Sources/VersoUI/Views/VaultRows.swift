@@ -17,7 +17,7 @@ struct VaultRows: View {
         if let encrypts = model.converting {
             SettingRow(title: "Encrypt my data", note: encrypts ? "Verso encrypts everything the next time it starts." : "Verso makes everything readable the next time it starts.") {
                 Button(encrypts ? "Don’t encrypt" : "Keep it encrypted") { model.keepAsItIs() }.buttonStyle(QuietButtonStyle())
-                Button("Restart") { model.restart() }.buttonStyle(QuietButtonStyle())
+                Button("Restart") { model.actions.restart() }.buttonStyle(QuietButtonStyle())
             }
         } else if model.isEncrypted {
             SettingRow(title: "Encrypt my data", note: isTurningOff ? "Any program you run can read Verso’s files again." : "On. Verso asks for Touch ID or your password each time it starts.") {

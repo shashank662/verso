@@ -162,7 +162,7 @@ public final class Store {
             try Schema.migrate(db)
         } catch let error as DatabaseError where error.isCorruption {
             // A failed backup or migration is no reason to replace a file which passed the health check.
-            throw DatabaseError(code: 1, message: "The database couldn’t be updated. It was left in place.")
+            throw DatabaseError(code: 1, message: "The database couldn’t be updated. It was left in place.", isPlain: true)
         }
         return db
     }
@@ -203,7 +203,7 @@ public final class Store {
     func write<T>(_ body: () throws -> T) -> T? {
         guard !isReadOnly else { return nil }
         do { return try db.transaction(body) } catch {
-            problem = "That couldn’t be saved. \((error as? CheckProblem)?.message ?? "\(error)")"
+            problem = "That couldn’t be saved. \(error.plainReason)" + (error.isPassing ? " Try again." : "")
             try? reloadAll()
             return nil
         }

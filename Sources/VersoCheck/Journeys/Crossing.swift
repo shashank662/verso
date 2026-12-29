@@ -36,14 +36,14 @@ extension Drive {
         _ = await rests(as: Persona.spider)
 
         // Neither the spider nor a single picture has drawings for it.
-        controller.become("Green")
+        controller.wardrobe.become("Green")
         await eventually("the spider sets out") { window.isLeaving }
         expect(icon.hangs && icon.isAway, "and it is still the spider")
         let green = await rests(as: "Green"), greenWidth = width()
 
         for (name, before) in [("Red", green), ("Blue", nil)] {
             let old = before ?? icon.art
-            controller.become(name)
+            controller.wardrobe.become(name)
             await eventually("\(name): the one before leaves") { window.isLeaving }
             var early = false, gap = false
             while window.isLeaving { early = early || icon.art !== old; gap = gap || !icon.isAway; await pause(10) }
@@ -57,25 +57,25 @@ extension Drive {
         expect(blueWidth != greenWidth, "the pictures differ")
 
         // Clicking through them
-        controller.become("Red")
+        controller.wardrobe.become("Red")
         await eventually("Blue leaves") { window.isLeaving }
         let blue = icon.art, stage = window.stage
-        controller.become("Blue"); controller.become("Red"); await pause(300); controller.become("Green")
+        controller.wardrobe.become("Blue"); controller.wardrobe.become("Red"); await pause(300); controller.wardrobe.become("Green")
         expect(window.isLeaving && window.stage === stage && icon.art === blue, "one goodbye, however many are clicked")
         _ = await rests(as: "Green")
         expect(width() == greenWidth, "and only the last one comes")
 
         // Straight after the goodbye, while the next one is still being read
-        controller.become("Red")
+        controller.wardrobe.become("Red")
         await eventually("Green leaves") { window.isLeaving }
         await window.departure?.value
-        controller.become("Blue")
+        controller.wardrobe.become("Blue")
         expect(!window.isPerforming || icon.isAway, "Green doesn’t come back")
         _ = await rests(as: "Blue")
         expect(width() == blueWidth, "Blue has come")
 
         // Anything else goes first.
-        controller.become("Red")
+        controller.wardrobe.become("Red")
         await eventually("Blue is leaving") { window.isLeaving }
         window.endPerformance()
         expect(!window.isLeaving && !icon.isAway, "an interruption ends it")
@@ -83,7 +83,7 @@ extension Drive {
         await eventually("and Red is there") { entrance = entrance || window.isPerforming; return width() != blueWidth }
         expect(!entrance, "without waiting or making an entrance")
         _ = await rests(as: "Red")
-        controller.become("Blue")
+        controller.wardrobe.become("Blue")
         await eventually("Red is leaving") { window.isLeaving }
         icon.press(at: CGPoint(x: 400, y: 300), time: ProcessInfo.processInfo.systemUptime)
         for i in 1...40 { icon.drag(to: CGPoint(x: 400 + 6 * i, y: 300), at: ProcessInfo.processInfo.systemUptime); await pause(12) }
@@ -95,7 +95,7 @@ extension Drive {
 
         // The size slider asks many times a second, and never leaves the place empty.
         let usual = prefs.iconSize
-        controller.become("Green")
+        controller.wardrobe.become("Green")
         await eventually("Blue leaves while the size changes") { window.isLeaving }
         var steps = 0
         while width() == blueWidth, steps < 200 {
@@ -112,30 +112,30 @@ extension Drive {
 
         // Whatever comes in between belongs to the next one, and so does its size.
         prefs.change("Red") { $0.poses["news"] = "held.png" }
-        controller.become("Red")
+        controller.wardrobe.become("Red")
         await eventually("Green goes for the news") { window.isLeaving }
-        controller.perform([.news], else: nil)
+        controller.wardrobe.perform([.news], else: nil)
         expect(!window.isLeaving, "news doesn’t wait")
         await eventually("Red has the news") { window.isPerforming }
         expect(width() != greenWidth && abs((window.playing?.stance.height ?? 0) - icon.stance.height) < 3, "at the size of Red")
         _ = await rests(as: "Red")
-        controller.become("Blue")
+        controller.wardrobe.become("Blue")
         controller.say(SpeechNote(title: "Something was left out", lasts: 1))
         await eventually("words alone don’t stop a goodbye") { window.isLeaving }
         _ = await rests(as: "Blue")
 
-        controller.become(Persona.spider)
+        controller.wardrobe.become(Persona.spider)
         await eventually("Blue goes") { window.isLeaving }
         expect(!icon.hangs, "the spider waits")
         _ = await rests(as: Persona.spider)
 
-        controller.become("Red")
-        controller.forget("Red")
+        controller.wardrobe.become("Red")
+        controller.wardrobe.forget("Red")
         for _ in 0..<20 { expect(!window.isPerforming, "nobody leaves only to come back"); await pause(30) }
         _ = await rests(as: prefs.persona.name)
 
         prefs.motion = .never
-        controller.become("Green")
+        controller.wardrobe.become("Green")
         await eventually("without movement the next one is simply there") { width() == greenWidth && !icon.hangs }
         expect(!window.isPerforming, "and nothing plays")
     }
