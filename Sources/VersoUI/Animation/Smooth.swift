@@ -49,7 +49,8 @@ struct Timeline: Codable, Equatable, Sendable {
     /// A hand that goes up starts slowly and arrives slowly. In between it is fastest, and that is where the pictures are softest.
     private static func eased(_ a: Int, _ b: Int, _ time: Double, isFine: Bool) -> [Step] {
         func reached(_ part: Double) -> Double { 0.5 - sin(asin(1 - 2 * part) / 3) }
-        let parts = isFine ? 16 : 8, edge = 0.5 / Double(parts), whole = reached(1 - edge) - reached(edge)
+        // Never more than the screen can show.
+        let parts = isFine && time >= 0.2 ? 16 : 8, edge = 0.5 / Double(parts), whole = reached(1 - edge) - reached(edge)
         return (1..<parts).map { Step(picture: Picture(a, b, sixteenth: $0 * 16 / parts), seconds: time * (reached(Double($0) / Double(parts) + edge) - reached(Double($0) / Double(parts) - edge)) / whole) }
     }
 
