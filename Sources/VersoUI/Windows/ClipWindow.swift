@@ -157,6 +157,13 @@ final class ClipWindow {
     private(set) var hasMorePins = false
     private static let portion = 100
     var current: ClipRow? { rows.indices.contains(selected) && loaded == query ? rows[selected] : nil }
+    /// What the list is loaded for. Once it has rows, a new copy waits for the next opening or search: it would push them down
+    /// just as somebody clicks one.
+    var request: NotebookSearch.Request? {
+        guard open else { return nil }
+        let isEmpty = loaded != nil && rows.isEmpty
+        return .init(text: query, books: isEmpty ? desk.store.notebookVersion : 0, clips: desk.clips.map { isEmpty ? $0.version : 0 })
+    }
 
     init(_ desk: NotebookDesk, testing: Bool) {
         self.desk = desk
@@ -192,6 +199,7 @@ final class ClipWindow {
     func begin() {
         if open || action != nil || notice != nil { close() }
         guard desk.present() else { return }
+        desk.watch.poll()
         protectedAtOpening = paster.secure()
         target = paster.front()
         switched = false
@@ -249,9 +257,21 @@ final class ClipWindow {
             return event
         }) { monitors.append(token) }
         activation = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
-                                                                        object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.switched = true }
+                                                                        object: nil, queue: .main) { [weak self] note in
+            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+            let pid = app.processIdentifier, isRegular = app.activationPolicy == .regular
+            MainActor.assumeIsolated { self?.came(pid, isRegular: isRegular) }
         }
+    }
+
+    /// Helpers without a Dock icon come to the front for a moment and leave again. Whether the right app is in front is checked
+    /// once more before pasting.
+    func came(_ pid: pid_t, isRegular: Bool) {
+        guard isRegular, pid != target?.pid else { return }
+        // Verso itself was in front. When it steps back, the app behind it comes forward, and nobody has switched.
+        if target == nil, !switched { switched = true; return }
+        switched = true
+        if open, !busy { close() }
     }
 
     private func stopWatching() {
@@ -318,6 +338,7 @@ final class ClipWindow {
         guard open, !Task.isCancelled else { return }
         lookup &+= 1
         let ticket = lookup, text = query
+        if loaded == nil { await desk.catchUp() }
         do {
             let letters = try desk.store.shortcuts()
             let result: [ClipRow], spelling: String?, more: Bool
@@ -453,6 +474,8 @@ final class ClipWindow {
         guard open, !busy, desk.present() else { return }
         do {
             try desk.store.setPinKey(id, key)
+            shortcuts = try desk.store.shortcuts()
+            if let index = rows.firstIndex(where: { $0.id == .item(.block(id)) }) { rows[index].pinKey = key }
             message = key.isEmpty ? "Shortcut removed" : "Shortcut set to ⌘\(key.uppercased())"
         } catch {
             let reason = (error as? CheckProblem)?.message ?? "Couldn’t save the shortcut. Try again."
@@ -475,7 +498,12 @@ final class ClipWindow {
         message = nil
         action = Task { [weak self, session] in
             guard let self, session == self.session, !Task.isCancelled else { return }
-            defer { if session == self.session { busy = false } }
+            defer {
+                if session == self.session {
+                    busy = false
+                    if open, switched, target != nil { close() }
+                }
+            }
             do { try await work() }
             catch {
                 guard session == self.session else { return }

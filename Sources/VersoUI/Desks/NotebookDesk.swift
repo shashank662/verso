@@ -193,6 +193,13 @@ final class NotebookDesk {
         }
     }
 
+    /// What was copied a moment ago belongs in the list as well. Some apps never hand a copy over, so this doesn’t wait for long.
+    func catchUp() async {
+        var isDone = false
+        Task { await watch.pending?.value; await saving?.value; isDone = true }
+        for _ in 0..<50 where !isDone && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+
     private func cancelReading() {
         reading?.cancel()
         reading = nil

@@ -1219,3 +1219,97 @@ extension NotebookDeskTests {
         #expect(window.current?.title == "note about the mango", "\(list(window))")
     }
 }
+
+extension NotebookDeskTests {
+    @Test func aNewCopyWaitsForTheNextOpening() async throws {
+        let window = try await searchWindow(); defer { window.close() }
+        window.begin(); await window.load()
+        let request = window.request
+        try await desk.clips?.add(text: "meanwhile")
+        #expect(request != nil && window.request == request)
+        window.close()
+        #expect(window.request == nil)
+        try await desk.clips?.clear()
+        window.begin(); await window.load()
+        let empty = window.request
+        try await desk.clips?.add(text: "the first one")
+        #expect(window.request != empty, "nothing to push away in an empty list")
+    }
+
+    @Test func aCopyMadeJustBeforeOpeningIsThere() async throws {
+        let window = try await searchWindow(); defer { window.close() }
+        board.clearContents()
+        board.setString("a moment ago", forType: .string)
+        window.begin(); await window.load()
+        #expect(window.current?.title == "a moment ago", "\(list(window))")
+    }
+
+    @Test func aPinShowsItsNewLetterWithoutANewList() async throws {
+        let window = try await searchWindow(); defer { window.close() }
+        let pin = try store.addBlock(to: nil, body: "pinned")
+        window.begin(); await window.load()
+        window.assign(pin, "b")
+        #expect(window.rows.first?.pinKey == "b" && window.shortcuts["b"]?.id == pin)
+        window.assign(pin, "")
+        #expect(window.rows.first?.pinKey == "" && window.shortcuts.isEmpty)
+    }
+
+    @Test func onlyAnotherRealAppClosesTheWindow() async throws {
+        let window = try await searchWindow(); defer { window.close() }
+        let writer = PasteTarget(pid: 424242)
+        var front = writer, posts = 0, held = false
+        var meanwhile: () -> Void = {}
+        window.paster = Paster(front: { front }, secure: { false }, permitted: { true }, modifiersHeld: { held },
+                               wait: { held = false; meanwhile() }, key: { 9 }, post: { _, _ in posts += 1; return true })
+        func pick(_ during: @escaping () -> Void) async {
+            window.begin(); await window.load()
+            (held, meanwhile) = (true, during)
+            window.choose(0, [])
+            await window.action?.value
+        }
+        window.begin(); await window.load()
+        window.came(424241, isRegular: false)
+        window.came(writer.pid, isRegular: true)
+        #expect(window.open)
+        await pick { window.came(424241, isRegular: false); window.came(writer.pid, isRegular: true) }
+        #expect(posts == 1, "a helper that leaves again doesn’t stop the paste")
+        await pick { front = PasteTarget(pid: 424241); window.came(424241, isRegular: false) }
+        #expect(posts == 1, "one that stays gets nothing")
+        front = writer
+        await pick { window.came(424240, isRegular: true); window.came(writer.pid, isRegular: true) }
+        #expect(posts == 1, "nor does an app somebody went away from and came back to")
+        window.begin(); await window.load()
+        window.came(424240, isRegular: true)
+        #expect(!window.open && window.rows.isEmpty)
+        // While a pin is being saved, the window closes right after.
+        window.begin(); await window.load()
+        #expect(window.key(35, "p", .command))
+        window.came(424240, isRegular: true)
+        await window.action?.value
+        #expect(try !window.open && store.pins().count == 1)
+        // Verso was the active app and steps back for the window: the app behind it comes forward by itself.
+        window.paster.front = { nil }
+        window.begin(); await window.load()
+        window.came(writer.pid, isRegular: true)
+        #expect(window.open)
+        #expect(window.key(35, "p", .command))
+        await window.action?.value
+        #expect(window.open)
+        window.came(424240, isRegular: true)
+        #expect(!window.open && posts == 1)
+    }
+
+    @Test func theLastResultsStayButCannotBeChosen() async throws {
+        let window = try await searchWindow(); defer { window.close() }
+        window.begin()
+        window.query = "meadow"; await window.load()
+        window.query = "mango"
+        let count = board.changeCount
+        #expect(window.rows.map(\.title) == ["meadow"] && window.current == nil)
+        window.choose(0, [])
+        #expect(window.action == nil && window.key(36, "", []) && window.action == nil && board.changeCount == count)
+        await window.load()
+        await window.action?.value
+        #expect(board.string(forType: .string)?.contains("mango") == true)
+    }
+}

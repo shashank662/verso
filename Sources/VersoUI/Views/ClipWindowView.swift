@@ -38,10 +38,9 @@ struct ClipWindowView: View {
                 if !picker.open { list.accessibilityHidden(true) }
                 else if !desk.options.enabled { empty("Clipboard is off", "Turn on Keep what I copy in Notebook.") }
                 else if desk.failed { empty("Clipboard unavailable", "Open Notebook to try again.") }
-                else if picker.loaded == nil && picker.query.isEmpty { list }
-                else if picker.loaded != picker.query { ProgressView().controlSize(.small) }
+                else if picker.loaded == nil { list }
                 else if picker.rows.isEmpty {
-                    if !picker.query.isEmpty { empty("Nothing found", "Try the beginning of a word.") }
+                    if picker.loaded != "" { empty("Nothing found", "Try the beginning of a word.") }
                     else { empty("Ready for your next copy", desk.watch.state.instruction ?? "Copy text, a picture or a file in another app.") }
                 } else {
                     // The list stays where it is behind a preview. Built anew, it could come back at another place.
@@ -56,7 +55,7 @@ struct ClipWindowView: View {
         .foregroundStyle(Theme.ink).font(Theme.body).environment(\.accent, accent).tint(accent.color)
         .onChange(of: picker.open, initial: true) { focused = picker.open }
         .onChange(of: focused) { if !focused && picker.open { focused = true } }
-        .task(id: picker.open ? NotebookSearch.Request(text: picker.query, books: desk.store.notebookVersion, clips: desk.clips?.version) : nil) {
+        .task(id: picker.request) {
             if desk.options.enabled { await picker.load() }
         }
     }
@@ -133,6 +132,11 @@ struct ClipWindowView: View {
             } action: { _, row in picker.first = row }
             .onChange(of: picker.selected, initial: true) {
                 if !picker.isPointed, let row = picker.current { scroll.scrollTo(row.id) }
+            }
+            .onChange(of: picker.loaded) {
+                // The last results stay until these are there, and may have been scrolled.
+                if let top = picker.rows.first { scroll.scrollTo(top.id, anchor: .top) }
+                if picker.selected > 0, let row = picker.current { scroll.scrollTo(row.id) }
             }
         }
     }
