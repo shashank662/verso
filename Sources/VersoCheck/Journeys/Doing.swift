@@ -59,6 +59,11 @@ extension Drive {
         await pause(350)
         expect(model.doing == Doing(), "every time from the start")
         await hands.type("done garden")
+        model.doing.text += "x"
+        expect(!model.takeChoice() && !store.ideas.isEmpty, "letters that came with Return haven’t been looked at yet")
+        model.doing.text.removeLast()
+        model.settleDoing()
+        await pause(150)
         try store.db.run("PRAGMA query_only = ON")
         await hands.enter()
         expect(window.isOpen && !store.ideas.isEmpty, "when saving fails it stays open")

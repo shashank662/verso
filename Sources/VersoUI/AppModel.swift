@@ -147,6 +147,8 @@ public final class AppModel {
     var doingChoice: Doing.Effect?
     /// What there was to see when that line was chosen.
     @ObservationIgnored var doingSeen: (text: String, at: Date, reminders: [Reminder]) = ("", .distantPast, [])
+    /// Why Return did nothing.
+    var doingRemark: String?
     @ObservationIgnored var doingStock: Doing.Stock?
 
     private(set) var toast: Toast? {

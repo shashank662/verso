@@ -35,6 +35,7 @@ extension AppModel {
     private func choose(line: Doing.Effect?) {
         doingChoice = line
         doingSeen = (doing.text, .now, store.reminders)
+        doingRemark = nil
     }
 
     func emptyBlank() -> Bool {
@@ -101,7 +102,12 @@ extension AppModel {
             return true
         }
         // Each of them says what it has done. Another problem that comes up meanwhile is none of this one’s business.
-        guard let toast, toast.id != before else { chooseFirst(); return false }
+        guard let toast, toast.id != before else {
+            chooseFirst()
+            // Its own problem is above it already, if it had one.
+            if store.problem == nil { doingRemark = "That one has changed meanwhile. Look once more." }
+            return false
+        }
         var isUsed = false
         actions.saidElsewhere(toast.text) { [weak self] in
             // The same way back is in the main window for a while. It is only good once.
