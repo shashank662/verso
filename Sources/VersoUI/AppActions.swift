@@ -1,7 +1,7 @@
 import Foundation
 import VersoCore
 
-/// Things only the app itself can do.
+/// Things only the app itself can do. Nothing has a default, so the compiler asks for whatever is left out.
 @MainActor struct AppActions {
     var featureChanged: (Feature, Bool) -> Void
     var savedWhileOff: (Feature) -> Void
@@ -38,6 +38,7 @@ import VersoCore
     /// Opens Settings where the iPhone is.
     var setUpPhone: () -> Void
 
+    /// Until the app is connected, and for tests that only need some of them.
     static var none: AppActions {
         AppActions(
             featureChanged: { _, _ in },
