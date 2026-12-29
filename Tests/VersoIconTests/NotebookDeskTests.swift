@@ -652,7 +652,7 @@ extension NotebookDeskTests {
         window.begin()
         await window.load()
         #expect(window.rows.first?.id == .item(.block(pin)) && window.selected == 1)
-        for (code, index) in [(121, 10), (116, 1), (119, 20), (115, 0), (125, 1), (126, 0)] {
+        for (code, index) in [(121, 15), (116, 1), (119, 20), (115, 0), (125, 1), (126, 0)] {
             #expect(window.key(code, "", []) && window.selected == index)
         }
         #expect(window.key(45, "n", .control) && window.selected == 1)
