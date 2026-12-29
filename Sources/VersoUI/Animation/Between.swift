@@ -136,7 +136,7 @@ extension SmoothJob {
             let originals = act.frames.images
             let beats = originals.count == 1 ? [2.5 / Double(occasion.rounds ?? 1)] : act.frames.durations
             guard beats.count <= IconLoader.maxDrawings, beats.allSatisfy({ $0 > 0 && $0 <= 3600 }) else { throw IconProblem.unreadable }
-            line = Timeline.move(beats, rounds: occasion.rounds)    // for now
+            line = Timeline.move(beats, rounds: occasion.rounds)
             // Grow in whole pixels. Never scale a move to fit the resting picture, or the other way round.
             let place = CGRect(x: (act.frame.minX * 2).rounded(), y: (act.frame.minY * 2).rounded(), width: act.frame.width * 2, height: act.frame.height * 2)
             offset = CGPoint(x: act.frame.minX - place.minX / 2, y: act.frame.minY - place.minY / 2)
@@ -166,9 +166,25 @@ extension SmoothJob {
                 large = Dictionary(uniqueKeysWithValues: zip([0, 4, 5, 6, 7], big.images))
             }
         }
-        if move != nil, let rest = drawings[0], let first = drawings[1], let last = drawings[line.beats.count] {
-            if ProcessInfo.processInfo.environment["DBG"] != nil { FileHandle.standardError.write(Data("REST \(pose ?? "") \((0..<line.beats.count).map { String(format: "%.0f", Alignment.between(drawings[$0]!, drawings[$0+1]!).rest) }.joined(separator: " ")) back \(String(format: "%.0f", Alignment.between(last, rest).rest)) beats \(line.beats.count)\n".utf8)) }
-            _ = first
+        // Laid over each other once for every two drawings that follow each other, and used again further down.
+        var ways: [[Int]: (way: Alignment, rest: Double)] = [:]
+        func between(_ a: Int, _ b: Int) -> (way: Alignment, rest: Double) {
+            if let known = ways[[a, b]] { return known }
+            let found = drawings[a].flatMap { a in drawings[b].map { Alignment.between(a, $0) } } ?? (.none, 0)
+            ways[[a, b]] = found
+            return found
+        }
+        // Whoever is picked up feels it at once.
+        if let occasion = pose.flatMap(Pose.init), move != nil, occasion != .held {
+            // An arm that goes all the way up needs its time, however short the beats are. Where hardly anything moves, nobody has to wait.
+            func time(_ a: Int, _ b: Int, _ usual: Double) -> Double { max(usual, between(a, b).rest < 12 ? 0.12 : 0.3) }
+            var beats = line.beats
+            let count = beats.count
+            // With seven drawings the body moves along with the beats, so those stay as they are.
+            if count != 7, count > 1 {
+                for i in 1..<count where between(i, i + 1).rest >= 45 { (beats[i-1], beats[i]) = (max(beats[i-1], 0.16), max(beats[i], 0.16)) }
+            }
+            line = Timeline.move(beats, rounds: occasion.rounds, swing: .init(out: time(0, 1, 0.6 * min(0.3, beats[0])), back: time(count, 0, 0.6 * min(0.3, beats[count-1]))))
         }
         guard frame.width * frame.height * Double(line.pictures.count) <= 16_777_216 else { throw IconProblem.tooLarge }
         let source = large.isEmpty ? drawings : large
@@ -179,7 +195,7 @@ extension SmoothJob {
             guard let a = source[key.from], let b = source[key.to], let original = drawings[key.from] else { throw IconProblem.unreadable }
             if key.eighth == 0 { archive.png[key] = try Self.png(original); continue }
             let pair = line.pictures.filter { $0.from == key.from && $0.to == key.to }.sorted { $0.eighth < $1.eighth }
-            let alignment = Alignment.between(a, b).way
+            let alignment = between(key.from, key.to).way
             var images: [CGImage] = []
             if alignment == .none { images = try await painter.pictures(a, b, pair.map(\.eighth)) } else {
                 let size = CGSize(width: a.width, height: a.height)

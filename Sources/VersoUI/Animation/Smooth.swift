@@ -106,7 +106,7 @@ struct SmoothJob: Codable, Hashable, Sendable {
         if pose == Pose.held.rawValue { parts.append("face-fit-1") }
         if cartoon { parts.append("cartoon-1") }
         // From before the arms had time to go up.
-        if move != nil { parts.append("swing-1") }
+        if move != nil, pose != Pose.held.rawValue { parts.append("swing-1") }
         return SHA256.hash(data: Data(parts.joined(separator: "\0").utf8)).map { String(format: "%02x", $0) }.joined()
     }
     var file: URL { home.ready.appending(path: name + ".plist") }
