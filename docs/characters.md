@@ -9,7 +9,7 @@ Verso mirrors characters from sheets on the right half of the screen so they loo
 In Settings, choose the first theme to follow the figure, or use its menu to keep one character’s colours. Verso takes them from the resting picture unless you put a `character.json` beside the sheets (also accepted above a `sheets/` folder).
 
 ```json
-{ "colours": { "ground": "#3B0D0D", "accent": "#F2C02A" }, "farewell": "flare", "carry": "suit" }
+{ "colours": { "ground": "#2F4A3C", "accent": "#8FD19E" }, "farewell": "leaf", "carry": "suit" }
 ```
 
 Every field is optional. Use six hex digits per colour. Missing or invalid fields take their defaults from [Characters.json](../Support/Characters.json) by original name, then from the picture. Keep the file within 4 KiB. For the traces of a dismissed bubble, choose `leaf`, `flare`, `ember`, `web`, `bolt`, `goldBolt`, `blueBolt`, `ring`, `blueRing`, `wing`, `star`, `goldStar`, `chip`, `drop`, `cut` or `gem`.
