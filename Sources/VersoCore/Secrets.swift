@@ -14,9 +14,16 @@ public protocol Secrets: AnyObject, Sendable {
     @discardableResult func set(_ headers: [String: String], for watch: Int, at address: String) -> Bool
     /// Replace only if the same entry is still there, in one turn.
     func replace(_ old: [String: String], with headers: [String: String], for watch: Int, at address: String) -> Bool
+    /// The whole entry with the server it belongs to, for a backup. nil when the Keychain can't say right now.
+    func entry(for watch: Int) -> SecretEntry??
 }
 
-struct SecretEntry: Codable, Hashable {
+extension Secrets {
+    /// A stand-in that has nothing to keep.
+    public func entry(for watch: Int) -> SecretEntry?? { .some(nil) }
+}
+
+public struct SecretEntry: Codable, Hashable, Sendable {
     var server: String
     var headers: [String: String]
 
@@ -145,6 +152,13 @@ public final class KeychainSecrets: Secrets, @unchecked Sendable {
         write(headers, for: watch, at: address, replacing: nil)
     }
 
+    public func entry(for watch: Int) -> SecretEntry?? {
+        inTurn(or: nil) {
+            guard case .text(let text) = read(watch).found else { return read(watch).found == .notNow ? nil : .some(nil) }
+            return .some(Data(base64Encoded: text).flatMap { try? JSONDecoder().decode(SecretEntry.self, from: $0) })
+        }
+    }
+
     public func replace(_ old: [String: String], with headers: [String: String], for watch: Int, at address: String) -> Bool {
         write(headers, for: watch, at: address, replacing: old)
     }
@@ -191,6 +205,7 @@ public final class MemorySecrets: Secrets, @unchecked Sendable {
         }
     }
     public func headers(for watch: Int, at address: String) -> [String: String]? { lock.withLock { values[watch]?.headers(at: address) ?? [:] } }
+    public func entry(for watch: Int) -> SecretEntry?? { lock.withLock { .some(values[watch]) } }
     @discardableResult
     public func set(_ headers: [String: String], for watch: Int, at address: String) -> Bool {
         lock.withLock { values[watch] = headers.isEmpty ? nil : SecretEntry(headers, at: address) }

@@ -56,11 +56,13 @@ enum BackupFile {
         }
 
         func write(_ data: Data) throws {
-            waiting += data
-            // The last piece is only known at the end, so one is always kept back.
-            while waiting.count > BackupFile.piece {
-                try seal(waiting.prefix(BackupFile.piece), isLast: false)
-                waiting = Data(waiting.dropFirst(BackupFile.piece))
+            var rest = data[...]
+            while !rest.isEmpty {
+                // The last piece is only known at the end, so a full one is kept back until more comes.
+                if waiting.count == BackupFile.piece { try seal(waiting, isLast: false); waiting = Data() }
+                let part = rest.prefix(BackupFile.piece - waiting.count)
+                waiting += part
+                rest = rest.dropFirst(part.count)
             }
         }
 
