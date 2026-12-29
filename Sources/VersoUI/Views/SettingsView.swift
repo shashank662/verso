@@ -177,7 +177,7 @@ struct SettingsView: View {
                 if !isAboutPhone, model.hasPhoneNews { section("iPhone") { PhoneRows(phone: model.phone, focusRequest: model.focusRequest) } }
                 if model.hasPlans {
                     section("Before you leave") {
-                        row(model.wrapQuestion, note: "Monday to Friday, unless you have the day or afternoon off. Skipped when nothing is open or your Mac is asleep or locked.") {
+                        row(model.wrapQuestion, note: "Monday to Friday, unless you have the day or afternoon off. Skipped when nothing is open" + (prefs.usesBubble && prefs.tellsWhenLocked ? ". It waits on the lock screen until you answer." : " or your Mac is asleep or locked.")) {
                             if prefs.wrapsUp {
                                 DayTime(name: "Time", minutes: $prefs.wrapUpMinutes, calendar: model.calendar)
                             }

@@ -24,6 +24,7 @@ func sky() throws {
 extension Drive {
     static func locked() async throws {
         try await lockedNotes()
+        try await lockedAtSeven()
         try await interruptedDrags()
         let controller = try await makeController(demo: false), prefs = controller.prefs, home = controller.store.home
         let original = controller.iconWindow, icon = original.icon, screen = NSScreen.screens[0]
@@ -352,6 +353,76 @@ extension Drive {
         again.start()
         await again.refreshPermission()
         await eventually("after a restart while locked it all comes back") { next.locked.contains { $0.title == "Before the crash" } }
+    }
+
+    /// Seven o’clock, and the Mac is locked, dark or asleep.
+    private static func lockedAtSeven() async throws {
+        let controller = try await makeController(demo: false), prefs = controller.prefs, store = controller.store, calendar = store.calendar
+        defer { finish(controller) }
+        guard let notifier = controller.notifier as? FakeNotifier else { return expect(false, "a stand-in for macOS") }
+        func at(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date { calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))! }
+        var asks: Bool { controller.notes.contains(where: \.isWrapUp) }
+        var shown: Bool { notifier.locked.contains { $0.title == "Logging out?" } }
+        var here = true
+        controller.isHere = { here }
+        controller.idleTime = { 0 }
+        prefs.usesBubble = true
+        controller.start(now: at(23, 12))
+        await controller.refreshPermission()
+        let project = store.projects[0].id
+        guard let task = store.addIssue(title: "Half done", project: project, column: store.columns(of: project)[1].id) else { return expect(false, "a task") }
+
+        // Without the switch it is as before.
+        here = false
+        controller.lockChanged(true)
+        controller.lookAtClock(now: at(23, 19))
+        expect(!asks && !shown, "a locked Mac isn’t asked by default")
+        prefs.tellsWhenLocked = true
+        controller.lookAtClock(now: at(23, 19, 1))
+        expect(asks && shown, "with the switch it is there at seven")
+        expect(!notifier.locked.contains { ($0.title + $0.body).contains("Half done") }, "and doesn’t say which tasks")
+        controller.lookAtClock(now: at(23, 21))
+        expect(asks && shown && controller.notes.count(where: \.isWrapUp) == 1, "two hours later it still is, once")
+        here = true
+        controller.lockChanged(false)
+        expect(asks && !shown, "after unlocking the bubble asks")
+        here = false
+        controller.lockChanged(true)
+        expect(shown, "locked again without an answer, it is back, although it was in sight")
+        controller.sleep()
+        expect(asks && shown, "closing the lid doesn’t take it away")
+        controller.wake()
+        controller.lookAtClock(now: at(23, 23, 50))
+        expect(asks && shown, "nor does opening it late")
+        controller.lookAtClock(now: at(24, 0, 5))
+        expect(!asks && !shown, "it is over with the day")
+
+        // Asleep at seven, and opened at half past nine.
+        controller.sleep()
+        controller.lookAtClock(now: at(24, 19))
+        expect(!asks, "nobody is asked while the lid is closed")
+        controller.wake()
+        controller.lookAtClock(now: at(24, 21, 30))
+        expect(asks && shown, "but as soon as it opens")
+        controller.notes.first(where: \.isWrapUp)?.choices.first { $0.title == "In 15 minutes" }?.press { controller.notes.first(where: \.isWrapUp).map(controller.dismiss) }
+        expect(!asks && !shown, "put off, it goes")
+        controller.notes.forEach(controller.dismiss)
+        controller.lookAtClock(now: at(24, 22))
+        expect(!asks, "answered is answered")
+
+        // The screen goes dark before it locks.
+        controller.lockChanged(false)
+        prefs.wrappedUpDay = ""
+        controller.lookAtClock(now: at(25, 19))
+        expect(asks, "a dark screen doesn’t stop it")
+        controller.lockChanged(true)
+        expect(shown, "and it is there once it has locked")
+        controller.lockChanged(false)
+        store.finishIssue(task)
+        prefs.wrappedUpDay = ""
+        controller.notes.forEach(controller.dismiss)
+        controller.lookAtClock(now: at(28, 19))
+        expect(!asks, "with nothing open there is still nothing to ask")
     }
 
     private static func interruptedDrags() async throws {
