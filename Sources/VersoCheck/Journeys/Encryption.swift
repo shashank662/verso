@@ -12,7 +12,7 @@ extension Drive {
         let shared = SymmetricKey(size: .bits256)
         model.chip = Vault.Chip(make: { (Data("chip".utf8), Data("capsule".utf8), shared) }, open: { _, _ in shared })
         var restarts = 0
-        model.restart = { restarts += 1 }
+        model.actions.restart = { restarts += 1 }
         model.store.addIdea("a very private idea")
         expect(try! Vault.state(home) == .off, "off to begin with")
 

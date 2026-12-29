@@ -144,7 +144,7 @@ extension AppModel {
         recordingShortcut = action
         shortcutHint = nil
         guard shortcutMonitor == nil else { return }
-        recordShortcut(true)
+        actions.recordShortcut(true)
         shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, let action = recordingShortcut else { return event }
             if event.keyCode == UInt16(kVK_Escape) { stopRecordingShortcut(); return nil }
@@ -165,7 +165,7 @@ extension AppModel {
         shortcutMonitor = nil
         recordingShortcut = nil
         shortcutHint = nil
-        recordShortcut(false)
+        actions.recordShortcut(false)
     }
 }
 

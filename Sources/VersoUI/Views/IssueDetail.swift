@@ -111,7 +111,7 @@ struct IssueDetail: View {
             let now = Date.now
             if let linked { model.store.delete(.reminder(linked.id)); model.say("Reminder removed") { [store = model.store] in store.restore(.reminder(linked.id)) } }
             else if let due = issue.due, model.store.addReminder(title: "\(issue.key) \(issue.title)", due: due, labels: issue.labels, issue: issue.id, now: now) != nil {
-                model.askToNotify()
+                model.actions.askToNotify()
                 model.say(due.isLate(at: now, calendar: model.calendar) ? "You’ll be reminded in a few seconds" : "Reminder set")
             }
         } label: { HStack(spacing: 5) { Image(systemName: linked == nil ? "bell" : "bell.fill"); Text(linked == nil ? "Remind me" : "Reminder on") } }

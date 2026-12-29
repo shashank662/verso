@@ -76,7 +76,7 @@ extension Drive {
         prefs.chooseColours(choice)
         controller.chooseSpider()
         await eventually("a pin stays while the figure changes") { Look.shared.palette == choice.palette && prefs.persona.name == Persona.spider }
-        expect(model.renameCharacter(choice.name, "Renamed"), "rename the pinned character")
+        expect(model.actions.renameCharacter(choice.name, "Renamed"), "rename the pinned character")
         await eventually("the pinned card keeps its original colours") { Look.shared.palette.title == "Renamed" && Look.shared.side == Tones(choice.palette).light }
         let before = model.palette
         controller.forget("Renamed")

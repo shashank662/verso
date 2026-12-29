@@ -431,7 +431,7 @@ extension Drive {
         controller.say(SpeechNote(title: "Your data was repaired", text: "It was damaged."))
         store.addIssue(title: "Still open", project: store.projects[0].id, column: store.columns(of: store.projects[0].id)[1].id)
         controller.wrapUp()
-        controller.model.tryFestival(.christmas)
+        controller.model.actions.tryFestival(.christmas)
         model.addIdea("An idea"); model.addReminder(QuickParse().reminder("water the plants tomorrow at 9"))
         phone.look(isGone: true); await pause(400)
         expect(line.got.count == before && phone.nextLook == nil, "remarks, greetings and the question at the end of the day stay here", "\(line.got.dropFirst(before).map(\.title))")

@@ -136,7 +136,7 @@ extension Drive {
         try drawRest(to: rest)
         expect(controller.tryOnTime == .seconds(8), "eight seconds to try on the outfit")
         controller.tryOnTime = .seconds(3)
-        model.usePose(.christmas, rest)
+        model.actions.usePose(.christmas, rest)
         await eventually("a drop tries on the celebration", seconds: 20) { window.isPerforming && prefs.poses["christmas.rest"] != nil }
         await eventually("then the gesture even out of season", preview)
         expect(prefs.poses["christmas"] == "party.png" && prefs.poses["christmas.rest"]?.hasSuffix(Resting.mark) == true, "two pictures, each in its own place")
@@ -172,9 +172,9 @@ extension Drive {
         }
         await eventually("clicking the date plays the celebration first") { window.isPerforming }
         await eventually("then the gesture", preview)
-        model.tryFestival(.holi)
+        model.actions.tryFestival(.holi)
         await eventually("another day takes over") { icon.outfitExtent == nil }
-        model.tryFestival(.christmas)
+        model.actions.tryFestival(.christmas)
         await eventually("back for another look", preview)
         prefs.dressesUp = false
         await eventually("switching off removes the preview") { icon.outfitExtent == nil }
@@ -182,7 +182,7 @@ extension Drive {
         controller.celebrate(now: day(22))
         await eventually("in season the resting state wins") { dressed(window) }
         let old = prefs.poses["christmas.rest"] ?? ""
-        model.removeResting(.christmas)
+        model.actions.removeResting(.christmas)
         await eventually("the celebration still supplies a costume") { icon.outfitExtent != nil && !dressed(window) }
         expect(!FileManager.default.fileExists(atPath: home.icon.appending(path: old).path) && prefs.poses["christmas"] == "party.png", "only the resting file went")
         controller.celebrate(now: day(18))
@@ -200,16 +200,16 @@ extension Drive {
         await eventually("the outfit stays when it ends") { !window.isPerforming && dressed(window) }
         await pause(300)
         expect(!window.isPerforming, "no gesture after the day’s own celebration")
-        model.usePose(.christmas, nil)
+        model.actions.usePose(.christmas, nil)
         expect(prefs.poses.count == 1 && prefs.poses["christmas.rest"] != nil && dressed(window), "remove just the celebration")
         controller.celebrate(now: day(18))
         await eventually("alone it comes off out of season too") { icon.outfitExtent == nil }
-        model.tryFestival(.christmas)
+        model.actions.tryFestival(.christmas)
         await eventually("a resting state alone can be tried on", preview)
         prefs.skippedDays = ["christmas"]
         await eventually("skipping that day ends the fitting", seconds: 2) { icon.outfitExtent == nil }
         prefs.skippedDays = []
-        model.tryFestival(.christmas)
+        model.actions.tryFestival(.christmas)
         await eventually("it can be tried on again before quitting", preview)
         controller.stop()
         window.orderOut(nil)
@@ -222,7 +222,7 @@ extension Drive {
         again.celebrate(now: day(23))
         await eventually("the resting sheet survived a restart") { dressed(again.iconWindow) }
         try await festiveNews(again, party)
-        again.model.removeResting(.christmas)
+        again.model.actions.removeResting(.christmas)
         await eventually("neither sheet is left") { again.prefs.poses.isEmpty && again.iconWindow.icon.outfitExtent == nil }
     }
 
@@ -492,7 +492,7 @@ extension Drive {
         for (i, festival) in Festival.allCases.enumerated() {
             let corner = corners[i % corners.count]
             controller.iconWindow.setFrameOrigin(CGPoint(x: corner.x - IconWindow.margin, y: corner.y - IconWindow.margin))
-            model.tryFestival(festival)
+            model.actions.tryFestival(festival)
             await pause(90)
             expect(controller.scenery.map { $0.isVisible && screen.contains($0.frame) && $0.frame.intersects(controller.iconWindow.figure) } == true, "\(festival.title) can be seen right away", "\(controller.scenery?.frame ?? .zero) \(controller.iconWindow.figure)")
             expect(controller.notes.first.map { !$0.title.isEmpty && !$0.text.isEmpty && $0.festival == festival } == true, "with its greeting")
@@ -535,7 +535,7 @@ extension Drive {
         weak var last: SceneryWindow?
         var line = ""
         for round in 0..<6 {
-            for festival in Festival.allCases { controller.model.tryFestival(festival); last = controller.scenery; await pause(60) }
+            for festival in Festival.allCases { controller.model.actions.tryFestival(festival); last = controller.scenery; await pause(60) }
             controller.notes.forEach(controller.dismiss)
             await pause(1800)
             line += String(format: " %.1f", memory())

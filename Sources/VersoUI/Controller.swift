@@ -291,62 +291,71 @@ public final class Controller {
         }
         icon.makeMenu = { [weak self] in self?.resumeIfNeeded(); self?.lockScreen.check(); return self?.menu() ?? NSMenu() }
 
-        // Only automatic retries should be quiet. A second press deserves a fresh answer.
-        model.featureChanged = { [weak self] in self?.featureChanged($0, on: $1) }
-        model.savedWhileOff = { [weak self] in self?.savedWhileOff($0) }
-        model.willAnswer = { [weak self] in self?.lastProblem = nil }
-        model.onActivity = { [weak self] in self?.resumeIfNeeded() }
-        model.quitByHand = { (NSApp.delegate as? VersoApp)?.quitByHand(nil) }
-        model.restart = { (NSApp.delegate as? VersoApp)?.restart() }
-        model.closePanel = { [weak self] in self?.closePanel() }
-        // The window stays exactly as it is, whichever tab is open.
-        model.tabChanged = { [weak self] in if self?.panel?.isOpen == true { self?.showNote() } }
-        model.askToNotify = { [weak self] in self?.askToNotify() }
-        model.chooseIcon = { [weak self] in self?.chooseIcon() }
-        model.chooseFolder = { [weak self] in self?.chooseFolder() }
         model.ask.answered = { [weak self] in self?.tell($1, in: $0) }
-        model.useIcon = { [weak self] in self?.useIcon($0) }
-        model.learnMoves = icon.onFolder
-        // Quietly while somebody is setting up, where it can be seen anyway.
-        model.happy = { [weak self] in if self?.welcome?.isOpen != true { self?.perform($0, else: .happy) } }
-        model.removeAnimations = { [weak self] in self?.removeAnimations() }
-        model.removeResting = { [weak self] pose in
-            guard let self, !isStopped else { return }
-            if model.isDressing { nextLook = { [weak self] in self?.model.removeResting(pose) }; return }
-            pictures.replace(pose, with: nil, resting: true) { _ in }
-        }
-        model.renameCharacter = { [weak self] old, name in
-            guard let self, !self.model.isDressing, self.prefs.change(old, { $0.name = name }) else { return false }
-            if old != name { pictures.cancel(old) }
-            if strippedCharacter == old { strippedCharacter = name }
-            return true
-        }
-        model.usePose = { [weak self] in self?.usePose($0, $1) }
-        model.choosePose = { [weak self] in self?.choosePose($0) }
-        // One that would go on for as long as something takes is only shown for a moment.
-        model.tryPose = { [weak self] in self?.preview($0) }
-        model.become = { [weak self] in self?.pick($0) }
-        model.chooseSpider = { [weak self] in self?.chooseSpider() }
-        model.forget = { [weak self] in self?.forget($0) }
-        model.setUp = { [weak self] in self?.setUp() }
-        model.connect = { [weak self] kind in
-            switch kind {
-            case .gitlab: await self?.connectGitLab()
-            case .github: await self?.connectGitHub()
-            default: await self?.connectWispr()
+        model.actions = AppActions(
+            // Only automatic retries should be quiet. A second press deserves a fresh answer.
+            featureChanged: { [weak self] in self?.featureChanged($0, on: $1) },
+            savedWhileOff: { [weak self] in self?.savedWhileOff($0) },
+            willAnswer: { [weak self] in self?.lastProblem = nil },
+            onActivity: { [weak self] in self?.resumeIfNeeded() },
+            quitByHand: { (NSApp.delegate as? VersoApp)?.quitByHand(nil) },
+            restart: { (NSApp.delegate as? VersoApp)?.restart() },
+            closePanel: { [weak self] in self?.closePanel() },
+            // The window stays exactly as it is, whichever tab is open.
+            tabChanged: { [weak self] in if self?.panel?.isOpen == true { self?.showNote() } },
+            askToNotify: { [weak self] in self?.askToNotify() },
+            chooseIcon: { [weak self] in self?.chooseIcon() },
+            chooseFolder: { [weak self] in self?.chooseFolder() },
+            useIcon: { [weak self] in self?.useIcon($0) },
+            learnMoves: icon.onFolder,
+            // Quietly while somebody is setting up, where it can be seen anyway.
+            happy: { [weak self] in if self?.welcome?.isOpen != true { self?.perform($0, else: .happy) } },
+            removeAnimations: { [weak self] in self?.removeAnimations() },
+            removeResting: { [weak self] pose in
+                guard let self, !isStopped else { return }
+                if model.isDressing { nextLook = { [weak self] in self?.model.actions.removeResting(pose) }; return }
+                pictures.replace(pose, with: nil, resting: true) { _ in }
+            },
+            renameCharacter: { [weak self] old, name in
+                guard let self, !self.model.isDressing, self.prefs.change(old, { $0.name = name }) else { return false }
+                if old != name { pictures.cancel(old) }
+                if strippedCharacter == old { strippedCharacter = name }
+                return true
+            },
+            usePose: { [weak self] in self?.usePose($0, $1) },
+            choosePose: { [weak self] in self?.choosePose($0) },
+            // One that would go on for as long as something takes is only shown for a moment.
+            tryPose: { [weak self] in self?.preview($0) },
+            become: { [weak self] in self?.pick($0) },
+            chooseSpider: { [weak self] in self?.chooseSpider() },
+            forget: { [weak self] in self?.forget($0) },
+            setUp: { [weak self] in self?.setUp() },
+            connect: { [weak self] kind in
+                switch kind {
+                case .gitlab: await self?.connectGitLab()
+                case .github: await self?.connectGitHub()
+                default: await self?.connectWispr()
+                }
+            },
+            tryFestival: { [weak self] festival in
+                guard let self else { return }
+                if trying != nil { actLoad?.cancel(); actLoad = nil; iconWindow.endPerformance() }
+                clearScenery()
+                show(festival, on: festival.next(from: .now, calendar: store.calendar).map { WrapUp.day($0, self.store.calendar) } ?? "")
+                tryOutfit(festival.pose, for: festival)
+            },
+            recordShortcut: { [weak self] isRecording in
+                guard let self, !isTest else { return }
+                if isRecording { hotkeys.clear() } else { registerShortcuts() }
+            },
+            isAttended: { [phone] in phone.isSomebodyHere },
+            setUpPhone: { [weak self] in
+                // Settings may be open at another place.
+                self?.closePanel(); self?.releasePanel()
+                self?.phone.isLookedFor = true
+                self?.showPanel(settings: true)
             }
-        }
-        model.tryFestival = { [weak self] festival in
-            guard let self else { return }
-            if trying != nil { actLoad?.cancel(); actLoad = nil; iconWindow.endPerformance() }
-            clearScenery()
-            show(festival, on: festival.next(from: .now, calendar: store.calendar).map { WrapUp.day($0, self.store.calendar) } ?? "")
-            tryOutfit(festival.pose, for: festival)
-        }
-        model.recordShortcut = { [weak self] isRecording in
-            guard let self, !isTest else { return }
-            if isRecording { hotkeys.clear() } else { registerShortcuts() }
-        }
+        )
         voice.onChange = { [weak self] isRecording in
             icon.setListening(isRecording)
             if isRecording { self?.perform([.listening], else: nil) } else if icon.travel == .still { self?.iconWindow.endPerformance() }    // a flight goes on
@@ -1394,7 +1403,7 @@ public final class Controller {
             switch result {
             case .success(nil): return
             case .success(let name?):
-                if name.hasSuffix(Resting.mark), let festival = Festival.allCases.first(where: { $0.pose == pose }) { model.tryFestival(festival) }
+                if name.hasSuffix(Resting.mark), let festival = Festival.allCases.first(where: { $0.pose == pose }) { model.actions.tryFestival(festival) }
                 else { preview(pose) }
             case .failure(let problem): say(SpeechNote(title: "I can’t use that one", text: problem.message, mood: .warn, lasts: 6))
             }
@@ -1542,7 +1551,7 @@ public final class Controller {
         add("Hide for an hour") { [weak self] in self?.hide(for: .seconds(3600)) }
         add("Settings…") { [weak self] in self?.showPanel(settings: true) }
         menu.addItem(.separator())
-        add("Quit Verso", nil, model.quitByHand)
+        add("Quit Verso", nil, model.actions.quitByHand)
         return menu
     }
 

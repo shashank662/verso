@@ -154,7 +154,7 @@ struct ReminderRow: View {
             AutosavingText(key: "reminder-title-\(reminder.id)", prompt: "What to remember", value: reminder.title, model: model, font: Theme.strong) { title in change { $0.title = title } }
             AutosavingText(key: "reminder-notes-\(reminder.id)", prompt: "Notes", value: reminder.notes, model: model, allowsEmpty: true, font: .system(size: 12.5)) { notes in change { $0.notes = notes } }
             FlowLayout(spacing: 6) {
-                DueButton(due: reminder.due, model: model) { due in change { $0.due = due }; if due != nil { model.askToNotify() } }
+                DueButton(due: reminder.due, model: model) { due in change { $0.due = due }; if due != nil { model.actions.askToNotify() } }
                 if let due = reminder.due { RepeatMenu(due: due, repeats: reminder.repeats) { repeats in change { $0.repeats = repeats } } }
                 LabelButton(labels: reminder.labels, known: model.store.allLabels) { labels in change { $0.labels = labels } }
                 ForEach(reminder.labels, id: \.self) { LabelChip(label: $0).frame(height: 28) }

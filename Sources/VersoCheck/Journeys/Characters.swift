@@ -122,11 +122,11 @@ extension Drive {
         // Two characters on this Mac. Only one can move in at a time.
         await eventually("both are there to choose from") { model.localGuests.map(\.name) == ["Pip", "Sky"] }
         guard let pip = model.localGuests.first, let sky = model.localGuests.last else { return finish(controller) }
-        model.become(pip.name)
+        model.actions.become(pip.name)
         expect(model.isDressing, "getting dressed takes a moment")
         expect(controller.iconWindow.icon.showsTarget, "the drop ring stays up during import")
-        model.become(sky.name)
-        model.become(pip.name)
+        model.actions.become(sky.name)
+        model.actions.become(pip.name)
         await eventually("Pip is there", seconds: 20) { prefs.persona.name == "Pip" && !model.isDressing }
         expect(prefs.personas.map(\.name) == ["Spider", "Pip"] && Set(prefs.poses.keys) == Set(moves.map(\.rawValue)) && prefs.iconFile != nil, "with all his moves, and nobody else pushed in", "\(prefs.personas.map(\.name)) \(prefs.poses.keys)")
         expect(isTidy() && model.localGuests.map(\.name) == ["Sky"], "every picture belongs to him and only Sky is still a guest")
@@ -145,9 +145,9 @@ extension Drive {
         // The originals can go away. The copy stays.
         try FileManager.default.removeItem(at: home.characters)
         await model.findLocalCharacters()
-        model.chooseSpider()
+        model.actions.chooseSpider()
         expect(prefs.persona.name == Persona.spider && prefs.iconFile == nil && prefs.poses.isEmpty, "the spider has nothing of his")
-        model.become(pip.name)
+        model.actions.become(pip.name)
         expect(prefs.persona.name == "Pip" && files() == pictures, "the second time he is there at once")
 
         // A folder of sheets, named after somebody
@@ -198,11 +198,11 @@ extension Drive {
         controller.perform([.done], else: nil)
         await eventually("the new character can move") { controller.iconWindow.isPerforming }
         let installed = prefs.personas, finchFiles = files()
-        model.removeAnimations()
+        model.actions.removeAnimations()
         expect(prefs.poses.isEmpty && files() == finchFiles && model.toast?.undo != nil, "Remove all keeps every drawing until Undo expires")
         model.undo()
         expect(prefs.personas == installed && Preferences(store: controller.store).personas == installed, "Undo restores every animation")
-        model.forget("Finch")
+        model.actions.forget("Finch")
         expect(prefs.persona(named: "Finch") == nil && files() == finchFiles && model.toast?.undo != nil, "the removed character can come back")
         model.undo()
         expect(prefs.personas == installed && prefs.persona.name == "Finch" && isTidy(), "Undo restores the character in the same place")
@@ -280,14 +280,14 @@ extension Drive {
         expect(model.localGuests.map(\.name) == ["Robin"] && menuGuests.map(\.title) == ["Pip", "Robin", "Spider"], "only local guests with a usable idle sheet appear")
         expect(prefs.persona == again.persona && isTidy(), "discovery leaves the current character alone")
         if let robin = model.localGuests.first {
-            model.become(robin.name)
+            model.actions.become(robin.name)
             await eventually("the local guest brings its own moves", seconds: 15) { prefs.persona.name == "Robin" && prefs.poses["done"] != nil && !model.isDressing }
             expect(model.localGuests.isEmpty && isTidy(), "a chosen guest appears only once")
 
             // A preview lasts a moment, without having to pick up the icon or start the microphone.
             for pose in [Pose.held, .listening] {
                 controller.iconWindow.endPerformance()
-                model.tryPose(pose)
+                model.actions.tryPose(pose)
                 await eventually("\(pose.title) plays in Settings") { controller.iconWindow.isPerforming }
                 expect(!controller.voice.isRecording && !controller.iconWindow.icon.isHeld, "a preview leaves the microphone and drag alone")
                 await eventually("\(pose.title) preview ends by itself") { !controller.iconWindow.isPerforming }
@@ -300,13 +300,13 @@ extension Drive {
             try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-86400)], ofItemAtPath: robinFolder.appending(path: "hello.png").path)
             await model.findLocalCharacters()
             expect(model.localCharacters.first?.changed == previousDate, "the latest date stayed the same")
-            model.become("Robin")
+            model.actions.become("Robin")
             await eventually("the new older sheet is taken over", seconds: 15) { !model.isDressing && prefs.poses["hello"] != nil }
             expect(Preferences(store: controller.store).persona.sheetFingerprint != nil, "the list of sheets survives a restart")
 
             // His folder gets a new picture
             let taken = prefs.persona, sheet = home.characters.appending(path: "Robin/sheets/done.png")
-            model.become("Bolder"); model.become("Pip"); model.become("Robin")
+            model.actions.become("Bolder"); model.actions.become("Pip"); model.actions.become("Robin")
             expect(prefs.persona == taken && !model.isDressing, "coming back brings nothing new")
             // One unreadable move must not replace even the idle, or mark this revision as imported.
             let lastSheet = home.characters.appending(path: "Robin/sheets/listening.png")
@@ -314,16 +314,16 @@ extension Drive {
             try Data("broken".utf8).write(to: lastSheet)
             try FileManager.default.setAttributes([.modificationDate: changed], ofItemAtPath: lastSheet.path)
             await model.findLocalCharacters()
-            model.become("Pip")
-            model.become("Robin")
+            model.actions.become("Pip")
+            model.actions.become("Robin")
             expect(prefs.persona == taken && model.isDressing, "the saved Robin is here before the refresh finishes")
             await eventually("a broken pack is refused") { !model.isDressing }
             expect(controller.notes.contains { $0.mood == .warn && $0.text.contains("listening.png") && $0.title == "Robin stays as before" }, "an unreadable move is still reported")
             expect(prefs.persona == taken && Preferences(store: controller.store).persona == taken && isTidy(), "no part of a broken pack is published")
 
             controller.dismissAll()
-            model.become("Pip")
-            model.become("Robin")
+            model.actions.become("Pip")
+            model.actions.become("Robin")
             expect(prefs.persona == taken && !model.isDressing && controller.notes.isEmpty, "a bad sheet is reported only once")
 
             // Repair it without changing the date, but fail the database commit after copying all the pictures.
@@ -334,7 +334,7 @@ extension Drive {
                 CREATE TRIGGER no_pictures BEFORE INSERT ON settings WHEN NEW.key = 'icon.personas'
                 BEGIN SELECT RAISE(ABORT, 'disk full'); END
                 """)
-            model.become("Robin")
+            model.actions.become("Robin")
             expect(model.isDressing, "a changed size is enough for another try")
             await eventually("a failed write leaves the previous version in place") { !model.isDressing }
             expect(controller.store.problem == nil && controller.notes.count == 1 && controller.notes.first?.title == "I couldn’t save Robin"
@@ -349,11 +349,11 @@ extension Drive {
             expect(prefs.persona == taken && Preferences(store: controller.store).persona == taken && isTidy(), "failed refresh, clear and removal keep every file")
             try controller.store.db.execute("DROP TRIGGER no_pictures")
             controller.store.problem = nil
-            model.become("Robin")
+            model.actions.become("Robin")
             await eventually("choosing him again takes over the new pictures", seconds: 15) { prefs.persona.name == "Robin" && prefs.poses["done"] != nil && prefs.poses["done"] != taken.poses["done"] && !model.isDressing }
             expect(prefs.personas.filter { $0.name == "Robin" }.count == 1 && isTidy(), "in place of the old ones")
             let renewed = prefs.persona
-            model.become("Robin")
+            model.actions.become("Robin")
             await pause(100)
             expect(prefs.persona == renewed && !model.isDressing, "once is enough")
             // Clearing the slot immediately wins over the outstanding drop. A move-only import waits for the slot reads.

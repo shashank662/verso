@@ -888,7 +888,7 @@ enum Drive {
         } else { expect(false, "shortcuts are listed", hands.things().map(\.label).filter { !$0.isEmpty }.joined(separator: ", ")) }
 
         var listening = false
-        model.recordShortcut = { listening = $0 }
+        model.actions.recordShortcut = { listening = $0 }
         await hands.click("⌃⌥K", role: "AXButton")
         await hands.click("⌃⌥⌘V", role: "AXButton")
         expect(listening && hands.things().count { $0.label == "Press keys…" } == 1, "only the last field listens")

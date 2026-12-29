@@ -59,7 +59,7 @@ extension Drive {
         defer { finish(c) }
         c.become("Flat")
         await eventually("Tall leaves") { w.isLeaving }
-        c.model.tryFestival(.diwali)
+        c.model.actions.tryFestival(.diwali)
         await eventually("the festival plays") { w.isPerforming && !w.isLeaving }
         let first = heights(c)
         await pause(700)
@@ -161,7 +161,7 @@ extension Drive {
         await pause(3500)
         let rest = out.appending(path: "CHRISTMAS_rest.png")
         try drawRest(to: rest)
-        c.model.usePose(.christmas, rest)
+        c.model.actions.usePose(.christmas, rest)
         await eventually("the gesture without a change", seconds: 15) { w.playing?.isGesture == true }
         await eventually("it comes off", seconds: 12) { !w.isPerforming && w.icon.outfitExtent == nil }
         c.notes.forEach(c.dismiss)
@@ -171,7 +171,7 @@ extension Drive {
         await pause(3500)
         c.become("Dressed")
         await eventually("Tall leaves") { w.isLeaving }
-        c.model.tryFestival(.christmas)
+        c.model.actions.tryFestival(.christmas)
         await pause(20)
         expect(w.isLeaving, "the outfit alone doesn’t stop the goodbye")
         if toggling { await pause(200); c.prefs.isCartoon.toggle() }

@@ -148,7 +148,7 @@ classDiagram
     WatchEngine --> Checker
 ```
 
-What the model can't do itself, such as closing the panel or changing the figure, it asks for through closures that `Controller.connect()` fills in.
+What the model can't do itself, such as closing the panel or changing the figure, it asks for through closures that `Controller.connect()` fills in. The compiler requires every one of them.
 
 ## What reaches outside
 
