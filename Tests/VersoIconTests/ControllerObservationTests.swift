@@ -13,6 +13,8 @@ struct ControllerObservationTests {
         func plan(_ rings: [PlannedRing], sound: Bool, replacing: Bool) {}
         func post(_ alert: Alert, sound: Bool, refused: @escaping @MainActor () -> Void) {}
         func post(summary: String, body: String, sound: Bool, refused: @escaping @MainActor () -> Void) {}
+        func postLocked(title: String, body: String, sound: Bool) {}
+        func clearLocked() {}
         func clearReminders(where isOver: @escaping @MainActor (Int, String) -> Bool) {}
     }
 

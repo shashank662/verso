@@ -19,7 +19,9 @@ protocol Notifier: AnyObject {
     /// `refused` is called when macOS will not show it, so that it can be said in another way.
     func post(_ alert: Alert, sound: Bool, refused: @escaping @MainActor () -> Void)
     func post(summary: String, body: String, sound: Bool, refused: @escaping @MainActor () -> Void)
+    /// A copy of a speech bubble for the lock screen. The bubble itself is still there after unlocking.
     func postLocked(title: String, body: String, sound: Bool)
+    /// Takes all of those away again.
     func clearLocked()
     /// Takes away the shown reminder notifications that are over: the reminder, and when it rang.
     func clearReminders(where isOver: @escaping @MainActor (Int, String) -> Bool)
@@ -27,8 +29,6 @@ protocol Notifier: AnyObject {
 
 extension Notifier {
     func isReady() {}
-    func postLocked(title: String, body: String, sound: Bool) {}
-    func clearLocked() {}
 }
 
 enum NotificationResponse: Equatable {
@@ -60,8 +60,15 @@ final class SystemNotifier: NSObject, Notifier, UNUserNotificationCenterDelegate
         let waiting = early ?? []
         early = nil
         waiting.forEach(onResponse)
+        // Left over from a Verso that ended while the screen was locked.
+        Task { [center] in
+            let old = await center.deliveredNotifications().map(\.request.identifier).filter { $0.hasPrefix(Self.lockedPrefix) && !locked.contains($0) }
+            if !old.isEmpty { center.removeDeliveredNotifications(withIdentifiers: old) }
+        }
     }
     private func answer(_ response: NotificationResponse) { if early == nil { onResponse(response) } else { early?.append(response) } }
+    private static nonisolated let lockedPrefix = "locked-"
+    /// The copies of speech bubbles on the lock screen.
     private var locked: Set<String> = []
     private var planning: Task<Void, Never>?
     /// What macOS has taken on, by the id of the ring. Also the ones that have rung already, for a while.
@@ -150,7 +157,7 @@ final class SystemNotifier: NSObject, Notifier, UNUserNotificationCenterDelegate
     }
 
     func postLocked(title: String, body: String, sound: Bool) {
-        let id = "locked-\(UUID())", content = UNMutableNotificationContent()
+        let id = Self.lockedPrefix + UUID().uuidString, content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.sound = sound ? .default : nil
@@ -185,7 +192,7 @@ final class SystemNotifier: NSObject, Notifier, UNUserNotificationCenterDelegate
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard !response.notification.request.identifier.hasPrefix("locked-") else { return }
+        guard !response.notification.request.identifier.hasPrefix(Self.lockedPrefix) else { return }    // unlocking has brought the bubble back
         let info = response.notification.request.content.userInfo
         let action = response.actionIdentifier
         let result: NotificationResponse

@@ -97,7 +97,9 @@ public final class Controller {
     var playSound: (String) -> Void = { _ in }
     var announceToVoiceOver: (String) -> Void = { _ in }
     private var screenLocked = false
+    /// Nobody sees a speech bubble behind the lock screen, so macOS shows a copy there, for those who want that.
     private var tellsWhenLocked: Bool { screenLocked && prefs.usesBubble && prefs.tellsWhenLocked && permission == true && !isStopped && !isSleeping }
+    /// Notes that haven’t had their turn yet. Each goes to the lock screen at most once.
     private var waitingToTell: Set<UUID> = []
     /// Tests leave the keyboard with whoever is using this Mac.
     var giveKeyboard: (NSWindow) -> Void = { $0.makeKey() }
@@ -771,7 +773,6 @@ public final class Controller {
     func sleep() {
         releaseIfNeeded()
         isSleeping = true
-        if screenLocked { notifier.clearLocked() }
         clipboard.close()
         model.flush()
         model.settleEvents()

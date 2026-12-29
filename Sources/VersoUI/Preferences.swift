@@ -220,8 +220,9 @@ public final class Preferences {
     }
 
     /// Verso says alerts and reminders itself, in a speech bubble. Otherwise they are macOS notifications.
-    var tellsWhenLocked: Bool { didSet { store.set("alerts.locked", tellsWhenLocked ? "1" : "0") } }
     var usesBubble: Bool { didSet { store.set("alerts.bubble", usesBubble ? "1" : "0") } }
+    /// While the Mac is locked, what the bubble says is shown as a macOS notification as well.
+    var tellsWhenLocked: Bool { didSet { store.set("alerts.locked", tellsWhenLocked ? "1" : "0") } }
     /// Distance between the centres, in screen points. A new display or character can use the same spot.
     var bubbleOffset: CGSize? { didSet { if bubbleOffset != oldValue { save("alerts.offset", bubbleOffset) } } }
     /// Every reminder that was due before this has been announced. Kept, so that one that came due while Verso was not running
