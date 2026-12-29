@@ -38,7 +38,7 @@ extension Drive {
     private static func probeGrab() async throws {
         let c = try await cast("Tall"), w = c.iconWindow, icon = w.icon
         defer { finish(c) }
-        c.become("Plain")
+        c.wardrobe.become("Plain")
         await eventually("Tall leaves") { w.isLeaving }
         let turned = icon.isTurned
         await pause(300)
@@ -57,9 +57,9 @@ extension Drive {
     private static func probeFestival() async throws {
         let c = try await cast("Tall"), w = c.iconWindow
         defer { finish(c) }
-        c.become("Flat")
+        c.wardrobe.become("Flat")
         await eventually("Tall leaves") { w.isLeaving }
-        c.model.tryFestival(.diwali)
+        c.model.actions.tryFestival(.diwali)
         await eventually("the festival plays") { w.isPerforming && !w.isLeaving }
         let first = heights(c)
         await pause(700)
@@ -70,9 +70,9 @@ extension Drive {
     private static func probeNewsAndSlider() async throws {
         let c = try await cast("Tall"), w = c.iconWindow
         defer { finish(c) }
-        c.become("Flat")
+        c.wardrobe.become("Flat")
         await eventually("Tall leaves") { w.isLeaving }
-        c.perform([.news], else: nil)
+        c.wardrobe.perform([.news], else: nil)
         await pause(30)
         for i in 1...8 { c.prefs.iconSize = 76 + Double(i); await pause(30) }
         var first: (act: Double, rest: Double)?
@@ -87,7 +87,7 @@ extension Drive {
         defer { finish(c) }
         c.prefs.iconSize = 50
         await pause(600)
-        c.become("Tall")
+        c.wardrobe.become("Tall")
         await eventually("Flat leaves") { w.isLeaving }
         await pause(500)
         for size in stride(from: 60.0, through: 160, by: 10) { c.prefs.iconSize = size; await pause(20) }
@@ -103,21 +103,21 @@ extension Drive {
         let c = try await cast("Plain"), w = c.iconWindow
         defer { finish(c) }
         expect(w.icon.isTurned, "Plain is mirrored")
-        c.become("Broken")
+        c.wardrobe.become("Broken")
         await eventually("the spider stands in") { w.icon.hangs }
         expect(!w.icon.isTurned, "the spider that stands in is not mirrored", "isTurned \(w.icon.isTurned)")
         await eventually("comes to rest") { !w.isPerforming }
         expect(!w.icon.isTurned, "nor afterwards", "isTurned \(w.icon.isTurned)")
         // Any later act waits for a load that is over, and must still play.
         c.prefs.change("Broken") { $0.poses["news"] = "news.png" }
-        c.perform([.news], else: nil)
+        c.wardrobe.perform([.news], else: nil)
         await eventually("news still plays") { w.isPerforming }
     }
 
     private static func probeTurning() async throws {
         let c = try await cast("Tall"), w = c.iconWindow
         defer { finish(c) }
-        c.become("Plain")
+        c.wardrobe.become("Plain")
         await eventually("Tall leaves") { w.isLeaving }
         var flipped = false
         c.prefs.looksInward.toggle(); await pause(60); c.placeIcon()
@@ -129,7 +129,7 @@ extension Drive {
     private static func probeCartoon() async throws {
         let c = try await cast("Tall"), w = c.iconWindow
         defer { finish(c) }
-        c.become("Flat")
+        c.wardrobe.become("Flat")
         await eventually("Tall leaves") { w.isLeaving }
         for _ in 0..<6 { c.prefs.isCartoon.toggle(); await pause(100) }
         var back = false
@@ -137,12 +137,12 @@ extension Drive {
         expect(!back, "nobody comes back")
         await eventually("rests") { !w.isPerforming && w.icon.stance.height < 40 }
         // hidden in the middle, and quit in the middle
-        c.become("Tall")
+        c.wardrobe.become("Tall")
         await eventually("Flat leaves") { w.isLeaving }
         w.orderOut(nil)
         await eventually("Tall is there without a stage") { !w.isPerforming && w.icon.stance.height > 60 }
         w.orderFrontRegardless()
-        c.become("Flat")
+        c.wardrobe.become("Flat")
         await eventually("Tall leaves again") { w.isLeaving }
         c.stop()
         await pause(400)
@@ -156,22 +156,22 @@ extension Drive {
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         _ = try Sheets.save(Sheets.draw(1, 1, count: 1, size: CGSize(width: 140, height: 160), backdrop: .clear), folder.appending(path: "Tall2.png"))
         c.prefs.add(Persona(name: "Dressed", file: "Tall2.png", poses: ["held": "held.png", "leaving": "leaving.png"]))
-        c.tryOnTime = .seconds(1)
-        c.become("Dressed")
+        c.wardrobe.tryOnTime = .seconds(1)
+        c.wardrobe.become("Dressed")
         await pause(3500)
         let rest = out.appending(path: "CHRISTMAS_rest.png")
         try drawRest(to: rest)
-        c.model.usePose(.christmas, rest)
+        c.model.actions.usePose(.christmas, rest)
         await eventually("the gesture without a change", seconds: 15) { w.playing?.isGesture == true }
         await eventually("it comes off", seconds: 12) { !w.isPerforming && w.icon.outfitExtent == nil }
         c.notes.forEach(c.dismiss)
-        c.tryOnTime = .seconds(8)
+        c.wardrobe.tryOnTime = .seconds(8)
         guard let toggling else { return }
-        c.become("Tall")
+        c.wardrobe.become("Tall")
         await pause(3500)
-        c.become("Dressed")
+        c.wardrobe.become("Dressed")
         await eventually("Tall leaves") { w.isLeaving }
-        c.model.tryFestival(.christmas)
+        c.model.actions.tryFestival(.christmas)
         await pause(20)
         expect(w.isLeaving, "the outfit alone doesn’t stop the goodbye")
         if toggling { await pause(200); c.prefs.isCartoon.toggle() }
@@ -187,18 +187,18 @@ extension Drive {
     private static func probeLocked() async throws {
         let c = try await cast("Tall"), w = c.iconWindow
         defer { finish(c) }
-        c.become("Flat")
+        c.wardrobe.become("Flat")
         await eventually("Tall leaves") { w.isLeaving }
         c.lockChanged(true)
         await eventually("in the middle: Flat is there") { w.icon.stance.height < 40 }
         expect(!w.isPerforming, "without an entrance")
-        c.become("Tall")
+        c.wardrobe.become("Tall")
         var moved = false
         await eventually("Tall is there") { moved = moved || w.isPerforming; return w.icon.stance.height > 60 }
         expect(!moved, "at once")
         c.lockChanged(false)
         await pause(300)
-        c.become("Flat")
+        c.wardrobe.become("Flat")
         await eventually("again with a goodbye") { w.isLeaving }
     }
 
@@ -207,7 +207,7 @@ extension Drive {
         let c = try await cast("Tall"), w = c.iconWindow
         defer { finish(c) }
         c.prefs.change("Flat") { $0.poses["speaking"] = "news.png" }
-        c.become("Flat")
+        c.wardrobe.become("Flat")
         c.say(SpeechNote(title: "Something was left out, and this is a sentence that takes him a while to say", text: "There is more to it than that, because every one of these words needs its time and he goes on for quite a while until all of them have been said, one after the other, and then some more.", lasts: 12))
         var left = false
         await eventually("don’t stop a goodbye") { left = left || w.isLeaving; return left && !w.isLeaving }

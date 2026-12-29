@@ -410,9 +410,9 @@ extension Drive {
         let controller = try await makeController(demo: false)
         controller.start()
         let store = controller.store, model = controller.model, icon = controller.iconWindow
-        controller.useIcon(calm)
-        controller.usePose(.strike, wide)
-        controller.usePose(.done, wide)
+        controller.wardrobe.useIcon(calm)
+        controller.wardrobe.usePose(.strike, wide)
+        controller.wardrobe.usePose(.done, wide)
         await eventually("sheets can be used as they come") { model.prefs.iconFile != nil && model.prefs.poses.count == 2 }
         await eventually("a new one is shown right away") { icon.isPerforming }
         if let stage = icon.stage { expect(stage.ignoresMouseEvents && !stage.canBecomeKey && stage.parent === icon, "it lets clicks through to the icon and moves along with it") }
@@ -426,7 +426,7 @@ extension Drive {
         icon.icon.point(at: true)
         expect(icon.icon.currentOpacity == 1, "and is solid while somebody points at it")
         icon.icon.point(at: false)
-        controller.perform([.strike], else: nil)
+        controller.wardrobe.perform([.strike], else: nil)
         await eventually("(performing)") { icon.isPerforming }
         expect(icon.playing?.frames.scale == 2, "a move keeps Retina detail across displays")
         expect(abs((icon.stage?.opacity ?? 0) - 0.4) < 0.01, "an animation is just as see-through", "\(icon.stage?.opacity ?? -1)")
@@ -475,13 +475,13 @@ extension Drive {
         // Nobody around
         defer { MotionPolicy.lowPowerForTests = nil }
         controller.idleTime = { 400 }
-        controller.usePose(.doze, calm)
+        controller.wardrobe.usePose(.doze, calm)
         await eventually("he nods off when nobody has touched the Mac for a while") { icon.isPerforming }
         await pause(300)
         MotionPolicy.lowPowerForTests = true
         controller.powerChanged()
         expect(!icon.isPerforming && !icon.icon.mayHop, "Low Power Mode wakes him and stops hops")
-        controller.perform([.strike], else: .happy)
+        controller.wardrobe.perform([.strike], else: .happy)
         await pause(300)
         expect(!icon.isPerforming, "a new move waits for power")
         MotionPolicy.lowPowerForTests = false
@@ -490,7 +490,7 @@ extension Drive {
         controller.idleTime = { 0 }
         await eventually("and is awake as soon as somebody is back", seconds: 5) { !icon.isPerforming && !icon.icon.isAway }
         controller.idleTime = { 400 }
-        controller.usePose(.doze, nil)
+        controller.wardrobe.usePose(.doze, nil)
         await pause(200)
         expect(!icon.isPerforming, "without an animation for it he just stands there")
         controller.idleTime = { 0 }
@@ -505,7 +505,7 @@ extension Drive {
         // Taking them away again
         let files = { (try? FileManager.default.contentsOfDirectory(atPath: store.home.icon.path)) ?? [] }
         expect(files().count == 3, "one file each", "\(files())")
-        controller.usePose(.strike, nil); controller.usePose(.done, nil); controller.useIcon(nil)
+        controller.wardrobe.usePose(.strike, nil); controller.wardrobe.usePose(.done, nil); controller.wardrobe.useIcon(nil)
         expect(files().isEmpty && model.prefs.poses.isEmpty, "nothing is left behind", "\(files())")
         finish(controller)
     }

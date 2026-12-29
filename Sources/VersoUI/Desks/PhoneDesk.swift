@@ -461,18 +461,11 @@ extension Controller {
         phone.idleTime = { [weak self] in self?.idleTime() ?? 0 }
         phone.isOpen = { [weak self] in self?.isUnanswered($0) ?? false }
         phone.words = { [weak self] in self?.message(about: $0) }
-        phone.sent = { [weak self] in self?.perform([.send], else: nil) }
-        model.isAttended = { [phone] in phone.isSomebodyHere }
+        phone.sent = { [weak self] in self?.wardrobe.perform([.send], else: nil) }
         phone.say = { [weak self] in self?.model.say($0, undo: $1) }
-        model.setUpPhone = { [weak self] in
-            // Settings may be open at another place.
-            self?.closePanel(); self?.releasePanel()
-            self?.phone.isLookedFor = true
-            self?.showPanel(settings: true)
-        }
         phone.complain = { [weak self] why in
             guard let self else { return }
-            say(SpeechNote(title: "That didn’t reach your iPhone", text: why, mood: .warn, choices: [.init(title: "Settings", isMain: true) { [weak self] in self?.model.setUpPhone() }]))
+            say(SpeechNote(title: "That didn’t reach your iPhone", text: why, mood: .warn, choices: [.init(title: "Settings", isMain: true) { [weak self] in self?.model.actions.setUpPhone() }]))
         }
     }
 

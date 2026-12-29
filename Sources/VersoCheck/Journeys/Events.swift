@@ -367,7 +367,7 @@ extension Drive {
         guard let edit = book.edit else { return expect(false, "a daily meeting") }
         book.update(edit) { $0.notes = "Unfinished" }
         var asked = false
-        model.quitByHand = { asked = book.unfinished }
+        model.actions.quitByHand = { asked = book.unfinished }
         model.showsSettings = true
         expect(VersoApp.quitQuestion().window.level.rawValue > NSWindow.Level.statusBar.rawValue, "the question is above the pinned panel")
         expect(await hands.click("Quit Verso", role: "AXButton") && asked, "quitting in Settings asks about the unfinished series")

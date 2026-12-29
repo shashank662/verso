@@ -20,8 +20,8 @@ extension Drive {
         let controller = try await makeController()
         controller.start()
         let store = controller.store, model = controller.model, icon = controller.iconWindow
-        controller.useIcon(sheet)
-        for pose in [Pose.strike, .done, .news, .idea] { controller.usePose(pose, sheet) }
+        controller.wardrobe.useIcon(sheet)
+        for pose in [Pose.strike, .done, .news, .idea] { controller.wardrobe.usePose(pose, sheet) }
         await eventually("(getting dressed)") { model.prefs.poses.count == 4 && model.prefs.iconFile != nil }
 
         func round(_ i: Int) async {

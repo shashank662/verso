@@ -3,7 +3,7 @@ import Foundation
 import UniformTypeIdentifiers
 import VersoCore
 
-extension Controller {
+extension Wardrobe {
     nonisolated static func canBePicture(_ url: URL) -> Bool {
         guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
         return type.conforms(to: .image) || type.conforms(to: .pdf)
@@ -230,7 +230,7 @@ final class CharacterImports {
         let job = Task {
             defer { pending[id] = nil }
             guard !Task.isCancelled else { return }
-            let result = await Controller.importPicture(url, pose: pose, into: home, background: background)
+            let result = await Wardrobe.importPicture(url, pose: pose, into: home, background: background)
             guard !Task.isCancelled else {
                 if case .success(let picture) = result { discard([picture.file]) }
                 return
@@ -272,7 +272,7 @@ final class CharacterImports {
             case .save:
                 let more = unsaved.count > 1 ? " + \(unsaved.count - 1)" : ""
                 title = "I couldn’t save \(WatchJudge.clip(who, to: more.isEmpty ? 17 : 12))\(more)"
-                if slow != nil { text = Controller.PictureFailure.slow.message }
+                if slow != nil { text = Wardrobe.PictureFailure.slow.message }
                 else if let file = files.first {
                     let extra = files.count > 1 ? " + \(files.count - 1)" : ""
                     text = "Replace \(WatchJudge.clip(file, to: 22))\(extra), then \(retry)"
@@ -309,7 +309,7 @@ final class CharacterImports {
 
     /// A newcomer only needs idle. For a refresh, mixing two versions of a drawing would make
     /// the character change appearance halfway through a move.
-    func install(_ set: Controller.SheetSet, for name: String, revision: Date?, fingerprint: String? = nil) async -> Report {
+    func install(_ set: Wardrobe.SheetSet, for name: String, revision: Date?, fingerprint: String? = nil) async -> Report {
         let files = FileManager.default, whole = set.sheets[.idle] != nil
         let failed = Report(problem: .save)
         guard let staging = try? files.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: home, create: true) else { return failed }
@@ -320,7 +320,7 @@ final class CharacterImports {
         let sheets = (Array(set.sheets) + Array(set.rests)).sorted { $0.key.rawValue < $1.key.rawValue }
         for (pose, url) in sheets {
             guard !Task.isCancelled else { return Report() }
-            switch await Controller.importPicture(url, pose: pose, into: staging, background: .keep) {
+            switch await Wardrobe.importPicture(url, pose: pose, into: staging, background: .keep) {
             case .success(let picture):
                 ready.append((pose, picture.file))
                 if pose == .idle { sample = picture.colours }

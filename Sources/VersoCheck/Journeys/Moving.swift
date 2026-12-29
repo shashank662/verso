@@ -100,7 +100,7 @@ extension Drive {
             expect(!window.isPerforming && !icon.isAway, "so does a second press after a lost release")
             await sweep()
             let news = SpeechNote(title: "News", text: "While he is on his way.")
-            controller.perform([.strike], else: nil)
+            controller.wardrobe.perform([.strike], else: nil)
             await pause(120)
             await sweep(10)
             expect(window.isPerforming && icon.travel == .swing, "nothing else takes over on the way", "\(news.title)")
@@ -109,12 +109,12 @@ extension Drive {
             expect(!window.isPerforming, "with animations off he is only moved")
             prefs.motion = .always
             await sweep()
-            controller.become("Dot")
+            controller.wardrobe.become("Dot")
             // He has to stand still in between, or nobody would ask again how he flies.
             await pause(500)
             await sweep()
             expect(!window.isPerforming, "somebody new doesn't fly like the one before")
-            controller.become("Blue")
+            controller.wardrobe.become("Blue")
             icon.release(clicks: 1, at: now)
             await eventually("(down)") { !icon.isHeld && !window.isPerforming && icon.stance.middle < icon.size * 0.4 }
             icon.press(at: middle(), time: now)
@@ -201,7 +201,7 @@ extension Drive {
         for right in [false, true] {
             if right { await drop(at: 0.75, turned: true) }
             for pose in [Pose.strike, .price] {
-                controller.perform([pose], else: nil)
+                controller.wardrobe.perform([pose], else: nil)
                 await eventually("an act starts") { window.isPerforming }
                 checkFeet(pose)
                 let stage = window.stage, frame = stage?.frame
@@ -238,10 +238,10 @@ extension Drive {
         let before = icon.art
         prefs.iconSize = 113
         await eventually("the bigger picture faces in too") { icon.art !== before && icon.size == 113 && icon.isTurned }
-        controller.become("Dot")
+        controller.wardrobe.become("Dot")
         await eventually("a GIF stays as drawn") { !icon.isTurned }
         expect(icon.turn.animation(forKey: "turn") == nil, "no turn on changing pictures")
-        controller.become("Blue")
+        controller.wardrobe.become("Blue")
         await eventually("the character looks in again") { icon.isTurned }
         prefs.panelSize = Preferences.smallestPanel
         controller.showPanel(.ideas, settings: true)
@@ -267,7 +267,7 @@ extension Drive {
         let suit = again.iconWindow
         let pilot = try JSONDecoder().decode(CharacterTraits.self, from: Data(#"{"carry":"suit"}"#.utf8))
         again.prefs.add(Persona(name: "Pilot", file: "blue.rest.png", poses: ["held": "reach.png"], traits: pilot))
-        again.become("Pilot")
+        again.wardrobe.become("Pilot")
         again.prefs.change("Pilot") { $0.name = "Nicknamed suit" }
         await eventually("the suit is ready") { suit.icon.art.contents != nil && !suit.icon.isTurned }
         again.prefs.place = nil
@@ -287,7 +287,7 @@ extension Drive {
         await pause(80)
         expect(!suit.icon.isHeld && !suit.isPerforming && !suit.icon.isAway, "interrupting a return clears the held pose")
         again.prefs.change("Nicknamed suit") { $0.poses["strike"] = "reach.png" }
-        again.perform([.strike], else: nil)
+        again.wardrobe.perform([.strike], else: nil)
         await eventually("and he is free for the next thing") { suit.isPerforming }
         suit.endPerformance()
 
@@ -325,7 +325,7 @@ extension Drive {
         suit.icon.release(clicks: 1, at: 1.031)
         if let hide = suit.icon.makeMenu().items.first(where: { $0.title.hasPrefix("Hide for") }) { _ = hide.target?.perform(hide.action) } else { expect(false, "the menu can hide him") }
         again.unhide()
-        again.perform([.strike], else: nil)
+        again.wardrobe.perform([.strike], else: nil)
         await eventually("back from hiding he acts as before") { suit.isPerforming }
         again.stop()
         again.iconWindow.orderOut(nil)

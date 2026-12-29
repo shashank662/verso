@@ -208,7 +208,7 @@ enum Shots {
             // Sheets or cut files named after their occasion, such as "bug.png", if a folder is given.
             if let folder = ProcessInfo.processInfo.environment["VERSO_SHEETS"] {
                 for file in try FileManager.default.contentsOfDirectory(atPath: folder) {
-                    if let pose = Pose(rawValue: String(file.prefix { $0.isLetter })) { controller.usePose(pose, URL(filePath: folder).appending(path: file)) }
+                    if let pose = Pose(rawValue: String(file.prefix { $0.isLetter })) { controller.wardrobe.usePose(pose, URL(filePath: folder).appending(path: file)) }
                 }
                 try? await Task.sleep(for: .seconds(3))
             }

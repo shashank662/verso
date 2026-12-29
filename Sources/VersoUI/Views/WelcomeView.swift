@@ -194,7 +194,7 @@ private struct EyePage: View {
                 Button(isAsking ? "Connecting…" : "Connect") {
                     connecting.insert(kind)
                     // Goes on when the page is turned.
-                    Task { await model.connect(kind); connecting.remove(kind) }
+                    Task { await model.actions.connect(kind); connecting.remove(kind) }
                 }
                 .buttonStyle(QuietButtonStyle()).disabled(isAsking).accessibilityLabel("\(isAsking ? "Connecting" : "Connect") \(kind.title)")
             }
@@ -220,7 +220,7 @@ private struct MorePage: View {
             }
             if model.hasPhoneNews {
                 SettingRow(title: "On your iPhone", note: model.phone.isOn ? "I tell you there while you’re away." : "I can tell you there while you’re away. It takes the app Pushover.") {
-                    if model.phone.isOn { Text("Connected").font(Theme.small).foregroundStyle(Theme.good) } else { Button("Set up…") { model.setUpPhone() }.buttonStyle(QuietButtonStyle()).accessibilityLabel("Set up the iPhone") }
+                    if model.phone.isOn { Text("Connected").font(Theme.small).foregroundStyle(Theme.good) } else { Button("Set up…") { model.actions.setUpPhone() }.buttonStyle(QuietButtonStyle()).accessibilityLabel("Set up the iPhone") }
                 }
             }
         }

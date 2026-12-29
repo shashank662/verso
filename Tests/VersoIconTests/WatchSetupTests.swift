@@ -145,8 +145,8 @@ final class WatchSetupTests {
         draft.headerText = "Authorization: original"
         model.edit(draft)
         var started = 0, notified = 0
-        model.happy = { _ in started += 1 }
-        model.askToNotify = { notified += 1 }
+        model.actions.happy = { _ in started += 1 }
+        model.actions.askToNotify = { notified += 1 }
         try blockStart()
         #expect(!(await model.save(draft)))
         let paused = try #require(store.watches.first)

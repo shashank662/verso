@@ -185,7 +185,7 @@ extension Drive {
         try SpriteSheet.write([(drawn(0), 1)], to: store.home.icon.appending(path: "blue.rest.png"))
         try SpriteSheet.write((0..<7).map { (drawn($0), 0.15) }, to: wave)
         controller.prefs.add(Persona(name: "Blue", file: "blue.rest.png", poses: ["paste": "wave.png"]))
-        controller.become("Blue")
+        controller.wardrobe.become("Blue")
         await eventually("(the new look is there)") { window.icon.art.contents != nil && !(window.icon.art is MascotLayer) }
         controller.notes.forEach(controller.dismiss)
         func pasteAgain() async {

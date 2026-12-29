@@ -85,7 +85,7 @@ struct PanelRoot: View {
             Button("") { model.showsSettings = false; model.isSearching = true }.keyboardShortcut("f", modifiers: .command)
             Button("") { model.isSearching = false; model.showsSettings.toggle() }.keyboardShortcut(",", modifiers: .command)
             Button("") { model.showsSettings = false; model.isSearching = false; model.focusRequest += 1 }.keyboardShortcut("n", modifiers: .command)
-            Button("") { model.closePanel() }.keyboardShortcut("w", modifiers: .command)
+            Button("") { model.actions.closePanel() }.keyboardShortcut("w", modifiers: .command)
         }
         .opacity(0).accessibilityHidden(true)
     }

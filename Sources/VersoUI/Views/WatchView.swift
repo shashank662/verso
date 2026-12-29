@@ -286,7 +286,7 @@ struct AlertList: View {
             }
             // This page can also exist while the panel is closed, or be left open by somebody who has gone. Nobody has seen anything
             // then. `now` moves on while the panel is open, so this notices when they are back.
-            .onChange(of: model.isOpen && model.now > .distantPast && model.isAttended() ? alerts.filter { !$0.seen }.map(\.id) : [], initial: true) { _, new in
+            .onChange(of: model.isOpen && model.now > .distantPast && model.actions.isAttended() ? alerts.filter { !$0.seen }.map(\.id) : [], initial: true) { _, new in
                 guard !new.isEmpty else { return }
                 fresh.formUnion(new)
                 model.markAlertsSeen(Set(new))
