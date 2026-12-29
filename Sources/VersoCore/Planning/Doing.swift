@@ -64,7 +64,7 @@ public struct Doing: Equatable, Sendable {
     public var text = ""
     /// "Mark" goes on with "as done", which is another verb.
     private var saidMark = false
-    static let most = 7
+    public static let most = 7
 
     public init() {}
 

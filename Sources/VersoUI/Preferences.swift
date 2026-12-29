@@ -262,6 +262,8 @@ public final class Preferences {
     /// The last day the screen went on for it.
     var litDay: String { didSet { store.set("wrapup.lit", litDay) } }
     var wrappedUpDay: String { didSet { store.set("wrapup.day", wrappedUpDay) } }
+    /// Put off until then. Kept, because Verso may be updated in the meantime.
+    var wrapUpSnooze: Date? { didSet { store.set("wrapup.snooze", wrapUpSnooze.map { String($0.timeIntervalSince1970) }) } }
 
     /// Celebrates special days, and the last one that he did.
     var celebrates: Bool { didSet { store.set("days.on", celebrates ? "1" : "0") } }
@@ -407,6 +409,7 @@ public final class Preferences {
         wrapUpMinutes = (0..<24 * 60).contains(minutes) ? minutes : WrapUp.standardMinutes
         wrappedUpDay = store.setting("wrapup.day") ?? ""
         litDay = store.setting("wrapup.lit") ?? ""
+        wrapUpSnooze = store.setting("wrapup.snooze").flatMap(Double.init).map(Date.init(timeIntervalSince1970:))
         celebrates = flag("days.on", true)
         dressesUp = flag("days.dress", true)
         celebratedDay = store.setting("days.last") ?? ""

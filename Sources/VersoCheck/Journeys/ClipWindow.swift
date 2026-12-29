@@ -249,6 +249,39 @@ extension Drive {
         controller.toggleClipboard()
         await hands.escapeKey()
         expect(!panel.isVisible, "Escape closes")
+        // Nothing moves away from somebody who is about to click it.
+        controller.toggleClipboard()
+        await eventually("(the list is open)") { picker.loaded == "" && picker.rows.count > 900 }
+        await pause(200)
+        let aim = (picker.rows.firstIndex { !$0.pinned } ?? 0) + 3, chosen = picker.current?.id
+        let label = picker.rows[aim].spoken(at: aim, of: picker.rows.count), before = hands.find(label)?.frame
+        try await clips.add(text: "Copied meanwhile")
+        await pause(400)
+        expect(before != nil && hands.find(label)?.frame == before, "a new copy leaves every row where it is")
+        expect(picker.current?.id == chosen, "and the same one chosen")
+        controller.toggleClipboard()
+        controller.toggleClipboard()
+        await eventually("the next opening has it on top") { picker.current?.title == "Copied meanwhile" }
+        // The last results stay in sight until the next ones are there.
+        picker.query = "earlier"
+        await eventually("(a search)") { picker.loaded == "earlier" && picker.selected == 0 }
+        await pause(200)
+        for _ in 0..<20 { wheel(); await pause(16) }
+        await eventually("(scrolled)") { picker.first > 9 }
+        var looks = 0, gaps = 0
+        for letter in " copy 9" {
+            picker.query.append(letter)
+            for _ in 0..<12 {
+                await pause(10)
+                looks += 1
+                if hands.lists.isEmpty { gaps += 1 }
+            }
+        }
+        expect(gaps == 0, "the list stays while somebody types", "gone in \(gaps) of \(looks) looks")
+        await eventually("the new results start at their top") {
+            picker.loaded == "earlier copy 9" && picker.first == 0 && (hands.lists.first?.contentView.bounds.minY ?? 99) < 5
+        }
+        await hands.escapeKey()
         // An app went full screen in the meantime, and macOS left the hidden windows out of its space.
         try await Spaces.leaveOut(panel)
         controller.toggleClipboard()

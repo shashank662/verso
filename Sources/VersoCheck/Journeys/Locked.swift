@@ -224,7 +224,7 @@ extension Drive {
         let anna = store.addReminder(title: "Call Anna", due: due(4), notes: "Ask about lunch") ?? 0
         controller.lookAtClock(now: later)
         controller.lookAtClock(now: later)
-        expect(shown() == ["Build done", "Call Anna"] && notifier.locked.map(\.body) == ["All clear", "Ask about lunch"] && notifier.lockedNews == 2, "one copy of each, with the words from the bubble")
+        expect(shown() == ["Call Anna", "Build done"] && notifier.locked.map(\.body) == ["Ask about lunch", "All clear"] && notifier.lockedNews == 2, "one copy of each, with the words from the bubble")
         expect(sounds == ["Pop", "Glass"], "with Verso’s own sound, once each", "\(sounds)")
         controller.say(SpeechNote(title: "Saved", lasts: 3))
         expect(shown().count == 2, "passing remarks stay on the desktop")
@@ -234,10 +234,10 @@ extension Drive {
         let three = (1...4).compactMap { store.addReminder(title: "Thing \($0)", due: due(9)) }
         sounds = []
         controller.lookAtClock(now: at(10))
-        expect(shown().last == "4 reminders are due" && sounds == ["Glass"], "several at once are one, with one sound", "\(shown()) \(sounds)")
-        let words = notifier.locked.last?.body
+        expect(shown().first == "4 reminders are due" && sounds == ["Glass"], "several at once are one, with one sound", "\(shown()) \(sounds)")
+        let words = notifier.locked.first?.body
         store.completeReminder(three[0])
-        await eventually("and its words follow") { shown().last == "3 reminders are due" && notifier.locked.last?.body != words && shown().count == 2 }
+        await eventually("and its words follow") { shown().first == "3 reminders are due" && notifier.locked.first?.body != words && shown().count == 2 }
         three.dropFirst().forEach { store.completeReminder($0) }
         await eventually("(done)") { shown() == ["Build done"] }
 
@@ -500,7 +500,7 @@ extension Drive {
         // Verso is updated in the evening, before anybody has answered.
         store.unfinishIssue(half)
         controller.lockChanged(true)
-        controller.wrapUp()
+        controller.wrapUp(automatic: true)
         expect(asks && shown, "(asked today)")
         prefs.litDay = WrapUp.day(.now, calendar)
         controller.stop()
@@ -513,10 +513,10 @@ extension Drive {
         again.prefs.wrapUpMinutes = 0
         again.start()
         await again.refreshPermission()
-        expect(again.prefs.wrappedUpDay.isEmpty, "after a restart it hasn’t been answered")
-        // Only a test has to look for itself. And on a weekend nobody is asked.
-        again.lookAtClock()
-        expect(again.notes.contains(where: \.isWrapUp) == calendar.isWorkday(.now) && litAgain == 0, "so it is back, and the screen stays as it is", "\(litAgain)")
+        expect(again.wrapUpSnooze != nil, "after a restart it hasn’t been answered")
+        // Only a test has to look for itself.
+        again.lookAtClock(now: max(.now, again.wrapUpSnooze ?? .now))
+        expect(again.notes.contains(where: \.isWrapUp) && litAgain == 0, "so it is back, and the screen stays as it is", "\(litAgain)")
         again.stop()
         // The same when it was only looked at by hand before: then the screen hasn’t been lit that day.
         again.prefs.litDay = ""
@@ -528,7 +528,7 @@ extension Drive {
         third.lightUp = { litLater += 1 }
         third.start()
         await third.refreshPermission()
-        third.lookAtClock()
+        third.lookAtClock(now: max(.now, third.wrapUpSnooze ?? .now))
         expect(litLater == (calendar.isWorkday(.now) ? 1 : 0), "it goes on for one that never had it", "\(litLater)")
     }
 

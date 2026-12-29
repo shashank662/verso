@@ -30,13 +30,14 @@ struct IdeasView: View {
                         LazyVStack(spacing: 0) {
                             ForEach(groups, id: \.title) { section in
                                 SectionHeader(title: section.title, count: section.ideas.count, isFolded: fold(section.title))
-                                if !folded.contains(section.title) { ForEach(section.ideas) { IdeaRow(idea: $0, model: model).id($0.id) } }
+                                if !folded.contains(section.title) || section.ideas.contains(where: { $0.id == model.findIdea }) { ForEach(section.ideas) { IdeaRow(idea: $0, model: model).id($0.id) } }
                             }
                         }
                         .padding(.bottom, 56)
                     }
                     .onChange(of: model.findIdea, initial: true) {
                         guard let id = model.findIdea else { return }
+                        if let title = groups.first(where: { $0.ideas.contains { $0.id == id } })?.title { folded.remove(title) }
                         scroll.scrollTo(id, anchor: .center)
                         model.findIdea = nil
                     }

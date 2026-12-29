@@ -4,6 +4,7 @@ import VersoCore
 /// "Move ‹which task?› to ‹where?›" from any app: shortcut, a few letters, Return.
 struct DoingView: View {
     @Bindable var model: AppModel
+    let isOpen: () -> Bool
     let close: () -> Void
     let resized: () -> Void
     @FocusState private var isFocused: Bool
@@ -15,7 +16,7 @@ struct DoingView: View {
             SaveProblem(store: model.store)
             FlowLayout(spacing: 6) {
                 if let verb = doing.verb { part(verb.title, "the action") }
-                if let target = doing.target { part(name(of: target), "the item") }
+                if let target = doing.target { part(name(of: target), "the item", widest: doing.verb == .snooze ? 150 : 190) }
                 if doing.verb?.hasGoal == true, doing.target != nil { Text(doing.verb == .move ? "to" : "until").foregroundStyle(Theme.ink2).frame(height: 28) }
                 field(doing)
                 if doing.verb?.hasGoal == true, doing.target == nil {
@@ -25,10 +26,10 @@ struct DoingView: View {
                 }
             }
             if let remark = model.doingRemark { Text(remark).font(Theme.small).foregroundStyle(Theme.warn) }
-            if found.isEmpty {
-                Text(model.doingHint).font(Theme.small).foregroundStyle(Theme.ink2).frame(height: 28)
-            } else {
-                VStack(spacing: 1) {
+            VStack(alignment: .leading, spacing: 1) {
+                if found.isEmpty {
+                    Text(model.doingHint).font(Theme.small).foregroundStyle(Theme.ink2).frame(height: 28)
+                } else {
                     ForEach(found) { suggestion in
                         let isChosen = suggestion.effect == model.doingChoice
                         Button { choose(suggestion) } label: {
@@ -48,6 +49,8 @@ struct DoingView: View {
                     }
                 }
             }
+            // Always room for the longest list. A window that shrinks at a letter takes the field away from whoever is typing, and looks closed.
+            .frame(height: CGFloat(Doing.most) * 31 - 1, alignment: .top)
         }
         .padding(12).frame(width: 440)
         .foregroundStyle(Theme.ink).font(Theme.body)
@@ -64,7 +67,7 @@ struct DoingView: View {
         return Field(prompt, text: $model.doing.text)
             .textFieldStyle(.plain).font(.system(size: 14.5)).focused($isFocused).takesFocus($isFocused)
             // There is nothing else to type into. A window that is just closing can take the keyboard along.
-            .onChange(of: isFocused) { if !isFocused { Task { isFocused = true; asked += 1 } } }
+            .onChange(of: isFocused) { if !isFocused, isOpen() { Task { if isOpen() { isFocused = true; asked += 1 } } } }
             .keepsText(doing.text, when: isFocused, asked: asked)
             .onSubmit { if model.takeChoice() { close() } }
             .onChange(of: model.doing.text) { model.settleDoing() }
@@ -73,8 +76,8 @@ struct DoingView: View {
             .overlay(Outline(shape: RoundedRectangle(cornerRadius: 8), color: isFocused ? model.accent.color : Theme.line, width: isFocused ? 1.5 : 1))
     }
 
-    private func part(_ title: String, _ what: String) -> some View {
-        Text(title).font(Theme.body.weight(.medium)).lineLimit(1).truncationMode(.tail).frame(maxWidth: 230).fixedSize(horizontal: true, vertical: false)
+    private func part(_ title: String, _ what: String, widest: CGFloat = 190) -> some View {
+        Text(title).font(Theme.body.weight(.medium)).lineLimit(1).truncationMode(.tail).frame(maxWidth: widest).fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 10).frame(height: 28)
             .background(model.accent.color.opacity(0.16), in: .rect(cornerRadius: 8))
             .accessibilityLabel("\(title), \(what)")

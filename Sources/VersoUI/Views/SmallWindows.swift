@@ -41,21 +41,29 @@ struct CaptureView: View {
                 Composer(prompt: kind == .idea ? "What’s on your mind?" : kind == .task ? "What needs doing?" : kind == .reminder ? "Remind me to…" : "Ask \(model.ask.current.title)…", text: $model.captureDraft, focusRequest: model.focusRequest, submit: save) { EmptyView() }
             }
             if kind == .ask { AssistantChips(model: model) }
+            // Its line is there from the start, or the field would move up at the letter that makes it appear.
+            if kind != .ask, kind != .event { preview(kind, parser).frame(minHeight: 20, alignment: .topLeading) }
+        }
+        .padding(12).frame(width: 440)
+        .foregroundStyle(Theme.ink)
+        .environment(\.accent, model.accent).tint(model.accent.color)
+        // As high as it wants to be. In the window as it is, a second line would only be squeezed in, and nothing would change.
+        .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in resized() }
+    }
+
+    @ViewBuilder private func preview(_ kind: AppModel.CaptureKind, _ parser: QuickParse) -> some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear.frame(height: 0)
             if !model.captureDraft.isEmpty, Store.fits(model.captureDraft) {
                 switch kind {
-                case .idea:
-                    let labels = parser.idea(model.captureDraft).labels
-                    if !labels.isEmpty { FlowLayout(spacing: 4) { ForEach(labels, id: \.self) { LabelChip(label: $0) } } }
+                case .idea: FlowLayout(spacing: 4) { ForEach(parser.idea(model.captureDraft).labels, id: \.self) { LabelChip(label: $0) } }
                 case .task: ParsedPreview(parsed: model.parser.issue(model.captureDraft), isTask: true, model: model)
                 case .reminder: ParsedPreview(parsed: parser.reminder(model.captureDraft), model: model)
                 case .ask, .event: EmptyView()
                 }
             }
         }
-        .padding(12).frame(width: 440)
-        .foregroundStyle(Theme.ink)
-        .environment(\.accent, model.accent).tint(model.accent.color)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in resized() }
     }
 
     private func save() {

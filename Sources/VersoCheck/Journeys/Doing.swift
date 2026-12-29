@@ -22,6 +22,20 @@ extension Drive {
         await pause(400)
         guard let window = controller.doing else { return expect(false, "the window opens") }
         let hands = Hands(window: window)
+        // Nothing moves while somebody types: a list that gets shorter took the whole window along, and it looked as if it had closed.
+        await eventually("it has opened") { !window.isTravelling }
+        let still = window.frame
+        for text in ["mo", "hello", "move login ", "zz"] {
+            for letter in text {
+                await hands.type(String(letter))
+                await pause(350)
+                if window.frame != still { expect(false, "the window keeps its place and its size", "\(still.size) became \(window.frame.size) at “\(letter)” of “\(text)”"); break }
+            }
+            controller.toggleDoing(); await pause(450)
+            controller.toggleDoing(); await pause(450)
+            await eventually("open again") { window.isOpen && !window.isTravelling }
+        }
+        expect(window.frame == still, "the window keeps its place and its size", "\(still) and \(window.frame)")
         expect(window.isOpen && !window.frame.intersects(controller.iconWindow.pictureFrame), "next to the figure, not over it")
         expect(await hands.sees("Mark as done") && hands.find("Snooze") != nil, "it says what it can do")
         await hands.enter()
@@ -113,6 +127,35 @@ extension Drive {
         controller.toggleCapture(); await pause(400)
         expect(controller.doing?.isOpen == false && controller.capture?.isOpen == true, "writing something down takes its place")
         controller.toggleCapture(); await pause(300)
+        // Left with a key, and straight into something else: once at once, once when it is long gone.
+        for wait in [60, 1500] {
+            controller.toggleDoing(); await pause(500)
+            await hands.type("mo")
+            await hands.escape(); await pause(wait)
+            controller.toggleCapture(); await pause(700)
+            if let capture = controller.capture { await Hands(window: capture).type("still here") }
+            expect(model.captureDraft == "still here", "the next window has the cursor, after \(wait) ms", model.captureDraft)
+            model.captureDraft = ""
+            controller.toggleCapture(); await pause(300)
+            controller.showPanel(.ideas); await pause(700)
+            if let panel = controller.panel { await Hands(window: panel).type("here too") }
+            expect(model.ideaDraft == "here too", "and so has the main one", model.ideaDraft)
+            model.ideaDraft = ""
+            controller.closePanel(); await pause(500)
+        }
+        expect(controller.doing?.contentView == nil, "nothing of it stays behind")
+        controller.toggleDoing(); await pause(500)
+        await hands.type("done\nbank\n")
+        expect(model.doing.verb == .done && !model.doing.text.contains { $0.isNewline } && model.doingChoices.first?.title.contains("bank") == true, "a pasted line break is a space", model.doing.text)
+        await hands.escape(); await pause(400)
+        store.addReminder(title: "Remember Wednesday's management meeting", due: Due(.now.addingTimeInterval(7200), hasTime: true, calendar: store.calendar))
+        controller.toggleDoing(); await pause(600)
+        await hands.type("snooze management")
+        await hands.enter(); await pause(400)
+        expect(model.doing.target != nil && window.frame.height == still.height, "a long name fits into the line", "\(window.frame.height)")
+        controller.sleep()
+        expect(controller.doing?.isOpen == false, "it goes when the Mac sleeps")
+        controller.wake(); await pause(300)
         for feature in [Feature.tasks, .reminders, .ideas] { model.setFeature(feature, on: false) }
         controller.toggleDoing(); await pause(300)
         expect(controller.doing?.isOpen == false, "with nothing to do it on, it isn’t there")

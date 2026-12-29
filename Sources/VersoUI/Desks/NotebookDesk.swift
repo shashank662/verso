@@ -50,7 +50,7 @@ final class NotebookDesk {
     @ObservationIgnored private(set) var reading: Task<Void, Never>?
     @ObservationIgnored private var morePictures = false
     @ObservationIgnored var words = PictureWords.shared
-    @ObservationIgnored private(set) var saving: Task<Void, Never>?
+    @ObservationIgnored var saving: Task<Void, Never>?
     @ObservationIgnored private var queued = 0
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private(set) var pruning: Task<Void, Never>?
@@ -191,6 +191,15 @@ final class NotebookDesk {
                 if clip.needsWords, generation == self.generation { readPictures() }
             } catch { report(error) }
         }
+    }
+
+    /// What was copied a moment ago belongs in the list as well. Some apps never hand a copy over, so this doesn’t wait for long.
+    /// False when it isn’t there yet.
+    func catchUp() async -> Bool {
+        var isDone = false
+        Task { await watch.pending?.value; await saving?.value; isDone = true }
+        for _ in 0..<50 where !isDone && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(10)) }
+        return isDone || Task.isCancelled
     }
 
     private func cancelReading() {

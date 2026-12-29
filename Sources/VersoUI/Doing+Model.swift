@@ -25,6 +25,11 @@ extension AppModel {
     /// What was typed may finish a word of the sentence. Only once the field has let go of the letter: before that it would write the
     /// old text back.
     func settleDoing() {
+        // Pasted along with a line, and nothing would match any more. This comes back here.
+        if doing.text.contains(where: \.isNewline) {
+            doing.text = doing.text.split(whereSeparator: \.isNewline).joined(separator: " ")
+            return
+        }
         doing.settle(stock)
         chooseFirst()
     }
@@ -68,10 +73,10 @@ extension AppModel {
         return now == doingSeen.reminders.first { $0.id == id } ? now : nil
     }
 
-    /// An hour is an hour from now. But "5pm" that has turned into tomorrow’s meanwhile isn’t what the line said.
+    /// An hour is an hour from now, on a whole minute. But "5pm" that has turned into tomorrow’s meanwhile isn’t what the line said.
     private func date(_ read: (Date) -> Date?) -> Date? {
         let now = Date.now
-        guard let date = read(now), let shown = read(doingSeen.at), abs(date.timeIntervalSince(shown)) <= now.timeIntervalSince(doingSeen.at) + 1 else { return nil }
+        guard let date = read(now), let shown = read(doingSeen.at), abs(date.timeIntervalSince(shown)) <= now.timeIntervalSince(doingSeen.at) + 61 else { return nil }
         return date
     }
 

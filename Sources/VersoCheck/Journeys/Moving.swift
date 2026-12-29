@@ -605,7 +605,8 @@ extension Drive {
             var fixed = true, faded = false
             for i in 1...36 where window.isVisible {
                 window.motion.advance(to: Double(i) / 120)
-                fixed = fixed && page == window.surface?.content.frame && header == window.surface?.header?.frame
+                // The small ones are emptied once they are gone.
+                if let surface = window.surface { fixed = fixed && page == surface.content.frame && header == surface.header?.frame }
                 if i == 10 { expect(window.surface?.pages.alphaValue == 0, "the words are gone after 80 ms") }
                 if window.isVisible && solidity(window) < 1 { faded = true; expect(max(window.frame.width, window.frame.height) < 40, "only the square disappears") }
             }
@@ -851,7 +852,7 @@ extension Drive {
         await rest()
         whole(capture)
         let bottom = capture.frame.minY, height = capture.frame.height
-        model.captureKind = .task; model.captureDraft = "Fix it !high #work by friday"
+        model.captureKind = .task; model.captureDraft = "Fix it !high #work\nby friday"
         await eventually("capture grows with what is typed") { capture.home.height > height + 5 }
         await rest()
         expect(capture.frame == capture.home && abs(capture.frame.minY - bottom) < 1, "upwards", "\(capture.frame) \(bottom)")
@@ -1256,16 +1257,16 @@ extension Drive {
         let due = Date.now.addingTimeInterval(-60)
         controller.store.addReminder(title: "Call back", due: Due(due, hasTime: true, calendar: calendar))
         controller.lookAtClock(now: due.addingTimeInterval(-120)); controller.lookAtClock()
-        expect(controller.notes.map(\.title) == ["First", "Second", "Call back"], "(three things are waiting)", "\(controller.notes.map(\.title))")
-        controller.dismiss(controller.notes[0])
+        expect(controller.notes.map(\.title) == ["Call back", "First", "Second"], "(three things are waiting)", "\(controller.notes.map(\.title))")
+        controller.dismiss(controller.notes[1])
         crash(controller)
         controller = try await open()
-        expect(controller.notes.map(\.title) == ["Second", "Call back"], "what was not answered is back after a crash", "\(controller.notes.map(\.title))")
+        expect(controller.notes.map(\.title) == ["Call back", "Second"], "what was not answered is back after a crash", "\(controller.notes.map(\.title))")
         controller.lookAtClock()
         expect(controller.notes.count == 2, "and is not said twice", "\(controller.notes.map(\.title))")
         controller.stop(); crash(controller)
         controller = try await open()
-        expect(controller.notes.map(\.title) == ["Second", "Call back"], "the same after quitting")
+        expect(controller.notes.map(\.title) == ["Call back", "Second"], "the same after quitting")
         if let reminder = controller.store.reminders.first { controller.store.completeReminder(reminder.id) }
         controller.store.markAlertsSeen()
         crash(controller)

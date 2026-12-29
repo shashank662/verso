@@ -47,6 +47,8 @@ public final class Controller {
 
     func toggleClipboard() {
         guard model.notebook.present(), model.notebook.options.enabled, !isSleeping else { return }
+        // One window at a time, and what is chosen goes to the app behind them.
+        if !clipboard.open { closeCapture(); closeDoing(); if !model.isPinned { closePanel() } }
         clipboard.toggle(keyboard: giveKeyboard)
     }
     private var motion: MotionPolicy?
@@ -74,7 +76,10 @@ public final class Controller {
     private var tokens: [(NotificationCenter, any NSObjectProtocol)] = []
     private var lastLook = Date.now
     private var missedSince: Date?
-    private(set) var wrapUpSnooze: Date?
+    private(set) var wrapUpSnooze: Date? {
+        get { prefs.wrapUpSnooze }
+        set { if newValue != prefs.wrapUpSnooze { prefs.wrapUpSnooze = newValue } }
+    }
     var lightUp: () -> Void = Presence.lightUp
     /// The question is only back after a restart. The screen went on for it before.
     private var isAskedAgain = false
@@ -343,6 +348,7 @@ public final class Controller {
             icon.setListening(isRecording)
             if isRecording { self?.wardrobe.perform([.listening], else: nil) } else if icon.travel == .still { self?.iconWindow.endPerformance() }    // a flight goes on
             self?.updatePill()
+            if !isRecording { self?.showNote() }
         }
         iconWindow.onStageChanged = { [weak self] in self?.fitBubble() }
         // An alert in the middle of a recording interrupts the listening only for a moment.
@@ -552,6 +558,12 @@ public final class Controller {
             controller.faceIcon()
             controller.fitBubble()
         }
+        // Something due may have been waiting behind the dialog. The window it belongs to first gets the keyboard back.
+        observe({ [$0.model.isChoosing] }) { controller in
+            guard !controller.model.isChoosing else { return }
+            if let capture = controller.capture, capture.isOpen { controller.giveKeyboard(capture) }
+            Task { [weak controller] in try? await Task.sleep(for: .milliseconds(300)); controller?.showNote() }
+        }
         observe({ [$0.prefs.iconSize] }) {
             $0.resizeIcon()
             // The next character is on the way already, and looks at the size again on arriving. Starting over with every step
@@ -687,7 +699,7 @@ public final class Controller {
         tellLockScreen()
         // It may have been changed in System Settings since.
         if isLocked, prefs.tellsWhenLocked { Task { await refreshPermission() } }
-        if isLocked { clipboard.close() }
+        if isLocked { clipboard.close(); closeDoing() }
         // The two unlock observers may run in either order.
         if prefs.isOn(.notebook), model.notebook.options.enabled { model.notebook.watch.refresh() }
         releaseIfNeeded()
@@ -793,6 +805,7 @@ public final class Controller {
         unlockedAt = .distantPast
         isSleeping = true
         clipboard.close()
+        closeDoing()
         model.flush()
         model.settleEvents()
         model.saveDrafts()
@@ -1099,6 +1112,7 @@ public final class Controller {
         for i in notes.indices { notes[i].isAside = true }
         if let capture, capture.isOpen { model.saveDrafts(); capture.leave() }
         doing?.leave()
+        clipboard.close()
         panelRelease?.cancel()
         let window = panel ?? makePanel()
         panel = window
@@ -1252,6 +1266,7 @@ public final class Controller {
         resumeIfNeeded()
         closePanel()
         closeDoing()
+        clipboard.close()
         makeWay(briefly: true)
         model.now = .now
         applyLook()
@@ -1267,6 +1282,14 @@ public final class Controller {
                 guard !all.isEmpty else { return }
                 model.captureKind = all[(index + step + all.count) % all.count]
             }
+            window.isKept = false
+            // Something due may have been waiting for whoever was typing here.
+            window.onResignKey = { [weak self, weak window] in
+                Task {
+                    try? await Task.sleep(for: .milliseconds(50))
+                    if let self, let window, window.isOpen, !self.hasKeyboard(window) { self.showNote() }
+                }
+            }
             return window
         }()
         capture = window
@@ -1275,8 +1298,8 @@ public final class Controller {
             if let self, let capture, capture.isOpen { fit(capture) }
         })), corner: 16)
         fit(window)
-        updatePill()
         giveKeyboard(window)
+        updatePill()
     }
 
     // MARK: Doing something
@@ -1308,6 +1331,7 @@ public final class Controller {
             window.onTab = { [weak self] step in self?.model.moveChoice(by: step) }
             window.onBack = { [weak self] in self?.model.emptyBlank() == true }
             window.takesHeldReturn = false
+            window.isKept = false
             // Nothing in it is worth keeping, and what needs saying would wait behind it.
             window.onResignKey = { [weak self, weak window] in
                 // The keyboard can go for a moment while the window before this one is still leaving.
@@ -1320,7 +1344,7 @@ public final class Controller {
             return window
         }()
         doing = window
-        window.fill(with: ClickThroughHost(rootView: DoingView(model: model, close: { [weak self] in self?.closeDoing() }, resized: { [weak self] in
+        window.fill(with: ClickThroughHost(rootView: DoingView(model: model, isOpen: { [weak window] in window?.isOpen == true }, close: { [weak self] in self?.closeDoing() }, resized: { [weak self] in
             if let self, let doing, doing.isOpen { fit(doing) }
         })), corner: 16)
         fit(window)
@@ -1391,6 +1415,10 @@ public final class Controller {
             let keepsAnswers = screenLocked || Date.now.timeIntervalSince(unlockedAt) < 30
             notes.removeAll { $0.lasts != nil && $0.alerts.isEmpty && !(keepsAnswers && $0.answer != nil) }
             notes.insert(note, at: 0)
+        } else if !note.reminders.isEmpty {
+            // It is about right now. An old notice nobody has answered must not stand in front of it, nor the question of the evening,
+            // which can be there for hours. A passing remark still goes first.
+            notes.insert(note, at: notes.firstIndex { ($0.isWrapUp || !$0.isUrgent) && ($0.lasts == nil || !$0.alerts.isEmpty) } ?? notes.endIndex)
         } else { notes.append(note) }
         showNote()
     }
@@ -1410,6 +1438,8 @@ public final class Controller {
 
     private func showNote() {
         if notes.contains(where: isGone) { notes.removeAll(where: isGone) }
+        // Left open for something else. What was written is kept, and what is due must not wait behind it. This comes back here.
+        if let capture, capture.isOpen, !hasKeyboard(capture), !model.isChoosing, !voice.isRecording, voice.state != .starting, open.contains(where: \.isUrgent) { closeCapture(); return }
         let held = Set(notes.filter(isHeldBack).map(\.id))
         for i in notes.indices where heldBack.contains(notes[i].id) && !held.contains(notes[i].id) { notes[i].saidAt = .now }
         heldBack = held
@@ -1672,7 +1702,10 @@ public final class Controller {
         if !back.isEmpty { whileAway(back.map(\.0), back.compactMap(\.1)) }
         let alerts = waiting.filter { $0.1 == nil }.map(\.0)
         let reminders = left.compactMap { entry in store.reminders.first { $0.id == entry.reminder && !isOver($0.id, entry.rang ?? "") } }
-        if asksWhileAway, left.contains(where: { $0.wrapUp == true }), prefs.wrappedUpDay == WrapUp.day(.now, store.calendar) { (isAskedAgain, prefs.wrappedUpDay) = (prefs.litDay == prefs.wrappedUpDay, "") }
+        if left.contains(where: { $0.wrapUp == true }), prefs.wrappedUpDay == WrapUp.day(.now, store.calendar) { 
+            // Not yet answered is the same as put off until now.
+            (isAskedAgain, wrapUpSnooze) = (prefs.litDay == prefs.wrappedUpDay, max(.now, store.calendar.startOfDay(for: .now) + WrapUp.later))
+        }
         tell(alerts)
         if reminders.count > 3 { say(ringing(reminders)) } else { reminders.forEach { say(ringing([$0])) } }
         // Only now: with the first of them back, the list would otherwise forget the others for a moment.
@@ -1912,19 +1945,21 @@ public final class Controller {
         if now < lastLook { rememberNotes(until: now) }
         lastLook = now
         // Yesterday's question does not carry over into a new day.
-        let yesterday = prefs.wrappedUpDay != WrapUp.day(now, store.calendar)
-        if let until = wrapUpSnooze, yesterday || now >= until.addingTimeInterval(wrapUpPatience) { wrapUpSnooze = nil }
-        if let question = notes.first(where: \.isWrapUp), yesterday || question.automaticWrapUp && WrapUp.skips(now, store.calendar, prefs.calendarChoices) {
+        if let until = wrapUpSnooze, !WrapUp.isFromToday(until, now: now, calendar: store.calendar) || now >= until.addingTimeInterval(wrapUpPatience) { wrapUpSnooze = nil }
+        if let question = notes.first(where: \.isWrapUp), !store.calendar.isDate(question.askedAt, inSameDayAs: now) || question.automaticWrapUp && WrapUp.skips(now, store.calendar, prefs.calendarChoices) {
             removeNote(question)
         }
         if model.hasPlans, prefs.wrapsUp || wrapUpSnooze != nil, isHere() || asksWhileAway && !isSleeping && Presence.isOnConsole(), WrapUp.isTime(now: now, minutes: prefs.wrapUpMinutes, handled: prefs.wrappedUpDay, snoozedUntil: wrapUpSnooze, calendar: store.calendar, choices: prefs.calendarChoices, patience: wrapUpPatience) {
             let automatic = wrapUpSnooze == nil
             wrapUpSnooze = nil
-            // Already done for today: nothing to ask.
-            if model.openToday(at: now).isEmpty, !asksAnyway { prefs.wrappedUpDay = WrapUp.day(now, store.calendar) } else {
+            // Already done for today: nothing to ask. In the afternoon that may still change.
+            if model.openToday(at: now).isEmpty, !asksAnyway {
+                if now >= WrapUp.start(on: now, minutes: prefs.wrapUpMinutes, calendar: store.calendar) { prefs.wrappedUpDay = WrapUp.day(now, store.calendar) }
+            } else {
                 wrapUp(now: now, automatic: automatic, always: asksAnyway)
-                // Only for something to see there.
-                if asksWhileAway, !isAskedAgain, !screenLocked || permission == true {
+                // Only for something to see there, and not on a day off, when somebody asked for it by hand.
+                let isWork = store.calendar.isWorkday(now) && !WrapUp.skips(now, store.calendar, prefs.calendarChoices)
+                if asksWhileAway, isWork, !isAskedAgain, !screenLocked || permission == true {
                     lightUp()
                     prefs.litDay = WrapUp.day(now, store.calendar)
                 }
@@ -1977,17 +2012,22 @@ public final class Controller {
         guard model.hasPlans else { return }
         wrapUpSnooze = nil
         let isClear = !always && model.openToday(at: now).isEmpty
-        // Looking by hand in the afternoon isn’t the answer to a reminder that comes every day.
-        if !isClear || !asksAnyway { prefs.wrappedUpDay = WrapUp.day(now, store.calendar) }
+        // Looking by hand in the afternoon isn’t the answer to the question in the evening.
+        let isEvening = now >= WrapUp.start(on: now, minutes: prefs.wrapUpMinutes, calendar: store.calendar)
+        if automatic || isEvening && (!isClear || !asksAnyway) { prefs.wrappedUpDay = WrapUp.day(now, store.calendar) }
         model.now = now
         notes.removeAll { $0.isWrapUp }
         var note = SpeechNote(title: isClear ? "Nothing left open" : "Logging out?", text: isClear ? "" : wrapUpText(at: now), lasts: isClear ? 4 : nil, isWrapUp: true, automaticWrapUp: automatic)
+        note.askedAt = now
         if !isClear {
             note.choices = [
-                .init(title: "I’m done for today", isMain: true) {},
+                .init(title: "I’m done for today", isMain: true) { [weak self] in
+                    guard let self else { return }
+                    prefs.wrappedUpDay = WrapUp.day(now, store.calendar)
+                },
                 .init(title: "In 15 minutes") { [weak self] in
                     guard let self else { return }
-                    wrapUpSnooze = Date.now.addingTimeInterval(15 * 60)
+                    wrapUpSnooze = Date.now.addingTimeInterval(WrapUp.later)
                     planReminders()
                 },
             ]

@@ -30,6 +30,8 @@ struct SpeechNote: Identifiable, Equatable {
     /// Shows today's open items under the text.
     var isWrapUp = false
     var automaticWrapUp = false
+    /// Its day. It isn’t carried over into the next.
+    var askedAt = Date.now
     /// The special day it is about. What there is to see comes and goes with it.
     var festival: Festival?
     /// The reminders this is about, as they were when they rang. Once those have changed, the note is out of date.
