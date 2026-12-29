@@ -175,7 +175,16 @@ extension SmoothJob {
             guard let a = source[key.from], let b = source[key.to], let original = drawings[key.from] else { throw IconProblem.unreadable }
             if key.eighth == 0 { archive.png[key] = try Self.png(original); continue }
             let pair = line.pictures.filter { $0.from == key.from && $0.to == key.to }.sorted { $0.eighth < $1.eighth }
-            let images = try await painter.pictures(a, b, pair.map(\.eighth))
+            let alignment = Alignment.between(a, b)
+            var images: [CGImage] = []
+            if alignment == .none { images = try await painter.pictures(a, b, pair.map(\.eighth)) } else {
+                let size = CGSize(width: a.width, height: a.height)
+                for one in pair {
+                    let part = Double(one.eighth) / 8
+                    guard let left = Alignment.moved(a, alignment.transform(part, size)), let right = Alignment.moved(b, alignment.inverse(part, size)) else { throw IconProblem.unreadable }
+                    images += try await painter.pictures(left, right, [one.eighth])
+                }
+            }
             for (key, image) in zip(pair, images) {
                 archive.png[key] = try Self.png(large.isEmpty ? image : Self.draw(image, in: CGRect(origin: .zero, size: frame.size), on: frame.size))
             }

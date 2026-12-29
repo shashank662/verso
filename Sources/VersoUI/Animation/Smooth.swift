@@ -34,6 +34,7 @@ struct Timeline: Codable, Equatable, Sendable {
         var result = Timeline()
         let n = times.count, beats = [0.3] + times
         func half(_ a: Int, _ b: Int) -> Double { min(0.14, 0.3 * min(beats[a], beats[b])) }
+        let swing = 0.3
         // One refresh at either end makes the first and last picture exactly the one in the icon.
         let refresh = 1.0 / 60, tail = min(0.14, beats[n] * 0.3)
         result.lead = refresh + half(0, 1)
@@ -43,7 +44,7 @@ struct Timeline: Codable, Equatable, Sendable {
             for i in 1...n {
                 let before = i == 1 ? previous : i - 1
                 let after = i == n ? tail : half(i, i + 1)
-                steps += change(before, i, 2 * half(before, i))
+                steps += change(before, i, i == 1 && previous == 0 ? swing : 2 * half(before, i))
                 steps.append(Step(picture: Picture(i), seconds: beats[i] - half(before, i) - after))
             }
             return steps
