@@ -109,7 +109,7 @@ final class ClipWindow {
     private(set) var panel: ClipPanel?
     private(set) var notice: FloatingPanel?
     private var target: PasteTarget?
-    @ObservationIgnored var isInFront: () -> Bool = { NSApp.isActive || NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() }
+    @ObservationIgnored var isInFront: () -> Bool = { NSApp?.isActive == true || NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() }
     private var wasInFront = false
     private var switched = false
     private var protectedAtOpening = false
