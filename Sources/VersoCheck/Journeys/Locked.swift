@@ -370,7 +370,7 @@ extension Drive {
         controller.start(now: at(23, 12))
         await controller.refreshPermission()
         let project = store.projects[0].id
-        guard let task = store.addIssue(title: "Half done", project: project, column: store.columns(of: project)[1].id) else { return expect(false, "a task") }
+        guard let task = store.addIssue(title: "Half done", project: project, column: store.columns(of: project)[1].id), let half = store.issue(task) else { return expect(false, "a task") }
 
         // Without the switch it is as before.
         here = false
@@ -404,11 +404,26 @@ extension Drive {
         controller.wake()
         controller.lookAtClock(now: at(24, 21, 30))
         expect(asks && shown, "but as soon as it opens")
-        controller.notes.first(where: \.isWrapUp)?.choices.first { $0.title == "In 15 minutes" }?.press { controller.notes.first(where: \.isWrapUp).map(controller.dismiss) }
-        expect(!asks && !shown, "put off, it goes")
-        controller.notes.forEach(controller.dismiss)
+        func press(_ title: String) { controller.notes.first(where: \.isWrapUp)?.choices.first { $0.title == title }?.press { controller.notes.first(where: \.isWrapUp).map(controller.dismiss) } }
+        press("In 15 minutes")
+        expect(!asks && !shown && controller.wrapUpSnooze != nil, "put off, it goes")
+        controller.wrapUp(now: at(24, 21, 45), automatic: true)
+        expect(asks && shown && controller.wrapUpSnooze == nil, "(asked again)")
+        press("I’m done for today")
         controller.lookAtClock(now: at(24, 22))
         expect(!asks, "answered is answered")
+
+        // The last one is ticked off while the question is there, and nobody closes the bubble.
+        prefs.wrappedUpDay = ""
+        controller.lookAtClock(now: at(24, 22, 5))
+        expect(asks && shown, "(asked once more)")
+        controller.lockChanged(false)
+        let open = controller.model.openToday(at: .now)
+        store.finishIssue(task)
+        controller.lockChanged(true)
+        expect(!open.isEmpty && controller.model.openToday(at: .now).isEmpty && !shown, "with everything closed out the lock screen has nothing to ask")
+        store.unfinishIssue(half)
+        controller.notes.forEach(controller.dismiss)
 
         // The screen goes dark before it locks.
         controller.lockChanged(false)
@@ -423,6 +438,24 @@ extension Drive {
         controller.notes.forEach(controller.dismiss)
         controller.lookAtClock(now: at(28, 19))
         expect(!asks, "with nothing open there is still nothing to ask")
+
+        // Verso is updated in the evening, before anybody has answered.
+        store.unfinishIssue(half)
+        controller.lockChanged(true)
+        controller.wrapUp()
+        expect(asks && shown, "(asked today)")
+        controller.stop()
+        let again = try await makeController(demo: false, at: store.home)
+        defer { finish(again) }
+        again.isHere = { false }
+        again.isScreenLocked = { true }
+        again.prefs.wrapUpMinutes = 0
+        again.start()
+        await again.refreshPermission()
+        expect(again.prefs.wrappedUpDay.isEmpty, "after a restart it hasn’t been answered")
+        // Only a test has to look for itself. And on a weekend nobody is asked.
+        again.lookAtClock()
+        expect(again.notes.contains(where: \.isWrapUp) == calendar.isWorkday(.now), "so it is back")
     }
 
     private static func interruptedDrags() async throws {

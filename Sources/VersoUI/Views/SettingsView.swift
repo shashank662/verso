@@ -145,7 +145,7 @@ struct SettingsView: View {
                         row(action.title, note: model.shortcutNote(for: action)) { ShortcutField(model: model, action: action) }
                     }
                 }
-                if model.hasAlerts {
+                if model.hasAlerts || model.hasPlans {
                     section(prefs.isOn(.reminders) ? "Alerts and reminders" : "Alerts") {
                         row("Who tells you", note: prefs.usesBubble ? "Drag a bubble to move it. Double-click its title to reset. Flick to dismiss." : model.canNotify ? "In the top right corner, also while Verso isn’t running." : nil) {
                             FilterChip(title: "Verso", isOn: prefs.usesBubble) { prefs.usesBubble = true }

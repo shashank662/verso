@@ -1447,7 +1447,7 @@ public final class Controller {
         // Nobody is awake to take away what has its hours, so it comes back on waking, if it still may.
         func hasHours(_ note: SpeechNote) -> Bool { !note.mentions.isEmpty || store.alerts.contains { note.alerts.contains($0.id) && model.isTimed($0) } }
         // A passing remark is about a moment nobody was there for.
-        let waiting = open.filter { ($0.isWrapUp || !seenBeforeLock.contains($0.id)) && ($0.lasts == nil || !$0.alerts.isEmpty || $0.answer != nil) && !isGone($0) && !(isSleeping && hasHours($0)) }
+        let waiting = open.filter { ($0.isWrapUp || !seenBeforeLock.contains($0.id)) && ($0.lasts == nil || !$0.alerts.isEmpty || $0.answer != nil) && !isGone($0) && !(isSleeping && hasHours($0)) && !($0.isWrapUp && model.openToday(at: .now).isEmpty) }
         notifier.showWhileLocked(waiting.map { note in
             let details = note.details.filter { !note.text.contains($0.value) }.prefix(3).map { "\($0.label): \($0.value)" }
             return LockedCopy(id: note.id, title: note.title, body: ([note.text] + details).filter { !$0.isEmpty }.joined(separator: "\n"))
@@ -1663,6 +1663,7 @@ public final class Controller {
         if !back.isEmpty { whileAway(back.map(\.0), back.compactMap(\.1)) }
         let alerts = waiting.filter { $0.1 == nil }.map(\.0)
         let reminders = left.compactMap { entry in store.reminders.first { $0.id == entry.reminder && !isOver($0.id, entry.rang ?? "") } }
+        if asksWhileAway, left.contains(where: { $0.wrapUp == true }), prefs.wrappedUpDay == WrapUp.day(.now, store.calendar) { prefs.wrappedUpDay = "" }
         tell(alerts)
         if reminders.count > 3 { say(ringing(reminders)) } else { reminders.forEach { say(ringing([$0])) } }
         // Only now: with the first of them back, the list would otherwise forget the others for a moment.
@@ -1907,7 +1908,7 @@ public final class Controller {
         if let question = notes.first(where: \.isWrapUp), yesterday || question.automaticWrapUp && WrapUp.skips(now, store.calendar, prefs.calendarChoices) {
             removeNote(question)
         }
-        if model.hasPlans, prefs.wrapsUp || wrapUpSnooze != nil, isHere() || asksWhileAway && !isSleeping, WrapUp.isTime(now: now, minutes: prefs.wrapUpMinutes, handled: prefs.wrappedUpDay, snoozedUntil: wrapUpSnooze, calendar: store.calendar, choices: prefs.calendarChoices, patience: wrapUpPatience) {
+        if model.hasPlans, prefs.wrapsUp || wrapUpSnooze != nil, isHere() || asksWhileAway && !isSleeping && Presence.isOnConsole(), WrapUp.isTime(now: now, minutes: prefs.wrapUpMinutes, handled: prefs.wrappedUpDay, snoozedUntil: wrapUpSnooze, calendar: store.calendar, choices: prefs.calendarChoices, patience: wrapUpPatience) {
             let automatic = wrapUpSnooze == nil
             wrapUpSnooze = nil
             // Already done for today: nothing to ask.

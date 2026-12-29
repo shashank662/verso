@@ -49,6 +49,9 @@ enum WrapUp {
 
 /// Whether somebody is at the Mac.
 enum Presence {
+    /// Not while somebody else is using the Mac with their own account.
+    static func isOnConsole() -> Bool { (CGSessionCopyCurrentDictionary() as? [String: Any])?[kCGSessionOnConsoleKey as String] as? Bool != false }
+
     static func isLocked() -> Bool {
         let session = CGSessionCopyCurrentDictionary() as? [String: Any]
         return session?["CGSSessionScreenIsLocked"] as? Bool == true
