@@ -22,6 +22,10 @@ public final class Controller {
     private(set) var panel: FloatingPanel?
     private(set) var bubble: SpeechWindow?
     private(set) var capture: FloatingPanel?
+    private(set) var doing: FloatingPanel?
+    private var doingSince = Date.distantPast
+    /// For so long a keyboard that is lost is taken back. After that somebody has gone on somewhere else.
+    var doingSettles = 0.4
     private(set) var pill: FloatingPanel?
     /// The questions of the first start. There for as long as somebody isn't through with them, also while something else is in its place.
     private(set) var welcome: FloatingPanel?
@@ -89,6 +93,7 @@ public final class Controller {
     private var seen: Set<UUID> { let touched = Date.now.addingTimeInterval(-idleTime()); return Set(open.filter { $0.saidAt <= touched.addingTimeInterval(1) }.map(\.id)) }
     /// Tests leave the keyboard with whoever is using this Mac.
     var giveKeyboard: (NSWindow) -> Void = { $0.makeKey() }
+    var hasKeyboard: (NSWindow) -> Bool = { $0.isKeyWindow }
     /// Whether somebody is at the Mac. Tests answer for themselves.
     var isHere: () -> Bool = Presence.isHere
     /// Seconds since a key, a button or the pointer was last touched.
@@ -319,6 +324,10 @@ public final class Controller {
                 if isRecording { hotkeys.clear() } else { registerShortcuts() }
             },
             isAttended: { [phone] in phone.isSomebodyHere },
+            reveal: { [weak self] in self?.reveal($0) },
+            saidElsewhere: { [weak self] text, undo in
+                self?.say(SpeechNote(title: text, mood: .good, choices: [.init(title: "Undo", action: undo)], lasts: 8))
+            },
             setUpPhone: { [weak self] in
                 // Settings may be open at another place.
                 self?.closePanel(); self?.releasePanel()
@@ -375,6 +384,7 @@ public final class Controller {
             switch action {
             case .clipboard: self?.toggleClipboard()
             case .capture: self?.toggleCapture()
+            case .doing: self?.toggleDoing()
             case .voice: self?.toggleVoice()
             case .panel: self?.togglePanel()
             case .ask: if self?.model.ask.isAvailable == true { self?.toggleCapture(.ask) }
@@ -420,6 +430,7 @@ public final class Controller {
             notes.removeAll { $0.feature == feature }
             if model.remark?.feature == feature { model.remark = nil }
             if !model.captureKinds.contains(model.captureKind) { closeCapture() }
+            if !model.uses(.doing) { closeDoing() }
         }
         if feature == .tasks {
             // Buttons in a waiting meeting bubble were built when the alert came in.
@@ -931,7 +942,7 @@ public final class Controller {
             let fade = CATransition()
             fade.type = .fade
             fade.duration = 0.18
-            for window in [panel, capture, pill, welcome, bubble] where window?.isOpen == true {
+            for window in [panel, capture, doing, pill, welcome, bubble] where window?.isOpen == true {
                 window?.contentView?.layer?.add(fade, forKey: "colours")
             }
         }
@@ -945,7 +956,7 @@ public final class Controller {
         }
         if NSApp.appearance != appearance { NSApp.appearance = appearance }
         Look.shared.use(isDark: NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
-        for window in [panel, capture, pill, welcome, clipboard.panel, clipboard.notice] {
+        for window in [panel, capture, doing, pill, welcome, clipboard.panel, clipboard.notice] {
             window?.surface?.accent = accent
             if wasSolid != Look.shared.isSolid { window?.layGlass() } else { window?.surface?.repaint() }
         }
@@ -1001,6 +1012,7 @@ public final class Controller {
             menu.addItem(.separator())
         }
         if model.uses(.capture) { add("Write something down", .capture) { [weak self] in self?.showCapture() } }
+        if model.uses(.doing) { add("Tick off, move or snooze something", .doing) { [weak self] in self?.showDoing() } }
         if model.uses(.voice) { add(voice.isRecording ? "Stop recording" : "Record a voice note", .voice) { [weak self] in self?.toggleVoice() } }
         if model.ask.isAvailable { add("Ask an assistant", .ask) { [weak self] in self?.showCapture(.ask) } }
         for forge in Forge.allCases {
@@ -1033,7 +1045,7 @@ public final class Controller {
     private func putWindowsAway() {
         clipboard.close()
         if !isStopped, capture?.isOpen == true { model.saveDrafts() }
-        for window in [panel, capture, pill, welcome, leavingSetup] { window?.orderOut(nil) }
+        for window in [panel, capture, doing, pill, welcome, leavingSetup] { window?.orderOut(nil) }
     }
 
     private func hide(for time: Duration) {
@@ -1079,6 +1091,7 @@ public final class Controller {
         notes.removeAll { $0.lasts != nil && ($0.alerts.isEmpty || $0.isSaid) && !isHeldBack($0) }
         for i in notes.indices { notes[i].isAside = true }
         if let capture, capture.isOpen { model.saveDrafts(); capture.leave() }
+        doing?.leave()
         panelRelease?.cancel()
         let window = panel ?? makePanel()
         panel = window
@@ -1231,6 +1244,7 @@ public final class Controller {
         guard !model.captureKinds.isEmpty else { return }
         resumeIfNeeded()
         closePanel()
+        closeDoing()
         makeWay(briefly: true)
         model.now = .now
         applyLook()
@@ -1258,6 +1272,72 @@ public final class Controller {
         giveKeyboard(window)
     }
 
+    // MARK: Doing something
+
+    func toggleDoing() { doing?.isOpen == true ? closeDoing() : showDoing() }
+
+    private func closeDoing() {
+        guard let doing, doing.isOpen else { return }
+        resumesTyping = resumesTyping && doing.isKeyWindow
+        doing.leave()
+        updatePill()
+        showNote()
+    }
+
+    func showDoing() {
+        guard model.uses(.doing) else { return }
+        resumeIfNeeded()
+        closePanel()
+        closeCapture()
+        clipboard.close()
+        makeWay(briefly: true)
+        applyLook()
+        model.startDoing()
+        doingSince = .now
+        let window = doing ?? {
+            let window = FloatingPanel(size: CGSize(width: 440, height: 130))
+            window.onCancel = { [weak self] in self?.closeDoing() }
+            window.onArrow = { [weak self] step in self?.model.moveChoice(by: step); return true }
+            window.onTab = { [weak self] step in self?.model.moveChoice(by: step) }
+            window.onBack = { [weak self] in self?.model.emptyBlank() == true }
+            window.takesHeldReturn = false
+            // Nothing in it is worth keeping, and what needs saying would wait behind it.
+            window.onResignKey = { [weak self, weak window] in
+                // The keyboard can go for a moment while the window before this one is still leaving.
+                Task {
+                    try? await Task.sleep(for: .milliseconds(50))
+                    guard let self, let window, window.isOpen, !self.hasKeyboard(window) else { return }
+                    if Date.now.timeIntervalSince(self.doingSince) < self.doingSettles { self.giveKeyboard(window) } else { self.closeDoing() }
+                }
+            }
+            return window
+        }()
+        doing = window
+        window.fill(with: ClickThroughHost(rootView: DoingView(model: model, close: { [weak self] in self?.closeDoing() }, resized: { [weak self] in
+            if let self, let doing, doing.isOpen { fit(doing) }
+        })), corner: 16)
+        fit(window)
+        updatePill()
+        giveKeyboard(window)
+        // On a busy Mac SwiftUI can give up on its field while the window before this one is still leaving. Without the cursor in it
+        // the window would be good for nothing.
+        Task { [weak self, weak window] in
+            for _ in 0..<40 {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard let self, let window, window.isOpen, self.doing === window else { return }
+                if !(window.firstResponder is NSTextView), let field = window.contentView.flatMap(Self.field) {
+                    window.makeFirstResponder(field)
+                    // AppKit selects all of it, and the next letter would take its place.
+                    _ = Keyboard.unselect(self.model.doing.text)
+                }
+            }
+        }
+    }
+
+    private static func field(in view: NSView) -> NSTextField? {
+        (view as? NSTextField).flatMap { $0.isEditable ? $0 : nil } ?? view.subviews.lazy.compactMap(field).first
+    }
+
     func toggleVoice() {
         guard prefs.isOn(.ideas) else { return }
         resumeIfNeeded()
@@ -1267,7 +1347,7 @@ public final class Controller {
 
     /// Shows the recorder next to the icon while the panel is closed.
     private func updatePill() {
-        guard prefs.isOn(.ideas), !isStopped, voice.state != .idle, panel?.isOpen != true, capture?.isOpen != true, !iconWindow.icon.isHeld else {
+        guard prefs.isOn(.ideas), !isStopped, voice.state != .idle, panel?.isOpen != true, capture?.isOpen != true, doing?.isOpen != true, !iconWindow.icon.isHeld else {
             guard let pill, pill.isOpen else { return }
             pill.leave()
             showNote()
@@ -1326,7 +1406,7 @@ public final class Controller {
         let held = Set(notes.filter(isHeldBack).map(\.id))
         for i in notes.indices where heldBack.contains(notes[i].id) && !held.contains(notes[i].id) { notes[i].saidAt = .now }
         heldBack = held
-        let isCovered = panel?.isOpen == true, isFree = capture?.isOpen != true && pill?.isOpen != true && iconWindow.isVisible && !iconWindow.icon.isHeld
+        let isCovered = panel?.isOpen == true, isFree = capture?.isOpen != true && doing?.isOpen != true && pill?.isOpen != true && iconWindow.isVisible && !iconWindow.icon.isHeld
         // While somebody is setting up, only what is about right now goes first. The rest is said afterwards.
         let open = open, next = open.first { isSettingUp ? $0.isUrgent : !isCovered || !$0.isAside }
         tellLockScreen()
@@ -1918,6 +1998,24 @@ public final class Controller {
         notes = said.filter { $0.mentions[0].start != nil } + notes + said.filter { $0.mentions[0].start == nil }
         showNote()
         chime("Glass")
+    }
+
+    private func reveal(_ target: Doing.Target) {
+        switch target {
+        case .issue(let id):
+            guard let issue = store.issue(id) else { return }
+            model.openProject(issue.projectID)
+            showPanel(.tasks)
+            model.openIssue = id
+        case .reminder(let id):
+            model.reminderFilter = Filter()
+            showPanel(.reminders)
+            if store.reminders.contains(where: { $0.id == id }) { model.openReminder = id; model.findReminder = id }
+        case .idea(let id):
+            model.ideaFilter = Filter()
+            model.findIdea = id
+            showPanel(.ideas)
+        }
     }
 
     func respond(to response: NotificationResponse) {

@@ -66,6 +66,7 @@ enum Drive {
             ("meetings", meetings),
             ("mail", mail),
             ("capture", capture),
+            ("doing", doing),
             ("search", search),
             ("settings", settings),
             ("encryption", encryption),
@@ -136,7 +137,7 @@ enum Drive {
     static func finish(_ controller: Controller) {
         controller.stop()
         controller.closePanel(); controller.releasePanel()
-        for window in [controller.iconWindow, controller.bubble, controller.capture, controller.pill, controller.welcome].compactMap({ $0 }) { window.orderOut(nil) }
+        for window in [controller.iconWindow, controller.bubble, controller.capture, controller.doing, controller.pill, controller.welcome].compactMap({ $0 }) { window.orderOut(nil) }
         try? FileManager.default.removeItem(at: controller.store.home.root)
     }
 

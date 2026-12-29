@@ -142,6 +142,15 @@ public final class AppModel {
         return CaptureKind.allCases.filter { visible.contains($0.feature) }
     }
 
+    /// The sentence in the window that does something with what is there already, and the line chosen in its list.
+    var doing = Doing()
+    var doingChoice: Doing.Effect?
+    /// What there was to see when that line was chosen.
+    @ObservationIgnored var doingSeen: (text: String, at: Date, reminders: [Reminder]) = ("", .distantPast, [])
+    /// Why Return did nothing.
+    var doingRemark: String?
+    @ObservationIgnored var doingStock: Doing.Stock?
+
     private(set) var toast: Toast? {
         didSet {
             // The line can time out, be replaced, or leave because Undo was pressed. Whatever waited for it goes on now.
@@ -568,11 +577,12 @@ public final class AppModel {
         say("Chat deleted") { [ask] in ask.restore(chat) }
     }
 
-    func snooze(_ reminder: Reminder, _ choice: Snooze) {
+    func snooze(_ reminder: Reminder, _ choice: Snooze) { snooze(reminder, until: choice.date(from: .now, calendar: calendar)) }
+
+    func snooze(_ reminder: Reminder, until: Date) {
         actions.willAnswer()
         flush()
         guard let current = same(reminder) else { return }
-        let until = choice.date(from: .now, calendar: calendar)
         store.snooze(reminder.id, until: until)
         now = .now
         func isSnoozed() -> Bool { store.reminders.first { $0.id == reminder.id }?.snoozedUntil.map { abs($0.timeIntervalSince(until)) < 1 } ?? false }

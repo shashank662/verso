@@ -266,6 +266,12 @@ class FloatingPanel: NSPanel {
     /// Called with 1 for Tab and -1 for Shift-Tab. Text fields use Tab themselves, so it has to be caught before they see it.
     var onTab: ((Int) -> Void)?
     var onArrow: ((Int) -> Bool)?
+    /// Backspace in an empty field.
+    var onBack: (() -> Bool)?
+    /// A Return that is still held down counts once.
+    var takesHeldReturn = true
+    var onResignKey: (() -> Void)?
+    override func resignKey() { super.resignKey(); onResignKey?() }
     override func sendEvent(_ event: NSEvent) {
         guard way != .closing else { return }
         // Whoever clicks while it still opens aims at where things will be. So they are there at once.
@@ -284,7 +290,10 @@ class FloatingPanel: NSPanel {
            event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
            let field = firstResponder as? NSTextView, !field.hasMarkedText(),
            onArrow?(event.keyCode == 125 ? 1 : -1) == true { return }
-        if let onTab, event.type == .keyDown, event.keyCode == 48, event.modifierFlags.isDisjoint(with: [.command, .control, .option]) {
+        if event.type == .keyDown, event.keyCode == 51, event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
+           let field = firstResponder as? NSTextView, field.string.isEmpty, onBack?() == true { return }
+        if !takesHeldReturn, event.type == .keyDown, event.isARepeat, event.keyCode == 36 || event.keyCode == 76 { return }
+        if let onTab, event.type == .keyDown, event.keyCode == 48, (firstResponder as? NSTextView)?.hasMarkedText() != true, event.modifierFlags.isDisjoint(with: [.command, .control, .option]) {
             onTab(event.modifierFlags.contains(.shift) ? -1 : 1)
             return
         }
