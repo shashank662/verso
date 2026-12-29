@@ -807,7 +807,7 @@ public final class Controller {
         }
     }
 
-    private func backupFailed(_ error: any Error) { store.problem = "Today’s backup didn’t work. \(error)" }
+    private func backupFailed(_ error: any Error) { store.problem = "Today’s backup didn’t work. \(error.plainReason)" }
 
     // MARK: The icon
 

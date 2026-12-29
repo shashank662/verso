@@ -59,7 +59,7 @@ extension Drive {
         let latest = try await clips.add(text: "Meeting notes for Friday", app: "TextEdit", bundleID: "com.apple.TextEdit")
         expect(picker.panel?.isVisible == false && picker.rows.isEmpty && picker.loaded == nil, "preparation leaves all private rows unloaded")
         // As far away as possible from the real pointer. It belongs to whoever works here, and would choose rows as well.
-        if let area = NSScreen.main?.visibleFrame {
+        if let area = NSScreen.main?.visibleFrame, ProcessInfo.processInfo.environment["VERSO_HOVER"] == nil {
             let real = NSEvent.mouseLocation, size = ClipPosition.size
             let corner = CGPoint(x: real.x < area.midX ? area.maxX - size.width : area.minX, y: real.y < area.midY ? area.maxY - size.height : area.minY)
             desk.change { $0.position = .last; $0.lastOrigin = corner }
@@ -124,7 +124,8 @@ extension Drive {
         for _ in 0..<20 where !isDeaf && picker.selected != kept - 1 { await pause(25) }
         if picker.selected != kept - 1 {
             isDeaf = true
-            print("    the real pointer is somewhere else, so the list is told directly where it points")
+            // SwiftUI only listens where the real pointer is, and that one can't be borrowed.
+            print("    NOT CHECKED: that the rows themselves notice a pointer. Run it with VERSO_HOVER=1 for that, and leave the mouse alone meanwhile")
             await hover(kept - 1)
         }
         await eventually("pointing chooses") { picker.selected == kept - 1 && picker.isPointed }

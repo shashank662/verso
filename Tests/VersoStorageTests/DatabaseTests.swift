@@ -200,4 +200,17 @@ final class DatabaseTests: HomeTest {
         #expect(try db.first("PRAGMA fullfsync") { $0.int(0) } == 1)
         #expect(try db.first("PRAGMA foreign_keys") { $0.int(0) } == 1)
     }
+
+    /// Nobody can do anything with “SQLite error 13: database or disk is full”.
+    @Test func aFailedSaveSaysWhatHelps() throws {
+        let store = try openStore()
+        try store.db.execute("PRAGMA query_only = ON")
+        #expect(store.addIdea("Milk") == nil)
+        #expect(store.problem == "That couldn’t be saved. Verso isn’t allowed to write to its folder.")
+        for code in [1, 5, 6, 8, 10, 11, 13, 14, 19, 26, 266, 1811] as [Int32] {
+            let reason = DatabaseError(code: code, message: "database disk image is malformed").plainReason
+            #expect(!reason.contains("SQL") && !reason.contains("malformed") && reason.hasSuffix(".") != reason.contains("(Code"), "\(code): \(reason)")
+        }
+        #expect(CheckProblem("Too long.").plainReason == "Too long." && CocoaError(.fileWriteOutOfSpace).plainReason.contains("full"))
+    }
 }

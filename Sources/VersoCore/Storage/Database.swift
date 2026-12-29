@@ -68,6 +68,24 @@ public struct DatabaseError: Error, CustomStringConvertible {
     }
 }
 
+extension Error {
+    /// What went wrong while something was being saved, in words that help. The code only comes along when nothing better is known.
+    public var plainReason: String {
+        if let problem = self as? CheckProblem { return problem.message }
+        guard let error = self as? DatabaseError else {
+            return (self as? CocoaError)?.code == .fileWriteOutOfSpace ? "Your disk is full. Free up some space." : localizedDescription
+        }
+        return switch error.code & 0xff {
+        case SQLITE_FULL: "Your disk is full. Free up some space."
+        case SQLITE_BUSY, SQLITE_LOCKED: "Something else is using Verso’s data right now. Try again in a moment."
+        case SQLITE_READONLY, SQLITE_PERM, SQLITE_CANTOPEN: "Verso isn’t allowed to write to its folder."
+        case SQLITE_IOERR: "The disk didn’t answer. Try again."
+        case SQLITE_CORRUPT, SQLITE_NOTADB: "Verso’s data is damaged. Restart Verso, and it looks for the last good backup."
+        default: "Try again. If it keeps happening, restart Verso. (Code \(error.code))"
+        }
+    }
+}
+
 /// One result row. Only valid inside the `map` closure it is handed to.
 public struct Row {
     let statement: OpaquePointer
