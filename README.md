@@ -68,6 +68,7 @@ Choose what to keep in **Settings → Features** or during setup. Drag rows to o
 | Drop text or a link on it | Save it as an idea |
 | Drop a picture or a folder on it | Change how it looks |
 | `⌃⌥⌘N` in any app | Write something down. Tab switches between idea, task, reminder, event and question |
+| `⌥Space` in any app | Tick off, move, snooze or open something by typing a few letters |
 | `⌃⌥⌘V` in any app | Start or stop a voice note |
 | `⌃⌥⌘A` in any app | Ask Claude, ChatGPT, Antigravity or T3 Code |
 | `⌘F`, and `⌘1` to `⌘8` in Verso | Search everything, and switch tabs. Drag a tab to put it somewhere else |
@@ -78,6 +79,15 @@ Choose what to keep in **Settings → Features** or during setup. Drag rows to o
 - `standup every weekday at 10:30am`
 - `Fix login !high #auth by friday`
 - `bug: crash on launch`
+
+Do something with what is there already, from any app, with `⌥Space`:
+
+- `done login` lists what has "login" in it. Return ticks off the chosen one.
+- `move` becomes a sentence with two blanks: **Move** `which task?` **to** `where?` Each has a list. Or type it all at once: `move login to in progress`
+- `snooze anna to tomorrow 9am`, and `open bank`
+- With only a few letters of a title you choose the item first, and then what to do with it.
+
+Backspace goes back a blank. A bubble next to the figure offers **Undo**. Should another app use the same keys, such as ChatGPT, choose other ones in Settings.
 
 Ticking something off moves it to **Done**, which is never cleaned up. Deleting an idea, task, reminder or watch can be undone right away.
 

@@ -1,0 +1,93 @@
+import AppKit
+@testable import VersoCore
+@testable import VersoUI
+
+extension Drive {
+    /// Ticking off, moving and snoozing by typing a few letters, from any app.
+    static func doing() async throws {
+        let controller = try await makeController(demo: false)
+        controller.start()
+        defer { finish(controller) }
+        let model = controller.model, store = controller.store
+        let project = store.projects[0].id
+        for title in ["Fix login page", "Write to the bank", "Login tests"] { _ = store.addIssue(title: title, project: project) }
+        store.addReminder(title: "Call Anna", due: Due(.now.addingTimeInterval(7200), hasTime: true, calendar: store.calendar))
+        store.addIdea("A garden with a pond")
+        func issue(_ title: String) -> VersoCore.Issue { store.issues.first { $0.title == title }! }
+        func column(_ id: Int) -> String { store.columns.first { $0.id == id }?.name ?? "" }
+        let progress = store.columns.filter { $0.projectID == project && !$0.isDone }.sorted { $0.position < $1.position }[1]
+
+        expect(model.prefs.shortcuts["doing"]?.label == "⌥Space", "it has a shortcut of its own", model.prefs.shortcuts["doing"]?.label ?? "none")
+        controller.toggleDoing()
+        await pause(400)
+        guard let window = controller.doing else { return expect(false, "the window opens") }
+        let hands = Hands(window: window)
+        expect(window.isOpen && !window.frame.intersects(controller.iconWindow.pictureFrame), "next to the figure, not over it")
+        expect(await hands.sees("Mark as done") && hands.find("Snooze") != nil, "it says what it can do")
+        await hands.type("move login")
+        expect(model.doing.verb == .move && model.doing.text == "login", "the verb becomes part of the sentence", model.doing.text)
+        expect(hands.find("Fix login page") != nil && hands.find("Login tests") != nil && hands.find("Write to the bank") == nil, "the list has what fits")
+        await hands.press("\u{F701}", code: 125)
+        expect(model.doingChoice == 1, "the arrow keys go through it", "\(model.doingChoice)")
+        await hands.press("\u{F701}", code: 125)
+        expect(model.doingChoice == 0, "and around its end")
+        let fix = issue("Fix login page")
+        model.doingChoice = model.doingChoices.firstIndex { $0.effect == .target(.issue(fix.id)) } ?? 0
+        await hands.enter()
+        await eventually("Return fills the blank") { model.doing.target == .issue(fix.id) && model.doing.text.isEmpty }
+        expect(await hands.sees(progress.name), "then come the columns")
+        await hands.press("\u{7F}", code: 51)
+        await eventually("Backspace goes back") { model.doing.target == nil && model.doing.verb == .move }
+        await hands.type("login page to \(progress.name.lowercased())")
+        await eventually("typed in one go it is the same") { model.doingChoices.first?.effect == .act(.move(issue: fix.id, column: progress.id)) }
+        await hands.enter()
+        await eventually("moved") { store.issue(fix.id)?.columnID == progress.id }
+        await eventually("and it closes itself") { controller.doing?.isOpen == false }
+        await eventually("the bubble says so, with a way back") { controller.notes.contains { $0.title == "\(fix.key) moved to \(progress.name)" && $0.choices.map(\.title) == ["Undo"] } }
+        controller.notes.first { $0.title.hasPrefix(fix.key) }?.choices.first?.action()
+        expect(store.issue(fix.id)?.columnID == fix.columnID, "which works", column(store.issue(fix.id)?.columnID ?? 0))
+
+        controller.toggleDoing()
+        await pause(350)
+        expect(model.doing == Doing(), "every time from the start")
+        await hands.type("done garden")
+        try store.db.run("PRAGMA query_only = ON")
+        await hands.enter()
+        expect(window.isOpen && !store.ideas.isEmpty, "when saving fails it stays open")
+        expect(await hands.sees("That couldn’t be saved"), "and says why")
+        try store.db.run("PRAGMA query_only = OFF")
+        store.problem = nil
+        await hands.enter()
+        await eventually("an idea is ticked off") { store.ideas.isEmpty && controller.doing?.isOpen == false }
+
+        controller.toggleDoing()
+        await pause(350)
+        await hands.type("snooze anna to tomorrow 9am")
+        await hands.enter()
+        await eventually("a reminder is put off") { store.reminders.first?.snoozedUntil.map { store.calendar.isDateInTomorrow($0) && store.calendar.component(.hour, from: $0) == 9 } == true }
+
+        controller.toggleDoing()
+        await pause(350)
+        await hands.type("open bank")
+        await hands.enter()
+        await eventually("and anything can be opened") { controller.panel?.isOpen == true && model.tab == .tasks && model.openIssue == issue("Write to the bank").id && controller.doing?.isOpen == false }
+
+        controller.toggleDoing()
+        await pause(350)
+        expect(controller.panel?.isOpen == false && window.isOpen, "one window at a time")
+        await eventually("ready to type") { window.firstResponder is NSTextView }
+        await hands.type("zzz")
+        expect(await hands.sees("Nothing open fits that."), "nothing found is said")
+        await hands.enter()
+        expect(window.isOpen, "and Return does nothing then")
+        await hands.escape()
+        await eventually("Escape closes it") { controller.doing?.isOpen == false }
+        controller.toggleDoing(); await pause(300)
+        controller.toggleCapture(); await pause(400)
+        expect(controller.doing?.isOpen == false && controller.capture?.isOpen == true, "writing something down takes its place")
+        controller.toggleCapture(); await pause(300)
+        for feature in [Feature.tasks, .reminders, .ideas] { model.setFeature(feature, on: false) }
+        controller.toggleDoing(); await pause(300)
+        expect(controller.doing?.isOpen == false, "with nothing to do it on, it isn’t there")
+    }
+}

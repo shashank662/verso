@@ -101,6 +101,7 @@ extension AppModel {
         case .capture: !captureKinds.isEmpty
         case .ask: ask.isAvailable
         case .clipboard: prefs.isOn(.notebook)
+        case .doing: prefs.isOn(.tasks) || prefs.isOn(.reminders) || prefs.isOn(.ideas)
         case .panel: true
         }
     }

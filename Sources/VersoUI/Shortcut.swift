@@ -9,7 +9,7 @@ struct Shortcut: Codable, Hashable {
     var modifiers: UInt
 
     enum Action: String, CaseIterable {
-        case capture, voice, panel, ask, clipboard
+        case capture, voice, panel, ask, clipboard, doing
         var title: String {
             switch self {
             case .capture: "Write something down"
@@ -17,6 +17,7 @@ struct Shortcut: Codable, Hashable {
             case .panel: "Open or close Verso"
             case .ask: "Ask an assistant"
             case .clipboard: "Open the clipboard"
+            case .doing: "Tick off, move or snooze something"
             }
         }
     }
@@ -26,6 +27,7 @@ struct Shortcut: Codable, Hashable {
         let all = NSEvent.ModifierFlags([.control, .option, .command]).rawValue
         return [Action.capture.rawValue: Shortcut(keyCode: UInt32(kVK_ANSI_N), modifiers: all),
                 Action.voice.rawValue: Shortcut(keyCode: UInt32(kVK_ANSI_V), modifiers: all),
+                Action.doing.rawValue: Shortcut(keyCode: UInt32(kVK_Space), modifiers: NSEvent.ModifierFlags.option.rawValue),
                 Action.panel.rawValue: Shortcut(keyCode: UInt32(kVK_ANSI_C), modifiers: all),
                 Action.ask.rawValue: Shortcut(keyCode: UInt32(kVK_ANSI_A), modifiers: all),
                 Action.clipboard.rawValue: Shortcut(keyCode: UInt32(kVK_ANSI_V), modifiers: NSEvent.ModifierFlags([.shift, .command]).rawValue)]
@@ -33,10 +35,11 @@ struct Shortcut: Codable, Hashable {
 
     init(keyCode: UInt32, modifiers: UInt) { (self.keyCode, self.modifiers) = (keyCode, modifiers) }
 
-    /// Option types characters on many keyboards. Only new choices have to follow this rule.
+    /// Option types characters on many keyboards, so it takes one more key. With the space bar it only makes a space that looks the same.
+    /// Only new choices have to follow this rule.
     init?(_ event: NSEvent) {
         let flags = event.modifierFlags.intersection([.control, .option, .command, .shift])
-        guard !flags.isDisjoint(with: [.control, .command]) else { return nil }
+        guard !flags.isDisjoint(with: [.control, .command]) || flags.contains(.option) && event.keyCode == UInt16(kVK_Space) else { return nil }
         self.init(keyCode: UInt32(event.keyCode), modifiers: flags.rawValue)
     }
 

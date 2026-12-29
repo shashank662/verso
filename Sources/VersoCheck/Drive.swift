@@ -66,6 +66,7 @@ enum Drive {
             ("meetings", meetings),
             ("mail", mail),
             ("capture", capture),
+            ("doing", doing),
             ("search", search),
             ("settings", settings),
             ("encryption", encryption),
