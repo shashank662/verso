@@ -135,6 +135,7 @@ final class GitHubSignInTests: HomeTest {
 
     @Test func aLockedKeychainIsNotAMissingSignIn() async throws {
         final class Locked: Secrets {
+            func entry(for watch: Int) -> SecretEntry?? { nil }
             func headers(for watch: Int, at address: String) -> [String: String]? { GitHub.headers("gho_old") }
             func set(_ headers: [String: String], for watch: Int, at address: String) -> Bool { false }
             func replace(_ old: [String: String], with headers: [String: String], for watch: Int, at address: String) -> Bool { false }

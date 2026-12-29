@@ -21,8 +21,8 @@ extension Drive {
         await pause(250)
         await hands.click("Set up…", role: "AXButton")
         expect(await hands.sees("Keep this recovery code outside this Mac"), "the code comes with what it is for")
-        await eventually("in full, without scrolling") { !shown(hands).isEmpty }
-        let label = shown(hands)
+        await eventually("in full, without scrolling") { !shown("Recovery code: ", hands).isEmpty }
+        let label = shown("Recovery code: ", hands)
         let code = RecoveryCode(label)
         expect(code != nil, "and is shown in full", "\(label.count) letters")
         await hands.click("Copy code", role: "AXButton")
@@ -36,7 +36,7 @@ extension Drive {
 
         await hands.click("Set up…", role: "AXButton")
         await pause(150)
-        let second = shown(hands)
+        let second = shown("Recovery code: ", hands)
         expect(!second.isEmpty && second != label, "every attempt gets a code of its own")
         await hands.click("I’ve saved it. Encrypt and restart", role: "AXButton")
         await eventually("it restarts") { restarts == 1 }
@@ -65,16 +65,16 @@ extension Drive {
 }
 
 /// What the card shows, however macOS hands it over.
-@MainActor private func shown(_ hands: Hands) -> String {
+@MainActor func shown(_ name: String, _ hands: Hands) -> String {
     for thing in hands.things() where hands.window.frame.contains(thing.frame) {
         for text in [thing.label, thing.value] {
-            let words = text.replacing("Recovery code: ", with: "")
+            let words = text.replacing(name, with: "")
             if RecoveryCode(words) != nil { return words }
         }
     }
     return ""
 }
 
-private extension Data {
+extension Data {
     func contains(_ text: String) -> Bool { range(of: Data(text.utf8)) != nil }
 }

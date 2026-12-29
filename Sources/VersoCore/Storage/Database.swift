@@ -450,6 +450,42 @@ public final class Database {
     }
 }
 
+extension Database {
+    /// All of a database as it is right now, readable, and only in memory: an encrypted one never touches the disk in the clear.
+    static func contents(of path: String) throws -> Data {
+        let source = try Database(looking: path)
+        defer { source.close() }
+        return try source.serialized()
+    }
+
+    /// For looking only, like `init(reading:)`, but it also works while nobody has the database open. Its write-ahead log is gone then,
+    /// and SQLite must be allowed to make a new one.
+    convenience init(looking path: String) throws {
+        try self.init(path, SQLITE_OPEN_READWRITE, patience: 3000)
+        try execute("PRAGMA query_only = ON; PRAGMA cache_size = -1024;")
+    }
+
+    private func serialized() throws -> Data {
+        var copy: OpaquePointer?
+        defer { sqlite3_close_v2(copy) }
+        guard sqlite3_open(":memory:", &copy) == SQLITE_OK, let backup = sqlite3_backup_init(copy, "main", handle, "main") else { throw lastError(SQLITE_NOMEM) }
+        let code = sqlite3_backup_step(backup, -1)
+        sqlite3_backup_finish(backup)
+        guard code == SQLITE_DONE else { throw lastError(code) }
+        // A copy of something damaged is no copy.
+        var check: OpaquePointer?
+        defer { sqlite3_finalize(check) }
+        guard sqlite3_prepare_v2(copy, "PRAGMA quick_check(1)", -1, &check, nil) == SQLITE_OK, sqlite3_step(check) == SQLITE_ROW,
+              let verdict = sqlite3_column_text(check, 0), String(cString: verdict) == "ok" else { throw DatabaseError(code: SQLITE_CORRUPT, message: "failed its health check") }
+        var size: sqlite3_int64 = 0
+        guard let bytes = sqlite3_serialize(copy, "main", &size, 0) else { throw lastError(SQLITE_NOMEM) }
+        // Bytes 18 and 19 say whether there is a write-ahead log (2) or none (1). A file on its own has none.
+        // https://www.sqlite.org/fileformat.html
+        if size > 19 { bytes[18] = 1; bytes[19] = 1 }
+        return Data(bytesNoCopy: bytes, count: Int(size), deallocator: .custom { pointer, _ in sqlite3_free(pointer) })
+    }
+}
+
 /// Keep the original identifiers searchable too. unicode61 already splits punctuation and underscores.
 private func codeParts(_ context: OpaquePointer?, _ count: Int32, _ values: UnsafeMutablePointer<OpaquePointer?>?) {
     guard let value = values?[0], let bytes = sqlite3_value_text(value) else { return }

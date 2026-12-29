@@ -29,6 +29,7 @@ final class PretendPhone: PhoneLine, Sendable {
 /// A Keychain that can say no, and that notices when the codes for the iPhone are asked for on the main thread. A slow one would
 /// hold up everything there.
 final class PhoneSecrets: Secrets, Sendable {
+    func entry(for watch: Int) -> SecretEntry?? { fussy.entry(for: watch) }
     let fussy = FussySecrets()
     private let seen = Mutex((any: false, onMain: false))
     var wasAsked: Bool { seen.withLock { $0.any } }

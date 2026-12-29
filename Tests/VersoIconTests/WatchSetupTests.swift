@@ -30,6 +30,7 @@ final class WatchSetupTests {
 
     /// Takes until it is told to go on, like a Keychain that is busy.
     private final class SlowSecrets: Secrets, Sendable {
+        func entry(for watch: Int) -> SecretEntry?? { nil }
         let hold = DispatchSemaphore(value: 0)
         func headers(for watch: Int, at address: String) -> [String: String]? { [:] }
         func replace(_ old: [String: String], with headers: [String: String], for watch: Int, at address: String) -> Bool { false }

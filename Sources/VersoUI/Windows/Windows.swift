@@ -386,7 +386,7 @@ extension AppModel {
         isChoosing = true
         presentPicker(picker) { [weak self] response in
             self?.isChoosing = false
-            if response == .OK, let url = picker.url { use(url) }
+            if response == .OK, let self, let url = picked(picker) { use(url) }
         }
     }
 }

@@ -186,6 +186,30 @@ enum Shots {
         await panel("done", .done)
         await panel("search", .ideas) { model.isSearching = true; model.searchText = "quiz" }
         await panel("settings", .ideas) { model.showsSettings = true }
+        if wanted("backup") {
+            let desk = model.backups, folder = controller.store.home.root.deletingLastPathComponent().appending(path: "Backups \(UUID())", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            func backup(_ name: String, at row: String = "Restore a backup") async {
+                controller.showPanel(.ideas)
+                model.showsSettings = true
+                guard let hands = controller.panel.map(Hands.init), let row = await hands.waitFor(row) else { return print("no backup rows") }
+                hands.scroll(to: row.frame)
+                await shoot(name, controller.panel)
+            }
+            await backup("backup-off")
+            _ = desk.turnOn(.new(), in: folder)
+            await desk.settle()
+            await backup("backup-on")
+            if let file = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first {
+                desk.open(file)
+                await backup("backup-found", at: "Restore and restart")
+                desk.turnOff()
+                desk.open(file)
+                await backup("backup-code", at: "Enter your backup code")
+                desk.cancel()
+            }
+        }
         if wanted("people") {
             // The board of somebody who leads a team, once with tasks that have a person and once without.
             Demo.staff(controller.store)

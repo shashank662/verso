@@ -2,6 +2,13 @@ import Darwin
 import Foundation
 import Synchronization
 
+/// Watches are numbered from one. The other entries are not about a watch.
+public enum SecretNumber {
+    public static let phone = 0, daysOff = -1
+    /// What backups are made with, and what the one was made with that is being brought back.
+    static let backup = -2, restored = -3
+}
+
 /// Request headers often carry access tokens, so their values live in the Keychain and never in the database or its backups.
 ///
 /// Each entry remembers the server it was meant for. If the database and the Keychain ever disagree, because one of them
@@ -14,9 +21,11 @@ public protocol Secrets: AnyObject, Sendable {
     @discardableResult func set(_ headers: [String: String], for watch: Int, at address: String) -> Bool
     /// Replace only if the same entry is still there, in one turn.
     func replace(_ old: [String: String], with headers: [String: String], for watch: Int, at address: String) -> Bool
+    /// The whole entry with the server it belongs to, for a backup. nil when the Keychain can't say right now.
+    func entry(for watch: Int) -> SecretEntry??
 }
 
-struct SecretEntry: Codable, Hashable {
+public struct SecretEntry: Codable, Hashable, Sendable {
     var server: String
     var headers: [String: String]
 
@@ -145,6 +154,14 @@ public final class KeychainSecrets: Secrets, @unchecked Sendable {
         write(headers, for: watch, at: address, replacing: nil)
     }
 
+    public func entry(for watch: Int) -> SecretEntry?? {
+        inTurn(or: nil) {
+            let found = read(watch).found
+            guard case .text(let text) = found else { return found == .notNow ? nil : .some(nil) }
+            return .some(Data(base64Encoded: text).flatMap { try? JSONDecoder().decode(SecretEntry.self, from: $0) })
+        }
+    }
+
     public func replace(_ old: [String: String], with headers: [String: String], for watch: Int, at address: String) -> Bool {
         write(headers, for: watch, at: address, replacing: old)
     }
@@ -191,6 +208,7 @@ public final class MemorySecrets: Secrets, @unchecked Sendable {
         }
     }
     public func headers(for watch: Int, at address: String) -> [String: String]? { lock.withLock { values[watch]?.headers(at: address) ?? [:] } }
+    public func entry(for watch: Int) -> SecretEntry?? { lock.withLock { .some(values[watch]) } }
     @discardableResult
     public func set(_ headers: [String: String], for watch: Int, at address: String) -> Bool {
         lock.withLock { values[watch] = headers.isEmpty ? nil : SecretEntry(headers, at: address) }

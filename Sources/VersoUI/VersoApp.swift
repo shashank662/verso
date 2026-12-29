@@ -8,6 +8,8 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
     /// Here early, because macOS hands over a click on a notification as soon as the app has started.
     private lazy var notifier = SystemNotifier()
     private var startsAgain = false
+    /// What this start has done about a backup.
+    private var change = Restore.Change.none
     private var signals: [any DispatchSourceSignal] = []
 
     /// On a disk image, or in the place where macOS runs a fresh download, start at login would point to something that is gone
@@ -63,32 +65,36 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
     public func applicationWillFinishLaunching(_ notification: Notification) {
         _ = notifier
         // An encrypted folder has to be unlocked first. macOS asks for that only once the app is running.
-        if (try? Vault.state()) == .off { open() }
+        do { change = try Restore.finish(.standard) } catch { cannotOpen(error) }
+        // Neither are passwords from a backup brought into the Keychain while the app stands still.
+        if (try? Vault.state()) == .off, !Restore.owesSignIns(.standard) { open() }
     }
 
     private func open() {
-        do { controller = try Controller(notifier: notifier) } catch {
-            let alert = NSAlert()
-            alert.alertStyle = .critical
-            alert.messageText = "Verso can’t open its data"
-            if error is Controller.NewerDatabase {
-                alert.informativeText = "A newer version of Verso saved this database. Update Verso to open it. Your data is still in \(Home.standard.root.path)."
-            } else {
-                alert.informativeText = "\(error.plainReason)\n\nThe folder is \(Home.standard.root.path)." + (error.knownReason == nil ? " Check that the disk isn’t full and that you can write there." : "")
-            }
-            alert.addButton(withTitle: "Show Folder")
-            alert.addButton(withTitle: "Quit")
-            NSApp.activate()
-            if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(Home.standard.root) }
-            // Counts as a normal exit, so it is not started again and again.
-            exit(0)
+        do { controller = try Controller(notifier: notifier) } catch { cannotOpen(error) }
+    }
+
+    private func cannotOpen(_ error: any Error) -> Never {
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = "Verso can’t open its data"
+        if error is Controller.NewerDatabase {
+            alert.informativeText = "A newer version of Verso saved this database. Update Verso to open it. Your data is still in \(Home.standard.root.path)."
+        } else {
+            alert.informativeText = "\(error.plainReason)\n\nThe folder is \(Home.standard.root.path)." + (error.knownReason == nil ? " Check that the disk isn’t full and that you can write there." : "")
         }
+        alert.addButton(withTitle: "Show Folder")
+        alert.addButton(withTitle: "Quit")
+        NSApp.activate()
+        if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(Home.standard.root) }
+        // Counts as a normal exit, so it is not started again and again.
+        exit(0)
     }
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         Task { await MaccyReader.clean() }
         signals = Self.quitOnSignal()
-        if let controller { controller.start() } else { Task { await unlock() } }
+        if let controller { controller.start(); tellAboutFailure() } else { Task { await unlock() } }
     }
 
     private func unlock() async {
@@ -96,10 +102,16 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
         await Unlocking.run(home)
         var trouble: (any Error)?
         do { try await Unlocking.away { try Vault.settle(home) } } catch { trouble = error }
+        // Before anything looks for a token.
+        let signIns = await Task.detached { Restore.bringSignIns(home, to: KeychainSecrets(home: home)) }.value
         open()
         controller?.start()
+        if change == .restored { controller?.tellAboutRestore(signIns) } else if [.done, .lost].contains(signIns) { controller?.tellAboutSignIns(signIns) }
+        tellAboutFailure()
         if let trouble { controller?.tellAboutConverting(trouble) }
     }
+
+    private func tellAboutFailure() { if change == .failed { controller?.tellAboutFailedRestore() } }
 
     func restart() {
         // Moved or thrown away meanwhile, there would be nothing to start again.

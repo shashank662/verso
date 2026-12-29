@@ -199,6 +199,7 @@ struct SettingsView: View {
                         }
                     }
                 }
+                section("Backup") { BackupRows(model: model) { page.scrollTo($0, anchor: .bottom) } }
                 section("Verso") {
                     row("Start at login", note: "From your next login, macOS restarts Verso if it crashes.") {
                         Toggle("Start at login", isOn: Binding { model.startsAtLogin } set: { on in
@@ -220,6 +221,8 @@ struct SettingsView: View {
                         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.store.home.database]) }.buttonStyle(QuietButtonStyle())
                     }
                     VaultRows(model: model) { page.scrollTo(VaultRows.card, anchor: .bottom) }
+                        // A restore swaps everything, and what was just chosen here with it.
+                        .disabled(model.backups.isRestoring)
                     HStack {
                         Text(Self.version).font(Theme.small).foregroundStyle(Theme.ink3)
                         Spacer()

@@ -6,6 +6,7 @@ import Testing
 
 /// The first read waits until something has changed. Another one would give out different codes.
 private final class SlowCodes: Secrets, PhoneLine {
+    func entry(for watch: Int) -> SecretEntry?? { nil }
     let first = PhoneAccess(user: String(repeating: "u", count: 30), token: String(repeating: "t", count: 30), key: PhoneAccess.newKey())!
     let gate = DispatchSemaphore(value: 0)
     private let count = Mutex(0)
