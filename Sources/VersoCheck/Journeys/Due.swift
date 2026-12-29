@@ -29,7 +29,9 @@ extension Drive {
         if let window = controller.capture { await Hands(window: window).type("Half a thought") }
         expect(await !ring(controller, "Take the bread out"), "whoever is typing isn’t interrupted")
         controller.hasKeyboard = { _ in false }
-        expect(await ring(controller, "Water the plants") && controller.capture?.isOpen == false, "left open for something else, it makes way for a reminder")
+        _ = await ring(controller, "Water the plants")
+        expect(controller.bubble?.isVisible == true && controller.capture?.isOpen == false, "left open for something else, it makes way for a reminder")
+        expect(controller.notes.map(\.title) == ["Take the bread out", "Water the plants"], "and the one that waited comes first", "\(controller.notes.map(\.title))")
         controller.toggleCapture(); await pause(400)
         expect(controller.model.captureDraft == "Half a thought", "and keeps what was written", controller.model.captureDraft)
         finish(controller)
