@@ -78,8 +78,11 @@ final class MailWatchTests: HomeTest {
         await eventually("offline") { store.watches[0].state.offlineSince != nil }
         inbox.arrive("After switching on")
         inbox.problem = nil
-        engine.checkNow(id)
-        await eventually("back") { !engine.isChecking(id) }
+        // When the network reports itself late, a check can be under way that still hears “offline”. Then it has to look again.
+        await eventually("back") {
+            if store.watches[0].state.offlineSince != nil { engine.checkNow(id) }
+            return store.watches[0].state.offlineSince == nil && !engine.isChecking(id)
+        }
         #expect(said.all == [["After switching on"]])
         #expect(store.alerts.map(\.body) == ["After switching on"])
     }
