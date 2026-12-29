@@ -1,20 +1,67 @@
+import CommonCrypto
 import CryptoKit
 import Foundation
 
-/// What a backup is encrypted with. It comes from a recovery code and lies in the Keychain, so that backups can be made without anybody
-/// there. The code itself is on paper only.
+/// What a backup is encrypted with. It comes from a recovery code or a password and lies in the Keychain, so that backups can be made
+/// without anybody there. The code or the password itself is kept nowhere.
 public struct BackupKey: Sendable, Equatable {
     let root: Data
+    /// Only for a password: what else it takes to get the same key again. It is no secret, and stands at the beginning of every file.
+    let stretch: Stretch?
+
+    /// Trying a password costs whoever guesses as much as it costs here, over half a second on a Mac of 2026.
+    struct Stretch: Sendable, Equatable {
+        static let size = 20, usual: UInt32 = 2_000_000, allowed: ClosedRange<UInt32> = 100_000...20_000_000
+        let salt: Data, rounds: UInt32
+
+        init(rounds: UInt32 = usual) { (salt, self.rounds) = (SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }, rounds) }
+        /// nil for a number of rounds that would weaken the key, or keep this Mac busy for minutes.
+        init?(_ data: Data) {
+            guard data.count == Self.size else { return nil }
+            (salt, rounds) = (Data(data.prefix(16)), data.suffix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) })
+            guard Self.allowed.contains(rounds) else { return nil }
+        }
+        var data: Data { salt + withUnsafeBytes(of: rounds.bigEndian) { Data($0) } }
+    }
+
+    /// Blocks for a moment. The same letters count as the same, however a keyboard puts them together.
+    init(password: String, _ stretch: Stretch) {
+        let letters = Array(password.precomposedStringWithCompatibilityMapping.utf8).map { CChar(bitPattern: $0) }, salt = Array(stretch.salt)
+        var key = [UInt8](repeating: 0, count: 32)
+        let status = CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), letters, letters.count, salt, salt.count, CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA512), stretch.rounds, &key, key.count)
+        // Only for arguments that make no sense. A key of zeros must never be used.
+        precondition(status == kCCSuccess)
+        root = HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: key), info: Data("Verso backup password 1".utf8), outputByteCount: 32).withUnsafeBytes { Data($0) }
+        self.stretch = stretch
+    }
+    public static func new(password: String) -> BackupKey { BackupKey(password: password, Stretch()) }
+
+    public var hasPassword: Bool { stretch != nil }
+
+    /// What is wrong with a new password, or nothing.
+    public static func objection(to password: String, again: String) -> String? {
+        if password.count < 10 { return "Use at least 10 characters. A few words in a row are easy to remember." }
+        if Set(password).count < 5 { return "That one is too easy to guess." }
+        return password == again ? nil : "The two passwords aren’t the same."
+    }
 
     public init(_ code: RecoveryCode) {
         root = HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: code.secret), info: Data("Verso backup 1".utf8), outputByteCount: 32).withUnsafeBytes { Data($0) }
+        stretch = nil
     }
     /// As it was kept in the Keychain.
-    init?(kept text: String) {
-        guard let data = Data(base64Encoded: text), data.count == 32 else { return nil }
+    init?(kept: [String: String]) {
+        guard let data = kept["key"].flatMap({ Data(base64Encoded: $0) }), data.count == 32 else { return nil }
         root = data
+        stretch = kept["password"].flatMap { Data(base64Encoded: $0) }.flatMap(Stretch.init)
+        // Without it nobody could open the files on another Mac.
+        if stretch == nil, kept["password"] != nil { return nil }
     }
-    var kept: String { root.base64EncodedString() }
+    var kept: [String: String] {
+        var all = ["key": root.base64EncodedString()]
+        all["password"] = stretch?.data.base64EncodedString()
+        return all
+    }
 
     /// Tells a wrong code from a damaged file, and gives nothing away.
     var id: Data { Data(HMAC<SHA256>.authenticationCode(for: Data("Verso backup id 1".utf8), using: SymmetricKey(data: root))).prefix(8) }
@@ -34,7 +81,7 @@ extension BackupKey {
     public static func kept(in secrets: any Secrets) -> Kept?? { kept(SecretNumber.backup, in: secrets) }
     static func kept(_ number: Int, in secrets: any Secrets) -> Kept?? {
         guard let found = secrets.headers(for: number, at: address) else { return nil }
-        guard let key = found["key"].flatMap(BackupKey.init(kept:)), let mark = found["mark"], mark.wholeMatch(of: /[0-9A-F]{6}/) != nil else { return .some(nil) }
+        guard let key = BackupKey(kept: found), let mark = found["mark"], mark.wholeMatch(of: /[0-9A-F]{6}/) != nil else { return .some(nil) }
         // A new Mac set up from the old one has the same Keychain, and then both would use the same names.
         var mac = [UInt8](repeating: 0, count: 16), wait = timespec(tv_sec: 1, tv_nsec: 0)
         guard gethostuuid(&mac, &wait) == 0 else { return nil }
@@ -43,7 +90,7 @@ extension BackupKey {
     /// It gets a mark nobody has used.
     public static func keep(_ key: BackupKey?, in secrets: any Secrets) -> Bool { keep(key, SecretNumber.backup, in: secrets) }
     static func keep(_ key: BackupKey?, _ number: Int, in secrets: any Secrets) -> Bool {
-        secrets.set(key.map { ["key": $0.kept, "mark": String(UUID().uuidString.prefix(6))] } ?? [:], for: number, at: address)
+        secrets.set(key.map { $0.kept.merging(["mark": String(UUID().uuidString.prefix(6))]) { $1 } } ?? [:], for: number, at: address)
     }
 }
 
@@ -55,11 +102,37 @@ public enum BackupProblem: Error, Equatable {
 
 /// A file of any size, encrypted with AES-256-GCM in pieces of one megabyte, so that it never has to be in memory as a whole.
 ///
-/// First the beginning: 16 letters, the id of the key and a salt. Then the pieces. Each one is sealed together with the beginning, its
+/// First the beginning: 16 letters, with a password also its salt and rounds, then the id of the key and a salt. Then the pieces. Each one is sealed together with the beginning, its
 /// number and whether it is the last, so none can be changed, left out, moved, or taken from another file without being noticed.
 enum BackupFile {
     static let magic = Data("Verso backup 1\0\0".utf8), piece = 1 << 20, tag = 16
-    static let start = magic.count + 8 + 32
+    /// Followed by `BackupKey.Stretch`.
+    static let passwordMagic = Data("Verso backup 1\0\u{1}".utf8)
+
+    /// Whether it takes a password, which one can only tell from the file. nil for a code.
+    static func stretch(of url: URL) throws -> BackupKey.Stretch? { try start(open(url)).stretch }
+
+    private static func open(_ url: URL) throws -> FileHandle {
+        let fd = Darwin.open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
+        guard fd >= 0 else { throw DatabaseError(file: "could not open \(url.path)") }
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    }
+
+    /// Everything before the pieces.
+    private static func start(_ file: FileHandle) throws -> (all: Data, stretch: BackupKey.Stretch?, id: Data, salt: Data) {
+        func read(_ count: Int) throws -> Data {
+            let data = try file.read(upToCount: count) ?? Data()
+            guard data.count == count else { throw BackupProblem.damaged }
+            return data
+        }
+        let kind = try file.read(upToCount: magic.count) ?? Data()
+        guard kind.prefix(12) == magic.prefix(12) else { throw BackupProblem.notABackup }
+        guard kind == magic || kind == passwordMagic else { throw kind.count == magic.count ? BackupProblem.newer : .damaged }
+        let more = kind == passwordMagic ? try read(BackupKey.Stretch.size) : Data(), stretch = BackupKey.Stretch(more)
+        guard stretch != nil || more.isEmpty else { throw BackupProblem.damaged }
+        let id = try read(8), salt = try read(32)
+        return (kind + more + id + salt, stretch, id, salt)
+    }
 
     private static func nonce(_ number: UInt64) throws -> AES.GCM.Nonce { try AES.GCM.Nonce(data: Data(count: 4) + withUnsafeBytes(of: number.bigEndian) { Data($0) }) }
     private static func label(_ beginning: Data, _ number: UInt64, _ isLast: Bool) -> Data { beginning + withUnsafeBytes(of: number.bigEndian) { Data($0) } + [isLast ? 1 : 0] }
@@ -69,11 +142,11 @@ enum BackupFile {
         private var waiting = Data(), number: UInt64 = 0
 
         init(_ url: URL, _ key: BackupKey) throws {
-            let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
+            let fd = Darwin.open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
             guard fd >= 0 else { throw DatabaseError(file: "could not make \(url.path)") }
             file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
             let salt = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
-            (self.key, beginning) = (key.key(for: salt), BackupFile.magic + key.id + salt)
+            (self.key, beginning) = (key.key(for: salt), (key.stretch.map { BackupFile.passwordMagic + $0.data } ?? BackupFile.magic) + key.id + salt)
             try file.write(contentsOf: beginning)
         }
 
@@ -109,15 +182,11 @@ enum BackupFile {
         private(set) var isDone = false
 
         init(_ url: URL, _ key: BackupKey) throws {
-            let fd = Darwin.open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
-            guard fd >= 0 else { throw DatabaseError(file: "could not open \(url.path)") }
-            file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-            beginning = try file.read(upToCount: BackupFile.start) ?? Data()
-            guard beginning.prefix(12) == BackupFile.magic.prefix(12) else { throw BackupProblem.notABackup }
-            guard beginning.prefix(BackupFile.magic.count) == BackupFile.magic else { throw BackupProblem.newer }
-            guard beginning.count == BackupFile.start else { throw BackupProblem.damaged }
-            guard beginning.dropFirst(BackupFile.magic.count).prefix(8) == key.id else { throw BackupProblem.wrongCode }
-            self.key = key.key(for: Data(beginning.suffix(32)))
+            file = try BackupFile.open(url)
+            let start = try BackupFile.start(file)
+            beginning = start.all
+            guard start.id == key.id else { throw BackupProblem.wrongCode }
+            self.key = key.key(for: start.salt)
             next = try file.read(upToCount: BackupFile.piece + BackupFile.tag) ?? Data()
         }
 

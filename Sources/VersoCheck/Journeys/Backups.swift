@@ -102,6 +102,30 @@ extension Drive {
         await hands.click("Turn off", role: "AXButton")
         await eventually("backups are off") { !desk.isOn }
         expect(names().count == 3, "and stay where they are")
+        // With a password, for whoever would rather remember something.
+        await hands.click("Turn on…", role: "AXButton")
+        await hands.click("Use a password instead", role: "AXButton")
+        expect(await hands.sees("Choose a backup password"), "a password will do as well")
+        await hands.click("Use a code instead", role: "AXButton")
+        await eventually("and back") { !shown("Backup code: ", hands).isEmpty }
+        await hands.click("Cancel", role: "AXButton")
+        let secret = safe.appending(path: "Secret", directoryHint: .isDirectory)
+        try files.createDirectory(at: secret, withIntermediateDirectories: true)
+        desk.turnOn(password: "four made up words", in: secret)
+        await eventually("the backup is made with it") { desk.isOn && !desk.isBusy && ((try? files.contentsOfDirectory(atPath: secret.path)) ?? []).count == 1 }
+        expect(desk.status(model.calendar).contains("password"), "Settings says what opens it", desk.status(model.calendar))
+        let locked = secret.appending(path: try files.contentsOfDirectory(atPath: secret.path)[0])
+        desk.turnOff()
+        desk.open(locked)
+        await eventually("elsewhere it asks for the password") { !desk.isLooking && desk.found?.takesPassword == true && desk.found?.manifest == nil }
+        expect(await hands.sees("Enter your backup password"), "in words")
+        desk.typed = "four Made up words"; desk.enter()
+        await eventually("another one doesn’t open it") { desk.restoreProblem?.contains("password doesn’t open") == true }
+        desk.typed = "four made up words"; desk.enter()
+        await eventually("the right one does") { desk.found?.manifest != nil }
+        desk.cancel()
+        try files.removeItem(at: secret)
+
         await hands.click("Choose…", role: "AXButton")
         await eventually("now it asks for the code") { desk.found != nil && !desk.isLooking && desk.found?.manifest == nil }
         desk.typed = "ABC"; desk.enter()
