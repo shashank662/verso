@@ -153,6 +153,10 @@ final class DoingTests: HomeTest {
             #expect(!found.contains { $0.effect == .act(.finish(.issue(task.id))) }, "\(words)")
             #expect(doing.hint(try stock()) == "It’s there already.", "\(words)")
         }
+        var (free, list) = try typed("fix login for customer")
+        _ = free.choose(list[0])
+        list = try typed("to do", free).1
+        #expect(!list.contains { $0.effect == .act(.finish(.issue(task.id))) }, "the item first")
         let progress = try column { $0.projectID == task.projectID && !$0.isDone && $0.id != first.id }
         store.moveIssue(task.id, to: progress.id)
         for words in ["move fix login for customer to to do", "move customer to do"] { #expect(try typed(words).1.map(\.effect) == [.act(.move(issue: task.id, column: first.id))], "\(words)") }
@@ -203,5 +207,55 @@ final class DoingTests: HomeTest {
         doing.settle(stock)
         let time = clock.measure { for _ in 0..<5 { _ = doing.suggestions(stock) } } / 5
         #expect(time < .milliseconds(150), "\(time), and a tenth of that when optimised")
+    }
+
+    private func remind(_ title: String) throws -> Int { try #require(store.addReminder(title: title, due: Due(now.addingTimeInterval(3600), hasTime: true, calendar: store.calendar))) }
+
+    /// While somebody types, a few letters must not be taken for a time or a column.
+    @Test func lettersOnTheWayAreNoTime() throws {
+        _ = try stock()
+        let mom = try remind("Call mom"), bank = try remind("Call the bank"), lunch = try remind("Team lunch friday")
+        for (words, id) in [("snooze call m", mom), ("snooze call mo", mom), ("snooze call mom", mom), ("snooze call t", bank), ("snooze call th", bank), ("snooze team lunch friday", lunch)] {
+            #expect(try typed(words).1.first?.effect == .target(.reminder(id)), "\(words)")
+        }
+        for words in ["snooze call s", "snooze call e"] { #expect(try !typed(words).1.contains { if case .act = $0.effect { true } else { false } }, "\(words)") }
+        #expect(try typed("snooze team lunch friday to tomorrow 9am").1.first?.effect == .act(.snooze(reminder: lunch, .typed("tomorrow 9am"))))
+    }
+
+    @Test func aTitleInFullIsWhatIsMeant() throws {
+        _ = try stock()
+        let taxes = try add("Get taxes done"), project = store.projects[0].id
+        #expect(try typed("move get taxes done").1.first?.effect == .target(.issue(taxes.id)))
+        #expect(store.addColumn(to: project, name: "Review"))
+        let review = try add("Code review"); _ = try add("Code cleanup")
+        #expect(try typed("move code review").1.first?.effect == .target(.issue(review.id)))
+        let column = try column { $0.name == "Review" }
+        #expect(try typed("move code review to review").1.first?.effect == .act(.move(issue: review.id, column: column.id)))
+        // There already, and not somebody else’s turn.
+        let page = try add("Login page"), shop = try add("Login page of the shop"), progress = try self.column { $0.projectID == project && !$0.isDone && $0.id != page.columnID && $0.name != "Review" }
+        store.moveIssue(shop.id, to: progress.id)
+        let (doing, found) = try typed("move login page to to do")
+        #expect(!found.contains { if case .act = $0.effect { true } else { false } } && doing.verb == .move)
+        // One without columns.
+        _ = try add("Buy milk for the office")
+        let milk = try #require(store.reminders.first { $0.title == "Milk" }).id
+        #expect(try typed("move milk to done").1.first?.effect == .act(.finish(.reminder(milk))))
+    }
+
+    @Test func onTheWayToMarkAsDone() throws {
+        _ = try stock()
+        _ = try add("Release notes")
+        for words in ["mark as", "mark as d", "mark as done", "mark done"] { #expect(try typed(words).1.map(\.effect) == [.verb(.done)], "\(words)") }
+    }
+
+    @Test func theLittleWordMayComeTwice() throws {
+        _ = try stock()
+        var (doing, found) = try typed("snooze anna")
+        _ = doing.choose(found[0])
+        for words in ["to 2 hours", "for 2 hours", "2 hours"] { #expect(try !typed(words, doing).1.isEmpty, "\(words)") }
+        (doing, found) = try typed("cafe")
+        _ = doing.choose(found[0])
+        #expect(try typed("move to done", doing).1.first?.title == "Mark as done")
+        #expect(try typed("m", doing).1.first?.title.hasPrefix("Move to") == true)
     }
 }
