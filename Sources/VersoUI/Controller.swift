@@ -1555,6 +1555,10 @@ public final class Controller {
         say(SpeechNote(title: "Your backup is back", text: "What was here before is in Verso’s folder, under “Before restore”." + (signIns == .later(hasSignIns: true) ? " Your passwords and tokens follow once the Keychain is unlocked." : ""), mood: .good))
     }
 
+    func tellAboutFailedRestore() {
+        say(SpeechNote(title: "Your backup couldn’t be restored", text: "Verso was updated in between, so everything is as it was before. Restore it once more in Settings.", mood: .warn))
+    }
+
     func tellAboutSignIns(_ outcome: Restore.Outcome) {
         say(outcome == .done ? SpeechNote(title: "Your passwords and tokens are back", text: "They belong to the backup you restored.", mood: .good)
             : SpeechNote(title: "Your passwords and tokens are missing", text: "The rest of your backup is back. Restore it once more, or sign in again under Watch.", mood: .warn))

@@ -127,6 +127,7 @@ extension Drive {
         later.run()
         await eventually("while it is locked, that is what Settings says") { later.status(model.calendar).contains("Keychain is locked") }
         expect(Restore.owesSignIns(home) && !later.isBusy, "and no backup is made")
+        expect(!later.turnOn(.new(), in: safe) && later.problem?.contains("isn’t complete") == true, "nor a new code, which the restored one would replace")
         fussy.isLocked = false
         await eventually("then it goes on by itself") { came == [.done] && !Restore.owesSignIns(home) }
         await later.settle()

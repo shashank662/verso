@@ -79,24 +79,25 @@ public enum Restore {
 
     // MARK: Changing places
 
-    /// Called at every start, before the data is opened. True when a backup has just come back.
+    public enum Change: Sendable { case none, restored, failed }
+
+    /// Called at every start, before the data is opened.
     @discardableResult
-    public static func finish(_ home: Home) throws -> Bool {
+    public static func finish(_ home: Home) throws -> Change {
         let files = FileManager.default, room = room(home)
         guard isThere(planFile(home)) else {
             // Cut short while it was still being unpacked.
             try? files.removeItem(at: room)
-            return false
+            return .none
         }
         // The database goes last. Once it is in its place the rest is too, and nothing of this may happen a second time.
-        guard isWaiting(home) else { return false }
+        guard isWaiting(home) else { return .none }
         let data = try Data(contentsOf: planFile(home))
         guard let plan = try? JSONDecoder().decode(Plan.self, from: data) else {
-            // Written by another version. Verso starts with what is there, and nothing is thrown away.
-            let name = "Unfinished restore \(UUID().uuidString.prefix(6))"
-            try files.moveItem(at: planFile(home), to: room.appending(path: "restore.json"))
-            try files.moveItem(at: room, to: home.root.appending(path: name))
-            return false
+            // Written by another version. The backup itself still has everything, so Verso goes on with what was here.
+            guard isThere(home.database) else { throw CheckProblem("A restore was cut short and can’t be finished. Your data is safe in the folder “Before restore”, inside Verso’s folder.") }
+            for old in [planFile(home), room] { try files.removeItem(at: old) }
+            return .failed
         }
         let before = home.root.appending(path: plan.before, directoryHint: .isDirectory)
         try files.createDirectory(at: before, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -134,7 +135,7 @@ public enum Restore {
         // The log of a database means nothing to another one.
         for name in [database + "-wal", database + "-shm", database] { try setAside(name) }
         try files.moveItem(at: room.appending(path: database), to: home.database)
-        return true
+        return .restored
     }
 
     // MARK: Passwords and tokens

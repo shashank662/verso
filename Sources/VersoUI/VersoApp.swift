@@ -8,8 +8,8 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
     /// Here early, because macOS hands over a click on a notification as soon as the app has started.
     private lazy var notifier = SystemNotifier()
     private var startsAgain = false
-    /// A backup has just come back.
-    private var hasRestored = false
+    /// What this start has done about a backup.
+    private var change = Restore.Change.none
     private var signals: [any DispatchSourceSignal] = []
 
     /// On a disk image, or in the place where macOS runs a fresh download, start at login would point to something that is gone
@@ -65,7 +65,7 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
     public func applicationWillFinishLaunching(_ notification: Notification) {
         _ = notifier
         // An encrypted folder has to be unlocked first. macOS asks for that only once the app is running.
-        do { hasRestored = try Restore.finish(.standard) } catch { cannotOpen(error) }
+        do { change = try Restore.finish(.standard) } catch { cannotOpen(error) }
         // Neither are passwords from a backup brought into the Keychain while the app stands still.
         if (try? Vault.state()) == .off, !Restore.owesSignIns(.standard) { open() }
     }
@@ -94,7 +94,7 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
     public func applicationDidFinishLaunching(_ notification: Notification) {
         Task { await MaccyReader.clean() }
         signals = Self.quitOnSignal()
-        if let controller { controller.start() } else { Task { await unlock() } }
+        if let controller { controller.start(); tellAboutFailure() } else { Task { await unlock() } }
     }
 
     private func unlock() async {
@@ -106,9 +106,12 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
         let signIns = await Task.detached { Restore.bringSignIns(home, to: KeychainSecrets(home: home)) }.value
         open()
         controller?.start()
-        if hasRestored { controller?.tellAboutRestore(signIns) } else if [.done, .lost].contains(signIns) { controller?.tellAboutSignIns(signIns) }
+        if change == .restored { controller?.tellAboutRestore(signIns) } else if [.done, .lost].contains(signIns) { controller?.tellAboutSignIns(signIns) }
+        tellAboutFailure()
         if let trouble { controller?.tellAboutConverting(trouble) }
     }
+
+    private func tellAboutFailure() { if change == .failed { controller?.tellAboutFailedRestore() } }
 
     func restart() {
         // Moved or thrown away meanwhile, there would be nothing to start again.

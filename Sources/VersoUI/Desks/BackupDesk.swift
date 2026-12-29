@@ -59,7 +59,8 @@ import VersoCore
     }
 
     func turnOn(_ code: RecoveryCode, in folder: URL) -> Bool {
-        problem = objection(to: folder)
+        // The code of the restored backup is still on its way, and would take the place of this one.
+        problem = Restore.owesSignIns(store.home) ? "Your restore isn’t complete yet. Unlock the Keychain and try again in a minute." : objection(to: folder)
         guard problem == nil else { return false }
         guard BackupKey.keep(BackupKey(code), in: secrets) else { problem = "The code couldn’t be kept in your Keychain. Try again."; return false }
         choice = Choice(often: BackupFolder.Often.daily.rawValue, folder: folder.path, parts: Self.usualParts, since: clock())
@@ -81,10 +82,12 @@ import VersoCore
         _ = BackupKey.keep(nil, in: secrets)
     }
 
+    private var isPaused: Bool { access(keyPath: \.isPaused); return Restore.owesSignIns(store.home) }
+
     func status(_ calendar: Calendar) -> String {
         if isBusy { return "Backing up…" }
         if let problem { return problem }
-        if Restore.owesSignIns(store.home) { return "Paused until the Keychain is unlocked. Your restore isn’t quite complete." }
+        if isPaused { return "Paused until the Keychain is unlocked. Your restore isn’t quite complete." }
         guard let last = choice?.last else { return "No backup yet." }
         let style = Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone), time = last.formatted(style.hour().minute())
         let day = calendar.isDate(last, inSameDayAs: clock()) ? "today at \(time)" : last.formatted(style.day().month(.wide))
@@ -99,12 +102,15 @@ import VersoCore
     @ObservationIgnored var patience = Duration.seconds(60)
     @ObservationIgnored private var bringing: Task<Void, Never>?
     @ObservationIgnored private var retry: Task<Void, Never>?
+    /// Somebody has asked for a backup, and it comes once the restore is complete.
+    @ObservationIgnored private var isWanted = false
 
     /// Called at every start, at midnight, when the Mac wakes up and when a disk is connected, so one that was missed is made up for.
     func look() { if Restore.owesSignIns(store.home) { bring(byHand: false) } else { runIfDue() } }
 
     /// Nothing is backed up before the last restore is complete.
     private func bring(byHand: Bool) {
+        if byHand { isWanted = true }
         guard bringing == nil else { return }
         retry?.cancel()
         bringing = Task { [weak self, home = store.home, secrets] in
@@ -112,16 +118,16 @@ import VersoCore
             guard let self else { return }
             bringing = nil
             if case .later = outcome {
-                if byHand { problem = "The Keychain is locked. Verso goes on by itself once it is unlocked." }
+                if isWanted { problem = "The Keychain is locked. Verso goes on by itself once it is unlocked." }
                 retry = Task { [weak self, patience] in
                     try? await Task.sleep(for: patience)
                     if !Task.isCancelled { self?.look() }
                 }
                 return
             }
-            (rests, problem) = (.distantPast, nil)
+            withMutation(keyPath: \.isPaused) { (rests, problem) = (.distantPast, nil) }
             if outcome != .nothing { signInsCame(outcome) }
-            if byHand { run() } else { runIfDue() }
+            if isWanted { isWanted = false; run() } else { runIfDue() }
         }
     }
 

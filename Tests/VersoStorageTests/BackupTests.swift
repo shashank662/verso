@@ -113,8 +113,8 @@ final class BackupTests: HomeTest {
             for (from, to) in moves.prefix(step) { try files.moveItem(at: other.root.appending(path: from), to: other.root.appending(path: to)) }
             // The first thing a start does, before it looks for a restore.
             try other.prepare()
-            #expect(try Restore.finish(other) == (step < moves.count), "after \(step) moves")
-            #expect(try !Restore.finish(other))
+            #expect(try Restore.finish(other) == (step < moves.count ? .restored : .none), "after \(step) moves")
+            #expect(try Restore.finish(other) == .none)
             #expect(try Store(home: other).ideas.map(\.body) == ["Buy seeds"] && text("Voice/note.m4a", in: other) == "a voice" && text("Voice/old.m4a", in: other) == nil, "after \(step) moves")
             #expect(text(name + "/Voice/old.m4a", in: other) == "old voice")
             #expect(try Store(home: Home(root: other.root.appending(path: name, directoryHint: .isDirectory))).ideas.map(\.body) == ["Older words"], "after \(step) moves")
@@ -339,9 +339,14 @@ final class BackupTests: HomeTest {
         let mark = try #require(BackupKey.kept(in: chain) ?? nil).mark
         try Restore.prepare(file, key: key, for: other, secrets: chain)
         try Data("{}".utf8).write(to: plan)
-        #expect(try !Restore.finish(other) && !Restore.isWaiting(other) && !Restore.owesSignIns(other))
+        #expect(try Restore.finish(other) == .failed && !Restore.isWaiting(other) && !Restore.owesSignIns(other))
         #expect(try Store(home: other).ideas.map(\.body) == ["Older words"])
-        #expect(try FileManager.default.contentsOfDirectory(atPath: other.root.path).contains { $0.hasPrefix("Unfinished restore") })
+        #expect(!FileManager.default.fileExists(atPath: other.root.appending(path: "Restoring").path), "nothing readable is left")
+        // The old database has been set aside already. Never start empty then.
+        let bare = try newHome()
+        try Restore.prepare(file, key: key, for: bare, secrets: MemorySecrets())
+        try Data("{}".utf8).write(to: bare.root.appending(path: "restore.json"))
+        #expect(throws: CheckProblem.self) { try Restore.finish(bare) }
         // And once the data is back.
         try Restore.prepare(file, key: key, for: other, secrets: chain); try Restore.finish(other)
         try Data("{}".utf8).write(to: plan)
