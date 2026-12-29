@@ -14,6 +14,11 @@ struct Timeline: Codable, Equatable, Sendable {
     }
     var first = [Step](), again = [Step](), end = [Step]()
     var beats = [Double](), lead = 0.0
+    struct Swing: Codable, Equatable, Sendable {
+        var out: Double, back: Double
+        static let allowed = 0.05...0.4
+    }
+    var swing: Swing?
     func length(rounds: Int) -> Double {
         first.map(\.seconds).reduce(0, +) + again.map(\.seconds).reduce(0, +) * Double(rounds - 1) + end.map(\.seconds).reduce(0, +)
     }
@@ -30,21 +35,29 @@ struct Timeline: Codable, Equatable, Sendable {
         return phases.map { Step(picture: Picture(a, b, $0), seconds: time / Double(phases.count)) }
     }
 
-    static func move(_ times: [Double], rounds: Int?) -> Timeline {
+    /// A hand that goes up starts slowly and arrives slowly. In between it is fastest, and that is where the pictures are softest.
+    private static func eased(_ a: Int, _ b: Int, _ time: Double) -> [Step] {
+        func reached(_ part: Double) -> Double { 0.5 - sin(asin(1 - 2 * part) / 3) }
+        let start = reached(1.0 / 16), whole = reached(15.0 / 16) - start
+        return (1...7).map { Step(picture: Picture(a, b, $0), seconds: time * (reached((Double($0) + 0.5) / 8) - reached((Double($0) - 0.5) / 8)) / whole) }
+    }
+
+    /// With a `swing`, the way out of the resting picture and back into it takes as long as it says, however short the beats are.
+    static func move(_ times: [Double], rounds: Int?, swing: Swing? = nil) -> Timeline {
         var result = Timeline()
+        result.swing = swing
         let n = times.count, beats = [0.3] + times
         func half(_ a: Int, _ b: Int) -> Double { min(0.14, 0.3 * min(beats[a], beats[b])) }
-        let swing = 0.3
         // One refresh at either end makes the first and last picture exactly the one in the icon.
         let refresh = 1.0 / 60, tail = min(0.14, beats[n] * 0.3)
-        result.lead = refresh + half(0, 1)
+        result.lead = refresh + (swing?.out ?? 2 * half(0, 1)) - half(0, 1)
         result.beats = times
         func round(after previous: Int) -> [Step] {
             var steps = [Step]()
             for i in 1...n {
                 let before = i == 1 ? previous : i - 1
                 let after = i == n ? tail : half(i, i + 1)
-                steps += change(before, i, i == 1 && previous == 0 ? swing : 2 * half(before, i))
+                steps += previous == 0 && i == 1 && swing != nil ? eased(0, 1, swing!.out) : change(before, i, 2 * half(before, i))
                 steps.append(Step(picture: Picture(i), seconds: beats[i] - half(before, i) - after))
             }
             return steps
@@ -55,7 +68,7 @@ struct Timeline: Codable, Equatable, Sendable {
             return left > 0 ? [Step(picture: Picture(n), seconds: left)] : []
         }
         if rounds != 1 { result.again = remainder(1) + round(after: n) }
-        result.end = remainder(0) + change(n, 0, 2 * half(n, 0)) + [Step(picture: Picture(0), seconds: refresh)]
+        result.end = remainder(0) + (swing.map { eased(n, 0, $0.back) } ?? change(n, 0, 2 * half(n, 0))) + [Step(picture: Picture(0), seconds: refresh)]
         return result
     }
 
@@ -92,6 +105,8 @@ struct SmoothJob: Codable, Hashable, Sendable {
         if idle.hasSuffix(Resting.mark) { parts.append("rest-2") }
         if pose == Pose.held.rawValue { parts.append("face-fit-1") }
         if cartoon { parts.append("cartoon-1") }
+        // From before the arms had time to go up.
+        if move != nil { parts.append("swing-1") }
         return SHA256.hash(data: Data(parts.joined(separator: "\0").utf8)).map { String(format: "%02x", $0) }.joined()
     }
     var file: URL { home.ready.appending(path: name + ".plist") }
@@ -137,7 +152,8 @@ struct SmoothJob: Codable, Hashable, Sendable {
             guard [frame.origin.x, frame.origin.y, frame.size.width, frame.size.height, stance.height, stance.bottom, stance.middle].allSatisfy({ abs($0) < 2048 }),
                   frame.size.width > 0, frame.size.height > 0, stance.height > 0 else { return nil }
             if let occasion {
-                guard (1...IconLoader.maxDrawings).contains(line.beats.count), line.beats.allSatisfy({ $0 > 0 && $0 <= 3600 }), line == Timeline.move(line.beats, rounds: occasion.rounds) else { return nil }
+                guard (1...IconLoader.maxDrawings).contains(line.beats.count), line.beats.allSatisfy({ $0 > 0 && $0 <= 3600 }), line.swing.map({ Timeline.Swing.allowed.contains($0.out) && Timeline.Swing.allowed.contains($0.back) }) ?? true,
+                      line == Timeline.move(line.beats, rounds: occasion.rounds, swing: line.swing) else { return nil }
             } else if line != .gesture { return nil }
             let keys = line.pictures
             guard keys == Set(archive.png.keys), frame.width * frame.height * Double(keys.count) <= 4_194_304 else { return nil }

@@ -18,13 +18,14 @@ struct Alignment: Equatable {
     /// And from the other side, for the drawing it leads to.
     func inverse(_ part: Double, _ size: CGSize) -> CGAffineTransform { transform(1, size).inverted().concatenating(transform(part, size)) }
 
-    static func between(_ a: CGImage, _ b: CGImage) -> Alignment {
+    /// And how much is still different once they lie over each other, from 0 to 96.
+    static func between(_ a: CGImage, _ b: CGImage) -> (way: Alignment, rest: Double) {
         let height = 72, width = max(1, Int((Double(a.width) / Double(a.height) * Double(height)).rounded()))
-        guard let from = small(a, width, height), let to = small(b, width, height) else { return .none }
+        guard let from = small(a, width, height), let to = small(b, width, height) else { return (.none, 0) }
         // Only where the first one is drawn: what the second one holds in its hand says nothing about its body. The head and the trunk
         // count, because arms and legs are what moves.
         let spots = stride(from: 0, to: width * height, by: 1).filter { from[$0 * 4 + 3] > 128 }
-        guard spots.count > 60 else { return .none }
+        guard spots.count > 60 else { return (.none, 0) }
         func cost(_ look: Alignment) -> Double {
             let t = look.transform(1, CGSize(width: width, height: height))
             var sum = 0.0
@@ -41,7 +42,7 @@ struct Alignment: Equatable {
             return sum / Double(spots.count)
         }
         let still = cost(.none)
-        guard still > 6 else { return .none }
+        guard still > 6 else { return (.none, still) }
         var best = Alignment.none, least = still, steps = (scale: 0.04, move: 3.0 / Double(height))
         for scale in stride(from: 0.76, through: 1.28, by: 0.04) { for x in stride(from: -12.0, through: 12, by: 3) { for y in stride(from: -6.0, through: 6, by: 3) {
             let look = Alignment(scale: scale, x: x / Double(height), y: y / Double(height)), value = cost(look)
@@ -56,7 +57,7 @@ struct Alignment: Equatable {
             } } }
         }
         // Another pose altogether has no better place. Then it stays where it is.
-        return least < still * 0.8 ? best : .none
+        return least < still * 0.8 ? (best, least) : (.none, still)
     }
 
     private static func small(_ image: CGImage, _ width: Int, _ height: Int) -> [UInt8]? {

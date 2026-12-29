@@ -136,7 +136,7 @@ extension SmoothJob {
             let originals = act.frames.images
             let beats = originals.count == 1 ? [2.5 / Double(occasion.rounds ?? 1)] : act.frames.durations
             guard beats.count <= IconLoader.maxDrawings, beats.allSatisfy({ $0 > 0 && $0 <= 3600 }) else { throw IconProblem.unreadable }
-            line = Timeline.move(beats, rounds: occasion.rounds)
+            line = Timeline.move(beats, rounds: occasion.rounds)    // for now
             // Grow in whole pixels. Never scale a move to fit the resting picture, or the other way round.
             let place = CGRect(x: (act.frame.minX * 2).rounded(), y: (act.frame.minY * 2).rounded(), width: act.frame.width * 2, height: act.frame.height * 2)
             offset = CGPoint(x: act.frame.minX - place.minX / 2, y: act.frame.minY - place.minY / 2)
@@ -166,6 +166,10 @@ extension SmoothJob {
                 large = Dictionary(uniqueKeysWithValues: zip([0, 4, 5, 6, 7], big.images))
             }
         }
+        if move != nil, let rest = drawings[0], let first = drawings[1], let last = drawings[line.beats.count] {
+            if ProcessInfo.processInfo.environment["DBG"] != nil { FileHandle.standardError.write(Data("REST \(pose ?? "") \((0..<line.beats.count).map { String(format: "%.0f", Alignment.between(drawings[$0]!, drawings[$0+1]!).rest) }.joined(separator: " ")) back \(String(format: "%.0f", Alignment.between(last, rest).rest)) beats \(line.beats.count)\n".utf8)) }
+            _ = first
+        }
         guard frame.width * frame.height * Double(line.pictures.count) <= 16_777_216 else { throw IconProblem.tooLarge }
         let source = large.isEmpty ? drawings : large
         guard let sample = source[0] else { throw IconProblem.unreadable }
@@ -175,7 +179,7 @@ extension SmoothJob {
             guard let a = source[key.from], let b = source[key.to], let original = drawings[key.from] else { throw IconProblem.unreadable }
             if key.eighth == 0 { archive.png[key] = try Self.png(original); continue }
             let pair = line.pictures.filter { $0.from == key.from && $0.to == key.to }.sorted { $0.eighth < $1.eighth }
-            let alignment = Alignment.between(a, b)
+            let alignment = Alignment.between(a, b).way
             var images: [CGImage] = []
             if alignment == .none { images = try await painter.pictures(a, b, pair.map(\.eighth)) } else {
                 let size = CGSize(width: a.width, height: a.height)
