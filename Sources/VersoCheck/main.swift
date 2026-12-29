@@ -56,7 +56,7 @@ if arguments.first != "realkeys" {
 if !["glass", "speech"].contains(arguments.first) {
     let selector = #selector(NSWindow.orderFrontRegardless)
     typealias Order = @convention(c) (NSWindow, Selector) -> Void
-    let original = unsafeBitCast(class_getMethodImplementation(NSWindow.self, selector)!, to: Order.self)
+    let original = unsafeBitCast(class_getMethodImplementation(FloatingPanel.self, selector)!, to: Order.self)
     let fadeOut = unsafeBitCast(class_getMethodImplementation(NSWindow.self, #selector(setter: NSWindow.alphaValue))!, to: (@convention(c) (NSWindow, Selector, CGFloat) -> Void).self)
     let originalFadeOf: (NSWindow) -> Void = { fadeOut($0, #selector(setter: NSWindow.alphaValue), 0) }
     let clicks = #selector(setter: NSWindow.ignoresMouseEvents)
@@ -66,12 +66,15 @@ if !["glass", "speech"].contains(arguments.first) {
         MainActor.assumeIsolated { Shell2.passesClicks[ObjectIdentifier(window)] = wanted }
         ignore(window, clicks, true)
     }
-    class_addMethod(FloatingPanel.self, clicks, imp_implementationWithBlock(through), "v@:B")
+    class_replaceMethod(FloatingPanel.self, clicks, imp_implementationWithBlock(through), "v@:B")
     let ghost: @convention(block) (NSWindow) -> Void = { window in
         MainActor.assumeIsolated { originalFadeOf(window); ignore(window, clicks, true) }
         original(window, selector)
+        // Better no test than one in somebody’s way.
+        MainActor.assumeIsolated { precondition(window.alphaValue == 0 && window.ignoresMouseEvents, "A test window can be seen") }
     }
-    class_addMethod(FloatingPanel.self, selector, imp_implementationWithBlock(ghost), "v@:")
+    // Adding does nothing where a class has a method of its own already, so these replace it.
+    class_replaceMethod(FloatingPanel.self, selector, imp_implementationWithBlock(ghost), "v@:")
     // Even the last two frames of a closing window must stay invisible.
     let fading = #selector(setter: NSWindow.alphaValue)
     typealias Fade = @convention(c) (NSWindow, Selector, CGFloat) -> Void
@@ -80,7 +83,16 @@ if !["glass", "speech"].contains(arguments.first) {
         MainActor.assumeIsolated { Shell2.solidity[ObjectIdentifier(window)] = wanted }
         originalFade(window, fading, 0)
     }
-    class_addMethod(FloatingPanel.self, fading, imp_implementationWithBlock(unseen), "v@:d")
+    class_replaceMethod(FloatingPanel.self, fading, imp_implementationWithBlock(unseen), "v@:d")
+    // What is attached to another window, such as the stage of a character, comes up with it and is never told to.
+    let attaching = #selector(NSWindow.addChildWindow(_:ordered:))
+    typealias Attach = @convention(c) (NSWindow, Selector, NSWindow, Int) -> Void
+    let attach = unsafeBitCast(class_getMethodImplementation(FloatingPanel.self, attaching)!, to: Attach.self)
+    let hidden: @convention(block) (NSWindow, NSWindow, Int) -> Void = { window, child, place in
+        MainActor.assumeIsolated { originalFadeOf(child); ignore(child, clicks, true) }
+        attach(window, attaching, child, place)
+    }
+    class_replaceMethod(FloatingPanel.self, attaching, imp_implementationWithBlock(hidden), "v@:@q")
 }
 
 @MainActor
