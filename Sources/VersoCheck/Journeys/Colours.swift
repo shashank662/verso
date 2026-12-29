@@ -36,7 +36,7 @@ extension Drive {
         for (index, choice) in examples.enumerated() {
             let name = choice.name
             prefs.add(Persona(name: name, sample: choice.colours))
-            controller.become(name)
+            controller.wardrobe.become(name)
             let palette = choice.palette, tones = Tones(palette)
             for dark in [true, false] {
                 let mode = dark ? "dark" : "light", side = dark ? tones.dark : tones.light
@@ -63,7 +63,7 @@ extension Drive {
                 }
             }
             if index == 12, let folder {
-                controller.become(examples[9].name)
+                controller.wardrobe.become(examples[9].name)
                 prefs.appearance = .dark
                 await colourCard(controller, in: panel, folder: folder)
             }
@@ -74,24 +74,24 @@ extension Drive {
             Look.shared.palette == prefs.persona.characterTheme.palette && model.accent == Look.shared.accent
         }
         prefs.chooseColours(choice)
-        controller.chooseSpider()
+        controller.wardrobe.chooseSpider()
         await eventually("a pin stays while the figure changes") { Look.shared.palette == choice.palette && prefs.persona.name == Persona.spider }
         expect(model.actions.renameCharacter(choice.name, "Renamed"), "rename the pinned character")
         await eventually("the pinned card keeps its original colours") { Look.shared.palette.title == "Renamed" && Look.shared.side == Tones(choice.palette).light }
         let before = model.palette
-        controller.forget("Renamed")
+        controller.wardrobe.forget("Renamed")
         await eventually("removing the pin returns to the present figure") { prefs.pinned == nil && Look.shared.palette.title == Persona.spider }
         model.undo()
         expect(model.palette == before && Preferences(store: controller.store).pinned?.name == "Renamed", "Undo brings the colours back too")
-        controller.forget("Renamed")
+        controller.wardrobe.forget("Renamed")
         prefs.add(Persona(name: "Renamed"))
         model.undo()
         expect(prefs.pinned?.name == "Renamed 2" && prefs.pinned?.colours == choice.colours, "the pin follows the restored character’s new name")
-        controller.forget("Renamed 2")
+        controller.wardrobe.forget("Renamed 2")
         prefs.chooseColours(.spider)
         model.undo()
         expect(prefs.pinned == .spider, "Undo leaves a later colour choice alone")
-        controller.forget(Persona.spider)
+        controller.wardrobe.forget(Persona.spider)
         prefs.chooseColours(nil)
         model.undo()
         expect(prefs.pinned == nil, "choosing to follow the figure also supersedes Undo")

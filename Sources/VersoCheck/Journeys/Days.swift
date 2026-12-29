@@ -82,9 +82,9 @@ extension Drive {
         let before = icon.art
         prefs.iconSize = 62
         await eventually("the new size has its own pictures") { icon.art !== before && icon.size == 62 && icon.art.frame.width == 86 && icon.outfitExtent != nil && icon.stance.height > usual.height * 1.2 }
-        controller.chooseSpider()
+        controller.wardrobe.chooseSpider()
         await eventually("another character has its own clothes") { icon.art is MascotLayer && icon.outfitExtent == nil }
-        controller.become("Blue")
+        controller.wardrobe.become("Blue")
         await eventually("the new character dresses too") { icon.outfitExtent != nil }
         prefs.poses["christmas"] = nil
         await eventually("without a picture the usual one stays") { icon.outfitExtent == nil }
@@ -192,8 +192,8 @@ extension Drive {
         await eventually("the folder brings both back", seconds: 12) { !model.isDressing && preview() }
         expect(Set(prefs.poses.keys) == ["christmas", "christmas.rest"], "the celebration and resting outfit are both available")
         expect(controller.notes.allSatisfy { previousNotes.contains($0.id) }, "restoring the outfit adds no message", "\(controller.notes.map(\.title))")
-        controller.chooseSpider()
-        controller.become("Blue")
+        controller.wardrobe.chooseSpider()
+        controller.wardrobe.become("Blue")
         await eventually("switching characters ended the preview") { !(icon.art is MascotLayer) && icon.outfitExtent == nil }
         controller.celebrate(now: day(25))
         await eventually("the special day still has its celebration") { window.playing?.frames.images.count == 2 }

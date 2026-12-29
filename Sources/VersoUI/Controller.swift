@@ -1,7 +1,6 @@
 import AppKit
 import VersoCore
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Lets the first click on a floating window count, instead of only bringing it forward.
 final class ClickThroughHost<Content: View>: NSHostingView<Content> {
@@ -66,12 +65,6 @@ public final class Controller {
     private var remembersNotes = false
     private var hiding: Task<Void, Never>?
     private(set) var wardrobe: Wardrobe!
-    private var refusedSheets: [String: String] = [:]
-    private var folderImport: Task<Void, Never>?
-    /// A folder can replace every slot. Only the last choice made while it was being read still matters.
-    private var nextLook: (() -> Void)?
-    private var changingPictures = 0
-    private var strippedCharacter: String?
     private var glassWatch: NSKeyValueObservation?, nightWatch: NSKeyValueObservation?
     private var resizeWatch: (any NSObjectProtocol)?
     private var tokens: [(NotificationCenter, any NSObjectProtocol)] = []
@@ -220,8 +213,6 @@ public final class Controller {
         rememberNotes(until: lastLook)
         isStopped = true
         if screenLocked { notifier.clearLocked() }
-        nextLook = nil
-        folderImport?.cancel()
         wardrobe.stopImports()
         lockScreen.hide()
         wardrobe.stopAnimations()
@@ -265,8 +256,8 @@ public final class Controller {
         // He looks where he is going, and into the screen again once he has landed.
         icon.onTravel = { [weak self] in self?.faceIcon() }
         icon.onHover = { [weak self] isHovering in self?.motion?.isHovering = isHovering; self?.prepare(isHovering); if isHovering { self?.resumeIfNeeded(); self?.lockScreen.check(); self?.wakeUp() } }
-        icon.onPicture = { [weak self] in self?.useIcon($0) }
-        icon.onFolder = { [weak self] in self?.learnMoves(in: $0) }
+        icon.onPicture = { [weak self] in self?.wardrobe.useIcon($0) }
+        icon.onFolder = { [weak self] in self?.wardrobe.learnMoves(in: $0) }
         icon.onText = { [weak self] text in
             guard let self else { return }
             lastProblem = nil    // A new drop deserves an answer even during a run of failed background saves.
@@ -287,31 +278,22 @@ public final class Controller {
             // The window stays exactly as it is, whichever tab is open.
             tabChanged: { [weak self] in if self?.panel?.isOpen == true { self?.showNote() } },
             askToNotify: { [weak self] in self?.askToNotify() },
-            chooseIcon: { [weak self] in self?.chooseIcon() },
+            chooseIcon: { [weak self] in self?.wardrobe.chooseIcon() },
             chooseFolder: { [weak self] in self?.chooseFolder() },
-            useIcon: { [weak self] in self?.useIcon($0) },
+            useIcon: { [weak self] in self?.wardrobe.useIcon($0) },
             learnMoves: icon.onFolder,
             // Quietly while somebody is setting up, where it can be seen anyway.
             happy: { [weak self] in if self?.welcome?.isOpen != true { self?.wardrobe.perform($0, else: .happy) } },
-            removeAnimations: { [weak self] in self?.removeAnimations() },
-            removeResting: { [weak self] pose in
-                guard let self, !isStopped else { return }
-                if model.isDressing { nextLook = { [weak self] in self?.model.actions.removeResting(pose) }; return }
-                wardrobe.pictures.replace(pose, with: nil, resting: true) { _ in }
-            },
-            renameCharacter: { [weak self] old, name in
-                guard let self, !self.model.isDressing, self.prefs.change(old, { $0.name = name }) else { return false }
-                if old != name { wardrobe.pictures.cancel(old) }
-                if strippedCharacter == old { strippedCharacter = name }
-                return true
-            },
-            usePose: { [weak self] in self?.usePose($0, $1) },
-            choosePose: { [weak self] in self?.choosePose($0) },
+            removeAnimations: { [weak self] in self?.wardrobe.removeAnimations() },
+            removeResting: { [weak self] in self?.wardrobe.removeResting($0) },
+            renameCharacter: { [weak self] in self?.wardrobe.renameCharacter($0, $1) ?? false },
+            usePose: { [weak self] in self?.wardrobe.usePose($0, $1) },
+            choosePose: { [weak self] in self?.wardrobe.choosePose($0) },
             // One that would go on for as long as something takes is only shown for a moment.
             tryPose: { [weak self] in self?.wardrobe.preview($0) },
-            become: { [weak self] in self?.pick($0) },
-            chooseSpider: { [weak self] in self?.chooseSpider() },
-            forget: { [weak self] in self?.forget($0) },
+            become: { [weak self] in self?.wardrobe.pick($0) },
+            chooseSpider: { [weak self] in self?.wardrobe.chooseSpider() },
+            forget: { [weak self] in self?.wardrobe.forget($0) },
             setUp: { [weak self] in self?.setUp() },
             connect: { [weak self] kind in
                 switch kind {
@@ -320,13 +302,7 @@ public final class Controller {
                 default: await self?.connectWispr()
                 }
             },
-            tryFestival: { [weak self] festival in
-                guard let self else { return }
-                wardrobe.endFitting()
-                clearScenery()
-                show(festival, on: festival.next(from: .now, calendar: store.calendar).map { WrapUp.day($0, self.store.calendar) } ?? "")
-                wardrobe.tryOutfit(festival.pose, for: festival)
-            },
+            tryFestival: { [weak self] in self?.wardrobe.tryFestival($0) },
             recordShortcut: { [weak self] isRecording in
                 guard let self, !isTest else { return }
                 if isRecording { hotkeys.clear() } else { registerShortcuts() }
@@ -946,193 +922,6 @@ public final class Controller {
         iconWindow.icon.wear(Look.shared.isDark ? accent.dark : accent.light, rim: Theme.hex(Look.shared.side.ground))
     }
 
-    /// A folder and individual pictures may overlap. The ring stays until the last one is shown.
-    private func track(_ job: Task<Void, Never>?, idle: Bool) {
-        guard let job else { return }
-        changingPictures += 1
-        iconWindow.icon.isImporting = true
-        Task { [weak self] in
-            await job.value
-            if idle { await self?.wardrobe.iconLoadTask?.value }
-            guard let self else { return }
-            changingPictures -= 1
-            iconWindow.icon.isImporting = model.isDressing || changingPictures > 0
-        }
-    }
-
-    /// Copies the picture, so the original can be moved or deleted. nil goes back to the spider.
-    func useIcon(_ url: URL?) {
-        guard !isStopped else { return }
-        if model.isDressing { nextLook = { [weak self] in self?.useIcon(url) }; return }
-        let job = wardrobe.pictures.replace(.idle, with: url) { [weak self] result in
-            guard let self else { return }
-            switch result {
-            case .success(let file):
-                wardrobe.stopTrying()
-                wardrobe.loadIcon()
-                if file != nil { iconWindow.icon.react(.happy) }
-            case .failure(let problem): say(SpeechNote(title: "I can’t wear that", text: problem.message, mood: .warn, lasts: 6))
-            }
-        }
-        track(job, idle: true)
-    }
-
-    // MARK: Characters
-
-    func pick(_ name: String) {
-        guard !isStopped else { return }
-        if model.isDressing { nextLook = { [weak self] in self?.pick(name) }; return }
-        let known = prefs.persona(named: name)
-        if let known {
-            become(known.name)
-            guard prefs.persona.name == known.name else { return }
-        }
-        guard let pack = model.localCharacters.first(where: { $0.name.compare(name, options: .caseInsensitive) == .orderedSame }) else { return }
-        guard pack.needsImport(over: known) else {
-            // Migrate the old date lazily, without redrawing anything.
-            if let known, pack.importedDate(of: known) != nil, known.sheetFingerprint == nil, let fingerprint = pack.fingerprint {
-                prefs.change(known.name) { $0.sheetFingerprint = fingerprint }
-            }
-            return
-        }
-        if let fingerprint = pack.fingerprint, known != nil, refusedSheets[pack.name] == fingerprint { return }
-        learnMoves(pack: pack) { [pack.sheets] }
-    }
-
-    /// Changes over to another one, with everything that belongs to it.
-    func become(_ name: String) {
-        let old = prefs.persona
-        guard name != old.name, prefs.become(name) else { return }
-        wardrobe.showCharacter(after: old)
-    }
-
-    /// The built-in spider, who needs no files at all.
-    func chooseSpider() {
-        guard !isStopped else { return }
-        if model.isDressing { nextLook = { [weak self] in self?.chooseSpider() }; return }
-        if prefs.persona(named: Persona.spider) == nil, !prefs.add(Persona(name: Persona.spider)) { return }
-        guard let spider = prefs.persona(named: Persona.spider) else { return }
-        become(spider.name)
-        if prefs.persona.name == spider.name, spider.file != nil { useIcon(nil) }
-    }
-
-    func forget(_ name: String) {
-        guard !model.isDressing, let gone = prefs.persona(named: name), let index = prefs.personas.firstIndex(of: gone) else { return }
-        let wasHere = prefs.persona.name == gone.name
-        let kept = prefs.pinned?.name == gone.name ? prefs.colourChoice : nil
-        guard prefs.forget(gone.name) else { return }
-        wardrobe.pictures.cancel(gone.name)
-        refusedSheets[gone.name] = nil
-        if wasHere { wardrobe.showCharacter() }
-        let fallback = prefs.persona.name
-        model.say("Removed \(WatchJudge.clip(gone.name, to: 30))") { [weak self] in
-            guard let self, !isStopped else { return }
-            let select = wasHere && prefs.persona.name == fallback && !model.isDressing
-            if prefs.restore(gone, at: index, select: select, pin: kept == prefs.colourChoice), select { wardrobe.showCharacter() }
-        }
-        wardrobe.pictures.keepForUndo(gone.files)
-    }
-
-    private func removeAnimations() {
-        let character = prefs.persona
-        guard !model.isDressing, !character.poses.isEmpty, prefs.change(character.name, { $0.poses = [:] }) else { return }
-        wardrobe.pictures.cancel(character.name, movesOnly: true)
-        wardrobe.endAct()
-        carry = nil
-        iconWindow.endPerformance()
-        strippedCharacter = character.name
-        model.say("Removed all animations") { [weak self] in
-            guard let self, !isStopped else { return }
-            // A new picture dropped meanwhile keeps its slot.
-            guard let name = strippedCharacter else { return }
-            prefs.change(name) { $0.poses.merge(character.poses) { current, _ in current } }
-        }
-        wardrobe.pictures.keepForUndo(Array(character.poses.values))
-    }
-
-    /// Sets or, with nil, clears the animation for an occasion. Accepts sprite sheets, animations and single pictures.
-    func usePose(_ pose: Pose, _ url: URL?) {
-        if pose == .idle { useIcon(url); return }
-        guard !isStopped else { return }
-        if model.isDressing { nextLook = { [weak self] in self?.usePose(pose, url) }; return }
-        let job = wardrobe.pictures.replace(pose, with: url) { [weak self] result in
-            guard let self else { return }
-            switch result {
-            case .success(nil): return
-            case .success(let name?):
-                if name.hasSuffix(Resting.mark), let festival = Festival.allCases.first(where: { $0.pose == pose }) { model.actions.tryFestival(festival) }
-                else { wardrobe.preview(pose) }
-            case .failure(let problem): say(SpeechNote(title: "I can’t use that one", text: problem.message, mood: .warn, lasts: 6))
-            }
-        }
-        track(job, idle: false)
-    }
-
-    /// Takes over a whole folder of sheets. With an "idle" among them it is somebody new, named after the folder. Without one, they
-    /// are new moves for whoever is here.
-    func learnMoves(in folder: URL) {
-        learnMoves { Wardrobe.sheetSets(in: folder) }
-    }
-
-    private func learnMoves(pack: LocalCharacter? = nil, _ collect: @escaping @Sendable () -> [Wardrobe.SheetSet]) {
-        guard !isStopped else { return }
-        if model.isDressing { nextLook = { [weak self] in self?.learnMoves(pack: pack, collect) }; return }
-        let before = prefs.persona, current = before.name
-        model.isDressing = true
-        iconWindow.icon.isImporting = true
-        folderImport = Task {
-            defer {
-                model.isDressing = false
-                folderImport = nil
-                let next = nextLook
-                nextLook = nil
-                if !isStopped { next?() }
-                iconWindow.icon.isImporting = model.isDressing || changingPictures > 0
-            }
-            await wardrobe.pictures.finishPictures()
-            let sets = await Task.detached { collect() }.value
-            guard !Task.isCancelled else { return }
-            // A drop may have given this character its own picture while we waited.
-            if let pack, !pack.needsImport(over: prefs.persona(named: pack.name)) { return }
-            guard !sets.isEmpty else {
-                say(SpeechNote(title: "I can’t find any moves in there", text: "The pictures have to be named after their occasion, such as speaking.png.", mood: .warn, lasts: 8))
-                return
-            }
-            var warnings: [CharacterImports.Warning] = [], arrived = false, previewMove: Pose?
-            var preview: (who: String, pose: Pose)?
-            for set in sets {
-                let whole = set.sheets[.idle] != nil
-                let who = prefs.persona(named: set.name)?.name ?? (whole ? set.name : current)
-                let report = await wardrobe.pictures.install(set, for: who, revision: pack?.changed, fingerprint: pack?.fingerprint)
-                guard !Task.isCancelled else { return }
-                if let pack { refusedSheets[pack.name] = report.refused.isEmpty ? nil : pack.fingerprint }
-                if let problem = report.problem {
-                    warnings.append(.init(name: set.name, problem: problem, files: report.refused, reason: report.reason))
-                }
-                if !whole, who == current, previewMove == nil { previewMove = report.learned.first { $0.rounds != nil } }
-                if let pose = report.preview { preview = (who, pose) }
-                if report.arrived { arrived = true }
-                if report.problem == .slow { break }
-            }
-            if arrived {
-                wardrobe.showCharacter(after: before.name == prefs.persona.name ? nil : before)
-            } else if let preview, preview.who == prefs.persona.name {
-                wardrobe.perform([preview.pose], else: nil)
-                wardrobe.tryOutfit(preview.pose)
-            } else if let previewMove, current == prefs.persona.name {
-                wardrobe.perform([previewMove], else: nil)
-            }
-            if let warning = CharacterImports.Warning.note(for: warnings, picked: pack != nil) { say(warning) }
-            if arrived { await wardrobe.iconLoadTask?.value }
-        }
-    }
-
-    private func choosePose(_ pose: Pose) {
-        choosePicture(prompt: "Use for “\(pose.title)”") { [weak self] in self?.usePose(pose, $0) }
-    }
-
-    private func chooseIcon() { choosePicture(prompt: "Use as icon") { [weak self] in self?.useIcon($0) } }
-
     /// A project that T3 Code can be asked about.
     private func chooseFolder() {
         let picker = NSOpenPanel()
@@ -1140,12 +929,6 @@ public final class Controller {
         picker.message = "Choose the folder of a project that you have in T3 Code."
         if !model.ask.folder.isEmpty { picker.directoryURL = URL(filePath: model.ask.folder).deletingLastPathComponent() }
         model.choose(with: picker, prompt: "Choose") { [weak self] in self?.model.ask.folder = $0.path }
-    }
-
-    private func choosePicture(prompt: String, use: @escaping (URL) -> Void) {
-        let picker = NSOpenPanel()
-        picker.allowedContentTypes = [.image, .pdf]
-        model.choose(with: picker, prompt: prompt, use: use)
     }
 
     private func menu() -> NSMenu {
@@ -1194,16 +977,16 @@ public final class Controller {
         if model.hasPlans { add("Wrap up the day") { [weak self] in self?.closePanel(); self?.wrapUp() } }
         let who = NSMenuItem(title: "Character", action: nil, keyEquivalent: ""), names = NSMenu()
         func list(_ name: String, isHere: Bool = false, _ action: @escaping @MainActor () -> Void) { let item = MenuAction.item(name, keys: nil, action); item.state = isHere ? .on : .off; names.addItem(item) }
-        for persona in prefs.personas { list(persona.name, isHere: persona.name == prefs.persona.name) { [weak self] in self?.pick(persona.name) } }
-        for guest in model.localGuests { list(guest.name) { [weak self] in self?.pick(guest.name) } }
+        for persona in prefs.personas { list(persona.name, isHere: persona.name == prefs.persona.name) { [weak self] in self?.wardrobe.pick(persona.name) } }
+        for guest in model.localGuests { list(guest.name) { [weak self] in self?.wardrobe.pick(guest.name) } }
         // By the time somebody is chosen, it is known whether there are newer pictures.
         if !isCareful { Task { await model.findLocalCharacters() } }
-        if prefs.persona(named: Persona.spider) == nil { list(Persona.spider) { [weak self] in self?.chooseSpider() } }
-        if prefs.persona(named: Persona.spider)?.file != nil { list(Persona.restoreSpider) { [weak self] in self?.chooseSpider() } }
+        if prefs.persona(named: Persona.spider) == nil { list(Persona.spider) { [weak self] in self?.wardrobe.chooseSpider() } }
+        if prefs.persona(named: Persona.spider)?.file != nil { list(Persona.restoreSpider) { [weak self] in self?.wardrobe.chooseSpider() } }
         who.submenu = names
         menu.addItem(who)
         if let profile = model.calendars.menuItem(cares: model.hasTimedWatches) { menu.addItem(profile) }
-        add("Change icon…") { [weak self] in self?.chooseIcon() }
+        add("Change icon…") { [weak self] in self?.wardrobe.chooseIcon() }
         add("Back to the corner") { [weak self] in self?.prefs.place = nil; self?.closePanel(); self?.placeIcon(slides: true) }
         add("Hide for an hour") { [weak self] in self?.hide(for: .seconds(3600)) }
         add("Settings…") { [weak self] in self?.showPanel(settings: true) }
@@ -2183,7 +1966,7 @@ public final class Controller {
         window.begin { [weak self, weak window] in if self?.scenery === window { self?.scenery = nil } }
     }
 
-    private func clearScenery() {
+    func clearScenery() {
         scenery?.vanish()
         scenery = nil
     }

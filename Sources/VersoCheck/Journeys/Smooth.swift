@@ -126,7 +126,7 @@ extension Drive {
         let larger = job(.done)
         await eventually("a new size gets new pictures", seconds: 12) { larger.exists }
         expect(wave.exists && larger.name != wave.name, "the old size is still there")
-        controller.become("Other")
+        controller.wardrobe.become("Other")
         let other = job(.done)
         await eventually("the new character has its own return", seconds: 12) { other.exists }
         expect(other.name != larger.name, "the resting figure matters")

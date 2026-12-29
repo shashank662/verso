@@ -50,7 +50,7 @@ flowchart LR
 
 ## Classes
 
-`Controller` coordinates. `AppModel` is what the views see. Each desk has one subject of its own. A filled diamond means: made by it, and gone with it.
+`Controller` places the windows and handles dragging and speech. `Wardrobe` chooses the character, its outfit and its next animation. Loading a picture, saying goodbye and arriving share one owner so each can check what changed while it was waiting. `AppModel` is what the views see. Each desk has one subject of its own. A filled diamond means: made by it, and gone with it.
 
 ```mermaid
 classDiagram
@@ -61,9 +61,12 @@ classDiagram
         +showPanel(tab)
         +say(SpeechNote)
         +announce([Alert])
-        +perform([Pose])
-        +become(name)
         -notes [SpeechNote]
+    }
+    class Wardrobe {
+        +pick(name)
+        +become(name)
+        +perform([Pose])
     }
     class AppModel {
         <<Observable>>
@@ -122,6 +125,8 @@ classDiagram
     class DayOffDesk
     class PinDesk
 
+    Controller *-- Wardrobe
+    Wardrobe *-- CharacterImports
     Controller *-- AppModel
     Controller *-- Store
     Controller *-- WatchEngine
@@ -390,21 +395,24 @@ An ordinary copy never goes into a password field by itself. A pin does if someb
 sequenceDiagram
     actor P as Person
     participant C as Controller
+    participant D as Wardrobe
     participant F as Preferences
     participant I as CharacterImports
     participant R as Resting
     participant W as IconWindow
-    P->>C: pick(name)
+    P->>C: choose a character
+    C->>D: pick(name)
     opt known already
-        C->>F: become(name)
-        C->>W: the old one says goodbye (Crossing)
-        C->>R: load() the breath and a minute of blinks
-        R-->>W: Core Animation repeats it by itself
+        D->>F: become(name)
+        D->>W: the old one says goodbye (Crossing)
+        D->>R: load() the breath and a minute of blinks
+        R-->>D: frames
+        D->>W: show the new character and play its arrival
     end
     opt new, or its pictures have changed
-        C->>I: cut out the drawings and copy them into Icon/
+        D->>I: cut out the drawings and copy them into Icon/
         I->>F: save the Persona
-        C->>W: show the new pictures
+        D->>W: show the new pictures
     end
 ```
 

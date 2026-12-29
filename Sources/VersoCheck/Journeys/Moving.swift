@@ -109,12 +109,12 @@ extension Drive {
             expect(!window.isPerforming, "with animations off he is only moved")
             prefs.motion = .always
             await sweep()
-            controller.become("Dot")
+            controller.wardrobe.become("Dot")
             // He has to stand still in between, or nobody would ask again how he flies.
             await pause(500)
             await sweep()
             expect(!window.isPerforming, "somebody new doesn't fly like the one before")
-            controller.become("Blue")
+            controller.wardrobe.become("Blue")
             icon.release(clicks: 1, at: now)
             await eventually("(down)") { !icon.isHeld && !window.isPerforming && icon.stance.middle < icon.size * 0.4 }
             icon.press(at: middle(), time: now)
@@ -238,10 +238,10 @@ extension Drive {
         let before = icon.art
         prefs.iconSize = 113
         await eventually("the bigger picture faces in too") { icon.art !== before && icon.size == 113 && icon.isTurned }
-        controller.become("Dot")
+        controller.wardrobe.become("Dot")
         await eventually("a GIF stays as drawn") { !icon.isTurned }
         expect(icon.turn.animation(forKey: "turn") == nil, "no turn on changing pictures")
-        controller.become("Blue")
+        controller.wardrobe.become("Blue")
         await eventually("the character looks in again") { icon.isTurned }
         prefs.panelSize = Preferences.smallestPanel
         controller.showPanel(.ideas, settings: true)
@@ -267,7 +267,7 @@ extension Drive {
         let suit = again.iconWindow
         let pilot = try JSONDecoder().decode(CharacterTraits.self, from: Data(#"{"carry":"suit"}"#.utf8))
         again.prefs.add(Persona(name: "Pilot", file: "blue.rest.png", poses: ["held": "reach.png"], traits: pilot))
-        again.become("Pilot")
+        again.wardrobe.become("Pilot")
         again.prefs.change("Pilot") { $0.name = "Nicknamed suit" }
         await eventually("the suit is ready") { suit.icon.art.contents != nil && !suit.icon.isTurned }
         again.prefs.place = nil

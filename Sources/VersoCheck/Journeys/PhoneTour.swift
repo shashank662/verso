@@ -881,7 +881,7 @@ extension Drive {
         // The plane itself, for a character who has one
         let icon = controller.iconWindow, sheet = try Sheets.save(Sheets.draw(4, 2, count: 7, size: CGSize(width: 1600, height: 700)), controller.store.home.root.appending(path: "send.png"))
         controller.notes.forEach(controller.dismiss)
-        controller.usePose(.send, sheet)
+        controller.wardrobe.usePose(.send, sheet)
         await eventually("(it is tried on)") { icon.isPerforming }
         await eventually("(and over)") { !icon.isPerforming }
         phone.test()

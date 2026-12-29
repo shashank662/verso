@@ -40,7 +40,7 @@ extension Drive {
         try drawSheets(in: folder, ["done", "news"])
         controller.start()
         icon.onFolder(folder)
-        controller.usePose(.hello, gif)
+        controller.wardrobe.usePose(.hello, gif)
         icon.onPicture(gif)
         expect(icon.showsTarget, "the ring stays during a folder drop")
         await eventually("the last picture is shown before the ring goes", seconds: 20) {
@@ -76,19 +76,19 @@ extension Drive {
         await model.findLocalCharacters()
         let portrait = await first.value
         expect(portrait != nil && portrait === model.localGuests.first?.portrait, "two looks share one portrait")
-        controller.pick("Robin")
+        controller.wardrobe.pick("Robin")
         await eventually("Robin moved in") { !model.isDressing && prefs.persona.name == "Robin" }
         try Data(#"{"carry":"suit"}"#.utf8).write(to: folder.appending(path: "character.json"))
         await model.findLocalCharacters()
-        controller.useIcon(drop.appending(path: "idle.png"))
-        controller.pick("Robin")
+        controller.wardrobe.useIcon(drop.appending(path: "idle.png"))
+        controller.wardrobe.pick("Robin")
         await eventually("the picture and the choice have settled") { !model.isDressing && !controller.iconWindow.icon.showsTarget }
         expect(prefs.persona.importedAt == nil && prefs.persona.traits == nil, "a pending drop keeps its picture through a choice")
 
-        controller.learnMoves(in: drop)
+        controller.wardrobe.learnMoves(in: drop)
         await eventually("the dropped Robin moved in") { !model.isDressing }
         let mine = prefs.persona
-        controller.pick("Robin")
+        controller.wardrobe.pick("Robin")
         await eventually("the choice is finished") { !model.isDressing }
         expect(prefs.persona == mine && mine.files.allSatisfy { FileManager.default.fileExists(atPath: home.icon.appending(path: $0).path) },
                "choosing Robin keeps the dropped version and all its files")
@@ -109,7 +109,7 @@ extension Drive {
         var waitingForUndo = Set<String>()
         func remove(_ name: String) {
             let before = prefs.persona(named: name)
-            controller.forget(name)
+            controller.wardrobe.forget(name)
             if let before, prefs.persona(named: name) == nil { waitingForUndo.formUnion(before.files) }
         }
         /// Every picture belongs to somebody or is still available through Undo.
@@ -157,19 +157,19 @@ extension Drive {
             try drawSheets(in: outside.appending(path: folder, directoryHint: .isDirectory), names)
             return outside.appending(path: folder.components(separatedBy: "/")[0], directoryHint: .isDirectory)
         }
-        controller.learnMoves(in: try sheets("Night Watch", ["idle", "Speaking", "done", "holiday"]))
+        controller.wardrobe.learnMoves(in: try sheets("Night Watch", ["idle", "Speaking", "done", "holiday"]))
         await eventually("somebody new is here", seconds: 15) { prefs.persona.name == "Night Watch" && !model.isDressing }
         expect(prefs.poses.keys.sorted() == ["done", "speaking"] && isTidy(), "with what is his, and nothing that nobody knows", "\(prefs.poses.keys.sorted())")
         expect(controller.notes.isEmpty, "a successful import needs no announcement")
 
         // New moves for somebody who is known
-        controller.learnMoves(in: try sheets("again/night watch/sheets", ["news"]))
+        controller.wardrobe.learnMoves(in: try sheets("again/night watch/sheets", ["news"]))
         await eventually("moves go to whom the folder is named after", seconds: 10) { prefs.persona(named: "Night Watch")?.poses["news"] != nil && !model.isDressing }
         expect(controller.notes.isEmpty, "adding moves is quiet too")
-        controller.become("Pip")
+        controller.wardrobe.become("Pip")
         let extras = try sheets("downloads", ["idea"])
         try Data("broken".utf8).write(to: extras.appending(path: "news.png"))
-        controller.learnMoves(in: extras)
+        controller.wardrobe.learnMoves(in: extras)
         await eventually("(it has been read)", seconds: 10) { !model.isDressing }
         expect(prefs.persona.name == "Pip" && prefs.poses["idea"] != nil && prefs.persona(named: "Night Watch")?.poses["idea"] == nil && prefs.personas.count == 3 && isTidy(), "without a name that is known, to whoever is here", "\(prefs.personas.map(\.name))")
 
@@ -180,7 +180,7 @@ extension Drive {
         // A new character can start with just idle and whatever other pictures work.
         let finch = try sheets("Finch", ["idle", "done"])
         try Data("broken".utf8).write(to: finch.appending(path: "christmas-rest.png"))
-        controller.learnMoves(in: finch)
+        controller.wardrobe.learnMoves(in: finch)
         await eventually("the folder has been read", seconds: 15) { !model.isDressing }
         expect(prefs.persona.name == "Finch" && prefs.iconFile != nil && prefs.poses.keys.sorted() == ["done"] && isTidy(), "one broken picture leaves the other moves available")
         expect(Preferences(store: controller.store).persona == prefs.persona, "the choice survives a restart")
@@ -206,11 +206,11 @@ extension Drive {
         expect(prefs.persona(named: "Finch") == nil && files() == finchFiles && model.toast?.undo != nil, "the removed character can come back")
         model.undo()
         expect(prefs.personas == installed && prefs.persona.name == "Finch" && isTidy(), "Undo restores the character in the same place")
-        controller.become("Pip")
+        controller.wardrobe.become("Pip")
         remove("Finch")
 
         try Data("broken".utf8).write(to: finch.appending(path: "idle.png"))
-        controller.learnMoves(in: finch)
+        controller.wardrobe.learnMoves(in: finch)
         await eventually("the bad idle has been read") { !model.isDressing }
         expect(prefs.persona(named: "Finch") == nil && prefs.persona.name == "Pip" && isTidy(), "without idle nobody moves in")
         if let warning = controller.notes.first { checkSize(warning) }
@@ -219,7 +219,7 @@ extension Drive {
 
         // Several at once
         _ = try sheets("team/Ada", ["idle", "done"]); let team = try sheets("team/Grace/sheets", ["idle"])
-        controller.learnMoves(in: team)
+        controller.wardrobe.learnMoves(in: team)
         await eventually("a folder of folders brings all of them", seconds: 15) { prefs.persona(named: "Ada") != nil && prefs.persona(named: "Grace") != nil && !model.isDressing }
         expect(prefs.persona(named: "Ada")?.poses.count == 1 && isTidy(), "each with their own")
 
@@ -232,7 +232,7 @@ extension Drive {
         for path in missing + ["Finch/trouble.png", "Finch/mail.png"] {
             try Data("broken".utf8).write(to: group.appending(path: path))
         }
-        controller.learnMoves(in: group)
+        controller.wardrobe.learnMoves(in: group)
         await eventually("all three folders have been read", seconds: 15) { !model.isDressing }
         expect(prefs.persona(named: "Night Watch") == night && prefs.persona.name == "Finch" && prefs.persona(named: "Sky") == nil && isTidy(), "each character keeps its own result")
         let summary = controller.notes.first?.text ?? ""
@@ -242,9 +242,9 @@ extension Drive {
         remove("Finch")
 
         // Changing over while a picture is still being read
-        controller.become("Ada")
-        controller.usePose(.idea, outside.appending(path: "downloads/idea.png"))
-        controller.become("Grace")
+        controller.wardrobe.become("Ada")
+        controller.wardrobe.usePose(.idea, outside.appending(path: "downloads/idea.png"))
+        controller.wardrobe.become("Grace")
         await eventually("it goes to whom it was meant for", seconds: 10) { prefs.persona(named: "Ada")?.poses["idea"] != nil }
         expect(prefs.persona(named: "Grace")?.poses["idea"] == nil && isTidy(), "and not to who is here now")
 
@@ -340,11 +340,11 @@ extension Drive {
             expect(controller.store.problem == nil && controller.notes.count == 1 && controller.notes.first?.title == "I couldn’t save Robin"
                    && controller.notes.first?.text == "Choose Robin again.", "a failed save says to choose the character again")
             controller.dismissAll()
-            controller.learnMoves(in: robinFolder)
+            controller.wardrobe.learnMoves(in: robinFolder)
             await eventually("the dropped folder also fails to save") { !model.isDressing }
             expect(controller.notes.first?.title == "I couldn’t save Robin" && controller.notes.first?.text == "Please drop the folder again.", "a failed drop asks for the folder again")
             controller.dismissAll()
-            controller.usePose(.done, nil)
+            controller.wardrobe.usePose(.done, nil)
             remove("Robin")
             expect(prefs.persona == taken && Preferences(store: controller.store).persona == taken && isTidy(), "failed refresh, clear and removal keep every file")
             try controller.store.db.execute("DROP TRIGGER no_pictures")
@@ -357,9 +357,9 @@ extension Drive {
             await pause(100)
             expect(prefs.persona == renewed && !model.isDressing, "once is enough")
             // Clearing the slot immediately wins over the outstanding drop. A move-only import waits for the slot reads.
-            controller.usePose(.done, sheet)
-            controller.usePose(.done, nil)
-            controller.learnMoves(in: extras)
+            controller.wardrobe.usePose(.done, sheet)
+            controller.wardrobe.usePose(.done, nil)
+            controller.wardrobe.learnMoves(in: extras)
             await eventually("the separate drop has finished") { !model.isDressing }
             await eventually("a late result never undoes a clear") { prefs.poses["idea"] != nil && prefs.poses["done"] == nil && isTidy() }
             remove("Robin")

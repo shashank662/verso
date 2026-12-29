@@ -10,7 +10,13 @@ final class Wardrobe {
     private let prefs: Preferences
     private let model: AppModel
     private let store: Store
-    let pictures: CharacterImports
+    private var refusedSheets: [String: String] = [:]
+    private var folderImport: Task<Void, Never>?
+    /// A folder can replace every slot. Only the last choice made while it was being read still matters.
+    private var nextLook: (() -> Void)?
+    private var changingPictures = 0
+    private var strippedCharacter: String?
+    private let pictures: CharacterImports
     private var sampling: Task<Void, Never>?
 
     private var iconLoad: Task<Void, Never>?
@@ -46,6 +52,8 @@ final class Wardrobe {
     }
 
     func stopImports() {
+        nextLook = nil
+        folderImport?.cancel()
         pictures.cancel()
         sampling?.cancel()
     }
@@ -61,12 +69,8 @@ final class Wardrobe {
         iconLoad?.cancel()
     }
 
-    func endAct() {
+    private func endAct() {
         actLoad?.cancel(); actLoad = nil
-    }
-
-    func endFitting() {
-        if trying != nil { endAct(); iconWindow.endPerformance() }
     }
 
     func prepareToCarry() {
@@ -82,7 +86,6 @@ final class Wardrobe {
     var hasGesture: Bool { gesture != nil }
     var isLoadingAct: Bool { actLoad != nil }
     var isBusy: Bool { gesture != nil || iconWindow.isPerforming || actLoad != nil || isChangingOver }
-    var iconLoadTask: Task<Void, Never>? { iconLoad }
 
     private var season: Pose? {
         guard prefs.celebrates, prefs.dressesUp, !controller.isCareful else { return nil }
@@ -95,14 +98,14 @@ final class Wardrobe {
         if prefs.iconFile == nil ? pose != outfitPose : file != fitting?.festive.lastPathComponent { loadIcon() }
     }
 
-    func stopTrying() {
+    private func stopTrying() {
         tryOn?.cancel()
         tryOn = nil
         trying = nil
     }
 
     /// Show the gesture when the celebration is over and the outfit is ready. Nothing is saved.
-    func tryOutfit(_ pose: Pose, for day: Festival? = nil) {
+    private func tryOutfit(_ pose: Pose, for day: Festival? = nil) {
         stopTrying()
         guard !controller.isStopped, !controller.isCareful, prefs.celebrates, prefs.dressesUp, prefs.iconFile != nil, prefs.persona.outfit(pose) != nil else { refreshOutfit(); return }
         trying = (pose, day?.rawValue ?? pose.rawValue)
@@ -309,7 +312,7 @@ final class Wardrobe {
         smoothing.plan(jobs, keeping: Set(([rest] + moves).map(\.name)), others: others)
     }
 
-    func showCharacter(after old: Persona? = nil) {
+    private func showCharacter(after old: Persona? = nil) {
         actLoad?.cancel(); actLoad = nil
         // Somebody new doesn't fly like the one before.
         controller.carry = nil
@@ -320,6 +323,110 @@ final class Wardrobe {
         }
         stopTrying()
         loadIcon()
+    }
+
+    /// A folder and individual pictures may overlap. The ring stays until the last one is shown.
+    private func track(_ job: Task<Void, Never>?, idle: Bool) {
+        guard let job else { return }
+        changingPictures += 1
+        iconWindow.icon.isImporting = true
+        Task { [weak self] in
+            await job.value
+            if idle { await self?.iconLoad?.value }
+            guard let self else { return }
+            changingPictures -= 1
+            iconWindow.icon.isImporting = model.isDressing || changingPictures > 0
+        }
+    }
+
+    /// Copies the picture, so the original can be moved or deleted. nil goes back to the spider.
+    func useIcon(_ url: URL?) {
+        guard !controller.isStopped else { return }
+        if model.isDressing { nextLook = { [weak self] in self?.useIcon(url) }; return }
+        let job = pictures.replace(.idle, with: url) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let file):
+                stopTrying()
+                loadIcon()
+                if file != nil { iconWindow.icon.react(.happy) }
+            case .failure(let problem): controller.say(SpeechNote(title: "I can’t wear that", text: problem.message, mood: .warn, lasts: 6))
+            }
+        }
+        track(job, idle: true)
+    }
+
+    // MARK: Characters
+
+    func pick(_ name: String) {
+        guard !controller.isStopped else { return }
+        if model.isDressing { nextLook = { [weak self] in self?.pick(name) }; return }
+        let known = prefs.persona(named: name)
+        if let known {
+            become(known.name)
+            guard prefs.persona.name == known.name else { return }
+        }
+        guard let pack = model.localCharacters.first(where: { $0.name.compare(name, options: .caseInsensitive) == .orderedSame }) else { return }
+        guard pack.needsImport(over: known) else {
+            // Migrate the old date lazily, without redrawing anything.
+            if let known, pack.importedDate(of: known) != nil, known.sheetFingerprint == nil, let fingerprint = pack.fingerprint {
+                prefs.change(known.name) { $0.sheetFingerprint = fingerprint }
+            }
+            return
+        }
+        if let fingerprint = pack.fingerprint, known != nil, refusedSheets[pack.name] == fingerprint { return }
+        learnMoves(pack: pack) { [pack.sheets] }
+    }
+
+    /// Changes over to another one, with everything that belongs to it.
+    func become(_ name: String) {
+        let old = prefs.persona
+        guard name != old.name, prefs.become(name) else { return }
+        showCharacter(after: old)
+    }
+
+    /// The built-in spider, who needs no files at all.
+    func chooseSpider() {
+        guard !controller.isStopped else { return }
+        if model.isDressing { nextLook = { [weak self] in self?.chooseSpider() }; return }
+        if prefs.persona(named: Persona.spider) == nil, !prefs.add(Persona(name: Persona.spider)) { return }
+        guard let spider = prefs.persona(named: Persona.spider) else { return }
+        become(spider.name)
+        if prefs.persona.name == spider.name, spider.file != nil { useIcon(nil) }
+    }
+
+    func forget(_ name: String) {
+        guard !model.isDressing, let gone = prefs.persona(named: name), let index = prefs.personas.firstIndex(of: gone) else { return }
+        let wasHere = prefs.persona.name == gone.name
+        let kept = prefs.pinned?.name == gone.name ? prefs.colourChoice : nil
+        guard prefs.forget(gone.name) else { return }
+        pictures.cancel(gone.name)
+        refusedSheets[gone.name] = nil
+        if wasHere { showCharacter() }
+        let fallback = prefs.persona.name
+        model.say("Removed \(WatchJudge.clip(gone.name, to: 30))") { [weak self] in
+            guard let self, !controller.isStopped else { return }
+            let select = wasHere && prefs.persona.name == fallback && !model.isDressing
+            if prefs.restore(gone, at: index, select: select, pin: kept == prefs.colourChoice), select { showCharacter() }
+        }
+        pictures.keepForUndo(gone.files)
+    }
+
+    func removeAnimations() {
+        let character = prefs.persona
+        guard !model.isDressing, !character.poses.isEmpty, prefs.change(character.name, { $0.poses = [:] }) else { return }
+        pictures.cancel(character.name, movesOnly: true)
+        endAct()
+        controller.carry = nil
+        iconWindow.endPerformance()
+        strippedCharacter = character.name
+        model.say("Removed all animations") { [weak self] in
+            guard let self, !controller.isStopped else { return }
+            // A new picture dropped meanwhile keeps its slot.
+            guard let name = strippedCharacter else { return }
+            prefs.change(name) { $0.poses.merge(character.poses) { current, _ in current } }
+        }
+        pictures.keepForUndo(Array(character.poses.values))
     }
 
     // MARK: Animations for occasions
@@ -359,7 +466,7 @@ final class Wardrobe {
             if iconWindow.isLeaving { iconWindow.endPerformance() }
         }
         actLoad?.cancel()
-        actLoad = Task { [weak self] in
+        actLoad = Task { [weak self, controller] in
             var waited = next
             while let load = waited {
                 await load.value
@@ -407,5 +514,114 @@ final class Wardrobe {
     /// Where an act starts from: the figure as it stands now.
     private func footing(for pose: Pose?) -> (job: SmoothJob?, stance: Stance, size: Double) {
         (moveJob(pose), pose?.isOneWay == true ? iconWindow.icon.screenStance : iconWindow.icon.stance, prefs.iconSize)
+    }
+
+    /// Sets or, with nil, clears the animation for an occasion. Accepts sprite sheets, animations and single pictures.
+    func usePose(_ pose: Pose, _ url: URL?) {
+        if pose == .idle { useIcon(url); return }
+        guard !controller.isStopped else { return }
+        if model.isDressing { nextLook = { [weak self] in self?.usePose(pose, url) }; return }
+        let job = pictures.replace(pose, with: url) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(nil): return
+            case .success(let name?):
+                if name.hasSuffix(Resting.mark), let festival = Festival.allCases.first(where: { $0.pose == pose }) { model.actions.tryFestival(festival) }
+                else { preview(pose) }
+            case .failure(let problem): controller.say(SpeechNote(title: "I can’t use that one", text: problem.message, mood: .warn, lasts: 6))
+            }
+        }
+        track(job, idle: false)
+    }
+
+    /// Takes over a whole folder of sheets. With an "idle" among them it is somebody new, named after the folder. Without one, they
+    /// are new moves for whoever is here.
+    func learnMoves(in folder: URL) {
+        learnMoves { Self.sheetSets(in: folder) }
+    }
+
+    private func learnMoves(pack: LocalCharacter? = nil, _ collect: @escaping @Sendable () -> [SheetSet]) {
+        guard !controller.isStopped else { return }
+        if model.isDressing { nextLook = { [weak self] in self?.learnMoves(pack: pack, collect) }; return }
+        let before = prefs.persona, current = before.name
+        model.isDressing = true
+        iconWindow.icon.isImporting = true
+        folderImport = Task { [controller] in
+            defer {
+                model.isDressing = false
+                folderImport = nil
+                let next = nextLook
+                nextLook = nil
+                if !controller.isStopped { next?() }
+                iconWindow.icon.isImporting = model.isDressing || changingPictures > 0
+            }
+            await pictures.finishPictures()
+            let sets = await Task.detached { collect() }.value
+            guard !Task.isCancelled else { return }
+            // A drop may have given this character its own picture while we waited.
+            if let pack, !pack.needsImport(over: prefs.persona(named: pack.name)) { return }
+            guard !sets.isEmpty else {
+                controller.say(SpeechNote(title: "I can’t find any moves in there", text: "The pictures have to be named after their occasion, such as speaking.png.", mood: .warn, lasts: 8))
+                return
+            }
+            var warnings: [CharacterImports.Warning] = [], arrived = false, previewMove: Pose?
+            var preview: (who: String, pose: Pose)?
+            for set in sets {
+                let whole = set.sheets[.idle] != nil
+                let who = prefs.persona(named: set.name)?.name ?? (whole ? set.name : current)
+                let report = await pictures.install(set, for: who, revision: pack?.changed, fingerprint: pack?.fingerprint)
+                guard !Task.isCancelled else { return }
+                if let pack { refusedSheets[pack.name] = report.refused.isEmpty ? nil : pack.fingerprint }
+                if let problem = report.problem {
+                    warnings.append(.init(name: set.name, problem: problem, files: report.refused, reason: report.reason))
+                }
+                if !whole, who == current, previewMove == nil { previewMove = report.learned.first { $0.rounds != nil } }
+                if let pose = report.preview { preview = (who, pose) }
+                if report.arrived { arrived = true }
+                if report.problem == .slow { break }
+            }
+            if arrived {
+                showCharacter(after: before.name == prefs.persona.name ? nil : before)
+            } else if let preview, preview.who == prefs.persona.name {
+                perform([preview.pose], else: nil)
+                tryOutfit(preview.pose)
+            } else if let previewMove, current == prefs.persona.name {
+                perform([previewMove], else: nil)
+            }
+            if let warning = CharacterImports.Warning.note(for: warnings, picked: pack != nil) { controller.say(warning) }
+            if arrived { await iconLoad?.value }
+        }
+    }
+
+    func choosePose(_ pose: Pose) {
+        choosePicture(prompt: "Use for “\(pose.title)”") { [weak self] in self?.usePose(pose, $0) }
+    }
+
+    func chooseIcon() { choosePicture(prompt: "Use as icon") { [weak self] in self?.useIcon($0) } }
+
+    private func choosePicture(prompt: String, use: @escaping (URL) -> Void) {
+        let picker = NSOpenPanel()
+        picker.allowedContentTypes = [.image, .pdf]
+        model.choose(with: picker, prompt: prompt, use: use)
+    }
+
+    func removeResting(_ pose: Pose) {
+        guard !controller.isStopped else { return }
+        if model.isDressing { nextLook = { [weak self] in self?.model.actions.removeResting(pose) }; return }
+        pictures.replace(pose, with: nil, resting: true) { _ in }
+    }
+
+    func renameCharacter(_ old: String, _ name: String) -> Bool {
+        guard !self.model.isDressing, self.prefs.change(old, { $0.name = name }) else { return false }
+        if old != name { pictures.cancel(old) }
+        if strippedCharacter == old { strippedCharacter = name }
+        return true
+    }
+
+    func tryFestival(_ festival: Festival) {
+        if trying != nil { endAct(); iconWindow.endPerformance() }
+        controller.clearScenery()
+        controller.show(festival, on: festival.next(from: .now, calendar: store.calendar).map { WrapUp.day($0, self.store.calendar) } ?? "")
+        tryOutfit(festival.pose, for: festival)
     }
 }

@@ -116,7 +116,7 @@ extension Drive {
         expect(copy.frame != before && copy.frame == original.frame && other.isTurned == icon.isTurned, "follows the desktop after a display change")
         controller.celebrate(now: day(23))
         await eventually("midnight brings the same outfit") { icon.outfitExtent != nil && other.outfitExtent == icon.outfitExtent && samePicture() && copy.figure == original.figure }
-        controller.chooseSpider()
+        controller.wardrobe.chooseSpider()
         func pins(_ layer: CALayer) -> Int { (layer.contents == nil ? 0 : 1) + (layer.sublayers ?? []).reduce(0) { $0 + pins($1) } }
         expect(icon.art is MascotLayer && other.art is MascotLayer && pins(icon.art) > 0 && pins(other.art) == pins(icon.art), "the spider takes over wearing the same pin")
         expect(!other.isTurned && other.currentOpacity == 0.53 && copy.frame == original.frame && lifted.count == 1, "still in place, with the spider’s own facing")
