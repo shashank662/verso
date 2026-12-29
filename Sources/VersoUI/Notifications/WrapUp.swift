@@ -9,6 +9,8 @@ enum WrapUp {
     static let standardMinutes = 19 * 60
     /// Somebody who opens the lid again later in the evening is not on their way out, so it stops asking after this.
     static let patience: TimeInterval = 45 * 60
+    /// Who wants to see things on the lock screen wants to see this one as well, however late it gets. It is over with the day.
+    static let allEvening: TimeInterval = 24 * 60 * 60
     /// While the Mac is locked at the set time, it looks again this often until patience runs out.
     static let lookAgain: TimeInterval = 3 * 60
 
@@ -24,7 +26,7 @@ enum WrapUp {
     }
 
     /// `handled` is the last day it was asked or answered.
-    static func isTime(now: Date, minutes: Int, handled: String, snoozedUntil: Date?, calendar: Calendar, choices: CalendarChoices = .init()) -> Bool {
+    static func isTime(now: Date, minutes: Int, handled: String, snoozedUntil: Date?, calendar: Calendar, choices: CalendarChoices = .init(), patience: TimeInterval = patience) -> Bool {
         // "In 15 minutes" is about that evening. Left over from another day, it must not stand in the way of today's question.
         if let snoozedUntil, handled == day(now, calendar), now < snoozedUntil.addingTimeInterval(patience) { return now >= snoozedUntil }
         guard calendar.isWorkday(now), !skips(now, calendar, choices) else { return false }
@@ -33,9 +35,9 @@ enum WrapUp {
     }
 
     /// When to look next. Never in the past.
-    static func next(after now: Date, minutes: Int, handled: String, snoozedUntil: Date?, calendar: Calendar, choices: CalendarChoices = .init()) -> Date {
+    static func next(after now: Date, minutes: Int, handled: String, snoozedUntil: Date?, calendar: Calendar, choices: CalendarChoices = .init(), patience: TimeInterval = patience) -> Date {
         if let snoozedUntil, snoozedUntil > now { return snoozedUntil }
-        if isTime(now: now, minutes: minutes, handled: handled, snoozedUntil: snoozedUntil, calendar: calendar, choices: choices) { return now.addingTimeInterval(lookAgain) }
+        if isTime(now: now, minutes: minutes, handled: handled, snoozedUntil: snoozedUntil, calendar: calendar, choices: choices, patience: patience) { return now.addingTimeInterval(lookAgain) }
         for ahead in 0..<8 {
             guard let day = calendar.date(byAdding: .day, value: ahead, to: now) else { continue }
             let start = start(on: day, minutes: minutes, calendar: calendar)
@@ -47,6 +49,9 @@ enum WrapUp {
 
 /// Whether somebody is at the Mac.
 enum Presence {
+    /// Not while somebody else is using the Mac with their own account.
+    static func isOnConsole() -> Bool { (CGSessionCopyCurrentDictionary() as? [String: Any])?[kCGSessionOnConsoleKey as String] as? Bool != false }
+
     static func isLocked() -> Bool {
         let session = CGSessionCopyCurrentDictionary() as? [String: Any]
         return session?["CGSSessionScreenIsLocked"] as? Bool == true

@@ -135,11 +135,11 @@ Switch on **Tasks have a person** in Settings, and a task can say who is on it: 
 
 The figure says alerts and reminders itself, with no more noise than a short sound, which you can switch off. What it says stays until you answer, also through a restart. Good news leaves by itself after a while, but only if somebody was at the Mac to read it. When several things wait, Clear all puts them away at once: alerts stay in their list, reminders stay open. If you would rather have macOS notifications, choose them in Settings.
 
-Turn on **Also while locked** to see what comes in on the lock screen, as macOS notifications. They show just what is waiting: what you deal with elsewhere goes from there too, and private things keep to their hours. Passing remarks are left out, and so is what you had in sight before you locked. When you unlock, they go away and the bubble stays. System Settings decides whether the words can be read there. While they are there, macOS keeps the words, also if you encrypt Verso’s data.
+Turn on **Also while locked** to see what comes in on the lock screen, as macOS notifications. They show just what is waiting: what you deal with elsewhere goes from there too, and private things keep to their hours. Passing remarks are left out, and so is what you had in sight before you locked, except for the question whether you are logging out. When you unlock, they go away and the bubble stays. System Settings decides whether the words can be read there. While they are there, macOS keeps the words, also if you encrypt Verso’s data.
 
 Drag a speech bubble to put it somewhere comfortable. Verso remembers its position relative to the figure, even after a restart. Double-click the title to restore automatic placement. Animated figures leave room overhead by putting the bubble beside them when there’s space. A quick flick dismisses it. The last traces fade like leaves, sparks or little shapes that depend on the character. Reduce Motion skips this effect.
 
-On weekdays at 7 pm, unless you have the day or the afternoon off, it asks whether you are logging out and lists what is still open, ready to tick. It says nothing when everything is closed out, or while the Mac is asleep or locked. Time and switch are in Settings.
+On weekdays at 7 pm, unless you have the day or the afternoon off, it asks whether you are logging out and lists what is still open, ready to tick. It says nothing when everything is closed out, or while the Mac is asleep or locked. With **Also while locked** it comes all the same: it waits on the lock screen, and comes back there each time you lock, until you have answered or the day is over. A Mac that sleeps at seven shows it when you open it. Time and switch are in Settings.
 
 ### Calendars and work hours
 
