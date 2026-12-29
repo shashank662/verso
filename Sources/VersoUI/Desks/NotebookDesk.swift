@@ -50,7 +50,7 @@ final class NotebookDesk {
     @ObservationIgnored private(set) var reading: Task<Void, Never>?
     @ObservationIgnored private var morePictures = false
     @ObservationIgnored var words = PictureWords.shared
-    @ObservationIgnored private(set) var saving: Task<Void, Never>?
+    @ObservationIgnored var saving: Task<Void, Never>?
     @ObservationIgnored private var queued = 0
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private(set) var pruning: Task<Void, Never>?

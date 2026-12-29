@@ -348,6 +348,7 @@ public final class Controller {
             icon.setListening(isRecording)
             if isRecording { self?.wardrobe.perform([.listening], else: nil) } else if icon.travel == .still { self?.iconWindow.endPerformance() }    // a flight goes on
             self?.updatePill()
+            if !isRecording { self?.showNote() }
         }
         iconWindow.onStageChanged = { [weak self] in self?.fitBubble() }
         // An alert in the middle of a recording interrupts the listening only for a moment.
@@ -560,6 +561,7 @@ public final class Controller {
         // Something due may have been waiting behind the dialog. The window it belongs to first gets the keyboard back.
         observe({ [$0.model.isChoosing] }) { controller in
             guard !controller.model.isChoosing else { return }
+            if let capture = controller.capture, capture.isOpen { controller.giveKeyboard(capture) }
             Task { [weak controller] in try? await Task.sleep(for: .milliseconds(300)); controller?.showNote() }
         }
         observe({ [$0.prefs.iconSize] }) {
@@ -1437,7 +1439,7 @@ public final class Controller {
     private func showNote() {
         if notes.contains(where: isGone) { notes.removeAll(where: isGone) }
         // Left open for something else. What was written is kept, and what is due must not wait behind it. This comes back here.
-        if let capture, capture.isOpen, !hasKeyboard(capture), !model.isChoosing, voice.state == .idle, open.contains(where: \.isUrgent) { closeCapture(); return }
+        if let capture, capture.isOpen, !hasKeyboard(capture), !model.isChoosing, !voice.isRecording, voice.state != .starting, open.contains(where: \.isUrgent) { closeCapture(); return }
         let held = Set(notes.filter(isHeldBack).map(\.id))
         for i in notes.indices where heldBack.contains(notes[i].id) && !held.contains(notes[i].id) { notes[i].saidAt = .now }
         heldBack = held

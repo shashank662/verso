@@ -69,6 +69,8 @@ extension Drive {
         key = nil
         controller.capture?.onResignKey?(); await pause(300)
         expect(controller.capture?.isOpen == true, "and doesn’t make way for the recorder")
+        controller.voice.state = .idle; controller.voice.onChange(false)
+        await eventually("but for the reminder, once that has ended") { controller.capture?.isOpen == false && controller.bubble?.isVisible == true }
         controller.voice.cancel(); finish(controller)
 
         controller = try await fresh()
@@ -146,9 +148,11 @@ extension Drive {
                 controller.stop()
                 for window in [controller.iconWindow, controller.bubble].compactMap({ $0 }) { window.orderOut(nil) }
                 controller = try await fresh(home)
-                if isPutOff { controller.lookAtClock(now: until.addingTimeInterval(-60)); expect(!asks(controller), "not before the time") }
-                controller.lookAtClock(now: until.addingTimeInterval(1))
-                expect(asks(controller) == calendar.isDate(until.addingTimeInterval(1), inSameDayAs: .now), "and then it is back, evening at \(minutes), put off \(isPutOff)")
+                // Right after midnight it takes a few minutes.
+                let time = isPutOff ? until : controller.wrapUpSnooze ?? until
+                if isPutOff { controller.lookAtClock(now: time.addingTimeInterval(-60)); expect(!asks(controller), "not before the time") }
+                controller.lookAtClock(now: time.addingTimeInterval(1))
+                expect(asks(controller) == calendar.isDate(time.addingTimeInterval(1), inSameDayAs: .now), "and then it is back, evening at \(minutes), put off \(isPutOff)")
                 finish(controller)
             }
         }

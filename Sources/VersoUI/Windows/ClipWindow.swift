@@ -109,7 +109,7 @@ final class ClipWindow {
     private(set) var panel: ClipPanel?
     private(set) var notice: FloatingPanel?
     private var target: PasteTarget?
-    @ObservationIgnored var isInFront: () -> Bool = { NSApp.isActive }
+    @ObservationIgnored var isInFront: () -> Bool = { NSApp.isActive || NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() }
     private var wasInFront = false
     private var switched = false
     private var protectedAtOpening = false
@@ -341,7 +341,11 @@ final class ClipWindow {
         guard open, !Task.isCancelled else { return }
         lookup &+= 1
         let ticket = lookup, text = query
-        if loaded == nil, await !desk.catchUp() { message = "Your last copy is still being read. Open this again in a moment." }
+        if loaded == nil, await !desk.catchUp() {
+            // A Return pressed meanwhile meant that one, not the one before it.
+            queuedChoice = nil
+            message = "Your last copy is still being read. Open this again in a moment."
+        }
         do {
             let letters = try desk.store.shortcuts()
             let result: [ClipRow], spelling: String?, more: Bool

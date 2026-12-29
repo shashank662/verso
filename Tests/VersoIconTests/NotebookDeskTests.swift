@@ -1305,6 +1305,19 @@ extension NotebookDeskTests {
         #expect(!window.open && posts == 1)
     }
 
+    @Test func returnNeverMeansTheCopyBeforeTheOneThatIsStillBeingRead() async throws {
+        let window = try await searchWindow(); defer { window.close() }
+        let count = board.changeCount
+        desk.saving = Task { try? await Task.sleep(for: .seconds(2)) }
+        window.begin()
+        let loading = Task { await window.load() }
+        try await Task.sleep(for: .milliseconds(100))
+        _ = window.key(36, "", [])
+        await loading.value
+        await window.action?.value
+        #expect(window.open && board.changeCount == count && window.message != nil && !window.rows.isEmpty)
+    }
+
     @Test func theLastResultsStayButCannotBeChosen() async throws {
         let window = try await searchWindow(); defer { window.close() }
         window.begin()

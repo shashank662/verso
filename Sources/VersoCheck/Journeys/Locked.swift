@@ -515,7 +515,7 @@ extension Drive {
         await again.refreshPermission()
         expect(again.wrapUpSnooze != nil, "after a restart it hasn’t been answered")
         // Only a test has to look for itself.
-        again.lookAtClock()
+        again.lookAtClock(now: max(.now, again.wrapUpSnooze ?? .now))
         expect(again.notes.contains(where: \.isWrapUp) && litAgain == 0, "so it is back, and the screen stays as it is", "\(litAgain)")
         again.stop()
         // The same when it was only looked at by hand before: then the screen hasn’t been lit that day.
@@ -528,7 +528,7 @@ extension Drive {
         third.lightUp = { litLater += 1 }
         third.start()
         await third.refreshPermission()
-        third.lookAtClock()
+        third.lookAtClock(now: max(.now, third.wrapUpSnooze ?? .now))
         expect(litLater == (calendar.isWorkday(.now) ? 1 : 0), "it goes on for one that never had it", "\(litLater)")
     }
 
