@@ -1289,6 +1289,7 @@ extension NotebookDeskTests {
         #expect(try !window.open && store.pins().count == 1)
         // Verso was the active app and steps back for the window: the app behind it comes forward by itself.
         window.paster.front = { nil }
+        window.isInFront = { true }
         window.begin(); await window.load()
         window.came(writer.pid, isRegular: true)
         #expect(window.open)
@@ -1296,6 +1297,11 @@ extension NotebookDeskTests {
         await window.action?.value
         #expect(window.open)
         window.came(424240, isRegular: true)
+        #expect(!window.open && posts == 1)
+        // The pinned main window only had the keyboard. The first app that comes is somewhere else already.
+        window.isInFront = { false }
+        window.begin(); await window.load()
+        window.came(writer.pid, isRegular: true)
         #expect(!window.open && posts == 1)
     }
 

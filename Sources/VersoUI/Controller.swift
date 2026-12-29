@@ -557,6 +557,11 @@ public final class Controller {
             controller.faceIcon()
             controller.fitBubble()
         }
+        // Something due may have been waiting behind the dialog. The window it belongs to first gets the keyboard back.
+        observe({ [$0.model.isChoosing] }) { controller in
+            guard !controller.model.isChoosing else { return }
+            Task { [weak controller] in try? await Task.sleep(for: .milliseconds(300)); controller?.showNote() }
+        }
         observe({ [$0.prefs.iconSize] }) {
             $0.resizeIcon()
             // The next character is on the way already, and looks at the size again on arriving. Starting over with every step
@@ -1432,7 +1437,7 @@ public final class Controller {
     private func showNote() {
         if notes.contains(where: isGone) { notes.removeAll(where: isGone) }
         // Left open for something else. What was written is kept, and what is due must not wait behind it. This comes back here.
-        if let capture, capture.isOpen, !hasKeyboard(capture), open.contains(where: \.isUrgent) { closeCapture(); return }
+        if let capture, capture.isOpen, !hasKeyboard(capture), !model.isChoosing, voice.state == .idle, open.contains(where: \.isUrgent) { closeCapture(); return }
         let held = Set(notes.filter(isHeldBack).map(\.id))
         for i in notes.indices where heldBack.contains(notes[i].id) && !held.contains(notes[i].id) { notes[i].saidAt = .now }
         heldBack = held
@@ -1695,7 +1700,10 @@ public final class Controller {
         if !back.isEmpty { whileAway(back.map(\.0), back.compactMap(\.1)) }
         let alerts = waiting.filter { $0.1 == nil }.map(\.0)
         let reminders = left.compactMap { entry in store.reminders.first { $0.id == entry.reminder && !isOver($0.id, entry.rang ?? "") } }
-        if left.contains(where: { $0.wrapUp == true }), prefs.wrappedUpDay == WrapUp.day(.now, store.calendar) { (isAskedAgain, wrapUpSnooze) = (prefs.litDay == prefs.wrappedUpDay, .now) }
+        if left.contains(where: { $0.wrapUp == true }), prefs.wrappedUpDay == WrapUp.day(.now, store.calendar) { 
+            // Not yet answered is the same as put off until now.
+            (isAskedAgain, wrapUpSnooze) = (prefs.litDay == prefs.wrappedUpDay, max(.now, store.calendar.startOfDay(for: .now) + WrapUp.later))
+        }
         tell(alerts)
         if reminders.count > 3 { say(ringing(reminders)) } else { reminders.forEach { say(ringing([$0])) } }
         // Only now: with the first of them back, the list would otherwise forget the others for a moment.
@@ -1942,11 +1950,14 @@ public final class Controller {
         if model.hasPlans, prefs.wrapsUp || wrapUpSnooze != nil, isHere() || asksWhileAway && !isSleeping && Presence.isOnConsole(), WrapUp.isTime(now: now, minutes: prefs.wrapUpMinutes, handled: prefs.wrappedUpDay, snoozedUntil: wrapUpSnooze, calendar: store.calendar, choices: prefs.calendarChoices, patience: wrapUpPatience) {
             let automatic = wrapUpSnooze == nil
             wrapUpSnooze = nil
-            // Already done for today: nothing to ask.
-            if model.openToday(at: now).isEmpty, !asksAnyway { prefs.wrappedUpDay = WrapUp.day(now, store.calendar) } else {
+            // Already done for today: nothing to ask. In the afternoon that may still change.
+            if model.openToday(at: now).isEmpty, !asksAnyway {
+                if now >= WrapUp.start(on: now, minutes: prefs.wrapUpMinutes, calendar: store.calendar) { prefs.wrappedUpDay = WrapUp.day(now, store.calendar) }
+            } else {
                 wrapUp(now: now, automatic: automatic, always: asksAnyway)
-                // Only for something to see there.
-                if asksWhileAway, !isAskedAgain, !screenLocked || permission == true {
+                // Only for something to see there, and not on a day off, when somebody asked for it by hand.
+                let isWork = store.calendar.isWorkday(now) && !WrapUp.skips(now, store.calendar, prefs.calendarChoices)
+                if asksWhileAway, isWork, !isAskedAgain, !screenLocked || permission == true {
                     lightUp()
                     prefs.litDay = WrapUp.day(now, store.calendar)
                 }

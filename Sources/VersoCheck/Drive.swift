@@ -732,7 +732,11 @@ enum Drive {
         await hands.type("Fix it !urgent")
         let height = window.frame.height
         await pause(200)
-        expect(window.frame.height >= height && NSScreen.screens[0].visibleFrame.contains(window.frame), "it grows for the preview and stays on screen")
+        expect(window.frame.height == height, "the preview has its place already", "\(height) → \(window.frame.height)")
+        model.captureDraft = "Fix it\nand the other one\nand this !urgent"
+        await eventually("it grows with every line, and stays on screen") { window.home.height > height + 25 && NSScreen.screens[0].visibleFrame.contains(window.frame) }
+        model.captureDraft = "Fix it !urgent"
+        await pause(300)
         await hands.enter()
         await eventually("Tab switches to a task") { store.issues.first.map { $0.title == "Fix it" && $0.priority == .urgent } ?? false }
 

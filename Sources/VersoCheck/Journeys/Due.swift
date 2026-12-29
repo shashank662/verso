@@ -41,6 +41,17 @@ extension Drive {
         controller.toggleCapture(); await pause(400)
         expect(await !ring(controller, "Take the bread out"), "(waiting)")
         controller.hasKeyboard = { _ in false }
+        controller.model.isChoosing = true
+        controller.capture?.onResignKey?()
+        await pause(400)
+        expect(controller.capture?.isOpen == true, "its own dialog may have the keyboard")
+        controller.model.isChoosing = false
+        await eventually("it comes when the dialog is gone and nobody is back") { controller.bubble?.isVisible == true && controller.capture?.isOpen == false }
+        controller.notes.forEach(controller.dismiss)
+        controller.hasKeyboard = { _ in true }
+        controller.toggleCapture(); await pause(400)
+        expect(await !ring(controller, "Water the plants"), "(waiting again)")
+        controller.hasKeyboard = { _ in false }
         controller.capture?.onResignKey?()
         await eventually("it comes as soon as they are gone") { controller.bubble?.isVisible == true && controller.capture?.isOpen == false }
         finish(controller)
@@ -55,6 +66,9 @@ extension Drive {
         _ = await ring(controller, "Take the bread out")
         controller.toggleCapture(); await pause(400)
         expect(controller.capture?.isOpen == true, "quick capture opens while something is recorded and something is due")
+        key = nil
+        controller.capture?.onResignKey?(); await pause(300)
+        expect(controller.capture?.isOpen == true, "and doesn’t make way for the recorder")
         controller.voice.cancel(); finish(controller)
 
         controller = try await fresh()
@@ -90,11 +104,33 @@ extension Drive {
         controller.lookAtClock(now: at(19))
         expect(asks(controller), "or only look, and is asked in the evening all the same")
         controller.notes.first(where: \.isWrapUp).map(controller.dismiss)
+        // Put off at three, nothing open at a quarter past, and something again at four.
+        controller.prefs.wrappedUpDay = ""
+        for item in controller.model.openToday(at: at(15)) { controller.model.finish(item) }
+        controller.prefs.wrapUpSnooze = at(15, 15)
+        controller.lookAtClock(now: at(15, 15))
+        expect(!asks(controller) && controller.wrapUpSnooze == nil, "nothing to ask in the afternoon")
+        half(controller)
+        controller.lookAtClock(now: at(19))
+        expect(asks(controller), "doesn’t settle the evening")
+        controller.notes.first(where: \.isWrapUp).map(controller.dismiss)
         controller.lookAtClock(now: at(19, 5))
         expect(!asks(controller), "once")
         controller.wrapUp(now: at(20))
         controller.lookAtClock(now: at(23, 59).addingTimeInterval(120))
         expect(!asks(controller), "and not into the next day")
+        finish(controller)
+
+        // Put off on a Saturday, with the lock screen in use. Somebody asked for it, but the screen isn’t lit for it.
+        controller = try await fresh()
+        var lit = 0
+        controller.lightUp = { lit += 1 }
+        (controller.prefs.wrapsUp, controller.prefs.tellsWhenLocked, controller.prefs.wrapUpMinutes) = (true, true, 19 * 60)
+        half(controller)
+        let saturday = at(20).addingTimeInterval(3 * 86400)
+        controller.prefs.wrapUpSnooze = saturday
+        controller.lookAtClock(now: saturday)
+        expect(asks(controller) && lit == 0, "what was put off comes on a day off too, and leaves the screen dark", "\(lit)")
         finish(controller)
 
         // Before its time and after it: put off, or not answered yet, and then Verso is updated.

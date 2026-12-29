@@ -47,6 +47,8 @@ struct CaptureView: View {
         .padding(12).frame(width: 440)
         .foregroundStyle(Theme.ink)
         .environment(\.accent, model.accent).tint(model.accent.color)
+        // As high as it wants to be. In the window as it is, a second line would only be squeezed in, and nothing would change.
+        .fixedSize(horizontal: false, vertical: true)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in resized() }
     }
 

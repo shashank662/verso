@@ -109,6 +109,8 @@ final class ClipWindow {
     private(set) var panel: ClipPanel?
     private(set) var notice: FloatingPanel?
     private var target: PasteTarget?
+    @ObservationIgnored var isInFront: () -> Bool = { NSApp.isActive }
+    private var wasInFront = false
     private var switched = false
     private var protectedAtOpening = false
     private var last: CGPoint?
@@ -202,6 +204,7 @@ final class ClipWindow {
         desk.watch.poll()
         protectedAtOpening = paster.secure()
         target = paster.front()
+        wasInFront = isInFront()
         switched = false
         restPointer()
         isMeant = false
@@ -269,7 +272,7 @@ final class ClipWindow {
     func came(_ pid: pid_t, isRegular: Bool) {
         guard isRegular, pid != target?.pid else { return }
         // Verso itself was in front. When it steps back, the app behind it comes forward, and nobody has switched.
-        if target == nil, !switched { switched = true; return }
+        if target == nil, wasInFront, !switched { switched = true; return }
         switched = true
         if open, !busy { close() }
     }
@@ -338,7 +341,7 @@ final class ClipWindow {
         guard open, !Task.isCancelled else { return }
         lookup &+= 1
         let ticket = lookup, text = query
-        if loaded == nil { await desk.catchUp() }
+        if loaded == nil, await !desk.catchUp() { message = "Your last copy is still being read. Open this again in a moment." }
         do {
             let letters = try desk.store.shortcuts()
             let result: [ClipRow], spelling: String?, more: Bool
