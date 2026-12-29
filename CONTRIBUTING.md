@@ -67,7 +67,7 @@ Characters from films, comics and games belong to their owners. Their pictures, 
 
 - **Small and quiet.** Verso floats over somebody's work. Nothing large, nothing that repeats, no animation over 3.4 seconds. Look at every page in the smallest window, 440 × 380.
 - **What somebody typed is never lost.** If it can't be saved, say so, and leave the words where they are.
-- **Nothing leaves the Mac** unless the person has set it up. Tokens live in the Keychain, and never in the database, a log, an argument or an error.
+- **Nothing leaves the Mac** unless the person has set it up. Tokens live in the Keychain, and never in the database, a log, an argument or an error. The one other place is a backup, which is encrypted as a whole.
 - **When nothing happens, nothing runs.** Animations go to Core Animation in one piece. A timer needs a good reason.
 - **Say what to do**, not whose fault it is. Short, friendly and concrete.
 - **Few types, no layers for their own sake.** A comment says why, in plain words.

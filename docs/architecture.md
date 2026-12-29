@@ -274,6 +274,7 @@ sequenceDiagram
     participant W as IconWindow
     participant E as WatchEngine
     A->>A: is another Verso using this data?
+    A->>A: Restore.finish(), if a backup is waiting
     A->>C: init
     C->>S: open the database, or restore a backup
     A->>C: start()
@@ -287,6 +288,34 @@ sequenceDiagram
         C->>E: start()
     end
 ```
+
+## Sequence: a backup, and back again
+
+```mermaid
+sequenceDiagram
+    participant D as BackupDesk
+    participant F as BackupFolder
+    participant B as Backup
+    participant R as Restore
+    participant K as Keychain
+    participant A as VersoApp
+    Note over D: at the start, at midnight, after sleep
+    D->>K: the key, made from the code on paper
+    D->>F: save()
+    F->>B: make() under another name, then read all of it once more
+    F->>F: rename, and keep the newest three
+    Note over D: somebody chooses a backup and enters the code
+    D->>R: prepare()
+    R->>B: unpack and check everything in Restoring/
+    R->>K: the key of this backup
+    R->>R: write restore.json. From here on it happens
+    D->>A: restart
+    A->>R: finish(), before anything is open
+    R->>R: old folders to Before restore, new ones in. The database is last
+    A->>R: bringSignIns(), into the Keychain
+```
+
+Cut short before `restore.json` is written, nothing has happened. Cut short after it, the next start goes on where it was.
 
 ## Sequence: a reminder
 

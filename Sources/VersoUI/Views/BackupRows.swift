@@ -104,7 +104,7 @@ struct BackupRows: View {
     }
 }
 
-/// Also on the first page of the first start, for a new Mac.
+/// Also on the first page of the first start, for a new Mac. The button is in its title there.
 struct RestoreRows: View {
     let model: AppModel
     var isShort = false
@@ -120,13 +120,10 @@ struct RestoreRows: View {
         } else if let found = desk.found {
             card(found).task { show() }
         } else if isShort {
-            VStack(alignment: .leading, spacing: 4) {
-                Button("Restore a backup…", action: choose).buttonStyle(QuietButtonStyle())
-                if let problem = desk.restoreProblem { Text(problem).font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true) }
-            }
+            if let problem = desk.restoreProblem { Text(problem).font(Theme.small).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true) }
         } else {
             SettingRow(title: "Restore a backup", note: desk.restoreProblem ?? "What you have now is kept in a folder of its own.") {
-                Button("Choose…", action: choose).buttonStyle(QuietButtonStyle())
+                Button("Choose…") { Self.choose(model) }.buttonStyle(QuietButtonStyle())
             }
         }
     }
@@ -155,8 +152,8 @@ struct RestoreRows: View {
 
     private func day(_ date: Date) -> String { date.formatted(Date.FormatStyle(calendar: model.calendar, timeZone: model.calendar.timeZone).day().month(.wide).year().hour().minute()) }
 
-    private func choose() {
-        let picker = NSOpenPanel()
+    static func choose(_ model: AppModel) {
+        let desk = model.backups, picker = NSOpenPanel()
         if let type = UTType(filenameExtension: Backup.ending) { picker.allowedContentTypes = [type] }
         picker.message = "Choose a backup. Its name starts with “Verso” and the date."
         picker.directoryURL = desk.folder

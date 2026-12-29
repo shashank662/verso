@@ -5,7 +5,7 @@ import SwiftUI
 /// in the middle, and Settings never says anything else.
 struct WelcomeView: View {
     static let size = CGSize(width: 380, height: 340)
-    let model: AppModel
+    let model: AppModel, isFirst: Bool
     /// Told on the last page. After that there is no rest to speak of.
     let sawAll: () -> Void
     let close: () -> Void
@@ -16,7 +16,7 @@ struct WelcomeView: View {
     @State private var connecting: Set<WatchDraft.Kind> = []
 
     init(model: AppModel, isFirst: Bool, sawAll: @escaping () -> Void, close: @escaping () -> Void) {
-        (self.model, self.sawAll, self.close) = (model, sawAll, close)
+        (self.model, self.isFirst, self.sawAll, self.close) = (model, isFirst, sawAll, close)
         // Suggested the first time. After that it is what it is.
         _startsAtLogin = State(initialValue: isFirst || model.startsAtLogin)
     }
@@ -49,6 +49,7 @@ struct WelcomeView: View {
                 if page > 0 { BackButton(action: back) }
                 Text(pages[page].title).font(Theme.title).lineLimit(1).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
+                if page == 0, isFirst { Button("Restore a backup…") { RestoreRows.choose(model) }.buttonStyle(.plain).font(Theme.small).foregroundStyle(Theme.ink2).help("If you had Verso on another Mac") }
                 if model.notesWaiting > 0 { Text("+\(model.notesWaiting)").font(Theme.small).foregroundStyle(Theme.ink3).help("\(model.notesWaiting) more to say afterwards") }
             }
             .padding(.horizontal, Theme.gutter).padding(.top, 16).padding(.bottom, 10)
@@ -118,10 +119,10 @@ private struct WhoPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
             Text("Hi, I’m Verso. I keep your ideas and tasks one click away.").font(Theme.small).foregroundStyle(Theme.ink2)
+            RestoreRows(model: model, isShort: true)
             CharacterPicker(model: model, isShort: true)
             Text("Theme").font(Theme.strong)
             ThemeChoices(model: model)
-            RestoreRows(model: model, isShort: true)
         }
     }
 }
