@@ -61,11 +61,7 @@ The source folders belong to existing SwiftPM targets. No separate file list is 
 
 It takes no code. [Here’s how to make your own](docs/characters.md). Keep the pictures in Verso’s data folder and out of this repository.
 
-For the optional build with more characters, `./build.sh --characters` fetches a versioned ZIP from a GitHub release. Regular builds use the cached ZIP in the ignored `build/` directory if present. To build without it, move the archive out of that directory. The app reads the bundled pictures from `Contents/Resources/Characters` and only copies a character into personal storage when selected.
-
-The looks in the pack belong to their owners, so the disk image never contains them, and the pack can be taken away without touching anything else: delete its releases and `Support/Characters.private.json`. `Support/Characters.json` is for the built-in spider.
-
-Keep release artwork separate from Git and the code licence. Each archive contains only `<look>/<pose>.png` playback files. Exclude editing sheets, personal imports and application data. When the pack changes, use a new release tag and filename, update the pin in `Support/Characters.sha256`, and test both build paths.
+Characters from films, comics and games belong to their owners. Their pictures, names and colours stay out of Git, the releases and the disk image. Colours travel in a `character.json` beside the pictures. `Support/Characters.json` is for the built-in spider only.
 
 ## The rules of the house
 

@@ -3,8 +3,7 @@
 #
 #   ./build.sh                     makes build/Verso.app
 #   ./build.sh install             puts it into ~/Applications and starts it. The same command updates it
-#   Add --characters to either command to fetch the character pack once with gh.
-#   ./build.sh dmg                 makes a disk image to share, for Apple silicon and Intel, without the character pack
+#   ./build.sh dmg                 makes a disk image to share, for Apple silicon and Intel
 #   ./build.sh uninstall           removes it again. What you wrote down stays
 #   ./build.sh uninstall --data    removes that as well, after asking
 
@@ -205,32 +204,6 @@ replaceApp() {
     trap 'stop "Stopped."' INT TERM HUP
 }
 
-# Personal pictures never enter a build. Only the archive pinned by this checkout can be unpacked.
-includeCharacters() {
-    local app=$1 option=$2 version=v4
-    local archive=Verso-Characters-$version.zip
-    local cache=build/$archive copy=$room/$archive older=(build/Verso-Characters-*.zip(N))
-    if [[ -e $cache || -L $cache ]]; then
-        [[ -f $cache && ! -L $cache ]] || stop "$cache must be a regular file."
-        cp "$cache" "$copy"
-    elif [[ $option == --characters ]]; then
-        local PATH=$PATH
-        [[ -n $trial ]] || PATH=$PATH:/opt/homebrew/bin:/usr/local/bin
-        (( $+commands[gh] )) || stop "Install GitHub CLI and run gh auth login, or put the release archive at $cache."
-        gh release download characters-$version --repo github.com/shashank662/verso --pattern "$archive" --output "$copy" ||
-            stop "Couldn’t download the character pack. Check gh auth status and your connection."
-    else
-        # The one from before doesn't fit this version, and nobody should lose their characters without a word.
-        (( ! $#older )) || print -r -- "There is a newer character pack. Add --characters to fetch it. Until then this copy of Verso comes without one."
-        return 0
-    fi
-    local manifest=$PWD/Support/Characters.sha256
-    (cd "$room" && shasum -a 256 --check --status "$manifest") ||
-        stop "The character pack failed its checksum. Remove any damaged $cache and retry with --characters."
-    unzip -q "$copy" -d "$app/Contents/Resources/Characters" || stop "Couldn’t unpack the character pack."
-    if [[ ! -e $cache ]]; then mv -- "$copy" "$cache"; fi
-}
-
 # Make and check the whole disk beside the previous one. One rename replaces it, without touching either app.
 makeDisk() {
     local app=$1 disk=$room/disk version image
@@ -276,8 +249,8 @@ build() {
         count=$(git --git-dir=.git rev-list --count HEAD 2>/dev/null) || count=1
         plutil -replace CFBundleVersion -string "$count" "$app/Contents/Info.plist"
     else
+        # Colours for your own characters, if you keep such a file. Git ignores it.
         if [[ -f Support/Characters.private.json ]]; then cp Support/Characters.private.json $app/Contents/Resources/; fi
-        includeCharacters "$app" "$option"
     fi
     # Notes that Finder, iCloud or a browser left on the files. codesign refuses to work with some of them.
     xattr -cr $app
@@ -313,7 +286,7 @@ clearLeftovers() {
 
 install() {
     checkTarget
-    build "$@"
+    build
     local news="installed"
     [[ ! -e $target ]] || news="up to date"
 
@@ -387,8 +360,8 @@ uninstall() {
 }
 
 case "$*" in
-    "" | --characters | dmg) build "$@" ;;
-    install | "install --characters") shift; install "$@" ;;
+    "" | dmg) build "$@" ;;
+    install) install ;;
     uninstall) uninstall ;;
     "uninstall --data") uninstall --data ;;
     help | -h | --help) sed -n 's/^#   //p' "$self" ;;
