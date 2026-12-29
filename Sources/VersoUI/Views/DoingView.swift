@@ -24,6 +24,7 @@ struct DoingView: View {
                         .overlay(Outline(shape: RoundedRectangle(cornerRadius: 8), color: Theme.line, width: 1)).accessibilityHidden(true)
                 }
             }
+            if let remark = model.doingRemark { Text(remark).font(Theme.small).foregroundStyle(Theme.warn) }
             if found.isEmpty {
                 Text(model.doingHint).font(Theme.small).foregroundStyle(Theme.ink2).frame(height: 28)
             } else {

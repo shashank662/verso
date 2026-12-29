@@ -153,6 +153,10 @@ final class DoingTests: HomeTest {
             #expect(!found.contains { $0.effect == .act(.finish(.issue(task.id))) }, "\(words)")
             #expect(doing.hint(try stock()) == "It’s there already.", "\(words)")
         }
+        var (free, list) = try typed("fix login for customer")
+        _ = free.choose(list[0])
+        list = try typed("to do", free).1
+        #expect(!list.contains { $0.effect == .act(.finish(.issue(task.id))) }, "the item first")
         let progress = try column { $0.projectID == task.projectID && !$0.isDone && $0.id != first.id }
         store.moveIssue(task.id, to: progress.id)
         for words in ["move fix login for customer to to do", "move customer to do"] { #expect(try typed(words).1.map(\.effect) == [.act(.move(issue: task.id, column: first.id))], "\(words)") }
@@ -203,5 +207,177 @@ final class DoingTests: HomeTest {
         doing.settle(stock)
         let time = clock.measure { for _ in 0..<5 { _ = doing.suggestions(stock) } } / 5
         #expect(time < .milliseconds(150), "\(time), and a tenth of that when optimised")
+    }
+
+    private func remind(_ title: String) throws -> Int { try #require(store.addReminder(title: title, due: Due(now.addingTimeInterval(3600), hasTime: true, calendar: store.calendar))) }
+
+    /// While somebody types, a few letters must not be taken for a time or a column.
+    @Test func lettersOnTheWayAreNoTime() throws {
+        _ = try stock()
+        let mom = try remind("Call mom"), bank = try remind("Call the bank"), lunch = try remind("Team lunch friday")
+        for (words, id) in [("snooze call m", mom), ("snooze call mo", mom), ("snooze call mom", mom), ("snooze call t", bank), ("snooze call th", bank), ("snooze team lunch friday", lunch)] {
+            #expect(try typed(words).1.first?.effect == .target(.reminder(id)), "\(words)")
+        }
+        for words in ["snooze call s", "snooze call e"] { #expect(try !typed(words).1.contains { if case .act = $0.effect { true } else { false } }, "\(words)") }
+        #expect(try typed("snooze team lunch friday to tomorrow 9am").1.first?.effect == .act(.snooze(reminder: lunch, .typed("tomorrow 9am"))))
+    }
+
+    @Test func aTitleInFullIsWhatIsMeant() throws {
+        _ = try stock()
+        let taxes = try add("Get taxes done"), project = store.projects[0].id
+        #expect(try typed("move get taxes done").1.first?.effect == .target(.issue(taxes.id)))
+        #expect(store.addColumn(to: project, name: "Review"))
+        let review = try add("Code review"); _ = try add("Code cleanup")
+        #expect(try typed("move code review").1.first?.effect == .target(.issue(review.id)))
+        let column = try column { $0.name == "Review" }
+        #expect(try typed("move code review to review").1.first?.effect == .act(.move(issue: review.id, column: column.id)))
+        // There already, and not somebody else’s turn.
+        let page = try add("Login page"), shop = try add("Login page of the shop"), progress = try self.column { $0.projectID == project && !$0.isDone && $0.id != page.columnID && $0.name != "Review" }
+        store.moveIssue(shop.id, to: progress.id)
+        let (doing, found) = try typed("move login page to to do")
+        #expect(!found.contains { if case .act = $0.effect { true } else { false } } && doing.verb == .move)
+        // One without columns.
+        _ = try add("Buy milk for the office")
+        let milk = try #require(store.reminders.first { $0.title == "Milk" }).id
+        #expect(try typed("move milk to done").1.first?.effect == .act(.finish(.reminder(milk))))
+    }
+
+    @Test func onTheWayToMarkAsDone() throws {
+        _ = try stock()
+        _ = try add("Release notes")
+        for words in ["mark as", "mark as d", "mark as done", "mark done"] { #expect(try typed(words).1.map(\.effect) == [.verb(.done)], "\(words)") }
+    }
+
+    @Test func theLittleWordMayComeTwice() throws {
+        _ = try stock()
+        var (doing, found) = try typed("snooze anna")
+        _ = doing.choose(found[0])
+        for words in ["to 2 hours", "for 2 hours", "2 hours"] { #expect(try !typed(words, doing).1.isEmpty, "\(words)") }
+        (doing, found) = try typed("cafe")
+        _ = doing.choose(found[0])
+        #expect(try typed("move to done", doing).1.first?.title == "Mark as done")
+        #expect(try typed("m", doing).1.first?.title.hasPrefix("Move to") == true)
+    }
+
+    private func acts(_ line: Doing.Suggestion?) -> Bool { if case .act = line?.effect { true } else { false } }
+
+    @Test func halfATitleChangesNothing() throws {
+        _ = try stock()
+        for title in ["Reply to David", "Plan as discussed", "Release notes"] { _ = try add(title) }
+        for title in ["Write to Mom", "Wait for Tom", "Plan", "Write"] { _ = try remind(title) }
+        for words in ["move reply to d", "move plan as d", "snooze write to m", "snooze wait for t", "snooze anna until 10"] { #expect(try !acts(typed(words).1.first), "\(words)") }
+    }
+
+    @Test func theLongerColumnAndTheFullTitle() throws {
+        _ = try stock()
+        let project = store.projects[0].id
+        #expect(store.addColumn(to: project, name: "Review") && store.addColumn(to: project, name: "In review now"))
+        let review = try column { $0.name == "Review" }, now = try column { $0.name == "In review now" }
+        let notes = try add("Release notes"), code = try add("Code"), more = try add("Code review")
+        store.moveIssue(notes.id, to: review.id)
+        let todo = try column { $0.id == more.columnID }
+        for words in ["mark release notes as to do", "move release notes to to do"] { #expect(try typed(words).1.first?.effect == .act(.move(issue: notes.id, column: todo.id)), "\(words)") }
+        #expect(try typed("move release notes to in review now").1.first?.effect == .act(.move(issue: notes.id, column: now.id)))
+        var (doing, found) = try typed("release notes")
+        _ = doing.choose(found[0])
+        for words in ["to review", "move to review", "review"] { #expect(try typed(words, doing).1.isEmpty && typed(words, doing).0.hint(stock()) == "It’s there already.", "\(words)") }
+        // It is done already, and the longer one isn’t meant.
+        store.finishIssue(code.id)
+        #expect(try !typed("mark code as done").1.contains { $0.effect == .act(.finish(.issue(more.id))) })
+        (doing, found) = try typed("login page")
+        _ = doing.choose(found[0])
+        for words in ["move to to do", "move to do", "to do"] { #expect(try typed(words, doing).1.isEmpty, "\(words)") }
+    }
+
+    @Test func oneToIsEnoughForToDo() throws {
+        _ = try stock()
+        let page = try add("Login page"), first = try column { $0.id == page.columnID }, progress = try column { $0.projectID == page.projectID && !$0.isDone && $0.id != first.id }
+        #expect(try typed("move login page to do").1.isEmpty && typed("move login page to do").0.hint(stock()) == "It’s there already.")
+        store.moveIssue(page.id, to: progress.id)
+        #expect(try typed("move login page to do").1.first?.effect == .act(.move(issue: page.id, column: first.id)))
+        #expect(try typed("move login page to don").1.first?.effect == .act(.finish(.issue(page.id))))
+        #expect(try typed("mark milk to do").1.isEmpty)
+    }
+
+    @Test func aFinishedOneIsFoundAmongMany() throws {
+        _ = try stock()
+        let code = try add("Code")
+        store.finishIssue(code.id)
+        for number in 0..<8 { _ = try add("Code part \(number)") }
+        #expect(try !acts(typed("mark code as done").1.first))
+    }
+
+    @Test func columnsWithOddNames() throws {
+        _ = try stock()
+        let project = store.projects[0].id, anna = try #require(store.reminders.first { $0.title == "Call Anna" }).id, milk = try #require(store.reminders.first { $0.title == "Milk" }).id
+        #expect(store.addColumn(to: project, name: "Tomorrow"))
+        #expect(try typed("snooze anna until tomorrow").1.first?.effect == .act(.snooze(reminder: anna, .typed("tomorrow"))))
+        let done = try column { $0.projectID == project && $0.isDone }
+        #expect(store.renameColumn(done.id, name: "Shipped"))
+        #expect(try typed("move milk to shipped").1.first?.effect == .act(.finish(.reminder(milk))))
+        var (doing, found) = try typed("milk")
+        _ = doing.choose(found[0])
+        found = try typed("shipped", doing).1
+        #expect(found.first?.effect == .act(.finish(.reminder(milk))))
+    }
+
+    /// Thousands of sentences over small boards with words in common, letter by letter. The same ones every time.
+    @Test func whateverIsTypedNothingUnmeantHappens() throws {
+        struct Dice: RandomNumberGenerator { var state: UInt64; mutating func next() -> UInt64 { state = state &* 6364136223846793005 &+ 1442695040888963407; return state ^ (state >> 29) } }
+        var dice = Dice(state: ProcessInfo.processInfo.environment["VERSO_SEED"].flatMap(UInt64.init) ?? 7)
+        let titles = ["Login", "Login page", "Login page of the shop", "Write to Mom", "Write", "Plan", "Plan as discussed", "Code", "Code review", "Get taxes done", "Things to do", "Fix login for customer",
+                      "Release notes", "Reply to David", "Wait for Tom", "Call mom", "Call the bank", "Team lunch friday", "Do", "Review", "Mark the map", "To"]
+        let names = ["To do", "Doing", "Review", "In review", "Done"], calendar = Calendar.current, now = calendar.date(bySettingHour: 10, minute: 0, second: 0, of: .now)!
+        let columns = names.enumerated().map { BoardColumn(id: $0 + 1, projectID: 1, name: $1, position: Double($0), isDone: $1 == "Done") }
+        let times: [(title: String, date: Date)] = [("10 minutes", now + 600), ("1 hour", now + 3600), ("This evening", now + 28_800), ("Tomorrow morning", now + 82_800)]
+        store = try openStore()
+        let model = try #require(store.addIssue(title: "Model", project: store.projects[0].id).flatMap { id in store.issues.first { $0.id == id } })
+        var looks = 0
+        for _ in 0..<400 {
+            let mine = titles.shuffled(using: &dice).prefix(7)
+            let issues = mine.prefix(5).enumerated().map { number, title in
+                var issue = VersoCore.Issue(copying: model, id: number + 1, title: title, column: Int.random(in: 1...5, using: &dice))
+                issue.completedAt = issue.columnID == 5 ? now : nil
+                return issue
+            }
+            let reminders = mine.suffix(3).enumerated().map { Reminder(id: $0 + 1, title: $1, due: Due(now + 7200, hasTime: true, calendar: calendar)) }
+            let stock = Doing.Stock(issues: issues, columns: columns, reminders: reminders, ideas: [], now: now, calendar: calendar) { _ in times }
+            let title = mine.randomElement(using: &dice)!.lowercased(), verb = ["move", "mark", "snooze", "done"].randomElement(using: &dice)!, link = ["to", "as", "until", ""].randomElement(using: &dice)!
+            let goal = (verb == "snooze" ? ["tomorrow 9am", "2 hours", "friday", "1 hour"] : names).randomElement(using: &dice)!.lowercased()
+            let sentence = verb == "done" ? "done \(title)" : "\(verb) \(title) \(link.isEmpty ? "" : link + " ")\(goal)"
+            var doing = Doing()
+            for (count, letter) in sentence.enumerated() {
+                doing.text.append(letter)
+                doing.settle(stock)
+                guard doing.picksFirst, case .act(let action) = doing.suggestions(stock).first?.effect else { continue }
+                looks += 1
+                let sofar = String(sentence.prefix(count + 1)), what: Doing.Target = switch action { case .finish(let target), .open(let target): target; case .move(let id, _): .issue(id); case .snooze(let id, _): .reminder(id) }
+                let called = switch what { case .issue(let id): issues[id - 1].title; case .reminder(let id): reminders[id - 1].title; case .idea: "" }
+                let name = called.lowercased()
+                if verb == "done" {
+                    if sofar == sentence { #expect(name == title || !issues.contains { $0.title.lowercased() == title && $0.completedAt == nil } && !reminders.contains { $0.title.lowercased() == title }, "\(sofar) → \(name)") }
+                    continue
+                }
+                // Only reminders can be put off, so then another one may be all there is.
+                let isElsewhere = verb == "snooze" && !reminders.contains { $0.title.lowercased() == title }
+                #expect(isElsewhere || sofar.count >= verb.count + 1 + title.count, "before the title is complete: \(sofar) → \(name)")
+                guard sofar == sentence else { continue }
+                #expect(isElsewhere || name == title, "\(sofar) → \(name)")
+                switch action {
+                case .move(_, let column): #expect(names[column - 1].lowercased() == goal, "\(sofar) → \(names[column - 1])")
+                case .finish: #expect(goal == "done", "\(sofar) → done")
+                default: break
+                }
+            }
+        }
+        #expect(looks > 1000, "\(looks)")
+    }
+}
+
+private extension VersoCore.Issue {
+    /// There is no other way to make one without a database.
+    init(copying other: VersoCore.Issue, id: Int, title: String, column: Int) {
+        self.init(id: id, projectID: 1, key: "ME-\(id)", title: title, details: "", kind: other.kind, priority: other.priority, columnID: column, position: Double(id), labels: [], due: nil,
+                  createdAt: other.createdAt, completedAt: nil, stepsDone: 0, stepsTotal: 0)
     }
 }

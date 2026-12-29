@@ -19,7 +19,7 @@ extension AppModel {
 
     func startDoing() {
         doing = Doing()
-        doingChoice = nil
+        choose(line: nil)
     }
 
     /// What was typed may finish a word of the sentence. Only once the field has let go of the letter: before that it would write the
@@ -30,7 +30,13 @@ extension AppModel {
     }
 
     /// The line itself is remembered and not its place: another one may take that place before Return is pressed.
-    private func chooseFirst() { doingChoice = doing.picksFirst ? doingChoices.first?.effect : nil }
+    private func chooseFirst() { choose(line: doing.picksFirst ? doingChoices.first?.effect : nil) }
+
+    private func choose(line: Doing.Effect?) {
+        doingChoice = line
+        doingSeen = (doing.text, .now, store.reminders)
+        doingRemark = nil
+    }
 
     func emptyBlank() -> Bool {
         guard doing.goBack() else { return false }
@@ -44,13 +50,30 @@ extension AppModel {
         guard !choices.isEmpty else { return }
         let now = choices.firstIndex { $0.effect == doingChoice }
         let next = now.map { ($0 + step + choices.count) % choices.count } ?? (step > 0 ? 0 : choices.count - 1)
-        doingChoice = choices[next].effect
+        choose(line: choices[next].effect)
         // The keyboard stays in the field, so VoiceOver wouldn’t notice.
         SpeechWindow.announce([choices[next].title, choices[next].detail].filter { !$0.isEmpty }.joined(separator: ", "))
     }
 
     /// Return. Does nothing when the chosen line has gone meanwhile.
-    func takeChoice() -> Bool { doingChoices.first { $0.effect == doingChoice }.map(choose) ?? false }
+    func takeChoice() -> Bool {
+        // Letters that came in the same moment haven’t been looked at yet.
+        guard doingSeen.text == doing.text else { return false }
+        return doingChoices.first { $0.effect == doingChoice }.map(choose) ?? false
+    }
+
+    /// The reminder as it was when its line was looked at. A daily one that has been ticked off since is about tomorrow already.
+    private func seen(_ id: Int) -> Reminder? {
+        let now = store.reminders.first { $0.id == id }
+        return now == doingSeen.reminders.first { $0.id == id } ? now : nil
+    }
+
+    /// An hour is an hour from now. But "5pm" that has turned into tomorrow’s meanwhile isn’t what the line said.
+    private func date(_ read: (Date) -> Date?) -> Date? {
+        let now = Date.now
+        guard let date = read(now), let shown = read(doingSeen.at), abs(date.timeIntervalSince(shown)) <= now.timeIntervalSince(doingSeen.at) + 1 else { return nil }
+        return date
+    }
 
     /// True once it is done. If it couldn’t be saved, the window stays and says why.
     func choose(_ suggestion: Doing.Suggestion) -> Bool {
@@ -58,14 +81,14 @@ extension AppModel {
         let before = toast?.id
         switch action {
         case .finish(.issue(let id)): if let issue = store.issue(id) { finish(issue) }
-        case .finish(.reminder(let id)): if let reminder = store.reminders.first(where: { $0.id == id }) { finish(reminder) }
+        case .finish(.reminder(let id)): if let reminder = seen(id) { finish(reminder) }
         case .finish(.idea(let id)): if let idea = store.ideas.first(where: { $0.id == id }) { finish(idea) }
         case .snooze(let id, let time):
             let until = switch time {
-            case .usual(let title): Snooze.allCases.first { $0.title == title }?.date(from: .now, calendar: calendar)
-            case .typed(let words): Doing.date(words, now: .now, calendar)
+            case .usual(let title): date { now in Snooze.allCases.first { $0.title == title }?.date(from: now, calendar: calendar) }
+            case .typed(let words): date { Doing.date(words, now: $0, calendar) }
             }
-            if let until, let reminder = store.reminders.first(where: { $0.id == id }) { snooze(reminder, until: until) }
+            if let until, let reminder = seen(id) { snooze(reminder, until: until) }
         case .move(let id, let column):
             guard let old = store.issue(id) else { break }
             move(id, to: column, before: nil)
@@ -79,9 +102,17 @@ extension AppModel {
             return true
         }
         // Each of them says what it has done. Another problem that comes up meanwhile is none of this one’s business.
-        guard let toast, toast.id != before else { return false }
+        guard let toast, toast.id != before else {
+            chooseFirst()
+            // Its own problem is above it already, if it had one.
+            if store.problem == nil { doingRemark = "That one has changed meanwhile. Look once more." }
+            return false
+        }
+        var isUsed = false
         actions.saidElsewhere(toast.text) { [weak self] in
             // The same way back is in the main window for a while. It is only good once.
+            guard !isUsed else { return }
+            isUsed = true
             if self?.toast?.id == toast.id { self?.undo() } else { toast.undo?() }
         }
         return true
