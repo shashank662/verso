@@ -807,7 +807,7 @@ public final class Controller {
         }
     }
 
-    private func backupFailed(_ error: any Error) { store.problem = "Today’s backup didn’t work. \(error.plainReason) Verso tries again tomorrow, or when you restart it." }
+    private func backupFailed(_ error: any Error) { store.problem = "Today’s backup didn’t work. \(error.plainReason)" + (error.isDamage ? "" : " Verso tries again tomorrow, or when you restart it.") }
 
     // MARK: The icon
 

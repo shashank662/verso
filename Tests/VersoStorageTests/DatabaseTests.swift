@@ -216,6 +216,7 @@ final class DatabaseTests: HomeTest {
         for (number, words) in [(ENOSPC, "full"), (EACCES, "can’t write"), (ENOENT, "can’t write"), (EIO, "didn’t answer")] {
             errno = number
             #expect(DatabaseError(file: "could not start the backup").plainReason.contains(words))
+            #expect(POSIXError(.init(rawValue: number)!).plainReason.contains(words))
         }
         #expect(CheckProblem("Too long.").plainReason == "Too long." && CocoaError(.fileWriteOutOfSpace).plainReason.contains("full"))
     }

@@ -72,8 +72,8 @@ public struct DatabaseError: Error, CustomStringConvertible {
 
 extension DatabaseError {
     /// Something with a file went wrong before SQLite had a say. The reason is in `errno`.
-    init(file message: String) {
-        let code = switch errno {
+    init(file message: String, _ number: Int32 = errno) {
+        let code = switch number {
         case ENOSPC, EDQUOT: SQLITE_FULL
         case EACCES, EPERM, EROFS, ENOENT, ENOTDIR: SQLITE_CANTOPEN
         default: SQLITE_IOERR
@@ -100,10 +100,12 @@ extension Error {
     public var knownReason: String? {
         if let problem = self as? CheckProblem { return problem.message }
         if let error = self as? DatabaseError { return error.known }
+        if let error = self as? POSIXError { return DatabaseError(file: "", error.code.rawValue).known }
         return (self as? CocoaError).map { $0.code == .fileWriteOutOfSpace ? "Your disk is full. Free up some space." : $0.localizedDescription }
     }
     /// The same, with the code when there is nothing better, for whoever asks for help.
-    public var plainReason: String { knownReason ?? "Something is wrong with the data. (Code \((self as? DatabaseError)?.code ?? Int32((self as NSError).code)))" }
+    public var plainReason: String { knownReason ?? "Something went wrong. (Code \((self as? DatabaseError)?.code ?? Int32((self as NSError).code)))" }
+    package var isDamage: Bool { (self as? DatabaseError)?.isCorruption == true }
     /// It may well work the next time.
     var isPassing: Bool {
         guard let error = self as? DatabaseError, !error.isPlain else { return false }
