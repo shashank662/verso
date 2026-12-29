@@ -81,6 +81,7 @@ struct PhoneAccessTests {
     }
 
     private final class LockedSecrets: Secrets {
+        func entry(for watch: Int) -> SecretEntry?? { nil }
         func headers(for watch: Int, at address: String) -> [String: String]? { nil }
         func replace(_ old: [String: String], with headers: [String: String], for watch: Int, at address: String) -> Bool { false }
         func set(_ headers: [String: String], for watch: Int, at address: String) -> Bool { false }
@@ -301,6 +302,7 @@ struct PushoverTests {
     @Test @MainActor func needsNothingFromTheMainThread() throws {
         let server = try TestServer { _ in Reply(body: Data(#"{"status":1}"#.utf8), pause: 0.1) }, line = Pushover(address: server.url()), group = DispatchGroup(), outcome = Mutex<PhoneOutcome?>(nil)
         final class SlowSecrets: Secrets {
+            func entry(for watch: Int) -> SecretEntry?? { nil }
             func headers(for watch: Int, at address: String) -> [String: String]? {
                 Thread.sleep(forTimeInterval: 0.05)
                 return ["user": access.user, "token": access.token, "key": access.key]

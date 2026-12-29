@@ -194,7 +194,7 @@ final class Wardrobe {
                 controller.faceIcon(animated: false)
                 useIconAccent(nil)
                 arrive(nil)
-                controller.say(SpeechNote(title: "Your icon couldn’t be opened", text: "Its file may be damaged, so I’m standing in for it.", lasts: 6))
+                controller.say(SpeechNote(title: "Your icon couldn’t be opened", text: FileManager.default.fileExists(atPath: url.path) ? "Its file may be damaged, so I’m standing in for it." : "It isn’t on this Mac, so I’m standing in for it. Add it again in Settings.", lasts: 6))
                 return
             }
             iconWindow.icon.show(loaded.frames, isResting: loaded.isResting, outfit: dressed)

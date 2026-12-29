@@ -50,6 +50,7 @@ extension Store {
 
 /// A Keychain that can say no.
 final class FussySecrets: Secrets, @unchecked Sendable {
+    func entry(for watch: Int) -> SecretEntry?? { isLocked ? nil : memory.entry(for: watch) }
     private let memory = MemorySecrets()
     var refuses = false
     var isLocked = false

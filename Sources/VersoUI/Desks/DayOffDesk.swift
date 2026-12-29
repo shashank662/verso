@@ -12,8 +12,6 @@ import VersoCore
         var expired = false
     }
     private static let key = "calendar.portal"
-    /// Watch ids start at one. Zero belongs to the iPhone.
-    nonisolated static let secret = -1
     private let store: Store, prefs: Preferences, secrets: any Secrets
     @ObservationIgnored var source: (any DayOffSource)?
     @ObservationIgnored var tell: (String) -> Void = { _ in }
@@ -115,7 +113,7 @@ import VersoCore
                 if signingIn { session = nil }
                 else {
                     guard let saved = await Task.detached(priority: .utility, operation: { [secrets] in
-                        secrets.headers(for: Self.secret, at: company.absoluteString)
+                        secrets.headers(for: SecretNumber.daysOff, at: company.absoluteString)
                     }).value else { throw PortalProblem.unavailable }
                     guard !saved.isEmpty else { throw PortalProblem.expired }
                     guard isHere(), working(clock()) else { throw PortalProblem.cancelled }
@@ -180,7 +178,7 @@ import VersoCore
     }
 
     @concurrent nonisolated private func keep(_ session: [String: String], at address: String) async -> Bool {
-        secrets.set(session, for: Self.secret, at: address)
+        secrets.set(session, for: SecretNumber.daysOff, at: address)
     }
 
     func finished() async { await work?.value }

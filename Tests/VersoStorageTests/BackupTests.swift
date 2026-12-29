@@ -45,7 +45,7 @@ final class BackupTests: HomeTest {
     @Test func everythingComesBackOnANewMac() async throws {
         let (watch, store) = try await fill()
         let made = try Backup.make(of: home, all, secrets: secrets, key: key, to: file)
-        #expect(made.ideas == 1 && made.reminders == 1 && store.problem == nil)
+        #expect(made.manifest.ideas == 1 && made.manifest.reminders == 1 && made.leftOut.isEmpty && store.problem == nil)
         #expect(try Backup.look(at: file, key: key).parts == all)
         let raw = try Data(contentsOf: file)
         for word in ["Buy seeds", "made-up-one", "a voice", "gitlab.example.com", "Robin"] { #expect(raw.range(of: Data(word.utf8)) == nil, "\(word) can’t be read") }
@@ -58,7 +58,7 @@ final class BackupTests: HomeTest {
         #expect(back.ideas.map(\.body) == ["Buy seeds"] && back.reminders.map(\.title) == ["Call Anna"] && back.setting("look.theme") == "flexoki" && back.watches.map(\.name) == ["Build"])
         #expect(try await Clips(home: new).list().map(\.text) == ["A copy"])
         for (path, words) in [("Notebook/11111111-1111-1111-1111-111111111111", "a picture"), ("Voice/note.m4a", "a voice"), ("Icon/idle.png", "a figure"), ("Characters/Robin/sheets/idle.png", "a sheet")] { #expect(text(path, in: new) == words) }
-        #expect(Restore.bringSignIns(new, to: chain) && !Restore.isWaiting(new))
+        #expect(Restore.bringSignIns(new, to: chain) == .done && !Restore.owesSignIns(new))
         #expect(chain.headers(for: watch, at: "https://gitlab.example.com/api") == ["PRIVATE-TOKEN": "made-up-one"] && chain.headers(for: watch, at: "https://elsewhere.example.com") == [:])
         #expect(chain.headers(for: 0, at: Pushover.address) == ["user": "made-up-two"])
         #expect(!FileManager.default.fileExists(atPath: new.root.appending(path: "Restoring").path))
@@ -82,11 +82,11 @@ final class BackupTests: HomeTest {
         try put("my voice", "Voice/mine.m4a", in: other)
         try Restore.prepare(file, key: BackupKey(code), for: other, secrets: chain)
         try Restore.finish(other)
-        #expect(try Store(home: other).ideas.map(\.body) == ["Buy seeds"] && text("Voice/mine.m4a", in: other) == "my voice")
+        #expect(try Store(home: other).ideas.map(\.body) == ["Buy seeds"])
         let folder = try #require(try FileManager.default.contentsOfDirectory(atPath: other.root.path).first { $0.hasPrefix("Before restore") })
         let kept = Home(root: other.root.appending(path: folder, directoryHint: .isDirectory))
         #expect(try Store(home: kept).ideas.map(\.body) == ["Older words"])
-        #expect(Restore.bringSignIns(other, to: chain))
+        #expect(Restore.bringSignIns(other, to: chain) == .done)
         // Watch 1 is another one now. Watches 2 and 3 are gone.
         #expect((1...3).allSatisfy { chain.headers(for: $0, at: "https://old.example.com") == [:] } && chain.headers(for: 1, at: "https://gitlab.example.com") == ["PRIVATE-TOKEN": "made-up-one"])
     }
@@ -111,8 +111,10 @@ final class BackupTests: HomeTest {
                 if files.fileExists(atPath: other.root.appending(path: "Restoring/" + place).path) { moves.append(("Restoring/" + place, place)) }
             }
             for (from, to) in moves.prefix(step) { try files.moveItem(at: other.root.appending(path: from), to: other.root.appending(path: to)) }
-            try Restore.finish(other)
-            try Restore.finish(other)
+            // The first thing a start does, before it looks for a restore.
+            try other.prepare()
+            #expect(try Restore.finish(other) == (step < moves.count), "after \(step) moves")
+            #expect(try !Restore.finish(other))
             #expect(try Store(home: other).ideas.map(\.body) == ["Buy seeds"] && text("Voice/note.m4a", in: other) == "a voice" && text("Voice/old.m4a", in: other) == nil, "after \(step) moves")
             #expect(text(name + "/Voice/old.m4a", in: other) == "old voice")
             #expect(try Store(home: Home(root: other.root.appending(path: name, directoryHint: .isDirectory))).ideas.map(\.body) == ["Older words"], "after \(step) moves")
@@ -160,14 +162,14 @@ final class BackupTests: HomeTest {
         try Backup.make(of: home, all, secrets: secrets, key: key, to: file)
         let other = try newHome(), chain = MemorySecrets()
         try Restore.prepare(file, key: BackupKey(code), for: other, secrets: chain); try Restore.finish(other)
-        #expect(!Restore.bringSignIns(other, to: Locked()) && Restore.isWaiting(other), "the next start tries again")
+        #expect(Restore.bringSignIns(other, to: Locked()) == .later && Restore.owesSignIns(other) && !Restore.isWaiting(other), "it is tried again")
         // Whatever is written meanwhile stays, also the part that is only in the log of the database.
         let running = try Store(home: other)
         running.addIdea("New words")
         try put("{}", "lock.json", in: other)
         try Restore.finish(other)
         #expect(text("lock.json", in: other) == "{}")
-        #expect(try Store(home: other).ideas.count == 2 && running.problem == nil && Restore.bringSignIns(other, to: chain))
+        #expect(try Store(home: other).ideas.count == 2 && running.problem == nil && Restore.bringSignIns(other, to: chain) == .done)
     }
 
     /// An encrypted folder: its backup can be brought back anywhere, and over an encrypted one nothing stays that has lost its key.
@@ -190,20 +192,156 @@ final class BackupTests: HomeTest {
         #expect(["lock.json", "Voice/note.m4a", "Clipboard/clips.sqlite", "verso.sqlite"].allSatisfy { text(before + "/" + $0, in: home) != nil })
     }
 
+    private func day(_ number: Int) -> Date { Calendar.current.date(byAdding: .day, value: number, to: Calendar.current.startOfDay(for: .now))! }
+    private func safe() throws -> URL { let folder = home.root.appending(path: "Safe", directoryHint: .isDirectory); try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true); return folder }
+    private func names(_ folder: URL) throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() }
+
     @Test func threeAreKept() async throws {
         _ = try await fill()
-        let folder = home.root.appending(path: "Safe", directoryHint: .isDirectory), other = BackupKey(.new()), calendar = Calendar.current
-        #expect(throws: BackupFolder.Missing.self) { _ = try BackupFolder.save(self.home, [], secrets: self.secrets, key: self.key, to: folder) }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let mine = BackupKey.Kept(key: key, mark: "AAAAAA")
+        #expect(throws: BackupFolder.Missing.self) { _ = try BackupFolder.save(self.home, [], secrets: self.secrets, key: mine, to: self.home.root.appending(path: "Safe")) }
+        let folder = try safe()
         try put("mine", "Safe/Verso 2020-01-01.versobackup", in: home)
-        let start = calendar.startOfDay(for: .now)
-        func day(_ number: Int) -> Date { calendar.date(byAdding: .day, value: number, to: start)! }
-        for number in 0..<5 { _ = try BackupFolder.save(home, [], secrets: secrets, key: key, to: folder, now: day(number)) }
-        let last = try BackupFolder.save(home, all, secrets: secrets, key: key, to: folder, now: day(4)), theirs = try BackupFolder.save(home, [], secrets: secrets, key: other, to: folder, now: day(4))
-        #expect(theirs.url.lastPathComponent.hasSuffix("(2).versobackup") && last.size > 1000)
-        #expect(try Backup.look(at: last.url, key: key).parts == all, "the second one of a day replaces the first")
-        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
-        #expect(names.count == 5 && !names.contains { $0.hasSuffix(".partial") } && text("Safe/Verso 2020-01-01.versobackup", in: home) == "mine")
+        // Another Mac with the same code, and what was left of attempts that were cut short.
+        let theirs = BackupKey.Kept(key: key, mark: "BBBBBB")
+        for number in 0..<2 { _ = try BackupFolder.save(home, [], secrets: secrets, key: theirs, to: folder, now: day(number)) }
+        // A clock that was ahead for a while.
+        for number in 400..<403 { _ = try BackupFolder.save(home, [], secrets: secrets, key: mine, to: folder, now: day(number)) }
+        for mark in ["AAAAAA", "BBBBBB", "CCCCCC"] { try put("half", "Safe/.Verso \(mark).partial", in: home) }
+        try FileManager.default.setAttributes([.modificationDate: day(-20)], ofItemAtPath: folder.appending(path: ".Verso CCCCCC.partial").path)
+        for number in 0..<5 { _ = try BackupFolder.save(home, [], secrets: secrets, key: mine, to: folder, now: day(number)) }
+        let last = try BackupFolder.save(home, all, secrets: secrets, key: mine, to: folder, now: day(4))
+        #expect(last.size > 1000)
+        let found = try names(folder), text = { (number: Int) in Due(self.day(number), hasTime: false, calendar: .current).text }
+        #expect(found.filter { $0.contains("AAAAAA") } == (2...4).map { "Verso \(text($0)) AAAAAA.versobackup" })
+        #expect(found.filter { $0.contains("BBBBBB") && !$0.hasPrefix(".") }.count == 2, "nobody else’s are touched")
+        #expect(found.filter { $0.hasPrefix(".") } == [".Verso BBBBBB.partial"], "it may be writing right now")
+        #expect(found.contains("Verso 2020-01-01.versobackup"))
+        #expect(try Backup.look(at: folder.appending(path: "Verso \(text(4)) AAAAAA.versobackup"), key: key).parts == all, "the second one of a day replaces the first")
+    }
+
+    /// Going back to an older one must not cost anybody the newest.
+    @Test func anOlderBackupLeavesTheNewestAlone() async throws {
+        let (_, store) = try await fill(), folder = try safe()
+        #expect(BackupKey.keep(key, in: secrets))
+        let first = try #require(BackupKey.kept(in: secrets) ?? nil)
+        _ = try BackupFolder.save(home, all, secrets: secrets, key: first, to: folder, now: day(-1))
+        let older = try #require(try names(folder).first)
+        store.addIdea("The newest")
+        _ = try BackupFolder.save(home, all, secrets: secrets, key: first, to: folder, now: day(0))
+        let new = try newHome()
+        try Restore.prepare(folder.appending(path: older), key: key, for: new, secrets: secrets)
+        try Restore.finish(new)
+        #expect(Restore.bringSignIns(new, to: secrets) == .done)
+        let second = try #require(BackupKey.kept(in: secrets) ?? nil)
+        #expect(second.key == first.key && second.mark != first.mark)
+        _ = try BackupFolder.save(new, all, secrets: secrets, key: second, to: folder, now: day(0))
+        #expect(try names(folder).count == 3)
+        #expect(try names(folder).contains { try Backup.look(at: folder.appending(path: $0), key: key).ideas == 2 })
+    }
+
+    /// Damaged in the middle, where opening it doesn't show.
+    private func damage(_ url: URL) throws {
+        let file = try FileHandle(forUpdating: url), size = try file.seekToEnd()
+        for page in stride(from: UInt64(4096), to: size, by: 4096) { try file.seek(toOffset: page); try file.write(contentsOf: Data(repeating: 0xEE, count: 4096)) }
+        try file.close()
+    }
+
+    @Test func nothingDamagedCountsAsABackup() async throws {
+        _ = try await fill()
+        let folder = try safe(), kept = BackupKey.Kept(key: key, mark: "AAAAAA")
+        try damage(home.clips.appending(path: "clips.sqlite"))
+        try put("a copied picture", "Clipboard/Pictures/one", in: home)
+        let made = try BackupFolder.save(home, all, secrets: secrets, key: kept, to: folder)
+        #expect(made.leftOut == ["the clipboard"])
+        let new = try newHome()
+        try Restore.prepare(folder.appending(path: try #require(names(folder).first)), key: key, for: new, secrets: MemorySecrets())
+        try Restore.finish(new)
+        #expect(try Store(home: new).ideas.count == 1 && !FileManager.default.fileExists(atPath: new.clips.path), "the rest can be brought back")
+        try damage(home.database)
+        #expect(throws: DatabaseError.self) { _ = try BackupFolder.save(self.home, self.all, secrets: self.secrets, key: kept, to: folder, now: self.day(1)) }
+        #expect(try names(folder).count == 1, "and the good one stays")
+    }
+
+    @Test func whatCantBeReadIsSaid() async throws {
+        _ = try await fill()
+        let files = FileManager.default, voice = home.voice
+        try files.setAttributes([.posixPermissions: 0], ofItemAtPath: voice.appending(path: "note.m4a").path)
+        try? files.removeItem(at: file)
+        #expect(try Backup.make(of: home, all, secrets: secrets, key: key, to: file).leftOut == ["one file"])
+        try files.setAttributes([.posixPermissions: 0], ofItemAtPath: voice.path)
+        defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: voice.path) }
+        try files.removeItem(at: file)
+        #expect(throws: CheckProblem.self) { try Backup.make(of: self.home, self.all, secrets: self.secrets, key: self.key, to: self.file) }
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: voice.path)
+        // Characters on another disk.
+        let disk = home.root.appending(path: "Disk")
+        try files.moveItem(at: home.characters, to: disk)
+        try files.createSymbolicLink(at: home.characters, withDestinationURL: disk)
+        try Backup.make(of: home, [.characters], secrets: secrets, key: key, to: file)
+        let room = home.root.appending(path: "Look")
+        _ = try Backup.unpack(file, key: key, into: room)
+        #expect(files.fileExists(atPath: room.appending(path: "Characters/Robin/sheets/idle.png").path))
+        try files.removeItem(at: disk); try files.removeItem(at: file)
+        #expect(try Backup.make(of: home, [.characters], secrets: secrets, key: key, to: file).leftOut == ["the folder Characters"])
+    }
+
+    /// What the backup knows nothing of must neither be cleared away later nor come back as something new.
+    @Test func leftoversGoWithTheOldData() async throws {
+        let known = "known.m4a"
+        do { let store = try openStore(); store.addIdea("Plain"); try store.db.run("UPDATE ideas SET audio_file = ?", known) }
+        try Backup.make(of: home, [], secrets: secrets, key: key, to: file)
+        let other = try newHome()
+        try fillOld(other, MemorySecrets())
+        try put("old picture", "Notebook/22222222-2222-2222-2222-222222222222", in: other)
+        try put("old daily copy", "Backups/verso-2026-12-01.sqlite", in: other)
+        try put("no longer known", "Voice/old.m4a", in: other)
+        try put("still known", "Voice/known.m4a", in: other)
+        try Restore.prepare(file, key: key, for: other, secrets: MemorySecrets())
+        try Restore.finish(other)
+        let before = try #require(try FileManager.default.contentsOfDirectory(atPath: other.root.path).first { $0.hasPrefix("Before restore") })
+        for path in ["Notebook/22222222-2222-2222-2222-222222222222", "Backups/verso-2026-12-01.sqlite", "Voice/old.m4a"] { #expect(text(path, in: other) == nil && text(before + "/" + path, in: other) != nil, "\(path)") }
+        #expect(text("Voice/known.m4a", in: other) == "still known", "its idea is in the backup")
+    }
+
+    /// The Keychain stays locked for a while, and somebody goes on working meanwhile.
+    @Test func newerTokensWin() async throws {
+        let (watch, _) = try await fill()
+        try Backup.make(of: home, all, secrets: secrets, key: key, to: file)
+        let other = try newHome(), chain = MemorySecrets()
+        try fillOld(other, chain)
+        try Restore.prepare(file, key: key, for: other, secrets: chain)
+        try Restore.finish(other)
+        do {
+            let store = try Store(home: other), id = try #require(store.addWatch(name: "New", source: .gitlab(server: "https://new.example.com"), rule: .everything, headerVersion: 1))
+            #expect(id == 2, "a number the old data has used too")
+            chain.set(["PRIVATE-TOKEN": "brand-new"], for: id, at: "https://new.example.com")
+            var one = try #require(store.watches.first { $0.id == watch })
+            one.headerVersion += 1
+            #expect(store.updateWatch(one))
+            chain.set(["PRIVATE-TOKEN": "entered-again"], for: watch, at: "https://gitlab.example.com")
+        }
+        #expect(throws: CheckProblem.self, "one after the other") { try Restore.prepare(self.file, key: self.key, for: other, secrets: chain) }
+        #expect(Restore.bringSignIns(other, to: chain) == .done)
+        #expect(chain.headers(for: 2, at: "https://new.example.com") == ["PRIVATE-TOKEN": "brand-new"] && chain.headers(for: watch, at: "https://gitlab.example.com") == ["PRIVATE-TOKEN": "entered-again"])
+        #expect(chain.headers(for: 3, at: "https://old.example.com") == [:])
+        #expect(Restore.bringSignIns(other, to: chain) == .nothing)
+    }
+
+    @Test func withoutSignInsNobodyIsSignedOut() async throws {
+        _ = try await fill()
+        try Backup.make(of: home, [], secrets: secrets, key: key, to: file)
+        let other = try newHome(), chain = MemorySecrets()
+        try fillOld(other, chain)
+        try Restore.prepare(file, key: key, for: other, secrets: chain); try Restore.finish(other)
+        #expect(Restore.bringSignIns(other, to: chain) == .done && chain.headers(for: 3, at: "https://old.example.com") != [:])
+        // The key has gone from the Keychain meanwhile.
+        try Restore.prepare(file, key: key, for: other, secrets: chain); try Restore.finish(other)
+        #expect(Restore.bringSignIns(other, to: MemorySecrets()) == .lost && !Restore.owesSignIns(other))
+        // Thought better of it.
+        try Restore.prepare(file, key: key, for: other, secrets: chain)
+        try Restore.forget(other, chain)
+        #expect(chain.entry(for: SecretNumber.restored) == .some(nil) && !Restore.isWaiting(other))
     }
 
     @Test func whenItIsDue() throws {

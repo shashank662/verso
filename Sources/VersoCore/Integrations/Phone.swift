@@ -250,12 +250,12 @@ public enum PhoneKeys: Hashable, Sendable {
 /// It lives next to the headers of the watches. Those are numbered from 1, which leaves 0 for this.
 extension Secrets {
     public var phone: PhoneKeys {
-        guard let saved = headers(for: 0, at: Pushover.address) else { return .notNow }
+        guard let saved = headers(for: SecretNumber.phone, at: Pushover.address) else { return .notNow }
         return PhoneAccess(user: saved["user"] ?? "", token: saved["token"] ?? "", key: saved["key"] ?? "").map(PhoneKeys.ready) ?? .missing
     }
 
     /// nil forgets it. Returns false when that didn't work.
     @discardableResult public func setPhone(_ access: PhoneAccess?) -> Bool {
-        set(access.map { ["user": $0.user, "token": $0.token, "key": $0.key] } ?? [:], for: 0, at: Pushover.address)
+        set(access.map { ["user": $0.user, "token": $0.token, "key": $0.key] } ?? [:], for: SecretNumber.phone, at: Pushover.address)
     }
 }

@@ -2,6 +2,13 @@ import Darwin
 import Foundation
 import Synchronization
 
+/// Watches are numbered from one. The other entries are not about a watch.
+public enum SecretNumber {
+    public static let phone = 0, daysOff = -1
+    /// What backups are made with, and what the one was made with that is being brought back.
+    static let backup = -2, restored = -3
+}
+
 /// Request headers often carry access tokens, so their values live in the Keychain and never in the database or its backups.
 ///
 /// Each entry remembers the server it was meant for. If the database and the Keychain ever disagree, because one of them
@@ -16,11 +23,6 @@ public protocol Secrets: AnyObject, Sendable {
     func replace(_ old: [String: String], with headers: [String: String], for watch: Int, at address: String) -> Bool
     /// The whole entry with the server it belongs to, for a backup. nil when the Keychain can't say right now.
     func entry(for watch: Int) -> SecretEntry??
-}
-
-extension Secrets {
-    /// A stand-in that has nothing to keep.
-    public func entry(for watch: Int) -> SecretEntry?? { .some(nil) }
 }
 
 public struct SecretEntry: Codable, Hashable, Sendable {

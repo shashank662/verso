@@ -8,6 +8,8 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
     /// Here early, because macOS hands over a click on a notification as soon as the app has started.
     private lazy var notifier = SystemNotifier()
     private var startsAgain = false
+    /// A backup has just come back.
+    private var hasRestored = false
     private var signals: [any DispatchSourceSignal] = []
 
     /// On a disk image, or in the place where macOS runs a fresh download, start at login would point to something that is gone
@@ -63,15 +65,13 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
     public func applicationWillFinishLaunching(_ notification: Notification) {
         _ = notifier
         // An encrypted folder has to be unlocked first. macOS asks for that only once the app is running.
-        do { try Restore.finish(.standard) } catch { cannotOpen(error) }
-        if (try? Vault.state()) == .off { open() }
+        do { hasRestored = try Restore.finish(.standard) } catch { cannotOpen(error) }
+        // Neither are passwords from a backup brought into the Keychain while the app stands still.
+        if (try? Vault.state()) == .off, !Restore.owesSignIns(.standard) { open() }
     }
 
     private func open() {
-        // Before anything looks for a token. It only takes a moment, and only after a restore.
-        let hasRestored = Restore.isWaiting(.standard), hasSignIns = Restore.bringSignIns(.standard, to: KeychainSecrets())
         do { controller = try Controller(notifier: notifier) } catch { cannotOpen(error) }
-        if hasRestored { controller?.tellAboutRestore(signIns: hasSignIns) }
     }
 
     private func cannotOpen(_ error: any Error) -> Never {
@@ -102,8 +102,11 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
         await Unlocking.run(home)
         var trouble: (any Error)?
         do { try await Unlocking.away { try Vault.settle(home) } } catch { trouble = error }
+        // Before anything looks for a token.
+        let signIns = await Task.detached { Restore.bringSignIns(home, to: KeychainSecrets(home: home)) }.value
         open()
         controller?.start()
+        if hasRestored { controller?.tellAboutRestore(signIns) } else if [.done, .lost].contains(signIns) { controller?.tellAboutSignIns(signIns) }
         if let trouble { controller?.tellAboutConverting(trouble) }
     }
 

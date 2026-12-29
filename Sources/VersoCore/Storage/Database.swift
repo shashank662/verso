@@ -472,6 +472,11 @@ extension Database {
         let code = sqlite3_backup_step(backup, -1)
         sqlite3_backup_finish(backup)
         guard code == SQLITE_DONE else { throw lastError(code) }
+        // A copy of something damaged is no copy.
+        var check: OpaquePointer?
+        defer { sqlite3_finalize(check) }
+        guard sqlite3_prepare_v2(copy, "PRAGMA quick_check(1)", -1, &check, nil) == SQLITE_OK, sqlite3_step(check) == SQLITE_ROW,
+              let verdict = sqlite3_column_text(check, 0), String(cString: verdict) == "ok" else { throw DatabaseError(code: SQLITE_CORRUPT, message: "failed its health check") }
         var size: sqlite3_int64 = 0
         guard let bytes = sqlite3_serialize(copy, "main", &size, 0) else { throw lastError(SQLITE_NOMEM) }
         // Bytes 18 and 19 say whether there is a write-ahead log (2) or none (1). A file on its own has none.

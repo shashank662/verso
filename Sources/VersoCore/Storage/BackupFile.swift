@@ -10,11 +10,11 @@ public struct BackupKey: Sendable, Equatable {
         root = HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: code.secret), info: Data("Verso backup 1".utf8), outputByteCount: 32).withUnsafeBytes { Data($0) }
     }
     /// As it was kept in the Keychain.
-    public init?(kept text: String) {
+    init?(kept text: String) {
         guard let data = Data(base64Encoded: text), data.count == 32 else { return nil }
         root = data
     }
-    public var kept: String { root.base64EncodedString() }
+    var kept: String { root.base64EncodedString() }
 
     /// Tells a wrong code from a damaged file, and gives nothing away.
     var id: Data { Data(HMAC<SHA256>.authenticationCode(for: Data("Verso backup id 1".utf8), using: SymmetricKey(data: root))).prefix(8) }
@@ -22,6 +22,25 @@ public struct BackupKey: Sendable, Equatable {
     /// Every file has a key of its own, so its pieces can simply be counted.
     func key(for salt: Data) -> SymmetricKey {
         HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: root), salt: salt, info: Data("Verso backup file 1".utf8), outputByteCount: 32)
+    }
+}
+
+extension BackupKey {
+    /// As it lies in the Keychain. The mark is in the names of the files made with it.
+    public struct Kept: Sendable, Equatable { public let key: BackupKey; let mark: String }
+    private static let address = "local.verso.backup"
+
+    /// `.some(nil)` when there is none, nil when the Keychain can't say right now.
+    public static func kept(in secrets: any Secrets) -> Kept?? { kept(SecretNumber.backup, in: secrets) }
+    static func kept(_ number: Int, in secrets: any Secrets) -> Kept?? {
+        guard let found = secrets.headers(for: number, at: address) else { return nil }
+        guard let key = found["key"].flatMap(BackupKey.init(kept:)), let mark = found["mark"], mark.wholeMatch(of: /[0-9A-F]{6}/) != nil else { return .some(nil) }
+        return .some(Kept(key: key, mark: mark))
+    }
+    /// It gets a mark nobody has used.
+    public static func keep(_ key: BackupKey?, in secrets: any Secrets) -> Bool { keep(key, SecretNumber.backup, in: secrets) }
+    static func keep(_ key: BackupKey?, _ number: Int, in secrets: any Secrets) -> Bool {
+        secrets.set(key.map { ["key": $0.kept, "mark": String(UUID().uuidString.prefix(6))] } ?? [:], for: number, at: address)
     }
 }
 

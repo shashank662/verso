@@ -81,6 +81,13 @@ extension Drive {
         let file = safe.appending(path: names()[0])
         model.store.addIdea("Written later")
         answer = file
+        let other = safe.appending(path: "Not one.versobackup")
+        try Data("something else".utf8).write(to: other)
+        desk.open(file); desk.open(other)
+        await eventually("only the file chosen last counts") { desk.found == nil && desk.restoreProblem == "That isn’t a backup of Verso." }
+        try files.removeItem(at: other)
+        desk.open(other)
+        await eventually("and one that is gone is called so") { desk.found == nil && desk.restoreProblem?.contains("can’t open") == true }
         await hands.click("Choose…", role: "AXButton")
         await eventually("this Mac knows the code") { desk.found?.manifest?.ideas == 1 }
         await hands.click("Restore and restart", role: "AXButton")
@@ -90,6 +97,7 @@ extension Drive {
         await eventually("and can still be called off") { !Restore.isWaiting(home) && !files.fileExists(atPath: home.root.appending(path: "Restoring").path) }
 
         // On a Mac that has never seen it.
+        expect((model.engine.secrets.entry(for: SecretNumber.restored) ?? nil) == nil, "with nothing left in the Keychain")
         await hands.click("Turn off…", role: "AXButton")
         await hands.click("Turn off", role: "AXButton")
         await eventually("backups are off") { !desk.isOn }
@@ -109,7 +117,7 @@ extension Drive {
         try Restore.finish(home)
         let store = try Store(home: home)
         expect(store.ideas.map(\.body) == ["Water the plants"], "and then everything is as it was")
-        expect(Restore.bringSignIns(home, to: model.engine.secrets) && Restore.key(in: model.engine.secrets) == .some(code.map { BackupKey($0) }), "with the code that is on paper")
+        expect(Restore.bringSignIns(home, to: model.engine.secrets) == .done && (BackupKey.kept(in: model.engine.secrets) ?? nil)?.key == code.map { BackupKey($0) }, "with the code that is on paper")
         store.db.close()
     }
 }

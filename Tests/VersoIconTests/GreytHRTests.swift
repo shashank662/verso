@@ -120,12 +120,13 @@ struct GreytHRTests {
         desk.input = "acme"
         try store.db.run("PRAGMA query_only = 1")
         desk.connect(); await desk.finished()
-        let missing = secrets.headers(for: DayOffDesk.secret, at: "https://acme.greythr.com")?.isEmpty == true
+        let missing = secrets.headers(for: SecretNumber.daysOff, at: "https://acme.greythr.com")?.isEmpty == true
         #expect(missing && !desk.connected && desk.input == "acme" && !desk.message.isEmpty)
     }
 
     @Test func lockedWhileSavingAnExistingSignIn() async throws {
         final class Saving: Secrets, Sendable {
+            func entry(for watch: Int) -> SecretEntry?? { nil }
             let writes = Mutex(0), hold = DispatchSemaphore(value: 0)
             func headers(for watch: Int, at address: String) -> [String: String]? { [:] }
             func replace(_ old: [String: String], with headers: [String: String], for watch: Int, at address: String) -> Bool { false }
@@ -165,7 +166,7 @@ struct GreytHRTests {
         desk.connect(); desk.connect(); await desk.finished()
         #expect(portal.reads == 1 && told == 1 && prefs.calendarChoices.daysOff == [holiday])
         let here = "https://acme.greythr.com"
-        let scoped = secrets.headers(for: DayOffDesk.secret, at: here)?.isEmpty == false && secrets.headers(for: DayOffDesk.secret, at: "https://other.greythr.com")?.isEmpty == true
+        let scoped = secrets.headers(for: SecretNumber.daysOff, at: here)?.isEmpty == false && secrets.headers(for: SecretNumber.daysOff, at: "https://other.greythr.com")?.isEmpty == true
         #expect(scoped)
         let privateData = try Data(contentsOf: home.database).range(of: Data("simulation".utf8))
         #expect(privateData == nil)
@@ -191,7 +192,7 @@ struct GreytHRTests {
         desk.connect(); await desk.finished()
         #expect(!prefs.calendarChoices.daysOff.isEmpty)
         desk.disconnect(); await desk.finished()
-        let gone = secrets.headers(for: DayOffDesk.secret, at: here)?.isEmpty == true
+        let gone = secrets.headers(for: SecretNumber.daysOff, at: here)?.isEmpty == true
         #expect(gone && !desk.connected && prefs.calendarChoices.daysOff.isEmpty)
     }
 

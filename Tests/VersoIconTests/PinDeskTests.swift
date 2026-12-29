@@ -5,6 +5,7 @@ import Testing
 @testable import VersoUI
 
 private final class WatchingSecrets: Secrets, Sendable {
+    func entry(for watch: Int) -> SecretEntry?? { nil }
     let inner = MemorySecrets(), onMain = Mutex(0)
     let reading = Mutex(false), hold = DispatchSemaphore(value: 0)
     let slow: Bool

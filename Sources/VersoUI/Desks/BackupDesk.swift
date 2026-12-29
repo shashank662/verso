@@ -6,7 +6,7 @@ import VersoCore
 @MainActor @Observable final class BackupDesk {
     private struct Choice: Codable {
         var often: String, folder: String, parts: Backup.Parts, since: Date
-        var last: Date?, size: Int?, mentioned: Date?
+        var last: Date?, size: Int?, leftOut: [String]?, mentioned: Date?
     }
     /// Somebody has chosen a file and is on the way to bringing it back.
     struct Found {
@@ -29,6 +29,8 @@ import VersoCore
 
     private(set) var found: Found?
     private(set) var isLooking = false
+    @ObservationIgnored private var looks = 0
+    @ObservationIgnored private var isPreparing = false
     private(set) var restoreProblem: String?
     /// What was typed, also while the window is closed.
     var typed = ""
@@ -59,7 +61,7 @@ import VersoCore
     func turnOn(_ code: RecoveryCode, in folder: URL) -> Bool {
         problem = objection(to: folder)
         guard problem == nil else { return false }
-        guard Restore.keep(BackupKey(code), in: secrets) else { problem = "The code couldn’t be kept in your Keychain. Try again."; return false }
+        guard BackupKey.keep(BackupKey(code), in: secrets) else { problem = "The code couldn’t be kept in your Keychain. Try again."; return false }
         choice = Choice(often: BackupFolder.Often.daily.rawValue, folder: folder.path, parts: Self.usualParts, since: clock())
         run()
         return true
@@ -76,7 +78,7 @@ import VersoCore
     func turnOff() {
         choice = nil
         problem = nil
-        _ = Restore.keep(nil, in: secrets)
+        _ = BackupKey.keep(nil, in: secrets)
     }
 
     func status(_ calendar: Calendar) -> String {
@@ -85,12 +87,27 @@ import VersoCore
         guard let last = choice?.last else { return "No backup yet." }
         let style = Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone), time = last.formatted(style.hour().minute())
         let day = calendar.isDate(last, inSameDayAs: clock()) ? "today at \(time)" : last.formatted(style.day().month(.wide))
-        return "Last one \(day)" + (choice?.size.map { ", \(Int64($0).formatted(.byteCount(style: .file)))" } ?? "") + ". Only your backup code opens it."
+        return "Last one \(day)" + (choice?.size.map { ", \(Int64($0).formatted(.byteCount(style: .file)))" } ?? "") + ". " + ((choice?.leftOut?.formatted(.list(type: .and))).map { "It lacks \($0), which couldn’t be read." } ?? "Only your backup code opens it.")
     }
 
     // MARK: Backing up
 
-    /// Called at every start, at midnight and when the Mac wakes up, so one that was missed is made up for.
+    /// Passwords and tokens from a restore that the Keychain takes only now.
+    @ObservationIgnored var signInsCame: (Restore.Outcome) -> Void = { _ in }
+    @ObservationIgnored private var isBringing = false
+
+    /// Called at every start, at midnight, when the Mac wakes up and when a disk is connected, so one that was missed is made up for.
+    func look() {
+        guard Restore.owesSignIns(store.home) else { runIfDue(); return }
+        guard !isBringing else { return }
+        isBringing = true
+        Task { [home = store.home, secrets] in
+            let outcome = await Task.detached { Restore.bringSignIns(home, to: secrets) }.value
+            isBringing = false
+            if outcome == .done || outcome == .lost { signInsCame(outcome); runIfDue() }
+        }
+    }
+
     func runIfDue() {
         guard let choice, clock() >= rests, often.isDue(after: choice.last, at: clock(), store.calendar) else { return }
         run(byHand: false)
@@ -104,7 +121,7 @@ import VersoCore
         let home = store.home, secrets = secrets, now = clock(), calendar = store.calendar
         work = Task.detached(priority: byHand ? .userInitiated : .background) { [weak self] in
             let result = Result {
-                guard let key = Restore.key(in: secrets) else { throw CheckProblem("The Keychain is locked. Verso tries again later.") }
+                guard !Restore.owesSignIns(home), let key = BackupKey.kept(in: secrets) else { throw CheckProblem("The Keychain is locked. Verso tries again later.") }
                 guard let key else { throw CheckProblem("The backup code is gone from your Keychain. Turn backups off and on again for a new one.") }
                 return try BackupFolder.save(home, choice.parts, secrets: secrets, key: key, to: folder, now: now, calendar: calendar)
             }
@@ -112,19 +129,19 @@ import VersoCore
         }
     }
 
-    private func ended(_ result: Result<BackupFolder.Made, any Error>, at now: Date, in folder: URL, _ started: Date) {
+    private func ended(_ result: Result<Backup.Made, any Error>, at now: Date, in folder: URL, _ started: Date) {
         isBusy = false
         // Turned off, or sent somewhere else meanwhile.
         guard var choice else { return }
         guard choice.since == started, choice.folder == folder.path else { run(byHand: false); return }
         switch result {
         case .success(let made):
-            (choice.last, choice.size, choice.mentioned) = (now, made.size, nil)
+            (choice.last, choice.size, choice.leftOut, choice.mentioned) = (now, made.size, made.leftOut.isEmpty ? nil : made.leftOut, nil)
             self.choice = choice
             rests = .distantPast
         case .failure(let error):
             let isMissing = error is BackupFolder.Missing
-            problem = isMissing ? "The folder “\(folder.lastPathComponent)” isn’t there right now. Verso tries again when it is." : "That didn’t work. \(error.plainReason)"
+            problem = isMissing ? "The folder “\(folder.lastPathComponent)” isn’t there right now. Verso looks again when a disk is connected or your Mac wakes up." : "That didn’t work. \(error.plainReason)"
             if !isMissing { rests = now.addingTimeInterval(6 * 3600) }
             // A disk is often left at home for a day. A week is worth a word.
             let isLate = now.timeIntervalSince(choice.last ?? choice.since) > 7 * 86_400
@@ -145,22 +162,26 @@ import VersoCore
     var isRestoring: Bool { access(keyPath: \.isRestoring); return Restore.isWaiting(store.home) }
 
     func open(_ file: URL) {
+        guard !isPreparing, !isRestoring else { return }
         typed = ""
         restoreProblem = nil
         found = Found(file: file)
         // On the Mac that made it nobody has to look for the paper.
-        look { [secrets] in Restore.key(in: secrets) ?? nil }
+        look { [secrets] in (BackupKey.kept(in: secrets) ?? nil)?.key }
     }
 
     func enter() {
+        guard !isLooking else { return }
         guard let code = RecoveryCode(typed) else { restoreProblem = "That isn’t a whole backup code. Check it letter by letter."; return }
         look { BackupKey(code) }
     }
 
-    func cancel() { guard !isLooking else { return }; (found, restoreProblem, typed) = (nil, nil, "") }
+    func cancel() { looks += 1; (isLooking, found, restoreProblem, typed) = (false, nil, nil, "") }
 
     private func look(_ key: @escaping @Sendable () -> BackupKey?) {
-        guard let file = found?.file, !isLooking else { return }
+        guard let file = found?.file else { return }
+        looks += 1
+        let number = looks
         let isFirst = typed.isEmpty
         (isLooking, restoreProblem) = (true, nil)
         Task {
@@ -168,24 +189,26 @@ import VersoCore
                 guard let key = key() else { _ = try Backup.look(at: file, key: BackupKey(.new())); throw BackupProblem.wrongCode }
                 return (key, try Backup.look(at: file, key: key))
             } }.value
+            // Another one was chosen meanwhile.
+            guard found?.file == file, looks == number else { return }
             isLooking = false
             switch result {
             case .success((let key, let manifest)): found = Found(file: file, key: key, manifest: manifest)
             // Nobody has entered anything yet.
             case .failure(BackupProblem.wrongCode) where isFirst: break
-            case .failure(let error): restoreProblem = Self.words(error); if error as? BackupProblem != .wrongCode { found = nil }
+            case .failure(let error): restoreProblem = error is BackupProblem ? Self.words(error) : "Verso can’t open “\(file.lastPathComponent)”. Check that it is still there and that you may read it."; if error as? BackupProblem != .wrongCode { found = nil }
             }
         }
     }
 
     /// Unpacks and checks everything. `restart` is called once it is ready.
     func restore(_ restart: @escaping () -> Void) {
-        guard let found, let key = found.key, !isLooking, !isBusy else { return }
-        (isLooking, restoreProblem) = (true, nil)
+        guard let found, let key = found.key, !isLooking, !isBusy, !isRestoring else { return }
+        (isLooking, isPreparing, restoreProblem) = (true, true, nil)
         let home = store.home, secrets = secrets, now = clock()
         Task {
             let result = await Task.detached { Result { try Restore.prepare(found.file, key: key, for: home, secrets: secrets, now: now) } }.value
-            isLooking = false
+            (isLooking, isPreparing) = (false, false)
             withMutation(keyPath: \.isRestoring) {}
             switch result {
             case .success: (self.found, typed) = (nil, ""); restart()
@@ -195,7 +218,7 @@ import VersoCore
     }
 
     func dontRestore() {
-        do { try withMutation(keyPath: \.isRestoring) { try Restore.forget(store.home) } } catch { restoreProblem = "That didn’t work. \(error.plainReason)" }
+        do { try withMutation(keyPath: \.isRestoring) { try Restore.forget(store.home, secrets) } } catch { restoreProblem = "That didn’t work. \(error.plainReason)" }
     }
 
     static func words(_ error: any Error) -> String {

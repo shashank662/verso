@@ -276,6 +276,7 @@ public final class Controller {
         icon.makeMenu = { [weak self] in self?.resumeIfNeeded(); self?.lockScreen.check(); return self?.menu() ?? NSMenu() }
 
         model.ask.answered = { [weak self] in self?.tell($1, in: $0) }
+        model.backups.signInsCame = { [weak self] in self?.tellAboutSignIns($0) }
         model.actions = AppActions(
             // Only automatic retries should be quiet. A second press deserves a fresh answer.
             featureChanged: { [weak self] in self?.featureChanged($0, on: $1) },
@@ -711,6 +712,7 @@ public final class Controller {
         }
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.willSleepNotification]) { $0.sleep() }
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.didWakeNotification]) { $0.wake() }
+        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.didMountNotification]) { if !$0.isCareful { $0.model.backups.look() } }
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.accessibilityDisplayOptionsDidChangeNotification]) { $0.displayOptionsChanged() }
         on(.default, [.NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification]) { $0.powerChanged() }
         // Moving the Liquid Glass slider in System Settings changes an open window right away.
@@ -795,7 +797,7 @@ public final class Controller {
 
     private func tidyOncePerDay() {
         // Not once a day: its folder may only be there later.
-        model.backups.runIfDue()
+        if !isCareful { model.backups.look() }
         let now = Date.now, calendar = store.calendar
         let day = Due(now, hasTime: false, calendar: calendar).text
         guard day != lastTidyDay else { return }
@@ -1548,8 +1550,14 @@ public final class Controller {
         say(SpeechNote(title: words.title, text: words.text, mood: .warn))
     }
 
-    func tellAboutRestore(signIns: Bool) {
-        say(SpeechNote(title: "Your backup is back", text: signIns ? "What was here before is in Verso’s folder, under “Before restore”." : "Your passwords and tokens follow the next time Verso starts, because the Keychain is locked.", mood: signIns ? .good : .warn))
+    func tellAboutRestore(_ signIns: Restore.Outcome) {
+        guard signIns != .lost else { tellAboutSignIns(.lost); return }
+        say(SpeechNote(title: "Your backup is back", text: "What was here before is in Verso’s folder, under “Before restore”." + (signIns == .later ? " Your passwords and tokens follow once the Keychain is unlocked." : ""), mood: .good))
+    }
+
+    func tellAboutSignIns(_ outcome: Restore.Outcome) {
+        say(outcome == .done ? SpeechNote(title: "Your passwords and tokens are back", text: "They belong to the backup you restored.", mood: .good)
+            : SpeechNote(title: "Your passwords and tokens are missing", text: "The rest of your backup is back. Restore it once more, or sign in again under Watch.", mood: .warn))
     }
 
     private func rememberNotes(until: Date? = nil) {

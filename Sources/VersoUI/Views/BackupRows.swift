@@ -71,7 +71,7 @@ struct BackupRows: View {
             }
             .labelsHidden().fixedSize()
         }
-        SettingRow(title: "Folder", note: (desk.folder?.path as NSString?).map { "\($0.abbreviatingWithTildeInPath). The last three are kept." }) {
+        SettingRow(title: "Folder", note: (desk.folder?.path as NSString?).map { "\($0.abbreviatingWithTildeInPath). The last three from this Mac are kept." }) {
             Button("Change…") { chooseFolder { desk.move(to: $0) } }.buttonStyle(QuietButtonStyle())
         }
         VStack(alignment: .leading, spacing: 6) {
@@ -82,7 +82,8 @@ struct BackupRows: View {
                 part("Recordings", .recordings)
                 part("Characters", .characters)
             }
-            Text("Ideas, tasks, reminders, notebook and settings are always in it." + (desk.parts.contains(.signIns) ? "" : " Without passwords and tokens you sign in again on a new Mac."))
+            Text("Ideas, tasks, reminders, notebook and settings are always in it." + (desk.parts.contains(.signIns) ? "" : " Without passwords and tokens you sign in again on a new Mac.")
+                 + (desk.parts.contains(.characters) ? "" : " Without characters you add yours again there. They can take a lot of space."))
                 .font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
         }
         SettingRow(title: "Turn off backups", note: isTurningOff ? "Your backups stay in the folder, and their code still opens them. You get a new code next time." : nil) {
@@ -132,8 +133,10 @@ struct RestoreRows: View {
         VStack(alignment: .leading, spacing: 10) {
             if let manifest = found.manifest {
                 Text("Backup from \(day(manifest.made))").font(Theme.body.weight(.semibold))
-                Text("\(manifest.ideas) ideas, \(manifest.tasks) tasks and \(manifest.reminders) reminders. They take the place of what is here now, which stays in a folder called “Before restore”." + (model.isEncrypted ? " Turn encryption on again afterwards." : ""))
+                Text("\(count(manifest.ideas, "idea")), \(count(manifest.tasks, "task")) and \(count(manifest.reminders, "reminder")). They take the place of what is here now, which stays in a folder called “Before restore”." + (manifest.parts.contains(.signIns) ? " Your passwords and tokens are replaced for good." : "") + (model.isEncrypted ? " Turn encryption on again afterwards." : ""))
                     .font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+            } else if desk.isLooking, desk.typed.isEmpty {
+                Text("Opening…").font(Theme.body.weight(.semibold))
             } else {
                 Text("Enter your backup code").font(Theme.body.weight(.semibold))
                 Text("It is the code you saved when you turned backups on. Dashes and capital letters don’t matter.").font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
@@ -142,13 +145,18 @@ struct RestoreRows: View {
             }
             if let problem = desk.restoreProblem { Text(problem).font(Theme.small).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true) }
             FlowLayout(spacing: 6) {
-                if found.manifest == nil { Button("Open", action: desk.enter).buttonStyle(QuietButtonStyle()).disabled(desk.isLooking || desk.typed.isEmpty) }
-                else { Button(desk.isLooking ? "Checking…" : "Restore and restart") { desk.restore(model.actions.restart) }.buttonStyle(QuietButtonStyle()).disabled(desk.isLooking) }
-                Button("Cancel", action: desk.cancel).buttonStyle(QuietButtonStyle()).disabled(desk.isLooking)
+                if found.manifest != nil {
+                    Button(desk.isLooking ? "Checking…" : desk.isBusy ? "Backing up…" : "Restore and restart") { desk.restore(model.actions.restart) }.buttonStyle(QuietButtonStyle()).disabled(desk.isLooking || desk.isBusy || model.converting != nil)
+                } else if !desk.isLooking || !desk.typed.isEmpty {
+                    Button("Open", action: desk.enter).buttonStyle(QuietButtonStyle()).disabled(desk.isLooking || desk.typed.isEmpty)
+                }
+                Button("Cancel", action: desk.cancel).buttonStyle(QuietButtonStyle()).disabled(desk.isLooking && found.manifest != nil)
             }
         }
         .card()
     }
+
+    private func count(_ number: Int, _ word: String) -> String { "\(number) \(word)\(number == 1 ? "" : "s")" }
 
     private func day(_ date: Date) -> String { date.formatted(Date.FormatStyle(calendar: model.calendar, timeZone: model.calendar.timeZone).day().month(.wide).year().hour().minute()) }
 

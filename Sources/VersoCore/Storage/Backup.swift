@@ -18,6 +18,13 @@ public enum Backup {
         public var ideas, tasks, reminders: Int
     }
 
+    public struct Made: Sendable, Equatable {
+        public let manifest: Manifest
+        public internal(set) var size = 0
+        /// What couldn't be read, in words. The rest is in it.
+        public internal(set) var leftOut: [String] = []
+    }
+
     private struct Entry: Codable { var path: String, size: Int }
     struct SignIn: Codable, Equatable { var watch: Int, entry: SecretEntry }
 
@@ -25,12 +32,13 @@ public enum Backup {
     /// Names that come after the pieces of a backup, below the folder of the data.
     private static let folders: [(name: String, part: Parts?)] = [("Notebook", nil), ("Clipboard/Pictures", .copies), ("Voice", .recordings), ("Icon", .characters), ("Characters", .characters)]
     static let signIns = "sign-ins.json", manifestName = "manifest.json", clips = "Clipboard/clips.sqlite"
+    private static let clipboard = "the clipboard"
 
     // MARK: Making one
 
     /// `url` must not exist. Nothing is left there when it fails.
     @discardableResult
-    public static func make(of home: Home, _ parts: Parts, secrets: any Secrets, extra watches: [Int] = [0, -1], key: BackupKey, to url: URL, now: Date = .now) throws -> Manifest {
+    public static func make(of home: Home, _ parts: Parts, secrets: any Secrets, key: BackupKey, to url: URL, now: Date = .now) throws -> Made {
         let writer = try BackupFile.Writer(url, key)
         do {
             func add(_ path: String, _ data: Data) throws {
@@ -41,11 +49,12 @@ public enum Backup {
             let database = try Database(looking: home.database.path)
             defer { database.close() }
             func count(_ sql: String) throws -> Int { try database.first(sql) { $0.int(0) } ?? 0 }
-            let manifest = try Manifest(made: now, parts: parts, database: count("PRAGMA user_version"), ideas: count("SELECT count(*) FROM ideas"),
-                                        tasks: count("SELECT count(*) FROM issues"), reminders: count("SELECT count(*) FROM reminders"))
+            let manifest = try Manifest(made: now, parts: parts, database: count("PRAGMA user_version"), ideas: count("SELECT count(*) FROM ideas WHERE deleted_at IS NULL"),
+                                        tasks: count("SELECT count(*) FROM issues WHERE deleted_at IS NULL"), reminders: count("SELECT count(*) FROM reminders WHERE deleted_at IS NULL"))
+            var made = Made(manifest: manifest)
             try add(manifestName, JSONEncoder().encode(manifest))
             if parts.contains(.signIns) {
-                let ids = try database.query("SELECT id FROM watches WHERE header_version > 0 AND deleted_at IS NULL") { $0.int(0) } + watches
+                let ids = try database.query("SELECT id FROM watches WHERE header_version > 0 AND deleted_at IS NULL") { $0.int(0) } + [SecretNumber.phone, SecretNumber.daysOff]
                 let all = try ids.compactMap { id -> SignIn? in
                     // Rather no backup than one that seems to have them.
                     guard let found = secrets.entry(for: id) else { throw CheckProblem("The Keychain is locked. Verso can’t read your sign-ins right now.") }
@@ -53,24 +62,31 @@ public enum Backup {
                 }
                 try add(signIns, JSONEncoder().encode(all))
             }
-            // What the rows talk about comes after them: a picture that is added meanwhile is one too many, and never one too few.
+            // What the rows talk about comes after them, so a picture that is added meanwhile is one too many, and not one too few.
             try add("verso.sqlite", Database.contents(of: home.database.path))
             if parts.contains(.copies), FileManager.default.fileExists(atPath: home.root.appending(path: clips).path) {
-                try add(clips, Database.contents(of: home.root.appending(path: clips).path))
+                // Nobody repairs it while the clipboard is off, and it mustn't hold up everything else.
+                do { try add(clips, Database.contents(of: home.root.appending(path: clips).path)) } catch let error where error.isDamage { made.leftOut.append(clipboard) }
             }
-            for (name, part) in folders where part.map(parts.contains) ?? true {
-                for file in try files(in: home.root.appending(path: name, directoryHint: .isDirectory)) {
+            var unreadable = 0
+            for (name, part) in folders where (part.map(parts.contains) ?? true) && !(part == .copies && made.leftOut.contains(clipboard)) {
+                let folder = home.root.appending(path: name, directoryHint: .isDirectory)
+                guard Restore.isThere(folder) else { continue }
+                // It may be a link to a disk that isn't there right now.
+                guard FileManager.default.fileExists(atPath: folder.path) else { made.leftOut.append("the folder \(name)"); continue }
+                for file in try files(in: folder.resolvingSymlinksInPath()) {
                     // Deleted since the folder was read.
                     guard let data = try? Sealed.unpack(Data(contentsOf: file.url, options: .mappedIfSafe), from: file.url) else {
-                        if FileManager.default.fileExists(atPath: file.url.path) { throw CheckProblem("“\(file.url.lastPathComponent)” can’t be read.") }
+                        if FileManager.default.fileExists(atPath: file.url.path) { unreadable += 1 }
                         continue
                     }
                     try add(name + "/" + file.path, data)
                 }
             }
+            if unreadable > 0 { made.leftOut.append(unreadable == 1 ? "one file" : "\(unreadable) files") }
             try writer.write(Data(count: 4))    // no more
             try writer.finish()
-            return manifest
+            return made
         } catch {
             try? FileManager.default.removeItem(at: url)
             throw error
@@ -80,8 +96,15 @@ public enum Backup {
     /// Ordinary files, also in folders below. Links stay out: they lead somewhere else.
     private static func files(in folder: URL) throws -> [(url: URL, path: String)] {
         let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey]
-        guard let all = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles, .producesRelativePathURLs]) else { return [] }
-        return all.compactMap { $0 as? URL }.filter { (try? $0.resourceValues(forKeys: Set(keys)))?.isRegularFile == true }.map { ($0.absoluteURL, $0.relativePath) }.sorted { $0.1 < $1.1 }
+        var problem: (any Error)?
+        let all = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles, .producesRelativePathURLs]) { url, error in
+            // Deleted since its folder was read.
+            if FileManager.default.fileExists(atPath: url.path) { problem = error }
+            return problem == nil
+        }
+        let found = all?.compactMap { $0 as? URL } ?? []
+        if let problem { throw CheckProblem("The folder “\(folder.lastPathComponent)” can’t be read. \(problem.localizedDescription)") }
+        return found.filter { (try? $0.resourceValues(forKeys: Set(keys)))?.isRegularFile == true }.map { ($0.absoluteURL, $0.relativePath) }.sorted { $0.1 < $1.1 }
     }
 
     // MARK: Reading one
@@ -159,7 +182,7 @@ public enum Backup {
         for name in ["verso.sqlite", clips] where files.fileExists(atPath: folder.appending(path: name).path) {
             let database = try Database(reading: folder.appending(path: name).path)
             defer { database.close() }
-            try database.checkHealth()
+            do { try database.checkHealth() } catch let error where error.isDamage { throw BackupProblem.damaged }
         }
         guard files.fileExists(atPath: folder.appending(path: "verso.sqlite").path) else { throw BackupProblem.damaged }
         return (manifest, signIns)
