@@ -64,6 +64,51 @@ final class BackupTests: HomeTest {
         #expect(!FileManager.default.fileExists(atPath: new.root.appending(path: "Restoring").path))
     }
 
+    @Test func aPasswordOpensItOnAnotherMac() async throws {
+        _ = try await fill()
+        // Typed on another keyboard, the accent can be a letter of its own.
+        let password = "caf\u{E9} on the corner", mine = BackupKey(password: password, .init(rounds: 100_000)), chain = MemorySecrets()
+        #expect(BackupKey.keep(mine, in: chain) && (BackupKey.kept(in: chain) ?? nil)?.key == mine, "the Keychain keeps all it takes")
+        try Backup.make(of: home, all, secrets: secrets, key: mine, to: file)
+        #expect(try Backup.takesPassword(file))
+        #expect(try Backup.look(at: file, key: #require(try Backup.key("cafe\u{301} on the corner", for: file))).ideas == 1)
+        #expect(throws: BackupProblem.wrongCode) { try Backup.look(at: self.file, key: #require(try Backup.key("Caf\u{E9} on the corner", for: self.file))) }
+        #expect(throws: BackupProblem.wrongCode) { try Backup.look(at: self.file, key: self.key) }
+        let new = try newHome()
+        try Restore.prepare(file, key: #require(try Backup.key(password, for: file)), for: new, secrets: chain)
+        try Restore.finish(new)
+        #expect(Restore.bringSignIns(new, to: chain) == .done && (BackupKey.kept(in: chain) ?? nil)?.key == mine)
+        #expect(try Store(home: new).ideas.map(\.body) == ["Buy seeds"])
+        // Two people with the same password don't have the same key.
+        #expect(BackupKey(password: password, .init(rounds: 100_000)) != mine)
+        // Whoever changes the rounds gets nowhere, and can't keep the Mac busy either.
+        let good = try Data(contentsOf: file)
+        for rounds in [UInt32(1), 0, 99_999, 20_000_001, .max] {
+            try (good.prefix(32) + withUnsafeBytes(of: rounds.bigEndian) { Data($0) } + good.dropFirst(36)).write(to: file)
+            #expect(throws: BackupProblem.damaged) { try Backup.key(password, for: self.file) }
+        }
+        try good.prefix(30).write(to: file)
+        #expect(throws: BackupProblem.damaged) { try Backup.takesPassword(self.file) }
+        // One with a code is still told apart.
+        try FileManager.default.removeItem(at: file)
+        try Backup.make(of: home, [], secrets: secrets, key: key, to: file)
+        #expect(try !Backup.takesPassword(file) && Backup.key(password, for: file) == nil)
+    }
+
+    /// Computed with another program: Python's hashlib.pbkdf2_hmac, then HKDF by hand.
+    @Test func thePasswordKeyIsWhatItSays() throws {
+        let stretch = try #require(BackupKey.Stretch(Data(repeating: 7, count: 16) + [0, 1, 0x86, 0xA0]))
+        #expect(stretch.rounds == 100_000)
+        #expect(BackupKey(password: "a made up one", stretch).root.map { String(format: "%02x", $0) }.joined() == "b2ce451659ce76b53b6fb73ac67234438cc0ce39ac00c3645a01b04a61ffc00b")
+    }
+
+    @Test func passwordsWorthHaving() {
+        #expect(BackupKey.objection(to: "short", again: "short") != nil && BackupKey.objection(to: "aaaaaaaaaaaaaa", again: "aaaaaaaaaaaaaa") != nil)
+        for common in ["1234567890", "password12", "P@ssw0rd2026", "qwertyuiop", "abcdefghij", "Welcome12345", "9876543210", "asdfghjkl123"] { #expect(BackupKey.objection(to: common, again: common) != nil, "\(common)") }
+        for good in ["correct horse battery", "मेरा बैकअप पासवर्ड", "tf7-Kq2!mxZp", "blue kettle on monday"] { #expect(BackupKey.objection(to: good, again: good) == nil, "\(good)") }
+        #expect(BackupKey.objection(to: "three small words", again: "three smal words") != nil && BackupKey.objection(to: "three small words", again: "three small words") == nil)
+    }
+
     @Test func whatIsLeftOutIsNotInIt() async throws {
         _ = try await fill()
         try Backup.make(of: home, [], secrets: secrets, key: key, to: file)

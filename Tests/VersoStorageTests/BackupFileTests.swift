@@ -46,7 +46,7 @@ final class BackupFileTests: HomeTest {
     @Test func anyChangeIsNoticed() throws {
         let size = BackupFile.piece + BackupFile.tag
         try write(bytes(2 * BackupFile.piece + 500))
-        let good = try Data(contentsOf: file), start = BackupFile.start
+        let good = try Data(contentsOf: file), start = (BackupFile.magic.count + 40)
         func fails(_ data: Data, _ what: String) throws {
             try data.write(to: file)
             #expect(throws: BackupProblem.damaged, "\(what)") { _ = try self.whole(2 * BackupFile.piece + 500) }
@@ -81,7 +81,7 @@ final class BackupFileTests: HomeTest {
     @Test func theKeyComesFromTheCodeAlone() throws {
         let code = RecoveryCode.new(), key = BackupKey(code)
         #expect(try BackupKey(#require(RecoveryCode(code.text.lowercased()))) == key && BackupKey(kept: key.kept) == key)
-        #expect(BackupKey(kept: "nonsense") == nil && BackupKey(kept: "") == nil && !key.kept.contains(code.text))
+        #expect(BackupKey(kept: ["key": "nonsense"]) == nil && BackupKey(kept: ["key": ""]) == nil && !key.kept.description.contains(code.text))
         #expect(key.root != code.secret, "the Keychain never has the code")
     }
 

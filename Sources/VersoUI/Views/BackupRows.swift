@@ -37,22 +37,62 @@ struct BackupRows: View {
     /// What appears may be below the edge of a small window.
     let show: (String) -> Void
     @State private var code: RecoveryCode?
+    @State private var usesPassword = false
+    @State private var password = ""
+    @State private var again = ""
+    @State private var objection: String?
     @State private var isTurningOff = false
     private var desk: BackupDesk { model.backups }
 
     var body: some View {
-        if desk.isOn { choices } else { offer }
+        Group { if desk.isOn { choices } else { offer } }.onChange(of: desk.isOn) { putAway() }
         RestoreRows(model: model) { show(Self.restore) }.id(Self.restore)
+    }
+
+    /// Neither a code nor a password stays here longer than it has to.
+    private func putAway() { (code, usesPassword, password, again, objection) = (nil, false, "", "", nil) }
+
+    private var passwordCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Choose a backup password").font(Theme.body.weight(.semibold))
+            Text("Only this password opens your backups on another Mac. Nobody can reset it. The longer it is, the harder it is to guess, and a few words in a row are easy to remember.")
+                .font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+            SecureField("At least 10 characters", text: $password).textFieldStyle(.roundedBorder).accessibilityLabel("Backup password")
+            SecureField("The same again", text: $again).textFieldStyle(.roundedBorder).accessibilityLabel("Backup password again").onSubmit(usePassword)
+                .onChange(of: password + "\n" + again) { objection = nil }
+            if let objection { Text(objection).font(Theme.small).fixedSize(horizontal: false, vertical: true) }
+            FlowLayout(spacing: 6) {
+                Button(desk.isTurningOn ? "Setting up…" : "Choose a folder…", action: usePassword).buttonStyle(QuietButtonStyle()).disabled(desk.isTurningOn || password.isEmpty)
+                Button("Use a code instead") { putAway(); code = .new() }.buttonStyle(QuietButtonStyle()).disabled(desk.isTurningOn)
+                Button("Cancel", action: putAway).buttonStyle(QuietButtonStyle()).disabled(desk.isTurningOn)
+            }
+        }
+        .card()
+    }
+
+    private func usePassword() {
+        objection = BackupKey.objection(to: password, again: again)
+        guard objection == nil, !desk.isTurningOn else { return }
+        // The card stays in reach while somebody looks for a folder.
+        let checked = password
+        chooseFolder {
+            guard usesPassword, code != nil else { return }
+            guard password == checked, again == checked else { objection = "The password was changed meanwhile. Choose the folder again."; return }
+            desk.turnOn(password: checked, in: $0)
+        }
     }
 
     @ViewBuilder private var offer: some View {
         SettingRow(title: "Back up everything", note: desk.problem ?? "One encrypted file with all you keep here. It brings Verso back on a new Mac.") {
             if code == nil { Button("Turn on…") { code = .new() }.buttonStyle(QuietButtonStyle()) }
         }
-        if let code {
+        if code != nil, usesPassword {
+            passwordCard.id(Self.card).task { show(Self.card) }
+        } else if let code {
             CodeCard(title: "Keep this backup code outside this Mac", text: "Only this code opens your backups on another Mac. Nobody can make you a new one.", name: "Backup code", code: code, model: model) {
-                Button("I’ve saved it. Choose a folder…") { chooseFolder { if desk.turnOn(code, in: $0) { self.code = nil } } }.buttonStyle(QuietButtonStyle())
-                Button("Cancel") { self.code = nil }.buttonStyle(QuietButtonStyle())
+                Button("I’ve saved it. Choose a folder…") { chooseFolder { if self.code == code, !usesPassword { desk.turnOn(code, in: $0) } } }.buttonStyle(QuietButtonStyle())
+                Button("Use a password instead") { usesPassword = true }.buttonStyle(QuietButtonStyle())
+                Button("Cancel", action: putAway).buttonStyle(QuietButtonStyle())
             }
             .id(Self.card)
             .task { show(Self.card) }
@@ -86,7 +126,7 @@ struct BackupRows: View {
                  + (desk.parts.contains(.characters) ? "" : " Without characters you add yours again on a new Mac. They can take a lot of space."))
                 .font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
         }
-        SettingRow(title: "Turn off backups", note: isTurningOff ? "Your backups stay in the folder, and their code still opens them. You get a new code next time." : nil) {
+        SettingRow(title: "Turn off backups", note: isTurningOff ? "Your backups stay in the folder, and the same code or password still opens them. Next time you get a new code or choose a new password." : nil) {
             if isTurningOff { Button("Cancel") { isTurningOff = false }.buttonStyle(QuietButtonStyle()) }
             Button(isTurningOff ? "Turn off" : "Turn off…") { if isTurningOff { desk.turnOff() }; isTurningOff.toggle() }.buttonStyle(QuietButtonStyle())
         }
@@ -137,6 +177,10 @@ struct RestoreRows: View {
                     .font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
             } else if desk.isLooking, desk.typed.isEmpty {
                 Text("Opening…").font(Theme.body.weight(.semibold))
+            } else if found.takesPassword {
+                Text("Enter your backup password").font(Theme.body.weight(.semibold))
+                Text("It is the one you chose when you turned backups on.").font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+                SecureField("Backup password", text: Binding { desk.typed } set: { desk.typed = $0 }).textFieldStyle(.roundedBorder).onSubmit(desk.enter).onDisappear { desk.typed = "" }
             } else {
                 Text("Enter your backup code").font(Theme.body.weight(.semibold))
                 Text("It is the code you saved when you turned backups on. Dashes and capital letters don’t matter.").font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
@@ -150,7 +194,7 @@ struct RestoreRows: View {
                 if found.manifest != nil {
                     Button(desk.isLooking ? "Checking…" : desk.isBusy ? "Backing up…" : "Restore and restart") { desk.restore(model.actions.restart) }.buttonStyle(QuietButtonStyle()).disabled(desk.isLooking || desk.isBusy || model.converting != nil)
                 } else if !desk.isLooking || !desk.typed.isEmpty {
-                    Button("Open", action: desk.enter).buttonStyle(QuietButtonStyle()).disabled(desk.isLooking || desk.typed.isEmpty)
+                    Button(desk.isLooking ? "Opening…" : "Open", action: desk.enter).buttonStyle(QuietButtonStyle()).disabled(desk.isLooking || desk.typed.isEmpty)
                 }
                 Button("Cancel", action: desk.cancel).buttonStyle(QuietButtonStyle()).disabled(desk.isLooking && found.manifest != nil)
             }

@@ -109,6 +109,10 @@ public enum Backup {
 
     // MARK: Reading one
 
+    public static func takesPassword(_ url: URL) throws -> Bool { try BackupFile.stretch(of: url) != nil }
+    /// Blocks for a moment. nil when it takes a code.
+    public static func key(_ password: String, for url: URL) throws -> BackupKey? { try BackupFile.stretch(of: url).map { BackupKey(password: password, $0) } }
+
     /// What is in it, without unpacking it.
     public static func look(at url: URL, key: BackupKey) throws -> Manifest {
         let reader = try BackupFile.Reader(url, key)

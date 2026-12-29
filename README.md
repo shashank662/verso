@@ -255,14 +255,14 @@ The pictures your Mac draws for smooth moves are in `~/Library/Caches/local.vers
 
 `Backups/` helps when a file is damaged. For the day the whole Mac is gone, choose **Settings → Backup → Turn on…**
 
-1. Verso shows you a **backup code**. Keep it somewhere other than this Mac. On another Mac only this code opens your backups, and nobody can make you a new one.
+1. Verso shows you a **backup code**. Keep it somewhere other than this Mac. On another Mac only this code opens your backups, and nobody can make you a new one. If you would rather remember something, choose **Use a password instead**. A long one is a must there: whoever gets hold of the file can go on guessing for as long as they like.
 2. Choose a folder on another disk, or one that is synced, such as iCloud Drive.
 
 Verso then puts one encrypted file there every day, week or month, as you like, and keeps the last three from this Mac. Several Macs can use the same folder. One that was missed, because the Mac slept or the disk was away, is made up for. Everything you wrote, the notebook and all settings are always in it. You decide whether copies, recordings, characters, and your passwords and tokens come along. What Verso borrows from other programs, such as the sign-ins of `gh`, `glab`, Claude or Codex, stays with them.
 
 **To bring one back**, choose **Restore a backup…** on the first page of a new Verso, or in Settings. Verso checks all of it before anything changes, and then restarts. What was there before is kept in a folder called `Before restore` with the date, and you can throw that away once all is well. Your passwords and tokens are the exception: with a backup that has them, the ones from before are replaced for good. A GitHub sign-in in an older backup may have run out, and then you sign in again. Encryption is off afterwards, so turn it on again if you had it. A readable copy lies in Verso’s folder from the moment you choose **Restore and restart**.
 
-The file is encrypted with AES-256-GCM, with a key made from your code. That key also lies in your login Keychain, so that backups work by themselves.
+The file is encrypted with AES-256-GCM, with a key made from your code, or from your password with PBKDF2 (HMAC-SHA-512, 2,000,000 rounds). That key also lies in your login Keychain, so that backups work by themselves.
 
 ### Encrypting it
 

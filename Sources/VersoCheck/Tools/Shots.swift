@@ -198,6 +198,13 @@ enum Shots {
                 await shoot(name, controller.panel)
             }
             await backup("backup-off")
+            if let hands = controller.panel.map(Hands.init) {
+                await hands.click("Turn on…", role: "AXButton")
+                await backup("backup-new", at: "Use a password instead")
+                await hands.click("Use a password instead", role: "AXButton")
+                await backup("backup-password", at: "Choose a folder…")
+                await hands.click("Cancel", role: "AXButton")
+            }
             _ = desk.turnOn(.new(), in: folder)
             await desk.settle()
             await backup("backup-on")

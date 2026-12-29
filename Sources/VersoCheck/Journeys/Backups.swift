@@ -102,6 +102,71 @@ extension Drive {
         await hands.click("Turn off", role: "AXButton")
         await eventually("backups are off") { !desk.isOn }
         expect(names().count == 3, "and stay where they are")
+        // With a password, for whoever would rather remember something.
+        await hands.click("Turn on…", role: "AXButton")
+        await hands.click("Use a password instead", role: "AXButton")
+        expect(await hands.sees("Choose a backup password"), "a password will do as well")
+        func fill(_ first: String, _ second: String) async {
+            for (field, text) in [("Backup password", first), ("Backup password again", second)] {
+                guard let place = hands.things().first(where: { $0.role == "AXTextField" && $0.label == field }) else { expect(false, "there is a field “\(field)”"); return }
+                await hands.click(place.frame)
+                await hands.command(#selector(NSText.selectAll(_:)))
+                await hands.type(text)
+            }
+        }
+        /// The folder window stays open until the test says so.
+        var choosing: [(NSApplication.ModalResponse) -> Void] = []
+        let usual = model.presentPicker
+        model.presentPicker = { _, done in choosing.append(done) }
+        await fill("four made up words", "four made up wards")
+        await hands.click("Choose a folder…", role: "AXButton")
+        expect(choosing.isEmpty, "both have to be the same")
+        expect(await hands.sees("The two passwords aren’t the same."), "and it says so")
+        await fill("four made up words", "four made up words")
+        await hands.click("Choose a folder…", role: "AXButton")
+        expect(choosing.count == 1, "then it asks for a folder")
+        await fill("other", "four made up words")
+        choosing.popLast()?(.OK)
+        await pause(900)
+        expect(!desk.isOn && !desk.isTurningOn, "a password changed meanwhile doesn’t count")
+        await fill("four made up words", "four made up words")
+        await hands.click("Choose a folder…", role: "AXButton")
+        await hands.click("Cancel", role: "AXButton")
+        choosing.popLast()?(.OK)
+        await pause(900)
+        expect(!desk.isOn && !desk.isTurningOn, "nor one that was cancelled")
+        desk.turnOn(password: "", in: safe)
+        expect(!desk.isTurningOn, "and none at all never does")
+        await hands.click("Turn on…", role: "AXButton")
+        await hands.click("I’ve saved it. Choose a folder…", role: "AXButton")
+        await hands.click("Cancel", role: "AXButton")
+        choosing.popLast()?(.OK)
+        await pause(300)
+        expect(!desk.isOn, "the same goes for a code")
+        model.presentPicker = usual
+        await hands.click("Turn on…", role: "AXButton")
+        await hands.click("Use a password instead", role: "AXButton")
+        await hands.click("Use a code instead", role: "AXButton")
+        await eventually("and back") { !shown("Backup code: ", hands).isEmpty }
+        await hands.click("Cancel", role: "AXButton")
+        let secret = safe.appending(path: "Secret", directoryHint: .isDirectory)
+        try files.createDirectory(at: secret, withIntermediateDirectories: true)
+        desk.turnOn(password: "four made up words", in: secret)
+        await eventually("the backup is made with it") { desk.isOn && !desk.isBusy && ((try? files.contentsOfDirectory(atPath: secret.path)) ?? []).count == 1 }
+        expect(desk.status(model.calendar).contains("password"), "Settings says what opens it", desk.status(model.calendar))
+        let locked = secret.appending(path: try files.contentsOfDirectory(atPath: secret.path)[0])
+        desk.turnOff()
+        desk.open(locked)
+        await eventually("elsewhere it asks for the password") { !desk.isLooking && desk.found?.takesPassword == true && desk.found?.manifest == nil }
+        expect(await hands.sees("Enter your backup password"), "in words")
+        desk.typed = "four Made up words"; desk.enter()
+        await eventually("another one doesn’t open it") { desk.restoreProblem?.contains("password doesn’t open") == true }
+        desk.typed = "four made up words"; desk.enter()
+        await eventually("the right one does") { desk.found?.manifest != nil }
+        expect(desk.typed.isEmpty, "and isn’t kept any longer")
+        desk.cancel()
+        try files.removeItem(at: secret)
+
         await hands.click("Choose…", role: "AXButton")
         await eventually("now it asks for the code") { desk.found != nil && !desk.isLooking && desk.found?.manifest == nil }
         desk.typed = "ABC"; desk.enter()
