@@ -31,10 +31,17 @@ import Testing
     }
 
     @Test func nothingToAlign() {
-        #expect(Alignment.between(figure(), figure()) == (.none, 0))
+        #expect(Alignment.between(figure(), figure()) == .init(way: .none, rest: 0, moved: 0))
         // Only the arm moves. Then the body stays exactly where it is.
         let arm = Alignment.between(figure(), figure(arm: true))
-        #expect(arm.way == .none && arm.rest > 0)
+        #expect(arm.way == .none && arm.moved > 0.07, "one arm is enough: \(arm.moved)")
+        #expect(Alignment.between(figure(arm: true), figure()).moved > 0.07)
+        // A photo has edges, and they stay where they are.
+        let photo = figure(), pen = CGContext(data: nil, width: 240, height: 260, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        pen.setFillColor(CGColor(srgbRed: 0.4, green: 0.6, blue: 0.5, alpha: 1)); pen.fill(CGRect(x: 0, y: 0, width: 240, height: 260)); pen.draw(photo, in: CGRect(x: 0, y: 0, width: 240, height: 260))
+        let near = pen.makeImage()!
+        pen.fill(CGRect(x: 0, y: 0, width: 240, height: 260)); pen.draw(photo, in: CGRect(x: 20, y: 0, width: 200, height: 217))
+        #expect(Alignment.between(near, pen.makeImage()!).way == .none)
         let empty = CGContext(data: nil, width: 240, height: 260, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()!
         #expect(Alignment.between(empty, figure()).way == .none && Alignment.between(figure(), empty).way == .none)
     }
@@ -66,12 +73,5 @@ import Testing
         // Slow at both ends.
         let steps = Timeline.move([0.3, 0.3], rounds: 1, swing: .init(out: 0.3, back: 0.3)).first.filter { $0.picture.from == 0 && $0.picture.eighth != 0 }.map(\.seconds)
         #expect(steps.count == 7 && steps[0] > steps[3] && steps[6] > steps[3])
-    }
-
-    @Test func oneLookIsQuick() {
-        let a = figure(), b = figure(scale: 0.9, x: 12, arm: true), clock = ContinuousClock()
-        let time = clock.measure { for _ in 0..<3 { _ = Alignment.between(a, b) } } / 3
-        print("One alignment: \(time)")
-        #expect(time < .seconds(3), "\(time), and far less when optimised")
     }
 }

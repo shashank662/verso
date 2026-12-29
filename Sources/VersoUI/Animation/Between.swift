@@ -167,22 +167,25 @@ extension SmoothJob {
             }
         }
         // Laid over each other once for every two drawings that follow each other, and used again further down.
-        var ways: [[Int]: (way: Alignment, rest: Double)] = [:]
-        func between(_ a: Int, _ b: Int) -> (way: Alignment, rest: Double) {
+        var ways: [[Int]: Alignment.Found] = [:]
+        func between(_ a: Int, _ b: Int) -> Alignment.Found {
             if let known = ways[[a, b]] { return known }
-            let found = drawings[a].flatMap { a in drawings[b].map { Alignment.between(a, $0) } } ?? (.none, 0)
+            let found = drawings[a].flatMap { a in drawings[b].map { Alignment.between(a, $0) } } ?? Alignment.Found(way: .none, rest: 0, moved: 0)
             ways[[a, b]] = found
             return found
         }
         // Whoever is picked up feels it at once.
         if let occasion = pose.flatMap(Pose.init), move != nil, occasion != .held {
             // An arm that goes all the way up needs its time, however short the beats are. Where hardly anything moves, nobody has to wait.
-            func time(_ a: Int, _ b: Int, _ usual: Double) -> Double { max(usual, between(a, b).rest < 12 ? 0.12 : 0.3) }
+            // Pasting and painting go with something that happens on the screen right then.
+            let whole = occasion == .paste || occasion == .paint ? 0.16 : 0.3
+            func time(_ a: Int, _ b: Int, _ usual: Double) -> Double { max(usual, between(a, b).moved < 0.07 ? 0.12 : whole) }
             var beats = line.beats
             let count = beats.count
             // With seven drawings the body moves along with the beats, so those stay as they are.
             if count != 7, count > 1 {
                 for i in 1..<count where between(i, i + 1).rest >= 45 { (beats[i-1], beats[i]) = (max(beats[i-1], 0.16), max(beats[i], 0.16)) }
+                if occasion.rounds != 1, between(count, 1).rest >= 45 { (beats[count-1], beats[0]) = (max(beats[count-1], 0.16), max(beats[0], 0.16)) }
             }
             line = Timeline.move(beats, rounds: occasion.rounds, swing: .init(out: time(0, 1, 0.6 * min(0.3, beats[0])), back: time(count, 0, 0.6 * min(0.3, beats[count-1]))))
         }
@@ -195,7 +198,7 @@ extension SmoothJob {
             guard let a = source[key.from], let b = source[key.to], let original = drawings[key.from] else { throw IconProblem.unreadable }
             if key.eighth == 0 { archive.png[key] = try Self.png(original); continue }
             let pair = line.pictures.filter { $0.from == key.from && $0.to == key.to }.sorted { $0.eighth < $1.eighth }
-            let alignment = between(key.from, key.to).way
+            let alignment = line.swing == nil ? .none : between(key.from, key.to).way
             var images: [CGImage] = []
             if alignment == .none { images = try await painter.pictures(a, b, pair.map(\.eighth)) } else {
                 let size = CGSize(width: a.width, height: a.height)

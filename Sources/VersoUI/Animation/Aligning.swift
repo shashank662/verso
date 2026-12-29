@@ -18,14 +18,22 @@ struct Alignment: Equatable {
     /// And from the other side, for the drawing it leads to.
     func inverse(_ part: Double, _ size: CGSize) -> CGAffineTransform { transform(1, size).inverted().concatenating(transform(part, size)) }
 
-    /// And how much is still different once they lie over each other, from 0 to 96.
-    static func between(_ a: CGImage, _ b: CGImage) -> (way: Alignment, rest: Double) {
+    struct Found: Equatable {
+        var way: Alignment
+        /// How different the first figure still is on average once they lie over each other, from 0 to 96.
+        var rest: Double
+        /// The part of both figures together that is clearly something else then. One arm that goes up is hardly any of the average.
+        var moved: Double
+    }
+
+    static func between(_ a: CGImage, _ b: CGImage) -> Found {
         let height = 72, width = max(1, Int((Double(a.width) / Double(a.height) * Double(height)).rounded()))
-        guard let from = small(a, width, height), let to = small(b, width, height) else { return (.none, 0) }
+        guard let from = small(a, width, height), let to = small(b, width, height) else { return Found(way: .none, rest: 0, moved: 0) }
         // Only where the first one is drawn: what the second one holds in its hand says nothing about its body. The head and the trunk
         // count, because arms and legs are what moves.
         let spots = stride(from: 0, to: width * height, by: 1).filter { from[$0 * 4 + 3] > 128 }
-        guard spots.count > 60 else { return (.none, 0) }
+        // A picture without a figure has edges that would show.
+        guard spots.count > 60, spots.count < width * height * 9 / 10 else { return Found(way: .none, rest: 0, moved: 0) }
         /// `exact` reads between the points of the small picture. At this size half a point is a visible step.
         func cost(_ look: Alignment, _ spots: [Int], exact: Bool = true) -> Double {
             let t = look.transform(1, CGSize(width: width, height: height))
@@ -47,32 +55,46 @@ struct Alignment: Equatable {
                 return sum / Double(spots.count)
             } }
         }
+        func result(_ look: Alignment, _ rest: Double) -> Found {
+            let back = look.transform(1, CGSize(width: width, height: height)).inverted()
+            var both = 0, other = 0
+            for j in 0..<width * height {
+                let point = CGPoint(x: Double(j % width) + 0.5, y: Double(height - 1 - j / width) + 0.5).applying(back)
+                let x = Int(point.x.rounded(.down)), y = height - 1 - Int(point.y.rounded(.down)), isInside = x >= 0 && y >= 0 && x < width && y < height
+                let i = isInside ? (y * width + x) * 4 : -1
+                guard to[j * 4 + 3] > 128 || i >= 0 && from[i + 3] > 128 else { continue }
+                both += 1
+                for c in 0..<4 where abs((i >= 0 ? Int(from[i + c]) : 0) - Int(to[j * 4 + c])) > 80 { other += 1; break }
+            }
+            return Found(way: look, rest: rest, moved: both == 0 ? 0 : Double(other) / Double(both))
+        }
         let still = cost(.none, spots)
-        guard still > 6 else { return (.none, still) }
-        // First roughly, with every fifth spot. The best few are then looked at more closely, because the very best of the rough ones can
+        guard still > 6 else { return result(.none, still) }
+        // First roughly, with a few of the spots. The best few are then looked at more closely, because the very best of the rough ones can
         // be a wrong size that happens to lie well.
-        let few = spots.enumerated().filter { $0.offset % 5 == 0 }.map(\.element), step = 1 / Double(height)
+        let few = stride(from: 0, to: spots.count, by: 7).map { spots[$0] }, more = stride(from: 0, to: spots.count, by: 3).map { spots[$0] }, step = 1 / Double(height)
         var rough: [(look: Alignment, cost: Double)] = []
         for scale in stride(from: 0.76, through: 1.28, by: 0.04) { for x in stride(from: -12.0, through: 12, by: 2) { for y in stride(from: -6.0, through: 6, by: 2) {
             let look = Alignment(scale: scale, x: x * step, y: y * step)
             rough.append((look, cost(look, few, exact: false)))
         } } }
         var best = Alignment.none, least = still
-        for start in rough.sorted(by: { $0.cost < $1.cost }).prefix(5) {
-            var here = start.look, value = cost(here, spots), size = 0.02, move = step
+        for start in rough.sorted(by: { $0.cost < $1.cost }).prefix(4) {
+            var here = start.look, value = cost(here, more), size = 0.02, move = step
             while size > 0.002 {
                 let middle = here
                 for s in -1...1 { for x in -1...1 { for y in -1...1 {
-                    let look = Alignment(scale: middle.scale + Double(s) * size, x: middle.x + Double(x) * move, y: middle.y + Double(y) * move), other = cost(look, spots)
+                    let look = Alignment(scale: middle.scale + Double(s) * size, x: middle.x + Double(x) * move, y: middle.y + Double(y) * move), other = cost(look, more)
                     if other < value { (here, value) = (look, other) }
                 } } }
                 // Only once there is nothing better around.
                 if here == middle { (size, move) = (size / 2, move / 2) }
             }
+            value = cost(here, spots)
             if value < least { (best, least) = (here, value) }
         }
         // Another pose altogether has no better place. Then it stays where it is.
-        return least < still * 0.8 ? (best, least) : (.none, still)
+        return least < still * 0.8 ? result(best, least) : result(.none, still)
     }
 
     private static func small(_ image: CGImage, _ width: Int, _ height: Int) -> [UInt8]? {
