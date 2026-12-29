@@ -1325,7 +1325,11 @@ public final class Controller {
             for _ in 0..<40 {
                 try? await Task.sleep(for: .milliseconds(50))
                 guard let self, let window, window.isOpen, self.doing === window else { return }
-                if !(window.firstResponder is NSTextView), let field = window.contentView.flatMap(Self.field) { window.makeFirstResponder(field) }
+                if !(window.firstResponder is NSTextView), let field = window.contentView.flatMap(Self.field) {
+                    window.makeFirstResponder(field)
+                    // AppKit selects all of it, and the next letter would take its place.
+                    _ = Keyboard.unselect(self.model.doing.text)
+                }
             }
         }
     }
