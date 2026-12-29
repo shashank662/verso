@@ -22,6 +22,20 @@ extension Drive {
         await pause(400)
         guard let window = controller.doing else { return expect(false, "the window opens") }
         let hands = Hands(window: window)
+        // Nothing moves while somebody types: a list that gets shorter took the whole window along, and it looked as if it had closed.
+        await eventually("it has opened") { !window.isTravelling }
+        let still = window.frame
+        for text in ["mo", "hello", "move login ", "zz"] {
+            for letter in text {
+                await hands.type(String(letter))
+                await pause(350)
+                if window.frame != still { expect(false, "the window keeps its place and its size", "\(still.size) became \(window.frame.size) at “\(letter)” of “\(text)”"); break }
+            }
+            controller.toggleDoing(); await pause(450)
+            controller.toggleDoing(); await pause(450)
+            await eventually("open again") { window.isOpen && !window.isTravelling }
+        }
+        expect(window.frame == still, "the window keeps its place and its size", "\(still) and \(window.frame)")
         expect(window.isOpen && !window.frame.intersects(controller.iconWindow.pictureFrame), "next to the figure, not over it")
         expect(await hands.sees("Mark as done") && hands.find("Snooze") != nil, "it says what it can do")
         await hands.enter()

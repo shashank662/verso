@@ -25,10 +25,10 @@ struct DoingView: View {
                 }
             }
             if let remark = model.doingRemark { Text(remark).font(Theme.small).foregroundStyle(Theme.warn) }
-            if found.isEmpty {
-                Text(model.doingHint).font(Theme.small).foregroundStyle(Theme.ink2).frame(height: 28)
-            } else {
-                VStack(spacing: 1) {
+            VStack(alignment: .leading, spacing: 1) {
+                if found.isEmpty {
+                    Text(model.doingHint).font(Theme.small).foregroundStyle(Theme.ink2).frame(height: 28)
+                } else {
                     ForEach(found) { suggestion in
                         let isChosen = suggestion.effect == model.doingChoice
                         Button { choose(suggestion) } label: {
@@ -48,6 +48,8 @@ struct DoingView: View {
                     }
                 }
             }
+            // Always room for the longest list. A window that shrinks at a letter takes the field away from whoever is typing, and looks closed.
+            .frame(height: CGFloat(Doing.most) * 31 - 1, alignment: .top)
         }
         .padding(12).frame(width: 440)
         .foregroundStyle(Theme.ink).font(Theme.body)
