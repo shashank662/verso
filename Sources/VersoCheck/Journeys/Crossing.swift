@@ -114,7 +114,7 @@ extension Drive {
         prefs.change("Red") { $0.poses["news"] = "held.png" }
         controller.become("Red")
         await eventually("Green goes for the news") { window.isLeaving }
-        controller.perform([.news], else: nil)
+        controller.wardrobe.perform([.news], else: nil)
         expect(!window.isLeaving, "news doesn’t wait")
         await eventually("Red has the news") { window.isPerforming }
         expect(width() != greenWidth && abs((window.playing?.stance.height ?? 0) - icon.stance.height) < 3, "at the size of Red")

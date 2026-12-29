@@ -426,7 +426,7 @@ extension Drive {
         icon.icon.point(at: true)
         expect(icon.icon.currentOpacity == 1, "and is solid while somebody points at it")
         icon.icon.point(at: false)
-        controller.perform([.strike], else: nil)
+        controller.wardrobe.perform([.strike], else: nil)
         await eventually("(performing)") { icon.isPerforming }
         expect(icon.playing?.frames.scale == 2, "a move keeps Retina detail across displays")
         expect(abs((icon.stage?.opacity ?? 0) - 0.4) < 0.01, "an animation is just as see-through", "\(icon.stage?.opacity ?? -1)")
@@ -481,7 +481,7 @@ extension Drive {
         MotionPolicy.lowPowerForTests = true
         controller.powerChanged()
         expect(!icon.isPerforming && !icon.icon.mayHop, "Low Power Mode wakes him and stops hops")
-        controller.perform([.strike], else: .happy)
+        controller.wardrobe.perform([.strike], else: .happy)
         await pause(300)
         expect(!icon.isPerforming, "a new move waits for power")
         MotionPolicy.lowPowerForTests = false

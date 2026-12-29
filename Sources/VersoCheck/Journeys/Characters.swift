@@ -134,7 +134,7 @@ extension Drive {
         await eventually("he has come in") { !controller.iconWindow.isPerforming }
         await pause(250)
         expect(controller.notes.isEmpty && !controller.iconWindow.isPerforming, "coming in settles into idle, even with a hello animation")
-        controller.perform([.done], else: nil)
+        controller.wardrobe.perform([.done], else: nil)
         await eventually("and moves", seconds: 5) { controller.iconWindow.isPerforming }
         for pose in moves {
             let act = try? Act.load(home.icon.appending(path: prefs.poses[pose.rawValue] ?? ""), pose: pose, size: 76, scale: 2, takingOverFrom: controller.iconWindow.icon.stance)
@@ -195,7 +195,7 @@ extension Drive {
         if let warning { checkSize(warning) }
         controller.dismissAll()
         controller.iconWindow.endPerformance()
-        controller.perform([.done], else: nil)
+        controller.wardrobe.perform([.done], else: nil)
         await eventually("the new character can move") { controller.iconWindow.isPerforming }
         let installed = prefs.personas, finchFiles = files()
         model.actions.removeAnimations()

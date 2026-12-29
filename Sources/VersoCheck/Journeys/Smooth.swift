@@ -8,7 +8,7 @@ extension Drive {
         defer { finish(controller) }
         let home = controller.store.home, icon = window.icon, manager = FileManager.default
         let worker = Smoothing()
-        controller.smoothing = worker
+        controller.wardrobe.smoothing = worker
         var launches = 0, previous: Process?
         worker.configure = { child in
             expect(previous?.isRunning != true, "only one helper at a time")
@@ -55,7 +55,7 @@ extension Drive {
         }
         func play() async -> Double {
             let start = ContinuousClock.now
-            controller.perform([.done], else: nil)
+            controller.wardrobe.perform([.done], else: nil)
             while !window.isPerforming && ContinuousClock.now - start < .seconds(2) { await pause(1) }
             window.stage?.displayIfNeeded()
             CATransaction.flush()
@@ -102,7 +102,7 @@ extension Drive {
         expect(window.playing != nil && window.playing?.smooth == nil, "a broken file still lets the move play")
         window.endPerformance()
         await eventually("the damaged file is replaced") { wave.exists && worker.process == nil }
-        controller.perform([.leaving], else: nil)
+        controller.wardrobe.perform([.leaving], else: nil)
         await eventually("a long goodbye") { window.playing?.smooth != nil }
         if let picture = window.stage?.picture, let first = picture.animation(forKey: "act"), let end = picture.animation(forKey: "end"), let body = picture.animation(forKey: "body") {
             expect(picture.animation(forKey: "again") == nil && body.repeatCount == 1, "nobody goes home twice")

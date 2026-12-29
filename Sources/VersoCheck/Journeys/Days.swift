@@ -44,7 +44,7 @@ extension Drive {
         expect(controller.bubble.map { !$0.frame.insetBy(dx: Balloon.room, dy: Balloon.room).intersects(window.figure) } == true, "the bubble leaves the hat clear")
         controller.notes.forEach(controller.dismiss)
         let picture = icon.art
-        controller.perform([.done], else: nil)
+        controller.wardrobe.perform([.done], else: nil)
         await eventually("another animation takes over") { window.isPerforming }
         if let stage = window.stage {
             expect(abs(stage.frame.minY - window.pictureFrame.minY - usual.bottom) < 2 && abs(stage.frame.height / 1.25 - usual.height) < 2, "it stands where the ordinary figure stands")
@@ -134,8 +134,8 @@ extension Drive {
         func preview() -> Bool { dressed(window) && window.playing?.frames.durations == Resting.gesture.map(\.seconds) }
         let rest = folder.appending(path: "CHRISTMAS_rest.png")
         try drawRest(to: rest)
-        expect(controller.tryOnTime == .seconds(8), "eight seconds to try on the outfit")
-        controller.tryOnTime = .seconds(3)
+        expect(controller.wardrobe.tryOnTime == .seconds(8), "eight seconds to try on the outfit")
+        controller.wardrobe.tryOnTime = .seconds(3)
         model.actions.usePose(.christmas, rest)
         await eventually("a drop tries on the celebration", seconds: 20) { window.isPerforming && prefs.poses["christmas.rest"] != nil }
         await eventually("then the gesture even out of season", preview)
@@ -158,7 +158,7 @@ extension Drive {
         expect(controller.bubble.map { !$0.frame.insetBy(dx: Balloon.room, dy: Balloon.room).intersects(window.figure) } == true, "the bubble leaves the present clear")
         await eventually("back to the ordinary picture") { icon.outfitExtent == nil }
         controller.notes.forEach(controller.dismiss)
-        controller.tryOnTime = .seconds(8)
+        controller.wardrobe.tryOnTime = .seconds(8)
         controller.showPanel(.ideas, settings: true)
         if let panel = controller.panel {
             let hands = Hands(window: panel), label = "Christmas animation, set, has a resting state"
@@ -321,7 +321,7 @@ extension Drive {
         await gesture("an assistant answers")
         clear()
         controller.announce([store.happen("While he is getting ready")])
-        controller.perform([.done], else: nil)
+        controller.wardrobe.perform([.done], else: nil)
         await eventually("a new act cancels a gesture still being read") { window.playing?.frames.images.count == 2 }
         clear()
         prefs.motion = .never

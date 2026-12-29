@@ -72,7 +72,7 @@ extension Drive {
         defer { finish(c) }
         c.become("Flat")
         await eventually("Tall leaves") { w.isLeaving }
-        c.perform([.news], else: nil)
+        c.wardrobe.perform([.news], else: nil)
         await pause(30)
         for i in 1...8 { c.prefs.iconSize = 76 + Double(i); await pause(30) }
         var first: (act: Double, rest: Double)?
@@ -110,7 +110,7 @@ extension Drive {
         expect(!w.icon.isTurned, "nor afterwards", "isTurned \(w.icon.isTurned)")
         // Any later act waits for a load that is over, and must still play.
         c.prefs.change("Broken") { $0.poses["news"] = "news.png" }
-        c.perform([.news], else: nil)
+        c.wardrobe.perform([.news], else: nil)
         await eventually("news still plays") { w.isPerforming }
     }
 
@@ -156,7 +156,7 @@ extension Drive {
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         _ = try Sheets.save(Sheets.draw(1, 1, count: 1, size: CGSize(width: 140, height: 160), backdrop: .clear), folder.appending(path: "Tall2.png"))
         c.prefs.add(Persona(name: "Dressed", file: "Tall2.png", poses: ["held": "held.png", "leaving": "leaving.png"]))
-        c.tryOnTime = .seconds(1)
+        c.wardrobe.tryOnTime = .seconds(1)
         c.become("Dressed")
         await pause(3500)
         let rest = out.appending(path: "CHRISTMAS_rest.png")
@@ -165,7 +165,7 @@ extension Drive {
         await eventually("the gesture without a change", seconds: 15) { w.playing?.isGesture == true }
         await eventually("it comes off", seconds: 12) { !w.isPerforming && w.icon.outfitExtent == nil }
         c.notes.forEach(c.dismiss)
-        c.tryOnTime = .seconds(8)
+        c.wardrobe.tryOnTime = .seconds(8)
         guard let toggling else { return }
         c.become("Tall")
         await pause(3500)

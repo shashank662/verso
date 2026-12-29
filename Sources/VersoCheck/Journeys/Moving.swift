@@ -100,7 +100,7 @@ extension Drive {
             expect(!window.isPerforming && !icon.isAway, "so does a second press after a lost release")
             await sweep()
             let news = SpeechNote(title: "News", text: "While he is on his way.")
-            controller.perform([.strike], else: nil)
+            controller.wardrobe.perform([.strike], else: nil)
             await pause(120)
             await sweep(10)
             expect(window.isPerforming && icon.travel == .swing, "nothing else takes over on the way", "\(news.title)")
@@ -201,7 +201,7 @@ extension Drive {
         for right in [false, true] {
             if right { await drop(at: 0.75, turned: true) }
             for pose in [Pose.strike, .price] {
-                controller.perform([pose], else: nil)
+                controller.wardrobe.perform([pose], else: nil)
                 await eventually("an act starts") { window.isPerforming }
                 checkFeet(pose)
                 let stage = window.stage, frame = stage?.frame
@@ -287,7 +287,7 @@ extension Drive {
         await pause(80)
         expect(!suit.icon.isHeld && !suit.isPerforming && !suit.icon.isAway, "interrupting a return clears the held pose")
         again.prefs.change("Nicknamed suit") { $0.poses["strike"] = "reach.png" }
-        again.perform([.strike], else: nil)
+        again.wardrobe.perform([.strike], else: nil)
         await eventually("and he is free for the next thing") { suit.isPerforming }
         suit.endPerformance()
 
@@ -325,7 +325,7 @@ extension Drive {
         suit.icon.release(clicks: 1, at: 1.031)
         if let hide = suit.icon.makeMenu().items.first(where: { $0.title.hasPrefix("Hide for") }) { _ = hide.target?.perform(hide.action) } else { expect(false, "the menu can hide him") }
         again.unhide()
-        again.perform([.strike], else: nil)
+        again.wardrobe.perform([.strike], else: nil)
         await eventually("back from hiding he acts as before") { suit.isPerforming }
         again.stop()
         again.iconWindow.orderOut(nil)

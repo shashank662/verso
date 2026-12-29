@@ -461,7 +461,7 @@ extension Controller {
         phone.idleTime = { [weak self] in self?.idleTime() ?? 0 }
         phone.isOpen = { [weak self] in self?.isUnanswered($0) ?? false }
         phone.words = { [weak self] in self?.message(about: $0) }
-        phone.sent = { [weak self] in self?.perform([.send], else: nil) }
+        phone.sent = { [weak self] in self?.wardrobe.perform([.send], else: nil) }
         phone.say = { [weak self] in self?.model.say($0, undo: $1) }
         phone.complain = { [weak self] why in
             guard let self else { return }

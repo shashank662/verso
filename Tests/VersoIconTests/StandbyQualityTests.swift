@@ -10,7 +10,7 @@ struct StandbyQualityTests {
             for name in ["still.png", "idle.rest.png"] {
                 let url = folder.appending(path: name)
                 try png(source).write(to: url)
-                let picture = try Controller.standby(url, size: size, background: .keep, cartoon: false)
+                let picture = try Wardrobe.standby(url, size: size, background: .keep, cartoon: false)
                 #expect(picture.isResting == (name == "idle.rest.png"))
                 #expect(picture.frames.scale == 2)
                 let side = Int((size * 2).rounded())
