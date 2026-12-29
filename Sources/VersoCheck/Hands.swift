@@ -190,7 +190,9 @@ struct Hands {
         for _ in 0..<5 {
             guard await waitFor(text, role: role) != nil else { return false }
             guard var place = await rest(text, role: role) else { continue }
-            if !window.frame.insetBy(dx: 0, dy: 8).contains(place) {
+            // Half under the tabs it can’t be clicked by its middle either.
+            let isCut = lists.contains { list in let seen = window.convertToScreen(list.convert(list.bounds, to: nil)); return seen.intersects(place) && (place.maxY > seen.maxY || place.minY < seen.minY) }
+            if isCut || !window.frame.insetBy(dx: 0, dy: 8).contains(place) {
                 scroll(to: place)
                 try? await Task.sleep(for: .milliseconds(250))
                 guard let now = await rest(text, role: role) else { continue }
