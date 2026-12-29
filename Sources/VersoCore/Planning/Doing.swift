@@ -41,13 +41,14 @@ public struct Doing: Equatable, Sendable {
         public var times: (Reminder) -> [(title: String, date: Date)]
         /// Folded once, and no longer than anybody types: a voice note can be one line of ten thousand letters.
         fileprivate let entries: [Entry]
-        fileprivate struct Entry { let target: Target, title: String, plain: String, key: String }
+        fileprivate struct Entry { let target: Target, title: String, plain: String, key: String, words: [Substring] }
 
         public init(issues: [Issue], columns: [BoardColumn], reminders: [Reminder], ideas: [Idea], now: Date, calendar: Calendar, times: @escaping (Reminder) -> [(title: String, date: Date)]) {
             (self.issues, self.columns, self.reminders, self.ideas, self.now, self.calendar, self.times) = (issues, columns, reminders, ideas, now, calendar, times)
             func entry(_ target: Target, _ title: some StringProtocol, _ key: String = "") -> Entry {
                 let short = String(title.prefix(200))
-                return Entry(target: target, title: short, plain: Doing.plain(short), key: Doing.plain(key))
+                let plain = Doing.plain(short)
+                return Entry(target: target, title: short, plain: plain, key: Doing.plain(key), words: Doing.words(plain))
             }
             entries = issues.map { entry(.issue($0.id), $0.title, $0.key) } + reminders.map { entry(.reminder($0.id), $0.title) }
                 + ideas.filter { !$0.body.isEmpty }.map { entry(.idea($0.id), $0.body.prefix { !$0.isNewline }) }
@@ -91,7 +92,7 @@ public struct Doing: Equatable, Sendable {
            Self.links.contains(Self.plain(text[space...])) {
             let words = String(text[..<space]), found = items(words, stock)
             // A title can go on with that very word: "Write to the bank".
-            if !Self.plain(words).isEmpty, found.count == 1, items(text, stock).isEmpty, case .target(let only) = found[0].effect { (target, text) = (only, "") }
+            if !Self.plain(words).isEmpty, found.count == 1, items(text, stock).isEmpty, case .target(let only) = found[0].line.effect { (target, text) = (only, "") }
         }
     }
 
@@ -117,9 +118,9 @@ public struct Doing: Equatable, Sendable {
 
     public func suggestions(_ stock: Stock) -> [Suggestion] {
         let all = switch blank {
-        case .start: verbs(stock) + items(text, stock)
-        case .target: whole(stock).found + items(text, stock)
-        case .goal: target.map { goals(of: $0, text, stock) } ?? []
+        case .start: verbs(stock) + items(text, stock).map(\.line)
+        case .target: sentence(stock)
+        case .goal: target.map { goals(of: $0, stock) } ?? []
         }
         var seen: Set<Effect> = []
         return Array(all.filter { seen.insert($0.effect).inserted }.prefix(Self.most))
@@ -136,6 +137,25 @@ public struct Doing: Equatable, Sendable {
         return whole(stock).isThereAlready ? "It’s there already." : "Nothing open fits that."
     }
 
+    /// A title somebody has typed in full is what they mean. Then comes "… to …", then what else has these words in it, and last a
+    /// sentence without that "to".
+    private func sentence(_ stock: Stock) -> [Suggestion] {
+        let typed = Self.plain(text)
+        // On the way to "mark as done …".
+        if saidMark, typed == "done" || typed.count > 1 && "as done".hasPrefix(typed) { return [Suggestion(title: Verb.done.title, detail: Verb.done.hint, effect: .verb(.done))] }
+        let items = items(text, stock), whole = whole(stock)
+        guard !typed.isEmpty else { return items.map(\.line) }
+        return items.filter { $0.rank == 0 }.map(\.line) + whole.linked + items.filter { $0.rank > 0 }.map(\.line) + whole.others
+    }
+
+    /// In the second blank. Its own little word may be said once more: "to 5pm".
+    private func goals(of target: Target, _ stock: Stock) -> [Suggestion] {
+        let found = goals(of: target, text, stock), parts = text.split(maxSplits: 1, whereSeparator: \.isWhitespace), typed = Self.plain(text)
+        // Unless it is the beginning of a column, which may be the one it is in: "to do".
+        let isName = stock.columns.contains { Self.plain($0.name).hasPrefix(typed) }
+        return found.isEmpty && !isName && parts.count == 2 && Self.links.contains(Self.plain(parts[0])) ? goals(of: target, String(parts[1]), stock) : found
+    }
+
     private func isThere(_ target: Target, _ stock: Stock) -> Bool { stock.entries.contains { $0.target == target } }
     private func column(of issue: Int, _ stock: Stock) -> BoardColumn? {
         stock.issues.first { $0.id == issue }.flatMap { issue in stock.columns.first { $0.id == issue.columnID } }
@@ -150,7 +170,7 @@ public struct Doing: Equatable, Sendable {
     }
 
     /// Which of them fit, the best first. With a verb that needs nothing more, choosing one finishes the sentence.
-    private func items(_ words: String, _ stock: Stock) -> [Suggestion] {
+    private func items(_ words: String, _ stock: Stock) -> [(rank: Int, line: Suggestion)] {
         let typed = Self.plain(words), issues = Dictionary(uniqueKeysWithValues: stock.issues.map { ($0.id, $0) }), reminders = Dictionary(uniqueKeysWithValues: stock.reminders.map { ($0.id, $0) })
         var found: [(rank: Int, entry: Stock.Entry)] = []
         for entry in stock.entries {
@@ -167,17 +187,17 @@ public struct Doing: Equatable, Sendable {
                         entry.plain == Self.plain(task.title) || entry.plain == Self.plain("\(task.key) \(task.title)") { continue }
             case .idea: if verb == .snooze { continue }
             }
-            if let rank = Self.rank(typed, entry.plain, entry.key) { found.append((rank + (isOver ? 10 : 0), entry)) }
+            if let rank = Self.rank(typed, entry.plain, entry.words, entry.key) { found.append((rank + (isOver ? 10 : 0), entry)) }
         }
         // As they came otherwise: that is the order of the pages.
-        let best = found.enumerated().sorted { ($0.element.rank, $0.offset) < ($1.element.rank, $1.offset) }.prefix(Self.most).map(\.element.entry)
-        return best.map { entry in
+        let best = found.enumerated().sorted { ($0.element.rank, $0.offset) < ($1.element.rank, $1.offset) }.prefix(Self.most).map(\.element)
+        return best.map { rank, entry in
             let detail = switch entry.target {
             case .issue(let id): "\(issues[id]?.key ?? "") · \(column(of: id, stock)?.name ?? "")"
             case .reminder(let id): reminders[id]?.due.map { "Reminder · \($0.label(now: stock.now, calendar: stock.calendar))" } ?? "Reminder"
             case .idea: "Idea"
             }
-            return Suggestion(title: entry.title, detail: detail, effect: verb == .done ? .act(.finish(entry.target)) : verb == .open ? .act(.open(entry.target)) : .target(entry.target))
+            return (rank, Suggestion(title: entry.title, detail: detail, effect: verb == .done ? .act(.finish(entry.target)) : verb == .open ? .act(.open(entry.target)) : .target(entry.target)))
         }
     }
 
@@ -185,74 +205,84 @@ public struct Doing: Equatable, Sendable {
     ///
     /// It could end after any word, so each is tried. A title can have a "to" in it, and so can a column. The full name of a column
     /// counts more than anything else, also when the task is there already: "to do" must never be taken for the beginning of "done".
-    private func whole(_ stock: Stock) -> (found: [Suggestion], isThereAlready: Bool) {
-        guard let verb, verb.hasGoal else { return ([], false) }
-        let names = Set(stock.columns.map { Self.plain($0.name) }), spaces = text.indices.filter { text[$0].isWhitespace }.suffix(12)
-        var others: [Suggestion] = [], exact: [Suggestion] = [], isExact = false
-        for space in spaces.reversed() {
+    private func whole(_ stock: Stock) -> (linked: [Suggestion], others: [Suggestion], isThereAlready: Bool) {
+        guard let verb, verb.hasGoal else { return ([], [], false) }
+        let ends = Set(stock.columns.filter(\.isDone).map { Self.plain($0.name) }).union(["done"]), names = ends.union(stock.columns.map { Self.plain($0.name) })
+        var linked: [Suggestion] = [], others: [Suggestion] = [], exact: [Suggestion] = [], isExact = false, hasLink = false
+        for space in text.indices.filter({ text[$0].isWhitespace }).suffix(12).reversed() {
             let before = String(text[..<space]), rest = String(text[text.index(after: space)...])
             guard !Self.plain(before).isEmpty, !Self.plain(rest).isEmpty else { continue }
             let parts = rest.split(maxSplits: 1, whereSeparator: \.isWhitespace), isLinked = parts.count == 2 && Self.links.contains(Self.plain(parts[0]))
             let goal = isLinked ? String(parts[1]) : rest, isName = verb == .move && (names.contains(Self.plain(rest)) || names.contains(Self.plain(goal)))
-            guard isName || isLinked || verb == .snooze else { continue }
-            if !isName, isExact || !others.isEmpty { continue }
-            let words = names.contains(Self.plain(goal)) ? goal : isName ? rest : goal
-            for item in items(before, stock) {
-                guard case .target(let target) = item.effect else { continue }
-                // Only a column of its own project, by its full name.
-                let place = if case .issue(let id) = target { stock.issues.first { $0.id == id } } else { VersoCore.Issue?.none }
-                let own = isName ? stock.columns.first { $0.projectID == place?.projectID && Self.plain($0.name) == Self.plain(words) } : nil
-                if own != nil { isExact = true }
+            guard isName || isLinked || verb == .snooze, isName || !isExact else { continue }
+            if !isName, isLinked ? !linked.isEmpty : !others.isEmpty { continue }
+            let words = names.contains(Self.plain(goal)) ? goal : isName ? rest : goal, name = Self.plain(words)
+            // Who has typed a title in full means that one, also when it can't go there.
+            let found = items(before, stock), full = found.filter { $0.rank == 0 }
+            for item in full.isEmpty ? found : full {
+                guard case .target(let target) = item.line.effect else { continue }
+                // Only a column of its own project, by its full name. Whatever has no columns can still be done.
+                let project = if case .issue(let id) = target { stock.issues.first { $0.id == id }?.projectID } else { Int?.none }
+                let own = project.flatMap { project in stock.columns.first { $0.projectID == project && Self.plain($0.name) == name } }
+                let isOwn = isName && (own != nil || ends.contains(name) && (project == nil || name == "done"))
+                if isOwn { isExact = true; hasLink = hasLink || isLinked }
                 let fitting = goals(of: target, words, stock).filter { goal in
-                    guard let own else { return true }
-                    if case .act(.move(_, let column)) = goal.effect { return column == own.id }
-                    if case .act(.finish) = goal.effect { return own.isDone }
-                    return false
+                    if isOwn {
+                        if case .act(.move(_, let column)) = goal.effect { return column == own?.id }
+                        if case .act(.finish) = goal.effect { return own?.isDone ?? true }
+                        return false
+                    }
+                    // Without the "to", a letter or two are the rest of a title and not the beginning of a time.
+                    return isLinked || Self.plain(goal.title) == name || Self.date(words, now: stock.now, stock.calendar) != nil
                 }
-                let lines = fitting.prefix(1).map { Suggestion(title: item.title, detail: "→ \($0.title)", effect: $0.effect) }
-                if own != nil { exact += lines } else if isLinked || verb == .snooze { others += lines }
+                let lines = fitting.prefix(1).map { Suggestion(title: item.line.title, detail: "→ \($0.title)", effect: $0.effect) }
+                if isOwn { exact += lines } else if isLinked { linked += lines } else if verb == .snooze { others += lines }
             }
         }
-        return isExact ? (exact, exact.isEmpty) : (others, false)
+        guard isExact else { return (linked, others, false) }
+        return hasLink ? (exact, [], exact.isEmpty) : ([], exact, exact.isEmpty)
     }
 
-    /// Where it can go. Without a verb this is everything that can be done with it.
+    /// Where it can go, the full name first. Without a verb this is everything that can be done with it.
     private func goals(of target: Target, _ words: String, _ stock: Stock) -> [Suggestion] {
         guard isThere(target, stock) else { return [] }
         let typed = Self.plain(words), isFree = verb == nil
-        // The beginning of a word, and not just any letters in it.
-        func fits(_ names: String...) -> Bool { typed.isEmpty || names.contains { Self.rank(typed, Self.plain($0), "").map { $0 < 3 } == true } }
-        let isDone = fits("Done", "Mark as done", "Finished", "Completed")
-        var result: [Suggestion] = []
+        var result: [(rank: Int, line: Suggestion)] = []
+        /// The beginning of a word counts, and not just any letters in it.
+        func add(_ title: String, _ action: Action, detail: String = "", as names: String..., behind: Bool = false) {
+            guard let rank = typed.isEmpty ? 0 : ([title] + names).compactMap({ Self.rank(typed, Self.plain($0), Self.words(Self.plain($0)), "") }).min(), rank < 3 else { return }
+            result.append((rank * 2 + (behind && !typed.isEmpty ? 1 : 0), Suggestion(title: title, detail: detail, effect: .act(action))))
+        }
+        // "to do" is in "Move to done" as well, and means another column.
+        let isMove = isFree && typed.hasPrefix("move")
+        func addDone(_ title: String) { add(title, .finish(target), as: "Done", "Mark as done", "Finished", "Completed", isMove ? "Move to Done" : "Done", behind: isFree) }
         switch target {
         case .issue(let id):
             guard let issue = stock.issues.first(where: { $0.id == id }) else { return [] }
             let isOver = issue.completedAt != nil, columns = stock.columns.filter { $0.projectID == issue.projectID }.sorted { $0.position < $1.position }, end = columns.first(where: \.isDone)
-            if isFree, !isOver, isDone { result.append(Suggestion(title: Verb.done.title, detail: "", effect: .act(.finish(target)))) }
+            if isFree, !isOver { addDone(Verb.done.title) }
             if verb != .snooze {
                 // On its way through the columns a task comes to the end last. A Return too many shouldn't tick it off.
                 for column in columns where column.id != issue.columnID {
-                    if column.id == end?.id, !isOver {
-                        // The tick knows best where on that column it belongs.
-                        if !isFree, isDone || fits(column.name) { result.append(Suggestion(title: column.name, detail: "", effect: .act(.finish(target)))) }
-                    } else if fits(column.name, "Move to \(column.name)") {
-                        result.append(Suggestion(title: isFree ? "Move to \(column.name)" : column.name, detail: "", effect: .act(.move(issue: id, column: column.id))))
-                    }
+                    // The tick knows best where on that column it belongs.
+                    if column.id == end?.id, !isOver { if !isFree { addDone(column.name) } }
+                    else { add(isFree ? "Move to \(column.name)" : column.name, .move(issue: id, column: column.id), as: column.name) }
                 }
             }
         case .reminder(let id):
             guard let reminder = stock.reminders.first(where: { $0.id == id }) else { return [] }
-            if verb != .snooze, isDone { result.append(Suggestion(title: isFree ? Verb.done.title : "Done", detail: "", effect: .act(.finish(target)))) }
+            if verb != .snooze { addDone(isFree ? Verb.done.title : "Done") }
             guard reminder.ringsAt(calendar: stock.calendar) != nil else { break }
             func label(_ date: Date) -> String { Due(date, hasTime: true, calendar: stock.calendar).label(now: stock.now, calendar: stock.calendar) }
-            func snooze(_ title: String, _ detail: String, _ time: When) { result.append(Suggestion(title: isFree ? "Snooze: \(title)" : title, detail: detail, effect: .act(.snooze(reminder: id, time)))) }
             let times = stock.times(reminder)
-            for time in times where fits(time.title, "Snooze") { snooze(time.title, label(time.date), .usual(time.title)) }
-            if !times.contains(where: { Self.plain($0.title) == typed }), let date = Self.date(words, now: stock.now, stock.calendar) { snooze(label(date), "", .typed(typed)) }
-        case .idea: if verb != .snooze, isDone { result.append(Suggestion(title: isFree ? Verb.done.title : "Done", detail: "", effect: .act(.finish(target)))) }
+            for time in times { add(isFree ? "Snooze: \(time.title)" : time.title, .snooze(reminder: id, .usual(time.title)), detail: label(time.date), as: time.title) }
+            if !times.contains(where: { Self.plain($0.title) == typed }), let date = Self.date(words, now: stock.now, stock.calendar) {
+                add(isFree ? "Snooze: \(label(date))" : label(date), .snooze(reminder: id, .typed(typed)), as: words)
+            }
+        case .idea: if verb != .snooze { addDone(isFree ? Verb.done.title : "Done") }
         }
-        if isFree, fits(Verb.open.title) { result.append(Suggestion(title: Verb.open.title, detail: "in Verso", effect: .act(.open(target)))) }
-        return result
+        if isFree { add(Verb.open.title, .open(target), detail: "in Verso") }
+        return result.enumerated().sorted { ($0.element.rank, $0.offset) < ($1.element.rank, $1.offset) }.map(\.element.line)
     }
 
     // MARK: Words
@@ -271,12 +301,14 @@ public struct Doing: Equatable, Sendable {
 
     fileprivate static func plain(_ text: some StringProtocol) -> String { text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil).trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    /// Every word has to be in it somewhere. All of it counts most, then its beginning, then the beginning of a word. All three are folded.
-    private static func rank(_ typed: String, _ title: String, _ key: String) -> Int? {
+    fileprivate static func words(_ plain: String) -> [Substring] { plain.split { !$0.isLetter && !$0.isNumber } }
+
+    /// Every word has to be in it somewhere. All of it counts most, then its beginning, then the beginning of a word. All of them are folded.
+    private static func rank(_ typed: String, _ title: String, _ words: [Substring], _ key: String) -> Int? {
         if typed.isEmpty || title == typed || !key.isEmpty && (key == typed || key.hasSuffix("-" + typed)) { return 0 }
         if title.hasPrefix(typed) { return 1 }
-        let parts = typed.split(whereSeparator: \.isWhitespace), begins = title.split { !$0.isLetter && !$0.isNumber }
-        if parts.allSatisfy({ part in begins.contains { $0.hasPrefix(part) } }) { return 2 }
+        let parts = typed.split(whereSeparator: \.isWhitespace)
+        if parts.allSatisfy({ part in words.contains { $0.hasPrefix(part) } }) { return 2 }
         return parts.allSatisfy { title.contains($0) || key.contains($0) } ? 3 : nil
     }
 }

@@ -145,6 +145,8 @@ public final class AppModel {
     /// The sentence in the window that does something with what is there already, and the line chosen in its list.
     var doing = Doing()
     var doingChoice: Doing.Effect?
+    /// What there was to see when that line was chosen.
+    @ObservationIgnored var doingSeen: (text: String, at: Date, reminders: [Reminder]) = ("", .distantPast, [])
     @ObservationIgnored var doingStock: Doing.Stock?
 
     private(set) var toast: Toast? {

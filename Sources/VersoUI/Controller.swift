@@ -23,6 +23,7 @@ public final class Controller {
     private(set) var bubble: SpeechWindow?
     private(set) var capture: FloatingPanel?
     private(set) var doing: FloatingPanel?
+    private var doingSince = Date.distantPast
     private(set) var pill: FloatingPanel?
     /// The questions of the first start. There for as long as somebody isn't through with them, also while something else is in its place.
     private(set) var welcome: FloatingPanel?
@@ -90,6 +91,7 @@ public final class Controller {
     private var seen: Set<UUID> { let touched = Date.now.addingTimeInterval(-idleTime()); return Set(open.filter { $0.saidAt <= touched.addingTimeInterval(1) }.map(\.id)) }
     /// Tests leave the keyboard with whoever is using this Mac.
     var giveKeyboard: (NSWindow) -> Void = { $0.makeKey() }
+    var hasKeyboard: (NSWindow) -> Bool = { $0.isKeyWindow }
     /// Whether somebody is at the Mac. Tests answer for themselves.
     var isHere: () -> Bool = Presence.isHere
     /// Seconds since a key, a button or the pointer was last touched.
@@ -1289,6 +1291,7 @@ public final class Controller {
         makeWay(briefly: true)
         applyLook()
         model.startDoing()
+        doingSince = .now
         let window = doing ?? {
             let window = FloatingPanel(size: CGSize(width: 440, height: 130))
             window.onCancel = { [weak self] in self?.closeDoing() }
@@ -1297,7 +1300,14 @@ public final class Controller {
             window.onBack = { [weak self] in self?.model.emptyBlank() == true }
             window.takesHeldReturn = false
             // Nothing in it is worth keeping, and what needs saying would wait behind it.
-            window.onResignKey = { [weak self] in self?.closeDoing() }
+            window.onResignKey = { [weak self, weak window] in
+                // The keyboard can go for a moment while the window before this one is still leaving.
+                Task {
+                    try? await Task.sleep(for: .milliseconds(50))
+                    guard let self, let window, window.isOpen, !self.hasKeyboard(window) else { return }
+                    if Date.now.timeIntervalSince(self.doingSince) < 0.4 { self.giveKeyboard(window) } else { self.closeDoing() }
+                }
+            }
             return window
         }()
         doing = window
