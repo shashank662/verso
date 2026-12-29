@@ -255,8 +255,12 @@ public final class Preferences {
 
     /// Ask on weekdays whether everything is closed out, and at what time (minutes after midnight).
     var wrapsUp: Bool { didSet { store.set("wrapup.on", wrapsUp ? "1" : "0") } }
+    /// Also when nothing is open: a plain reminder to log out.
+    var wrapsUpEveryDay: Bool { didSet { store.set("wrapup.always", wrapsUpEveryDay ? "1" : "0") } }
     var wrapUpMinutes: Int { didSet { store.set("wrapup.minutes", String(wrapUpMinutes)) } }
     /// The last day this was asked or answered, so a restart does not ask again.
+    /// The last day the screen went on for it.
+    var litDay: String { didSet { store.set("wrapup.lit", litDay) } }
     var wrappedUpDay: String { didSet { store.set("wrapup.day", wrappedUpDay) } }
 
     /// Celebrates special days, and the last one that he did.
@@ -398,9 +402,11 @@ public final class Preferences {
         unanswered = decoded("alerts.unanswered") ?? []
         hasSound = flag("alerts.sound", true)
         wrapsUp = flag("wrapup.on", true)
+        wrapsUpEveryDay = flag("wrapup.always", false)
         let minutes = store.setting("wrapup.minutes").flatMap(Int.init) ?? WrapUp.standardMinutes
         wrapUpMinutes = (0..<24 * 60).contains(minutes) ? minutes : WrapUp.standardMinutes
         wrappedUpDay = store.setting("wrapup.day") ?? ""
+        litDay = store.setting("wrapup.lit") ?? ""
         celebrates = flag("days.on", true)
         dressesUp = flag("days.dress", true)
         celebratedDay = store.setting("days.last") ?? ""

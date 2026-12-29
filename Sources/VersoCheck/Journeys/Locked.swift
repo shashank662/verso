@@ -372,14 +372,17 @@ extension Drive {
         let project = store.projects[0].id
         guard let task = store.addIssue(title: "Half done", project: project, column: store.columns(of: project)[1].id), let half = store.issue(task) else { return expect(false, "a task") }
 
+        var lit = 0
+        controller.lightUp = { lit += 1 }
+
         // Without the switch it is as before.
         here = false
         controller.lockChanged(true)
         controller.lookAtClock(now: at(23, 19))
-        expect(!asks && !shown, "a locked Mac isn’t asked by default")
+        expect(!asks && !shown && lit == 0, "a locked Mac isn’t asked by default")
         prefs.tellsWhenLocked = true
         controller.lookAtClock(now: at(23, 19, 1))
-        expect(asks && shown, "with the switch it is there at seven")
+        expect(asks && shown && lit == 1, "with the switch it is there at seven, and the screen goes on", "\(lit)")
         expect(!notifier.locked.contains { ($0.title + $0.body).contains("Half done") }, "and doesn’t say which tasks")
         controller.lookAtClock(now: at(23, 21))
         expect(asks && shown && controller.notes.count(where: \.isWrapUp) == 1, "two hours later it still is, once")
@@ -388,7 +391,7 @@ extension Drive {
         expect(asks && !shown, "after unlocking the bubble asks")
         here = false
         controller.lockChanged(true)
-        expect(shown, "locked again without an answer, it is back, although it was in sight")
+        expect(shown && lit == 1, "locked again without an answer, it is back, although it was in sight", "\(lit)")
         controller.sleep()
         expect(asks && shown, "closing the lid doesn’t take it away")
         controller.wake()
@@ -439,15 +442,73 @@ extension Drive {
         controller.lookAtClock(now: at(28, 19))
         expect(!asks, "with nothing open there is still nothing to ask")
 
+        // Unless somebody wants to be reminded on every working day.
+        prefs.wrapsUpEveryDay = true
+        prefs.wrappedUpDay = ""
+        let before = lit
+        controller.lockChanged(true)
+        controller.lookAtClock(now: at(26, 19))
+        expect(!asks, "not on a Saturday")
+        let holiday = Due(year: 2026, month: 12, day: 28)
+        prefs.calendarChoices.daysOff = [DayOff(holiday, through: holiday, title: "Holiday")].compactMap { $0 }
+        controller.lookAtClock(now: at(28, 19))
+        expect(!asks && lit == before, "nor on a holiday")
+        controller.lookAtClock(now: at(29, 19))
+        expect(asks && shown && lit == before + 1, "but on any other day, with nothing open")
+        expect(notifier.locked.contains { $0.body == "Time to call it a day." }, "in words that fit", "\(notifier.locked.map(\.body))")
+        controller.lookAtClock(now: at(29, 20))
+        expect(asks && controller.notes.first(where: \.isWrapUp)?.choices.count == 2, "and it waits for an answer")
+        controller.notes.forEach(controller.dismiss)
+        controller.lockChanged(false)
+        controller.wrapUp(now: at(29, 20, 5))
+        expect(controller.notes.first?.title == "Nothing left open", "asked for by hand it only says so")
+        controller.notes.forEach(controller.dismiss)
+        prefs.wrappedUpDay = ""
+        controller.wrapUp(now: at(30, 17))
+        controller.notes.forEach(controller.dismiss)
+        controller.lookAtClock(now: at(30, 19))
+        expect(asks, "and that isn’t the answer for the evening")
+
+        // The switches take it away again.
+        prefs.wrapsUpEveryDay = false
+        await eventually("turned off, with nothing open, it goes") { !asks }
+        prefs.wrapsUpEveryDay = true
+        prefs.wrappedUpDay = ""
+        controller.lookAtClock(now: at(30, 19, 5))
+        expect(asks, "(asked again)")
+        let on = [Feature.tasks, .reminders].filter(prefs.isOn)
+        for feature in on { controller.model.setFeature(feature, on: false) }
+        await eventually("without tasks and reminders there is no such question") { !asks }
+        for feature in on { controller.model.setFeature(feature, on: true) }
+
+        // Notifications are switched off in macOS.
+        controller.notes.forEach(controller.dismiss)
+        let allowed = notifier.allowed
+        notifier.allowed = false
+        await controller.refreshPermission()
+        controller.lockChanged(true)
+        prefs.wrappedUpDay = ""
+        let dark = lit
+        controller.lookAtClock(now: at(31, 19))
+        expect(asks && !shown && lit == dark, "then nothing lights up, because there is nothing to see")
+        notifier.allowed = allowed
+        await controller.refreshPermission()
+        controller.notes.forEach(controller.dismiss)
+        controller.lockChanged(false)
+        prefs.wrapsUpEveryDay = false
+
         // Verso is updated in the evening, before anybody has answered.
         store.unfinishIssue(half)
         controller.lockChanged(true)
         controller.wrapUp()
         expect(asks && shown, "(asked today)")
+        prefs.litDay = WrapUp.day(.now, calendar)
         controller.stop()
         let again = try await makeController(demo: false, at: store.home)
         defer { finish(again) }
         again.isHere = { false }
+        var litAgain = 0
+        again.lightUp = { litAgain += 1 }
         again.isScreenLocked = { true }
         again.prefs.wrapUpMinutes = 0
         again.start()
@@ -455,7 +516,20 @@ extension Drive {
         expect(again.prefs.wrappedUpDay.isEmpty, "after a restart it hasn’t been answered")
         // Only a test has to look for itself. And on a weekend nobody is asked.
         again.lookAtClock()
-        expect(again.notes.contains(where: \.isWrapUp) == calendar.isWorkday(.now), "so it is back")
+        expect(again.notes.contains(where: \.isWrapUp) == calendar.isWorkday(.now) && litAgain == 0, "so it is back, and the screen stays as it is", "\(litAgain)")
+        again.stop()
+        // The same when it was only looked at by hand before: then the screen hasn’t been lit that day.
+        again.prefs.litDay = ""
+        let third = try await makeController(demo: false, at: store.home)
+        defer { finish(third) }
+        third.isHere = { false }
+        third.isScreenLocked = { true }
+        var litLater = 0
+        third.lightUp = { litLater += 1 }
+        third.start()
+        await third.refreshPermission()
+        third.lookAtClock()
+        expect(litLater == (calendar.isWorkday(.now) ? 1 : 0), "it goes on for one that never had it", "\(litLater)")
     }
 
     private static func interruptedDrags() async throws {
