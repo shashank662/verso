@@ -151,7 +151,13 @@ struct SettingsView: View {
                             FilterChip(title: "Verso", isOn: prefs.usesBubble) { prefs.usesBubble = true }
                             FilterChip(title: SettingWords.macOS, isOn: !prefs.usesBubble) { prefs.usesBubble = false; model.askToNotify() }
                         }
-                        if !prefs.usesBubble, !model.canNotify {
+                        if prefs.usesBubble {
+                            row("Also while locked", note: "As a notification on the lock screen, until you unlock. System Settings decides whether the words show there.") {
+                                Toggle("Also while locked", isOn: $prefs.tellsWhenLocked).labelsHidden().toggleStyle(SwitchStyle())
+                                    .onChange(of: prefs.tellsWhenLocked) { _, on in if on { model.askToNotify() } }
+                            }
+                        }
+                        if !prefs.usesBubble || prefs.tellsWhenLocked, !model.canNotify {
                             HStack { Text("Notifications are turned off for Verso in macOS.").font(Theme.small).foregroundStyle(Theme.late); Spacer(); Button("Open System Settings") { SystemSettings.open(.notifications) }.buttonStyle(QuietButtonStyle()) }
                         }
                         row("Sound") { Toggle("Sound", isOn: $prefs.hasSound).labelsHidden().toggleStyle(SwitchStyle()) }

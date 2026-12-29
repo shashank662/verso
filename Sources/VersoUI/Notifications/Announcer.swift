@@ -19,6 +19,8 @@ protocol Notifier: AnyObject {
     /// `refused` is called when macOS will not show it, so that it can be said in another way.
     func post(_ alert: Alert, sound: Bool, refused: @escaping @MainActor () -> Void)
     func post(summary: String, body: String, sound: Bool, refused: @escaping @MainActor () -> Void)
+    /// Everything the lock screen should show, without a sound: Verso makes its own. What isn’t in here any more is taken away.
+    func showWhileLocked(_ copies: [LockedCopy])
     /// Takes away the shown reminder notifications that are over: the reminder, and when it rang.
     func clearReminders(where isOver: @escaping @MainActor (Int, String) -> Bool)
 }
@@ -26,6 +28,9 @@ protocol Notifier: AnyObject {
 extension Notifier {
     func isReady() {}
 }
+
+/// A copy of a speech bubble for the lock screen. The bubble itself is still there after unlocking.
+struct LockedCopy: Equatable { let id: UUID, title, body: String }
 
 enum NotificationResponse: Equatable {
     /// `rang` is which ring it was, since a repeating reminder rings again and again.
@@ -58,6 +63,9 @@ final class SystemNotifier: NSObject, Notifier, UNUserNotificationCenterDelegate
         waiting.forEach(onResponse)
     }
     private func answer(_ response: NotificationResponse) { if early == nil { onResponse(response) } else { early?.append(response) } }
+    private static nonisolated let lockedPrefix = "locked-"
+    /// What the lock screen should show, by the id of its notification.
+    private var locked: [String: LockedCopy] = [:]
     private var planning: Task<Void, Never>?
     /// What macOS has taken on, by the id of the ring. Also the ones that have rung already, for a while.
     private var booked: [String: Date] = [:]
@@ -66,6 +74,7 @@ final class SystemNotifier: NSObject, Notifier, UNUserNotificationCenterDelegate
     override init() {
         super.init()
         center.delegate = self
+        Task { await sweepLocked() }
         center.setNotificationCategories([
             UNNotificationCategory(identifier: "reminder", actions: [
                 UNNotificationAction(identifier: "done", title: "Done"),
@@ -144,6 +153,40 @@ final class SystemNotifier: NSObject, Notifier, UNUserNotificationCenterDelegate
         send(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil), refused: refused)
     }
 
+    func showWhileLocked(_ copies: [LockedCopy]) {
+        let before = locked
+        locked = Dictionary(copies.map { (Self.lockedPrefix + $0.id.uuidString, $0) }) { $1 }
+        guard locked != before else { return }
+        let gone = before.keys.filter { locked[$0] == nil }
+        center.removePendingNotificationRequests(withIdentifiers: gone)
+        center.removeDeliveredNotifications(withIdentifiers: gone)
+        for copy in copies {
+            let id = Self.lockedPrefix + copy.id.uuidString
+            guard before[id] != copy else { continue }
+            let content = UNMutableNotificationContent()
+            (content.title, content.body) = (copy.title, copy.body)
+            // The same id again replaces the words.
+            Task { [center] in
+                guard locked[id] == copy else { return }
+                do { try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) }
+                catch {
+                    guard locked[id] == copy else { return }
+                    // The next change tries again. Until then rather nothing than the old words.
+                    locked[id] = nil
+                    center.removeDeliveredNotifications(withIdentifiers: [id])
+                }
+            }
+        }
+        // macOS may still have been taking one on when it was called off.
+        if !gone.isEmpty { Task { try? await Task.sleep(for: .seconds(2)); await sweepLocked() } }
+    }
+
+    /// Takes away whatever shouldn’t be there, also what a Verso left behind that ended while the Mac was locked.
+    private func sweepLocked() async {
+        let old = await center.deliveredNotifications().map(\.request.identifier).filter { $0.hasPrefix(Self.lockedPrefix) }
+        center.removeDeliveredNotifications(withIdentifiers: old.filter { locked[$0] == nil })
+    }
+
     func clearReminders(where isOver: @escaping @MainActor (Int, String) -> Bool) {
         Task { [center] in
             let over = await center.deliveredNotifications().map(\.request).filter { request in
@@ -159,6 +202,7 @@ final class SystemNotifier: NSObject, Notifier, UNUserNotificationCenterDelegate
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        guard !response.notification.request.identifier.hasPrefix(Self.lockedPrefix) else { return }    // unlocking has brought the bubble back
         let info = response.notification.request.content.userInfo
         let action = response.actionIdentifier
         let result: NotificationResponse

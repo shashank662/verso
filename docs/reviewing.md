@@ -28,7 +28,7 @@ Say what goes wrong for whom: the exact input or order of events, the line that 
 
 - No secret and nothing personal in code, tests, the database, arguments, errors or crash notes. A token stays in the Keychain and goes only to the server it belongs to, also after a redirect.
 - Text from outside is shown as text. A link opens only after a click, and only http or https.
-- Private things stay out of sight until it is their time, and on the lock screen. That includes counts, search, menus and what VoiceOver reads.
+- Private things stay out of sight until it is their time, and on the lock screen, unless somebody has switched notifications on for it. That includes counts, search, menus and what VoiceOver reads.
 - Few requests, each with a time limit. After a failure Verso waits longer, and it does what `Retry-After` says.
 - Half an answer is not an answer. A missing page, broken JSON or an entry that can’t be read never looks like “all fine”.
 - Nothing from outside can break a `!`, an index or a conversion.

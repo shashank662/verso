@@ -347,6 +347,8 @@ sequenceDiagram
 
 A changed file goes from `FileWatcher` through `FileCheck` to `Store`, and a script's `verso notify` through `Inbox`. Both end in the same `announce`.
 
+While the Mac is locked, and if somebody wants that, `Controller.tellLockScreen()` hands `Notifier` the whole list of notes that are waiting. That goes for alerts, reminders and events alike, every time the list changes.
+
 ## Sequence: copy and paste
 
 ```mermaid
