@@ -40,7 +40,7 @@ final class BackupTests: HomeTest {
             secrets.set(["PRIVATE-TOKEN": "old-\(n)"], for: id, at: "https://old.example.com")
         }
     }
-    private func newHome() throws -> Home { let new = Home(root: home.root.appending(path: "New Mac", directoryHint: .isDirectory)); try new.prepare(); return new }
+    private func newHome() throws -> Home { let new = Home(root: home.root.appending(path: "New Mac \(UUID())", directoryHint: .isDirectory)); try new.prepare(); return new }
 
     @Test func everythingComesBackOnANewMac() async throws {
         let (watch, store) = try await fill()
