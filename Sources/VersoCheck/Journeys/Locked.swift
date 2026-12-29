@@ -307,12 +307,10 @@ extension Drive {
         controller.lockChanged(false)
         controller.notes.forEach(controller.dismiss)
         controller.say(SpeechNote(title: "Read at the desk"))
-        controller.idleTime = { 0 }
-        await pause(1300)
-        controller.idleTime = { 1.2 }
+        /// The last key or click was now. From here on nobody touches anything.
+        func walkAway() async { let touched = Date.now; controller.idleTime = { Date.now.timeIntervalSince(touched) }; await pause(1200) }
+        await walkAway()
         controller.say(SpeechNote(title: "Said to an empty chair"))
-        await pause(1300)
-        controller.idleTime = { 2.5 }
         controller.lockChanged(true)
         expect(shown() == ["Said to an empty chair"], "what nobody was there for is told", "\(shown())")
         // The same for a letter that came during work, and had its turn when nobody was there any more.
@@ -322,12 +320,9 @@ extension Drive {
         controller.model.calendars.chosen = .work
         guard let second = alert("Dad", "Dinner?", from: mailbox) else { return expect(false, "a letter") }
         controller.announce([second])
-        await pause(1300)
-        controller.idleTime = { 1.2 }
+        await walkAway()
         controller.model.calendars.chosen = .personal
         await eventually("(its turn)") { controller.bubble?.isVisible == true && controller.notes.first?.title == "Dad" }
-        await pause(1300)
-        controller.idleTime = { 2.5 }
         controller.lockChanged(true)
         expect(shown() == ["Dad"], "a letter that had to wait is told as well", "\(shown())")
 
