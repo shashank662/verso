@@ -26,7 +26,7 @@ public struct Home: Sendable {
     public init(root: URL) { self.root = root }
 
     public func prepare() throws {
-        for folder in [root, voice, icon, inbox, backups] {
+        for folder in [root, voice, icon, inbox, backups, characters] {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             // It may have been there already, made by someone less careful.
             try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)

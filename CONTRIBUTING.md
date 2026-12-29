@@ -34,9 +34,9 @@ Verso runs a second copy of itself with `--draw-between` to let VideoToolbox dra
 
 ## Make a disk image
 
-Run `./build.sh dmg`. Share `build/Verso-1.0.dmg` and the [three steps for opening it](README.md#download). The app and command run on both Apple silicon and Intel. The build number is the commit count, or 1 without Git. The disk leaves out the character pack and its defaults, even if you have both. It leaves your normal build and installed app alone.
+Run `./build.sh dmg`. Share `build/Verso-1.0.dmg` and the [three steps for opening it](README.md#download). The app and command run on both Apple silicon and Intel. The build number is the commit count, or 1 without Git. It only has the spider, whatever characters and colours you keep yourself. It leaves your normal build and installed app alone.
 
-The README links to the newest release: `gh release create v1.0 build/Verso-1.0.dmg --target main --latest`. The character packs are releases too, so only the one with the app may be the latest. With a new version, change `CFBundleShortVersionString` and the file name in the README.
+The README links to the newest release: `gh release create v1.0 build/Verso-1.0.dmg --target main --latest`. With a new version, change `CFBundleShortVersionString` and the file name in the README.
 
 The Finder layout and background are ready to copy in `Support/Disk/`. To change them, follow the first lines of `layout.py` and `paper.swift`. Commit the new `Layout` and `Paper.tiff` with the scripts.
 

@@ -27,7 +27,7 @@ struct CrossingTests {
         }
     }
 
-    /// The character pack: fourteen drawings, 3.04 seconds, and he sets off in the ninth.
+    /// Somebody with fourteen drawings, 3.04 seconds, and he sets off in the ninth.
     @Test func thePackLeavesToTheEnd() {
         let times = [0.26, 0.24, 0.3, 0.22, 0.24, 0.2, 0.16, 0.16, 0.16, 0.16, 0.16, 0.16, 0.2, 0.42], usual = act(14)
         let whole = Act(frames: IconFrames(images: usual.frames.images, durations: times, scale: 2), frame: usual.frame, stance: usual.stance, body: nil, isOneWay: false)

@@ -32,7 +32,7 @@ Several characters to choose from? Put their folders into `~/Library/Application
 
 If a frame is off, say so: "3 again, frame 5 has a third arm". To check sheets before you use them: `swift run VersoCheck check preview "My Character/"*.png`
 
-Characters from films and games belong to somebody. What you make for your own screen is between you and the generator. Don't add such pictures to this repository or pass them on.
+Characters from films and games belong to somebody. What you make for your own screen is between you and the generator. Don't add such pictures to this repository.
 
 ## The prompt
 

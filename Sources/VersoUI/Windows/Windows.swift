@@ -32,16 +32,28 @@ class FloatingPanel: NSPanel {
         hasShadow = false
         // Above ordinary windows, full-screen apps and the Dock, on every desktop.
         level = .statusBar
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        collectionBehavior = Self.everywhere
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         isMovable = false
         animationBehavior = .none
     }
 
-    /// When an app goes full screen while a window is hidden, macOS can leave the window out of that space. Opening it again
-    /// doesn’t help, and it only shows elsewhere. A new window shows everywhere.
-    var isLost: Bool { !isVisible && windowNumber > 0 && !isOnActiveSpace }
+    // MARK: Where it shows
+
+    private static let everywhere: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+
+    /// When an app goes full screen while a window is hidden, macOS can leave the window out of that space. Opened again, it
+    /// would only show elsewhere. It has to give up all spaces and ask for them again, and macOS has to hear of both.
+    /// With several displays, being on the space of another one counts as well, so there it always asks.
+    override func orderFrontRegardless() {
+        let wasHidden = !isVisible && windowNumber > 0
+        super.orderFrontRegardless()
+        guard wasHidden, !isOnActiveSpace || NSScreen.screens.count > 1 else { return }
+        collectionBehavior = []
+        CATransaction.flush()
+        collectionBehavior = Self.everywhere
+    }
 
     // MARK: What it shows
 

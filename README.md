@@ -31,6 +31,8 @@ Verso comes with a spider. [Making your own character](docs/characters.md) takes
 
 There is also [a set of 15 fan-made looks on Google Drive](DRIVE_LINK), about 945 MB. They aren’t part of this project or its licence. The characters belong to their owners, so keep them to your own screen. To use them, unpack the ZIP and put the folders inside it into `~/Library/Application Support/Verso/Characters/`. In Finder, **Go → Go to Folder…** takes you there. Then choose one under **Settings → Character**.
 
+Already using one of them from an earlier build? Drop its folder onto the figure once, and it keeps its colours and its own way of moving.
+
 ### To build it yourself
 
 You need macOS 26 or later, and either Apple's Command Line Tools or Xcode, 26 or later. If `git` works in your terminal, you have one of them. If not, run `xcode-select --install` first.
@@ -299,4 +301,4 @@ Theme palettes, each under its own open licence: [Catppuccin](https://github.com
 
 ## Licence
 
-The code uses the [MIT licence](LICENSE). What comes from others is listed under Credits. Your own pictures stay with your data. The pictures in the character pack belong to their owners. They are distributed separately and are not under the code licence.
+The code uses the [MIT licence](LICENSE). What comes from others is listed under Credits. Your own pictures stay with your data. The pictures in the shared set of characters belong to their owners. They are distributed separately and are not under the code licence.

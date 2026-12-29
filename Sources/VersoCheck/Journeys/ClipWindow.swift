@@ -67,7 +67,7 @@ extension Drive {
             for side in ["light", "dark"] {
                 controller.prefs.appearance = side == "dark" ? .dark : .light
                 await pause(180)
-                try clipboardPictures(window ?? picker.panel ?? panel, folder: folder, name: name + "-" + side)
+                try clipboardPictures(window ?? panel, folder: folder, name: name + "-" + side)
             }
         }
         panel.displayIfNeeded()
@@ -237,21 +237,33 @@ extension Drive {
         controller.toggleClipboard()
         await hands.escapeKey()
         expect(!panel.isVisible, "Escape closes")
-        // An app went full screen in the meantime, and macOS left the hidden windows out of its space.
-        if await Spaces.leaveOut(panel) {
-            expect(panel.isLost, "a window that would open out of sight is noticed")
-            controller.toggleClipboard()
-            expect(picker.panel !== panel && picker.panel?.isVisible == true && picker.panel?.isOnActiveSpace == true && !panel.isVisible, "and a new one opens where somebody can see it")
-            controller.toggleClipboard()
-            expect(picker.panel?.isVisible == false && picker.panel?.isLost == false, "which is used again")
-        } else { print("    macOS has no way to leave a window out of a space, so that part is left out") }
+        // An app went full screen in the meantime, and macOS left the hidden windows out of its space. The keyboard has to come along.
+        try await Spaces.leaveOut(panel)
+        controller.toggleClipboard()
+        await eventually("the clipboard opens where somebody can see it") { panel.isVisible && panel.isOnActiveSpace && panel.isKeyWindow }
+        expect(panel.collectionBehavior.contains([.canJoinAllSpaces, .fullScreenAuxiliary]), "and goes on being everywhere")
+        controller.toggleClipboard()
+        let icon = controller.iconWindow
+        icon.orderOut(nil)
+        try await Spaces.leaveOut(icon)
+        controller.unhide()
+        await eventually("and so does the figure") { icon.isVisible && icon.isOnActiveSpace }
+        controller.showPanel()
+        await eventually("(the panel is open)") { controller.panel?.isOpen == true && controller.panel?.isTravelling == false }
+        if let large = controller.panel {
+            large.orderOut(nil)
+            try await Spaces.leaveOut(large)
+            controller.showPanel()
+            await eventually("and the panel") { controller.panel === large && large.isVisible && large.isOnActiveSpace }
+            controller.closePanel()
+        }
         for pin in try store.pins() { try store.delete(pin.id) }
         try await clips.clear()
         controller.toggleClipboard()
         await eventually("empty clipboard") { picker.loaded == "" && picker.rows.isEmpty }
         try await look("empty")
         controller.toggleClipboard()
-        expect(picker.panel?.isVisible == false, "second press closes")
+        expect(!panel.isVisible, "second press closes")
         desk.pause()
         expect(controller.activeShortcuts["clipboard"] == nil, "pause gives the key back")
         desk.change { $0.enabled = false }

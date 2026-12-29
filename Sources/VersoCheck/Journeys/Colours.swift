@@ -24,7 +24,6 @@ extension Drive {
         defer { finish(controller) }
         let folder = ProcessInfo.processInfo.environment["VERSO_COLOURS"]
         let examples = characterExamples
-        expect(examples.count == 5 || examples.count == 20, "five difficult pairs and any bundled pairs")
         prefs.opacity = 1
         prefs.motion = .never
         prefs.panelSize = Preferences.smallestPanel
