@@ -289,6 +289,38 @@ final class DoingTests: HomeTest {
         for words in ["move to to do", "move to do", "to do"] { #expect(try typed(words, doing).1.isEmpty, "\(words)") }
     }
 
+    @Test func oneToIsEnoughForToDo() throws {
+        _ = try stock()
+        let page = try add("Login page"), first = try column { $0.id == page.columnID }, progress = try column { $0.projectID == page.projectID && !$0.isDone && $0.id != first.id }
+        #expect(try typed("move login page to do").1.isEmpty && typed("move login page to do").0.hint(stock()) == "It’s there already.")
+        store.moveIssue(page.id, to: progress.id)
+        #expect(try typed("move login page to do").1.first?.effect == .act(.move(issue: page.id, column: first.id)))
+        #expect(try typed("move login page to don").1.first?.effect == .act(.finish(.issue(page.id))))
+        #expect(try typed("mark milk to do").1.isEmpty)
+    }
+
+    @Test func aFinishedOneIsFoundAmongMany() throws {
+        _ = try stock()
+        let code = try add("Code")
+        store.finishIssue(code.id)
+        for number in 0..<8 { _ = try add("Code part \(number)") }
+        #expect(try !acts(typed("mark code as done").1.first))
+    }
+
+    @Test func columnsWithOddNames() throws {
+        _ = try stock()
+        let project = store.projects[0].id, anna = try #require(store.reminders.first { $0.title == "Call Anna" }).id, milk = try #require(store.reminders.first { $0.title == "Milk" }).id
+        #expect(store.addColumn(to: project, name: "Tomorrow"))
+        #expect(try typed("snooze anna until tomorrow").1.first?.effect == .act(.snooze(reminder: anna, .typed("tomorrow"))))
+        let done = try column { $0.projectID == project && $0.isDone }
+        #expect(store.renameColumn(done.id, name: "Shipped"))
+        #expect(try typed("move milk to shipped").1.first?.effect == .act(.finish(.reminder(milk))))
+        var (doing, found) = try typed("milk")
+        _ = doing.choose(found[0])
+        found = try typed("shipped", doing).1
+        #expect(found.first?.effect == .act(.finish(.reminder(milk))))
+    }
+
     /// Thousands of sentences over small boards with words in common, letter by letter. The same ones every time.
     @Test func whateverIsTypedNothingUnmeantHappens() throws {
         struct Dice: RandomNumberGenerator { var state: UInt64; mutating func next() -> UInt64 { state = state &* 6364136223846793005 &+ 1442695040888963407; return state ^ (state >> 29) } }
@@ -329,7 +361,7 @@ final class DoingTests: HomeTest {
                 // Only reminders can be put off, so then another one may be all there is.
                 let isElsewhere = verb == "snooze" && !reminders.contains { $0.title.lowercased() == title }
                 #expect(isElsewhere || sofar.count >= verb.count + 1 + title.count, "before the title is complete: \(sofar) → \(name)")
-                guard sofar == sentence, !link.isEmpty else { continue }
+                guard sofar == sentence else { continue }
                 #expect(isElsewhere || name == title, "\(sofar) → \(name)")
                 switch action {
                 case .move(_, let column): #expect(names[column - 1].lowercased() == goal, "\(sofar) → \(names[column - 1])")
