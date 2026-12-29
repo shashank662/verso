@@ -69,12 +69,15 @@ import Testing
                 #expect(line.first.first?.picture == .init(0) && line.end.last?.picture == .init(0) && line.beats == beats)
                 // Every drawing is there, and on the way from one to the next it never goes back.
                 #expect(Set(all.filter { $0.picture.sixteenth == 0 }.map(\.picture.from)) == Set(0...n))
-                #expect(zip(all, all.dropFirst()).allSatisfy { a, b in (a.picture.from, a.picture.to) != (b.picture.from, b.picture.to) || a.picture.sixteenth < b.picture.sixteenth || a.picture == b.picture })
+                func goesOn(_ a: Timeline.Picture, _ b: Timeline.Picture) -> Bool { a.from != b.from || a.to != b.to || a == b || a.sixteenth < b.sixteenth }
+                #expect(zip(all, all.dropFirst()).allSatisfy { goesOn($0.picture, $1.picture) })
                 // The beats keep their length. Only the way out and back is longer: the middle of it is where they used to begin and end.
                 let share = isFine ? 0.45 : 0.3, half = min(0.14, share * min(0.3, beats[0])), last = min(0.14, share * min(0.3, beats[n-1]))
                 #expect(abs(line.lead - (1.0 / 60 + 0.3 - half)) < 0.000001)
-                #expect(abs(line.length(rounds: 1) - (beats.reduce(0, +) + 2.0 / 60 + 0.3 - half + 0.25 - last)) < 0.000001)
-                if rounds != 1 { #expect(abs(line.again.map(\.seconds).reduce(0, +) - beats.reduce(0, +)) < 0.000001) }
+                let whole: Double = beats.reduce(0, +), expected: Double = whole + 2.0 / 60 + 0.3 - half + 0.25 - last
+                #expect(abs(line.length(rounds: 1) - expected) < 0.000001)
+                let again: Double = line.again.map(\.seconds).reduce(0, +)
+                if rounds != 1 { #expect(abs(again - whole) < 0.000001) }
                 #expect(try JSONDecoder().decode(Timeline.self, from: JSONEncoder().encode(line)) == line)
             }
         }
