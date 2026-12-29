@@ -372,14 +372,17 @@ extension Drive {
         let project = store.projects[0].id
         guard let task = store.addIssue(title: "Half done", project: project, column: store.columns(of: project)[1].id), let half = store.issue(task) else { return expect(false, "a task") }
 
+        var lit = 0
+        controller.lightUp = { lit += 1 }
+
         // Without the switch it is as before.
         here = false
         controller.lockChanged(true)
         controller.lookAtClock(now: at(23, 19))
-        expect(!asks && !shown, "a locked Mac isn’t asked by default")
+        expect(!asks && !shown && lit == 0, "a locked Mac isn’t asked by default")
         prefs.tellsWhenLocked = true
         controller.lookAtClock(now: at(23, 19, 1))
-        expect(asks && shown, "with the switch it is there at seven")
+        expect(asks && shown && lit == 1, "with the switch it is there at seven, and the screen goes on", "\(lit)")
         expect(!notifier.locked.contains { ($0.title + $0.body).contains("Half done") }, "and doesn’t say which tasks")
         controller.lookAtClock(now: at(23, 21))
         expect(asks && shown && controller.notes.count(where: \.isWrapUp) == 1, "two hours later it still is, once")
@@ -388,7 +391,7 @@ extension Drive {
         expect(asks && !shown, "after unlocking the bubble asks")
         here = false
         controller.lockChanged(true)
-        expect(shown, "locked again without an answer, it is back, although it was in sight")
+        expect(shown && lit == 1, "locked again without an answer, it is back, although it was in sight", "\(lit)")
         controller.sleep()
         expect(asks && shown, "closing the lid doesn’t take it away")
         controller.wake()
@@ -438,6 +441,29 @@ extension Drive {
         controller.notes.forEach(controller.dismiss)
         controller.lookAtClock(now: at(28, 19))
         expect(!asks, "with nothing open there is still nothing to ask")
+
+        // Unless somebody wants to be reminded on every working day.
+        prefs.wrapsUpEveryDay = true
+        prefs.wrappedUpDay = ""
+        let before = lit
+        controller.lockChanged(true)
+        controller.lookAtClock(now: at(26, 19))
+        expect(!asks, "not on a Saturday")
+        let holiday = Due(year: 2026, month: 12, day: 28)
+        prefs.calendarChoices.daysOff = [DayOff(holiday, through: holiday, title: "Holiday")].compactMap { $0 }
+        controller.lookAtClock(now: at(28, 19))
+        expect(!asks && lit == before, "nor on a holiday")
+        controller.lookAtClock(now: at(29, 19))
+        expect(asks && shown && lit == before + 1, "but on any other day, with nothing open")
+        expect(notifier.locked.contains { $0.body == "Time to call it a day." }, "in words that fit", "\(notifier.locked.map(\.body))")
+        controller.lookAtClock(now: at(29, 20))
+        expect(asks && controller.notes.first(where: \.isWrapUp)?.choices.count == 2, "and it waits for an answer")
+        controller.notes.forEach(controller.dismiss)
+        controller.lockChanged(false)
+        controller.wrapUp(now: at(29, 20, 5))
+        expect(controller.notes.first?.title == "Nothing left open", "asked for by hand it only says so")
+        controller.notes.forEach(controller.dismiss)
+        prefs.wrapsUpEveryDay = false
 
         // Verso is updated in the evening, before anybody has answered.
         store.unfinishIssue(half)

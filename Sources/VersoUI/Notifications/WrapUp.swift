@@ -1,4 +1,5 @@
 import AppKit
+import IOKit.pwr_mgt
 import VersoCore
 import SwiftUI
 
@@ -49,6 +50,14 @@ enum WrapUp {
 
 /// Whether somebody is at the Mac.
 enum Presence {
+    /// Turns a dark screen on, as a key would. It goes dark again after its usual time. A Mac that is asleep stays asleep.
+    static func lightUp() {
+        guard CGDisplayIsAsleep(CGMainDisplayID()) != 0 else { return }
+        // macOS lets go of it by itself when the screen would have gone dark again.
+        var id = IOPMAssertionID(0)
+        IOPMAssertionDeclareUserActivity("Verso asks whether you are logging out" as CFString, kIOPMUserActiveLocal, &id)
+    }
+
     /// Not while somebody else is using the Mac with their own account.
     static func isOnConsole() -> Bool { (CGSessionCopyCurrentDictionary() as? [String: Any])?[kCGSessionOnConsoleKey as String] as? Bool != false }
 

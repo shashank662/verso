@@ -75,6 +75,7 @@ public final class Controller {
     private var lastLook = Date.now
     private var missedSince: Date?
     private(set) var wrapUpSnooze: Date?
+    var lightUp: () -> Void = Presence.lightUp
     /// Only the installed app posts announcements to the system.
     var playSound: (String) -> Void = { _ in }
     var announceToVoiceOver: (String) -> Void = { _ in }
@@ -121,6 +122,7 @@ public final class Controller {
         guard !store.isReadOnly else { throw NewerDatabase() }
         self.notifier = notifier
         self.isTest = isTest
+        if isTest { lightUp = {} }
         let smoothing = isTest ? nil : Smoothing()
         launchGuard = LaunchGuard(file: home.root.appending(path: "starts"))
         prefs = Preferences(store: store)
@@ -423,7 +425,7 @@ public final class Controller {
         } else {
             if !model.hasPlans { wrapUpSnooze = nil }
             if feature == .tasks || feature == .reminders || feature == .calendar, let i = notes.firstIndex(where: \.isWrapUp) {
-                if model.openToday(at: .now).isEmpty { notes.remove(at: i) }
+                if model.openToday(at: .now).isEmpty, !prefs.wrapsUpEveryDay { notes.remove(at: i) }
                 else if !notes[i].text.isEmpty { notes[i].text = wrapUpText(at: .now) }
             }
             phone.settle { $0.feature == feature }
@@ -1447,10 +1449,12 @@ public final class Controller {
         // Nobody is awake to take away what has its hours, so it comes back on waking, if it still may.
         func hasHours(_ note: SpeechNote) -> Bool { !note.mentions.isEmpty || store.alerts.contains { note.alerts.contains($0.id) && model.isTimed($0) } }
         // A passing remark is about a moment nobody was there for.
-        let waiting = open.filter { ($0.isWrapUp || !seenBeforeLock.contains($0.id)) && ($0.lasts == nil || !$0.alerts.isEmpty || $0.answer != nil) && !isGone($0) && !(isSleeping && hasHours($0)) && !($0.isWrapUp && model.openToday(at: .now).isEmpty) }
+        let waiting = open.filter { ($0.isWrapUp || !seenBeforeLock.contains($0.id)) && ($0.lasts == nil || !$0.alerts.isEmpty || $0.answer != nil) && !isGone($0) && !(isSleeping && hasHours($0)) && !($0.isWrapUp && !prefs.wrapsUpEveryDay && model.openToday(at: .now).isEmpty) }
         notifier.showWhileLocked(waiting.map { note in
             let details = note.details.filter { !note.text.contains($0.value) }.prefix(3).map { "\($0.label): \($0.value)" }
-            return LockedCopy(id: note.id, title: note.title, body: ([note.text] + details).filter { !$0.isEmpty }.joined(separator: "\n"))
+            // Something may have been ticked off since it was asked.
+            let text = note.isWrapUp ? wrapUpText(at: .now) : note.text
+            return LockedCopy(id: note.id, title: note.title, body: ([text] + details).filter { !$0.isEmpty }.joined(separator: "\n"))
         })
     }
 
@@ -1912,7 +1916,10 @@ public final class Controller {
             let automatic = wrapUpSnooze == nil
             wrapUpSnooze = nil
             // Already done for today: nothing to ask.
-            if model.openToday(at: now).isEmpty { prefs.wrappedUpDay = WrapUp.day(now, store.calendar) } else { wrapUp(now: now, automatic: automatic) }
+            if model.openToday(at: now).isEmpty, !prefs.wrapsUpEveryDay { prefs.wrappedUpDay = WrapUp.day(now, store.calendar) } else {
+                wrapUp(now: now, automatic: automatic, always: prefs.wrapsUpEveryDay)
+                if asksWhileAway { lightUp() }
+            }
         }
         lookAtCalendars()
         model.pins?.hoursChanged()
@@ -1944,7 +1951,7 @@ public final class Controller {
     private var wrapUpPatience: TimeInterval { asksWhileAway ? WrapUp.allEvening : WrapUp.patience }
 
     private func wrapUpText(at now: Date) -> String {
-        var question = prefs.isOn(.tasks) ? "Check and close out your tasks before leaving." : "Check your reminders before leaving."
+        var question = model.openToday(at: now).isEmpty ? "Time to call it a day." : prefs.isOn(.tasks) ? "Check and close out your tasks before leaving." : "Check your reminders before leaving."
         let tomorrow = Due(now, hasTime: false, calendar: store.calendar).adding(days: 1, calendar: store.calendar)
         if let off = prefs.calendarChoices.daysOff.first(where: { $0.includes(tomorrow) && $0.part == .whole }) {
             let name = tomorrow.date(calendar: store.calendar).formatted(Date.FormatStyle(calendar: store.calendar, timeZone: store.calendar.timeZone).weekday(.wide))
@@ -1954,13 +1961,13 @@ public final class Controller {
     }
 
     /// Asks whether everything is closed out, with the open items ready to tick.
-    func wrapUp(now: Date = .now, automatic: Bool = false) {
+    func wrapUp(now: Date = .now, automatic: Bool = false, always: Bool = false) {
         guard model.hasPlans else { return }
         wrapUpSnooze = nil
         prefs.wrappedUpDay = WrapUp.day(now, store.calendar)
         model.now = now
         notes.removeAll { $0.isWrapUp }
-        let isClear = model.openToday(at: now).isEmpty
+        let isClear = !always && model.openToday(at: now).isEmpty
         var note = SpeechNote(title: isClear ? "Nothing left open" : "Logging out?", text: isClear ? "" : wrapUpText(at: now), lasts: isClear ? 4 : nil, isWrapUp: true, automaticWrapUp: automatic)
         if !isClear {
             note.choices = [

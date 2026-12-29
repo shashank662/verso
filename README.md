@@ -139,7 +139,7 @@ Turn on **Also while locked** to see what comes in on the lock screen, as macOS 
 
 Drag a speech bubble to put it somewhere comfortable. Verso remembers its position relative to the figure, even after a restart. Double-click the title to restore automatic placement. Animated figures leave room overhead by putting the bubble beside them when there’s space. A quick flick dismisses it. The last traces fade like leaves, sparks or little shapes that depend on the character. Reduce Motion skips this effect.
 
-On weekdays at 7 pm, unless you have the day or the afternoon off, it asks whether you are logging out and lists what is still open, ready to tick. It says nothing when everything is closed out, or while the Mac is asleep or locked. With **Also while locked** it comes all the same: it waits on the lock screen, and comes back there each time you lock, until you have answered or the day is over. A Mac that sleeps at seven shows it when you open it. Time and switch are in Settings.
+On weekdays at 7 pm, unless you have the day or the afternoon off, it asks whether you are logging out and lists what is still open, ready to tick. It says nothing when everything is closed out, or while the Mac is asleep or locked. With **Also while locked** it comes all the same: it lights up a dark screen once, waits on the lock screen, and comes back there each time you lock, until you have answered or the day is over. A Mac that sleeps at seven shows it when you open it. To be reminded on every working day, turn on **Also when nothing is open**. Time and switches are in Settings.
 
 ### Calendars and work hours
 

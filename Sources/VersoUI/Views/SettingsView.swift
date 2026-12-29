@@ -177,11 +177,16 @@ struct SettingsView: View {
                 if !isAboutPhone, model.hasPhoneNews { section("iPhone") { PhoneRows(phone: model.phone, focusRequest: model.focusRequest) } }
                 if model.hasPlans {
                     section("Before you leave") {
-                        row(model.wrapQuestion, note: "Monday to Friday, unless you have the day or afternoon off. Skipped when nothing is open" + (prefs.usesBubble && prefs.tellsWhenLocked ? ". It waits on the lock screen until you answer." : " or your Mac is asleep or locked.")) {
+                        row(model.wrapQuestion, note: leavingNote) {
                             if prefs.wrapsUp {
                                 DayTime(name: "Time", minutes: $prefs.wrapUpMinutes, calendar: model.calendar)
                             }
                             Toggle(model.wrapQuestion, isOn: $prefs.wrapsUp).labelsHidden().toggleStyle(SwitchStyle())
+                        }
+                        if prefs.wrapsUp {
+                            row("Also when nothing is open", note: "A reminder to log out on every working day.") {
+                                Toggle("Also when nothing is open", isOn: $prefs.wrapsUpEveryDay).labelsHidden().toggleStyle(SwitchStyle())
+                            }
                         }
                     }
                 }
@@ -259,6 +264,12 @@ struct SettingsView: View {
         var groups = [("Big moments", Pose.moves.filter(used)), ("Everyday", Pose.everyday.filter(used))]
         if model.prefs.isOn(.watch) { groups += [("Any alert", Pose.alerts), ("By kind of watch", Pose.watches)] }
         return groups.filter { !$0.1.isEmpty }
+    }
+
+    private var leavingNote: String {
+        let days = "Monday to Friday, unless you have the day or afternoon off."
+        if model.prefs.usesBubble, model.prefs.tellsWhenLocked { return days + " It lights up a dark screen and waits on the lock screen until you answer." }
+        return days + (model.prefs.wrapsUpEveryDay ? " Skipped when your Mac is asleep or locked." : " Skipped when nothing is open or your Mac is asleep or locked.")
     }
 
     private var dataNote: String {
