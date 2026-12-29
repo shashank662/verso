@@ -199,6 +199,7 @@ struct SettingsView: View {
                         }
                     }
                 }
+                section("Backup") { BackupRows(model: model) { page.scrollTo($0, anchor: .bottom) } }
                 section("Verso") {
                     row("Start at login", note: "From your next login, macOS restarts Verso if it crashes.") {
                         Toggle("Start at login", isOn: Binding { model.startsAtLogin } set: { on in

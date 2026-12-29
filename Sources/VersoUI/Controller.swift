@@ -794,6 +794,8 @@ public final class Controller {
     }
 
     private func tidyOncePerDay() {
+        // Not once a day: its folder may only be there later.
+        model.backups.runIfDue()
         let now = Date.now, calendar = store.calendar
         let day = Due(now, hasTime: false, calendar: calendar).text
         guard day != lastTidyDay else { return }
@@ -1544,6 +1546,10 @@ public final class Controller {
     func tellAboutConverting(_ problem: any Error) {
         let words = Unlocking.words(converting: problem)
         say(SpeechNote(title: words.title, text: words.text, mood: .warn))
+    }
+
+    func tellAboutRestore(signIns: Bool) {
+        say(SpeechNote(title: "Your backup is back", text: signIns ? "What was here before is in Verso’s folder, under “Before restore”." : "Your passwords and tokens follow the next time Verso starts, because the Keychain is locked.", mood: signIns ? .good : .warn))
     }
 
     private func rememberNotes(until: Date? = nil) {

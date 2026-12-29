@@ -63,26 +63,32 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
     public func applicationWillFinishLaunching(_ notification: Notification) {
         _ = notifier
         // An encrypted folder has to be unlocked first. macOS asks for that only once the app is running.
+        do { try Restore.finish(.standard) } catch { cannotOpen(error) }
         if (try? Vault.state()) == .off { open() }
     }
 
     private func open() {
-        do { controller = try Controller(notifier: notifier) } catch {
-            let alert = NSAlert()
-            alert.alertStyle = .critical
-            alert.messageText = "Verso can’t open its data"
-            if error is Controller.NewerDatabase {
-                alert.informativeText = "A newer version of Verso saved this database. Update Verso to open it. Your data is still in \(Home.standard.root.path)."
-            } else {
-                alert.informativeText = "\(error.plainReason)\n\nThe folder is \(Home.standard.root.path)." + (error.knownReason == nil ? " Check that the disk isn’t full and that you can write there." : "")
-            }
-            alert.addButton(withTitle: "Show Folder")
-            alert.addButton(withTitle: "Quit")
-            NSApp.activate()
-            if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(Home.standard.root) }
-            // Counts as a normal exit, so it is not started again and again.
-            exit(0)
+        // Before anything looks for a token. It only takes a moment, and only after a restore.
+        let hasRestored = Restore.isWaiting(.standard), hasSignIns = Restore.bringSignIns(.standard, to: KeychainSecrets())
+        do { controller = try Controller(notifier: notifier) } catch { cannotOpen(error) }
+        if hasRestored { controller?.tellAboutRestore(signIns: hasSignIns) }
+    }
+
+    private func cannotOpen(_ error: any Error) -> Never {
+        let alert = NSAlert()
+        alert.alertStyle = .critical
+        alert.messageText = "Verso can’t open its data"
+        if error is Controller.NewerDatabase {
+            alert.informativeText = "A newer version of Verso saved this database. Update Verso to open it. Your data is still in \(Home.standard.root.path)."
+        } else {
+            alert.informativeText = "\(error.plainReason)\n\nThe folder is \(Home.standard.root.path)." + (error.knownReason == nil ? " Check that the disk isn’t full and that you can write there." : "")
         }
+        alert.addButton(withTitle: "Show Folder")
+        alert.addButton(withTitle: "Quit")
+        NSApp.activate()
+        if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(Home.standard.root) }
+        // Counts as a normal exit, so it is not started again and again.
+        exit(0)
     }
 
     public func applicationDidFinishLaunching(_ notification: Notification) {

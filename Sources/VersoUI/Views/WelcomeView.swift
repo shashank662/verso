@@ -121,6 +121,7 @@ private struct WhoPage: View {
             CharacterPicker(model: model, isShort: true)
             Text("Theme").font(Theme.strong)
             ThemeChoices(model: model)
+            RestoreRows(model: model, isShort: true)
         }
     }
 }

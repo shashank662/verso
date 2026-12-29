@@ -31,6 +31,7 @@ public final class AppModel {
     let calendars: CalendarDesk
     let events: EventBook
     let daysOff: DayOffDesk
+    let backups: BackupDesk
     private(set) var pins: PinDesk?
     let notebook: NotebookDesk
     let phone: PhoneDesk
@@ -95,6 +96,8 @@ public final class AppModel {
         if NSApp.isActive, NSApp.keyWindow == nil, NSApp.modalWindow == nil { NSApp.deactivate() }
     }
     static let abovePanel = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+    /// Tests answer for somebody.
+    @ObservationIgnored var picked: (NSOpenPanel) -> URL? = { $0.url }
     @ObservationIgnored var presentPicker: (NSOpenPanel, @escaping (NSApplication.ModalResponse) -> Void) -> Void = { picker, completion in
         NSApp.activate()
         picker.begin(completionHandler: completion)
@@ -205,6 +208,7 @@ public final class AppModel {
         calendars = CalendarDesk(store: store, prefs: prefs)
         events = EventBook(calendars, prefs, store)
         daysOff = DayOffDesk(store, prefs, engine.secrets)
+        backups = BackupDesk(store, engine.secrets)
         engine.setChecking(prefs.isOn(.watch))
         if !prefs.pins.isEmpty {
             pins = PinDesk(store, prefs, engine)

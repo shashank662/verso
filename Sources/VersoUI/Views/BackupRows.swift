@@ -1,0 +1,165 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+import VersoCore
+
+/// A code for the drawer at home, with what it is for.
+struct CodeCard<Buttons: View>: View {
+    let title: String, text: String, name: String, code: RecoveryCode
+    let model: AppModel
+    @ViewBuilder var buttons: Buttons
+    @State private var hasCopied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(Theme.body.weight(.semibold))
+            Text(text).font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+            Text(code.text).font(.system(size: 13, design: .monospaced))
+                .fixedSize(horizontal: false, vertical: true).accessibilityLabel("\(name): \(code.text)")
+            FlowLayout(spacing: 6) {
+                // The usual note at the bottom would cover these buttons.
+                Button(hasCopied ? "Copied for 3 minutes" : "Copy code") { model.copyPrivately(code.text); hasCopied = true }.buttonStyle(QuietButtonStyle())
+                buttons
+            }
+        }
+        .card()
+    }
+}
+
+extension View {
+    fileprivate func card() -> some View { frame(maxWidth: .infinity, alignment: .leading).padding(12).background(Theme.raised, in: .rect(cornerRadius: 12)) }
+}
+
+/// One encrypted file with everything, in a folder of somebody’s choice.
+struct BackupRows: View {
+    static let card = "backup code", restore = "backup restore"
+    let model: AppModel
+    /// What appears may be below the edge of a small window.
+    let show: (String) -> Void
+    @State private var code: RecoveryCode?
+    @State private var isTurningOff = false
+    private var desk: BackupDesk { model.backups }
+
+    var body: some View {
+        if desk.isOn { choices } else { offer }
+        RestoreRows(model: model) { show(Self.restore) }.id(Self.restore)
+    }
+
+    @ViewBuilder private var offer: some View {
+        SettingRow(title: "Back up everything", note: desk.problem ?? "One encrypted file with all you keep here. It brings Verso back on a new Mac.") {
+            if code == nil { Button("Turn on…") { code = .new() }.buttonStyle(QuietButtonStyle()) }
+        }
+        if let code {
+            CodeCard(title: "Keep this backup code outside this Mac", text: "Only this code opens your backups on another Mac. Nobody can make you a new one.", name: "Backup code", code: code, model: model) {
+                Button("I’ve saved it. Choose a folder…") { chooseFolder { if desk.turnOn(code, in: $0) { self.code = nil } } }.buttonStyle(QuietButtonStyle())
+                Button("Cancel") { self.code = nil }.buttonStyle(QuietButtonStyle())
+            }
+            .id(Self.card)
+            .task { show(Self.card) }
+        }
+    }
+
+    @ViewBuilder private var choices: some View {
+        SettingRow(title: "Back up everything", note: desk.status(model.calendar)) {
+            Button("Back up now") { desk.run() }.buttonStyle(QuietButtonStyle()).disabled(desk.isBusy)
+        }
+        SettingRow(title: "How often", note: "One that was missed is made up for.") {
+            Picker("How often", selection: Binding { desk.often } set: { desk.often = $0 }) {
+                Text("Daily").tag(BackupFolder.Often.daily)
+                Text("Weekly").tag(BackupFolder.Often.weekly)
+                Text("Monthly").tag(BackupFolder.Often.monthly)
+            }
+            .labelsHidden().fixedSize()
+        }
+        SettingRow(title: "Folder", note: (desk.folder?.path as NSString?).map { "\($0.abbreviatingWithTildeInPath). The last three are kept." }) {
+            Button("Change…") { chooseFolder { desk.move(to: $0) } }.buttonStyle(QuietButtonStyle())
+        }
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Also include").font(Theme.body)
+            FlowLayout(spacing: 6) {
+                part("Passwords and tokens", .signIns)
+                part("Clipboard", .copies)
+                part("Recordings", .recordings)
+                part("Characters", .characters)
+            }
+            Text("Ideas, tasks, reminders, notebook and settings are always in it." + (desk.parts.contains(.signIns) ? "" : " Without passwords and tokens you sign in again on a new Mac."))
+                .font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+        }
+        SettingRow(title: "Turn off backups", note: isTurningOff ? "Your backups stay in the folder, and their code still opens them. You get a new code next time." : nil) {
+            if isTurningOff { Button("Cancel") { isTurningOff = false }.buttonStyle(QuietButtonStyle()) }
+            Button(isTurningOff ? "Turn off" : "Turn off…") { if isTurningOff { desk.turnOff() }; isTurningOff.toggle() }.buttonStyle(QuietButtonStyle())
+        }
+    }
+
+    private func part(_ title: String, _ part: Backup.Parts) -> some View {
+        FilterChip(title: title, isOn: desk.parts.contains(part)) { desk.include(part, !desk.parts.contains(part)) }
+    }
+
+    private func chooseFolder(_ use: @escaping (URL) -> Void) {
+        let picker = NSOpenPanel()
+        (picker.canChooseFiles, picker.canChooseDirectories, picker.canCreateDirectories) = (false, true, true)
+        picker.message = "Best on another disk or in a folder that is synced, such as iCloud Drive."
+        picker.directoryURL = desk.folder
+        model.choose(with: picker, prompt: "Back up here", use: use)
+    }
+}
+
+/// Also on the first page of the first start, for a new Mac.
+struct RestoreRows: View {
+    let model: AppModel
+    var isShort = false
+    var show: () -> Void = {}
+    private var desk: BackupDesk { model.backups }
+
+    var body: some View {
+        if desk.isRestoring {
+            SettingRow(title: "Restore a backup", note: desk.restoreProblem ?? "Your backup comes back the next time Verso starts.") {
+                Button("Don’t restore") { desk.dontRestore() }.buttonStyle(QuietButtonStyle())
+                Button("Restart") { model.actions.restart() }.buttonStyle(QuietButtonStyle())
+            }
+        } else if let found = desk.found {
+            card(found).task { show() }
+        } else if isShort {
+            VStack(alignment: .leading, spacing: 4) {
+                Button("Restore a backup…", action: choose).buttonStyle(QuietButtonStyle())
+                if let problem = desk.restoreProblem { Text(problem).font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true) }
+            }
+        } else {
+            SettingRow(title: "Restore a backup", note: desk.restoreProblem ?? "What you have now is kept in a folder of its own.") {
+                Button("Choose…", action: choose).buttonStyle(QuietButtonStyle())
+            }
+        }
+    }
+
+    private func card(_ found: BackupDesk.Found) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let manifest = found.manifest {
+                Text("Backup from \(day(manifest.made))").font(Theme.body.weight(.semibold))
+                Text("\(manifest.ideas) ideas, \(manifest.tasks) tasks and \(manifest.reminders) reminders. They take the place of what is here now, which stays in a folder called “Before restore”." + (model.isEncrypted ? " Turn encryption on again afterwards." : ""))
+                    .font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("Enter your backup code").font(Theme.body.weight(.semibold))
+                Text("It is the code you saved when you turned backups on. Dashes and capital letters don’t matter.").font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+                TextField("Backup code", text: Binding { desk.typed } set: { desk.typed = $0 }, axis: .vertical)
+                    .font(.system(size: 13, design: .monospaced)).lineLimit(2...4).autocorrectionDisabled().textFieldStyle(.roundedBorder).onSubmit(desk.enter)
+            }
+            if let problem = desk.restoreProblem { Text(problem).font(Theme.small).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true) }
+            FlowLayout(spacing: 6) {
+                if found.manifest == nil { Button("Open", action: desk.enter).buttonStyle(QuietButtonStyle()).disabled(desk.isLooking || desk.typed.isEmpty) }
+                else { Button(desk.isLooking ? "Checking…" : "Restore and restart") { desk.restore(model.actions.restart) }.buttonStyle(QuietButtonStyle()).disabled(desk.isLooking) }
+                Button("Cancel", action: desk.cancel).buttonStyle(QuietButtonStyle()).disabled(desk.isLooking)
+            }
+        }
+        .card()
+    }
+
+    private func day(_ date: Date) -> String { date.formatted(Date.FormatStyle(calendar: model.calendar, timeZone: model.calendar.timeZone).day().month(.wide).year().hour().minute()) }
+
+    private func choose() {
+        let picker = NSOpenPanel()
+        if let type = UTType(filenameExtension: Backup.ending) { picker.allowedContentTypes = [type] }
+        picker.message = "Choose a backup. Its name starts with “Verso” and the date."
+        picker.directoryURL = desk.folder
+        model.choose(with: picker, prompt: "Open") { desk.open($0) }
+    }
+}
