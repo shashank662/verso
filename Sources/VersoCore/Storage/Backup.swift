@@ -109,6 +109,16 @@ public enum Backup {
         return entry
     }
 
+    /// Reads all of it, and says so if a single letter is wrong.
+    static func check(_ url: URL, key: BackupKey) throws {
+        let reader = try BackupFile.Reader(url, key)
+        while let entry = try next(reader) {
+            var left = entry.size
+            while left > 0 { left -= try reader.read(min(left, BackupFile.piece)).count }
+        }
+        guard try reader.atEnd() else { throw BackupProblem.damaged }
+    }
+
     /// Only where a backup has something to say. A path can't lead out of the folder, whoever wrote it.
     private static func isAllowed(_ path: String) -> Bool {
         if [manifestName, signIns, "verso.sqlite", clips].contains(path) { return true }

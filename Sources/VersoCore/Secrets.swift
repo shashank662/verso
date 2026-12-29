@@ -154,7 +154,8 @@ public final class KeychainSecrets: Secrets, @unchecked Sendable {
 
     public func entry(for watch: Int) -> SecretEntry?? {
         inTurn(or: nil) {
-            guard case .text(let text) = read(watch).found else { return read(watch).found == .notNow ? nil : .some(nil) }
+            let found = read(watch).found
+            guard case .text(let text) = found else { return found == .notNow ? nil : .some(nil) }
             return .some(Data(base64Encoded: text).flatMap { try? JSONDecoder().decode(SecretEntry.self, from: $0) })
         }
     }
