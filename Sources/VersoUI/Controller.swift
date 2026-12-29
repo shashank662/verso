@@ -98,9 +98,14 @@ public final class Controller {
     var announceToVoiceOver: (String) -> Void = { _ in }
     private var screenLocked = false
     /// What macOS says about the lock right now. The notices about it can come late, or while Verso isn’t running.
-    var isScreenLocked: () -> Bool = { false }
-    /// What was in sight when the Mac was locked. Nobody needs to be told that again.
+    /// nil in tests that only send the notices.
+    var isScreenLocked: (() -> Bool)?
+    /// What somebody has had in sight before the Mac was locked. They needn’t be told that again.
     private var seenBeforeLock: Set<UUID> = []
+    /// The same when the Mac fell asleep, for a lock that is only found out about on waking.
+    private var seenBeforeSleep: Set<UUID>?
+    /// What was said after the last key or click may have been said to an empty chair.
+    private var seen: Set<UUID> { let touched = Date.now.addingTimeInterval(-idleTime()); return Set(open.filter { $0.saidAt <= touched.addingTimeInterval(1) }.map(\.id)) }
     /// Tests leave the keyboard with whoever is using this Mac.
     var giveKeyboard: (NSWindow) -> Void = { $0.makeKey() }
     /// Whether somebody is at the Mac. Tests answer for themselves.
@@ -169,7 +174,7 @@ public final class Controller {
 
     public func start(now: Date = .now) {
         outfitDate = now
-        screenLocked = isScreenLocked()
+        screenLocked = isScreenLocked?() ?? false
         connect()
         if let until = prefs.announcedUntil {
             if prefs.usesBubble { lastLook = min(until, .now) }
@@ -686,14 +691,17 @@ public final class Controller {
     func lockChanged(_ isLocked: Bool) {
         if isLocked { model.flush(); model.saveDrafts(); model.events.revealed = false }
         // The notice can come after the wake that has found out already.
-        if isLocked != screenLocked { seenBeforeLock = isLocked ? Set(open.map(\.id)) : [] }
+        if isLocked != screenLocked { seenBeforeLock = isLocked ? seenBeforeSleep ?? seen : [] }
         screenLocked = isLocked
         tellLockScreen()
+        // It may have been changed in System Settings since.
+        if isLocked, prefs.tellsWhenLocked { Task { await refreshPermission() } }
         if isLocked { clipboard.close() }
         // The two unlock observers may run in either order.
         if prefs.isOn(.notebook), model.notebook.options.enabled { model.notebook.watch.refresh() }
         releaseIfNeeded()
-        guard isLocked else { lockScreen.unlock(); resumeIfNeeded(); return }
+        // Somebody has unlocked it, even if macOS should still say otherwise for a moment.
+        guard isLocked else { lockScreen.unlock(); if isSleeping { resume(asksAboutLock: false) }; return }
         guard prefs.staysWhenLocked, iconWindow.isVisible, !isStopped else { lockScreen.hide(); return }
         lockScreen.show(iconWindow, movement: prefs.motion)
     }
@@ -720,6 +728,7 @@ public final class Controller {
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.screensDidSleepNotification]) { $0.phone.look(isGone: true); $0.clipboard.close() }
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.sessionDidResignActiveNotification]) { $0.clipboard.close() }
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.screensDidWakeNotification]) { controller in
+            controller.checkLock()
             controller.resumeIfNeeded()
             if let showing = controller.showing { controller.readIfNeeded(showing) }
         }
@@ -760,11 +769,16 @@ public final class Controller {
         celebrate()
     }
 
-    private func resume() {
+    /// The notices about the lock can come late, or get lost across sleep.
+    private func checkLock() { if let isLocked = isScreenLocked?(), isLocked != screenLocked { lockChanged(isLocked) } }
+
+    private func resume(asksAboutLock: Bool = true) {
         guard !isStopped else { return }
         isSleeping = false
         // Before anything is said about the time in between.
-        if !screenLocked, isScreenLocked() { lockChanged(true) }
+        if asksAboutLock { checkLock() }
+        seenBeforeSleep = nil
+        tellLockScreen()
         if !isCareful, prefs.isOn(.watch) { model.pins?.wake() }
         phone.wake()    // before anything that came due in the meantime
         lookAtClock()
@@ -778,6 +792,7 @@ public final class Controller {
     /// already with macOS, which shows them on waking.
     func sleep() {
         releaseIfNeeded()
+        if !screenLocked, !isSleeping { seenBeforeSleep = seen }
         isSleeping = true
         clipboard.close()
         model.flush()
@@ -1822,7 +1837,8 @@ public final class Controller {
         if isSettingUp, note.warning == nil, note.alerts.isEmpty, note.choices.isEmpty, !note.isUrgent { model.remark = note.mood == .good ? nil : note; return }
         if note.lasts != nil, note.alerts.isEmpty {
             // A passing remark is about this moment. It goes first, briefly, and what needs an answer returns after it.
-            notes.removeAll { $0.lasts != nil && $0.alerts.isEmpty }
+            // Behind the lock screen an assistant’s answer waits for whoever comes back.
+            notes.removeAll { $0.lasts != nil && $0.alerts.isEmpty && !(screenLocked && $0.answer != nil) }
             notes.insert(note, at: 0)
         } else { notes.append(note) }
         showNote()
@@ -1880,13 +1896,15 @@ public final class Controller {
     /// Nobody sees a speech bubble behind the lock screen, so macOS shows a copy there, for those who want that. It always shows
     /// just what is waiting right now: what has been dealt with, and what is private once work begins, goes from there as well.
     private func tellLockScreen() {
-        let tells = screenLocked && prefs.usesBubble && prefs.tellsWhenLocked && permission == true && !isStopped
+        guard screenLocked, prefs.usesBubble, prefs.tellsWhenLocked, permission == true, !isStopped else { notifier.showWhileLocked([]); return }
+        // Nobody is awake to take away what has its hours, so it comes back on waking, if it still may.
+        func hasHours(_ note: SpeechNote) -> Bool { !note.mentions.isEmpty || store.alerts.contains { note.alerts.contains($0.id) && model.isTimed($0) } }
         // A passing remark is about a moment nobody was there for.
-        let waiting = open.filter { !seenBeforeLock.contains($0.id) && ($0.lasts == nil || !$0.alerts.isEmpty || $0.answer != nil) && !isGone($0) }
-        notifier.showWhileLocked(tells ? waiting.map { note in
-            let details = note.details.filter { !note.text.contains($0.value) }.prefix(2).map { "\($0.label): \($0.value)" }
+        let waiting = open.filter { !seenBeforeLock.contains($0.id) && ($0.lasts == nil || !$0.alerts.isEmpty || $0.answer != nil) && !isGone($0) && !(isSleeping && hasHours($0)) }
+        notifier.showWhileLocked(waiting.map { note in
+            let details = note.details.filter { !note.text.contains($0.value) }.prefix(3).map { "\($0.label): \($0.value)" }
             return LockedCopy(id: note.id, title: note.title, body: ([note.text] + details).filter { !$0.isEmpty }.joined(separator: "\n"))
-        } : [])
+        })
     }
 
     private func timeNote(_ note: SpeechNote, after delay: Double = 0) {
@@ -2268,7 +2286,7 @@ public final class Controller {
             // Still the same note, only shorter. It is not said all over again.
             var shorter = ringing(left)
             (shorter.id, shorter.isAside, shorter.isSaid) = (note.id, note.isAside, note.isSaid)
-            shorter.wasAnnounced = note.wasAnnounced
+            (shorter.wasAnnounced, shorter.saidAt) = (note.wasAnnounced, note.saidAt)
             return shorter
         }
         if notes.map(\.reminders.count) != before.map(\.reminders.count) { showNote() }

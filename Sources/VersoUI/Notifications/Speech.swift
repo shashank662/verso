@@ -19,6 +19,7 @@ struct SpeechNote: Identifiable, Equatable {
         static func == (a: Choice, b: Choice) -> Bool { a.id == b.id }
     }
     var id = UUID()
+    var saidAt = Date.now
     var title: String
     var text = ""
     var details: [Detail] = []

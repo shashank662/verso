@@ -199,6 +199,7 @@ extension Drive {
         func alert(_ title: String, _ body: String, from watch: Int) -> Alert? { store.record(watch, state: WatchState(), draft: AlertDraft(title: title, body: body, link: "")) }
         prefs.usesBubble = true
         prefs.wrapsUp = false
+        controller.idleTime = { 0 }
         controller.start()
         await controller.refreshPermission()
         controller.lockChanged(true)
@@ -251,26 +252,63 @@ extension Drive {
         controller.model.calendars.chosen = .personal
         await eventually("(after work)") { shown().contains("Mum") }
 
+        // An assistant may be waiting for an answer.
+        controller.say(SpeechNote(title: "Claude has a question", lasts: 30, answer: 1))
+        controller.say(SpeechNote(title: "That didn’t work", lasts: 6))
+        expect(shown() == ["Claude has a question", "Build done", "Mum"], "no passing remark takes an answer away", "\(shown())")
+        controller.notes.filter { $0.answer != nil }.forEach(controller.dismiss)
+        controller.say(SpeechNote(title: "Three", text: "of them", details: [Detail("A", "1"), Detail("B", "2"), Detail("C", "3")]))
+        expect(notifier.locked.last?.body == "of them\nA: 1\nB: 2\nC: 3", "with the details from the bubble")
+        controller.notes.filter { $0.title == "Three" }.forEach(controller.dismiss)
+
         controller.sleep()
-        expect(shown() == ["Build done", "Mum"], "they are still there for whoever opens the lid")
+        expect(shown() == ["Build done"], "asleep, only what has no hours stays for whoever opens the lid", "\(shown())")
         // A new day or a changed clock can be reported before the Mac has said that it is awake.
         store.addReminder(title: "While asleep", due: due(14))
         controller.lookAtClock(now: at(15))
         expect(shown().contains("While asleep"), "what comes due during sleep is there as well")
+        controller.isScreenLocked = { true }
         controller.wake()
+        expect(shown().contains("Mum"), "and the rest is back on waking")
+        // Unlocked before the wake is reported, while macOS still says that it is locked.
+        controller.sleep()
         controller.lockChanged(false)
-        expect(shown().isEmpty && controller.notes.contains { $0.title == "Mum" } && controller.bubble?.isVisible == true, "unlocking takes them away and leaves the bubble")
+        expect(shown().isEmpty && controller.model.notebook.present() == controller.isHere(), "whoever unlocks is believed")
+        controller.isScreenLocked = nil
+        expect(controller.notes.contains { $0.title == "Mum" } && controller.bubble?.isVisible == true, "unlocking leaves the bubble")
+        // The unlock message can get lost, especially across sleep.
+        controller.lockChanged(true)
+        controller.say(SpeechNote(title: "Lost"))
+        controller.sleep()
+        controller.isScreenLocked = { false }
+        controller.wake()
+        expect(shown().isEmpty, "a lost unlock is noticed on waking")
         controller.say(SpeechNote(title: "At the desk"))
         expect(shown().isEmpty, "no copies while somebody can see him")
 
         // The lid closes before macOS says that the Mac is locked.
         controller.sleep()
         store.addReminder(title: "Lid closed", due: due(19))
+        // A changed clock can be reported even before the wake.
+        controller.lookAtClock(now: at(20))
         controller.isScreenLocked = { true }
         controller.wake()
-        controller.lookAtClock(now: at(20))
         controller.lockChanged(true)
         expect(shown() == ["Lid closed"], "a lock that is reported late loses nothing", "\(shown())")
+        controller.isScreenLocked = nil
+
+        // Somebody has walked away, and the Mac locks itself a while later.
+        controller.lockChanged(false)
+        controller.notes.forEach(controller.dismiss)
+        controller.say(SpeechNote(title: "Read at the desk"))
+        controller.idleTime = { 0 }
+        await pause(1300)
+        controller.idleTime = { 1.2 }
+        controller.say(SpeechNote(title: "Said to an empty chair"))
+        await pause(1300)
+        controller.idleTime = { 2.5 }
+        controller.lockChanged(true)
+        expect(shown() == ["Said to an empty chair"], "what nobody was there for is told", "\(shown())")
 
         prefs.usesBubble = false
         controller.say(SpeechNote(title: "macOS already tells me"))
@@ -283,6 +321,9 @@ extension Drive {
         notifier.allowed = true
         await controller.refreshPermission()
         expect(shown().contains("No permission"), "and everything that is waiting once there is one")
+        store.addReminder(title: "Before the crash", due: due(24))
+        controller.lookAtClock(now: at(25))
+        expect(shown().contains("Before the crash"), "(one more)")
         let home = store.home
         controller.stop()
         expect(shown().isEmpty, "quitting leaves nothing behind")
@@ -294,7 +335,7 @@ extension Drive {
         again.isScreenLocked = { true }
         again.start()
         await again.refreshPermission()
-        await eventually("after a restart while locked it all comes back") { next.locked.contains { $0.title == "Mum" } && next.locked.contains { $0.title == "Lid closed" } }
+        await eventually("after a restart while locked it all comes back") { next.locked.contains { $0.title == "Before the crash" } }
     }
 
     private static func interruptedDrags() async throws {

@@ -166,7 +166,11 @@ final class SystemNotifier: NSObject, Notifier, UNUserNotificationCenterDelegate
             let content = UNMutableNotificationContent()
             (content.title, content.body) = (copy.title, copy.body)
             // The same id again replaces the words.
-            Task { [center] in if locked[id] == copy { try? await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) } }
+            Task { [center] in
+                guard locked[id] == copy else { return }
+                do { try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) }
+                catch { if locked[id] == copy { locked[id] = nil } }    // so that the next change tries again
+            }
         }
         // macOS may still have been taking one on when it was called off.
         if !gone.isEmpty { Task { try? await Task.sleep(for: .seconds(2)); await sweepLocked() } }
