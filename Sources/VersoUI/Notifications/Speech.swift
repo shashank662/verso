@@ -58,6 +58,7 @@ struct SpeechNote: Identifiable, Equatable {
 
     func unanswered(in calendar: Calendar) -> [Preferences.Unanswered] {
         if let warning { return [.init(warning: warning)] }
+        if isWrapUp, lasts == nil { return [.init(wrapUp: true)] }
         if !alerts.isEmpty { return alerts.enumerated().map { .init(alert: $0.element, work: work.indices.contains($0.offset) ? work[$0.offset] : nil) } }
         return reminders.map { reminder in
             let when = reminder.snoozedUntil ?? reminder.due?.date(calendar: calendar)

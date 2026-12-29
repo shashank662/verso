@@ -145,7 +145,7 @@ struct SettingsView: View {
                         row(action.title, note: model.shortcutNote(for: action)) { ShortcutField(model: model, action: action) }
                     }
                 }
-                if model.hasAlerts {
+                if model.hasAlerts || model.hasPlans {
                     section(prefs.isOn(.reminders) ? "Alerts and reminders" : "Alerts") {
                         row("Who tells you", note: prefs.usesBubble ? "Drag a bubble to move it. Double-click its title to reset. Flick to dismiss." : model.canNotify ? "In the top right corner, also while Verso isn’t running." : nil) {
                             FilterChip(title: "Verso", isOn: prefs.usesBubble) { prefs.usesBubble = true }
@@ -177,7 +177,7 @@ struct SettingsView: View {
                 if !isAboutPhone, model.hasPhoneNews { section("iPhone") { PhoneRows(phone: model.phone, focusRequest: model.focusRequest) } }
                 if model.hasPlans {
                     section("Before you leave") {
-                        row(model.wrapQuestion, note: "Monday to Friday, unless you have the day or afternoon off. Skipped when nothing is open or your Mac is asleep or locked.") {
+                        row(model.wrapQuestion, note: "Monday to Friday, unless you have the day or afternoon off. Skipped when nothing is open" + (prefs.usesBubble && prefs.tellsWhenLocked ? ". It waits on the lock screen until you answer." : " or your Mac is asleep or locked.")) {
                             if prefs.wrapsUp {
                                 DayTime(name: "Time", minutes: $prefs.wrapUpMinutes, calendar: model.calendar)
                             }

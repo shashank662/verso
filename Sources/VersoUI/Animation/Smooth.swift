@@ -7,7 +7,12 @@ import VersoCore
 struct Timeline: Codable, Equatable, Sendable {
     struct Picture: Codable, Hashable, Sendable {
         var from: Int, to: Int, eighth: Int
+        /// Half an eighth further. Films from before there were so many pictures don't have it.
+        var half: Bool?
         init(_ from: Int, _ to: Int? = nil, _ eighth: Int = 0) { self.from = from; self.to = to ?? from; self.eighth = eighth }
+        init(_ from: Int, _ to: Int, sixteenth: Int) { (self.from, self.to, eighth, half) = (from, to, sixteenth / 2, sixteenth % 2 == 1 ? true : nil) }
+        /// How far it is on its way. Zero is the drawing itself.
+        var sixteenth: Int { eighth * 2 + (half == true ? 1 : 0) }
     }
     struct Step: Codable, Equatable, Sendable {
         var picture: Picture, seconds: Double
@@ -16,6 +21,8 @@ struct Timeline: Codable, Equatable, Sendable {
     var beats = [Double](), lead = 0.0
     struct Swing: Codable, Equatable, Sendable {
         var out: Double, back: Double
+        /// Up to sixty pictures a second, and hardly a stop at the drawings in between.
+        var isFine = false
         static let allowed = 0.05...0.4
     }
     var swing: Swing?
@@ -29,27 +36,36 @@ struct Timeline: Codable, Equatable, Sendable {
     var pictures: Set<Picture> { Set((first + again + end).map(\.picture)) }
     static let eighths = [[], [4], [2, 6], [2, 4, 6], [1, 3, 5, 7], [1, 2, 4, 6, 7], [1, 2, 3, 5, 6, 7], Array(1...7)]
 
-    private static func change(_ a: Int, _ b: Int, _ time: Double, rate: Double = 30) -> [Step] {
+    private static func change(_ a: Int, _ b: Int, _ time: Double, rate: Double = 30, isFine: Bool = false) -> [Step] {
         if a == b { return [Step(picture: Picture(a), seconds: time)] }
+        if isFine {
+            let count = min(15, max(1, Int((time * 60).rounded())))
+            return (1...count).map { Step(picture: Picture(a, b, sixteenth: Int((16 * Double($0) / Double(count + 1)).rounded())), seconds: time / Double(count)) }
+        }
         let phases = eighths[min(7, max(1, Int((time * rate).rounded())))]
         return phases.map { Step(picture: Picture(a, b, $0), seconds: time / Double(phases.count)) }
     }
 
     /// A hand that goes up starts slowly and arrives slowly. In between it is fastest, and that is where the pictures are softest.
-    private static func eased(_ a: Int, _ b: Int, _ time: Double) -> [Step] {
+    private static func eased(_ a: Int, _ b: Int, _ time: Double, isFine: Bool) -> [Step] {
         func reached(_ part: Double) -> Double { 0.5 - sin(asin(1 - 2 * part) / 3) }
-        let start = reached(1.0 / 16), whole = reached(15.0 / 16) - start
-        return (1...7).map { Step(picture: Picture(a, b, $0), seconds: time * (reached((Double($0) + 0.5) / 8) - reached((Double($0) - 0.5) / 8)) / whole) }
+        // Never more than the screen can show.
+        let parts = isFine && time >= 0.2 ? 16 : 8, edge = 0.5 / Double(parts), whole = reached(1 - edge) - reached(edge)
+        return (1..<parts).map { Step(picture: Picture(a, b, sixteenth: $0 * 16 / parts), seconds: time * (reached(Double($0) / Double(parts) + edge) - reached(Double($0) / Double(parts) - edge)) / whole) }
     }
 
     /// With a `swing`, the way out of the resting picture and back into it takes as long as it says, however short the beats are.
     static func move(_ times: [Double], rounds: Int?, swing: Swing? = nil) -> Timeline {
         var result = Timeline()
         result.swing = swing
-        let n = times.count, beats = [0.3] + times
-        func half(_ a: Int, _ b: Int) -> Double { min(0.14, 0.3 * min(beats[a], beats[b])) }
+        // Standing still for a moment at every drawing is what makes a fast move stutter.
+        let n = times.count, beats = [0.3] + times, isFine = swing?.isFine == true
         // One refresh at either end makes the first and last picture exactly the one in the icon.
-        let refresh = 1.0 / 60, tail = min(0.14, beats[n] * 0.3)
+        let refresh = 1.0 / 60
+        /// Half of the way to the next drawing. The drawing itself is the sharpest picture, so it has to be there for one refresh.
+        func half(of beat: Double) -> Double { min(0.14, isFine ? max(0.3 * beat, min(0.45 * beat, (beat - refresh) / 2)) : 0.3 * beat) }
+        func half(_ a: Int, _ b: Int) -> Double { half(of: min(beats[a], beats[b])) }
+        let tail = half(of: beats[n])
         result.lead = refresh + (swing?.out ?? 2 * half(0, 1)) - half(0, 1)
         result.beats = times
         func round(after previous: Int) -> [Step] {
@@ -57,7 +73,7 @@ struct Timeline: Codable, Equatable, Sendable {
             for i in 1...n {
                 let before = i == 1 ? previous : i - 1
                 let after = i == n ? tail : half(i, i + 1)
-                steps += previous == 0 && i == 1 && swing != nil ? eased(0, 1, swing!.out) : change(before, i, 2 * half(before, i))
+                steps += previous == 0 && i == 1 && swing != nil ? eased(0, 1, swing!.out, isFine: isFine) : change(before, i, 2 * half(before, i), isFine: isFine)
                 steps.append(Step(picture: Picture(i), seconds: beats[i] - half(before, i) - after))
             }
             return steps
@@ -68,7 +84,7 @@ struct Timeline: Codable, Equatable, Sendable {
             return left > 0 ? [Step(picture: Picture(n), seconds: left)] : []
         }
         if rounds != 1 { result.again = remainder(1) + round(after: n) }
-        result.end = remainder(0) + (swing.map { eased(n, 0, $0.back) } ?? change(n, 0, 2 * half(n, 0))) + [Step(picture: Picture(0), seconds: refresh)]
+        result.end = remainder(0) + (swing.map { eased(n, 0, $0.back, isFine: isFine) } ?? change(n, 0, 2 * half(n, 0))) + [Step(picture: Picture(0), seconds: refresh)]
         return result
     }
 
@@ -96,6 +112,8 @@ struct Film: Sendable {
 /// Only finished pictures cross the process boundary. Read them for one performance, then let them go.
 struct SmoothJob: Codable, Hashable, Sendable {
     static let version = 1
+    /// Points of all pictures of a film together, which is 64 MB while it plays.
+    static let room = 4_194_304.0
     let root: URL
     var idle: String, outfit: String?, move: String? = nil, pose: String? = nil, size: Double, cartoon: Bool, background: String
     var home: Home { Home(root: root) }
@@ -105,8 +123,8 @@ struct SmoothJob: Codable, Hashable, Sendable {
         if idle.hasSuffix(Resting.mark) { parts.append("rest-2") }
         if pose == Pose.held.rawValue { parts.append("face-fit-1") }
         if cartoon { parts.append("cartoon-1") }
-        // From before the arms had time to go up.
-        if move != nil, pose != Pose.held.rawValue { parts.append("swing-1") }
+        // From before the arms had time to go up, and from before there were pictures enough for it.
+        if move != nil, pose != Pose.held.rawValue { parts.append("swing-3") }
         return SHA256.hash(data: Data(parts.joined(separator: "\0").utf8)).map { String(format: "%02x", $0) }.joined()
     }
     var file: URL { home.ready.appending(path: name + ".plist") }
@@ -156,7 +174,7 @@ struct SmoothJob: Codable, Hashable, Sendable {
                       line == Timeline.move(line.beats, rounds: occasion.rounds, swing: line.swing) else { return nil }
             } else if line != .gesture { return nil }
             let keys = line.pictures
-            guard keys == Set(archive.png.keys), frame.width * frame.height * Double(keys.count) <= 4_194_304 else { return nil }
+            guard keys == Set(archive.png.keys), frame.width * frame.height * Double(keys.count) <= Self.room else { return nil }
             var pictures: [Timeline.Picture: CGImage] = [:]
             for (key, png) in archive.png {
                 guard let source = CGImageSourceCreateWithData(png as CFData, nil), CGImageSourceGetType(source) as String? == "public.png",
@@ -197,15 +215,29 @@ extension SmoothJob {
         do { try Self.write(Self.build, to: note); return true } catch { return false }
     }
 
-    func tidy(keeping wanted: Set<String>, now: Date = .now) {
-        let keys: Set<URLResourceKey> = [.isRegularFileKey, .contentModificationDateKey]
+    /// Films of the other characters stay as long as there is room for them. The ones that were worn last go last.
+    static let roomForOthers = 1 << 30
+
+    /// `wanted` is what the figure on the screen needs. What nobody needs any more goes after three days.
+    func tidy(keeping wanted: Set<String>, others: Set<String> = [], room: Int = roomForOthers, now: Date = .now) {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey]
         guard Self.isFolder(home.ready), let files = try? FileManager.default.contentsOfDirectory(at: home.ready, includingPropertiesForKeys: Array(keys)) else { return }
+        var waiting: [(file: URL, date: Date, size: Int)] = []
         for file in files {
             guard let match = file.lastPathComponent.wholeMatch(of: /([a-f0-9]{64})\.(plist|failed)(\.part)?/),
-                  !wanted.contains(String(match.1)) || match.3 != nil,
-                  let info = try? file.resourceValues(forKeys: keys), info.isRegularFile == true,
-                  let date = info.contentModificationDate, now.timeIntervalSince(date) > 3 * 86400 else { continue }
-            unlink(file.path)
+                  let info = try? file.resourceValues(forKeys: keys), info.isRegularFile == true, let date = info.contentModificationDate else { continue }
+            let name = String(match.1), age = now.timeIntervalSince(date)
+            if match.3 == nil, wanted.contains(name) {
+                // Worn today.
+                if match.2 == "plist", age > 86400 { try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: file.path) }
+            } else if match.3 == nil, others.contains(name) {
+                if match.2 == "plist" { waiting.append((file, date, info.fileSize ?? 0)) }
+            } else if age > 3 * 86400 { unlink(file.path) }
+        }
+        var used = 0
+        for (file, _, size) in waiting.sorted(by: { $0.date > $1.date }) {
+            used += size
+            if used > room { unlink(file.path) }
         }
     }
 }
@@ -264,11 +296,12 @@ final class Smoothing {
                 let worked = !Task.isCancelled ? await run(job) : false
                 if worked || Task.isCancelled { unlink(job.note.path) }
                 unlink(job.file.appendingPathExtension("part").path)
-                guard worked, !Task.isCancelled else { return }
-                await Task.detached(priority: .utility) { [wanted, otherLooks] in
-                    job.tidy(keeping: wanted.union(await otherLooks?.value ?? []))
-                }.value
             }
+            // Once, after the last of them, also when all of them were there already.
+            guard queue.isEmpty, !Task.isCancelled else { return }
+            await Task.detached(priority: .utility) { [wanted, otherLooks] in
+                job.tidy(keeping: wanted, others: await otherLooks?.value ?? [])
+            }.value
         }
     }
 

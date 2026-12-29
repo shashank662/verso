@@ -579,7 +579,7 @@ public final class Controller {
             }
             controller.planReminders()
         }
-        observe({ [$0.prefs.wrapUpMinutes] }) { $0.planReminders() }
+        observe({ [$0.prefs.wrapUpMinutes, $0.prefs.tellsWhenLocked ? 1 : 0] }) { $0.planReminders() }
         observe({ [$0.prefs.calendarChoices, $0.prefs.dayProfile] }) { $0.lookAtClock(); $0.engine.hoursChanged() }
         observe({ [$0.model.daysOff.busy, $0.model.daysOff.connected] }) { $0.planReminders() }
         observe({ [$0.model.hasTimedWatches] }) { $0.planReminders() }
@@ -796,8 +796,8 @@ public final class Controller {
         ringTimer?.invalidate(); ringTimer = nil
         clock?.invalidate(); clock = nil
         clearScenery()
-        // Whoever closes the lid has left. The question would be stale by the time it opens again.
-        notes.removeAll { $0.isWrapUp }
+        // Whoever closes the lid has left. The question would be stale by the time it opens again, unless it was asked to wait.
+        if !asksWhileAway { notes.removeAll { $0.isWrapUp } }
         showNote()
         phone.sleep()
         // Only now, because the iPhone is told what is in them.
@@ -1447,7 +1447,7 @@ public final class Controller {
         // Nobody is awake to take away what has its hours, so it comes back on waking, if it still may.
         func hasHours(_ note: SpeechNote) -> Bool { !note.mentions.isEmpty || store.alerts.contains { note.alerts.contains($0.id) && model.isTimed($0) } }
         // A passing remark is about a moment nobody was there for.
-        let waiting = open.filter { !seenBeforeLock.contains($0.id) && ($0.lasts == nil || !$0.alerts.isEmpty || $0.answer != nil) && !isGone($0) && !(isSleeping && hasHours($0)) }
+        let waiting = open.filter { ($0.isWrapUp || !seenBeforeLock.contains($0.id)) && ($0.lasts == nil || !$0.alerts.isEmpty || $0.answer != nil) && !isGone($0) && !(isSleeping && hasHours($0)) && !($0.isWrapUp && model.openToday(at: .now).isEmpty) }
         notifier.showWhileLocked(waiting.map { note in
             let details = note.details.filter { !note.text.contains($0.value) }.prefix(3).map { "\($0.label): \($0.value)" }
             return LockedCopy(id: note.id, title: note.title, body: ([note.text] + details).filter { !$0.isEmpty }.joined(separator: "\n"))
@@ -1663,6 +1663,7 @@ public final class Controller {
         if !back.isEmpty { whileAway(back.map(\.0), back.compactMap(\.1)) }
         let alerts = waiting.filter { $0.1 == nil }.map(\.0)
         let reminders = left.compactMap { entry in store.reminders.first { $0.id == entry.reminder && !isOver($0.id, entry.rang ?? "") } }
+        if asksWhileAway, left.contains(where: { $0.wrapUp == true }), prefs.wrappedUpDay == WrapUp.day(.now, store.calendar) { prefs.wrappedUpDay = "" }
         tell(alerts)
         if reminders.count > 3 { say(ringing(reminders)) } else { reminders.forEach { say(ringing([$0])) } }
         // Only now: with the first of them back, the list would otherwise forget the others for a moment.
@@ -1854,7 +1855,7 @@ public final class Controller {
         var next = min(ReminderPlan.nextChange(for: reminders, issues: prefs.isOn(.tasks) ? store.issues : [], now: .now, calendar: store.calendar), rings.first?.date ?? .distantFuture)
         // One that came due a moment ago, just before its timer. The new timer must not skip it.
         if let due = ReminderPlan.rings(for: reminders, now: min(lastLook, .now), calendar: store.calendar, limit: 1).first, due.date <= .now { next = .now }
-        if model.hasPlans, prefs.wrapsUp || wrapUpSnooze != nil { next = min(next, WrapUp.next(after: .now, minutes: prefs.wrapUpMinutes, handled: prefs.wrappedUpDay, snoozedUntil: wrapUpSnooze, calendar: store.calendar, choices: prefs.calendarChoices)) }
+        if model.hasPlans, prefs.wrapsUp || wrapUpSnooze != nil { next = min(next, WrapUp.next(after: .now, minutes: prefs.wrapUpMinutes, handled: prefs.wrappedUpDay, snoozedUntil: wrapUpSnooze, calendar: store.calendar, choices: prefs.calendarChoices, patience: wrapUpPatience)) }
         if model.usesWorkHours, !isCareful { next = min(next, model.daysOff.next(after: .now)) }
         if prefs.isOn(.calendar) { next = min(next, model.calendars.next(showing: notes.flatMap(\.mentions))) }
         next = min(next, model.nextTurn)
@@ -1903,11 +1904,11 @@ public final class Controller {
         lastLook = now
         // Yesterday's question does not carry over into a new day.
         let yesterday = prefs.wrappedUpDay != WrapUp.day(now, store.calendar)
-        if let until = wrapUpSnooze, yesterday || now >= until.addingTimeInterval(WrapUp.patience) { wrapUpSnooze = nil }
+        if let until = wrapUpSnooze, yesterday || now >= until.addingTimeInterval(wrapUpPatience) { wrapUpSnooze = nil }
         if let question = notes.first(where: \.isWrapUp), yesterday || question.automaticWrapUp && WrapUp.skips(now, store.calendar, prefs.calendarChoices) {
             removeNote(question)
         }
-        if model.hasPlans, prefs.wrapsUp || wrapUpSnooze != nil, isHere(), WrapUp.isTime(now: now, minutes: prefs.wrapUpMinutes, handled: prefs.wrappedUpDay, snoozedUntil: wrapUpSnooze, calendar: store.calendar, choices: prefs.calendarChoices) {
+        if model.hasPlans, prefs.wrapsUp || wrapUpSnooze != nil, isHere() || asksWhileAway && !isSleeping && Presence.isOnConsole(), WrapUp.isTime(now: now, minutes: prefs.wrapUpMinutes, handled: prefs.wrappedUpDay, snoozedUntil: wrapUpSnooze, calendar: store.calendar, choices: prefs.calendarChoices, patience: wrapUpPatience) {
             let automatic = wrapUpSnooze == nil
             wrapUpSnooze = nil
             // Already done for today: nothing to ask.
@@ -1937,6 +1938,10 @@ public final class Controller {
         if unsaid.count > 3 { say(ringing(unsaid)) } else { unsaid.forEach { say(ringing([$0])) } }
         chime("Glass")
     }
+
+    /// The question at the end of the day also comes while the Mac is locked or its screen is off, and stays until somebody answers.
+    private var asksWhileAway: Bool { prefs.tellsWhenLocked && prefs.usesBubble }
+    private var wrapUpPatience: TimeInterval { asksWhileAway ? WrapUp.allEvening : WrapUp.patience }
 
     private func wrapUpText(at now: Date) -> String {
         var question = prefs.isOn(.tasks) ? "Check and close out your tasks before leaving." : "Check your reminders before leaving."
