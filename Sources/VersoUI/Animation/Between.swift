@@ -32,7 +32,7 @@ final class Between {
 
     private func pass(_ a: CGImage, _ b: CGImage, _ phases: [Int], white: Bool) async throws -> [VTFrameProcessorFrame] {
         let outputs = try phases.map { try frame($0) }
-        guard let parameters = try VTLowLatencyFrameInterpolationParameters(sourceFrame: frame(8, b, white: white), previousFrame: frame(0, a, white: white), interpolationPhase: phases.map { Float($0) / 8 }, destinationFrames: outputs) else { throw IconProblem.unreadable }
+        guard let parameters = try VTLowLatencyFrameInterpolationParameters(sourceFrame: frame(16, b, white: white), previousFrame: frame(0, a, white: white), interpolationPhase: phases.map { Float($0) / 16 }, destinationFrames: outputs) else { throw IconProblem.unreadable }
         // The other overloads can raise an Objective-C exception.
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
             processor.process(parameters: parameters) { _, error in
@@ -187,25 +187,31 @@ extension SmoothJob {
                 for i in 1..<count where between(i, i + 1).rest >= 45 { (beats[i-1], beats[i]) = (max(beats[i-1], 0.16), max(beats[i], 0.16)) }
                 if occasion.rounds != 1, between(count, 1).rest >= 45 { (beats[count-1], beats[0]) = (max(beats[count-1], 0.16), max(beats[0], 0.16)) }
             }
-            line = Timeline.move(beats, rounds: occasion.rounds, swing: .init(out: time(0, 1, 0.6 * min(0.3, beats[0])), back: time(count, 0, 0.6 * min(0.3, beats[count-1]))))
+            var swing = Timeline.Swing(out: time(0, 1, 0.6 * min(0.3, beats[0])), back: time(count, 0, 0.6 * min(0.3, beats[count-1])), isFine: true)
+            line = Timeline.move(beats, rounds: occasion.rounds, swing: swing)
+            // A very large figure has to do with half as many.
+            if frame.width * frame.height * Double(line.pictures.count) > Self.room * 4 {
+                swing.isFine = false
+                line = Timeline.move(beats, rounds: occasion.rounds, swing: swing)
+            }
         }
-        guard frame.width * frame.height * Double(line.pictures.count) <= 16_777_216 else { throw IconProblem.tooLarge }
+        guard frame.width * frame.height * Double(line.pictures.count) <= Self.room * 4 else { throw IconProblem.tooLarge }
         let source = large.isEmpty ? drawings : large
         guard let sample = source[0] else { throw IconProblem.unreadable }
         let painter = try Between(width: sample.width, height: sample.height)
         var archive = Archive(frame: frame.applying(CGAffineTransform(scaleX: 0.5, y: 0.5)).offsetBy(dx: offset.x, dy: offset.y), stance: own, timeline: line, png: [:])
         for key in line.pictures where archive.png[key] == nil {
             guard let a = source[key.from], let b = source[key.to], let original = drawings[key.from] else { throw IconProblem.unreadable }
-            if key.eighth == 0 { archive.png[key] = try Self.png(original); continue }
-            let pair = line.pictures.filter { $0.from == key.from && $0.to == key.to }.sorted { $0.eighth < $1.eighth }
+            if key.sixteenth == 0 { archive.png[key] = try Self.png(original); continue }
+            let pair = line.pictures.filter { $0.from == key.from && $0.to == key.to }.sorted { $0.sixteenth < $1.sixteenth }
             let alignment = line.swing == nil ? .none : between(key.from, key.to).way
             var images: [CGImage] = []
-            if alignment == .none { images = try await painter.pictures(a, b, pair.map(\.eighth)) } else {
+            if alignment == .none { images = try await painter.pictures(a, b, pair.map(\.sixteenth)) } else {
                 let size = CGSize(width: a.width, height: a.height)
                 for one in pair {
-                    let part = Double(one.eighth) / 8
+                    let part = Double(one.sixteenth) / 16
                     guard let left = Alignment.moved(a, alignment.transform(part, size)), let right = Alignment.moved(b, alignment.inverse(part, size)) else { throw IconProblem.unreadable }
-                    images += try await painter.pictures(left, right, [one.eighth])
+                    images += try await painter.pictures(left, right, [one.sixteenth])
                 }
             }
             for (key, image) in zip(pair, images) {

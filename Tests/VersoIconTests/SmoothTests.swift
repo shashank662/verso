@@ -38,7 +38,7 @@ struct SmoothTests {
         for size in [96, 173, 256] {
             let painter = try Between(width: size, height: size)
             func square(_ x: Double) -> CGImage { draw(size, size) { $0.box(rgb(0xDC4422), x, 20, 54, 54) } }
-            let images = try await painter.pictures(square(10), square(22), [2, 4, 6])
+            let images = try await painter.pictures(square(10), square(22), [4, 8, 12])
             for (n, image) in images.enumerated() {
                 let p = try #require(SpriteSheet.Pixels(image))
                 var mass = 0.0, moment = 0.0, error = 0
@@ -119,8 +119,8 @@ struct SmoothTests {
 
     @Test func names() {
         let first = job(URL(filePath: "/tmp"))
-        // Existing films survive an update. A new name means all moves are drawn once more, the last time for their way out of rest.
-        #expect(first.name == "d701b65a97afacd843e21135f2fa51cac13bfecade9367d6a27e19d8bc98cc25")
+        // Existing films survive an update. A new name means all moves are drawn once more, the last time because there are twice as many pictures now.
+        #expect(first.name == "0aa9912e1d9deb01add926797ae9f6acb9eeb81323d70ca27abe9c8f5b2985db")
         var cartoon = first
         cartoon.cartoon = true
         #expect(cartoon.name != "cc3f211cb52675aaf50e8c5c88e2c55de6c1b9e5b8fff6228178b2785516cb73")

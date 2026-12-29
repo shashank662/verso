@@ -59,23 +59,30 @@ import Testing
         }
     }
 
-    @Test func aSwingHasItsTime() throws {
+    @Test(arguments: [false, true]) func aSwingHasItsTime(isFine: Bool) throws {
         for beats in [[0.3], Pose.strike.beats, Array(repeating: 0.08, count: 14)] {
             for rounds: Int? in [1, 2, nil] {
-                let swing = Timeline.Swing(out: 0.3, back: 0.25), line = Timeline.move(beats, rounds: rounds, swing: swing), old = Timeline.move(beats, rounds: rounds)
-                func time(_ steps: [Timeline.Step], _ from: Int, _ to: Int) -> Double { steps.filter { $0.picture.eighth != 0 && $0.picture.from == from && $0.picture.to == to }.map(\.seconds).reduce(0, +) }
-                #expect(abs(time(line.first, 0, 1) - 0.3) < 0.000001 && abs(time(line.end, beats.count, 0) - 0.25) < 0.000001)
-                #expect((line.first + line.again + line.end).allSatisfy { $0.seconds > 0 })
-                #expect(line.first.first?.picture == .init(0) && line.end.last?.picture == .init(0))
-                #expect(line.again == old.again && line.beats == old.beats, "in between nothing changes")
-                // The body moves with the first drawing. That comes later now, by as much as the way out has become longer.
-                #expect(abs((line.lead - old.lead) - (0.3 - time(old.first, 0, 1))) < 0.000001)
-                #expect(abs((line.length(rounds: 1) - old.length(rounds: 1)) - (0.3 - time(old.first, 0, 1)) - (0.25 - time(old.end, beats.count, 0))) < 0.000001)
+                let line = Timeline.move(beats, rounds: rounds, swing: .init(out: 0.3, back: 0.25, isFine: isFine)), n = beats.count, all = line.first + line.again + line.end
+                func time(_ steps: [Timeline.Step], _ from: Int, _ to: Int) -> Double { steps.filter { $0.picture.sixteenth != 0 && $0.picture.from == from && $0.picture.to == to }.map(\.seconds).reduce(0, +) }
+                #expect(abs(time(line.first, 0, 1) - 0.3) < 0.000001 && abs(time(line.end, n, 0) - 0.25) < 0.000001)
+                #expect(all.allSatisfy { $0.seconds > 0 })
+                #expect(line.first.first?.picture == .init(0) && line.end.last?.picture == .init(0) && line.beats == beats)
+                // Every drawing is there, and on the way from one to the next it never goes back.
+                #expect(Set(all.filter { $0.picture.sixteenth == 0 }.map(\.picture.from)) == Set(0...n))
+                #expect(zip(all, all.dropFirst()).allSatisfy { a, b in (a.picture.from, a.picture.to) != (b.picture.from, b.picture.to) || a.picture.sixteenth < b.picture.sixteenth || a.picture == b.picture })
+                // The beats keep their length. Only the way out and back is longer: the middle of it is where they used to begin and end.
+                let share = isFine ? 0.45 : 0.3, half = min(0.14, share * min(0.3, beats[0])), last = min(0.14, share * min(0.3, beats[n-1]))
+                #expect(abs(line.lead - (1.0 / 60 + 0.3 - half)) < 0.000001)
+                #expect(abs(line.length(rounds: 1) - (beats.reduce(0, +) + 2.0 / 60 + 0.3 - half + 0.25 - last)) < 0.000001)
+                if rounds != 1 { #expect(abs(line.again.map(\.seconds).reduce(0, +) - beats.reduce(0, +)) < 0.000001) }
                 #expect(try JSONDecoder().decode(Timeline.self, from: JSONEncoder().encode(line)) == line)
             }
         }
         // Slow at both ends.
-        let steps = Timeline.move([0.3, 0.3], rounds: 1, swing: .init(out: 0.3, back: 0.3)).first.filter { $0.picture.from == 0 && $0.picture.eighth != 0 }.map(\.seconds)
+        let steps = Timeline.move([0.3, 0.3], rounds: 1, swing: .init(out: 0.3, back: 0.3)).first.filter { $0.picture.from == 0 && $0.picture.sixteenth != 0 }.map(\.seconds)
         #expect(steps.count == 7 && steps[0] > steps[3] && steps[6] > steps[3])
+        // Twice as many, and never one that is shown for longer than two refreshes and a half.
+        let fine = Timeline.move(Array(repeating: 0.08, count: 14), rounds: 1, swing: .init(out: 0.3, back: 0.3, isFine: true))
+        #expect((fine.first + fine.end).allSatisfy { $0.seconds < 0.042 })
     }
 }
