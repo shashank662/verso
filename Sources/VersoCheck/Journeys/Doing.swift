@@ -89,7 +89,12 @@ extension Drive {
         await pause(350)
         expect(controller.panel?.isOpen == false && window.isOpen, "one window at a time")
         await eventually("ready to type") { window.firstResponder is NSTextView }
-        await hands.type("zzz")
+        await hands.type("zz")
+        window.makeFirstResponder(nil)
+        await eventually("a lost cursor comes back") { window.firstResponder is NSTextView }
+        await pause(150)
+        await hands.type("z")
+        expect(model.doing.text == "zzz", "behind what was typed", model.doing.text)
         expect(await hands.sees("Nothing open fits that."), "nothing found is said")
         await hands.enter()
         expect(window.isOpen, "and Return does nothing then")
@@ -97,10 +102,11 @@ extension Drive {
         await eventually("Escape closes it") { controller.doing?.isOpen == false }
         controller.toggleDoing(); await pause(300)
         controller.hasKeyboard = { _ in false }
+        controller.doingSettles = 60
         window.onResignKey?()
         await pause(150)
         expect(window.isOpen, "a keyboard lost while it opens is taken back")
-        await pause(300)
+        controller.doingSettles = 0
         window.onResignKey?()
         await eventually("going on in another app closes it too") { controller.doing?.isOpen == false }
         controller.toggleDoing(); await pause(300)
