@@ -24,6 +24,8 @@ public final class Controller {
     private(set) var capture: FloatingPanel?
     private(set) var doing: FloatingPanel?
     private var doingSince = Date.distantPast
+    /// For so long a keyboard that is lost is taken back. After that somebody has gone on somewhere else.
+    var doingSettles = 0.4
     private(set) var pill: FloatingPanel?
     /// The questions of the first start. There for as long as somebody isn't through with them, also while something else is in its place.
     private(set) var welcome: FloatingPanel?
@@ -1305,7 +1307,7 @@ public final class Controller {
                 Task {
                     try? await Task.sleep(for: .milliseconds(50))
                     guard let self, let window, window.isOpen, !self.hasKeyboard(window) else { return }
-                    if Date.now.timeIntervalSince(self.doingSince) < 0.4 { self.giveKeyboard(window) } else { self.closeDoing() }
+                    if Date.now.timeIntervalSince(self.doingSince) < self.doingSettles { self.giveKeyboard(window) } else { self.closeDoing() }
                 }
             }
             return window
@@ -1317,6 +1319,19 @@ public final class Controller {
         fit(window)
         updatePill()
         giveKeyboard(window)
+        // On a busy Mac SwiftUI can give up on its field while the window before this one is still leaving. Without the cursor in it
+        // the window would be good for nothing.
+        Task { [weak self, weak window] in
+            for _ in 0..<40 {
+                try? await Task.sleep(for: .milliseconds(50))
+                guard let self, let window, window.isOpen, self.doing === window else { return }
+                if !(window.firstResponder is NSTextView), let field = window.contentView.flatMap(Self.field) { window.makeFirstResponder(field) }
+            }
+        }
+    }
+
+    private static func field(in view: NSView) -> NSTextField? {
+        (view as? NSTextField).flatMap { $0.isEditable ? $0 : nil } ?? view.subviews.lazy.compactMap(field).first
     }
 
     func toggleVoice() {
