@@ -463,6 +463,38 @@ extension Drive {
         controller.wrapUp(now: at(29, 20, 5))
         expect(controller.notes.first?.title == "Nothing left open", "asked for by hand it only says so")
         controller.notes.forEach(controller.dismiss)
+        prefs.wrappedUpDay = ""
+        controller.wrapUp(now: at(30, 17))
+        controller.notes.forEach(controller.dismiss)
+        controller.lookAtClock(now: at(30, 19))
+        expect(asks, "and that isn’t the answer for the evening")
+
+        // The switches take it away again.
+        prefs.wrapsUpEveryDay = false
+        await eventually("turned off, with nothing open, it goes") { !asks }
+        prefs.wrapsUpEveryDay = true
+        prefs.wrappedUpDay = ""
+        controller.lookAtClock(now: at(30, 19, 5))
+        expect(asks, "(asked again)")
+        let on = [Feature.tasks, .reminders].filter(prefs.isOn)
+        for feature in on { controller.model.setFeature(feature, on: false) }
+        await eventually("without tasks and reminders there is no such question") { !asks }
+        for feature in on { controller.model.setFeature(feature, on: true) }
+
+        // Notifications are switched off in macOS.
+        controller.notes.forEach(controller.dismiss)
+        let allowed = notifier.allowed
+        notifier.allowed = false
+        await controller.refreshPermission()
+        controller.lockChanged(true)
+        prefs.wrappedUpDay = ""
+        let dark = lit
+        controller.lookAtClock(now: at(31, 19))
+        expect(asks && !shown && lit == dark, "then nothing lights up, because there is nothing to see")
+        notifier.allowed = allowed
+        await controller.refreshPermission()
+        controller.notes.forEach(controller.dismiss)
+        controller.lockChanged(false)
         prefs.wrapsUpEveryDay = false
 
         // Verso is updated in the evening, before anybody has answered.
@@ -474,6 +506,8 @@ extension Drive {
         let again = try await makeController(demo: false, at: store.home)
         defer { finish(again) }
         again.isHere = { false }
+        var litAgain = 0
+        again.lightUp = { litAgain += 1 }
         again.isScreenLocked = { true }
         again.prefs.wrapUpMinutes = 0
         again.start()
@@ -481,7 +515,7 @@ extension Drive {
         expect(again.prefs.wrappedUpDay.isEmpty, "after a restart it hasn’t been answered")
         // Only a test has to look for itself. And on a weekend nobody is asked.
         again.lookAtClock()
-        expect(again.notes.contains(where: \.isWrapUp) == calendar.isWorkday(.now), "so it is back")
+        expect(again.notes.contains(where: \.isWrapUp) == calendar.isWorkday(.now) && litAgain == 0, "so it is back, and the screen stays as it is", "\(litAgain)")
     }
 
     private static func interruptedDrags() async throws {

@@ -76,6 +76,8 @@ public final class Controller {
     private var missedSince: Date?
     private(set) var wrapUpSnooze: Date?
     var lightUp: () -> Void = Presence.lightUp
+    /// The question is only back after a restart. The screen went on for it before.
+    private var isAskedAgain = false
     /// Only the installed app posts announcements to the system.
     var playSound: (String) -> Void = { _ in }
     var announceToVoiceOver: (String) -> Void = { _ in }
@@ -425,7 +427,7 @@ public final class Controller {
         } else {
             if !model.hasPlans { wrapUpSnooze = nil }
             if feature == .tasks || feature == .reminders || feature == .calendar, let i = notes.firstIndex(where: \.isWrapUp) {
-                if model.openToday(at: .now).isEmpty, !prefs.wrapsUpEveryDay { notes.remove(at: i) }
+                if model.openToday(at: .now).isEmpty, !asksAnyway { notes.remove(at: i) }
                 else if !notes[i].text.isEmpty { notes[i].text = wrapUpText(at: .now) }
             }
             phone.settle { $0.feature == feature }
@@ -582,6 +584,9 @@ public final class Controller {
             controller.planReminders()
         }
         observe({ [$0.prefs.wrapUpMinutes, $0.prefs.tellsWhenLocked ? 1 : 0] }) { $0.planReminders() }
+        observe({ [$0.prefs.wrapsUpEveryDay] }) { controller in
+            if !controller.prefs.wrapsUpEveryDay, controller.model.openToday(at: .now).isEmpty { controller.notes.removeAll { $0.isWrapUp }; controller.showNote() }
+        }
         observe({ [$0.prefs.calendarChoices, $0.prefs.dayProfile] }) { $0.lookAtClock(); $0.engine.hoursChanged() }
         observe({ [$0.model.daysOff.busy, $0.model.daysOff.connected] }) { $0.planReminders() }
         observe({ [$0.model.hasTimedWatches] }) { $0.planReminders() }
@@ -1449,7 +1454,7 @@ public final class Controller {
         // Nobody is awake to take away what has its hours, so it comes back on waking, if it still may.
         func hasHours(_ note: SpeechNote) -> Bool { !note.mentions.isEmpty || store.alerts.contains { note.alerts.contains($0.id) && model.isTimed($0) } }
         // A passing remark is about a moment nobody was there for.
-        let waiting = open.filter { ($0.isWrapUp || !seenBeforeLock.contains($0.id)) && ($0.lasts == nil || !$0.alerts.isEmpty || $0.answer != nil) && !isGone($0) && !(isSleeping && hasHours($0)) && !($0.isWrapUp && !prefs.wrapsUpEveryDay && model.openToday(at: .now).isEmpty) }
+        let waiting = open.filter { ($0.isWrapUp || !seenBeforeLock.contains($0.id)) && ($0.lasts == nil || !$0.alerts.isEmpty || $0.answer != nil) && !isGone($0) && !(isSleeping && hasHours($0)) && !($0.isWrapUp && !asksAnyway && model.openToday(at: .now).isEmpty) }
         notifier.showWhileLocked(waiting.map { note in
             let details = note.details.filter { !note.text.contains($0.value) }.prefix(3).map { "\($0.label): \($0.value)" }
             // Something may have been ticked off since it was asked.
@@ -1667,7 +1672,7 @@ public final class Controller {
         if !back.isEmpty { whileAway(back.map(\.0), back.compactMap(\.1)) }
         let alerts = waiting.filter { $0.1 == nil }.map(\.0)
         let reminders = left.compactMap { entry in store.reminders.first { $0.id == entry.reminder && !isOver($0.id, entry.rang ?? "") } }
-        if asksWhileAway, left.contains(where: { $0.wrapUp == true }), prefs.wrappedUpDay == WrapUp.day(.now, store.calendar) { prefs.wrappedUpDay = "" }
+        if asksWhileAway, left.contains(where: { $0.wrapUp == true }), prefs.wrappedUpDay == WrapUp.day(.now, store.calendar) { (prefs.wrappedUpDay, isAskedAgain) = ("", true) }
         tell(alerts)
         if reminders.count > 3 { say(ringing(reminders)) } else { reminders.forEach { say(ringing([$0])) } }
         // Only now: with the first of them back, the list would otherwise forget the others for a moment.
@@ -1916,9 +1921,11 @@ public final class Controller {
             let automatic = wrapUpSnooze == nil
             wrapUpSnooze = nil
             // Already done for today: nothing to ask.
-            if model.openToday(at: now).isEmpty, !prefs.wrapsUpEveryDay { prefs.wrappedUpDay = WrapUp.day(now, store.calendar) } else {
-                wrapUp(now: now, automatic: automatic, always: prefs.wrapsUpEveryDay)
-                if asksWhileAway { lightUp() }
+            if model.openToday(at: now).isEmpty, !asksAnyway { prefs.wrappedUpDay = WrapUp.day(now, store.calendar) } else {
+                wrapUp(now: now, automatic: automatic, always: asksAnyway)
+                // Only for something to see there.
+                if asksWhileAway, !isAskedAgain, !screenLocked || permission == true { lightUp() }
+                isAskedAgain = false
             }
         }
         lookAtCalendars()
@@ -1948,6 +1955,8 @@ public final class Controller {
 
     /// The question at the end of the day also comes while the Mac is locked or its screen is off, and stays until somebody answers.
     private var asksWhileAway: Bool { prefs.tellsWhenLocked && prefs.usesBubble }
+    /// On every working day, also with nothing open.
+    private var asksAnyway: Bool { model.hasPlans && prefs.wrapsUp && prefs.wrapsUpEveryDay }
     private var wrapUpPatience: TimeInterval { asksWhileAway ? WrapUp.allEvening : WrapUp.patience }
 
     private func wrapUpText(at now: Date) -> String {
@@ -1964,10 +1973,11 @@ public final class Controller {
     func wrapUp(now: Date = .now, automatic: Bool = false, always: Bool = false) {
         guard model.hasPlans else { return }
         wrapUpSnooze = nil
-        prefs.wrappedUpDay = WrapUp.day(now, store.calendar)
+        let isClear = !always && model.openToday(at: now).isEmpty
+        // Looking by hand in the afternoon isn’t the answer to a reminder that comes every day.
+        if !isClear || !asksAnyway { prefs.wrappedUpDay = WrapUp.day(now, store.calendar) }
         model.now = now
         notes.removeAll { $0.isWrapUp }
-        let isClear = !always && model.openToday(at: now).isEmpty
         var note = SpeechNote(title: isClear ? "Nothing left open" : "Logging out?", text: isClear ? "" : wrapUpText(at: now), lasts: isClear ? 4 : nil, isWrapUp: true, automaticWrapUp: automatic)
         if !isClear {
             note.choices = [
