@@ -502,6 +502,7 @@ extension Drive {
         controller.lockChanged(true)
         controller.wrapUp()
         expect(asks && shown, "(asked today)")
+        prefs.litDay = WrapUp.day(.now, calendar)
         controller.stop()
         let again = try await makeController(demo: false, at: store.home)
         defer { finish(again) }
@@ -516,6 +517,19 @@ extension Drive {
         // Only a test has to look for itself. And on a weekend nobody is asked.
         again.lookAtClock()
         expect(again.notes.contains(where: \.isWrapUp) == calendar.isWorkday(.now) && litAgain == 0, "so it is back, and the screen stays as it is", "\(litAgain)")
+        again.stop()
+        // The same when it was only looked at by hand before: then the screen hasn’t been lit that day.
+        again.prefs.litDay = ""
+        let third = try await makeController(demo: false, at: store.home)
+        defer { finish(third) }
+        third.isHere = { false }
+        third.isScreenLocked = { true }
+        var litLater = 0
+        third.lightUp = { litLater += 1 }
+        third.start()
+        await third.refreshPermission()
+        third.lookAtClock()
+        expect(litLater == (calendar.isWorkday(.now) ? 1 : 0), "it goes on for one that never had it", "\(litLater)")
     }
 
     private static func interruptedDrags() async throws {

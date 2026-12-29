@@ -1672,7 +1672,7 @@ public final class Controller {
         if !back.isEmpty { whileAway(back.map(\.0), back.compactMap(\.1)) }
         let alerts = waiting.filter { $0.1 == nil }.map(\.0)
         let reminders = left.compactMap { entry in store.reminders.first { $0.id == entry.reminder && !isOver($0.id, entry.rang ?? "") } }
-        if asksWhileAway, left.contains(where: { $0.wrapUp == true }), prefs.wrappedUpDay == WrapUp.day(.now, store.calendar) { (prefs.wrappedUpDay, isAskedAgain) = ("", true) }
+        if asksWhileAway, left.contains(where: { $0.wrapUp == true }), prefs.wrappedUpDay == WrapUp.day(.now, store.calendar) { (isAskedAgain, prefs.wrappedUpDay) = (prefs.litDay == prefs.wrappedUpDay, "") }
         tell(alerts)
         if reminders.count > 3 { say(ringing(reminders)) } else { reminders.forEach { say(ringing([$0])) } }
         // Only now: with the first of them back, the list would otherwise forget the others for a moment.
@@ -1924,9 +1924,12 @@ public final class Controller {
             if model.openToday(at: now).isEmpty, !asksAnyway { prefs.wrappedUpDay = WrapUp.day(now, store.calendar) } else {
                 wrapUp(now: now, automatic: automatic, always: asksAnyway)
                 // Only for something to see there.
-                if asksWhileAway, !isAskedAgain, !screenLocked || permission == true { lightUp() }
-                isAskedAgain = false
+                if asksWhileAway, !isAskedAgain, !screenLocked || permission == true {
+                    lightUp()
+                    prefs.litDay = WrapUp.day(now, store.calendar)
+                }
             }
+            isAskedAgain = false
         }
         lookAtCalendars()
         model.pins?.hoursChanged()
