@@ -104,6 +104,9 @@ public final class Controller {
     private var seenBeforeLock: Set<UUID> = []
     /// The same when the Mac fell asleep, for a lock that is only found out about on waking.
     private var seenBeforeSleep: Set<UUID>?
+    private var unlockedAt = Date.distantPast
+    /// Notes that wait for their hours. They are said when those have come.
+    private var heldBack: Set<UUID> = []
     /// What was said after the last key or click may have been said to an empty chair.
     private var seen: Set<UUID> { let touched = Date.now.addingTimeInterval(-idleTime()); return Set(open.filter { $0.saidAt <= touched.addingTimeInterval(1) }.map(\.id)) }
     /// Tests leave the keyboard with whoever is using this Mac.
@@ -693,6 +696,7 @@ public final class Controller {
         // The notice can come after the wake that has found out already.
         if isLocked != screenLocked { seenBeforeLock = isLocked ? seenBeforeSleep ?? seen : [] }
         screenLocked = isLocked
+        if !isLocked { unlockedAt = .now }
         tellLockScreen()
         // It may have been changed in System Settings since.
         if isLocked, prefs.tellsWhenLocked { Task { await refreshPermission() } }
@@ -770,7 +774,12 @@ public final class Controller {
     }
 
     /// The notices about the lock can come late, or get lost across sleep.
-    private func checkLock() { if let isLocked = isScreenLocked?(), isLocked != screenLocked { lockChanged(isLocked) } }
+    private func checkLock() {
+        guard let isLocked = isScreenLocked?(), isLocked != screenLocked else { return }
+        // Whoever has just unlocked it is right. macOS may still say otherwise for a moment.
+        if isLocked, Date.now.timeIntervalSince(unlockedAt) < 5 { return }
+        lockChanged(isLocked)
+    }
 
     private func resume(asksAboutLock: Bool = true) {
         guard !isStopped else { return }
@@ -793,6 +802,7 @@ public final class Controller {
     func sleep() {
         releaseIfNeeded()
         if !screenLocked, !isSleeping { seenBeforeSleep = seen }
+        unlockedAt = .distantPast
         isSleeping = true
         clipboard.close()
         model.flush()
@@ -1837,8 +1847,9 @@ public final class Controller {
         if isSettingUp, note.warning == nil, note.alerts.isEmpty, note.choices.isEmpty, !note.isUrgent { model.remark = note.mood == .good ? nil : note; return }
         if note.lasts != nil, note.alerts.isEmpty {
             // A passing remark is about this moment. It goes first, briefly, and what needs an answer returns after it.
-            // Behind the lock screen an assistant’s answer waits for whoever comes back.
-            notes.removeAll { $0.lasts != nil && $0.alerts.isEmpty && !(screenLocked && $0.answer != nil) }
+            // An assistant’s answer waits for whoever comes back to a locked Mac, and doesn’t go with the first hello.
+            let keepsAnswers = screenLocked || Date.now.timeIntervalSince(unlockedAt) < 30
+            notes.removeAll { $0.lasts != nil && $0.alerts.isEmpty && !(keepsAnswers && $0.answer != nil) }
             notes.insert(note, at: 0)
         } else { notes.append(note) }
         showNote()
@@ -1859,6 +1870,9 @@ public final class Controller {
 
     private func showNote() {
         if notes.contains(where: isGone) { notes.removeAll(where: isGone) }
+        let held = Set(notes.filter(isHeldBack).map(\.id))
+        for i in notes.indices where heldBack.contains(notes[i].id) && !held.contains(notes[i].id) { notes[i].saidAt = .now }
+        heldBack = held
         let isCovered = panel?.isOpen == true, isFree = capture?.isOpen != true && pill?.isOpen != true && iconWindow.isVisible && !iconWindow.icon.isHeld
         // While somebody is setting up, only what is about right now goes first. The rest is said afterwards.
         let open = open, next = open.first { isSettingUp ? $0.isUrgent : !isCovered || !$0.isAside }
@@ -2425,7 +2439,7 @@ public final class Controller {
             // Still the same note, only in other words. It is not said all over again.
             var other = desk.note(about: left)
             (other.id, other.isAside, other.isSaid) = (note.id, note.isAside, note.isSaid)
-            other.wasAnnounced = note.wasAnnounced
+            (other.wasAnnounced, other.saidAt) = (note.wasAnnounced, note.saidAt)
             return other
         }
         if notes.map(\.mentions) != before.map(\.mentions) { showNote() }

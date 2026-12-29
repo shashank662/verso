@@ -273,9 +273,15 @@ extension Drive {
         // Unlocked before the wake is reported, while macOS still says that it is locked.
         controller.sleep()
         controller.lockChanged(false)
-        expect(shown().isEmpty && controller.model.notebook.present() == controller.isHere(), "whoever unlocks is believed")
+        controller.wake()
+        controller.say(SpeechNote(title: "Right after unlocking"))
+        expect(shown().isEmpty && controller.model.notebook.present() == controller.isHere(), "whoever unlocks is believed, whatever macOS says in that moment")
+        controller.say(SpeechNote(title: "Claude has an answer", lasts: 30, answer: 2))
+        controller.say(SpeechNote(title: "Hello", lasts: 6))
+        expect(controller.notes.contains { $0.answer == 2 }, "and the first hello takes no answer away")
+        controller.notes.filter { $0.answer != nil || $0.title == "Hello" }.forEach(controller.dismiss)
         controller.isScreenLocked = nil
-        expect(controller.notes.contains { $0.title == "Mum" } && controller.bubble?.isVisible == true, "unlocking leaves the bubble")
+        await eventually("unlocking leaves the bubble") { controller.notes.contains { $0.title == "Mum" } && controller.bubble?.isVisible == true }
         // The unlock message can get lost, especially across sleep.
         controller.lockChanged(true)
         controller.say(SpeechNote(title: "Lost"))
@@ -309,6 +315,21 @@ extension Drive {
         controller.idleTime = { 2.5 }
         controller.lockChanged(true)
         expect(shown() == ["Said to an empty chair"], "what nobody was there for is told", "\(shown())")
+        // The same for a letter that came during work, and had its turn when nobody was there any more.
+        controller.lockChanged(false)
+        controller.notes.forEach(controller.dismiss)
+        controller.idleTime = { 0 }
+        controller.model.calendars.chosen = .work
+        guard let second = alert("Dad", "Dinner?", from: mailbox) else { return expect(false, "a letter") }
+        controller.announce([second])
+        await pause(1300)
+        controller.idleTime = { 1.2 }
+        controller.model.calendars.chosen = .personal
+        await eventually("(its turn)") { controller.bubble?.isVisible == true && controller.notes.first?.title == "Dad" }
+        await pause(1300)
+        controller.idleTime = { 2.5 }
+        controller.lockChanged(true)
+        expect(shown() == ["Dad"], "a letter that had to wait is told as well", "\(shown())")
 
         prefs.usesBubble = false
         controller.say(SpeechNote(title: "macOS already tells me"))

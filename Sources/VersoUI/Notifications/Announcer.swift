@@ -169,7 +169,12 @@ final class SystemNotifier: NSObject, Notifier, UNUserNotificationCenterDelegate
             Task { [center] in
                 guard locked[id] == copy else { return }
                 do { try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) }
-                catch { if locked[id] == copy { locked[id] = nil } }    // so that the next change tries again
+                catch {
+                    guard locked[id] == copy else { return }
+                    // The next change tries again. Until then rather nothing than the old words.
+                    locked[id] = nil
+                    center.removeDeliveredNotifications(withIdentifiers: [id])
+                }
             }
         }
         // macOS may still have been taking one on when it was called off.
