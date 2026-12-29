@@ -244,8 +244,9 @@ final class Wardrobe {
         // Only the one who is really standing there can leave.
         guard mayCross, shownFile == character.file else { return }
         let resting = restingJob, stance = iconWindow.icon.stance
-        farewell = Task { [weak self] in
-            defer { self?.farewell = nil }
+        // The controller stays for as long as this waits.
+        farewell = Task { [weak self, controller] in
+            defer { withExtendedLifetime(controller) { self?.farewell = nil } }
             let act = await self?.drawings(.leaving, of: character, resting: resting, takingOverFrom: stance)
             guard let self, !Task.isCancelled, mayCross, !iconWindow.isPerforming else { return }
             // Chosen again, or removed, before anybody moved.
@@ -526,7 +527,7 @@ final class Wardrobe {
             switch result {
             case .success(nil): return
             case .success(let name?):
-                if name.hasSuffix(Resting.mark), let festival = Festival.allCases.first(where: { $0.pose == pose }) { model.actions.tryFestival(festival) }
+                if name.hasSuffix(Resting.mark), let festival = Festival.allCases.first(where: { $0.pose == pose }) { tryFestival(festival) }
                 else { preview(pose) }
             case .failure(let problem): controller.say(SpeechNote(title: "I can’t use that one", text: problem.message, mood: .warn, lasts: 6))
             }
@@ -607,7 +608,7 @@ final class Wardrobe {
 
     func removeResting(_ pose: Pose) {
         guard !controller.isStopped else { return }
-        if model.isDressing { nextLook = { [weak self] in self?.model.actions.removeResting(pose) }; return }
+        if model.isDressing { nextLook = { [weak self] in self?.removeResting(pose) }; return }
         pictures.replace(pose, with: nil, resting: true) { _ in }
     }
 

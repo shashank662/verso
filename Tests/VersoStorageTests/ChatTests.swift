@@ -42,7 +42,7 @@ final class ChatStoreTests: HomeTest {
         let store = try openStore()
         try store.db.execute("CREATE TRIGGER full BEFORE INSERT ON messages WHEN NEW.is_mine = 0 BEGIN SELECT RAISE(ABORT, 'disk full'); END")
         #expect(store.ask("Hello", in: nil, begins: (.claude, "")) == nil)
-        #expect(store.chats.isEmpty && store.problem?.contains("disk full") == true, "neither the chat nor half of it")
+        #expect(store.chats.isEmpty && store.problem?.hasPrefix("That couldn’t be saved.") == true, "neither the chat nor half of it")
         store.problem = nil
         #expect(store.ask("Hello", in: nil) == nil && store.problem != nil)
         #expect(store.ask("Hello", in: 999) == nil, "a chat that isn’t there")

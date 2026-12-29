@@ -364,7 +364,7 @@ public enum Vault {
             let copy = try Database(opening: target.path)
             defer { copy.close() }
             try copy.checkHealth()
-            guard copy.version == version, copy.isSealed == sealing else { throw DatabaseError(code: SQLITE_ERROR, message: "The copy isn’t complete.") }
+            guard copy.version == version, copy.isSealed == sealing else { throw DatabaseError(code: SQLITE_ERROR, message: "The copy isn’t complete.", isPlain: true) }
         }
         for end in ["-wal", "-shm", "-journal"] { unlink(database.path + end) }
         guard rename(target.path, database.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }

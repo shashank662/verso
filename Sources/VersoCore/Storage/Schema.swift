@@ -271,10 +271,10 @@ enum Schema {
     static func version(_ db: Database) throws -> Int {
         // Not `db.version`, which takes a read that failed for a new database.
         guard let current = try db.first("PRAGMA user_version", map: { $0.int(0) }), current >= 0 else {
-            throw DatabaseError(code: 1, message: "The database version is invalid.")
+            throw DatabaseError(code: 1, message: "The database version is invalid.", isPlain: true)
         }
         if current == 0, try db.first("SELECT 1 FROM sqlite_schema LIMIT 1", map: { $0.int(0) }) != nil {
-            throw DatabaseError(code: 1, message: "The database has no version. It was left in place.")
+            throw DatabaseError(code: 1, message: "The database has no version. It was left in place.", isPlain: true)
         }
         return current
     }

@@ -124,10 +124,10 @@ extension Drive {
         for _ in 0..<20 where !isDeaf && picker.selected != kept - 1 { await pause(25) }
         if picker.selected != kept - 1 {
             isDeaf = true
-            // SwiftUI only listens where the real pointer is, and that one can't be borrowed.
-            print("    NOT CHECKED: that the rows themselves notice a pointer. Run it with VERSO_HOVER=1 for that, and leave the mouse alone meanwhile")
             await hover(kept - 1)
         }
+        // SwiftUI only listens where the real pointer is, and that one can't be borrowed.
+        if isDeaf { print("    NOT CHECKED: that the rows themselves notice a pointer. That takes VERSO_HOVER=1, an unlocked Mac, and a mouse that is left alone meanwhile") }
         await eventually("pointing chooses") { picker.selected == kept - 1 && picker.isPointed }
         await hover(kept - 3)
         await eventually("and follows the pointer") { picker.selected == kept - 3 }
