@@ -16,7 +16,6 @@ public enum Restore {
         /// Watches with a token, before and in the backup, and how often each has got a new one there.
         var watches: [Int], versions: [Int: Int]
     }
-    private struct Waiting { let plan: Plan, isInPlace: Bool }
 
     private static func room(_ home: Home) -> URL { home.root.appending(path: "Restoring", directoryHint: .isDirectory) }
     private static func planFile(_ home: Home) -> URL { home.root.appending(path: "restore.json") }
@@ -91,7 +90,14 @@ public enum Restore {
         }
         // The database goes last. Once it is in its place the rest is too, and nothing of this may happen a second time.
         guard isWaiting(home) else { return false }
-        let plan = try JSONDecoder().decode(Plan.self, from: Data(contentsOf: planFile(home)))
+        let data = try Data(contentsOf: planFile(home))
+        guard let plan = try? JSONDecoder().decode(Plan.self, from: data) else {
+            // Written by another version. Verso starts with what is there, and nothing is thrown away.
+            let name = "Unfinished restore \(UUID().uuidString.prefix(6))"
+            try files.moveItem(at: planFile(home), to: room.appending(path: "restore.json"))
+            try files.moveItem(at: room, to: home.root.appending(path: name))
+            return false
+        }
         let before = home.root.appending(path: plan.before, directoryHint: .isDirectory)
         try files.createDirectory(at: before, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         func setAside(_ name: String) throws {
@@ -134,9 +140,10 @@ public enum Restore {
     // MARK: Passwords and tokens
 
     public enum Outcome: Sendable, Equatable {
+        /// `nothing` also when the backup was made without them.
         case nothing, done
-        /// The Keychain can't take them right now.
-        case later
+        /// The Keychain can't take anything right now.
+        case later(hasSignIns: Bool)
         /// Its key is gone, or they can't be read. The backup itself still has them.
         case lost
     }
@@ -144,23 +151,29 @@ public enum Restore {
     /// The last step, once the data is back. Blocks for a moment.
     public static func bringSignIns(_ home: Home, to secrets: any Secrets) -> Outcome {
         guard owesSignIns(home) else { return .nothing }
-        guard let data = try? Data(contentsOf: planFile(home)), let plan = try? JSONDecoder().decode(Plan.self, from: data) else { return .later }
-        guard let kept = BackupKey.kept(SecretNumber.restored, in: secrets) else { return .later }
-        guard let key = kept?.key, let all = try? read(room(home).appending(path: signIns), key) else {
-            _ = try? forget(home, secrets)
-            return .lost
+        guard let data = try? Data(contentsOf: planFile(home)) else { return .later(hasSignIns: true) }
+        let plan = try? JSONDecoder().decode(Plan.self, from: data), hasSignIns = plan?.hadSignIns ?? true, later = Outcome.later(hasSignIns: hasSignIns)
+        guard let kept = BackupKey.kept(SecretNumber.restored, in: secrets) else { return later }
+        guard let plan, let key = kept?.key, let all = try? read(room(home).appending(path: signIns), key) else {
+            // With another mark, so that the backups from before the restore stay all the same.
+            guard let own = BackupKey.kept(in: secrets), BackupKey.keep(own?.key, in: secrets), (try? forget(home, secrets)) != nil else { return later }
+            return hasSignIns ? .lost : .nothing
         }
-        if plan.hadSignIns {
-            guard let now = try? versions(home.database.path) else { return .later }
-            /// Somebody has entered a newer one since.
-            func isNewer(_ id: Int) -> Bool { now[id] != nil && now[id] != plan.versions[id] }
-            // A token of the watch that had this number before must not go to the one that has it now.
-            for id in Set(plan.watches).subtracting(all.map(\.watch)) where !isNewer(id) { guard secrets.set([:], for: id, at: "") else { return .later } }
-            for one in all where !isNewer(one.watch) { guard secrets.set(one.entry.headers, for: one.watch, at: one.entry.server) else { return .later } }
+        if hasSignIns {
+            for id in Set(plan.watches).union(all.map(\.watch)) {
+                // Read each time, because somebody may be entering one right now.
+                guard let now = try? versions(home.database.path) else { return later }
+                // A newer one stays.
+                if let version = now[id], version != plan.versions[id] { continue }
+                // A token of the watch that had this number before must not go to the one that has it now, and a watch that has been deleted
+                // since needs none.
+                let entry = id > 0 && now[id] == nil ? nil : all.first { $0.watch == id }?.entry
+                guard secrets.set(entry?.headers ?? [:], for: id, at: entry?.server ?? "") else { return later }
+            }
         }
         // The code somebody has on paper is the one that goes on being used.
-        guard BackupKey.keep(key, in: secrets), (try? forget(home, secrets)) != nil else { return .later }
-        return .done
+        guard BackupKey.keep(key, in: secrets), (try? forget(home, secrets)) != nil else { return later }
+        return hasSignIns ? .done : .nothing
     }
 
     private static func read(_ file: URL, _ key: BackupKey) throws -> [Backup.SignIn] {

@@ -162,7 +162,7 @@ final class BackupTests: HomeTest {
         try Backup.make(of: home, all, secrets: secrets, key: key, to: file)
         let other = try newHome(), chain = MemorySecrets()
         try Restore.prepare(file, key: BackupKey(code), for: other, secrets: chain); try Restore.finish(other)
-        #expect(Restore.bringSignIns(other, to: Locked()) == .later && Restore.owesSignIns(other) && !Restore.isWaiting(other), "it is tried again")
+        #expect(Restore.bringSignIns(other, to: Locked()) == .later(hasSignIns: true) && Restore.owesSignIns(other) && !Restore.isWaiting(other), "it is tried again")
         // Whatever is written meanwhile stays, also the part that is only in the log of the database.
         let running = try Store(home: other)
         running.addIdea("New words")
@@ -328,16 +328,46 @@ final class BackupTests: HomeTest {
         #expect(Restore.bringSignIns(other, to: chain) == .nothing)
     }
 
+    /// What a version to come might leave behind, or a key that has gone from the Keychain.
+    @Test func nothingGetsStuck() async throws {
+        let (_, first) = try await fill()
+        _ = first
+        try Backup.make(of: home, all, secrets: secrets, key: key, to: file)
+        let other = try newHome(), chain = MemorySecrets(), plan = other.root.appending(path: "restore.json")
+        try fillOld(other, chain)
+        #expect(BackupKey.keep(key, in: chain))
+        let mark = try #require(BackupKey.kept(in: chain) ?? nil).mark
+        try Restore.prepare(file, key: key, for: other, secrets: chain)
+        try Data("{}".utf8).write(to: plan)
+        #expect(try !Restore.finish(other) && !Restore.isWaiting(other) && !Restore.owesSignIns(other))
+        #expect(try Store(home: other).ideas.map(\.body) == ["Older words"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: other.root.path).contains { $0.hasPrefix("Unfinished restore") })
+        // And once the data is back.
+        try Restore.prepare(file, key: key, for: other, secrets: chain); try Restore.finish(other)
+        try Data("{}".utf8).write(to: plan)
+        #expect(Restore.bringSignIns(other, to: chain) == .lost && !Restore.owesSignIns(other))
+        #expect(try #require(BackupKey.kept(in: chain) ?? nil).mark != mark, "the backups from before stay")
+    }
+
+    @Test func aWatchDeletedMeanwhileNeedsNoToken() async throws {
+        let (watch, _) = try await fill()
+        try Backup.make(of: home, all, secrets: secrets, key: key, to: file)
+        let other = try newHome(), chain = MemorySecrets()
+        try Restore.prepare(file, key: key, for: other, secrets: chain); try Restore.finish(other)
+        do { let store = try Store(home: other); store.deleteWatch(watch); store.removedWatchToken(watch) }
+        #expect(Restore.bringSignIns(other, to: chain) == .done && chain.entry(for: watch) == .some(nil))
+    }
+
     @Test func withoutSignInsNobodyIsSignedOut() async throws {
         _ = try await fill()
         try Backup.make(of: home, [], secrets: secrets, key: key, to: file)
         let other = try newHome(), chain = MemorySecrets()
         try fillOld(other, chain)
         try Restore.prepare(file, key: key, for: other, secrets: chain); try Restore.finish(other)
-        #expect(Restore.bringSignIns(other, to: chain) == .done && chain.headers(for: 3, at: "https://old.example.com") != [:])
+        #expect(Restore.bringSignIns(other, to: chain) == .nothing && !Restore.owesSignIns(other) && chain.headers(for: 3, at: "https://old.example.com") != [:])
         // The key has gone from the Keychain meanwhile.
         try Restore.prepare(file, key: key, for: other, secrets: chain); try Restore.finish(other)
-        #expect(Restore.bringSignIns(other, to: MemorySecrets()) == .lost && !Restore.owesSignIns(other))
+        #expect(Restore.bringSignIns(other, to: MemorySecrets()) == .nothing && !Restore.owesSignIns(other), "there were none")
         // Thought better of it.
         try Restore.prepare(file, key: key, for: other, secrets: chain)
         try Restore.forget(other, chain)

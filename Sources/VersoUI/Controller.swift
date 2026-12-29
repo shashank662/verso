@@ -1552,7 +1552,7 @@ public final class Controller {
 
     func tellAboutRestore(_ signIns: Restore.Outcome) {
         guard signIns != .lost else { tellAboutSignIns(.lost); return }
-        say(SpeechNote(title: "Your backup is back", text: "What was here before is in Verso’s folder, under “Before restore”." + (signIns == .later ? " Your passwords and tokens follow once the Keychain is unlocked." : ""), mood: .good))
+        say(SpeechNote(title: "Your backup is back", text: "What was here before is in Verso’s folder, under “Before restore”." + (signIns == .later(hasSignIns: true) ? " Your passwords and tokens follow once the Keychain is unlocked." : ""), mood: .good))
     }
 
     func tellAboutSignIns(_ outcome: Restore.Outcome) {

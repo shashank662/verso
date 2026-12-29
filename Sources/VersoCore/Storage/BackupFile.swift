@@ -35,7 +35,10 @@ extension BackupKey {
     static func kept(_ number: Int, in secrets: any Secrets) -> Kept?? {
         guard let found = secrets.headers(for: number, at: address) else { return nil }
         guard let key = found["key"].flatMap(BackupKey.init(kept:)), let mark = found["mark"], mark.wholeMatch(of: /[0-9A-F]{6}/) != nil else { return .some(nil) }
-        return .some(Kept(key: key, mark: mark))
+        // A new Mac set up from the old one has the same Keychain, and then both would use the same names.
+        var mac = [UInt8](repeating: 0, count: 16), wait = timespec(tv_sec: 1, tv_nsec: 0)
+        gethostuuid(&mac, &wait)
+        return .some(Kept(key: key, mark: SHA256.hash(data: Data(mark.utf8) + mac).prefix(3).map { String(format: "%02X", $0) }.joined()))
     }
     /// It gets a mark nobody has used.
     public static func keep(_ key: BackupKey?, in secrets: any Secrets) -> Bool { keep(key, SecretNumber.backup, in: secrets) }

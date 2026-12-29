@@ -84,6 +84,7 @@ import VersoCore
     func status(_ calendar: Calendar) -> String {
         if isBusy { return "Backing up…" }
         if let problem { return problem }
+        if Restore.owesSignIns(store.home) { return "Paused until the Keychain is unlocked. Your restore isn’t quite complete." }
         guard let last = choice?.last else { return "No backup yet." }
         let style = Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone), time = last.formatted(style.hour().minute())
         let day = calendar.isDate(last, inSameDayAs: clock()) ? "today at \(time)" : last.formatted(style.day().month(.wide))
@@ -94,17 +95,33 @@ import VersoCore
 
     /// Passwords and tokens from a restore that the Keychain takes only now.
     @ObservationIgnored var signInsCame: (Restore.Outcome) -> Void = { _ in }
-    @ObservationIgnored private var isBringing = false
+    /// How soon a locked Keychain is asked again.
+    @ObservationIgnored var patience = Duration.seconds(60)
+    @ObservationIgnored private var bringing: Task<Void, Never>?
+    @ObservationIgnored private var retry: Task<Void, Never>?
 
     /// Called at every start, at midnight, when the Mac wakes up and when a disk is connected, so one that was missed is made up for.
-    func look() {
-        guard Restore.owesSignIns(store.home) else { runIfDue(); return }
-        guard !isBringing else { return }
-        isBringing = true
-        Task { [home = store.home, secrets] in
+    func look() { if Restore.owesSignIns(store.home) { bring(byHand: false) } else { runIfDue() } }
+
+    /// Nothing is backed up before the last restore is complete.
+    private func bring(byHand: Bool) {
+        guard bringing == nil else { return }
+        retry?.cancel()
+        bringing = Task { [weak self, home = store.home, secrets] in
             let outcome = await Task.detached { Restore.bringSignIns(home, to: secrets) }.value
-            isBringing = false
-            if outcome == .done || outcome == .lost { signInsCame(outcome); runIfDue() }
+            guard let self else { return }
+            bringing = nil
+            if case .later = outcome {
+                if byHand { problem = "The Keychain is locked. Verso goes on by itself once it is unlocked." }
+                retry = Task { [weak self, patience] in
+                    try? await Task.sleep(for: patience)
+                    if !Task.isCancelled { self?.look() }
+                }
+                return
+            }
+            (rests, problem) = (.distantPast, nil)
+            if outcome != .nothing { signInsCame(outcome) }
+            if byHand { run() } else { runIfDue() }
         }
     }
 
@@ -117,11 +134,12 @@ import VersoCore
 
     private func run(byHand: Bool) {
         guard let choice, let folder, !isBusy, !isRestoring else { return }
+        guard !Restore.owesSignIns(store.home) else { bring(byHand: byHand); return }
         (isBusy, problem) = (true, nil)
         let home = store.home, secrets = secrets, now = clock(), calendar = store.calendar
         work = Task.detached(priority: byHand ? .userInitiated : .background) { [weak self] in
             let result = Result {
-                guard !Restore.owesSignIns(home), let key = BackupKey.kept(in: secrets) else { throw CheckProblem("The Keychain is locked. Verso tries again later.") }
+                guard let key = BackupKey.kept(in: secrets) else { throw CheckProblem("The Keychain is locked. Verso tries again later.") }
                 guard let key else { throw CheckProblem("The backup code is gone from your Keychain. Turn backups off and on again for a new one.") }
                 return try BackupFolder.save(home, choice.parts, secrets: secrets, key: key, to: folder, now: now, calendar: calendar)
             }

@@ -83,7 +83,7 @@ struct BackupRows: View {
                 part("Characters", .characters)
             }
             Text("Ideas, tasks, reminders, notebook and settings are always in it." + (desk.parts.contains(.signIns) ? "" : " Without passwords and tokens you sign in again on a new Mac.")
-                 + (desk.parts.contains(.characters) ? "" : " Without characters you add yours again there. They can take a lot of space."))
+                 + (desk.parts.contains(.characters) ? "" : " Without characters you add yours again on a new Mac. They can take a lot of space."))
                 .font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
         }
         SettingRow(title: "Turn off backups", note: isTurningOff ? "Your backups stay in the folder, and their code still opens them. You get a new code next time." : nil) {
@@ -143,7 +143,9 @@ struct RestoreRows: View {
                 TextField("Backup code", text: Binding { desk.typed } set: { desk.typed = $0 }, axis: .vertical)
                     .font(.system(size: 13, design: .monospaced)).lineLimit(2...4).autocorrectionDisabled().textFieldStyle(.roundedBorder).onSubmit(desk.enter)
             }
-            if let problem = desk.restoreProblem { Text(problem).font(Theme.small).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true) }
+            if let problem = desk.restoreProblem ?? (model.converting == nil ? nil : "Restart Verso first, so that it can finish what you chose about encryption.") {
+                Text(problem).font(Theme.small).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
+            }
             FlowLayout(spacing: 6) {
                 if found.manifest != nil {
                     Button(desk.isLooking ? "Checking…" : desk.isBusy ? "Backing up…" : "Restore and restart") { desk.restore(model.actions.restart) }.buttonStyle(QuietButtonStyle()).disabled(desk.isLooking || desk.isBusy || model.converting != nil)

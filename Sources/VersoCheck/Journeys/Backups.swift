@@ -117,7 +117,23 @@ extension Drive {
         try Restore.finish(home)
         let store = try Store(home: home)
         expect(store.ideas.map(\.body) == ["Water the plants"], "and then everything is as it was")
-        expect(Restore.bringSignIns(home, to: model.engine.secrets) == .done && (BackupKey.kept(in: model.engine.secrets) ?? nil)?.key == code.map { BackupKey($0) }, "with the code that is on paper")
+        // The Keychain is locked at that start, and unlocked a little later.
+        let fussy = FussySecrets(), later = BackupDesk(store, fussy)
+        var came: [Restore.Outcome] = []
+        later.signInsCame = { came.append($0) }
+        later.patience = .milliseconds(50)
+        if let entry = model.engine.secrets.headers(for: SecretNumber.restored, at: "local.verso.backup") { fussy.set(entry, for: SecretNumber.restored, at: "local.verso.backup") }
+        fussy.isLocked = true
+        later.run()
+        await eventually("while it is locked, that is what Settings says") { later.status(model.calendar).contains("Keychain is locked") }
+        expect(Restore.owesSignIns(home) && !later.isBusy, "and no backup is made")
+        fussy.isLocked = false
+        await eventually("then it goes on by itself") { came == [.done] && !Restore.owesSignIns(home) }
+        await later.settle()
+        expect(later.problem == nil, "as if nothing had been", later.status(model.calendar))
+        try Restore.prepare(file, key: BackupKey(code!), for: home, secrets: model.engine.secrets)
         store.db.close()
+        try Restore.finish(home)
+        expect(Restore.bringSignIns(home, to: model.engine.secrets) == .done && (BackupKey.kept(in: model.engine.secrets) ?? nil)?.key == code.map { BackupKey($0) }, "with the code that is on paper")
     }
 }

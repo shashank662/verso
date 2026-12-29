@@ -49,7 +49,7 @@ struct WelcomeView: View {
                 if page > 0 { BackButton(action: back) }
                 Text(pages[page].title).font(Theme.title).lineLimit(1).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                if page == 0, isFirst { Button("Restore a backup…") { RestoreRows.choose(model) }.buttonStyle(.plain).font(Theme.small).foregroundStyle(Theme.ink2).help("If you had Verso on another Mac") }
+                if page == 0, isFirst, !model.backups.isRestoring { Button("Restore a backup…") { RestoreRows.choose(model) }.buttonStyle(.plain).font(Theme.small).foregroundStyle(Theme.ink2).help("If you had Verso on another Mac") }
                 if model.notesWaiting > 0 { Text("+\(model.notesWaiting)").font(Theme.small).foregroundStyle(Theme.ink3).help("\(model.notesWaiting) more to say afterwards") }
             }
             .padding(.horizontal, Theme.gutter).padding(.top, 16).padding(.bottom, 10)
