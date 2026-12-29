@@ -76,7 +76,10 @@ public final class Controller {
     private var tokens: [(NotificationCenter, any NSObjectProtocol)] = []
     private var lastLook = Date.now
     private var missedSince: Date?
-    private(set) var wrapUpSnooze: Date?
+    private(set) var wrapUpSnooze: Date? {
+        get { prefs.wrapUpSnooze }
+        set { if newValue != prefs.wrapUpSnooze { prefs.wrapUpSnooze = newValue } }
+    }
     var lightUp: () -> Void = Presence.lightUp
     /// The question is only back after a restart. The screen went on for it before.
     private var isAskedAgain = false
@@ -1398,6 +1401,9 @@ public final class Controller {
             let keepsAnswers = screenLocked || Date.now.timeIntervalSince(unlockedAt) < 30
             notes.removeAll { $0.lasts != nil && $0.alerts.isEmpty && !(keepsAnswers && $0.answer != nil) }
             notes.insert(note, at: 0)
+        } else if !note.reminders.isEmpty {
+            // It is about right now. An old notice nobody has answered must not stand in front of it.
+            notes.insert(note, at: notes.firstIndex { !$0.isUrgent } ?? notes.endIndex)
         } else { notes.append(note) }
         showNote()
     }
@@ -1417,6 +1423,8 @@ public final class Controller {
 
     private func showNote() {
         if notes.contains(where: isGone) { notes.removeAll(where: isGone) }
+        // Left open for something else. What was written is kept, and what is due must not wait behind it. This comes back here.
+        if let capture, capture.isOpen, !hasKeyboard(capture), open.contains(where: \.isUrgent) { closeCapture(); return }
         let held = Set(notes.filter(isHeldBack).map(\.id))
         for i in notes.indices where heldBack.contains(notes[i].id) && !held.contains(notes[i].id) { notes[i].saidAt = .now }
         heldBack = held
@@ -1679,7 +1687,7 @@ public final class Controller {
         if !back.isEmpty { whileAway(back.map(\.0), back.compactMap(\.1)) }
         let alerts = waiting.filter { $0.1 == nil }.map(\.0)
         let reminders = left.compactMap { entry in store.reminders.first { $0.id == entry.reminder && !isOver($0.id, entry.rang ?? "") } }
-        if asksWhileAway, left.contains(where: { $0.wrapUp == true }), prefs.wrappedUpDay == WrapUp.day(.now, store.calendar) { (isAskedAgain, prefs.wrappedUpDay) = (prefs.litDay == prefs.wrappedUpDay, "") }
+        if left.contains(where: { $0.wrapUp == true }), prefs.wrappedUpDay == WrapUp.day(.now, store.calendar) { (isAskedAgain, prefs.wrappedUpDay) = (prefs.litDay == prefs.wrappedUpDay, "") }
         tell(alerts)
         if reminders.count > 3 { say(ringing(reminders)) } else { reminders.forEach { say(ringing([$0])) } }
         // Only now: with the first of them back, the list would otherwise forget the others for a moment.
@@ -1919,9 +1927,8 @@ public final class Controller {
         if now < lastLook { rememberNotes(until: now) }
         lastLook = now
         // Yesterday's question does not carry over into a new day.
-        let yesterday = prefs.wrappedUpDay != WrapUp.day(now, store.calendar)
-        if let until = wrapUpSnooze, yesterday || now >= until.addingTimeInterval(wrapUpPatience) { wrapUpSnooze = nil }
-        if let question = notes.first(where: \.isWrapUp), yesterday || question.automaticWrapUp && WrapUp.skips(now, store.calendar, prefs.calendarChoices) {
+        if let until = wrapUpSnooze, !store.calendar.isDate(until, inSameDayAs: now) || now >= until.addingTimeInterval(wrapUpPatience) { wrapUpSnooze = nil }
+        if let question = notes.first(where: \.isWrapUp), !store.calendar.isDate(question.askedAt, inSameDayAs: now) || question.automaticWrapUp && WrapUp.skips(now, store.calendar, prefs.calendarChoices) {
             removeNote(question)
         }
         if model.hasPlans, prefs.wrapsUp || wrapUpSnooze != nil, isHere() || asksWhileAway && !isSleeping && Presence.isOnConsole(), WrapUp.isTime(now: now, minutes: prefs.wrapUpMinutes, handled: prefs.wrappedUpDay, snoozedUntil: wrapUpSnooze, calendar: store.calendar, choices: prefs.calendarChoices, patience: wrapUpPatience) {
@@ -1984,11 +1991,13 @@ public final class Controller {
         guard model.hasPlans else { return }
         wrapUpSnooze = nil
         let isClear = !always && model.openToday(at: now).isEmpty
-        // Looking by hand in the afternoon isn’t the answer to a reminder that comes every day.
-        if !isClear || !asksAnyway { prefs.wrappedUpDay = WrapUp.day(now, store.calendar) }
+        // Looking by hand in the afternoon isn’t the answer to the question in the evening.
+        let isEvening = now >= store.calendar.startOfDay(for: now).addingTimeInterval(Double(prefs.wrapUpMinutes) * 60)
+        if automatic || isEvening && (!isClear || !asksAnyway) { prefs.wrappedUpDay = WrapUp.day(now, store.calendar) }
         model.now = now
         notes.removeAll { $0.isWrapUp }
         var note = SpeechNote(title: isClear ? "Nothing left open" : "Logging out?", text: isClear ? "" : wrapUpText(at: now), lasts: isClear ? 4 : nil, isWrapUp: true, automaticWrapUp: automatic)
+        note.askedAt = now
         if !isClear {
             note.choices = [
                 .init(title: "I’m done for today", isMain: true) {},

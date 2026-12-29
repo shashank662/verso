@@ -67,6 +67,7 @@ enum Drive {
             ("mail", mail),
             ("capture", capture),
             ("doing", doing),
+            ("due", due),
             ("search", search),
             ("settings", settings),
             ("encryption", encryption),
@@ -821,7 +822,11 @@ enum Drive {
         let all: [(String, () -> Double, ClosedRange<Double>)] = [("Icon size", { prefs.iconSize }, Preferences.sizes), ("Icon opacity", { prefs.iconOpacity }, Preferences.opacities), ("Opacity", { prefs.opacity ?? -1 }, 0...1)]
         for (name, value, range) in all {
             guard let first = await hands.waitFor(name, role: "AXSlider") else { expect(false, "\(name): the slider is there"); continue }
-            hands.scroll(to: first.frame)
+            // On a busy Mac the list is only there a moment after the slider, and until then nothing scrolls.
+            await eventually("\(name): it can be scrolled to") {
+                hands.scroll(to: hands.find(name, role: "AXSlider")?.frame ?? first.frame)
+                return hands.find(name, role: "AXSlider").map { hands.window.frame.insetBy(dx: 0, dy: 8).contains($0.frame) } == true
+            }
             await pause(300)
             guard let frame = hands.find(name, role: "AXSlider")?.frame else { expect(false, "\(name): it can be reached"); continue }
             let window = hands.window, place = window.frame, scrolled = hands.lists.map(\.contentView.bounds.minY)

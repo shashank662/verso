@@ -224,7 +224,7 @@ extension Drive {
         let anna = store.addReminder(title: "Call Anna", due: due(4), notes: "Ask about lunch") ?? 0
         controller.lookAtClock(now: later)
         controller.lookAtClock(now: later)
-        expect(shown() == ["Build done", "Call Anna"] && notifier.locked.map(\.body) == ["All clear", "Ask about lunch"] && notifier.lockedNews == 2, "one copy of each, with the words from the bubble")
+        expect(shown() == ["Call Anna", "Build done"] && notifier.locked.map(\.body) == ["Ask about lunch", "All clear"] && notifier.lockedNews == 2, "one copy of each, with the words from the bubble")
         expect(sounds == ["Pop", "Glass"], "with Verso’s own sound, once each", "\(sounds)")
         controller.say(SpeechNote(title: "Saved", lasts: 3))
         expect(shown().count == 2, "passing remarks stay on the desktop")
@@ -234,10 +234,10 @@ extension Drive {
         let three = (1...4).compactMap { store.addReminder(title: "Thing \($0)", due: due(9)) }
         sounds = []
         controller.lookAtClock(now: at(10))
-        expect(shown().last == "4 reminders are due" && sounds == ["Glass"], "several at once are one, with one sound", "\(shown()) \(sounds)")
-        let words = notifier.locked.last?.body
+        expect(shown().first == "4 reminders are due" && sounds == ["Glass"], "several at once are one, with one sound", "\(shown()) \(sounds)")
+        let words = notifier.locked.first?.body
         store.completeReminder(three[0])
-        await eventually("and its words follow") { shown().last == "3 reminders are due" && notifier.locked.last?.body != words && shown().count == 2 }
+        await eventually("and its words follow") { shown().first == "3 reminders are due" && notifier.locked.first?.body != words && shown().count == 2 }
         three.dropFirst().forEach { store.completeReminder($0) }
         await eventually("(done)") { shown() == ["Build done"] }
 

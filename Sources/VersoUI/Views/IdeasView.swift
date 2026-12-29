@@ -37,6 +37,7 @@ struct IdeasView: View {
                     }
                     .onChange(of: model.findIdea, initial: true) {
                         guard let id = model.findIdea else { return }
+                        if let title = groups.first(where: { $0.ideas.contains { $0.id == id } })?.title { folded.remove(title) }
                         scroll.scrollTo(id, anchor: .center)
                         model.findIdea = nil
                     }

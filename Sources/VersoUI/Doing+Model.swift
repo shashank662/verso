@@ -73,10 +73,10 @@ extension AppModel {
         return now == doingSeen.reminders.first { $0.id == id } ? now : nil
     }
 
-    /// An hour is an hour from now. But "5pm" that has turned into tomorrow’s meanwhile isn’t what the line said.
+    /// An hour is an hour from now, on a whole minute. But "5pm" that has turned into tomorrow’s meanwhile isn’t what the line said.
     private func date(_ read: (Date) -> Date?) -> Date? {
         let now = Date.now
-        guard let date = read(now), let shown = read(doingSeen.at), abs(date.timeIntervalSince(shown)) <= now.timeIntervalSince(doingSeen.at) + 1 else { return nil }
+        guard let date = read(now), let shown = read(doingSeen.at), abs(date.timeIntervalSince(shown)) <= now.timeIntervalSince(doingSeen.at) + 61 else { return nil }
         return date
     }
 
