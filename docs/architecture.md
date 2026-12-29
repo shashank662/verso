@@ -152,7 +152,7 @@ What the model can't do itself, such as closing the panel or changing the figure
 
 ## What reaches outside
 
-Accounts, calendars, assistants and notifications are behind a protocol. Tests and `VersoCheck` put a stand-in there, so they never use the real ones. Two ways out have none: web requests go through `Fetcher`, which tests point at a server of their own, and small things such as opening a link or asking `glab` and `gh` are closures on `AppModel`.
+Accounts, calendars, assistants and notifications are behind a protocol. Tests and `VersoCheck` put a stand-in there, so they never use the real ones. Some ways out have none. For example, web requests go through `Fetcher`, which tests point at a server of their own, the microphone and pasting into other apps have a switch for tests, and small things such as opening a link or asking `glab` and `gh` are closures on `AppModel`.
 
 ```mermaid
 classDiagram
@@ -423,7 +423,9 @@ stateDiagram-v2
     denied --> watching: Always Allow
     watching --> paused: Pause for an hour
     paused --> watching: time is up, or Resume
-    watching --> needsPermission: macOS has changed its mind
+    watching --> needsPermission: macOS wants to be asked again
+    watching --> askEveryTime: changed in System Settings
+    watching --> denied: changed in System Settings
     watching --> off: locked, asleep or switched off
     off --> paused: back before the time is up
     paused --> off: locked, asleep or switched off

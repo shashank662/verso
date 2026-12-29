@@ -40,11 +40,15 @@ struct ClipWindowView: View {
                 else if desk.failed { empty("Clipboard unavailable", "Open Notebook to try again.") }
                 else if picker.loaded == nil && picker.query.isEmpty { list }
                 else if picker.loaded != picker.query { ProgressView().controlSize(.small) }
-                else if let row = picker.current, picker.preview { ClipPreview(desk: desk, row: row).id(row.id) }
                 else if picker.rows.isEmpty {
                     if !picker.query.isEmpty { empty("Nothing found", "Try the beginning of a word.") }
                     else { empty("Ready for your next copy", desk.watch.state.instruction ?? "Copy text, a picture or a file in another app.") }
-                } else { list }
+                } else {
+                    // The list stays where it is behind a preview. Built anew, it could come back at another place.
+                    let row = picker.preview ? picker.current : nil
+                    list.opacity(row == nil ? 1 : 0).allowsHitTesting(row == nil).accessibilityHidden(row != nil)
+                        .overlay { if let row { ClipPreview(desk: desk, row: row).id(row.id) } }
+                }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
             footer.font(Theme.small).foregroundStyle(Theme.ink2).padding(.horizontal, 12).frame(minHeight: 33)

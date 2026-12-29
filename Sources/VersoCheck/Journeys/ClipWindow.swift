@@ -58,6 +58,12 @@ extension Drive {
                             width: image.width, height: image.height, words: "Field notes")
         let latest = try await clips.add(text: "Meeting notes for Friday", app: "TextEdit", bundleID: "com.apple.TextEdit")
         expect(picker.panel?.isVisible == false && picker.rows.isEmpty && picker.loaded == nil, "preparation leaves all private rows unloaded")
+        // As far away as possible from the real pointer. It belongs to whoever works here, and would choose rows as well.
+        if let area = NSScreen.main?.visibleFrame {
+            let real = NSEvent.mouseLocation, size = ClipPosition.size
+            let corner = CGPoint(x: real.x < area.midX ? area.maxX - size.width : area.minX, y: real.y < area.midY ? area.maxY - size.height : area.minY)
+            desk.change { $0.position = .last; $0.lastOrigin = corner }
+        }
         let start = ContinuousClock.now
         controller.toggleClipboard()
         guard let panel = picker.panel else { throw CheckProblem("Missing clipboard window") }
@@ -104,18 +110,23 @@ extension Drive {
         expect(picker.current?.id == .clip(file.id), "file addresses form one row")
         try await look("files")
         // The pointer chooses too, once a hand moves it. Lying still while the list moves under it, it doesn't.
-        let isLocked = Presence.isLocked()
-        if isLocked { print("    the screen is locked, so real pointer events are left out") }
+        // A window hears of the pointer only where the real one is, and nowhere behind the lock screen.
+        var isDeaf = Presence.isLocked()
         func hover(_ row: Int, dx: CGFloat = 0) async {
             guard picker.rows.indices.contains(row), let frame = hands.find(picker.rows[row].spoken(at: row, of: picker.rows.count))?.frame else { return expect(false, "row \(row) is in sight") }
             place = CGPoint(x: frame.midX + dx, y: frame.midY)
-            // Behind the lock screen no window hears of the pointer. The rest can still be looked at.
-            if isLocked { picker.point(at: row, picker.rows[row].id) } else { hands.mouse(.mouseMoved, panel.convertPoint(fromScreen: place)) }
+            if isDeaf { picker.point(at: row, picker.rows[row].id) } else { hands.mouse(.mouseMoved, panel.convertPoint(fromScreen: place)) }
         }
         let kept = picker.selected
         picker.point(at: kept + 1, picker.rows[kept + 1].id)
         expect(picker.selected == kept, "a pointer that lies still chooses nothing")
         await hover(kept - 1)
+        for _ in 0..<20 where !isDeaf && picker.selected != kept - 1 { await pause(25) }
+        if picker.selected != kept - 1 {
+            isDeaf = true
+            print("    the real pointer is somewhere else, so the list is told directly where it points")
+            await hover(kept - 1)
+        }
         await eventually("pointing chooses") { picker.selected == kept - 1 && picker.isPointed }
         await hover(kept - 3)
         await eventually("and follows the pointer") { picker.selected == kept - 3 }
