@@ -238,7 +238,7 @@ struct Hands {
         try? await Task.sleep(for: .milliseconds(150))
     }
 
-    private func command(_ selector: Selector) async {
+    func command(_ selector: Selector) async {
         if let field = window.firstResponder as? NSTextView { field.doCommand(by: selector) } else { window.tryToPerform(selector, with: nil) }
         try? await Task.sleep(for: .milliseconds(100))
     }

@@ -59,6 +59,7 @@ struct BackupRows: View {
                 .font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
             SecureField("At least 10 characters", text: $password).textFieldStyle(.roundedBorder).accessibilityLabel("Backup password")
             SecureField("The same again", text: $again).textFieldStyle(.roundedBorder).accessibilityLabel("Backup password again").onSubmit(usePassword)
+                .onChange(of: password + "\n" + again) { objection = nil }
             if let objection { Text(objection).font(Theme.small).fixedSize(horizontal: false, vertical: true) }
             FlowLayout(spacing: 6) {
                 Button(desk.isTurningOn ? "Setting up…" : "Choose a folder…", action: usePassword).buttonStyle(QuietButtonStyle()).disabled(desk.isTurningOn || password.isEmpty)
@@ -72,7 +73,13 @@ struct BackupRows: View {
     private func usePassword() {
         objection = BackupKey.objection(to: password, again: again)
         guard objection == nil, !desk.isTurningOn else { return }
-        chooseFolder { desk.turnOn(password: password, in: $0) }
+        // The card stays in reach while somebody looks for a folder.
+        let checked = password
+        chooseFolder {
+            guard usesPassword, code != nil else { return }
+            guard password == checked, again == checked else { objection = "The password was changed meanwhile. Choose the folder again."; return }
+            desk.turnOn(password: checked, in: $0)
+        }
     }
 
     @ViewBuilder private var offer: some View {
@@ -83,7 +90,7 @@ struct BackupRows: View {
             passwordCard.id(Self.card).task { show(Self.card) }
         } else if let code {
             CodeCard(title: "Keep this backup code outside this Mac", text: "Only this code opens your backups on another Mac. Nobody can make you a new one.", name: "Backup code", code: code, model: model) {
-                Button("I’ve saved it. Choose a folder…") { chooseFolder { desk.turnOn(code, in: $0) } }.buttonStyle(QuietButtonStyle())
+                Button("I’ve saved it. Choose a folder…") { chooseFolder { if self.code == code, !usesPassword { desk.turnOn(code, in: $0) } } }.buttonStyle(QuietButtonStyle())
                 Button("Use a password instead") { usesPassword = true }.buttonStyle(QuietButtonStyle())
                 Button("Cancel", action: putAway).buttonStyle(QuietButtonStyle())
             }
@@ -119,7 +126,7 @@ struct BackupRows: View {
                  + (desk.parts.contains(.characters) ? "" : " Without characters you add yours again on a new Mac. They can take a lot of space."))
                 .font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
         }
-        SettingRow(title: "Turn off backups", note: isTurningOff ? "Your backups stay in the folder, and the same code or password still opens them. You choose a new one next time." : nil) {
+        SettingRow(title: "Turn off backups", note: isTurningOff ? "Your backups stay in the folder, and the same code or password still opens them. Next time you get a new code or choose a new password." : nil) {
             if isTurningOff { Button("Cancel") { isTurningOff = false }.buttonStyle(QuietButtonStyle()) }
             Button(isTurningOff ? "Turn off" : "Turn off…") { if isTurningOff { desk.turnOff() }; isTurningOff.toggle() }.buttonStyle(QuietButtonStyle())
         }
@@ -173,7 +180,7 @@ struct RestoreRows: View {
             } else if found.takesPassword {
                 Text("Enter your backup password").font(Theme.body.weight(.semibold))
                 Text("It is the one you chose when you turned backups on.").font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
-                SecureField("Backup password", text: Binding { desk.typed } set: { desk.typed = $0 }).textFieldStyle(.roundedBorder).onSubmit(desk.enter)
+                SecureField("Backup password", text: Binding { desk.typed } set: { desk.typed = $0 }).textFieldStyle(.roundedBorder).onSubmit(desk.enter).onDisappear { desk.typed = "" }
             } else {
                 Text("Enter your backup code").font(Theme.body.weight(.semibold))
                 Text("It is the code you saved when you turned backups on. Dashes and capital letters don’t matter.").font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)

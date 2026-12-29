@@ -36,12 +36,22 @@ public struct BackupKey: Sendable, Equatable {
     }
     public static func new(password: String) -> BackupKey { BackupKey(password: password, Stretch()) }
 
+    /// What anybody would try first: a famous one with some digits around it, or keys that lie side by side.
+    private static func isCommon(_ password: String) -> Bool {
+        let famous: Set = ["password", "passwort", "passw", "pass", "letmein", "welcome", "iloveyou", "admin", "administrator", "login", "secret", "changeme", "verso", "backup", "mybackup", "monkey", "dragon", "football", "cricket", "superman", "princess", "sunshine", "india"]
+        let word = password.trimmingCharacters(in: .letters.inverted), plain = word.replacing("0", with: "o").replacing("@", with: "a").replacing("$", with: "s")
+        if [plain, word.filter(\.isLetter)].contains(where: famous.contains) || Set(password).count < 5 { return true }
+        let rows = ["01234567890", "abcdefghijklmnopqrstuvwxyz", "qwertyuiop", "asdfghjkl", "zxcvbnm"], sides = rows + rows.map { String($0.reversed()) }
+        let letters = Array(password), near = zip(letters, letters.dropFirst()).filter { pair in pair.0 == pair.1 || sides.contains { $0.contains(String([pair.0, pair.1])) } }.count
+        return near * 10 >= (letters.count - 1) * 7
+    }
+
     public var hasPassword: Bool { stretch != nil }
 
     /// What is wrong with a new password, or nothing.
     public static func objection(to password: String, again: String) -> String? {
         if password.count < 10 { return "Use at least 10 characters. A few words in a row are easy to remember." }
-        if Set(password).count < 5 { return "That one is too easy to guess." }
+        if isCommon(password.lowercased()) { return "That one is too easy to guess. A few words that don’t belong together are better." }
         return password == again ? nil : "The two passwords aren’t the same."
     }
 
@@ -51,16 +61,16 @@ public struct BackupKey: Sendable, Equatable {
     }
     /// As it was kept in the Keychain.
     init?(kept: [String: String]) {
-        guard let data = kept["key"].flatMap({ Data(base64Encoded: $0) }), data.count == 32 else { return nil }
+        // Under another name, so that a Verso that knows no passwords doesn't take it for the key of a code.
+        guard let data = (kept["key"] ?? kept["passwordKey"]).flatMap({ Data(base64Encoded: $0) }), data.count == 32 else { return nil }
         root = data
-        stretch = kept["password"].flatMap { Data(base64Encoded: $0) }.flatMap(Stretch.init)
+        stretch = kept["key"] == nil ? kept["password"].flatMap { Data(base64Encoded: $0) }.flatMap(Stretch.init) : nil
         // Without it nobody could open the files on another Mac.
-        if stretch == nil, kept["password"] != nil { return nil }
+        if kept["key"] == nil, stretch == nil { return nil }
     }
     var kept: [String: String] {
-        var all = ["key": root.base64EncodedString()]
-        all["password"] = stretch?.data.base64EncodedString()
-        return all
+        let key = root.base64EncodedString()
+        return stretch.map { ["passwordKey": key, "password": $0.data.base64EncodedString()] } ?? ["key": key]
     }
 
     /// Tells a wrong code from a damaged file, and gives nothing away.
@@ -102,7 +112,8 @@ public enum BackupProblem: Error, Equatable {
 
 /// A file of any size, encrypted with AES-256-GCM in pieces of one megabyte, so that it never has to be in memory as a whole.
 ///
-/// First the beginning: 16 letters, with a password also its salt and rounds, then the id of the key and a salt. Then the pieces. Each one is sealed together with the beginning, its
+/// First the beginning: 16 letters, with a password also its salt and rounds, then the id of the key and a salt.
+/// Then the pieces. Each one is sealed together with the beginning, its
 /// number and whether it is the last, so none can be changed, left out, moved, or taken from another file without being noticed.
 enum BackupFile {
     static let magic = Data("Verso backup 1\0\0".utf8), piece = 1 << 20, tag = 16

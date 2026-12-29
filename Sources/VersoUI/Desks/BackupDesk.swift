@@ -62,7 +62,7 @@ import VersoCore
 
     /// The key takes over half a second to make, and that is on purpose.
     func turnOn(password: String, in folder: URL) {
-        guard !isTurningOn else { return }
+        guard !isTurningOn, BackupKey.objection(to: password, again: password) == nil else { return }
         isTurningOn = true
         Task {
             let key = await Task.detached { BackupKey.new(password: password) }.value
@@ -162,7 +162,7 @@ import VersoCore
         work = Task.detached(priority: byHand ? .userInitiated : .background) { [weak self] in
             let result = Result {
                 guard let key = BackupKey.kept(in: secrets) else { throw CheckProblem("The Keychain is locked. Verso tries again later.") }
-                guard let key else { throw CheckProblem("The backup code is gone from your Keychain. Turn backups off and on again for a new one.") }
+                guard let key else { throw CheckProblem("The key to your backups is gone from your Keychain. Turn backups off and on again.") }
                 return try BackupFolder.save(home, choice.parts, secrets: secrets, key: key, to: folder, now: now, calendar: calendar)
             }
             await self?.ended(result, at: now, in: folder, choice.since)
@@ -238,7 +238,7 @@ import VersoCore
             isLooking = false
             found?.takesPassword = takesPassword
             switch result {
-            case .success((let key, let manifest)): found = Found(file: file, key: key, takesPassword: takesPassword, manifest: manifest)
+            case .success((let key, let manifest)): found = Found(file: file, key: key, takesPassword: takesPassword, manifest: manifest); typed = ""
             // Nobody has entered anything yet.
             case .failure(BackupProblem.wrongCode) where isFirst: break
             case .failure(BackupProblem.wrongCode) where takesPassword: restoreProblem = "That password doesn’t open this backup. Capital letters count."

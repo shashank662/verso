@@ -104,6 +104,8 @@ final class BackupTests: HomeTest {
 
     @Test func passwordsWorthHaving() {
         #expect(BackupKey.objection(to: "short", again: "short") != nil && BackupKey.objection(to: "aaaaaaaaaaaaaa", again: "aaaaaaaaaaaaaa") != nil)
+        for common in ["1234567890", "password12", "P@ssw0rd2026", "qwertyuiop", "abcdefghij", "Welcome12345", "9876543210", "asdfghjkl123"] { #expect(BackupKey.objection(to: common, again: common) != nil, "\(common)") }
+        for good in ["correct horse battery", "मेरा बैकअप पासवर्ड", "tf7-Kq2!mxZp", "blue kettle on monday"] { #expect(BackupKey.objection(to: good, again: good) == nil, "\(good)") }
         #expect(BackupKey.objection(to: "three small words", again: "three smal words") != nil && BackupKey.objection(to: "three small words", again: "three small words") == nil)
     }
 
