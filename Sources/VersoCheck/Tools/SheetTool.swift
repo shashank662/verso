@@ -249,10 +249,9 @@ enum SheetTool {
         page.scaleBy(x: 6, y: 6)
         page.interpolationQuality = .high
         page.setFillColor(Theme.hex(0x232638).cgColor); page.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        let shut = (Double(Resting.moments.prefix { $0.eyes != 2 }.count) + 0.5) / Resting.rate
         func draw(_ loop: IconFrames, _ column: Int, gesture: [CGImage] = []) {
-            var time = 0.0
-            let blink = loop.durations.firstIndex { time += $0; return time > shut } ?? 0
+            // Breathed out, the eyes go from open to shut and back in five pictures. Without a blink there is no such place.
+            let all = loop.images, blink = all.indices.dropFirst(2).dropLast(2).first { all[$0 - 2] === all[0] && all[$0 + 2] === all[0] } ?? 0
             let w = loop.pointSize.width, h = loop.pointSize.height
             var pictures = [loop.images[0], loop.images[blink]]
             if column == 0 { pictures += Array(repeating: loop.images[0], count: rows - 2) }
