@@ -9,6 +9,7 @@ final class AskDesk {
     @ObservationIgnored private let store: Store
     @ObservationIgnored private let prefs: Preferences
     @ObservationIgnored private let line: any AssistantLine
+    let sessions: SessionDesk
 
     /// Those that are on this Mac.
     private(set) var assistants: [Assistant] = []
@@ -61,6 +62,7 @@ final class AskDesk {
 
     init(store: Store, prefs: Preferences, line: any AssistantLine) {
         (self.store, self.prefs, self.line) = (store, prefs, line)
+        sessions = SessionDesk(prefs: prefs, line: line)
         lookAround()
     }
 
@@ -74,6 +76,8 @@ final class AskDesk {
     }
 
     var isAvailable: Bool { prefs.isOn(.ask) && !assistants.isEmpty }
+    /// Whether the page also shows what is in the apps already.
+    var offersSessions: Bool { sessions.isOn && assistants.contains(where: SessionDesk.sources.contains) }
     /// The one that a new question goes to.
     var current: Assistant {
         get { assistants.contains(prefs.asksWhom) ? prefs.asksWhom : assistants.first ?? .claude }
@@ -427,6 +431,7 @@ final class AskDesk {
     /// Goes on waiting for what was on its way when Verso was closed. Nothing is asked again without being told to.
     func pickUp() {
         guard prefs.isOn(.ask) else { return }
+        sessions.lookLater()
         for (chat, answer) in store.unfinishedAnswers() where running[answer.id] == nil {
             guard let known = store.chats.first(where: { $0.id == chat }), known.assistant.worksAlone else {
                 store.setAnswer(answer.id, in: chat, answer.body, .failed, problem: Self.interrupted, isUnread: false)
@@ -446,6 +451,7 @@ final class AskDesk {
     /// Verso is about to end. The tools must not go on without it, and what has been said so far is kept.
     func leave() {
         checkSignIns([])
+        sessions.forget()
         looking?.cancel()
         stopReading()
         saveAgain()

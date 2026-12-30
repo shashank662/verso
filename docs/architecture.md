@@ -120,6 +120,7 @@ classDiagram
     class PhoneDesk
     class VoiceDesk
     class AskDesk
+    class SessionDesk
     class CalendarDesk
     class EventBook
     class DayOffDesk
@@ -138,6 +139,7 @@ classDiagram
     AppModel --> WatchEngine
     AppModel --> Preferences
     AppModel --> AskDesk
+    AskDesk *-- SessionDesk
     AppModel *-- NotebookDesk
     AppModel *-- CalendarDesk
     AppModel *-- EventBook
@@ -179,6 +181,7 @@ classDiagram
         <<protocol>>
         +ask(AssistantQuestion)
         +threads(place)
+        +sessions(places)
     }
     class Notifier {
         <<protocol>>
@@ -213,6 +216,7 @@ classDiagram
     PhoneDesk --> PhoneLine
     PhoneDesk --> Secrets
     AskDesk --> AssistantLine
+    SessionDesk --> AssistantLine
     Controller --> Notifier
     CalendarDesk --> CalendarSource
     DayOffDesk --> DayOffSource

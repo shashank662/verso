@@ -137,6 +137,9 @@ struct SettingsView: View {
                         }
                         .onScrollVisibilityChange(threshold: 0.01) { model.ask.showsAssistants = $0 }
                         .onDisappear { model.ask.showsAssistants = false }
+                        row("Sessions on this Mac", note: "Ask lists what you began in Claude Code, Codex and T3 Code. Verso looks once a day and saves none of it.") {
+                            Toggle("Sessions on this Mac", isOn: Binding { prefs.findsSessions } set: { model.ask.sessions.turn(on: $0) }).labelsHidden().toggleStyle(SwitchStyle())
+                        }
                     }
                 }
                 if prefs.isOn(.notebook) { section("Notebook") { NotebookSettings(desk: model.notebook) } }

@@ -144,7 +144,7 @@ struct NotebookResult: View {
     }
 }
 
-private struct NotebookField: View {
+struct NotebookField: View {
     let prompt: String
     @Binding var text: String
     let focus: FocusState<Bool>.Binding

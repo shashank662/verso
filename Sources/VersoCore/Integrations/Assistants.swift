@@ -704,7 +704,7 @@ public final class AssistantTools: AssistantLine {
 
     /// Its tool lists the threads of one project at a time and can't say which projects there are. But whatever works in a thread
     /// leaves a session of its own behind, and that one says where it was.
-    public func sessions(in places: [String]) async -> AssistantSessions {
+    @concurrent public func sessions(in places: [String]) async -> AssistantSessions {
         guard let files else { return AssistantSessions() }
         let found = files.look()
         var all = found.sessions, problem: String?

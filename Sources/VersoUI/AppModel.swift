@@ -191,6 +191,8 @@ public final class AppModel {
     @ObservationIgnored var app: (_ link: URL) -> (place: URL, id: String)? = { link in
         NSWorkspace.shared.urlForApplication(toOpen: link).flatMap { place in Bundle(url: place)?.bundleIdentifier.map { (place, $0) } }
     }
+    /// The command line tool of an assistant.
+    @ObservationIgnored var tool: (Assistant) -> String? = \.tool
     /// What Verso would like to remark while somebody is setting up. It is written there then, and not said over his head.
     var remark: SpeechNote?
     // These reach out of Verso's own folder, so tests put something else here.

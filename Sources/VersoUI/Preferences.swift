@@ -319,6 +319,8 @@ public final class Preferences {
     var asksWhom: Assistant { didSet { store.set("ask.who", asksWhom.rawValue) } }
     var askFolder: String { didSet { store.set("ask.folder", askFolder) } }
     var askFolders: [String] { didSet { save("ask.folders", askFolders) } }
+    /// Whether Ask shows what there is already in Claude Code, Codex and T3 Code. Only this is saved, never what was found.
+    var findsSessions: Bool { didSet { store.set("ask.sessions", findsSessions ? "1" : "0") } }
 
     private(set) var disabled: Set<Feature>
     func isOn(_ feature: Feature) -> Bool { !disabled.contains(feature) }
@@ -427,6 +429,7 @@ public final class Preferences {
         asksWhom = store.setting("ask.who").flatMap(Assistant.init) ?? .claude
         askFolder = store.setting("ask.folder") ?? ""
         askFolders = decoded("ask.folders") ?? []
+        findsSessions = flag("ask.sessions", true)
         disabled = Feature.off(saved: decoded("features.off"), hidden: decoded("panel.hidden") ?? [], asked: flag("ask.on", true))
         tabs = decoded("panel.tabs") ?? []
         var keys = decoded("shortcuts") ?? Shortcut.standard

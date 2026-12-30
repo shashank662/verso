@@ -835,6 +835,7 @@ public final class Controller {
         let day = Due(now, hasTime: false, calendar: calendar).text
         guard day != lastTidyDay else { return }
         lastTidyDay = day
+        if !isCareful { model.ask.sessions.lookLater() }
         prefs.calendarChoices.forgetOldDays(at: now, calendar: calendar)
         store.tidy()
         if prefs.isOn(.watch) { Task { await model.tidyWatchTokens() } }
@@ -1212,6 +1213,7 @@ public final class Controller {
         else if model.tab == .watch, model.pins?.picking != nil { model.pins?.picking = nil }
         else if model.tab == .watch, model.editingWatch != nil { model.cancelWatch() }
         else if model.tab == .ask, model.ask.open != nil { model.ask.show(nil) }
+        else if model.tab == .ask, model.ask.sessions.isShown, !model.ask.sessions.text.isEmpty { model.ask.sessions.text = "" }
         else { closePanel() }
     }
 
