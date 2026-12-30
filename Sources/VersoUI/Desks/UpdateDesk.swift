@@ -14,8 +14,8 @@ final class UpdateDesk {
     /// In seconds. Not in the first moment, when the network may not be there yet. The last one goes on until there is an answer.
     @ObservationIgnored var waits = [20.0, 120, 900, 3600]
     @ObservationIgnored private var isAsleep = false
-    /// GitHub has asked for patience. A nap in between doesn't change that.
-    @ObservationIgnored private var notBefore = Date.distantPast
+    /// GitHub has asked for patience until then. This clock goes on during a nap, and nobody can set it.
+    @ObservationIgnored private var notBefore: ContinuousClock.Instant?
     @ObservationIgnored private let store: Store
     @ObservationIgnored private var lookedOn: Date?
     @ObservationIgnored private var looking: Task<Void, Never>?
@@ -26,7 +26,7 @@ final class UpdateDesk {
         let day = store.calendar.startOfDay(for: now)
         guard !isAsleep, looking == nil, lookedOn != day else { return }
         looking = Task { [weak self, waits, notBefore] in
-            var tries = 0, pause = max(waits.first ?? 0, min(notBefore.timeIntervalSinceNow, 86_400))
+            var tries = 0, pause = max(waits.first ?? 0, notBefore.map { ContinuousClock.now.duration(to: $0) / .seconds(1) } ?? 0)
             while !Task.isCancelled {
                 // To the second doesn't matter, so macOS may do it together with something else.
                 try? await Task.sleep(for: .seconds(pause), tolerance: .seconds(pause / 10))
@@ -34,15 +34,15 @@ final class UpdateDesk {
                 do {
                     let found = try await find()
                     guard !Task.isCancelled else { return }
-                    (newer, lookedOn) = (found, day)
+                    (newer, lookedOn, self.notBefore) = (found, day, nil)
                     if let found, !isPutOff(found) { tell(found) }
                     break
                 } catch {
                     guard !Task.isCancelled else { return }
                     tries += 1
-                    let patience = min((error as? Release.NoAnswer)?.wait ?? 0, 86_400)
-                    self.notBefore = .now.addingTimeInterval(patience)
-                    pause = max(waits[min(tries, waits.count - 1)], patience)
+                    let patience = (error as? Release.NoAnswer)?.wait.map { min($0, 86_400) }
+                    self.notBefore = patience.map { .now + .seconds($0) }
+                    pause = max(waits[min(tries, waits.count - 1)], patience ?? 0)
                 }
             }
             if !Task.isCancelled { self?.looking = nil }
