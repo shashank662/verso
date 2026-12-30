@@ -188,7 +188,7 @@ struct IdeaRow: View {
         isFocused = false
     }
 
-    private static func keep(_ text: String, _ idea: Idea, _ model: AppModel) -> Bool {
+    static func keep(_ text: String, _ idea: Idea, _ model: AppModel) -> Bool {
         guard text != idea.body else { return true }
         guard model.store.accepts(text) else { return false }
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)

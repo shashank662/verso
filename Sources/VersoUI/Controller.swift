@@ -335,6 +335,7 @@ public final class Controller {
             },
             isAttended: { [phone] in phone.isSomebodyHere },
             reveal: { [weak self] in self?.reveal($0) },
+            edit: { [weak self] target, isNew in self?.showCard(target, isNew: isNew) },
             saidElsewhere: { [weak self] text, undo in
                 self?.say(SpeechNote(title: text, mood: .good, choices: [.init(title: "Undo", action: undo)], lasts: 8))
             },
@@ -1036,7 +1037,7 @@ public final class Controller {
             menu.addItem(.separator())
         }
         if model.uses(.capture) { add("Write something down", .capture) { [weak self] in self?.showCapture() } }
-        if model.uses(.doing) { add("Add, tick off or delete something", .doing) { [weak self] in self?.showDoing() } }
+        if model.uses(.doing) { add("Add, edit or tick off something", .doing) { [weak self] in self?.showDoing() } }
         if model.uses(.voice) { add(voice.isRecording ? "Stop recording" : "Record a voice note", .voice) { [weak self] in self?.toggleVoice() } }
         if model.ask.isAvailable { add("Ask an assistant", .ask) { [weak self] in self?.showCapture(.ask) } }
         for forge in Forge.allCases {
@@ -1068,7 +1069,7 @@ public final class Controller {
 
     private func putWindowsAway() {
         clipboard.close()
-        if !isStopped, capture?.isOpen == true { model.saveDrafts() }
+        if !isStopped, capture?.isOpen == true { model.saveDrafts(); model.endCard() }
         for window in [panel, capture, doing, pill, welcome, leavingSetup] { window?.orderOut(nil) }
     }
 
@@ -1115,6 +1116,7 @@ public final class Controller {
         notes.removeAll { $0.lasts != nil && ($0.alerts.isEmpty || $0.isSaid) && !isHeldBack($0) }
         for i in notes.indices { notes[i].isAside = true }
         if let capture, capture.isOpen { model.saveDrafts(); capture.leave() }
+        model.endCard()
         doing?.leave()
         clipboard.close()
         panelRelease?.cancel()
@@ -1259,6 +1261,7 @@ public final class Controller {
         resumesTyping = resumesTyping && capture.isKeyWindow
         model.saveDrafts()
         capture.leave()
+        model.endCard()
         updatePill()
         // Something may have been waiting for its place.
         showNote()
@@ -1277,15 +1280,51 @@ public final class Controller {
         // Starts as an idea, unless something half-written is waiting to be finished.
         model.prepareCapture(kind)
         guard model.captureKinds.contains(model.captureKind) else { showPanel(settings: true); return }
-        let window = capture ?? {
+        let window = smallWindow()
+        window.onTab = { [weak self] step in
+            guard let self else { return }
+            let all = model.captureKinds, index = all.firstIndex(of: model.captureKind) ?? 0
+            guard !all.isEmpty else { return }
+            model.captureKind = all[(index + step + all.count) % all.count]
+        }
+        fill(window, with: CaptureView(model: model, close: { [weak self] in self?.closeCapture() }, resized: { [weak self] in self?.fitCapture() }))
+    }
+
+    /// Everything about one item, where quick capture is otherwise. It is saved while somebody types, so it can stay open for as long
+    /// as they look something up in another app, and can go at any time.
+    private func showCard(_ target: Doing.Target, isNew: Bool) {
+        model.endCard()
+        guard model.openCard(target, isNew: isNew), let card = model.card else { return }
+        resumeIfNeeded()
+        closePanel()
+        closeDoing(isOver: true)
+        clipboard.close()
+        makeWay(briefly: true)
+        model.now = .now
+        applyLook()
+        let window = smallWindow()
+        // From field to field, as in any form.
+        window.onTab = nil
+        fill(window, with: CardView(model: model, card: card, close: { [weak self] in self?.closeCard() }, resized: { [weak self] in self?.fitCapture() }))
+    }
+
+    private func closeCard() { if model.card == nil || model.canCloseCard() { closeCapture() } }
+
+    private func fitCapture() { if let capture, capture.isOpen { fit(capture) } }
+
+    private func fill(_ window: FloatingPanel, with view: some View) {
+        capture = window
+        window.fill(with: ClickThroughHost(rootView: view), corner: 16)
+        // Grows upwards as lines and the preview are added, so it never slides over the icon.
+        fit(window)
+        giveKeyboard(window)
+        updatePill()
+    }
+
+    private func smallWindow() -> FloatingPanel {
+        capture ?? {
             let window = FloatingPanel(size: CGSize(width: 440, height: 130))
-            window.onCancel = { [weak self] in self?.closeCapture() }
-            window.onTab = { [weak self] step in
-                guard let self else { return }
-                let all = model.captureKinds, index = all.firstIndex(of: model.captureKind) ?? 0
-                guard !all.isEmpty else { return }
-                model.captureKind = all[(index + step + all.count) % all.count]
-            }
+            window.onCancel = { [weak self] in self?.closeCard() }
             window.isKept = false
             // Something due may have been waiting for whoever was typing here.
             window.onResignKey = { [weak self, weak window] in
@@ -1296,14 +1335,6 @@ public final class Controller {
             }
             return window
         }()
-        capture = window
-        window.fill(with: ClickThroughHost(rootView: CaptureView(model: model, close: { [weak self] in self?.closeCapture() }, resized: { [weak self] in
-            // Grows upwards as lines and the preview are added, so it never slides over the icon.
-            if let self, let capture, capture.isOpen { fit(capture) }
-        })), corner: 16)
-        fit(window)
-        giveKeyboard(window)
-        updatePill()
     }
 
     // MARK: Doing something
@@ -1447,7 +1478,7 @@ public final class Controller {
     private func showNote() {
         if notes.contains(where: isGone) { notes.removeAll(where: isGone) }
         // Left open for something else. What was written is kept, and what is due must not wait behind it. This comes back here.
-        if let capture, capture.isOpen, !hasKeyboard(capture), !model.isChoosing, !voice.isRecording, voice.state != .starting, open.contains(where: \.isUrgent) { closeCapture(); return }
+        if let capture, capture.isOpen, !hasKeyboard(capture), capture.childWindows?.isEmpty != false, !model.isChoosing, !voice.isRecording, voice.state != .starting, open.contains(where: \.isUrgent) { closeCapture(); return }
         let held = Set(notes.filter(isHeldBack).map(\.id))
         for i in notes.indices where heldBack.contains(notes[i].id) && !held.contains(notes[i].id) { notes[i].saidAt = .now }
         heldBack = held

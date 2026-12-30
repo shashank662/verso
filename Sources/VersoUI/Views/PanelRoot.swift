@@ -100,15 +100,17 @@ struct AutosavingText: View {
     let model: AppModel
     var font = Theme.body
     var lines: ClosedRange<Int> = 1...12
+    /// Whether the cursor goes here when the window opens.
+    var isFirst = false
     /// Returns false when it could not be saved.
     let save: (String) -> Bool
     @State private var text: String
     @State private var timer: Task<Void, Never>?
     @FocusState private var isFocused: Bool
 
-    init(key: String, prompt: String, value: String, model: AppModel, allowsEmpty: Bool = false, font: Font = Theme.body, lines: ClosedRange<Int> = 1...12, save: @escaping (String) -> Bool) {
+    init(key: String, prompt: String, value: String, model: AppModel, allowsEmpty: Bool = false, font: Font = Theme.body, lines: ClosedRange<Int> = 1...12, isFirst: Bool = false, save: @escaping (String) -> Bool) {
         (self.key, self.prompt, self.value, self.model, self.font, self.lines, self.save) = (key, prompt, value, model, font, lines, save)
-        self.allowsEmpty = allowsEmpty
+        (self.allowsEmpty, self.isFirst) = (allowsEmpty, isFirst)
         // Something typed earlier may still be waiting to be saved.
         _text = State(initialValue: model.unsaved[key]?.text ?? value)
     }
@@ -116,6 +118,7 @@ struct AutosavingText: View {
     var body: some View {
         Field(prompt, text: $text, axis: .vertical)
             .textFieldStyle(.plain).font(font).lineLimit(lines).focused($isFocused).keepsText(text, when: isFocused)
+            .task { if isFirst { for _ in 0..<8 where !isFocused { isFocused = true; try? await Task.sleep(for: .milliseconds(40)); if Task.isCancelled { return } } } }
             .onChange(of: text) {
                 timer?.cancel()
                 // Typed and taken back again: what is stored is right, and the letter in between must not be saved later.

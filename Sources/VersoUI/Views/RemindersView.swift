@@ -79,10 +79,7 @@ struct ReminderRow: View {
 
     @discardableResult
     private func change(_ edit: (inout Reminder) -> Void) -> Bool {
-        guard var current = model.store.reminders.first(where: { $0.id == reminder.id }) else { return true }
-        edit(&current)
-        defer { model.now = .now }
-        return model.store.updateReminder(current)
+        model.change(reminder, edit)
     }
 
     var body: some View {
@@ -151,14 +148,7 @@ struct ReminderRow: View {
 
     private var editor: some View {
         VStack(alignment: .leading, spacing: 10) {
-            AutosavingText(key: "reminder-title-\(reminder.id)", prompt: "What to remember", value: reminder.title, model: model, font: Theme.strong) { title in change { $0.title = title } }
-            AutosavingText(key: "reminder-notes-\(reminder.id)", prompt: "Notes", value: reminder.notes, model: model, allowsEmpty: true, font: .system(size: 12.5)) { notes in change { $0.notes = notes } }
-            FlowLayout(spacing: 6) {
-                DueButton(due: reminder.due, model: model) { due in change { $0.due = due }; if due != nil { model.actions.askToNotify() } }
-                if let due = reminder.due { RepeatMenu(due: due, repeats: reminder.repeats) { repeats in change { $0.repeats = repeats } } }
-                LabelButton(labels: reminder.labels, known: model.store.allLabels) { labels in change { $0.labels = labels } }
-                ForEach(reminder.labels, id: \.self) { LabelChip(label: $0).frame(height: 28) }
-            }
+            ReminderFields(reminder: reminder, model: model)
             HStack {
                 Button("Close") { model.flush(); model.openReminder = nil }.buttonStyle(QuietButtonStyle())
                 Spacer()
@@ -166,5 +156,37 @@ struct ReminderRow: View {
             }
         }
         .padding(.bottom, 4)
+    }
+}
+
+extension AppModel {
+    /// Changes one field of the reminder as it is now, so two quick edits never undo each other.
+    @discardableResult
+    func change(_ reminder: Reminder, _ edit: (inout Reminder) -> Void) -> Bool {
+        guard var current = store.reminders.first(where: { $0.id == reminder.id }) else { return true }
+        edit(&current)
+        defer { now = .now }
+        return store.updateReminder(current)
+    }
+}
+
+/// Everything about a reminder that can be changed, in its row and in the small window.
+struct ReminderFields: View {
+    let reminder: Reminder
+    let model: AppModel
+    var start: CardStart?
+    @discardableResult private func change(_ edit: (inout Reminder) -> Void) -> Bool { model.change(reminder, edit) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            AutosavingText(key: "reminder-title-\(reminder.id)", prompt: "What to remember", value: reminder.title, model: model, font: Theme.strong, isFirst: start == .title) { title in change { $0.title = title } }
+            AutosavingText(key: "reminder-notes-\(reminder.id)", prompt: "Notes", value: reminder.notes, model: model, allowsEmpty: true, font: .system(size: 12.5), isFirst: start == .details) { notes in change { $0.notes = notes } }
+            FlowLayout(spacing: 6) {
+                DueButton(due: reminder.due, model: model) { due in change { $0.due = due }; if due != nil { model.actions.askToNotify() } }
+                if let due = reminder.due { RepeatMenu(due: due, repeats: reminder.repeats) { repeats in change { $0.repeats = repeats } } }
+                LabelButton(labels: reminder.labels, known: model.store.allLabels) { labels in change { $0.labels = labels } }
+                ForEach(reminder.labels, id: \.self) { LabelChip(label: $0).frame(height: 28) }
+            }
+        }
     }
 }

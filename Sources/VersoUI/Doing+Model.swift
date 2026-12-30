@@ -72,10 +72,10 @@ extension AppModel {
     }
 
     /// Return. Does nothing when the chosen line has gone meanwhile.
-    func takeChoice() -> Bool {
+    func takeChoice(withDetails: Bool = false) -> Bool {
         // Letters that came in the same moment haven’t been looked at yet.
         guard doingSeen.text == doing.text else { return false }
-        return doingChoices.first { $0.effect == doingChoice }.map(choose) ?? false
+        return doingChoices.first { $0.effect == doingChoice }.map { choose($0, withDetails: withDetails) } ?? false
     }
 
     /// The reminder as it was when its line was looked at. A daily one that has been ticked off since is about tomorrow already.
@@ -92,7 +92,7 @@ extension AppModel {
     }
 
     /// True once it is done. If it couldn’t be saved, the window stays and says why.
-    func choose(_ suggestion: Doing.Suggestion) -> Bool {
+    func choose(_ suggestion: Doing.Suggestion, withDetails: Bool = false) -> Bool {
         guard let action = doing.choose(suggestion) else { chooseFirst(); return false }
         let before = toast?.id
         switch action {
@@ -112,55 +112,42 @@ extension AppModel {
             if let new = store.issue(id), new.columnID == column, toast?.id == before, let name = store.columns.first(where: { $0.id == column })?.name {
                 say("\(new.key) moved to \(name)") { [store] in store.unfinishIssue(old) }
             }
-        case .add(let kind, let words, let project): if store.accepts(words, as: kind.rawValue) { add(kind, words, to: project) }
+        case .add(let kind, let words, let project): 
+            if store.accepts(words, as: kind.rawValue), let new = add(kind, words, to: project) {
+                if withDetails { actions.edit(new.target, true); return true }
+                say(new.name) { [store] in store.delete(new.item) }
+            }
         case .delete(.issue(let id)): if let issue = store.issue(id) { delete(.issue(id), name: issue.key) }
         case .delete(.reminder(let id)): if let reminder = seen(id) { delete(.reminder(id), name: quoted(reminder.title)) }
         case .delete(.idea(let id)): if let idea = store.ideas.first(where: { $0.id == id }) { delete(.idea(id), name: quoted(idea.body)) }
+        case .edit(let target):
+            guard isThere(target) else { break }
+            actions.edit(target, false)
+            return true
         case .open(let target):
             guard isThere(target) else { return false }
             actions.reveal(target)
             return true
         }
         // Each of them says what it has done. Another problem that comes up meanwhile is none of this one’s business.
-        guard let toast, toast.id != before else {
+        guard toast?.id != before, toast != nil else {
             chooseFirst()
             // Its own problem is above it already, if it had one.
             if store.problem == nil { doingRemark = "That one has changed meanwhile. Look once more." }
             return false
         }
-        var isUsed = false
-        actions.saidElsewhere(toast.text) { [weak self] in
-            // The same way back is in the main window for a while. It is only good once.
-            guard !isUsed else { return }
-            isUsed = true
-            if self?.toast?.id == toast.id { self?.undo() } else { toast.undo?() }
-        }
+        tellElsewhere(since: before)
         return true
     }
 
-    /// Any app can be in front, so the bubble has to name it. Its first line is enough.
-    private func quoted(_ title: String) -> String { "“\(WatchJudge.clip(String(title.prefix { !$0.isNewline }), to: 40))”" }
-
-    private func add(_ kind: Doing.Kind, _ words: String, to project: Int?) {
+    private func add(_ kind: Doing.Kind, _ words: String, to project: Int?) -> (target: Doing.Target, item: Store.Item, name: String)? {
         func read(_ now: Date) -> QuickParse.Parsed { Doing.read(kind, words, now: now, calendar, people: parser.people) }
         let parsed = read(.now)
-        guard parsed.due == read(doingSeen.at).due || date({ read($0).due?.date(calendar: calendar) }) != nil else { return }
-        let item: Store.Item, name: String
-        switch kind {
-        case .task:
-            // It can have been deleted since its line was drawn.
-            guard let place = store.projects.first(where: { $0.id == project }), let issue = addIssue(parsed, to: place) else { return }
-            (item, name) = (.issue(issue.id), issue.key)
-        // The newest one has the highest number.
-        case .reminder:
-            guard addReminder(parsed), let id = store.reminders.map(\.id).max() else { return }
-            (item, name) = (.reminder(id), quoted(parsed.title))
-        case .idea:
-            guard addIdea(words), let id = store.ideas.map(\.id).max() else { return }
-            (item, name) = (.idea(id), quoted(parsed.title))
-        }
-        let place = store.projects.count > 1 ? store.projects.first { $0.id == project && kind == .task }?.name : nil
-        say("\(name) added\(place.map { " to " + WatchJudge.clip($0, to: 24) } ?? "")") { [store] in store.delete(item) }
+        guard parsed.due == read(doingSeen.at).due || date({ read($0).due?.date(calendar: calendar) }) != nil else { return nil }
+        // The project can have been deleted since its line was drawn.
+        let place = store.projects.first { $0.id == project }
+        guard kind != .task || place != nil else { return nil }
+        return add(kind, parsed, words: words, to: place)
     }
 
     private func isThere(_ target: Doing.Target) -> Bool {

@@ -33,12 +33,16 @@ struct CaptureView: View {
             HStack(spacing: 6) {
                 ForEach(model.captureKinds, id: \.self) { option in FilterChip(title: option.title, isOn: kind == option) { model.captureKind = option } }
                 Spacer()
-                Text("⇥ switches").font(Theme.small).foregroundStyle(Theme.ink3).accessibilityHidden(true)
+                if [.idea, .task, .reminder].contains(kind), !model.captureDraft.isEmpty {
+                    Button("Details ⌘⏎") { save(withDetails: true) }.buttonStyle(QuietButtonStyle()).help("Adds it and opens everything about it").accessibilityLabel("Add with details").keyboardShortcut(.return, modifiers: .command).fixedSize()
+                } else { Text("⇥ switches").font(Theme.small).foregroundStyle(Theme.ink3).accessibilityHidden(true) }
             }
+            // The button is a little taller than the words it takes the place of.
+            .frame(height: 28)
             if kind == .event {
                 EventComposer(model: model, close: close)
             } else {
-                Composer(prompt: kind == .idea ? "What’s on your mind?" : kind == .task ? "What needs doing?" : kind == .reminder ? "Remind me to…" : "Ask \(model.ask.current.title)…", text: $model.captureDraft, focusRequest: model.focusRequest, submit: save) { EmptyView() }
+                Composer(prompt: kind == .idea ? "What’s on your mind?" : kind == .task ? "What needs doing?" : kind == .reminder ? "Remind me to…" : "Ask \(model.ask.current.title)…", text: $model.captureDraft, focusRequest: model.focusRequest, submit: { save() }) { EmptyView() }
             }
             if kind == .ask { AssistantChips(model: model) }
             // Its line is there from the start, or the field would move up at the letter that makes it appear.
@@ -66,11 +70,17 @@ struct CaptureView: View {
         }
     }
 
-    private func save() {
+    private func save(withDetails: Bool = false) {
         let text = model.captureDraft
         guard model.store.accepts(text, as: model.captureKind == .ask ? "question" : model.captureKind.rawValue),
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let parser = QuickParse(calendar: model.calendar)
+        if withDetails, let kind = Doing.Kind(rawValue: model.captureKind.rawValue) {
+            guard let new = model.add(kind, kind == .task ? model.parser.issue(text) : kind == .reminder ? parser.reminder(text) : parser.idea(text), words: text, to: nil) else { return }
+            model.captureDraft = ""
+            model.actions.edit(new.target, true)
+            return
+        }
         let isSaved = switch model.captureKind {
         case .event: false
         case .idea: model.addIdea(text)

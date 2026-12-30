@@ -5,6 +5,10 @@ import SwiftUI
 struct IssueDetail: View {
     let issue: Issue
     let model: AppModel
+    /// In the small window, which goes as soon as the task is done or deleted.
+    var leave: ((() -> Void) -> Void)?
+    /// Where the cursor goes there.
+    var start: CardStart?
     @State private var steps: [Step] = []
     @State private var activity: [Activity] = []
     @State private var hasEarlier = false
@@ -42,17 +46,24 @@ struct IssueDetail: View {
         let store = model.store
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                BackButton(key: .cancelAction) { model.flush(); model.openIssue = nil }
-                TickButton(name: issue.completedAt == nil ? "Mark as done" : "Finished", isDone: issue.completedAt != nil) { if issue.completedAt == nil { model.finish(issue); reload() } }
+                if leave == nil { BackButton(key: .cancelAction) { model.flush(); model.openIssue = nil } }
+                TickButton(name: issue.completedAt == nil ? "Mark as done" : "Finished", isDone: issue.completedAt != nil) {
+                    guard issue.completedAt == nil else { return }
+                    if let leave { leave { model.finish(issue) } } else { model.finish(issue); reload() }
+                }
                 Text(issue.key).font(Theme.code).foregroundStyle(Theme.ink2).textSelection(.enabled)
                 columnMenu
+                if store.projects.count > 1, issue.completedAt == nil { projectMenu }
                 Spacer()
-                IconButton(symbol: "trash", name: "Delete \(issue.key)") { if RowClick.accepts() { model.delete(.issue(issue.id), name: issue.key); model.openIssue = nil } }
+                IconButton(symbol: "trash", name: "Delete \(issue.key)") {
+                    guard RowClick.accepts() else { return }
+                    if let leave { leave { model.delete(.issue(issue.id), name: issue.key) } } else { model.delete(.issue(issue.id), name: issue.key); model.openIssue = nil }
+                }
             }
             .padding(.leading, 16).padding(.trailing, 12).frame(height: 48)
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    AutosavingText(key: "issue-title-\(issue.id)", prompt: "Title", value: issue.title, model: model, font: Theme.title) { title in change { $0.title = title } }
+                    AutosavingText(key: "issue-title-\(issue.id)", prompt: "Title", value: issue.title, model: model, font: Theme.title, isFirst: start == .title) { title in change { $0.title = title } }
                     FlowLayout(spacing: 6) {
                         kindMenu
                         priorityMenu
@@ -63,7 +74,7 @@ struct IssueDetail: View {
                             .buttonStyle(QuietButtonStyle(tint: issue.labels.isEmpty ? Theme.ink2 : Theme.ink))
                             .popover(isPresented: $isEditingLabels, arrowEdge: .bottom) { LabelEditor(labels: issue.labels, known: store.allLabels) { labels in change { $0.labels = labels } } }
                     }
-                    AutosavingText(key: "issue-details-\(issue.id)", prompt: "Add details…", value: issue.details, model: model, allowsEmpty: true, lines: 3...30) { details in change { $0.details = details } }
+                    AutosavingText(key: "issue-details-\(issue.id)", prompt: "Add details…", value: issue.details, model: model, allowsEmpty: true, lines: 3...30, isFirst: start == .details) { details in change { $0.details = details } }
                         .padding(10).background(Theme.raised, in: .rect(cornerRadius: Theme.corner)).overlay(RoundedRectangle(cornerRadius: Theme.corner).strokeBorder(Theme.line))
                     checklist
                     comments
@@ -74,7 +85,7 @@ struct IssueDetail: View {
         .onAppear(perform: reload)
         // When the board behind lets go of the keyboard, macOS passes it to the first field here, the title. Reading a task
         // must not turn into editing it, so it is put to rest until a field is clicked.
-        .task { for wait in [0, 30, 80] { try? await Task.sleep(for: .milliseconds(wait)); if !Task.isCancelled { Keyboard.rest() } } }
+        .task { if start == nil { for wait in [0, 30, 80] { try? await Task.sleep(for: .milliseconds(wait)); if !Task.isCancelled { Keyboard.rest() } } } }
         .onChange(of: issue) { reload() }
         .onChange(of: model.hasPeople) { reload() }
     }
@@ -89,6 +100,18 @@ struct IssueDetail: View {
             }
         } label: { Text(model.store.columns.first { $0.id == issue.columnID }?.name ?? "") }
             .menuStyle(.button).buttonStyle(QuietButtonStyle()).fixedSize().accessibilityLabel("Column")
+    }
+
+    private var projectMenu: some View {
+        Menu {
+            ForEach(model.store.projects) { project in
+                Button { if project.id != issue.projectID { model.flush(); model.move(issue, toProject: project.id); reload() } } label: {
+                    if project.id == issue.projectID { Image(systemName: "checkmark") }
+                    Text(project.name)
+                }
+            }
+        } label: { Text(WatchJudge.clip(model.store.projects.first { $0.id == issue.projectID }?.name ?? "", to: 18)) }
+            .menuStyle(.button).buttonStyle(QuietButtonStyle()).fixedSize().accessibilityLabel("Project")
     }
 
     private var kindMenu: some View {

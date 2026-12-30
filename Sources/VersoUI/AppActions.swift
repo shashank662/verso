@@ -37,6 +37,8 @@ import VersoCore
     var isAttended: () -> Bool
     /// Shows an item in its own page.
     var reveal: (Doing.Target) -> Void
+    /// Opens everything about one item in the small window. True for one that has just been added.
+    var edit: (Doing.Target, Bool) -> Void
     /// Says it beside the figure, with the way back, because the window it would be in is closed.
     var saidElsewhere: (String, @escaping @MainActor () -> Void) -> Void
     /// Opens Settings where the iPhone is.
@@ -74,6 +76,7 @@ import VersoCore
             recordShortcut: { _ in },
             isAttended: { true },
             reveal: { _ in },
+            edit: { _, _ in },
             saidElsewhere: { _, _ in },
             setUpPhone: {}
         )

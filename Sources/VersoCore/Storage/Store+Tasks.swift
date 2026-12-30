@@ -238,6 +238,43 @@ extension Store {
         if changed == true { remindersChanged() }
     }
 
+    // MARK: From one project to another
+
+    /// It gets the next number there, and goes to the top of the column with the same name, or of the first one.
+    @discardableResult
+    public func moveIssue(_ id: Int, toProject project: Int, now: Date = .now) -> Bool {
+        guard let old = issue(id), old.completedAt == nil, old.projectID != project else { return false }
+        let name = columns.first { $0.id == old.columnID }?.name ?? ""
+        guard let column = columns(of: project).first(where: { !$0.isDone && $0.name.caseInsensitiveCompare(name) == .orderedSame }) ?? firstOpenColumn(of: project) else { return false }
+        return relocate(old, to: project, column: column.id, number: nil, position: nil, now)
+    }
+
+    /// Back where it was, with the number it had. Nobody else has got that one since.
+    @discardableResult
+    public func returnIssue(_ old: Issue, now: Date = .now) -> Bool {
+        guard let current = issue(old.id), let number = old.key.split(separator: "-").last.flatMap({ Int($0) }),
+              let column = columns(of: old.projectID).first(where: { $0.id == old.columnID }) ?? firstOpenColumn(of: old.projectID) else { return false }
+        return relocate(current, to: old.projectID, column: column.id, number: number, position: old.position, now)
+    }
+
+    private func relocate(_ old: Issue, to project: Int, column: Int, number: Int?, position: Double?, _ now: Date) -> Bool {
+        let done: Void? = write {
+            guard let number = try number ?? db.first("UPDATE projects SET next_number = next_number + 1 WHERE id = ? RETURNING next_number - 1", project, map: { $0.int(0) }) else {
+                throw CheckProblem("That project no longer exists")
+            }
+            let place = try position ?? db.first("SELECT COALESCE(MIN(position), 0) - 1 FROM issues WHERE column_id = ?", column) { $0.double(0) } ?? 0
+            try db.run("UPDATE issues SET project_id = ?, number = ?, column_id = ?, position = ? WHERE id = ?", project, number, column, place, old.id)
+            try loadIssues(now: now)
+            guard let new = try readIssue(old.id) else { throw CheckProblem("That task no longer exists") }
+            try log(old.id, .change, "\(old.key) → \(new.key)", now)
+            // Its reminder is called after it.
+            try db.run("UPDATE reminders SET title = ? WHERE issue_id = ? AND title = ?", "\(new.key) \(new.title)", old.id, "\(old.key) \(old.title)")
+            try loadReminders()
+        }
+        if done != nil { remindersChanged() }
+        return done != nil
+    }
+
     /// Returns whether the task was finished or reopened, so its reminders can follow it after the transaction.
     @discardableResult
     func move(_ id: Int, to columnID: Int, before: Int?, _ now: Date) throws -> Bool {

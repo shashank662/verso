@@ -68,7 +68,7 @@ Choose what to keep in **Settings → Features** or during setup. Drag rows to o
 | Drop text or a link on it | Save it as an idea |
 | Drop a picture or a folder on it | Change how it looks |
 | `⌃⌥⌘N` in any app | Write something down. Tab switches between idea, task, reminder, event and question |
-| `⌥Space` in any app | Add, tick off, move, snooze, open or delete something by typing a few letters |
+| `⌥Space` in any app | Add, edit, tick off, move, snooze, open or delete something by typing a few letters |
 | `⌃⌥⌘V` in any app | Start or stop a voice note |
 | `⌃⌥⌘A` in any app | Ask Claude, ChatGPT, Antigravity or T3 Code |
 | `⌘F`, and `⌘1` to `⌘8` in Verso | Search everything, and switch tabs. Drag a tab to put it somewhere else |
@@ -84,6 +84,8 @@ Do all of it without leaving the app you are in, with `⌥Space`:
 
 - `add buy milk` offers it as a task, a reminder and an idea. Or say which: `add reminder call anna tomorrow at 5`, `add task fix login #auth`
 - A new task goes to the project on the Tasks page. Click another one below the list, or name it at the end: `add fix login in work`. `delete` looks in all of them, and `delete login in work` in that one.
+- **Add with details**, or ⌘Return, adds it and opens everything about it: description, date, priority, checklist, labels. The same is in the window for writing something down.
+- `edit login` opens all of that for what is there already, whether it is a task, a reminder or an idea. It is saved while you type, and stays open while you look something up in another app.
 - `done login` lists what has "login" in it. Return ticks off the chosen one.
 - `move` becomes a sentence with two blanks: **Move** `which task?` **to** `where?` Each has a list. Or type it all at once: `move login to in progress`
 - `snooze anna to tomorrow 9am`, `open bank` and `delete old laptop`
