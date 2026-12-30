@@ -68,24 +68,41 @@ public enum Formatting: String, CaseIterable, Sendable {
             if after == size { return Change(range: NSRange(location: picked.location, length: 0), words: "", selection: NSRange(location: picked.location + size, length: 0)) }
             return Change(range: picked, words: mark + mark, selection: NSRange(location: picked.location + size, length: 0))
         }
-        if !all.substring(with: picked).contains(mark), isMarked(count(from: picked.location - 1, -1)), isMarked(count(from: NSMaxRange(picked), 1)) {
-            return Change(range: NSRange(location: picked.location - size, length: picked.length + 2 * size), words: all.substring(with: picked), selection: NSRange(location: picked.location - size, length: picked.length))
+        // Inside of a pair that is there already
+        let chosen = all.substring(with: picked), line = all.lineRange(for: NSRange(location: picked.location, length: 0)), words = all.substring(with: line)
+        for pair in NoteText.pairs(words) where pair.style.contains(style) {
+            func place(_ i: Int) -> Int { line.location + String(words.prefix(i)).utf16.count }
+            if place(pair.open.upperBound) == picked.location, place(pair.close.lowerBound) == NSMaxRange(picked) { return unwrapped(all, picked, size) }
         }
-        let chosen = all.substring(with: picked)
+        if NoteText.pairs(chosen).isEmpty, isMarked(count(from: picked.location - 1, -1)), isMarked(count(from: NSMaxRange(picked), 1)) { return unwrapped(all, picked, size) }
         // Marks only count next to a letter, and only within a line.
-        let words = chosen.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
-            // The sign of a list stays outside, or it is none any more.
-            let front = line.firstMatch(of: Self.front)?.output.0 ?? line.prefix(while: \.isWhitespace), rest = line.dropFirst(front.count), core = rest.reversed().drop(while: \.isWhitespace).reversed()
-            guard !core.isEmpty else { return String(line) }
-            // Bold in the middle of what becomes bold would end it.
-            let whole = String(core), isPair = whole.hasPrefix(mark) && whole.hasSuffix(mark) && whole.count > 2 * mark.count && !whole.dropFirst(mark.count).dropLast(mark.count).contains(mark)
-            let bare = isPair || self == .italic || self == .code ? whole : whole.replacing(mark, with: ""), inner = bare as NSString
-            let isDone = (isPair || self == .italic) && inner.length > 2 * size && bare.hasPrefix(mark) && bare.hasSuffix(mark) && isMarked(bare.prefix { $0 == mark.first }.count)
-            return front + (isDone ? inner.substring(with: NSRange(location: size, length: inner.length - 2 * size)) : mark + bare + mark) + String(rest.dropFirst(core.count))
-        }.joined(separator: "\n")
-        let isOne = !chosen.contains("\n") && words.hasPrefix(mark) && words.hasSuffix(mark) && (words as NSString).length == picked.length + 2 * size && words.dropFirst(mark.count).dropLast(mark.count) == chosen[...]
-        let selection = isOne ? NSRange(location: picked.location + size, length: picked.length) : NSRange(location: picked.location, length: (words as NSString).length)
-        return Change(range: picked, words: words, selection: selection)
+        var result = ""
+        for line in chosen.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+            if line.startIndex > chosen.startIndex { result.append(chosen[chosen.index(before: line.startIndex)]) }
+            result += marked(line, mark)
+        }
+        let isOne = result == mark + chosen + mark
+        return Change(range: picked, words: result, selection: isOne ? NSRange(location: picked.location + size, length: picked.length) : NSRange(location: picked.location, length: result.utf16.count))
+    }
+
+    private var style: NoteText.Style { switch self { case .bold: .bold; case .italic: .italic; case .underline: .underline; case .strike: .strike; default: .code } }
+
+    private func unwrapped(_ all: NSString, _ picked: NSRange, _ size: Int) -> Change {
+        Change(range: NSRange(location: picked.location - size, length: picked.length + 2 * size), words: all.substring(with: picked), selection: NSRange(location: picked.location - size, length: picked.length))
+    }
+
+    /// One line, or a part of it, with the marks around it or without them. Whatever isn't a mark, such as `**kwargs`, belongs to the text.
+    private func marked(_ line: Substring, _ mark: String) -> String {
+        // The sign of a list stays outside, or it is none any more.
+        let front = line.firstMatch(of: Self.front)?.output.0 ?? line.prefix(while: \.isWhitespace), rest = line.dropFirst(front.count)
+        let core = Array(rest.reversed().drop(while: \.isWhitespace).reversed()), end = rest.dropFirst(core.count)
+        guard !core.isEmpty else { return String(line) }
+        let pairs = NoteText.pairs(String(core)).filter { $0.style.contains(style) }, isDone = pairs.contains { $0.open.lowerBound == 0 && $0.close.upperBound == core.count }
+        // The same mark in the middle would end it, so it goes away.
+        var gone = Set<Int>()
+        for pair in pairs { gone.formUnion(pair.open.lowerBound..<(pair.open.lowerBound + mark.count)); gone.formUnion((pair.close.upperBound - mark.count)..<pair.close.upperBound) }
+        let bare = String(core.enumerated().filter { !gone.contains($0.offset) }.map(\.element))
+        return front + (isDone ? bare : mark + bare + mark) + end
     }
 
     /// Whatever stands in front of a line of this kind.
@@ -100,19 +117,23 @@ public enum Formatting: String, CaseIterable, Sendable {
         }
     }
 
+    /// The number at the beginning of a line that has one.
+    private static func number(_ line: Substring) -> Int? { line.firstMatch(of: #/^\s*(\d{1,4})[.)] /#).flatMap { Int($0.output.1) } }
+
     private func lines(_ all: NSString, _ picked: NSRange) -> Change {
         var range = all.lineRange(for: picked)
         // Without the end of the last line, which belongs to nobody.
         if range.length > 0, all.character(at: NSMaxRange(range) - 1) == 10 { range.length -= 1 }
         let old = all.substring(with: range).components(separatedBy: "\n"), filled = old.filter { !$0.allSatisfy(\.isWhitespace) }
         let isDone = !filled.isEmpty && filled.allSatisfy { $0.prefixMatch(of: own) != nil }
-        var number = 0
+        var number = 0, last = range.location == 0 ? nil : Self.number(all.substring(with: all.lineRange(for: NSRange(location: range.location - 1, length: 0)))[...])
         let new = old.map { line -> String in
             if line.allSatisfy(\.isWhitespace), old.count > 1 { return line }
             number += 1
             var found = line.firstMatch(of: Self.front)
-            // "10. November" is a date, unless it is the tenth line.
-            if self != .numbers || !isDone, let sign = found, let own = Int(sign.output.0.trimmingCharacters(in: .whitespaces).prefix(while: \.isNumber)), own != number { found = nil }
+            // "10. November" is a date, unless it goes on with a list.
+            if self != .numbers || !isDone, let sign = found, let own = Self.number(sign.output.0), own != 1, own != last.map({ $0 + 1 }) { found = nil }
+            last = Self.number(line[...])
             let indent = found.map { String($0.output.1) } ?? String(line.prefix(while: \.isWhitespace))
             return indent + (isDone ? "" : start(number) ?? "") + line.dropFirst(found?.output.0.count ?? indent.count)
         }

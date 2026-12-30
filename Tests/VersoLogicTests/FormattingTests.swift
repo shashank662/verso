@@ -22,14 +22,15 @@ struct FormattingTests {
         (.bold, "a |b", "a **|**b"), (.bold, "a **|**", "a |"), (.bold, "a **b|**", "a **b**|"), (.underline, "|a|", "__|a|__"), (.strike, "|a|", "~~|a|~~"), (.code, "run |ls -l| here", "run `|ls -l|` here"),
         (.bold, "|one\n\n two|", "|**one**\n\n **two**|"), (.bold, "👩‍👩‍👧 |ça|", "👩‍👩‍👧 **|ça|**"), (.italic, "|", "*|*"),
         (.code, "|a\nb|", "```\n|a\nb|\n```"), (.codeBlock, "see: |", "see: \n```\n|\n```"), (.codeBlock, "|let a|", "```\n|let a|\n```"), (.codeBlock, "a\n|b|\nc", "a\n```\n|b|\n```\nc"),
-        (.bold, "|- a|", "|- **a**|"), (.bold, "|**a** and **b**|", "|**a and b**|"), (.codeBlock, "```\n|a|\n```", "|a|"), (.link, "see |this| one", "see [this](|) one"), (.link, "|", "[|]()"),
+        (.bold, "|- a|", "|- **a**|"), (.bold, "|**a** and **b**|", "|**a and b**|"), (.codeBlock, "```\n|a|\n```", "|a|"), (.bold, "|def f(**kwargs)|", "**|def f(**kwargs)|**"), (.bold, "|2**3 is 8|", "**|2**3 is 8|**"), (.underline, "|__init__.py|", "__|__init__.py|__"), (.italic, "|*a* and *b*|", "|*a and b*|"), (.italic, "**very |important|**", "**very *|important|***"),
+        (.italic, "**very *|important|***", "**very |important|**"), (.code, "|`a` and `b`|", "|`a and b`|"), (.bold, "|one\r\ntwo|", "|**one**\r\n**two**|"), (.link, "see |this| one", "see [this](|) one"), (.link, "|", "[|]()"),
     ])
     func aroundWords(_ kind: Formatting, _ before: String, _ result: String) { #expect(after(kind, before) == result, "\(after(kind, before).debugDescription)") }
 
     @Test(arguments: [
         (Formatting.bullets, "mi|lk", "- mi|lk"), (.bullets, "- mi|lk", "mi|lk"), (.bullets, "|", "- |"), (.bullets, "a\n|b\n\nc|\nd", "a\n|- b\n\n- c|\nd"),
         (.numbers, "|a\nb|", "|1. a\n2. b|"), (.numbers, "|- a\n- b|", "|1. a\n2. b|"), (.numbers, "|1. a\n2. b|", "|a\nb|"), (.boxes, "- mil|k", "- [ ] mil|k"), (.boxes, "- [x] mil|k", "mil|k"),
-        (.bullets, "- [ ] mil|k", "- mil|k"), (.quote, "|he said", "> |he said"), (.heading, "Pla|n", "# Pla|n"), (.heading, "## Pla|n", "Pla|n"), (.bullets, "  in|ner", "  - in|ner"), (.bullets, "10. Nov|ember", "- 10. Nov|ember"),
+        (.bullets, "- [ ] mil|k", "- mil|k"), (.quote, "|he said", "> |he said"), (.heading, "Pla|n", "# Pla|n"), (.heading, "## Pla|n", "Pla|n"), (.bullets, "  in|ner", "  - in|ner"), (.bullets, "10. Nov|ember", "- 10. Nov|ember"), (.bullets, "1. a\n2. b|", "1. a\n- b|"), (.bullets, "|1. a\n2. b|", "|- a\n- b|"),
     ])
     func inFrontOfLines(_ kind: Formatting, _ before: String, _ result: String) { #expect(after(kind, before) == result, "\(after(kind, before).debugDescription)") }
 
@@ -76,7 +77,7 @@ struct FormattingTests {
         "2*3*4 = 24", "30*20*10 cm", "Wifi: ab*12*cd", "s****k@g****.com", "src/__init__.py", "__init__.py", "~5min~10min", "~~5 or so", "> 500 orders", ">500", "* * * * *", "https://x.com/__utm__/page",
         "https://x.com/a_b_c?d=*e*", "a_b_c and _x", "C:\\*.*", "^\\d+\\.\\d+$", "arr[0](x)", "[a](b)", "[x](file:///System/Applications/Calculator.app)", "f(*args, **kwargs)", "rating: ****", "p@ss*w*rd", "5 * 4 * 3",
         "₹1,200 - ₹900", "+91 98765 43210", "-- Anna", "—", "#home #work", "10:30 - 11:00", "1.5 kg", "2026.", "a ~ b ~ c", "`", "``", "*", "**", "* ", "- ", "1. ", ">", "_", "日本*語", "x = a[1] * b[2] * c", "/* note */", "**/*.swift", "?a=1&b=*",
-        "1) ", "3. 14", "snake_case_name", "MY_CONST_*", "a|b|c", "|x|", "| a | b |", "=====", "#5", "\u{A0}hello",
+        "COUNT(*) or SUM(*)", "find . -name '*foo*'", "\".*error.*\"", "split by '_' and join by '_'", "Time: __:__", "if __name__ == '__main__':", "don`t and won`t", "* * * * * /bin/backup", "********", "___", "***", "1) ", "3. 14", "snake_case_name", "MY_CONST_*", "a|b|c", "|x|", "| a | b |", "=====", "#5", "\u{A0}hello",
     ])
     func oldNotesStay(_ text: String) { #expect(NoteText.isPlain(text), "\(NoteText.blocks(text)) \(NoteText.plain(text))"); #expect(String(NoteText.words(text).characters) == text) }
 
@@ -84,6 +85,10 @@ struct FormattingTests {
         #expect(NoteText.plain("+ cheap\n- loud\n+ small") == "+ cheap\n− loud\n+ small" || NoteText.plain("+ cheap\n- loud").contains("+ cheap"))
         #expect(NoteText.plain("1) milk\n2) eggs") == "1) milk\n2) eggs" && NoteText.plain("- \\\\server\\share") == "• \\\\server\\share")
         #expect(marks("これは**太字**です") == ["これは", "太字 bold", "です"] && marks("(**a**), *b*.") == ["(", "a bold", "), ", "b italic", "."])
+        #expect(marks("**very *important***") == ["very  bold", "important bold italic"] && marks("***very* important**") == ["very bold italic", " important bold"] && marks("*a **b***") == ["a  italic", "b bold italic"])
+        #expect(marks("**yes**/**no**") == ["yes bold", "/", "no bold"] && marks("**A**&**B**") == ["A bold", "&", "B bold"] && marks("**50**%") == ["50 bold", "%"] && marks("**\"so\"**") == ["\"so\" bold"])
+        #expect(NoteText.words("[w](https://en.wikipedia.org/wiki/Foo_(bar)).").runs.compactMap(\.link).map(\.absoluteString) == ["https://en.wikipedia.org/wiki/Foo_(bar)"])
+        #expect(NoteText.blocks("> he said\n> 3 times\n> so") == [.quote("he said\n3 times\nso")])
         #expect(marks("***a***") == ["a bold italic"] && marks("**a *b* c**") == ["a  bold", "b bold italic", " c bold"] && marks("say _this_ now") == ["say ", "this italic", " now"])
         #expect(NoteText.words("see [the page](https://example.com/a_b_c) now").runs.compactMap(\.link).map(\.absoluteString) == ["https://example.com/a_b_c"])
         // A Makefile needs its tabs.
@@ -108,10 +113,35 @@ struct FormattingTests {
         for (i, word) in words.enumerated() { #expect(NoteText.tick(i, in: text) == text.replacing("[ ] \(word)", with: "[x] \(word)", maxReplacements: word == "ok" ? 1 : 9), "\(word)") }
     }
 
+    /// Whatever stands there: no crash, no letter lost, and the marks that go are ones that were shown as such.
+    @Test func anythingAtAll() {
+        struct Dice: RandomNumberGenerator { var state: UInt64 = 42; mutating func next() -> UInt64 { state = state &* 6364136223846793005 &+ 1442695040888963407; return state ^ (state >> 29) } }
+        var dice = Dice()
+        let signs = ["*", "**", "_", "__", "~~", "`", "[", "](https://a.b)", "(", ")", ".", "/", " ", "\n", "\r\n", "a", "b7", "é", "日", "👍", "- ", "1. ", "> ", "- [ ] "]
+        func letters(_ text: String) -> String { text.filter { !"*_~`".contains($0) } }
+        for _ in 0..<Int(3_000 / slowness) {
+            let text = (0..<Int.random(in: 1...14, using: &dice)).map { _ in signs.randomElement(using: &dice)! }.joined(), length = text.utf16.count
+            let shown = NoteText.words(text)
+            #expect(letters(String(shown.characters)) == letters(text) || text.contains("](https://a.b)"), "\(text.debugDescription)")
+            _ = NoteText.isPlain(text); _ = NoteText.plain(text); _ = NoteText.tick(0, in: text)
+            let start = Int.random(in: 0...length, using: &dice), range = (text as NSString).rangeOfComposedCharacterSequences(for: NSRange(location: start, length: Int.random(in: 0...(length - start), using: &dice)))
+            for kind in [Formatting.bold, .italic, .underline, .strike, .code] {
+                let change = kind.change(text, range), new = change.applied(to: text)
+                if kind != .code || !(text as NSString).substring(with: range).contains(where: \.isNewline) { #expect(letters(new) == letters(text), "\(kind) on \(text.debugDescription) at \(range): \(new.debugDescription)") }
+                #expect(NSMaxRange(change.selection) <= new.utf16.count)
+            }
+            _ = Formatting.newLine(text, range)
+        }
+    }
+
     @Test func labelsAreNotInCode() {
         let parser = QuickParse(now: Date(timeIntervalSince1970: 1_800_000_000), calendar: Calendar(identifier: .gregorian), locale: Locale(identifier: "en_IN"))
         let text = "Try this #c\n```\n#include <stdio.h>\n#done\n```", found = parser.idea(text)
         #expect(found.labels == ["c"] && found.title.contains("#include <stdio.h>\n#done"), "\(found)")
+        let long = "Notes #one\n```\n" + String(repeating: "let a = 1\n", count: 90) + "#pragma once\n#done\n```", more = parser.idea(long + "\nthat is it #work")
+        #expect(parser.idea(long).labels == ["one"] && parser.idea(long).title.hasSuffix("#pragma once\n#done\n```"))
+        #expect(more.labels == ["one", "work"] && more.title.hasSuffix("```\nthat is it"), "\(more.labels)")
+        #expect(parser.idea("`x` first").title == "`x` first" && parser.idea("don`t forget #milk, won`t you").labels == ["milk"])
     }
 
     @Test func boxes() {

@@ -30,14 +30,14 @@ public enum NoteText {
             guard "`~#-*_+•>|".contains(first) || first.isNumber else { paragraph.append(line); continue }
             if let fence = fence(bare) { close(); code = (fence, front.count, []); continue }
             if let heading = bare.wholeMatch(of: /(?:#{1,6}) +(\S.*)/) { close(); blocks.append(.heading(String(heading.1))); continue }
-            if bare.count >= 3, "-*_".contains(first), bare.trimmingCharacters(in: .whitespaces).allSatisfy({ $0 == first }) { close(); blocks.append(.rule); continue }
-            // "> 500 orders" is a number of orders.
-            if let quote = bare.wholeMatch(of: /> +([^\s\d].*)/) {
+            if bare.count >= 3, bare.trimmingCharacters(in: .whitespaces).allSatisfy({ $0 == "-" }) { close(); blocks.append(.rule); continue }
+            // "> 500 orders" is a number of orders, unless it goes on with a quote.
+            if let quote = bare.wholeMatch(of: /> +(\S.*)/), !(quote.1.first?.isNumber ?? false) || paragraph.isEmpty && isQuote(blocks.last) && lines[i - 1].drop(while: \.isWhitespace).hasPrefix(">") {
                 close()
                 if case .quote(let before) = blocks.last, i > 0, lines[i - 1].drop(while: \.isWhitespace).hasPrefix(">") { blocks[blocks.count - 1] = .quote(before + "\n" + quote.1) } else { blocks.append(.quote(String(quote.1))) }
                 continue
             }
-            if let item = bare.wholeMatch(of: /([-*+•]|\d{1,4}[.)]) +(\S.*)/), item.2.contains(where: { $0.isLetter || !$0.isASCII || $0.isNumber && !first.isNumber }) {
+            if let item = bare.wholeMatch(of: /([-*+•]|\d{1,4}[.)]) +(\S.*)/), item.2.contains(where: { $0.isLetter || !$0.isASCII || $0.isNumber && !first.isNumber }), !item.2.hasPrefix(item.1 + " ") {
                 close()
                 var words = String(item.2), marker = switch item.1 { case "-": hasPlus ? "−" : "•"; case "*": "•"; default: String(item.1) }
                 if let box = words.prefixMatch(of: /\[([ xX])\] +/) { marker = box.1 == " " ? "☐" : "☑"; words = String(words[box.range.upperBound...]); boxes.append(i) }
@@ -51,6 +51,7 @@ public enum NoteText {
         return (blocks, boxes)
     }
 
+    private static func isQuote(_ block: Markdown.Block?) -> Bool { if case .quote = block { true } else { false } }
     private static func fence(_ bare: Substring) -> Substring? { bare.prefixMatch(of: /`{3,}(?=[^`]*$)/)?.output }
     private static func closes(_ bare: Substring, _ fence: Substring) -> Bool { let end = bare.trimmingCharacters(in: .whitespaces); return end.count >= fence.count && end.allSatisfy { $0 == "`" } }
 
@@ -123,36 +124,63 @@ public enum NoteText {
         return all
     }
 
+    /// Two marks that belong together in one line, counted in letters.
+    struct Pair { var open: Range<Int>, close: Range<Int>, style: Style }
+    static func pairs(_ line: String) -> [Pair] {
+        var scan = Scan(letters: Array(line)), all: [Piece] = []
+        scan.read(0..<scan.letters.count, [], into: &all)
+        return scan.pairs
+    }
+
     private struct Scan {
         let letters: [Character]
+        var pairs: [Pair] = []
         /// From here on nothing ends such a mark any more, so nobody has to look again.
         var hopeless: [String: Int] = [:]
         init(letters: [Character]) { self.letters = letters }
         private static let marks: [(text: String, style: Style)] = [("***", [.bold, .italic]), ("**", .bold), ("__", .underline), ("~~", .strike), ("*", .italic), ("_", .italic)]
 
         private func has(_ mark: String, _ i: Int) -> Bool { mark.indices.lazy.enumerated().allSatisfy { i + $0.offset < letters.count && letters[i + $0.offset] == mark[$0.element] } }
-        /// Part of a word, an address or a path. Writing without spaces between the words, such as Japanese, has no such parts.
-        private func joins(_ i: Int) -> Bool {
-            guard letters.indices.contains(i) else { return false }
-            let c = letters[i]
-            return c.isNumber || c.isLetter && (c.isASCII || c.isCased) || "/\\@=&%$^#<".contains(c)
+        /// Letters and digits. Writing without spaces between the words, such as Japanese, has no such parts of words.
+        private func isWord(_ i: Int) -> Bool { letters.indices.contains(i) && (letters[i].isNumber || letters[i].isLetter && (letters[i].isASCII || letters[i].isCased)) }
+        /// Part of a word, and for the marks that names, paths and patterns are full of also what holds those together.
+        private func joins(_ i: Int, _ mark: String) -> Bool {
+            isWord(i) || letters.indices.contains(i) && ("*__".contains(mark) || mark == "_") && "/\\@=&%$^#<".contains(letters[i])
         }
         private func isEmpty(_ i: Int) -> Bool { !letters.indices.contains(i) || letters[i].isWhitespace }
+        /// How many of the same sign stand together at a place, and where they begin.
+        private func run(_ i: Int) -> Range<Int> {
+            var from = i, to = i + 1
+            while from > 0, letters[from - 1] == letters[i] { from -= 1 }
+            while to < letters.count, letters[to] == letters[i] { to += 1 }
+            return from..<to
+        }
+        /// `'*.txt'` and `".*error.*"` are patterns.
+        private func isQuoted(_ i: Int, _ mark: String) -> Bool { mark.count == 1 && letters.indices.contains(i) && "'\"".contains(letters[i]) }
 
         private func opens(_ mark: String, _ i: Int, in range: Range<Int>) -> Bool {
             let sign = mark.first!, next = i + mark.count
-            return !joins(i - 1) && (i == 0 || letters[i - 1] != sign) && next < range.upperBound && !isEmpty(next) && letters[next] != sign
+            guard next < range.upperBound, !isEmpty(next), !")]},.;:!?".contains(letters[next]) else { return false }
+            // Three together can be two that begin at the same place.
+            if letters[next] == sign { return mark.count < 3 && sign == "*" && run(i).clamped(to: range).count == 3 && run(i).clamped(to: range).lowerBound == i }
+            return i == range.lowerBound || letters[i - 1] != sign && !joins(i - 1, mark) && !isQuoted(i - 1, mark) && !(mark.count == 1 && letters[i - 1] == ".")
         }
-        private func ends(_ mark: String, _ i: Int) -> Bool {
+        private func ends(_ mark: String, _ i: Int, from: Int, to limit: Int) -> Bool {
             let sign = mark.first!, next = i + mark.count
-            guard has(mark, i), !isEmpty(i - 1), letters[i - 1] != sign, !(letters.indices.contains(next) && letters[next] == sign), !joins(next) else { return false }
-            // `__init__.py`
-            return !(letters.indices.contains(next) && letters[next] == "." && joins(next + 1))
+            guard has(mark, i), next <= limit, i > from, !isEmpty(i - 1), !"([{".contains(letters[i - 1]) else { return false }
+            // Or end there: the outer one takes what is left.
+            if letters[i - 1] == sign { let run = run(i); guard mark.count < 3, sign == "*", run.count == 3, next == min(run.upperBound, limit) else { return false } }
+            guard letters[from..<i].contains(where: { $0.isLetter || $0.isNumber || !$0.isASCII }) else { return false }
+            guard next < limit else { return true }
+            return letters[next] != sign && !joins(next, mark) && !isQuoted(next, mark) && !(mark != "**" && letters[next] == "." && isWord(next + 1))
         }
+        /// Names in Python, which nobody wants to underline.
+        private static let names: Set = ["init", "main", "name", "file", "str", "repr", "call", "dict", "doc", "all", "len", "eq", "hash", "iter", "next", "enter", "exit", "new", "del", "class", "version", "future", "getattr", "setattr",
+                                         "getitem", "setitem", "slots", "dirname", "filename", "proto", "typename", "package", "path", "import", "annotations", "module"]
 
         /// As far as an address goes. Whatever is in it belongs to it.
         private func address(_ i: Int, _ limit: Int) -> Int? {
-            guard "hHwW".contains(letters[i]), !joins(i - 1), i + 4 < limit else { return nil }
+            guard "hHwW".contains(letters[i]), !isWord(i - 1), i + 4 < limit else { return nil }
             let start = String(letters[i..<min(i + 8, limit)]).lowercased()
             guard start.hasPrefix("http://") || start.hasPrefix("https://") || start.hasPrefix("www.") else { return nil }
             return letters[i..<limit].firstIndex(where: \.isWhitespace) ?? limit
@@ -165,9 +193,12 @@ public enum NoteText {
                 let c = letters[i]
                 if let end = address(i, range.upperBound) { i = end; continue }
                 if c == "`" {
+                    // "don`t" is only a strange apostrophe.
+                    if isWord(i - 1) { i += 1; continue }
                     let size = letters[i..<range.upperBound].prefix { $0 == "`" }.count, mark = String(repeating: "`", count: size), from = i + size
                     if let end = find(mark, from: from, to: range.upperBound, where: { scan, at in scan.has(mark, at) && scan.letters[at - 1] != "`" && !(at + size < scan.letters.count && scan.letters[at + size] == "`") }), end > from {
                         flush(&all, to: i)
+                        pairs.append(Pair(open: i..<from, close: end..<(end + size), style: .code))
                         all.append(Piece(words: String(letters[from..<end]), style: style.union(.code)))
                         (i, start) = (end + size, end + size)
                     } else { i = from }
@@ -184,8 +215,10 @@ public enum NoteText {
                 if "*_~".contains(c) {
                     for mark in Self.marks where has(mark.text, i) && opens(mark.text, i, in: range) {
                         let from = i + mark.text.count
-                        guard let end = find(mark.text, from: from, to: range.upperBound, where: { $0.ends(mark.text, $1) }), end > from else { continue }
+                        guard let end = find(mark.text, from: from, to: range.upperBound, where: { $0.ends(mark.text, $1, from: from, to: range.upperBound) }), end > from else { continue }
+                        if mark.text == "__", Self.names.contains(String(letters[from..<end])) { break }
                         flush(&all, to: i)
+                        pairs.append(Pair(open: i..<from, close: end..<(end + mark.text.count), style: mark.style))
                         read(from..<end, style.union(mark.style), into: &all)
                         (i, start) = (end + mark.text.count, end + mark.text.count)
                         continue outer
@@ -214,15 +247,26 @@ public enum NoteText {
             // No longer than anybody writes, so that many brackets are no work.
             let near = min(limit, i + 200)
             guard let close = letters[i..<near].firstIndex(of: "]"), close > i + 1, close + 1 < limit, letters[close + 1] == "(",
-                  let end = letters[(close + 2)..<min(limit, close + 4096)].firstIndex(where: { $0 == ")" || $0.isWhitespace }), letters[end] == ")",
+                  let end = bracket(close + 1, min(limit, close + 4096)),
                   let url = Fetcher.webLink(String(letters[(close + 2)..<end])) else { return nil }
             return ((i + 1)..<close, url, end + 1)
+        }
+        /// Where the one that opens here is closed. An address can have some of its own.
+        private func bracket(_ i: Int, _ limit: Int) -> Int? {
+            var depth = 0
+            for place in i..<limit {
+                switch letters[place] { case "(": depth += 1; case ")": depth -= 1; case let c where c.isWhitespace: return nil; default: break }
+                if depth == 0 { return place }
+            }
+            return nil
         }
     }
 
     /// Where in a text code stands, for whoever looks for something else in there.
     static func code(in text: String) -> [Range<String.Index>] {
         guard text.contains("`") else { return [] }
-        return text.matches(of: /(?s)```.*?(?:```|$)|`[^`\n]+`/).map(\.range)
+        return text.matches(of: /(?s)```.*?(?:```|$)|`[^`\n]+`/).map(\.range).filter { range in
+            range.lowerBound == text.startIndex || { !$0.isLetter && !$0.isNumber }(text[text.index(before: range.lowerBound)])
+        }
     }
 }
