@@ -73,12 +73,14 @@ public struct AssistantSessions: Hashable, Sendable {
     public var problem: String?
     /// How many folders with threads in them T3 Code couldn't be asked about.
     public var leftOut: Int
+    /// How many more there were than Verso asks about.
+    public var beyond: Int
     /// Where Verso has looked, to say so when there is nothing.
     public var places: [String]
     /// False while T3 Code hasn't answered yet.
     public var isComplete: Bool
-    public init(_ all: [AssistantSession] = [], problem: String? = nil, leftOut: Int = 0, places: [String] = [], isComplete: Bool = true) {
-        (self.all, self.problem, self.leftOut, self.places, self.isComplete) = (all, problem, leftOut, places, isComplete)
+    public init(_ all: [AssistantSession] = [], problem: String? = nil, leftOut: Int = 0, beyond: Int = 0, places: [String] = [], isComplete: Bool = true) {
+        (self.all, self.problem, self.leftOut, self.beyond, self.places, self.isComplete) = (all, problem, leftOut, beyond, places, isComplete)
     }
 
     /// More than anybody looks through, and no older than anybody remembers.
@@ -146,7 +148,7 @@ struct SessionFiles: Sendable {
 
     // MARK: Files
 
-    private struct File {
+    struct File {
         let url: URL, modified: Date, size: Int
         /// Codex compresses what nobody has used for a while.
         var isPacked: Bool { url.pathExtension == "zst" }
@@ -187,10 +189,12 @@ struct SessionFiles: Sendable {
 
     /// Goes through the last lines, the very last one first, and further back only as long as no date has turned up: one picture
     /// or long answer can fill the end of a file. What the first line has lost at its beginning is no JSON any more.
-    private func end(of file: File, _ take: (Line) -> (isDated: Bool, goesOn: Bool)) {
+    func end(of file: File, _ take: (Line) -> (isDated: Bool, goesOn: Bool)) {
         var isDated = false
         for size in Self.tails {
             for part in Self.read(file.url, from: file.size - size, count: size).split(separator: 0x0A).reversed() {
+                // The lid may close, or Verso end, in the middle of a long one.
+                guard !Task.isCancelled else { return }
                 guard let line = Self.line(part) else { continue }
                 let answer = take(line)
                 isDated = answer.isDated
@@ -201,7 +205,7 @@ struct SessionFiles: Sendable {
     }
 
     /// Goes through the first lines, and further in only as long as something is missing.
-    private func begin(of file: File, _ take: (Line) -> Bool) {
+    func begin(of file: File, _ take: (Line) -> Bool) {
         var done = 0
         for size in Self.ends {
             let data = Self.read(file.url, from: done, count: size - done)
@@ -209,7 +213,10 @@ struct SessionFiles: Sendable {
                 if file.size <= size { if let line = Self.line(data) { _ = take(line) }; return }
                 continue
             }
-            for part in data[...last].split(separator: 0x0A) { if let line = Self.line(part), !take(line) { return } }
+            for part in data[...last].split(separator: 0x0A) {
+                guard !Task.isCancelled else { return }
+                if let line = Self.line(part), !take(line) { return }
+            }
             done += data.distance(from: data.startIndex, to: last) + 1
             // The very last line may not have an end yet.
             if file.size <= size { if let line = Self.line(data[(last + 1)...]) { _ = take(line) }; return }
@@ -266,21 +273,24 @@ struct SessionFiles: Sendable {
             }
             isAnswered = isAnswered || Self.answers(line)
             guard let text = Self.said(line) else { return true }
-            isPerson = isPerson || Self.asks(line)
-            let words = Self.words(text)
-            if Self.isQuestion(words) { first = words; return false }
             command = command ?? Self.command(text)
-            return true
+            guard Self.asks(line) else { return true }
+            isPerson = true
+            first = Self.title(of: text)
+            return first == nil
         }
         if origin == "t3-code" { return .thread(begun ?? folder ?? "") }
         guard origin?.hasPrefix("sdk") != true else { return .nobody }
         let last = asked.map(Self.words) ?? ""
-        // `/exit` alone gets no answer. A command of somebody's own does.
-        guard isPerson || Self.isQuestion(last) || command != nil && isAnswered else { return .nobody }
+        // With a title and an answer there was something, even if nobody can tell any more what was typed.
+        let isNamed = title != nil || written != nil
+        // This one is written down the way it was typed. In a message, a `!` at the beginning is somebody's own.
+        let isLast = !last.hasPrefix("!") && Self.isAsked(last)
+        guard isPerson || isLast || isNamed && isAnswered else { return .nobody }
         // It looks for a session in the folder that this one is filed under. If none of them is that, it is where it began.
         let folders = [begun, moved, folder].compactMap { $0 }
         guard let home = folders.first(where: { Self.filed($0) == place }) ?? folders.first else { return .nobody }
-        let names = [title.map(Self.words), written.map(Self.words), first, command, Self.isQuestion(last) ? last : nil]
+        let names = [title.map(Self.words), written.map(Self.words), first, command, isLast ? last : nil]
         let name = names.compactMap { $0 }.first { !$0.isEmpty } ?? Self.untitled
         return .session(AssistantSession(.claude, id, title: name, folder: home, date: min(date ?? file.modified, now)))
     }
@@ -309,15 +319,38 @@ struct SessionFiles: Sendable {
     private static func asks(_ line: Line) -> Bool {
         guard let text = said(line) else { return false }
         let parts = (line["message"] as? Line)?["content"] as? [Line] ?? []
-        return isQuestion(words(text)) || parts.contains { $0["type"] as? String == "image" }
+        return isAsked(text) || parts.contains { $0["type"] as? String == "image" }
     }
+
+    /// Commands that tell Claude Code something about itself. Any other can be somebody's own, and those do work.
+    private static let builtIn: Set = [
+        "add-dir", "agents", "bug", "clear", "color", "compact", "config", "context", "copy", "cost", "desktop", "doctor", "effort", "exit", "export", "extra-usage", "fast", "feedback", "help", "hooks", "ide",
+        "keybindings", "login", "logout", "mcp", "memory", "mobile", "model", "new", "output-style", "permissions", "plugin", "privacy-settings", "quit", "release-notes", "reload-plugins", "remote-control", "rename", "reset",
+        "resume", "rewind", "sandbox", "settings", "skills", "stats", "status", "statusline", "tasks", "terminal-setup", "theme", "upgrade", "usage", "vim",
+    ]
+
+    /// Whether somebody has asked for something, whatever it looks like. That is not the same as having words for a title.
+    ///
+    /// Only the commands of the tool itself, a `!` command and an interruption are no question. The last two leave nothing here.
+    static func isAsked(_ text: String) -> Bool {
+        let name = text.firstMatch(of: /<command-name>\/?([^<\s]{1,80})/)?.output.1 ?? text.prefix(200).wholeMatch(of: /\s*\/([\w:\-]+)\s*/)?.output.1
+        if let name { return !builtIn.contains(String(name)) }
+        return title(of: text) != nil || text.contains("<pasted_content") || text.contains("[Pasted text #") || text.contains("[Image #")
+    }
+
+    /// The first words somebody typed. When all of them are in tags of their own, those from inside.
+    static func title(of text: String) -> String? {
+        for unwraps in [false, true] {
+            let words = words(text, unwraps: unwraps)
+            if !words.isEmpty { return words }
+        }
+        return nil
+    }
+
     /// What the tool itself says in place of an answer comes from no model.
     private static func answers(_ line: Line) -> Bool {
         line["type"] as? String == "assistant" && (line["message"] as? Line)?["model"] as? String != "<synthetic>"
     }
-
-    /// `/clear` tells the tool something, and `! ls` runs a command. Neither is a question.
-    static func isQuestion(_ words: String) -> Bool { !words.isEmpty && !words.hasPrefix("!") && words.wholeMatch(of: /\/[\w:\-]+/) == nil }
 
     // MARK: Codex
 
@@ -372,8 +405,7 @@ struct SessionFiles: Sendable {
                 return isPerson
             }
             guard let text = Self.typed(line["type"] as? String, what) else { return true }
-            let words = Self.words(text)
-            if Self.isQuestion(words) { first = words }
+            first = Self.title(of: text)
             return first == nil
         }
         if isThread { return .thread(folder) }
@@ -404,13 +436,18 @@ struct SessionFiles: Sendable {
     ]
 
     /// Only what somebody typed, on one line: without reminders of the system, commands and pasted blocks.
-    static func words(_ text: String) -> String {
+    static func words(_ text: String) -> String { words(text, unwraps: false) }
+
+    /// A block in tags of somebody's own is left out as well, unless `unwraps` is set. Then only its tags are.
+    private static func words(_ text: String, unwraps: Bool) -> String {
         var rest = text[...], words = ""
         // Codex puts what was attached above the question.
         if let request = rest.range(of: "## My request for Codex:") { rest = rest[request.upperBound...] }
         rest = rest.drop(while: \.isWhitespace)
+        // Names of wrappers without an end. There are few, so each is looked for once at most.
+        var endless: Set<Substring> = []
         // No title is longer, whatever comes after it.
-        while words.count < 400, let start = rest.firstIndex(of: "<") {
+        while words.count < 400, !Task.isCancelled, let start = rest.firstIndex(of: "<") {
             words += rest[..<start].prefix(400)
             rest = rest[start...]
             guard let tag = rest.prefixMatch(of: /<([A-Za-z][A-Za-z0-9]*(?:[\-_][A-Za-z0-9]+)+|INSTRUCTIONS|image)(?:\s[^<>]{0,300})?>/) else {
@@ -418,19 +455,27 @@ struct SessionFiles: Sendable {
                 rest = rest.dropFirst()
                 continue
             }
-            let isWrapper = wrappers.contains(String(tag.output.1)), end = rest.range(of: "</\(tag.output.1)>")
+            let name = tag.output.1, isWrapper = wrappers.contains(String(name))
+            var end: Range<Substring.Index>?
+            if isWrapper ? !endless.contains(name) : !unwraps {
+                // The end of somebody's own tag is near, or it is no block. A text can have a million of them.
+                let near = isWrapper ? nil : rest.utf8.index(rest.startIndex, offsetBy: 100_000, limitedBy: rest.endIndex)
+                end = rest.range(of: "</\(name)>", range: rest.startIndex..<(near ?? rest.endIndex))
+                if isWrapper, end == nil { endless.insert(name) }
+            }
             // Somebody's own words stay, but not a whole block of them.
-            if let end, isWrapper || rest[..<end.lowerBound].contains(where: \.isNewline) {
+            if let end, isWrapper || rest[..<end.lowerBound].utf8.contains(0x0A) {
                 rest = rest[end.upperBound...]
                 words += " "
             } else if isWrapper, words.allSatisfy(\.isWhitespace) {
                 return ""
             } else {
-                words += tag.output.0
+                words += unwraps ? " " : tag.output.0
                 rest = rest[tag.range.upperBound...]
             }
         }
         words += rest.prefix(400)
+        if unwraps { words.replace(/<\/[A-Za-z][\w\-]*>/, with: " ") }
         let plain = words.replacing(/\[(?:(?:Image|Pasted text) #\d+|Request interrupted by user)[^\]]*\]/, with: " ")
         return WatchJudge.clip(plain.split(whereSeparator: \.isWhitespace).joined(separator: " "), to: 160)
     }

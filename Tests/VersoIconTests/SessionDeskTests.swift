@@ -130,6 +130,57 @@ final class SessionDeskTests {
         desk.forget()
     }
 
+    /// The press of the round arrow is not lost when the lid closes right after it.
+    @Test func aLookByHandIsRepeatedAfterSleep() async throws {
+        let line = SlowLine(), desk = desk(line), today = Date.now
+        desk.lookDaily(now: today)
+        try await waitFor { line.looks == 1 }
+        line.say(.init([one(.claude, "c-1")]))
+        try await waitFor { !desk.isLooking && !desk.all.isEmpty }
+        desk.look(now: today)
+        try await waitFor { line.looks == 2 }
+        desk.sleep(); desk.wake(); desk.lookDaily(now: today)
+        try await waitFor { line.looks == 3 }
+        line.say(.init([one(.claude, "c-2")]))
+        try await waitFor { desk.all.map(\.session) == ["c-2"] && !desk.isLooking }
+        // With nothing under way there is nothing to repeat.
+        desk.sleep(); desk.wake(); desk.lookDaily(now: today)
+        try await idle()
+        #expect(line.looks == 3)
+    }
+
+    @Test func nothingMovesUnderThePointer() async throws {
+        let line = SlowLine(), desk = desk(line)
+        desk.isAimedAt = true
+        desk.look()
+        try await waitFor { line.looks == 1 }
+        line.say(.init([one(.claude, "c-1", ago: 50)], isComplete: false))
+        try await waitFor { desk.all.count == 1 }    // nobody can aim at an empty list
+        line.say(.init([one(.claude, "c-1", ago: 50), one(.t3code, "t-1", ago: 5)], problem: "T3 Code isn’t running.", leftOut: 2, beyond: 1))
+        try await waitFor { !desk.isLooking }
+        #expect(desk.all.map(\.session) == ["c-1"] && desk.problem == nil && desk.leftOut == 0 && desk.beyond == 0, "a line above or below would move them as well")
+        desk.isAimedAt = false
+        #expect(desk.all.map(\.session) == ["t-1", "c-1"] && desk.problem != nil && desk.leftOut == 2 && desk.beyond == 1, "all of it, once the pointer is somewhere else")
+        // Only the newest that waited counts, and none after it was switched off.
+        desk.isAimedAt = true
+        desk.look()
+        try await waitFor { line.looks == 2 }
+        line.say(.init([one(.claude, "c-2")], isComplete: false))
+        line.say(.init([one(.claude, "c-3")]))
+        try await waitFor { !desk.isLooking }
+        #expect(desk.all.map(\.session) == ["t-1", "c-1"])
+        desk.isAimedAt = false
+        #expect(desk.all.map(\.session) == ["c-3"], "\(desk.all.map(\.session))")
+        desk.isAimedAt = true
+        desk.look()
+        try await waitFor { line.looks == 3 }
+        line.say(.init([one(.claude, "c-4")]))
+        try await waitFor { !desk.isLooking }
+        desk.forget()
+        desk.isAimedAt = false
+        #expect(desk.all.isEmpty)
+    }
+
     @Test func leftoversForTheTerminalGo() async throws {
         let line = SlowLine(), desk = desk(line), files = FileManager.default
         desk.scripts = home.root.appending(path: "Terminal", directoryHint: .isDirectory)
@@ -156,7 +207,6 @@ struct OutsideTests {
         #expect(await !Outside.start(link))
     }
 
-    /// The two that are left belong to files that somebody else is changing right now, and need a click by hand.
     @Test func nobodyGoesAroundIt() throws {
         let sources = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../Sources/VersoUI").standardizedFileURL
         var around: Set<String> = []
@@ -164,6 +214,6 @@ struct OutsideTests {
             let text = try String(contentsOf: file, encoding: .utf8)
             if text.contains(/NSWorkspace\.shared\.(open|activateFileViewer|selectFile)/) { around.insert(file.lastPathComponent) }
         }
-        #expect(around.isSubset(of: ["WatchView.swift", "SettingsView.swift"]), "\(around)")
+        #expect(around.isEmpty, "\(around)")
     }
 }

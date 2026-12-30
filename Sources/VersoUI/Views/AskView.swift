@@ -10,7 +10,8 @@ struct AskView: View {
             if let chat = model.ask.chat { ChatPage(chat: chat, model: model).id(chat.id) } else { ChatList(model: model) }
         }
         .onChange(of: model.isOpen, initial: true) {
-            guard model.isOpen else { return }
+            // Nobody says that the pointer has left when the panel closes under it.
+            guard model.isOpen else { model.ask.sessions.isAimedAt = false; return }
             model.lookAround(); model.ask.markRead(); model.ask.lookForThreads()
         }
         .onChange(of: model.ask.open) { if model.ask.open == nil { model.ask.lookForThreads() } }
@@ -127,18 +128,24 @@ private struct SessionList: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(shown) { SessionRow(session: $0, model: model) }
-                        if desk.leftOut > 0 {
-                            Text("Threads from \(desk.leftOut == 1 ? "1 folder" : "\(desk.leftOut) folders") may be missing. T3 Code couldn’t say which project they belong to.")
-                                .font(Theme.small).foregroundStyle(Theme.ink3).fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Theme.gutter).padding(.top, 8)
-                        }
+                        if desk.leftOut > 0 { note("Threads from \(folders(desk.leftOut)) may be missing. T3 Code couldn’t say which project they belong to.") }
+                        if desk.beyond > 0 { note("I ask about \(AssistantTools.others) projects besides those you chose. Threads from \(folders(desk.beyond)) are left out. Choose their projects under Chats, T3 Code.") }
                     }
                     .padding(.bottom, 48)
                 }
+                .onHover { desk.isAimedAt = $0 }
+                .onDisappear { desk.isAimedAt = false }
             }
         }
         // Whatever comes next takes the rest of the page, so nothing jumps while somebody types.
         .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private func folders(_ count: Int) -> String { count == 1 ? "1 folder" : "\(count) folders" }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(Theme.small).foregroundStyle(Theme.ink3).fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Theme.gutter).padding(.top, 8)
     }
 
     private var filters: some View {

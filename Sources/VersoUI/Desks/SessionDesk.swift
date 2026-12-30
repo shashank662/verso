@@ -16,12 +16,23 @@ final class SessionDesk {
     private(set) var problem: String?
     /// How many folders T3 Code couldn't place, and where Verso has looked.
     private(set) var leftOut = 0
+    /// How many folders were more than Verso asks about.
+    private(set) var beyond = 0
     private(set) var places: [String] = []
     private(set) var isLooking = false
     /// Whether the page shows them instead of Verso's own chats.
     ///
     /// Right after somebody has signed in, T3 Code may not be running yet. Then a click on the page asks it again.
     var isShown = false { didSet { if isShown, !oldValue, !hasLooked || problem != nil { look() } } }
+    /// Whether the pointer is over the list. Somebody may be about to click, so nothing moves until it has left.
+    @ObservationIgnored var isAimedAt = false {
+        didSet {
+            guard !isAimedAt, let found = waiting else { return }
+            waiting = nil
+            take(found)
+        }
+    }
+    @ObservationIgnored private var waiting: AssistantSessions?
     var text = ""
     /// Only those of one app. nil is all of them.
     var app: Assistant?
@@ -67,6 +78,8 @@ final class SessionDesk {
     /// was being looked up is looked up again after waking.
     func sleep() {
         isAsleep = true
+        // Also one that somebody has asked for, on a day that already had its own.
+        if looking != nil { lookedOn = nil }
         looking?.cancel()
         (isLooking, looking) = (false, nil)
     }
@@ -91,6 +104,8 @@ final class SessionDesk {
     }
 
     private func take(_ found: AssistantSessions) {
+        // The newest one holds everything that came before it.
+        if isAimedAt, !all.isEmpty { waiting = found; return }
         var new = found.all
         // Until T3 Code has answered for all of them, the threads from before are still the best there is.
         if !found.isComplete || found.problem != nil {
@@ -99,7 +114,7 @@ final class SessionDesk {
         }
         all = AssistantSessions.sorted(new, now: .now)
         if !found.places.isEmpty { places = found.places }
-        if found.isComplete { (problem, leftOut) = (found.problem, found.leftOut) }
+        if found.isComplete { (problem, leftOut, beyond) = (found.problem, found.leftOut, found.beyond) }
         if let app, !apps.contains(app) { self.app = nil }
     }
 
@@ -125,8 +140,8 @@ final class SessionDesk {
     /// Switched off, or Verso is about to end.
     func forget() {
         looking?.cancel()
-        (all, problem, leftOut, isLooking, hasLooked, lookedOn, looking) = ([], nil, 0, false, false, nil, nil)
-        (text, app, isShown) = ("", nil, false)
+        (all, problem, leftOut, beyond, isLooking, hasLooked, lookedOn, looking) = ([], nil, 0, 0, false, false, nil, nil)
+        (text, app, isShown, waiting) = ("", nil, false, nil)
     }
 }
 
