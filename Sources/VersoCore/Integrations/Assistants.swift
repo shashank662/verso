@@ -740,12 +740,12 @@ public final class AssistantTools: AssistantLine {
         // What comes after this changes nothing any more.
         let state = threads.state.withLock { $0 }
         all += state.all
-        return AssistantSessions(AssistantSessions.sorted(all, now: .now), problem: isInTime ? state.problem : Self.tooSlow, leftOut: state.leftOut, beyond: state.beyond, places: files.places + [Assistant.t3code.title])
+        return AssistantSessions(AssistantSessions.sorted(all, now: .now), problem: isInTime ? state.problem : Self.tooSlow, leftOut: state.leftOut, beyond: state.beyond, silent: state.silent, places: files.places + [Assistant.t3code.title])
     }
 
     /// The threads that have been found so far.
     private final class Gathering: Sendable {
-        struct State { var all: [AssistantSession] = [], problem: String?, leftOut = 0, beyond = 0 }
+        struct State { var all: [AssistantSession] = [], problem: String?, leftOut = 0, beyond = 0, silent: [String] = [] }
         let state = Mutex(State())
     }
 
@@ -756,7 +756,7 @@ public final class AssistantTools: AssistantLine {
         for (folder, isChosen) in chosen.map({ ($0, true) }) + found.map({ ($0, false) }) {
             guard !Task.isCancelled else { return }
             guard let names = await names(of: folder) else {
-                threads.state.withLock { $0.problem = "The folder “\(URL(filePath: folder).lastPathComponent)” doesn’t answer, so its threads are missing." }
+                threads.state.withLock { $0.silent.append(folder) }
                 continue
             }
             // It is gone, or T3 Code has answered for it under another name.
@@ -790,17 +790,24 @@ public final class AssistantTools: AssistantLine {
         }
     }
 
-    /// The folders that are being looked at right now, by anybody.
-    private let busyFolders = Mutex<Set<String>>([])
+    /// The folders that are being looked at right now, by anybody, and since when.
+    private let busyFolders = Mutex<[String: ContinuousClock.Instant]>([:])
     /// What T3 Code may know a folder as. nil when it doesn't answer, such as one on a server that is gone.
     ///
     /// That blocks for as long as it likes, so it gets a thread that nobody waits for, and never a second one for the same folder.
     private func names(of folder: String) async -> [String]? {
-        guard busyFolders.withLock({ $0.insert(folder).inserted }) else { return nil }
+        // A look that was called off may still be at it. That one gets its time as well.
+        while let since = busyFolders.withLock({ busy in
+            defer { if busy[folder] == nil { busy[folder] = .now } }
+            return busy[folder]
+        }) {
+            guard since.duration(to: .now) < folderLimit, !Task.isCancelled else { return nil }
+            try? await Task.sleep(for: min(folderLimit / 20, .milliseconds(50)))
+        }
         let (answers, mouth) = AsyncStream.makeStream(of: [String]?.self)
         DispatchQueue.global(qos: .utility).async { [self] in
             let names = projects(folder)
-            _ = busyFolders.withLock { $0.remove(folder) }
+            busyFolders.withLock { $0[folder] = nil }
             mouth.yield(names)
         }
         let clock = Task.detached { [folderLimit] in try? await Task.sleep(for: folderLimit); mouth.yield(nil) }

@@ -99,7 +99,7 @@ private struct PlaceSwitch: View {
             PageSwitch(pages: [("Chats", 0, false), ("On this Mac", sessions.all.count, false)], selected: sessions.isShown ? 1 : 0) { sessions.isShown = $0 == 1 }
             Spacer()
             if sessions.isShown {
-                if sessions.isWaiting, !sessions.isLooking { Text("New ones are ready").font(Theme.small).foregroundStyle(Theme.ink2).lineLimit(1).help("They come once the pointer leaves the list.") }
+                if sessions.isWaiting, !sessions.isLooking { Text("The list has changed").font(Theme.small).foregroundStyle(Theme.ink2).lineLimit(1).help("You see it once the pointer leaves the list.") }
                 if sessions.isLooking { ProgressView().controlSize(.small).frame(width: 26, height: 26).accessibilityLabel("Looking for sessions") }
                 else { IconButton(symbol: "arrow.clockwise", name: "Look again") { sessions.look() } }
             }
@@ -116,8 +116,8 @@ private struct SessionList: View {
         let shown = desk.shown
         VStack(spacing: 0) {
             if !desk.all.isEmpty { filters.padding(.horizontal, Theme.gutter).padding(.bottom, 6) }
-            if let problem = desk.problem {
-                Text(problem).font(Theme.small).foregroundStyle(Theme.warn).fixedSize(horizontal: false, vertical: true)
+            if let warning = desk.warning {
+                Text(warning).font(Theme.small).foregroundStyle(Theme.warn).fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Theme.gutter).padding(.bottom, 6)
             }
             if desk.all.isEmpty {

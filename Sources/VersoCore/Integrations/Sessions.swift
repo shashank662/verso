@@ -75,12 +75,14 @@ public struct AssistantSessions: Hashable, Sendable {
     public var leftOut: Int
     /// How many more there were than Verso asks about.
     public var beyond: Int
+    /// The folders that didn't answer, such as those on a server that is gone.
+    public var silent: [String]
     /// Where Verso has looked, to say so when there is nothing.
     public var places: [String]
     /// False while T3 Code hasn't answered yet.
     public var isComplete: Bool
-    public init(_ all: [AssistantSession] = [], problem: String? = nil, leftOut: Int = 0, beyond: Int = 0, places: [String] = [], isComplete: Bool = true) {
-        (self.all, self.problem, self.leftOut, self.beyond, self.places, self.isComplete) = (all, problem, leftOut, beyond, places, isComplete)
+    public init(_ all: [AssistantSession] = [], problem: String? = nil, leftOut: Int = 0, beyond: Int = 0, silent: [String] = [], places: [String] = [], isComplete: Bool = true) {
+        (self.all, self.problem, self.leftOut, self.beyond, self.silent, self.places, self.isComplete) = (all, problem, leftOut, beyond, silent, places, isComplete)
     }
 
     /// More than anybody looks through, and no older than anybody remembers.
@@ -295,11 +297,14 @@ struct SessionFiles: Sendable {
         let folders = [begun, moved, folder].compactMap { $0 }
         guard let home = folders.first(where: { Self.filed($0) == place }) ?? folders.first else { return .nobody }
         let names = [title.map(Self.words), written.map(Self.words), first, command, isLast ? last : nil]
-        let name = names.compactMap { $0 }.first { !$0.isEmpty } ?? Self.untitled
+        let name = names.compactMap { $0 }.first { !$0.isEmpty && !Self.hidesSecret($0) } ?? Self.untitled
         return .session(AssistantSession(.claude, id, title: name, folder: home, date: min(date ?? file.modified, now)))
     }
 
     static let untitled = "Without a title"
+
+    /// What stands in tags on one line is still a title, unless it looks like a key.
+    private static func hidesSecret(_ title: String) -> Bool { title.hasPrefix("<") && AssistantTools.redacted(title) != title }
 
     /// The name Claude Code gives to the folder with the sessions of a project.
     static func filed(_ folder: String) -> String {
@@ -334,15 +339,16 @@ struct SessionFiles: Sendable {
     ]
 
     private static func commandName(_ text: String) -> Substring? {
-        text.firstMatch(of: /<command-name>\/?([^<\s]{1,80})/)?.output.1 ?? text.prefix(200).wholeMatch(of: /\s*\/([\w:\-]+)\s*/)?.output.1
+        text.prefixMatch(of: /\s*(?:<command-message>[^<]{0,200}<\/command-message>\s*)?<command-name>\/?([^<\s]{1,80})/)?.output.1 ?? text.prefix(200).wholeMatch(of: /\s*\/([\w:\-]+)\s*/)?.output.1
     }
     private static func isOwnCommand(_ text: String) -> Bool { commandName(text).map { !builtIn.contains(String($0)) } ?? false }
 
     /// Whether somebody has asked for something in words, whatever they look like. That is not the same as having words for a title.
     ///
-    /// Commands, also those with a `!`, and an interruption are no question. The last two leave nothing here.
+    /// Commands, also those with a `!`, and an interruption are no question. The last two leave nothing here. What stands behind
+    /// somebody's own command is one.
     static func isAsked(_ text: String) -> Bool {
-        guard commandName(text) == nil else { return false }
+        if commandName(text) != nil { return isOwnCommand(text) && text.contains(/<command-args>\s*[^<\s]/) }
         return !words(text, unwraps: true).isEmpty || text.contains("<pasted_content") || text.contains("[Pasted text #") || text.contains("[Image #")
     }
 
@@ -392,7 +398,7 @@ struct SessionFiles: Sendable {
     }
 
     private func readCodex(_ file: File, _ names: [String: Name], now: Date) -> Reading {
-        var id: String?, folder = "", isThread = false, isPerson = true, first: String?
+        var id: String?, folder = "", isThread = false, isPerson = true, isAsked = false, first: String?
         begin(of: file) { line in
             guard let what = line["payload"] as? Line else { return true }
             if id == nil {
@@ -407,13 +413,15 @@ struct SessionFiles: Sendable {
                 return isPerson
             }
             guard let text = Self.typed(line["type"] as? String, what) else { return true }
+            // The other lines can also hold what a tool has put in front of the question.
+            isAsked = isAsked || line["type"] as? String == "event_msg" && Self.isAsked(text)
             first = Self.title(of: text)
             return first == nil
         }
         if isThread { return .thread(folder) }
         guard isPerson, let id else { return .nobody }
         // It names a thread after the first question, so one with a name has had one.
-        guard let name = [names[id].map { Self.words($0.title) }, first].compactMap({ $0 }).first(where: { !$0.isEmpty }) else { return .nobody }
+        guard let name = [names[id].map { Self.words($0.title) }, first].compactMap({ $0 }).first(where: { !$0.isEmpty && !Self.hidesSecret($0) }) ?? (isAsked ? Self.untitled : nil) else { return .nobody }
         var date: Date?
         end(of: file) { line in
             date = Self.date(line["timestamp"])
@@ -484,7 +492,7 @@ struct SessionFiles: Sendable {
 
     /// `/review the login`, for when nothing else was ever typed.
     private static func command(_ text: String) -> String? {
-        guard let name = text.firstMatch(of: /<command-name>([^<]{1,80})<\/command-name>/) else { return nil }
+        guard let name = text.firstMatch(of: /<command-name>([^<]{1,80})<\/command-name>/) else { return commandName(text).map { "/\($0)" } }
         let more = text.firstMatch(of: /<command-args>([^<]{1,200})/)
         return words("\(name.output.1) \(more?.output.1 ?? "")")
     }

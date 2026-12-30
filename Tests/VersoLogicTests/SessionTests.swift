@@ -118,6 +118,39 @@ final class SessionTests {
         #expect(Set(look().map(\.title)) == ["Try it now", SessionFiles.untitled], "\(look().map(\.title))")
     }
 
+    @Test func aKeyInTagsOnOneLineIsNoTitle() throws {
+        let key = "sk4made9up7Q2x8Lm3Np5Rt6"
+        for text in ["<api-key>\(key)</api-key>", "<api-key>\(key)", "<key>\(key)</key>"] {
+            try addClaude([user(text), answer()])
+            try addClaude([user("<api-key>\n\(key)\n</api-key>"), answer(), json(["type": "last-prompt", "lastPrompt": text])])
+        }
+        #expect(look().map(\.title) == Array(repeating: SessionFiles.untitled, count: 6), "\(look().map(\.title))")
+    }
+
+    @Test func codexWithoutWordsForATitle() throws {
+        for text in ["<bug-report>\nThe pond leaks\n</bug-report>", "[Image #1]"] { try addCodex([typed(text), json(["type": "event_msg", "payload": ["type": "user_message", "message": text]])]) }
+        // Only a tool has put something there.
+        try addCodex([typed("<recommended_plugins>\nHere is a list.\n</recommended_plugins>")])
+        #expect(look().map(\.title) == [SessionFiles.untitled, SessionFiles.untitled], "\(look().map(\.title))")
+    }
+
+    @Test func wordsAroundACommandCount() throws {
+        try addClaude([user("why does <command-name>/clear</command-name> stand in my log?"), answer()])
+        try addClaude([user("<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>the gate squeaks</command-args>")])
+        try addClaude([user("/etc"), answer()])
+        try addClaude([user("<command-name>/model</command-name>\n<command-args>opus</command-args>")])
+        #expect(look().map(\.title).sorted() == ["/etc", "/review the gate squeaks", "why does stand in my log?"], "\(look().map(\.title))")
+    }
+
+    @Test func twoLooksAtOneFolder() async throws {
+        let tools = try t3("echo '[\(thread("t-1"))]'") { folder in Thread.sleep(forTimeInterval: 0.4); return [folder] }
+        let first = Task { for await _ in tools.sessions(in: ["/shop"]) {} }
+        try await Task.sleep(for: .milliseconds(100))
+        first.cancel()
+        let found = await last(tools, ["/shop"])
+        #expect(found.silent.isEmpty && found.all.count == 1, "\(found)")
+    }
+
     /// A slip, or a command of the tool that Verso doesn't know, and nothing came of it.
     @Test func aCommandCountsWithAnAnswer() throws {
         for name in ["voice", "exot", "tidy-up"] {
@@ -484,7 +517,7 @@ final class SessionTests {
         }
         for _ in 0..<2 {
             let found = await last(tools, ["/one", "/Volumes/gone", "/two"])
-            #expect(found.isComplete && found.problem?.contains("“gone” doesn’t answer") == true, "\(found)")
+            #expect(found.isComplete && found.problem == nil && found.silent == ["/Volumes/gone"], "\(found)")
         }
         #expect(asked() == ["/one", "/two", "/one", "/two"] && looks.withLock { $0 } == 1, "and nobody waits at the same door twice: \(asked())")
     }

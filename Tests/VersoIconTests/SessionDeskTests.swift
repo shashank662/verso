@@ -189,6 +189,21 @@ final class SessionDeskTests {
         #expect(desk.all.isEmpty)
     }
 
+    @Test func onlyASilentFolderKeepsItsThreads() async throws {
+        let line = SlowLine(), desk = desk(line)
+        var here = one(.t3code, "here", ago: 5), there = one(.t3code, "there", ago: 9)
+        (here.folder, there.folder) = ("/a/here", "/Volumes/there")
+        desk.look()
+        try await waitFor { line.looks == 1 }
+        line.say(.init([here, there]))
+        try await waitFor { !desk.isLooking }
+        desk.look()
+        try await waitFor { line.looks == 2 }
+        line.say(.init([], silent: ["/Volumes/there"]))
+        try await waitFor { !desk.isLooking }
+        #expect(desk.all.map(\.session) == ["there"] && desk.warning?.contains("“there” doesn’t answer") == true, "the other one was put away")
+    }
+
     @Test func leftoversForTheTerminalGo() async throws {
         let line = SlowLine(), desk = desk(line), files = FileManager.default
         desk.scripts = home.root.appending(path: "Terminal", directoryHint: .isDirectory)

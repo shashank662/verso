@@ -18,6 +18,8 @@ final class SessionDesk {
     private(set) var leftOut = 0
     /// How many folders were more than Verso asks about.
     private(set) var beyond = 0
+    /// The folders that didn't answer.
+    private(set) var silent: [String] = []
     private(set) var places: [String] = []
     private(set) var isLooking = false
     /// Whether the page shows them instead of Verso's own chats.
@@ -54,6 +56,13 @@ final class SessionDesk {
 
     static let sources: [Assistant] = [.claude, .chatgpt, .t3code]
     var isOn: Bool { prefs.isOn(.ask) && prefs.findsSessions }
+
+    /// What to say above the list.
+    var warning: String? {
+        if let problem { return problem }
+        guard let first = silent.first else { return nil }
+        return silent.count == 1 ? "The folder “\(URL(filePath: first).lastPathComponent)” doesn’t answer, so its threads may be missing." : "\(silent.count) folders don’t answer, so their threads may be missing."
+    }
 
     /// The apps there is something from.
     var apps: [Assistant] { Self.sources.filter { who in all.contains { $0.assistant == who } } }
@@ -108,20 +117,18 @@ final class SessionDesk {
     private func take(_ found: AssistantSessions) {
         var new = found.all
         // Until T3 Code has answered for all of them, the threads from before are still the best there is.
-        if !found.isComplete || found.problem != nil {
-            let here = Set(new.map(\.id))
-            new += all.filter { $0.assistant == .t3code && !here.contains($0.id) }
-        }
+        let here = Set(new.map(\.id)), isPart = !found.isComplete || found.problem != nil
+        new += all.filter { $0.assistant == .t3code && !here.contains($0.id) && (isPart || found.silent.contains($0.folder)) }
         new = AssistantSessions.sorted(new, now: .now)
         // The newest one holds everything that came before it.
-        if isAimedAt, !all.isEmpty, new.map(\.id) != all.map(\.id) || found.isComplete && found.problem != problem {
+        if isAimedAt, !all.isEmpty, new.map(\.id) != all.map(\.id) || found.isComplete && (found.problem != problem || found.silent != silent) {
             (waiting, isWaiting) = (found, true)
             return
         }
         (waiting, isWaiting) = (nil, false)
         all = new
         if !found.places.isEmpty { places = found.places }
-        if found.isComplete { (problem, leftOut, beyond) = (found.problem, found.leftOut, found.beyond) }
+        if found.isComplete { (problem, leftOut, beyond, silent) = (found.problem, found.leftOut, found.beyond, found.silent) }
         if let app, !apps.contains(app) { self.app = nil }
     }
 
@@ -147,7 +154,7 @@ final class SessionDesk {
     /// Switched off, or Verso is about to end.
     func forget() {
         looking?.cancel()
-        (all, problem, leftOut, beyond, isLooking, hasLooked, lookedOn, looking) = ([], nil, 0, 0, false, false, nil, nil)
+        (all, problem, leftOut, beyond, silent, isLooking, hasLooked, lookedOn, looking) = ([], nil, 0, 0, [], false, false, nil, nil)
         (text, app, isShown, waiting, isWaiting) = ("", nil, false, nil, false)
     }
 }
