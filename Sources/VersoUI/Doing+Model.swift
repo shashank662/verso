@@ -51,8 +51,7 @@ extension AppModel {
 
     var doingPlaces: (all: [Project], here: Int)? { doing.places(stock, line: doingChoice) }
     func chooseDoingPlace(_ project: Int) {
-        doing.choose(place: project, stock)
-        chooseFirst()
+        if let line = doing.choose(place: project, stock, line: doingChoice) { choose(line: line) } else { chooseFirst() }
     }
 
     func emptyBlank() -> Bool {
@@ -161,7 +160,7 @@ extension AppModel {
             (item, name) = (.idea(id), quoted(parsed.title))
         }
         let place = store.projects.count > 1 ? store.projects.first { $0.id == project && kind == .task }?.name : nil
-        say("\(name) added\(place.map { " to " + $0 } ?? "")") { [store] in store.delete(item) }
+        say("\(name) added\(place.map { " to " + WatchJudge.clip($0, to: 24) } ?? "")") { [store] in store.delete(item) }
     }
 
     private func isThere(_ target: Doing.Target) -> Bool {

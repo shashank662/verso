@@ -65,12 +65,15 @@ struct DoingView: View {
         if let places = model.doingPlaces {
             HStack(spacing: 8) {
                 Text("Task in").font(Theme.small).foregroundStyle(Theme.ink2)
-                ScrollView(.horizontal) {
-                    HStack(spacing: FilterChip.gap) {
-                        ForEach(places.all) { project in FilterChip(title: project.name.cut(to: 24), isOn: project.id == places.here) { model.chooseDoingPlace(project.id) } }
+                ScrollViewReader { row in
+                    ScrollView(.horizontal) {
+                        HStack(spacing: FilterChip.gap) {
+                            ForEach(places.all) { project in FilterChip(title: project.name.cut(to: 24), isOn: project.id == places.here) { model.chooseDoingPlace(project.id) }.help(project.name) }
+                        }
                     }
+                    .scrollIndicators(.never)
+                    .onChange(of: places.here) { row.scrollTo(places.here) }
                 }
-                .scrollIndicators(.never)
             }
             .padding(.leading, 9).frame(height: 28)
         }

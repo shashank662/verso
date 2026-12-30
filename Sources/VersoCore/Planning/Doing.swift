@@ -181,7 +181,8 @@ public struct Doing: Equatable, Sendable {
         if saidMark, typed == "done" || typed.count > 1 && "as done".hasPrefix(typed) { return [Suggestion(title: Verb.done.title, detail: Verb.done.hint, effect: .verb(.done))] }
         let items = items(text, stock), whole = whole(stock)
         guard !typed.isEmpty else { return items.map(\.line) }
-        if verb?.hasGoal == false { return (items + (Self.placed(text, stock).map { self.items($0.words, stock, in: $0.project.id) } ?? [])).map(\.line) }
+        // "delete login in work" is about Work first, unless that is a whole title. Then the titles that go on like this, and nothing else.
+        if verb?.hasGoal == false, let (words, project) = Self.placed(text, stock) { return (items.filter(\.isFull) + self.items(words, stock, in: project.id) + items.filter { $0.isStart && !$0.isFull }).map(\.line) }
         return items.filter(\.isFull).map(\.line) + whole.sure + items.filter { !$0.isFull }.map(\.line) + whole.others
     }
 
@@ -189,6 +190,11 @@ public struct Doing: Equatable, Sendable {
 
     /// Where a new task goes: to the project on the page, unless another one was chosen.
     private var chosen: Int?
+    /// The name of the project something is in, when there are several.
+    private func place(of target: Target, _ stock: Stock) -> String? {
+        guard stock.projects.count > 1, case .issue(let id) = target, let project = stock.issues.first(where: { $0.id == id })?.projectID else { return nil }
+        return stock.projects.first { $0.id == project }.map { WatchJudge.clip($0.name, to: 18) }
+    }
     private func place(_ stock: Stock) -> Project? { stock.projects.first { $0.id == chosen } ?? stock.projects.first }
 
     /// The projects to choose from while a task may be what is being added, and the one it goes to with this line.
@@ -198,10 +204,12 @@ public struct Doing: Equatable, Sendable {
         return (stock.projects, here.id)
     }
 
-    /// Whatever the words said about another one no longer counts.
-    public mutating func choose(place: Int, _ stock: Stock) {
+    /// Clicked, which counts more than what the words say. Their "in work" goes if the highlighted line took it for a project, and stays
+    /// if it is part of a title. Returns the line for that project.
+    public mutating func choose(place: Int, _ stock: Stock, line: Effect?) -> Effect? {
+        if case .act(.add(.task, let words, _)) = line, let found = Self.placed(text, stock), !Self.plain(text).hasSuffix(Self.plain(words)) { text = found.words }
         chosen = place
-        if let words = Self.placed(text, stock)?.words { text = words }
+        return suggestions(stock).first { if case .act(.add(.task, _, place)) = $0.effect { true } else { false } }?.effect
     }
 
     /// The same words as each thing they can become. What is said outright comes first: "add task buy milk", "add call anna at 5".
@@ -214,11 +222,13 @@ public struct Doing: Equatable, Sendable {
         func places(_ kind: Kind, _ words: String) -> [Suggestion] {
             guard kind == .task else { return [addition(kind, words, stock)] }
             let named = Self.placed(words, stock).map { [addition(kind, $0.words, stock, $0.project)] } ?? []
-            return named + [addition(kind, words, stock, place(stock))]
+            let usual = [addition(kind, words, stock, place(stock))]
+            return chosen == nil ? named + usual : usual + named
         }
         var lines: [Suggestion] = []
         if let (kind, words) = Self.named(text), stock.kinds.contains(kind) { lines += words.isEmpty ? [choice(kind)] : places(kind, words) }
-        else if stock.kinds.contains(.task) { lines += places(.task, text).dropLast() }
+        // A project is a reason for a task, also with a time. But whoever says "remind me" means it.
+        else if stock.kinds.contains(.task), !Self.plain(text).hasPrefix("remind"), chosen != nil || Self.placed(text, stock) != nil { lines += places(.task, text) }
         let isReminder = Self.plain(text).hasPrefix("remind") || Self.read(.reminder, text, now: stock.now, stock.calendar).due?.hasTime == true
         for kind in stock.kinds.filter({ $0 == .reminder && isReminder }) + stock.kinds.filter({ $0 != .reminder || !isReminder }) {
             let line = addition(kind, text, stock, kind == .task ? place(stock) : nil)
@@ -240,7 +250,7 @@ public struct Doing: Equatable, Sendable {
     private func addition(_ kind: Kind, _ words: String, _ stock: Stock, _ project: Project? = nil) -> Suggestion {
         let parsed = Self.read(kind, words, now: stock.now, stock.calendar, people: stock.people)
         var facts = [kind == .task ? parsed.kind.label : kind.title]
-        if let project { facts.append(project.name) }
+        if let project { facts.append(WatchJudge.clip(project.name, to: 18)) }
         if let due = parsed.due { facts.append(due.label(now: stock.now, calendar: stock.calendar)) } else if kind == .reminder { facts.append("no date") }
         if parsed.repeats != .never { facts.append(parsed.repeats.label) }
         if parsed.priority != .medium { facts.append(parsed.priority.label) }
@@ -349,7 +359,7 @@ public struct Doing: Equatable, Sendable {
         return best.map { rank, _, entry in
             let detail = switch entry.target {
             // The number says which project it is only to somebody who knows them all.
-            case .issue(let id): ([issues[id]?.key ?? ""] + stock.projects.filter { stock.projects.count > 1 && $0.id == issues[id]?.projectID }.map(\.name) + [column(of: id, stock)?.name ?? ""]).joined(separator: " · ")
+            case .issue(let id): [issues[id]?.key, place(of: entry.target, stock), column(of: id, stock)?.name].compactMap { $0 }.joined(separator: " · ")
             case .reminder(let id): reminders[id]?.due.map { "Reminder · \($0.label(now: stock.now, calendar: stock.calendar))" } ?? "Reminder"
             case .idea: "Idea"
             }
@@ -400,7 +410,7 @@ public struct Doing: Equatable, Sendable {
                     isKnown = true
                     fitting.removeAll { !Self.leads($0, to: own) }
                 }
-                lines += fitting.prefix(1).map { Suggestion(title: item.line.title, detail: "→ \($0.title)", effect: $0.effect) }
+                lines += fitting.prefix(1).map { Suggestion(title: item.line.title, detail: "→ \($0.title)" + (place(of: target, stock).map { " · " + $0 } ?? ""), effect: $0.effect) }
             }
             // Without the "to" it can just as well be a title that goes on like this.
             if way.isName, way.isLinked || way.isFull { sure += lines } else { others += lines }

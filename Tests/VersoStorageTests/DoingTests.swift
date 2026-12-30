@@ -152,7 +152,8 @@ final class DoingTests: HomeTest {
         var (doing, found) = line("add buy oats")
         #expect(found.map(\.effect) == [.act(.add(.task, "buy oats", project: home.id)), .act(.add(.reminder, "buy oats", project: nil)), .act(.add(.idea, "buy oats", project: nil))], "one line for a task, in the project on the page")
         #expect(found[0].detail == "Task · \(home.name)" && doing.places(stock, line: found[0].effect)?.here == home.id && doing.places(stock, line: nil)?.all.count == 3)
-        doing.choose(place: work.id, stock)
+        var next = doing.choose(place: work.id, stock, line: found[0].effect)
+        #expect(next == .act(.add(.task, "buy oats", project: work.id)))
         #expect(doing.suggestions(stock)[0].effect == .act(.add(.task, "buy oats", project: work.id)) && doing.text == "buy oats")
         // Named in the words. The title can also be all of them.
         for words in ["add buy oats in work", "add task buy oats in WORK", "add a task to buy oats in work "] {
@@ -160,11 +161,23 @@ final class DoingTests: HomeTest {
             #expect(found[0].effect == .act(.add(.task, "buy oats", project: work.id)) && doing.places(stock, line: found[0].effect)?.here == work.id, "\(words)")
             #expect(found.contains { $0.detail == "Task · \(home.name)" && $0.title.lowercased().contains("in work") }, "\(words)")
         }
-        doing.choose(place: side.id, stock)
+        next = doing.choose(place: side.id, stock, line: found[0].effect)
+        #expect(next == .act(.add(.task, "buy oats", project: side.id)))
         #expect(doing.text == "a task to buy oats" && doing.suggestions(stock)[0].effect == .act(.add(.task, "buy oats", project: side.id)), "\(doing.text)")
         (_, found) = line("add buy oats in wor")
         #expect(found[0].effect == .act(.add(.task, "buy oats in wor", project: home.id)), "not before the name is complete")
         #expect(line("add in work").1[0].effect == .act(.add(.task, "in work", project: home.id)))
+        // A click makes it a task there, whatever came first before.
+        (doing, found) = line("add call mom tomorrow at 5pm")
+        #expect(doing.choose(place: work.id, stock, line: found[0].effect) == .act(.add(.task, "call mom tomorrow at 5pm", project: work.id)))
+        // It leaves a title alone that was chosen as it is, and counts more than any name in the words.
+        (doing, found) = line("add oats in work")
+        #expect(doing.choose(place: side.id, stock, line: .act(.add(.task, "oats in work", project: home.id))) == .act(.add(.task, "oats in work", project: side.id)) && doing.text == "oats in work")
+        (doing, found) = line("add check in work in network")
+        #expect(doing.choose(place: home.id, stock, line: found[0].effect) == .act(.add(.task, "check in work", project: home.id)) && doing.suggestions(stock)[0].detail == "Task · \(home.name)")
+        // A project is a reason for a task, but not when somebody wants to be reminded.
+        #expect(line("add call mom tomorrow at 5pm in work").1[0].effect == .act(.add(.task, "call mom tomorrow at 5pm", project: work.id)))
+        #expect(line("add remind me to call mom in work").1[0].detail.hasPrefix("Reminder"))
         // Nothing to ask with one project, or for an idea.
         (doing, _) = line("add ")
         _ = doing.choose(.init(title: "", detail: "", effect: .kind(.idea)))
@@ -190,7 +203,14 @@ final class DoingTests: HomeTest {
             let both = found("delete login tests")
             #expect(both.count == 2 && (both[0].effect == .act(.delete(.issue(other)))) == isFirst && both.allSatisfy { line in projects.contains { line.detail.contains($0.name) } }, "the one on the page first, and each says where it is")
         }
-        #expect(found("delete login tests in work").map(\.effect) == [.act(.delete(.issue(other)))] && found("done login in work").map(\.effect) == [.act(.finish(.issue(other)))])
+        store.addIdea("login in workshop")
+        _ = store.addIssue(title: "Login page workflow", project: home.id)
+        let named = Doing.Stock(issues: store.issues, columns: store.columns, reminders: store.reminders, ideas: store.ideas, now: now, calendar: store.calendar) { _ in [] }
+        (stock, stock.projects) = (named, [home, work])
+        let there = found("delete login in work").map(\.title)
+        #expect(there == ["Login tests", "login in workshop"] && found("delete login in workshop").map(\.title) == ["login in workshop"], "\(there)")
+        #expect(found("move login tests to done").map(\.detail).sorted() == ["→ Done · \(home.name)", "→ Done · Work"].sorted())
+        #expect(found("delete login tests in work").map(\.effect) == [.act(.delete(.issue(other)))] && found("done login in work").first?.effect == .act(.finish(.issue(other))))
     }
 
     @Test func onlyWhatThereIsAPageFor() throws {

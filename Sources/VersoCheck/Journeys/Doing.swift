@@ -155,6 +155,11 @@ extension Drive {
         expect(model.doingPlaces?.here == work, "naming it does the same")
         await hands.enter()
         await eventually("(added)") { store.issues.contains { $0.title == "pay rent" && $0.projectID == work } }
+        await open("add call dad tomorrow at 5pm")
+        expect(model.doingChoices.first?.detail.hasPrefix("Reminder") == true, "with a time it is a reminder first")
+        await hands.click("Work")
+        await eventually("with a project it is a task") { model.doingChoice == .act(.add(.task, "call dad tomorrow at 5pm", project: work)) }
+        await hands.escape(); await pause(300)
         await open("add pay tax")
         expect(model.doingPlaces?.here == here, "the next one starts with the page again")
         await hands.escape(); await pause(300)
