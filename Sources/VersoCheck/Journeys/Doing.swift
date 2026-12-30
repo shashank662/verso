@@ -98,9 +98,10 @@ extension Drive {
             controller.toggleDoing()
             await pause(450)
             await eventually("open for “\(text)”") { window.isOpen && !window.isTravelling }
+            let before = window.frame
             await hands.type(text)
             await pause(200)
-            expect(window.frame == still, "the window stays as it is at “\(text)”", "\(still.size) became \(window.frame.size)")
+            expect(window.frame == before && before.size == still.size, "the window stays as it is at “\(text)”", "\(before) became \(window.frame)")
         }
         func undo(_ title: String) async {
             await eventually("the bubble says “\(title)”") { controller.notes.contains { $0.title == title && $0.choices.map(\.title) == ["Undo"] } }
@@ -137,12 +138,29 @@ extension Drive {
         let boat = store.ideas.first { $0.body == "a boat with a roof" }!.id
         // Words for something new outlast whatever comes in between, until they are saved or given up.
         await open("add idea a tower")
-        controller.toggleCapture(); await pause(400)
-        expect(!window.isOpen, "another window takes its place")
-        controller.toggleCapture(); await pause(300)
-        controller.toggleDoing()
-        await eventually("open again") { window.isOpen && !window.isTravelling }
-        await pause(300)
+        func again(_ how: String) async {
+            await eventually("closed by \(how)") { !window.isOpen }
+            await pause(300)
+            controller.toggleDoing()
+            await eventually("open again") { window.isOpen && !window.isTravelling }
+            await pause(300)
+            expect(model.doing.text == "idea a tower", "the words are still there after \(how)", model.doing.text)
+        }
+        controller.toggleCapture(); await pause(400); controller.toggleCapture()
+        await again("quick capture")
+        await hands.enter()
+        expect(window.isOpen && !store.ideas.contains { $0.body == "a tower" }, "a Return meant for something else doesn’t add them")
+        controller.showPanel(.ideas); await pause(400)
+        expect(!window.isOpen, "(the main window is in front)")
+        controller.closePanel()
+        await again("the main window")
+        let icon = controller.iconWindow.icon, at = CGPoint(x: controller.iconWindow.frame.midX, y: controller.iconWindow.frame.midY), now = ProcessInfo.processInfo.systemUptime
+        icon.press(at: at, time: now)
+        icon.drag(to: CGPoint(x: at.x - 20, y: at.y), at: now + 0.1)
+        icon.drag(to: at, at: now + 0.5)
+        icon.release(clicks: 1, at: now + 1.5)
+        await eventually("(down)") { !icon.isHeld }
+        await again("a drag")
         await hands.type(" by the sea")
         expect(model.doing.text == "idea a tower by the sea", "the words are still there, and one can go on", model.doing.text)
         await hands.enter()

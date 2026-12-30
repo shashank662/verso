@@ -182,7 +182,8 @@ public struct Doing: Equatable, Sendable {
     private func additions(_ stock: Stock) -> [Suggestion] {
         func choice(_ kind: Kind) -> Suggestion { Suggestion(title: kind.title, detail: kind == .task ? stock.project : "", effect: .kind(kind)) }
         guard !Self.plain(text).isEmpty else { return kind == nil ? stock.kinds.map(choice) : [] }
-        if let kind { return [addition(kind, text, stock)] }
+        // Its page can have been turned off meanwhile.
+        if let kind { return stock.kinds.contains(kind) ? [addition(kind, text, stock)] : [] }
         var lines: [Suggestion] = []
         if let (kind, words) = Self.named(text), stock.kinds.contains(kind) { lines.append(words.isEmpty ? choice(kind) : addition(kind, words, stock)) }
         let isReminder = Self.plain(text).hasPrefix("remind") || Self.read(.reminder, text, now: stock.now, stock.calendar).due?.hasTime == true
@@ -234,7 +235,7 @@ public struct Doing: Equatable, Sendable {
         if word == "a" || word == "an" { word = next() }
         guard let kind = Kind(rawValue: word == "todo" ? "task" : word) else { return nil }
         let rest = words
-        guard kind != .idea, next() == "to", !words.isEmpty, !plain(words).hasPrefix("do ") else { return (kind, String(rest)) }
+        guard kind != .idea, next() == "to", !words.isEmpty, !["do list", "do lists"].contains(where: plain(words).hasPrefix) else { return (kind, String(rest)) }
         return (kind, String(words))
     }
 

@@ -20,8 +20,9 @@ extension AppModel {
     var doingHint: String { doing.hint(stock) }
 
     /// Something new that was still being written when another window came in front is there again. What was typed is never lost.
+    /// No line is chosen yet: a Return meant for something else mustn’t add it.
     func startDoing(afresh: Bool = true) {
-        if !afresh, doing.isUnfinished { chooseFirst(); return }
+        if !afresh, doing.isUnfinished { choose(line: nil); return }
         doing = Doing()
         choose(line: nil)
     }

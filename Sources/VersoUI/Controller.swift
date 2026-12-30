@@ -1329,6 +1329,8 @@ public final class Controller {
         makeWay(briefly: true)
         applyLook()
         model.startDoing(afresh: doingIsOver)
+        // A window can also go without being asked, for the main one or while he is dragged.
+        doingIsOver = false
         doingSince = .now
         let window = doing ?? {
             let window = FloatingPanel(size: CGSize(width: 440, height: 130))

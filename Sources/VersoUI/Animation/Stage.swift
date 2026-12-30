@@ -169,7 +169,6 @@ final class Stage: FloatingPanel {
         // The drawings start from somebody who stands straight. He may be leaning, breathing in, or in the middle of something else.
         let last = Motion.isReduced || (act.isOneWay || isOneWay) && icon.isTurned ? nil : icon.isAway ? Glimpse(picture) : icon.glimpse
         isOneWay = act.isOneWay
-        hook.removeAnimation(forKey: "upright")
         // A leap goes far beyond the picture it is drawn in.
         let room = act.body?.room(height: act.stance.height) ?? NSEdgeInsets(top: act.stance.height * 0.25, left: 0, bottom: 0, right: 0)
         // Leave room on both sides of the icon's middle so the window stays put when the figure turns.
@@ -226,6 +225,7 @@ final class Stage: FloatingPanel {
         for key in ["act", "again", "end", "body", "talk", "fade"] { picture.removeAnimation(forKey: key) }
         trace.removeAllAnimations()
         trace.contents = nil
+        hook.removeAnimation(forKey: "upright")
         picture.frame = act.frame
         picture.contentsScale = act.frames.scale
     }
@@ -246,6 +246,7 @@ final class Stage: FloatingPanel {
         for step in film.timeline.first where gone > 0 { out.append(step); gone -= step.seconds }
         let end = film.frames(out.last?.picture.from == 0 ? out.reversed() : film.timeline.end)
         guard let animation = end.animation() else { return nil }
+        put(act)
         if let thruster {
             // The jet is off. He comes upright on his own, and may turn round again like anybody else.
             thruster.layer.removeFromSuperlayer()
@@ -255,7 +256,6 @@ final class Stage: FloatingPanel {
             upright.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             hook.add(upright, forKey: "upright")
         }
-        put(act)
         fade(last)
         picture.contents = end.images.last
         animation.repeatCount = 1

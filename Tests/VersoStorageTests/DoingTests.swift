@@ -132,7 +132,7 @@ final class DoingTests: HomeTest {
             #expect(found == kind && first.title == title, "\(words): \(first)")
         }
         #expect(try typed("add task").1.first?.effect == .kind(.task))
-        #expect(try typed("add task to do list").1.first?.title == "to do list")
+        #expect(try typed("add task to do list").1.first?.title == "to do list" && typed("add task to do the dishes").1.first?.title == "do the dishes")
         // "Task" can be a word of the title as well, and nothing is there twice.
         #expect(try typed("add task force meeting").1.map(\.title) == ["force meeting", "task force meeting", "task force meeting", "task force meeting"])
         #expect(try typed("add reminder call mom").1.filter { $0.detail.hasPrefix("Reminder") }.count == 1)
