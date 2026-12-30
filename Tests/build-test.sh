@@ -262,7 +262,7 @@ check "the sources do without macros whose plug-in only comes with Xcode" '[[ -z
 
 fresh "a disk to share"
 run install
-disk=$source/build/Verso-1.0.dmg
+disk=$source/build/Verso.dmg
 stage=$fake/staged
 resources=$stage/Verso.app/Contents/Resources
 # Only its own count. A ZIP that was unpacked inside another project has none.
@@ -272,7 +272,7 @@ standIn hdiutil '
         [[ ! -e $FAKE/bad-disk && $(<"$2") == finished ]]
         exit
     fi
-    [[ $1 == create && "${@[-1]}" == build/.verso-build.*/Verso-1.0.dmg ]] || exit 1
+    [[ $1 == create && "${@[-1]}" == build/.verso-build.*/Verso.dmg ]] || exit 1
     for ((i=1; i<$#; i++)); do
         if [[ $argv[i] == -srcfolder ]]; then
             rm -rf "$FAKE/staged"
@@ -305,7 +305,7 @@ check "nothing installed, quit, started or removed" '[[ $(stat -f %i "$app") == 
 touch "$fake/no-git"; run dmg
 check "without Git the build number stays one" '(( code == 0 )) && [[ $(plutil -extract CFBundleVersion raw "$stage/Verso.app/Contents/Info.plist") == 1 ]]'
 rm "$disk"; ln -s "$data" "$disk"; run dmg
-check "a link to another folder is left alone" '(( code == 1 )) && [[ -L "$disk" && ! -e "$data/Verso-1.0.dmg" ]]'
+check "a link to another folder is left alone" '(( code == 1 )) && [[ -L "$disk" && ! -e "$data/Verso.dmg" ]]'
 rm "$disk"; mkdir "$disk"; run dmg
 check "and so is a folder of that name" '(( code == 1 )) && [[ -d "$disk" && -z $(ls -A "$disk") && $output == *"aside"* ]]'
 rmdir "$disk"; print x > "$disk"

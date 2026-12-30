@@ -12,6 +12,7 @@ import AppKit
 //   VersoCheck realkeys [minutes]                    types for two seconds in the real window, once nobody is using the Mac
 //   VersoCheck gitlab                                asks the real GitLab once, with glab's sign-in, and prints how much came back
 //   VersoCheck ask claude|chatgpt|antigravity <question> [session]   really asks, with your sign-in, and prints what comes back
+//   VersoCheck sessions                              how many sessions of Claude Code, Codex and T3 Code are on this Mac, and how long looking takes
 //   VersoCheck threads <project> [thread]            how many threads T3 Code has there, and how much was said in one of them
 //   VersoCheck sky                                  checks the lock screen space with a transparent window
 //   VersoCheck drive [names]     clicks, drags and types through the main journeys, and checks the results
@@ -50,6 +51,34 @@ if arguments.first != "realkeys" {
     replace(NSView.self, "acceptsFirstMouse:", "B@:@", acceptsClick)
     MenuHand.keepShut()
 }
+
+/// No journey may open a page, the Finder or another app on the screen of whoever is at this Mac. Verso's own door stays shut in a
+/// test, and this is the net below it: macOS is never asked at all, and what was tried is written down.
+@MainActor
+func stretchNet() {
+    let type: AnyClass = object_getClass(NSWorkspace.shared) ?? NSWorkspace.self
+    func catches(_ selector: String, _ encoding: String, _ body: Any) {
+        let name = NSSelectorFromString(selector), new = imp_implementationWithBlock(body)
+        precondition(class_getInstanceMethod(type, name) != nil, "\(selector) has another name now")
+        class_replaceMethod(type, name, new, encoding)
+        precondition(class_getMethodImplementation(type, name) == new, "\(selector) could still open something")
+    }
+    func note(_ what: Any?) { MainActor.assumeIsolated { Drive.wentOut.append(String(describing: what ?? "nothing")) } }
+    typealias Answer = @convention(block) (AnyObject?, NSError?) -> Void
+    let failed = NSError(domain: "VersoCheck", code: 1)
+    let one: @convention(block) (AnyObject, NSURL) -> Bool = { _, url in note(url); return false }
+    let oneLater: @convention(block) (AnyObject, NSURL, AnyObject?, Answer?) -> Void = { _, url, _, answer in note(url); answer?(nil, failed) }
+    let someIn: @convention(block) (AnyObject, NSArray, NSURL, AnyObject?, Answer?) -> Void = { _, urls, _, _, answer in note(urls); answer?(nil, failed) }
+    let shown: @convention(block) (AnyObject, NSArray) -> Void = { _, files in note(files) }
+    let selected: @convention(block) (AnyObject, NSString?, NSString) -> Bool = { _, file, _ in note(file); return false }
+    catches("openURL:", "B@:@", one)
+    catches("openURL:configuration:completionHandler:", "v@:@@@?", oneLater)
+    catches("openURLs:withApplicationAtURL:configuration:completionHandler:", "v@:@@@@?", someIn)
+    catches("openApplicationAtURL:configuration:completionHandler:", "v@:@@@?", oneLater)
+    catches("activateFileViewerSelectingURLs:", "v@:@", shown)
+    catches("selectFile:inFileViewerRootedAtPath:", "B@:@@", selected)
+}
+stretchNet()
 
 /// Keeps test windows out of the way: invisible, and clicks go through them to whatever the person here is doing.
 /// The glass test is the only one that has to be seen.
@@ -206,6 +235,7 @@ Task { @MainActor in
         case "scenes" where arguments.count >= 2: try await SceneFilm.scenes(to: arguments[1], figure: arguments.count > 2 ? arguments[2] : nil, only: arguments.count > 3 ? arguments[3] : nil)
         case "gitlab": await gitLab()
         case "ask" where arguments.count >= 3: await Asking.ask(arguments[1], arguments[2], session: arguments.count > 3 ? arguments[3] : "")
+        case "sessions": await Asking.sessions()
         case "threads" where arguments.count >= 2: await Asking.threads(arguments[1], arguments.dropFirst(2).first)
         case "wispr": await wispr()
         case "sky": try sky()

@@ -132,6 +132,12 @@ public protocol AssistantLine: Sendable {
     func threads(in place: String) async -> Result<[AssistantThread], CheckProblem>
     /// The last things that were said in one of them. nil when that can't be found out.
     func said(in session: String) async -> [AssistantThread.Said]?
+    /// What there is already in Claude Code, Codex and T3 Code. T3 Code is asked about these projects too, and that takes longer, so
+    /// what the files say comes first. Everything that comes holds what came before it.
+    func sessions(in places: [String]) -> AsyncStream<AssistantSessions>
+}
+extension AssistantLine {
+    public func sessions(in places: [String]) -> AsyncStream<AssistantSessions> { AsyncStream { $0.finish() } }
 }
 
 // MARK: Reading what the tools print
@@ -376,11 +382,24 @@ public final class AssistantTools: AssistantLine {
     private let home: String
     private let signInLimit: TimeInterval
     private let restartWait: Duration
+    /// Where Claude Code and Codex keep their sessions. nil in tests that have none.
+    let files: SessionFiles?
+    /// How long T3 Code may take for the threads of all projects together.
+    private let threadLimit: Duration
+    /// How long one folder may take to say what is in it.
+    private let folderLimit: Duration
+    /// What T3 Code may know a folder as.
+    private let projects: @Sendable (String) -> [String]
+    static let tooSlow = "T3 Code takes too long to answer. Some threads may be missing. Try again later."
 
-    public convenience init(home: Home) { self.init(room: home.root.appending(path: "Chats", directoryHint: .isDirectory)) }
+    public convenience init(home: Home) {
+        let room = home.root.appending(path: "Chats", directoryHint: .isDirectory), own = ProcessInfo.processInfo.environment
+        func folder(_ name: String, _ usual: String) -> URL { URL(filePath: own[name].flatMap { $0.isEmpty ? nil : $0 } ?? "\(NSHomeDirectory())/\(usual)", directoryHint: .isDirectory) }
+        self.init(room: room, files: SessionFiles(claude: folder("CLAUDE_CONFIG_DIR", ".claude"), codex: folder("CODEX_HOME", ".codex"), room: room))
+    }
 
-    init(room: URL, pauses: [Double] = [1.5, 2, 3, 4, 6, 8, 12, 20, 30, 45, 60], home: String = NSHomeDirectory(), signInLimit: TimeInterval = 10, restartWait: Duration = .seconds(300), tool: @escaping @Sendable (Assistant) -> String? = \.tool) {
-        self.restartWait = restartWait
+    init(room: URL, pauses: [Double] = [1.5, 2, 3, 4, 6, 8, 12, 20, 30, 45, 60], home: String = NSHomeDirectory(), signInLimit: TimeInterval = 10, restartWait: Duration = .seconds(300), files: SessionFiles? = nil, threadLimit: Duration = .seconds(90), folderLimit: Duration = .seconds(5), tool: @escaping @Sendable (Assistant) -> String? = \.tool, projects: @escaping @Sendable (String) -> [String] = SessionFiles.projects) {
+        (self.restartWait, self.files, self.threadLimit, self.folderLimit, self.projects) = (restartWait, files, threadLimit, folderLimit, projects)
         (self.room, self.pauses, self.home, self.signInLimit, self.tool) = (room, pauses, home, signInLimit, tool)
     }
 
@@ -508,6 +527,8 @@ public final class AssistantTools: AssistantLine {
         if !Task.isCancelled { try? version.write(to: mark, atomically: true, encoding: .utf8) }
     }
 
+    private static let unknownProject = "T3 Code doesn’t know this folder yet. Open it there once as a project."
+
     /// What went wrong, in words that say what to do about it.
     static func explained(_ problem: String, _ assistant: Assistant) -> String {
         func has(_ words: String...) -> Bool { words.contains { problem.localizedCaseInsensitiveContains($0) } }
@@ -520,7 +541,7 @@ public final class AssistantTools: AssistantLine {
         // What Google said is in the middle of a longer line.
         case .antigravity: WatchJudge.clip(redacted(problem.firstMatch(of: /Message: (.+?), Status:/).map { String($0.output.1) } ?? problem), to: 300)
         case .t3code where has("no running t3 code server", "could not reach the t3 code server"): "T3 Code isn’t running. Open it and try again."
-        case .t3code where has("no t3 code project matches"): "T3 Code doesn’t know this folder yet. Open it there once as a project."
+        case .t3code where has("no t3 code project matches"): unknownProject
         default: WatchJudge.clip(redacted(problem), to: 300)
         }
     }
@@ -683,11 +704,121 @@ public final class AssistantTools: AssistantLine {
 
     public func threads(in place: String) async -> Result<[AssistantThread], CheckProblem> { await threads(in: place, withSettled: false) }
 
-    private func threads(in place: String, withSettled: Bool) async -> Result<[AssistantThread], CheckProblem> {
+    private func threads(in place: String, withSettled: Bool, isUrgent: Bool = true) async -> Result<[AssistantThread], CheckProblem> {
         guard let tool = tool(.t3code) else { return .failure(CheckProblem("T3 Code isn’t on this Mac.")) }
-        let answer = await call(tool, ["thread", "list", "--project", place, "--json"])
+        let answer = await call(tool, ["thread", "list", "--project", place, "--json"], isUrgent: isUrgent)
         return ThreadReport.list(answer.out, withSettled: withSettled).map { .success($0) } ?? .failure(CheckProblem(Self.problem(answer)))
     }
+
+    /// Its tool lists the threads of one project at a time and can't say which projects there are. But whatever works in a thread
+    /// leaves a session of its own behind, and that one says where it was.
+    public func sessions(in places: [String]) -> AsyncStream<AssistantSessions> {
+        AsyncStream { mouth in
+            // Reading the files blocks, so never on the main thread. Nobody waits for it either.
+            let work = Task.detached(priority: .utility) {
+                mouth.yield(await self.look(in: places) { mouth.yield($0) })
+                mouth.finish()
+            }
+            mouth.onTermination = { _ in work.cancel() }
+        }
+    }
+
+    private func look(in places: [String], heard: (AssistantSessions) -> Void) async -> AssistantSessions {
+        guard let files else { return AssistantSessions() }
+        let found = files.look()
+        var all = found.sessions
+        guard tool(.t3code) != nil else { return AssistantSessions(all, places: files.places) }
+        heard(AssistantSessions(all, places: files.places, isComplete: false))
+        // A tool that hangs, or a folder on a server that is gone, must not hold up the end of the look.
+        let threads = Gathering(), (ends, isOver) = AsyncStream.makeStream(of: Bool.self)
+        let asking = Task.detached(priority: .utility) { await self.gather(places, found.threadFolders, into: threads); isOver.yield(true) }
+        let clock = Task.detached { [threadLimit] in try? await Task.sleep(for: threadLimit); isOver.yield(false) }
+        var end = ends.makeAsyncIterator()
+        let isInTime = await end.next() ?? false
+        asking.cancel()
+        clock.cancel()
+        // What comes after this changes nothing any more.
+        let state = threads.state.withLock { $0 }
+        all += state.all
+        return AssistantSessions(AssistantSessions.sorted(all, now: .now), problem: isInTime ? state.problem : Self.tooSlow, leftOut: state.leftOut, beyond: state.beyond, silent: state.silent, places: files.places + [Assistant.t3code.title])
+    }
+
+    /// The threads that have been found so far.
+    private final class Gathering: Sendable {
+        struct State { var all: [AssistantSession] = [], problem: String?, leftOut = 0, beyond = 0, silent: [String] = [] }
+        let state = Mutex(State())
+    }
+
+    /// Asks about every chosen project, and about the first few of those that threads have left behind. Each of them takes a moment.
+    private func gather(_ chosen: [String], _ found: [String], into threads: Gathering) async {
+        // By name, whether T3 Code knows it. Only a project with threads of its own takes one of the places.
+        var asked: [String: Bool] = [:], known: Set<String> = [], answers = 0, tries = 0
+        for (folder, isChosen) in chosen.map({ ($0, true) }) + found.map({ ($0, false) }) {
+            guard !Task.isCancelled else { return }
+            guard let names = await names(of: folder) else {
+                threads.state.withLock { $0.silent.append(folder) }
+                continue
+            }
+            // It is gone, or T3 Code has answered for it under another name.
+            if names.allSatisfy({ asked[$0] != nil }) { continue }
+            var isKnown = names.contains { asked[$0] == true }, isBeyond = false
+            for name in names where !isKnown && asked[name] == nil {
+                if !isChosen {
+                    guard answers < Self.others, tries < 30 else { isBeyond = true; break }
+                    tries += 1
+                }
+                guard !Task.isCancelled else { return }
+                asked[name] = false
+                switch await self.threads(in: name, withSettled: false, isUrgent: false) {
+                case .success(let more):
+                    (isKnown, asked[name]) = (true, true)
+                    let new = more.filter { known.insert($0.id).inserted }
+                    if !new.isEmpty, !isChosen { answers += 1 }
+                    let sessions = new.map { thread in
+                        let title = SessionFiles.words(thread.title)
+                        return AssistantSession(.t3code, thread.id, title: title.isEmpty || SessionFiles.hidesSecret(title) ? SessionFiles.untitled : title, folder: name, date: thread.date, link: thread.link)
+                    }
+                    threads.state.withLock { $0.all += sessions }
+                case .failure(let reason):
+                    // It may not know one of them. When it doesn't answer at all, there is no use in asking about the others.
+                    if reason.message == Self.unknownProject { continue }
+                    threads.state.withLock { $0.problem = reason.message }
+                    return
+                }
+            }
+            if !isKnown { threads.state.withLock { if isBeyond { $0.beyond += 1 } else { $0.leftOut += 1 } } }
+        }
+    }
+
+    /// The folders that are being looked at right now, by anybody, and since when.
+    private let busyFolders = Mutex<[String: ContinuousClock.Instant]>([:])
+    /// What T3 Code may know a folder as. nil when it doesn't answer, such as one on a server that is gone.
+    ///
+    /// That blocks for as long as it likes, so it gets a thread of its own, and never a second one for the same folder. In a
+    /// shared pool a busy Mac could let it wait so long that a folder looks silent.
+    private func names(of folder: String) async -> [String]? {
+        // A look that was called off may still be at it. That one gets its time as well.
+        while let since = busyFolders.withLock({ busy in
+            defer { if busy[folder] == nil { busy[folder] = .now } }
+            return busy[folder]
+        }) {
+            guard since.duration(to: .now) < folderLimit, !Task.isCancelled else { return nil }
+            try? await Task.sleep(for: min(folderLimit / 20, .milliseconds(50)))
+        }
+        let (answers, mouth) = AsyncStream.makeStream(of: [String]?.self)
+        Thread.detachNewThread { [self] in
+            let names = projects(folder)
+            busyFolders.withLock { $0[folder] = nil }
+            mouth.yield(names)
+        }
+        let clock = Task.detached { [folderLimit] in try? await Task.sleep(for: folderLimit); mouth.yield(nil) }
+        defer { clock.cancel() }
+        var answer = answers.makeAsyncIterator()
+        return await answer.next() ?? nil
+    }
+
+    /// How many projects are asked about that nobody has chosen.
+    public static let others = 12
 
     /// How many messages are looked through. With fewer in it, a thread has been read from its beginning.
     static let depth = 200

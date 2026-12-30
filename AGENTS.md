@@ -35,7 +35,8 @@ GitHub is no place to try things out. When a run fails, find the cause here, loo
 ## What must stay untouched
 
 - Never use somebody's real data to try something: not their Verso folder, Keychain, calendars, clipboard or another app's files. A test takes `Home(root:)` and a pasteboard with a name of its own.
-- `VERSO_HOME` gives a build only its own folder and its own Keychain entries. Clipboard, calendars, sign-ins and assistants are still the real ones, so try those with `VersoCheck drive`. `VersoCheck gitlab`, `wispr`, `ask` and `threads` use the real ones too.
+- `VERSO_HOME` gives a build only its own folder and its own Keychain entries. Clipboard, calendars, sign-ins and assistants are still the real ones, so try those with `VersoCheck drive`. `VersoCheck gitlab`, `wispr`, `ask`, `threads` and `sessions` use the real ones too.
+- A test opens nothing on somebody's screen: no page, no Finder, no app. Every way out goes through `Outside.swift`, which only the installed app unlocks. Never call `NSWorkspace.shared.open` and the like yourself. Run only what has just been built: after a failed build, the old program is still there.
 - Don't show or log what is in there either. Counts, sizes and field names are enough to find a fault.
 - Before you install over somebody's Verso, copy `verso.sqlite` and `Clipboard/clips.sqlite` with SQLite's backup, not with `cp`, and compare the number of rows afterwards. Encrypted ones (they begin with “Verso sealed”) can’t be opened from outside: quit Verso and copy the whole folder.
 - Services such as GitLab, GitHub, Notion, Gmail and greytHR are only read. Verso never writes to them.
@@ -52,14 +53,14 @@ GitHub is no place to try things out. When a run fails, find the cause here, loo
 | `Tests` | `VersoLogicTests` and `VersoStorageTests` need no window. `VersoIconTests` has everything that uses `VersoUI` |
 
 - `CONTRIBUTING.md` says more about each folder, and `docs/architecture.md` has UML diagrams of the parts and the order of events. Change the diagram when you change the way.
-- A setting is a property in `Preferences.swift`: saved in `didSet`, read with a default in `init`, no migration. Its row is in `Views/SettingsView.swift`. The notebook keeps its own in `NotebookDesk.Options`, with rows in `Views/NotebookSettings.swift`.
+- A setting is a property in `Preferences.swift`: saved in `didSet`, read with a default in `init`, no migration. Its row is in `Views/SettingsView.swift`, and the words that find it are in `SettingsList.swift`. `SettingsListTests` fails without them. The notebook keeps its own in `NotebookDesk.Options`, with rows in `Views/NotebookSettings.swift`.
 - The clipboard has two faces: the window (`Windows/ClipWindow.swift`, `Views/ClipWindowView.swift`, journey `clipwindow`) and the page in the notebook (`Views/ClipboardView.swift`, journey `notebook`). Both use `NotebookDesk` and `Clips`.
 
 ## Rules of the house
 
 - **Compact, on the sidelines, never distracting.** Verso floats over somebody's work. Nothing large, nothing that repeats, no animation over 3.4 seconds. Check every layout in the smallest window, 440 × 380.
 - Every feature can be switched off (`Feature.swift`). Off means no tab, no shortcut and no work in the background, and its data stays.
-- Nothing leaves the Mac unless the user has set it up. Tokens live in the Keychain and never in the database, a log or an argument.
+- Nothing leaves the Mac unless the user has set it up. The one exception is `UpdateDesk`, which asks GitHub for the latest version and says nothing about anybody. Tokens live in the Keychain and never in the database, a log or an argument.
 - What was typed is never lost: say so when something could not be saved, and keep the words where they are.
 - When nothing happens, nothing runs. Animations are handed to Core Animation in one piece, and no timer ticks without a reason.
 - What people have on disk has shipped. Never edit an old migration: add a new one at the end, and test it from the version before. `verso.sqlite` has its list in `Schema.swift`. The clipboard's `clips.sqlite` has its own steps and its own version limit in `ClipArchive.database` (`Clips.swift`).

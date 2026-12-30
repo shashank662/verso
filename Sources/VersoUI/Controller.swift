@@ -144,6 +144,15 @@ public final class Controller {
         iconWindow = IconWindow(size: prefs.iconSize)
         wardrobe = Wardrobe(self, pictures: pictures, smoothing: smoothing, outfitDate: outfitDate)
         if isTest { model.notebook.origin = { ("Writer", "test.writer") } }
+        // What is open on somebody's Mac is no business of a test, and none of it may be ended by one.
+        if isTest {
+            model.mac.read = { nil }
+            model.mac.finish = { _, _, _ in }
+            model.mac.findRoom = { nil }
+            model.mac.findApps = { [:] }
+            model.updates.find = { nil }
+        }
+        model.updates.tell = { [weak self] in self?.offer($0) }
         model.notebook.present = { [weak self] in
             guard let self else { return false }
             return !screenLocked && !isStopped && isHere()
@@ -207,10 +216,17 @@ public final class Controller {
 
     private func pickUp() {
         if prefs.isOn(.notebook) { model.notebook.start() }
+        lookAtMac()
         wardrobe.start()
         Task { await model.findLocalCharacters() }
         Task { await voice.pickUp() }
         model.ask.pickUp()
+    }
+
+    /// Nothing looks while Watch or its switch is off, and nothing while nobody could see it.
+    private func lookAtMac() {
+        model.mac.rest(isSleeping || screenLocked || !outOfSight.isEmpty)
+        if prefs.isOn(.watch), prefs.watchesMac, !isCareful, !isStopped { model.mac.start() } else { model.mac.stop() }
     }
 
     private func resumeAfterCrash() {
@@ -235,6 +251,7 @@ public final class Controller {
         // What it has only just found is said after the next start.
         isLeaving = true
         engine.stop()
+        model.updates.stop()
         rememberNotes(until: lastLook)
         isStopped = true
         tellLockScreen()
@@ -250,6 +267,7 @@ public final class Controller {
         model.ask.leave()
         model.calendars.stop()
         model.notebook.stop()
+        model.mac.stop()
         model.daysOff.cancel()
         model.pins?.stop()
         phone.stop()
@@ -597,6 +615,7 @@ public final class Controller {
             }
             controller.planReminders()
         }
+        observe({ [$0.prefs.watchesMac, $0.prefs.isOn(.watch)] }) { $0.lookAtMac() }
         observe({ [$0.prefs.wrapUpMinutes, $0.prefs.tellsWhenLocked ? 1 : 0] }) { $0.planReminders() }
         observe({ [$0.prefs.wrapsUpEveryDay] }) { controller in
             if !controller.prefs.wrapsUpEveryDay, controller.model.openToday(at: .now).isEmpty { controller.notes.removeAll { $0.isWrapUp }; controller.showNote() }
@@ -697,7 +716,8 @@ public final class Controller {
         // The notice can come after the wake that has found out already.
         if isLocked != screenLocked { seenBeforeLock = isLocked ? seenBeforeSleep ?? seen : [] }
         screenLocked = isLocked
-        if !isLocked { unlockedAt = .now }
+        if !isLocked { unlockedAt = .now; outOfSight = [] }
+        lookAtMac()
         tellLockScreen()
         // It may have been changed in System Settings since.
         if isLocked, prefs.tellsWhenLocked { Task { await refreshPermission() } }
@@ -730,11 +750,13 @@ public final class Controller {
         on(.default, [.NSCalendarDayChanged, .NSSystemClockDidChange, .NSSystemTimeZoneDidChange]) { $0.planReminders(rebuild: true); $0.lookAtClock(); $0.engine.hoursChanged(); $0.tidyOncePerDay(); $0.celebrate() }
         // macOS tells everybody when the screen is locked and when it is not any more.
         on(DistributedNotificationCenter.default(), [Notification.Name("com.apple.screenIsLocked")]) { $0.leftAt = .now; $0.model.daysOff.cancel(); $0.phone.look(isGone: true); $0.lockChanged(true) }
-        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.screensDidSleepNotification]) { $0.phone.look(isGone: true); $0.clipboard.close() }
-        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.sessionDidResignActiveNotification]) { $0.clipboard.close() }
+        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.screensDidSleepNotification]) { $0.phone.look(isGone: true); $0.clipboard.close(); $0.sightChanged(NSWorkspace.screensDidSleepNotification, isGone: true) }
+        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.sessionDidResignActiveNotification]) { $0.clipboard.close(); $0.sightChanged(NSWorkspace.sessionDidResignActiveNotification, isGone: true) }
+        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.sessionDidBecomeActiveNotification]) { $0.sightChanged(NSWorkspace.sessionDidResignActiveNotification, isGone: false) }
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.screensDidWakeNotification]) { controller in
+            controller.sightChanged(NSWorkspace.screensDidSleepNotification, isGone: false)
             controller.checkLock()
-            controller.resumeIfNeeded()
+            controller.resumeIfNeeded(isUsed: false)
             if let showing = controller.showing { controller.readIfNeeded(showing) }
         }
         on(DistributedNotificationCenter.default(), [Notification.Name("com.apple.screenIsUnlocked")]) { controller in
@@ -760,10 +782,19 @@ public final class Controller {
     }
 
     private var isSleeping = false
+    /// The display is off, or somebody else uses the Mac.
+    private var outOfSight: Set<Notification.Name> = []
+
+    func sightChanged(_ name: Notification.Name, isGone: Bool) {
+        if isGone { outOfSight.insert(name) } else { outOfSight.remove(name) }
+        lookAtMac()
+    }
 
     /// A cancelled sleep has no matching wake notification. One sign of life is enough.
-    private func resumeIfNeeded() {
+    /// A display that comes on is none for the other notices: it can be somebody else who uses the Mac.
+    func resumeIfNeeded(isUsed: Bool = true) {
         if isSleeping { resume() }
+        if isUsed, !outOfSight.isEmpty { outOfSight = []; lookAtMac() }
     }
 
     /// A hover can arrive between the sleep notice and sleep itself. Always check again on a real wake.
@@ -789,8 +820,12 @@ public final class Controller {
         // Before anything is said about the time in between.
         if asksAboutLock { checkLock() }
         seenBeforeSleep = nil
+        lookAtMac()
         tellLockScreen()
         if !isCareful, prefs.isOn(.watch) { model.pins?.wake() }
+        model.ask.sessions.wake()
+        model.updates.wake()
+        if !isCareful { model.ask.sessions.lookDaily() }
         phone.wake()    // before anything that came due in the meantime
         lookAtClock()
         if let showing { readIfNeeded(showing) }
@@ -806,6 +841,8 @@ public final class Controller {
         if !screenLocked, !isSleeping { seenBeforeSleep = seen }
         unlockedAt = .distantPast
         isSleeping = true
+        model.ask.sessions.sleep()
+        model.updates.sleep()
         clipboard.close()
         closeDoing()
         model.flush()
@@ -815,6 +852,7 @@ public final class Controller {
         prefs.flush()
         if voice.isRecording { voice.stop() }
         engine.sleep()
+        lookAtMac()
         ringTimer?.invalidate(); ringTimer = nil
         clock?.invalidate(); clock = nil
         clearScenery()
@@ -829,12 +867,15 @@ public final class Controller {
     }
 
     private func tidyOncePerDay() {
+        // Also after a few crashes: the new version may be the cure.
+        model.updates.lookDaily()
         // Not once a day: its folder may only be there later.
-        if !isCareful { model.backups.look() }
+        if !isCareful { model.backups.look(); model.ask.sessions.lookDaily() }
         let now = Date.now, calendar = store.calendar
         let day = Due(now, hasTime: false, calendar: calendar).text
         guard day != lastTidyDay else { return }
         lastTidyDay = day
+        Task { await model.ask.sessions.tidy() }
         prefs.calendarChoices.forgetOldDays(at: now, calendar: calendar)
         store.tidy()
         if prefs.isOn(.watch) { Task { await model.tidyWatchTokens() } }
@@ -848,7 +889,10 @@ public final class Controller {
 
     // MARK: The icon
 
+    /// A smaller Mac than the one the test runs on.
+    var screenForTests: (frame: CGRect, visible: CGRect)?
     private var screens: [(id: String, frame: CGRect, visible: CGRect)] {
+        if let screenForTests { return [("test", screenForTests.frame, screenForTests.visible)] }
         // The main screen first, since that is where the icon goes when its own display is gone.
         let main = NSScreen.screens.first
         return ([main].compactMap { $0 } + NSScreen.screens.filter { $0 != main }).map { (Placement.id(of: $0), $0.frame, $0.visibleFrame) }
@@ -1099,14 +1143,14 @@ public final class Controller {
 
     // MARK: The panel
 
-    private var visibleArea: CGRect { (iconWindow.screen ?? NSScreen.main)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900) }
+    private var visibleArea: CGRect { screenForTests?.visible ?? (iconWindow.screen ?? NSScreen.main)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900) }
 
     func togglePanel() { panel?.isOpen == true ? closePanel() : showPanel() }
 
     func showPanel(_ tab: AppModel.Tab? = nil, settings: Bool = false, alerts: Bool = false) {
         resumeIfNeeded()
         model.now = .now
-        if settings { model.isSearching = false; model.showsSettings = true }
+        if settings { model.isSearching = false; model.showsSettings = true; model.settingsText = "" }
         else if prefs.isOn(.watch), alerts || ((tab == nil || tab == .watch) && model.alerts.contains(where: { !$0.seen })) { model.showAlerts() }
         else if let tab { model.show(tab) }
         resumesTyping = false
@@ -1200,6 +1244,7 @@ public final class Controller {
     private func escape() {
         if model.confirming != nil { model.confirming = nil }
         else if model.showsSettings, model.notebook.clearing { model.notebook.clearing = false }
+        else if model.showsSettings, !model.settingsText.isEmpty { model.settingsText = "" }
         else if model.showsSettings { model.showsSettings = false }
         else if model.isSearching { model.isSearching = false }
         else if model.tab == .notebook, model.notebook.preview != nil { model.notebook.preview = nil }
@@ -1212,6 +1257,7 @@ public final class Controller {
         else if model.tab == .watch, model.pins?.picking != nil { model.pins?.picking = nil }
         else if model.tab == .watch, model.editingWatch != nil { model.cancelWatch() }
         else if model.tab == .ask, model.ask.open != nil { model.ask.show(nil) }
+        else if model.tab == .ask, model.ask.sessions.isShown, !model.ask.sessions.text.isEmpty { model.ask.sessions.text = "" }
         else { closePanel() }
     }
 
@@ -1294,7 +1340,7 @@ public final class Controller {
 
     /// Everything about one item, where quick capture is otherwise. It is saved while somebody types, so it can stay open for as long
     /// as they look something up in another app, and can go at any time.
-    private func showCard(_ target: Doing.Target, isNew: Bool) {
+    func showCard(_ target: Doing.Target, isNew: Bool) {
         model.endCard()
         guard model.openCard(target, isNew: isNew), let card = model.card else { return }
         resumeIfNeeded()
@@ -1650,6 +1696,7 @@ public final class Controller {
 
     private func removeNote(_ note: SpeechNote) {
         model.calendars.settle(notes.first { $0.id == note.id }?.mentions ?? [])
+        if let number = note.release { model.updates.putOff(number) }
         notes.removeAll { $0.id == note.id }
         showNote()
     }
@@ -1661,6 +1708,7 @@ public final class Controller {
         if let lastProblem, gone.contains(lastProblem.note.id) { self.lastProblem = nil }
         closedAnswers(all)
         model.calendars.settle(all.flatMap(\.mentions))
+        all.compactMap(\.release).forEach { model.updates.putOff($0) }
         store.markAlertsSeen(on: Set(all.flatMap(\.alerts)))
         notes.removeAll { gone.contains($0.id) }
         showNote()
@@ -1680,6 +1728,17 @@ public final class Controller {
         return SpeechNote(id: id, title: alert.title, text: alert.body, details: steps + alert.details.filter { !alert.body.contains($0.value) },
                           mood: WatchJudge.isOnlyUnchecked(alert) ? .warn : alert.level == .warning ? .late : alert.level == .good ? .good : nil, choices: choices,
                           lasts: lasts(alert), alerts: [alert.id], sign: alert.level == .info ? Pose.candidates(for: alert, source: store.watches.first { $0.id == alert.watchID }?.source).first?.symbol : nil)
+    }
+
+    /// Nothing is loaded or replaced without somebody: the page says how.
+    private func offer(_ release: Release) {
+        // It is waiting for an answer already. A new note would be said, and shown on the lock screen, all over again.
+        if notes.contains(where: { $0.release == release.number }) { return }
+        notes.removeAll { $0.release != nil }
+        say(SpeechNote(title: "Verso \(release.number) is here", text: "A new stable version. What you wrote down stays as it is.", mood: .good, choices: [
+            .init(title: "Download", isMain: true) { [weak self] in self?.model.visit(release.page) },
+            .init(title: "Later") {},
+        ], sign: "arrow.down", release: release.number))
     }
 
     /// The user's to-dos from a meeting go on the board. The bubble only goes once they are there.

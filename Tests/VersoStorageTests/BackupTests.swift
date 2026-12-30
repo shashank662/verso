@@ -32,8 +32,10 @@ final class BackupTests: HomeTest {
         return (watch, store)
     }
     /// In a function of its own, so the store is closed when it returns, as it is when Verso quits.
-    private func fillOld(_ home: Home, _ secrets: MemorySecrets) throws {
+    private func fillOld(_ home: Home, _ secrets: MemorySecrets) async throws {
         let store = try Store(home: home)
+        // It looks after its folder of pictures a moment later, which would get in the way of what is moved here.
+        try await store.pictureCleanup?.value
         store.addIdea("Older words")
         for n in 1...3 {
             let id = try #require(store.addWatch(name: "Old \(n)", source: .gitlab(server: "https://old.example.com"), rule: .everything, headerVersion: 1))
@@ -123,7 +125,7 @@ final class BackupTests: HomeTest {
         _ = try await fill()
         try Backup.make(of: home, [.signIns], secrets: secrets, key: key, to: file)
         let other = try newHome(), chain = MemorySecrets()
-        try fillOld(other, chain)
+        try await fillOld(other, chain)
         try put("my voice", "Voice/mine.m4a", in: other)
         try Restore.prepare(file, key: BackupKey(code), for: other, secrets: chain)
         try Restore.finish(other)
@@ -144,7 +146,7 @@ final class BackupTests: HomeTest {
         for step in 0..<13 {
             let other = try newHome(), chain = MemorySecrets()
             defer { try? files.removeItem(at: other.root) }
-            try fillOld(other, MemorySecrets())
+            try await fillOld(other, MemorySecrets())
             try put("old voice", "Voice/old.m4a", in: other)
             try Restore.prepare(file, key: BackupKey(code), for: other, secrets: chain)
             // The same moves, but only so many of them.
@@ -337,7 +339,7 @@ final class BackupTests: HomeTest {
         do { let store = try openStore(); store.addIdea("Plain"); try store.db.run("UPDATE ideas SET audio_file = ?", known) }
         try Backup.make(of: home, [], secrets: secrets, key: key, to: file)
         let other = try newHome()
-        try fillOld(other, MemorySecrets())
+        try await fillOld(other, MemorySecrets())
         try put("old picture", "Notebook/22222222-2222-2222-2222-222222222222", in: other)
         try put("old daily copy", "Backups/verso-2026-12-01.sqlite", in: other)
         try put("no longer known", "Voice/old.m4a", in: other)
@@ -354,7 +356,7 @@ final class BackupTests: HomeTest {
         let (watch, _) = try await fill()
         try Backup.make(of: home, all, secrets: secrets, key: key, to: file)
         let other = try newHome(), chain = MemorySecrets()
-        try fillOld(other, chain)
+        try await fillOld(other, chain)
         try Restore.prepare(file, key: key, for: other, secrets: chain)
         try Restore.finish(other)
         do {
@@ -379,7 +381,7 @@ final class BackupTests: HomeTest {
         _ = first
         try Backup.make(of: home, all, secrets: secrets, key: key, to: file)
         let other = try newHome(), chain = MemorySecrets(), plan = other.root.appending(path: "restore.json")
-        try fillOld(other, chain)
+        try await fillOld(other, chain)
         #expect(BackupKey.keep(key, in: chain))
         let mark = try #require(BackupKey.kept(in: chain) ?? nil).mark
         try Restore.prepare(file, key: key, for: other, secrets: chain)
@@ -412,7 +414,7 @@ final class BackupTests: HomeTest {
         _ = try await fill()
         try Backup.make(of: home, [], secrets: secrets, key: key, to: file)
         let other = try newHome(), chain = MemorySecrets()
-        try fillOld(other, chain)
+        try await fillOld(other, chain)
         try Restore.prepare(file, key: key, for: other, secrets: chain); try Restore.finish(other)
         #expect(Restore.bringSignIns(other, to: chain) == .nothing && !Restore.owesSignIns(other) && chain.headers(for: 3, at: "https://old.example.com") != [:])
         // The key has gone from the Keychain meanwhile.

@@ -7,21 +7,21 @@ A little companion that floats on your Mac's screen. It keeps your ideas, tasks 
 - **Write the way you think.** `call mom tomorrow at 6 #family` becomes a reminder, from any app.
 - **Stop checking.** Verso tells you when important mail arrives, a pipeline fails, a site goes down, a price crosses your line or the notes of a meeting are ready.
 - **It stays out of your way.** The figure is small, sits where you put it and can be anybody you like. While nothing happens, nothing runs.
-- **Everything stays on your Mac,** unless you connect something yourself. No account and no server. Native Swift, nothing but what ships with macOS.
+- **What you write stays on your Mac,** unless you connect something yourself. No account and no server. Native Swift, nothing but what ships with macOS.
 
 ## Install
 
 ### Download
 
-**[Download Verso for Mac](https://github.com/shashank662/verso/releases/latest/download/Verso-1.0.dmg)**, about 18 MB. You need macOS 26 or later, on Apple silicon or Intel. No developer tools are needed.
+**[Download Verso for Mac](https://github.com/shashank662/verso/releases/latest/download/Verso.dmg)**, about 18 MB. You need macOS 26 or later, on Apple silicon or Intel. No developer tools are needed.
 
-1. Double-click `Verso-1.0.dmg`.
+1. Double-click `Verso.dmg`.
 2. Drag **Verso** onto **Applications**, then eject the Verso disk.
 3. Open **Verso** from Applications. The first time, you’ll see a few short setup questions.
 
 **The first time, macOS says Verso was “Not Opened”**, because it has no certificate from Apple’s paid developer program. Only go on if you downloaded it from this page or trust the person who sent it. Click **Done**, not the blue button, which would throw Verso away. In **System Settings → Privacy & Security**, scroll to **Security** and click **Open Anyway**. Confirm and enter your Mac login password if asked. The button stays for about an hour. If it’s gone, try opening Verso again. macOS may ask once more after an update.
 
-To **update**, download it again, quit Verso, drag in the new copy and choose **Replace**. Your version is at the end of Verso’s Settings. To **remove** it, turn off **Start at login** in Verso’s Settings and remove the terminal command if you added it. Quit Verso and move it to the Trash. Your data stays in `~/Library/Application Support/Verso`, and tokens stay in the Keychain. To remove those, look for “Verso watch” in Keychain Access.
+Verso asks GitHub at every start, and once a day, whether there is a new stable version, and tells you when there is. It sends nothing about you, and never loads anything by itself. Small versions in between, such as 2.1, are on the [releases page](https://github.com/shashank662/verso/releases) for anybody who wants them first. To **update**, download it again, quit Verso, drag in the new copy and choose **Replace**. Your version is at the end of Verso’s Settings. To **remove** it, turn off **Start at login** in Verso’s Settings and remove the terminal command if you added it. Quit Verso and move it to the Trash. Your data stays in `~/Library/Application Support/Verso`, and tokens stay in the Keychain. To remove those, look for “Verso watch” in Keychain Access.
 
 If you built Verso yourself before, run `./build.sh uninstall` first, or you will have two. Your data stays.
 
@@ -71,7 +71,7 @@ Choose what to keep in **Settings → Features** or during setup. Drag rows to o
 | `⌥Space` in any app | Add, edit, tick off, move, snooze, open or delete something by typing a few letters |
 | `⌃⌥⌘V` in any app | Start or stop a voice note |
 | `⌃⌥⌘A` in any app | Ask Claude, ChatGPT, Antigravity or T3 Code |
-| `⌘F`, and `⌘1` to `⌘8` in Verso | Search everything, and switch tabs. Drag a tab to put it somewhere else |
+| `⌘F`, and `⌘1` to `⌘8` in Verso | Search everything, and switch tabs. In Settings, `⌘F` finds a setting by what you want from it, such as `quiet` or `dark mode`. Drag a tab to put it somewhere else |
 
 ### Typing is enough
 
@@ -183,6 +183,8 @@ Prices, sites going down, web page changes, a value in a JSON response, RSS and 
 
 Tokens for private addresses are kept in the login Keychain, through macOS's own `security` command, so an update never makes macOS ask for your password. The price: other programs you run could ask that command for them too.
 
+**This Mac.** The third page of Watch says in a sentence what your Mac is busy with: “Mostly Swift build · shop. It uses 75% of the processor, for 4 minutes now.” Below it is one line for each app with all its helpers, for commands with the folder they work in, and for the parts of macOS by what they do. Click a time in the last six hours to see what slowed it down then. The small power button at the end of a row ends what is in the way, with everything that belongs to it. Verso asks once more, and an app asks about unsaved work itself. What is still there after eight seconds can be forced, and what comes back within two minutes says “Started again”: Verso doesn't touch login items or what else starts it. macOS, Verso and sessions kept by tmux and the like can't be ended from there. Commands that were over too quickly to be seen are listed together as “Short commands”. Verso looks once a minute, every three seconds while you watch, and not at all while the Mac sleeps, is locked or its display is off. It keeps all of it in memory only. Settings → Watch turns it off.
+
 **GitLab.** Hear when a pipeline of yours has deployed something, passes, fails or waits for you, with the branch, the time it took and the jobs that failed, and when somebody asks for your review, mentions you or assigns you something. Verso also tells you about comments and approvals on your own merge requests. After three comments it stays quiet about further comments on that request until you open it in Verso or the next day begins. It looks every two minutes, and every minute while something is running. If you use GitLab's command line tool, `verso connect gitlab` takes over its sign-in. Otherwise add GitLab under Watch with a token of your own: `read_api` is enough, since Verso only ever reads.
 
 **GitHub.** Hear when your workflows finish, when somebody asks for your review, and about comments and approvals on your pull requests. As on GitLab, after three comments it stays quiet. `verso connect github` takes over your sign-in from `gh`. If GitHub stops accepting it, Verso asks `gh` (2.40 or newer) for a fresh token of the same account and tries again. Or add GitHub under Watch and press **Get one** for a token. Choose the repositories of one owner, yourself or an organization. Read access to Actions, pull requests and issues is enough. Verso keeps the token in your Keychain and only ever reads.
@@ -224,6 +226,14 @@ Ask one of them under **Ask**, or from any app with `⌃⌥⌘A`. No other windo
 - **T3 Code** is different: its threads work in the project you choose, as if you had started them there, and can change files in it. Verso shows the threads that are there already, so you can go on with one of them.
 - An arrow at the top of a chat opens the app itself. Antigravity’s has no way to show a chat, so there it is missing.
 
+**On this Mac**, next to **Chats**, lists the sessions you already have in Claude Code, Codex and T3 Code, over all projects and the latest first: up to 200 of the last 60 days. Look for one by its title or folder, or show one app only.
+
+- A click opens it where it lives. Verso never goes on with it by itself. Codex opens in the ChatGPT app and T3 Code in its own. Claude Code opens in the Claude app, which takes over a session that you began in a terminal. Without that app, your terminal opens in the right folder and goes on with it. Right-click a session of Claude Code to copy the command.
+- Verso looks shortly after it starts and then once a day. The round arrow looks again. If T3 Code wasn’t running, so does a click on **On this Mac**, and the threads from last time stay until it answers.
+- The list is only kept in memory. It is in no database, backup, sync, search or log, and never goes to your iPhone. For Claude Code and Codex, Verso reads the beginning and the end of the files that both keep in your home folder, and changes nothing there.
+- What helpers and scripts did is left out, and so is what you have settled in T3 Code or archived in Codex. T3 Code can only be asked about one project at a time. Verso asks about all those you chose under **Ask**, and about up to 12 others where a thread has used Claude or Codex. It says so when there are more. A folder that has been deleted can’t say which project it belonged to. If its threads are missing, choose the project under **Ask**.
+- Codex compresses sessions that nobody has used for a while. Those are listed without their folder, and only if Codex has given them a title.
+- Don’t want it? Turn off **Sessions on this Mac** in Settings, under Assistants.
 
 ### On your iPhone
 

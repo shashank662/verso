@@ -29,6 +29,7 @@ struct NotebookSettings: View {
                 Button(source.needsFile ? "Choose file…" : "Bring over…") { bringOver(source) }
                     .buttonStyle(QuietButtonStyle()).fixedSize().disabled(desk.maccy.task != nil || desk.store.isReadOnly)
             }
+            .setting("Copies from another app")
         }
         SettingRow(title: "Open the clipboard") {
             Picker("Clipboard position", selection: Binding(get: { desk.options.position ?? .pointer }, set: { value in
@@ -54,7 +55,7 @@ struct NotebookSettings: View {
                 desk.change { $0.remote = value }
             })).labelsHidden().toggleStyle(SwitchStyle())
         }
-        CopyPatterns(desk: desk)
+        CopyPatterns(desk: desk).setting("Never keep text that matches")
         SettingRow(title: "Keep unpinned copies for") {
             Picker("Keep unpinned copies for", selection: option(\.days)) {
                 ForEach(NotebookDesk.Options.days, id: \.self) { days in
@@ -81,7 +82,8 @@ struct NotebookSettings: View {
                 }.buttonStyle(.plain).accessibilityLabel("Remove \(name) from excluded apps")
             }
         }
-        ClearCopies(desk: desk)
+        .setting("Never from these apps")
+        ClearCopies(desk: desk).setting("Clear unpinned copies")
     }
 }
 

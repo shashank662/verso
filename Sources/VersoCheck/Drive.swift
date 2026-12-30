@@ -30,6 +30,9 @@ enum Drive {
         expect(false, what)
     }
 
+    /// What would have been opened outside of Verso, had the net not caught it.
+    static var wentOut: [String] = []
+
     /// Asks the system, not the windows, who has the keyboard.
     static var tookKeyboard = false
     static func watchKeyboard() {
@@ -69,8 +72,12 @@ enum Drive {
             ("doing", doing),
             ("due", due),
             ("cards", cards),
+            ("mac", mac),
+            ("small", small),
+            ("updating", updating),
             ("search", search),
             ("settings", settings),
+            ("finding", finding),
             ("encryption", encryption),
             ("backups", backups),
             ("sliders", sliders),
@@ -106,6 +113,8 @@ enum Drive {
             ("phone", phone),
             ("asking", asking),
             ("threads", threads),
+            ("sessions", sessions),
+            ("shut", shut),
             ("arranging", arranging),
             ("fluid", fluid),
             ("again", again),
@@ -122,6 +131,8 @@ enum Drive {
             part = name
             try await journey()
             expect(!tookKeyboard, "the test never takes the real keyboard")
+            expect(wentOut.isEmpty, "the test opens nothing outside of Verso", "\(wentOut)")
+            wentOut = []
         }
         print("\(names.isEmpty ? "all" : names.joined(separator: ",")): \(checks) checks, \(failures) failed")
     }
@@ -888,7 +899,7 @@ enum Drive {
         await eventually("Verso can say the alerts itself") { prefs.usesBubble }
         expect(hands.find("macOS", role: "AXButton")?.label == "macOS", "the same choice as in First steps")
         if let field = hands.things().first(where: { $0.role == "AXButton" && $0.label.hasSuffix("⌘N") }) {
-            await hands.click(field.frame)
+            await hands.click(field.label, role: "AXButton")    // scrolls there first
             await pause(150)
             await hands.key("k", code: 40)    // no modifier: must be refused
             expect(prefs.shortcuts["capture"]?.keyCode == 45, "a plain letter can’t become a shortcut")

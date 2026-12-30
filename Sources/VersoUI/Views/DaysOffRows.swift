@@ -2,6 +2,7 @@ import SwiftUI
 import VersoCore
 
 struct DaysOffRows: View {
+    static let settings = ["Days off", "greytHR", "Pause work watches on days off"]
     let model: AppModel
     private enum Input { case title, company }
     @FocusState private var focused: Input?
@@ -12,7 +13,7 @@ struct DaysOffRows: View {
         let desk = model.daysOff
         let today = Due(model.now, hasTime: false, calendar: model.calendar)
         let days = prefs.calendarChoices.daysOff.filter { $0.last >= today }.sorted { ($0.first, $0.title) < ($1.first, $1.title) }
-        VStack(alignment: .leading, spacing: 5) {
+        SettingStack(spacing: 5) {
             SettingRow(title: "Days off") {
                 if days.count > count { Button("Show more") { count += 8 }.accessibilityLabel("Show more days") }
                 else if count > 2 { Button("Show less") { count = 2 } }
@@ -20,7 +21,7 @@ struct DaysOffRows: View {
                     Button("Add…") { desk.day = .init(model.now) }.accessibilityLabel("Add a day off")
                 }
             }
-            if let day = desk.day { editor(day, today: today) }
+            if let day = desk.day { editor(day, today: today).setting("Days off") }
             ForEach(days.prefix(count), id: \.self) { day in
                 HStack(spacing: 6) {
                     Text(when(day)).font(Theme.smallStrong).fixedSize()
@@ -32,8 +33,9 @@ struct DaysOffRows: View {
                         IconButton(symbol: "xmark", name: "Remove \(day.title), \(when(day))") { if RowClick.accepts() { model.calendars.remove(day) } }
                     }
                 }
+                .setting("Days off")
             }
-            portal
+            portal.setting("greytHR")
             let label = "Pause work watches on days off"
             SettingRow(title: label) {
                 Toggle(label, isOn: $prefs.calendarChoices.restsOnDaysOff).labelsHidden().toggleStyle(SwitchStyle())

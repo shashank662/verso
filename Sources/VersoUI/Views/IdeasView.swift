@@ -172,7 +172,7 @@ struct IdeaRow: View {
         Button("Labels…") { isEditingLabels = true }
         Button("Copy text") { model.copy(idea.body) }.disabled(idea.body.isEmpty)
         // Encrypted, no other app could do anything with it.
-        if let file = idea.audioFile, !Vault.isOpen(model.store.home) { Button("Show recording in Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.store.home.voice.appending(path: file)]) } }
+        if let file = idea.audioFile, !Vault.isOpen(model.store.home) { Button("Show recording in Finder") { Outside.show([model.store.home.voice.appending(path: file)]) } }
         Divider()
         Button("Delete", role: .destructive) { model.delete(.idea(idea.id), name: "Idea") }
     }
@@ -317,13 +317,13 @@ struct LevelBars: View {
 
 enum SystemSettings {
     case microphone, notifications, calendars, accounts
-    static func open(_ page: SystemSettings) {
+    @MainActor static func open(_ page: SystemSettings) {
         let address = switch page {
         case .microphone: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
         case .notifications: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier ?? "local.verso")"
         case .calendars: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"
         case .accounts: "x-apple.systempreferences:com.apple.Internet-Accounts-Settings.extension"
         }
-        if let url = URL(string: address) { NSWorkspace.shared.open(url) }
+        if let url = URL(string: address) { Outside.open(url) }
     }
 }

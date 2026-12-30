@@ -397,8 +397,9 @@ final class StoreTests: HomeTest {
         try after.db.checkHealth()
     }
 
-    @Test func theFolderIsLockedOrDeletedWhileRunning() throws {
+    @Test func theFolderIsLockedOrDeletedWhileRunning() async throws {
         let store = try openStore()
+        try await store.pictureCleanup?.value
         store.addIdea("before")
         chmod(home.root.path, 0o500)
         store.addIdea("locked")

@@ -120,10 +120,22 @@ classDiagram
     class PhoneDesk
     class VoiceDesk
     class AskDesk
+    class SessionDesk
     class CalendarDesk
     class EventBook
     class DayOffDesk
     class PinDesk
+    class MacDesk {
+        <<Observable>>
+        +now MacMoment
+        +history MacHistory
+        +rest(Bool)
+        +end(Share, Way)
+    }
+    class MacReader {
+        <<actor>>
+        +read() MacReading
+    }
 
     Controller *-- Wardrobe
     Wardrobe *-- CharacterImports
@@ -138,11 +150,14 @@ classDiagram
     AppModel --> WatchEngine
     AppModel --> Preferences
     AppModel --> AskDesk
+    AskDesk *-- SessionDesk
     AppModel *-- NotebookDesk
     AppModel *-- CalendarDesk
     AppModel *-- EventBook
     AppModel *-- DayOffDesk
     AppModel *-- "0..1" PinDesk
+    AppModel *-- MacDesk
+    MacDesk *-- MacReader
     EventBook --> CalendarDesk
     NotebookDesk *-- ClipWatch
     NotebookDesk *-- "0..1" Clips
@@ -154,6 +169,8 @@ classDiagram
 ```
 
 What the model can't do itself, such as closing the panel or changing the figure, it asks for through closures that `Controller.connect()` fills in. The compiler requires every one of them.
+
+`MacDesk` is behind the page This Mac. `MacReader` asks the kernel, and `ps` for what isn't the user's own. Two looks in a row make a `MacMoment`: who has worked how much in between, by the names of `MacGroup`. Several moments joined are what the page shows, and one a minute stays in `MacHistory`, in memory only. A process that has finished hands its time to whoever started it, so `MacMoment` takes off what was counted before. `Controller.lookAtMac()` lets it rest while the Mac sleeps, is locked or its display is off, and it starts afresh afterwards. Whom a click may end, and how, is decided in `MacEnding.swift`. Tests put closures of their own in place of reading and ending.
 
 ## What reaches outside
 
@@ -179,6 +196,7 @@ classDiagram
         <<protocol>>
         +ask(AssistantQuestion)
         +threads(place)
+        +sessions(places)
     }
     class Notifier {
         <<protocol>>
@@ -213,6 +231,7 @@ classDiagram
     PhoneDesk --> PhoneLine
     PhoneDesk --> Secrets
     AskDesk --> AssistantLine
+    SessionDesk --> AssistantLine
     Controller --> Notifier
     CalendarDesk --> CalendarSource
     DayOffDesk --> DayOffSource

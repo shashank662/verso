@@ -182,9 +182,9 @@ struct PanelHeader: View {
     }
 
     @ViewBuilder private var icons: some View {
-        IconButton(symbol: "magnifyingglass", name: "Search everything (⌘F)", tint: model.isSearching ? model.accent.color : Theme.ink2, size: Self.icon) {
-            model.showsSettings = false
-            model.isSearching.toggle()
+        let isSearching = model.isSearching || model.isFindingSettings
+        IconButton(symbol: "magnifyingglass", name: model.showsSettings ? "Search settings (⌘F)" : "Search everything (⌘F)", tint: isSearching ? model.accent.color : Theme.ink2, size: Self.icon) {
+            if model.showsSettings { model.settingsFocus += 1 } else { model.isSearching.toggle() }
         }
         IconButton(symbol: model.isPinned ? "pin.fill" : "pin", name: model.isPinned ? "Close when I click elsewhere" : "Keep open", tint: model.isPinned ? model.accent.color : Theme.ink2, size: Self.icon) {
             model.isPinned.toggle()

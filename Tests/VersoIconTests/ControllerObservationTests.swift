@@ -31,6 +31,27 @@ struct ControllerObservationTests {
         #expect(!VersoApp.needsMoving(path: "/Applications/MyAppTranslocation/Verso.app", readOnly: false))
     }
 
+    /// Nothing looks at the processes behind a closed lid, a locked screen or a dark display.
+    @Test func thisMacRestsWhenNobodyCanSeeIt() throws {
+        let home = Home(root: FileManager.default.temporaryDirectory.appending(path: "verso-rest-\(UUID())", directoryHint: .isDirectory))
+        defer { try? FileManager.default.removeItem(at: home.root) }
+        let controller = try Controller(home: home, notifier: QuietNotifier(), secrets: MemorySecrets(), pushover: NoPhone(), isTest: true)
+        defer { controller.stop() }
+        controller.start()
+        let mac = controller.model.mac, off = NSWorkspace.screensDidSleepNotification
+        #expect(mac.isOn && !mac.isResting)
+        controller.lockChanged(true); #expect(mac.isResting)
+        controller.lockChanged(false); #expect(!mac.isResting)
+        controller.sightChanged(off, isGone: true); #expect(mac.isResting)
+        controller.lockChanged(true); controller.sightChanged(off, isGone: false); #expect(mac.isResting, "the display is on, but it is still locked")
+        controller.lockChanged(false); #expect(!mac.isResting)
+        controller.sightChanged(NSWorkspace.sessionDidResignActiveNotification, isGone: true)
+        controller.resumeIfNeeded(isUsed: false); #expect(mac.isResting, "the display comes on for somebody else")
+        controller.resumeIfNeeded(); #expect(!mac.isResting, "a click here is no other person")
+        controller.sleep(); #expect(mac.isResting && mac.isOn)
+        controller.wake(); #expect(!mac.isResting)
+    }
+
     @Test func capturesOnlyInheritLabelsFromTheListOnScreen() async throws {
         let home = Home(root: FileManager.default.temporaryDirectory.appending(path: "verso-capture-\(UUID())", directoryHint: .isDirectory))
         defer { try? FileManager.default.removeItem(at: home.root) }

@@ -34,6 +34,7 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
     }
 
     public static func main() {
+        Outside.unlock()
         let bundle = Bundle.main.bundleURL, volume = try? bundle.resourceValues(forKeys: [.volumeIsReadOnlyKey])
         if !Home.isTrial, needsMoving(path: bundle.path, readOnly: volume?.volumeIsReadOnly == true) { askToBeMoved() }
         SmoothJob.runIfAsked()
@@ -86,7 +87,7 @@ public final class VersoApp: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: "Show Folder")
         alert.addButton(withTitle: "Quit")
         NSApp.activate()
-        if alert.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(Home.standard.root) }
+        if alert.runModal() == .alertFirstButtonReturn { Outside.open(Home.standard.root) }
         // Counts as a normal exit, so it is not started again and again.
         exit(0)
     }

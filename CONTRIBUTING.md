@@ -34,9 +34,21 @@ Verso runs a second copy of itself with `--draw-between` to let VideoToolbox dra
 
 ## Make a disk image
 
-Run `./build.sh dmg`. Share `build/Verso-1.0.dmg` and the [three steps for opening it](README.md#download). The app and command run on both Apple silicon and Intel. The build number is the commit count, or 1 without Git. It only has the spider, whatever characters and colours you keep yourself. It leaves your normal build and installed app alone.
+Run `./build.sh dmg`. Share `build/Verso.dmg` and the [three steps for opening it](README.md#download). The app and command run on both Apple silicon and Intel. The build number is the commit count, or 1 without Git. It only has the spider, whatever characters and colours you keep yourself. It leaves your normal build and installed app alone.
 
-The README links to the newest release: `gh release create v1.0 build/Verso-1.0.dmg --target main --latest`. With a new version, change `CFBundleShortVersionString` and the file name in the README.
+Then publish it under the number that the app itself has, `CFBundleShortVersionString` in `Support/Info.plist`. With another one, people would be told about it again and again. Copy `Support/Release.md` to `build/notes.md`. It says how to open and update Verso. Write what is new on top:
+
+```sh
+number=$(plutil -extract CFBundleShortVersionString raw Support/Info.plist)
+gh release create "v$number" build/Verso.dmg --title "Verso $number" --notes-file build/notes.md --target main --latest
+```
+
+There are two kinds:
+
+- **Big and stable**, such as 3.0, with `--latest`. The README links to it, and every Verso from 2.0 on tells people about it. Only for what has been in use for a while.
+- **Small**, such as 2.1, with `--prerelease` instead. Nobody is told, and the README stays with the stable one.
+
+A fix that everybody needs can be a small number and stable: use `--latest` for it. A release without a `.dmg` isn’t mentioned to anybody.
 
 The Finder layout and background are ready to copy in `Support/Disk/`. To change them, follow the first lines of `layout.py` and `paper.swift`. Commit the new `Layout` and `Paper.tiff` with the scripts.
 
@@ -67,7 +79,7 @@ Characters from films, comics and games belong to their owners. Their pictures, 
 
 - **Small and quiet.** Verso floats over somebody's work. Nothing large, nothing that repeats, no animation over 3.4 seconds. Look at every page in the smallest window, 440 × 380.
 - **What somebody typed is never lost.** If it can't be saved, say so, and leave the words where they are.
-- **Nothing leaves the Mac** unless the person has set it up. Tokens live in the Keychain, and never in the database, a log, an argument or an error. The one other place is a backup, which is encrypted as a whole.
+- **Nothing leaves the Mac** unless the person has set it up. The one exception asks GitHub for the latest version, and says nothing about anybody. Tokens live in the Keychain, and never in the database, a log, an argument or an error. The one other place is a backup, which is encrypted as a whole.
 - **When nothing happens, nothing runs.** Animations go to Core Animation in one piece. A timer needs a good reason.
 - **Say what to do**, not whose fault it is. Short, friendly and concrete.
 - **Few types, no layers for their own sake.** A comment says why, in plain words.

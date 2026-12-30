@@ -6,9 +6,9 @@ struct PhoneRows: View {
     @Bindable var phone: PhoneDesk
     let focusRequest: Int
     @Environment(\.accent) private var accent
+    @Environment(\.isEnabled) private var isEnabled
     private enum Code { case user, token }
     @FocusState private var typing: Code?
-    @State private var hasChosen = false
     /// The first one that is still missing. Whoever comes back with it can paste it right away.
     private var next: Code? { PhoneAccess.code(phone.user) == nil ? .user : PhoneAccess.code(phone.token) == nil ? .token : nil }
 
@@ -21,22 +21,15 @@ struct PhoneRows: View {
         .task(id: focusRequest) {
             // A quick return reuses the field editor. A new window can pick its first field during layout.
             await Task.yield()
-            guard !Task.isCancelled else { return }
+            // Underneath the results of a search it is not the one that is asked.
+            guard !Task.isCancelled, isEnabled else { return }
             let returning = phone.isLookedFor, wanted = next
             phone.isLookedFor = false
-            // By itself, macOS gives the keyboard to the first field, whatever is in it.
             guard !phone.isOn, returning || wanted == nil else { return }
-            // The first click or keystroke ends our say in where the keyboard goes.
-            hasChosen = false
-            let input = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .keyDown]) { event in
-                MainActor.assumeIsolated { hasChosen = true }
-                return event
-            }
-            defer { if let input { NSEvent.removeMonitor(input) } }
-            for _ in 0..<8 {
-                guard !Task.isCancelled, !hasChosen, !phone.isOn else { return }
+            await Keyboard.settle {
+                guard !phone.isOn else { return true }
                 if let wanted {
-                    if typing == wanted { return }
+                    if typing == wanted { return true }
                     typing = wanted
                 } else {
                     typing = nil
@@ -44,7 +37,7 @@ struct PhoneRows: View {
                         if (window.firstResponder as? NSTextView)?.delegate is NSSecureTextField { window.makeFirstResponder(nil) }
                     }
                 }
-                try? await Task.sleep(for: .milliseconds(40))
+                return false
             }
         }
     }

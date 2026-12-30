@@ -319,6 +319,8 @@ public final class Preferences {
     var asksWhom: Assistant { didSet { store.set("ask.who", asksWhom.rawValue) } }
     var askFolder: String { didSet { store.set("ask.folder", askFolder) } }
     var askFolders: [String] { didSet { save("ask.folders", askFolders) } }
+    /// Whether Ask shows what there is already in Claude Code, Codex and T3 Code. Only this is saved, never what was found.
+    var findsSessions: Bool { didSet { store.set("ask.sessions", findsSessions ? "1" : "0") } }
 
     private(set) var disabled: Set<Feature>
     func isOn(_ feature: Feature) -> Bool { !disabled.contains(feature) }
@@ -356,6 +358,8 @@ public final class Preferences {
     var project: Int { didSet { store.set("tasks.project", String(project)) } }
     /// Tasks say who is on them. For those who lead a team, so it is off for everybody else.
     var hasPeople: Bool { didSet { store.set("tasks.people", hasPeople ? "1" : "0") } }
+    /// Looks at what this Mac is busy with, as part of Watch.
+    var watchesMac: Bool { didSet { store.set("watch.mac", watchesMac ? "1" : "0") } }
     var hasMet: Bool { didSet { store.set("welcomed", hasMet ? "1" : "0") } }
 
     static let usualPanel = CGSize(width: 470, height: 640), smallestPanel = CGSize(width: 440, height: 380)
@@ -427,6 +431,7 @@ public final class Preferences {
         asksWhom = store.setting("ask.who").flatMap(Assistant.init) ?? .claude
         askFolder = store.setting("ask.folder") ?? ""
         askFolders = decoded("ask.folders") ?? []
+        findsSessions = flag("ask.sessions", true)
         disabled = Feature.off(saved: decoded("features.off"), hidden: decoded("panel.hidden") ?? [], asked: flag("ask.on", true))
         tabs = decoded("panel.tabs") ?? []
         var keys = decoded("shortcuts") ?? Shortcut.standard
@@ -442,6 +447,7 @@ public final class Preferences {
         panelSize = decoded("panel.size") ?? sizes.max { rank($0) < rank($1) }
         project = store.setting("tasks.project").flatMap(Int.init) ?? 0
         hasPeople = store.hasPeople
+        watchesMac = flag("watch.mac", true)
         hasMet = flag("welcomed", false)
     }
 

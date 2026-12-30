@@ -40,7 +40,7 @@ struct NotebookView: View {
         return HStack(spacing: 6) {
             FilterChip(title: "Clipboard", isOn: !desk.inBooks) { if desk.finishEditing() { desk.inBooks = false; desk.query = "" } }.fixedSize()
             FilterChip(title: "Books", isOn: desk.inBooks) { desk.inBooks = true; desk.query = "" }.fixedSize()
-            NotebookField(prompt: "Search the notebook", text: $desk.query, focus: $typing)
+            SearchField(prompt: "Search the notebook", text: $desk.query, focus: $typing)
                 .onSubmit {
                     let search = desk.search
                     if search.shows(desk.request(desk.query)), search.hits.indices.contains(search.selected) {
@@ -144,7 +144,7 @@ struct NotebookResult: View {
     }
 }
 
-private struct NotebookField: View {
+struct SearchField: View {
     let prompt: String
     @Binding var text: String
     let focus: FocusState<Bool>.Binding
@@ -176,7 +176,7 @@ private struct FileCopy: View {
     var body: some View {
         VStack(spacing: 10) {
             HStack {
-                NotebookField(prompt: "Find a page", text: $text, focus: $focused)
+                SearchField(prompt: "Find a page", text: $text, focus: $focused)
                     .takesFocus($focused).onExitCommand { desk.destination = nil }
                 Button("New page") { file(nil) }.buttonStyle(QuietButtonStyle())
                 Button("Cancel") { desk.destination = nil }.buttonStyle(QuietButtonStyle())

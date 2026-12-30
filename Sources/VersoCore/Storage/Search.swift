@@ -56,7 +56,7 @@ struct SearchIndex {
 
     /// Only one or two edits can be left. Branch at the first mismatch rather than filling a whole distance matrix.
     /// A suffix of the candidate costs nothing: the person might still be typing.
-    private static func distance(_ word: ArraySlice<Unicode.Scalar>, _ term: ArraySlice<Unicode.Scalar>, _ budget: Int) -> Int? {
+    static func distance(_ word: ArraySlice<Unicode.Scalar>, _ term: ArraySlice<Unicode.Scalar>, _ budget: Int) -> Int? {
         var a = word, b = term
         while !a.isEmpty && a.first == b.first { a = a.dropFirst(); b = b.dropFirst() }
         if a.isEmpty { return 0 }

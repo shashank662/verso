@@ -21,7 +21,7 @@ struct Toast: Equatable, Identifiable {
 @MainActor @Observable
 public final class AppModel {
     typealias Tab = Feature
-    enum WatchPage { case list, alerts }
+    enum WatchPage { case list, alerts, mac }
 
     @ObservationIgnored let store: Store
     @ObservationIgnored let engine: WatchEngine
@@ -35,6 +35,8 @@ public final class AppModel {
     private(set) var pins: PinDesk?
     let notebook: NotebookDesk
     let phone: PhoneDesk
+    let mac = MacDesk()
+    let updates: UpdateDesk
     let player = Player()
 
     var tab = Tab.ideas { didSet { if tab != oldValue { notebook.dismissOverlays(); clearNotice(); actions.tabChanged() } } }
@@ -44,7 +46,7 @@ public final class AppModel {
         return pages.isEmpty ? [.done] : pages
     }
     var confirming: Feature?
-    var featuresRequest = 0
+    var featuresRequest = 0 { didSet { settingsText = "" } }
     var hasWatchDraft: Bool { editingWatch != nil && editingWatch != watchBefore || interrupted != nil }
     var tabOrder: [Tab] {
         var seen: Set<Tab> = []
@@ -71,7 +73,24 @@ public final class AppModel {
     var watchFilter = Filter<WatchGroup>()
     var isSearching = false { didSet { if isSearching != oldValue { notebook.dismissOverlays(); clearNotice() } } }
     var searchText = ""
-    var showsSettings = false { didSet { if showsSettings != oldValue { notebook.dismissOverlays(); clearNotice() } } }
+    var showsSettings = false { didSet { if showsSettings != oldValue { notebook.dismissOverlays(); clearNotice(); settingsText = "" } } }
+    /// What somebody looks for in Settings.
+    var settingsText = "" {
+        didSet {
+            guard settingsText != oldValue else { return }
+            settingsFound = SettingsFound(settingsText, in: self)
+            guard isFindingSettings != (settingsFound != nil) else { return }
+            isFindingSettings.toggle()
+            // A question on the page underneath can't be seen any more, and Escape would answer it first.
+            notebook.clearing = false
+        }
+    }
+    /// What fits it. Nil while the whole page is there.
+    private(set) var settingsFound: SettingsFound?
+    /// Changes only when a search begins or ends, so that the page underneath isn't drawn again for each letter.
+    private(set) var isFindingSettings = false
+    /// Changes whenever the search field there should take the keyboard.
+    var settingsFocus = 0
     /// Opening a task takes the keyboard away from the board first. Left to itself, macOS would pass it on to the task's
     /// title, and reading a task would turn into editing it.
     var openIssue: Int? { didSet { if openIssue != nil, oldValue != openIssue { Keyboard.rest() } } }
@@ -176,6 +195,8 @@ public final class AppModel {
     var recordingShortcut: Shortcut.Action?
     var shortcutHint: String?
     @ObservationIgnored var shortcutMonitor: Any?
+    /// Where the keyboard was when the recording began.
+    @ObservationIgnored var shortcutRest: Set<ObjectIdentifier> = []
 
     @ObservationIgnored var actions = AppActions.none
 
@@ -184,13 +205,17 @@ public final class AppModel {
     @ObservationIgnored var chip = Vault.Chip.real
     @ObservationIgnored private var privateCopy: Int?
     /// Opens a page or another app. Tests only write down which.
-    @ObservationIgnored var browse: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    @ObservationIgnored var browse: (URL) -> Void = { Outside.open($0) }
     /// Opens a link in this app and no other.
-    @ObservationIgnored var visitIn: (_ link: URL, _ app: URL) -> Void = { NSWorkspace.shared.open([$0], withApplicationAt: $1, configuration: NSWorkspace.OpenConfiguration()) }
+    @ObservationIgnored var visitIn: (_ link: URL, _ app: URL) -> Void = { link, app in Task { await Outside.open(link, in: app) } }
     /// The app that opens such a link right now, and its identifier.
     @ObservationIgnored var app: (_ link: URL) -> (place: URL, id: String)? = { link in
         NSWorkspace.shared.urlForApplication(toOpen: link).flatMap { place in Bundle(url: place)?.bundleIdentifier.map { (place, $0) } }
     }
+    /// Opens a session, in this app or in whichever is the usual one. False when that didn't work.
+    @ObservationIgnored var launch: (_ link: URL, _ app: URL?) async -> Bool = { await Outside.open($0, in: $1) }
+    /// The command line tool of an assistant.
+    @ObservationIgnored var tool: (Assistant) -> String? = \.tool
     /// What Verso would like to remark while somebody is setting up. It is written there then, and not said over his head.
     var remark: SpeechNote?
     // These reach out of Verso's own folder, so tests put something else here.
@@ -215,6 +240,7 @@ public final class AppModel {
 
     init(store: Store, engine: WatchEngine, prefs: Preferences, voice: VoiceDesk, ask: AskDesk, phone: PhoneDesk, board: NSPasteboard = NSPasteboard(name: .init("verso-\(UUID())"))) {
         (self.store, self.engine, self.prefs, self.voice, self.ask, self.phone) = (store, engine, prefs, voice, ask, phone)
+        updates = UpdateDesk(store: store)
         notebook = NotebookDesk(store, board: board)
         calendars = CalendarDesk(store: store, prefs: prefs)
         events = EventBook(calendars, prefs, store)
@@ -608,7 +634,7 @@ public final class AppModel {
     func open(_ alert: Alert) {
         guard let place = destination(for: alert) else { return }
         // Shown in Finder instead of opened: a watched file could be a script.
-        if place.isFileURL { NSWorkspace.shared.activateFileViewerSelecting([place]) } else { visit(place) }
+        if place.isFileURL { Outside.show([place]) } else { visit(place) }
     }
 
     /// Where a link leads: to a file, to a page in Wispr Flow or to a web page. Nothing else, however it got here.
