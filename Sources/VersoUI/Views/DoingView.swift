@@ -52,7 +52,7 @@ struct DoingView: View {
             }
             // Always room for the longest list. A window that shrinks at a letter takes the field away from whoever is typing, and looks closed.
             .frame(height: CGFloat(Doing.most) * 31 - 1, alignment: .top)
-            .overlay(alignment: .bottomLeading) { places }
+            .overlay(alignment: .bottomLeading) { HStack(spacing: 8) { places; Spacer(minLength: 0); details } }
         }
         .padding(12).frame(width: 440)
         .foregroundStyle(Theme.ink).font(Theme.body)
@@ -79,9 +79,17 @@ struct DoingView: View {
         }
     }
 
+    /// Everything that doesn't fit into one line.
+    @ViewBuilder private var details: some View {
+        if case .act(.add) = model.doingChoice {
+            Button("Add with details ⌘⏎") { if model.takeChoice(withDetails: true) { close() } }
+                .buttonStyle(QuietButtonStyle()).keyboardShortcut(.return, modifiers: .command).fixedSize().frame(height: 28)
+        }
+    }
+
     private func field(_ doing: Doing) -> some View {
         let prompt = switch doing.blank {
-        case .start: "Do something: add, done, move, snooze, open, delete"
+        case .start: "Add, edit, done, move, snooze, open, delete"
         case .target: doing.verb == .add ? "what?" : doing.verb == .move ? "which task?" : doing.verb == .snooze ? "which reminder?" : "which one?"
         case .goal: doing.verb == nil ? "what?" : doing.verb == .move ? "where?" : "when?"
         }
@@ -128,6 +136,7 @@ struct DoingView: View {
         case .verb(.delete), .act(.delete): "trash"
         case .kind(let kind), .act(.add(let kind, _, _)): symbol(kind)
         case .verb(.done), .act(.finish): "checkmark"
+        case .verb(.edit), .act(.edit): "pencil"
         case .verb(.move), .act(.move): "arrow.right"
         case .verb(.snooze), .act(.snooze): "clock"
         case .verb(.open), .act(.open): "arrow.up.forward.app"

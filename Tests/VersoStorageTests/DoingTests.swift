@@ -32,7 +32,7 @@ final class DoingTests: HomeTest {
 
     @Test func aVerbNarrowsTheListAndAnItemFinishesIt() throws {
         var (doing, found) = try typed("")
-        #expect(found.prefix(6).map(\.effect) == Doing.Verb.allCases.map { .verb($0) })
+        #expect(found.prefix(7).map(\.effect) == Doing.Verb.allCases.map { .verb($0) })
         (doing, found) = try typed("done login")
         #expect(doing.verb == .done && doing.text == "login" && found.map(\.title) == ["Login tests", "Fix login page"])
         let page = try issue("Fix login page")
@@ -103,7 +103,7 @@ final class DoingTests: HomeTest {
         #expect(found.map(\.effect) == [.target(.issue(page.id))])
         _ = doing.choose(found[0])
         found = doing.suggestions(try stock())
-        #expect(found.first?.title == "Mark as done" && found.suffix(2).map(\.effect) == [.act(.open(.issue(page.id))), .act(.delete(.issue(page.id)))] && found.contains { $0.title.hasPrefix("Move to ") })
+        #expect(found.first?.title == "Mark as done" && found.suffix(3).map(\.effect) == [.act(.edit(.issue(page.id))), .act(.open(.issue(page.id))), .act(.delete(.issue(page.id)))] && found.contains { $0.title.hasPrefix("Move to ") })
         #expect(try typed("d", doing).1.first?.title == "Mark as done" && typed("del", doing).1.map(\.effect) == [.act(.delete(.issue(page.id)))], "a D is for done")
         #expect(try typed("ope", doing).1.map(\.effect) == [.act(.open(.issue(page.id)))])
     }
@@ -243,6 +243,16 @@ final class DoingTests: HomeTest {
         #expect(doing.suggestions(empty).isEmpty && doing.hint(empty).contains("too long"))
         empty.kinds = []
         #expect(Doing().suggestions(empty).isEmpty)
+    }
+
+    @Test func anythingCanBeEdited() throws {
+        _ = try stock()
+        let page = try issue("Fix login page"), anna = try #require(store.reminders.first { $0.title == "Call Anna" }), garden = try #require(store.ideas.first)
+        for (words, target) in [("edit login page", Doing.Target.issue(page.id)), ("change anna", .reminder(anna.id)), ("rename garden", .idea(garden.id))] {
+            #expect(try typed(words).1.map(\.effect) == [.act(.edit(target))], "\(words)")
+        }
+        store.finishIssue(page.id)
+        #expect(try typed("edit login page").1.map(\.effect) == [.act(.edit(.issue(page.id)))], "also when it is done")
     }
 
     @Test func deletingNamesOneThing() throws {
@@ -516,7 +526,7 @@ final class DoingTests: HomeTest {
                 doing.settle(stock)
                 guard doing.picksFirst, case .act(let action) = doing.suggestions(stock).first?.effect else { continue }
                 looks += 1
-                let sofar = String(sentence.prefix(count + 1)), what: Doing.Target = switch action { case .finish(let target), .open(let target), .delete(let target): target; case .add: .idea(0); case .move(let id, _): .issue(id); case .snooze(let id, _): .reminder(id) }
+                let sofar = String(sentence.prefix(count + 1)), what: Doing.Target = switch action { case .finish(let target), .open(let target), .edit(let target), .delete(let target): target; case .add: .idea(0); case .move(let id, _): .issue(id); case .snooze(let id, _): .reminder(id) }
                 let called = switch what { case .issue(let id): issues[id - 1].title; case .reminder(let id): reminders[id - 1].title; case .idea: "" }
                 let name = called.lowercased()
                 if case .delete = action { #expect(verb == "delete") } else { #expect(verb != "delete", "\(sofar) → \(action)") }

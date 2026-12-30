@@ -5,21 +5,22 @@ import Foundation
 /// Nothing in here changes anything. It only knows what fits the blank the cursor is in, and what the finished sentence means.
 public struct Doing: Equatable, Sendable {
     public enum Verb: String, CaseIterable, Sendable {
-        case add, done, move, snooze, open, delete
+        case add, done, edit, move, snooze, open, delete
 
-        public var title: String { switch self { case .add: "Add"; case .done: "Mark as done"; case .move: "Move"; case .snooze: "Snooze"; case .open: "Open"; case .delete: "Delete" } }
+        public var title: String { switch self { case .add: "Add"; case .done: "Mark as done"; case .edit: "Edit"; case .move: "Move"; case .snooze: "Snooze"; case .open: "Open"; case .delete: "Delete" } }
         /// What somebody might type for it.
         var words: [String] {
             switch self {
             case .add: ["add", "new", "create"]
             case .done: ["done", "finish", "complete", "tick"]
+            case .edit: ["edit", "change", "rename"]
             case .move: ["move", "mark", "put"]
             case .snooze: ["snooze", "postpone", "delay"]
             case .open: ["open", "show", "find"]
             case .delete: ["delete", "remove"]
             }
         }
-        var hint: String { switch self { case .add, .done, .delete: "a task, reminder or idea"; case .move: "a task to another column"; case .snooze: "a reminder"; case .open: "in Verso" } }
+        var hint: String { switch self { case .add, .done, .edit, .delete: "a task, reminder or idea"; case .move: "a task to another column"; case .snooze: "a reminder"; case .open: "in Verso" } }
         public var hasGoal: Bool { self == .move || self == .snooze }
     }
     /// What can be added.
@@ -31,7 +32,7 @@ public struct Doing: Equatable, Sendable {
     /// Worked out only when it is chosen, so "1 hour" is an hour from then.
     public enum When: Hashable, Sendable { case usual(String), typed(String) }
     public enum Action: Hashable, Sendable {
-        case finish(Target), move(issue: Int, column: Int), snooze(reminder: Int, When), open(Target), delete(Target)
+        case finish(Target), move(issue: Int, column: Int), snooze(reminder: Int, When), open(Target), edit(Target), delete(Target)
         /// A task goes to a project, and nothing else does.
         case add(Kind, String, project: Int?)
     }
@@ -349,12 +350,12 @@ public struct Doing: Equatable, Sendable {
             case .issue(let id):
                 isOver = issues[id]?.completedAt != nil
                 isElsewhere = stock.projects.first.map { $0.id != issues[id]?.projectID } ?? false
-                if verb == .snooze || isOver && verb != .move && verb != .open && verb != .delete { continue }
+                if verb == .snooze || isOver && verb != .move && verb != .open && verb != .edit && verb != .delete { continue }
             case .reminder(let id):
                 guard let reminder = reminders[id] else { continue }
                 if verb == .snooze { if reminder.ringsAt(calendar: stock.calendar) == nil { continue } }
                 // Its task is in the list already, under the same name, and takes the reminder along.
-                else if verb != .open, reminder.repeats == .never, let task = reminder.issueID.flatMap({ issues[$0] }), task.completedAt == nil,
+                else if verb != .open, verb != .edit, reminder.repeats == .never, let task = reminder.issueID.flatMap({ issues[$0] }), task.completedAt == nil,
                         entry.plain == Self.plain(task.title) || entry.plain == Self.plain("\(task.key) \(task.title)") { continue }
             case .idea: if verb == .snooze { continue }
             }
@@ -372,6 +373,7 @@ public struct Doing: Equatable, Sendable {
             let effect: Effect = switch verb {
             case .done: .act(.finish(entry.target))
             case .open: .act(.open(entry.target))
+            case .edit: .act(.edit(entry.target))
             case .delete: .act(.delete(entry.target))
             default: .target(entry.target)
             }
@@ -466,6 +468,7 @@ public struct Doing: Equatable, Sendable {
         case .idea: if verb != .snooze { addDone(isFree ? Verb.done.title : "Done") }
         }
         if isFree {
+            add(Verb.edit.title, .edit(target), as: ["Change", "Rename"])
             add(Verb.open.title, .open(target), detail: "in Verso", as: [])
             // A "d" is for "done" first.
             add(Verb.delete.title, .delete(target), as: ["Remove"], behind: true)
