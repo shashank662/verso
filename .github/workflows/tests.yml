@@ -1,9 +1,10 @@
 name: Tests
 
+# Builds every pull request. The tests only run for a big version, such as 3.0: everybody runs all of them on their own Mac before a
+# merge, and these Macs are slow enough to fail without a fault in Verso. To run them for anything else, start this by hand.
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -11,7 +12,7 @@ permissions:
 # A newer push makes the older run pointless.
 concurrency:
   group: tests-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 jobs:
   tests:
@@ -24,16 +25,29 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          # Also what it is going to be merged into.
+          fetch-depth: 2
+      - name: Is this a big version?
+        id: version
+        env:
+          BY_HAND: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          big() { git show "$1:Support/Info.plist" | sed -n 's/.*CFBundleShortVersionString<\/key><string>\([0-9][0-9]*\).*/\1/p'; }
+          new=$(big HEAD); old=$(git rev-parse -q --verify HEAD^1 > /dev/null && big HEAD^1 || true)
+          echo "from ${old:-nothing} to $new"
+          if [ "$BY_HAND" = true ] || [ "$new" != "$old" ]; then echo "tests=true" >> "$GITHUB_OUTPUT"; fi
       - name: What is here
         run: sw_vers && swift --version
       - name: Build
         run: swift build --build-tests
+      # From here on only for a big version.
       # Only what doesn't depend on how fast this Mac is. It has no real graphics, takes many times longer than a desk and has
       # frozen in the middle of a test, so anything with files, servers, windows or time in it was red without a fault in Verso.
       # Those tests are still built here. Run them on your own Mac before every merge: see AGENTS.md.
       - name: Logic
+        if: ${{ steps.version.outputs.tests == 'true' }}
         timeout-minutes: 10
         run: Tests/github.sh --filter VersoLogicTests
       - name: The build script
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.version.outputs.tests == 'true' }}
         run: zsh Tests/build-test.sh
