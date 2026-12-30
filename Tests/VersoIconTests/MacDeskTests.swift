@@ -82,8 +82,8 @@ struct MacDeskTests {
         await until { fake.looks == 2 }
         #expect(fake.looks == 2)
         gate.continuation.yield()
-        await desk.look()
-        await until { desk.now != nil }
+        // The second one may still be under way, and then a third doesn't join it.
+        for _ in 0..<600 where desk.now == nil { await desk.look(); try? await Task.sleep(for: .milliseconds(5)) }
         #expect(desk.now != nil)
     }
 

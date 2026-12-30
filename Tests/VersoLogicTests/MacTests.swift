@@ -307,8 +307,11 @@ struct MacTests {
         #expect(isBack)
     }
 
+    private final class Here {}
+    private static let ownTool = Bundle(for: Here.self).bundleURL.deletingLastPathComponent().appending(path: "verso-cli")
+
     /// With processes of its own only, which do nothing but wait.
-    @Test func whatMacOSSaysAboutAProcess() async throws {
+    @Test(.enabled(if: FileManager.default.isExecutableFile(atPath: ownTool.path))) func whatMacOSSaysAboutAProcess() async throws {
         func start(_ path: String, _ arguments: [String], isHeld: Bool = false) throws -> pid_t {
             var pid: pid_t = 0, attributes: posix_spawnattr_t?
             posix_spawnattr_init(&attributes)
@@ -344,12 +347,17 @@ struct MacTests {
         let folder = FileManager.default.temporaryDirectory.appending(path: "verso-mac-\(UUID().uuidString)", directoryHint: .isDirectory), file = folder.appending(path: "tool")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        // macOS doesn't run copies of its own programs, but the one that runs these tests can be copied.
-        try FileManager.default.copyItem(atPath: try #require(Bundle.main.executablePath), toPath: file.path)
-        let gone = try start(file.path, [], isHeld: true)
-        defer { end(gone) }
-        try FileManager.default.removeItem(at: file)
-        let deleted = try await see(gone) { !$0.path.isEmpty }
+        // macOS ends copies of its own programs. This one was built with the tests, and is held before its first line. Now and then
+        // macOS ends it as well because its file is gone, and then there is nothing to ask about.
+        var deleted: MacProcess?
+        for _ in 0..<6 where deleted?.isOver != false {
+            try FileManager.default.copyItem(at: Self.ownTool, to: file)
+            let gone = try start(file.path, [], isHeld: true)
+            defer { end(gone) }
+            try await Task.sleep(for: .milliseconds(200))
+            try FileManager.default.removeItem(at: file)
+            deleted = await MacReader(list: { nil }, patience: 1).read()?.processes.first { $0.pid == gone }
+        }
         #expect(deleted?.path.hasSuffix("/tool") == true)
     }
 }
