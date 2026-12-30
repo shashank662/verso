@@ -288,7 +288,7 @@ final class NotebookDesk {
 
     private func put(_ item: NSPasteboardItem, clip: Int?, local: Bool = true) async {
         guard present() else { return }
-        let copied = await watch.put(item, local: local) { [weak self] in
+        let copied = await watch.put(item, local: local, isListed: clip != nil) { [weak self] in
             guard let self, let clip, let clips else { return }
             run { try await clips.recopy(clip) }
         }
@@ -338,15 +338,16 @@ final class NotebookDesk {
         let before = board.changeCount
         let missing = CheckProblem("That item is no longer here.")
         let failed = CheckProblem("Couldn’t copy that. Try again.")
-        var source: Int?, absent = 0
+        var source: Int?, absent = 0, isListed = false
         let text: String, formats: CopyFormats, count: Int, image: Bool
         switch id {
         case .clip(let key):
             guard let clip = try await clips?.clip(key) else { throw missing }
-            source = key
+            (source, isListed) = (key, true)
             (text, formats, count, image) = (clip.text, clip.formats, clip.fileCount, clip.kind == .image)
         case .item(.block(let key)):
             guard let block = try store.block(key) else { throw missing }
+            isListed = block.pinned || block.pageID == nil
             (text, formats, count, image) = (block.body, block.formats, block.fileCount, block.kind == .image)
         case .item(let item):
             let title: String? = switch item {
@@ -387,7 +388,7 @@ final class NotebookDesk {
         }
         try Task.checkCancellation()
         guard present(), board.changeCount == before else { throw CheckProblem("The clipboard changed. Try copying again.") }
-        let copied = await watch.put(items) { [weak self] in
+        let copied = await watch.put(items, isListed: isListed) { [weak self] in
             guard let self, let source, let clips else { return }
             run { try await clips.recopy(source) }
         }

@@ -197,7 +197,7 @@ struct ClipWatchTests {
         #expect(desk.copies.first?.app == "Writer")
         desk.board.clearContents()
         desk.board.setString("before put", forType: .string)
-        #expect(await watch.put(desk.item("pin")) {})
+        #expect(await watch.put(desk.item("pin"), isListed: true) {})
         #expect(desk.copies.map(\.text) == ["left Writer", "before put"])
         desk.board.clearContents()
         desk.board.setString("ambiguous", forType: .string)
@@ -294,7 +294,7 @@ struct ClipWatchTests {
             #expect(watch.reader.busy)
             watch.reader.deadline = { try? await Task.sleep(for: .seconds(2)) }
             if fromVerso {
-                #expect(await watch.put(desk.item("pin")) {})
+                #expect(await watch.put(desk.item("pin"), isListed: true) {})
             } else {
                 await desk.write(desk.item("new"))
             }
@@ -380,7 +380,7 @@ struct ClipWatchTests {
         let desk = Clipboard(), watch = desk.watch
         watch.set(enabled: true)
         var moves = 0
-        #expect(await watch.put(desk.item("already filed")) { moves += 1 })
+        #expect(await watch.put(desk.item("already filed"), isListed: true) { moves += 1 })
         watch.poll()
         await watch.pending?.value
         #expect(desk.board.string(forType: .string) == "already filed")
@@ -424,7 +424,7 @@ struct ClipWatchTests {
         await desk.write(desk.item("next"))
         await desk.write(desk.item("last"))
         var countAtMove = 0
-        #expect(await watch.put(desk.item("earlier pin")) { countAtMove = desk.copies.count })
+        #expect(await watch.put(desk.item("earlier pin"), isListed: true) { countAtMove = desk.copies.count })
         watch.poll()
         await watch.pending?.value
         #expect(desk.copies.map(\.text) == ["", "next", "last"])
