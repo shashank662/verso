@@ -76,6 +76,7 @@ enum Drive {
             ("small", small),
             ("keys", keys),
             ("both", both),
+            ("marks", marks),
             ("updating", updating),
             ("search", search),
             ("settings", settings),

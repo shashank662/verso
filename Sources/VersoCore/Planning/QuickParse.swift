@@ -35,7 +35,7 @@ public struct QuickParse {
 
     // MARK: Entry points
 
-    private static let pasteMark = "\u{5}"
+    private static let pasteMark = "\u{5}", codeMark = "\u{F8F6}"
 
     /// A paste can be a whole log. Look for instructions only on its first line and near the end.
     /// Stand in for the rest with a word so labels beside it still know which end they're at.
@@ -59,7 +59,23 @@ public struct QuickParse {
     }
 
     /// Only labels are looked for in an idea. The rest stays as typed, indents and empty lines included.
-    public func idea(_ text: String) -> Parsed { readingEnds(of: text, readIdea) }
+    public func idea(_ text: String) -> Parsed {
+        // "#include" in a piece of code is no label. A letter stands in for the code, however long the text is.
+        let code = NoteText.code(in: text), stand = Self.codeMark + "字" + Self.codeMark
+        guard !code.isEmpty, !text.contains(Self.codeMark) else { return readingEnds(of: text, readIdea) }
+        var short = "", place = text.startIndex
+        for range in code { short += text[place..<range.lowerBound] + stand; place = range.upperBound }
+        var parsed = readingEnds(of: short + text[place...], readIdea)
+        var title = "", rest = parsed.title[...]
+        for range in code {
+            // Never without the code.
+            guard let gap = rest.range(of: stand) else { return Parsed(title: text) }
+            title += rest[..<gap.lowerBound] + text[range]
+            rest = rest[gap.upperBound...]
+        }
+        parsed.title = title + rest
+        return parsed
+    }
 
     private func readIdea(_ text: String) -> Parsed {
         var words = text.filter { !Self.isMark($0) }

@@ -498,7 +498,7 @@ extension Controller {
             return PhoneMessage(title: title, text: text)
         } }
         guard let rang = about.rang, let reminder = store.reminders.first(where: { $0.id == about.reminder }) else { return nil }
-        return PhoneMessage(title: reminder.title, text: reminder.notes, date: Due(text: rang)?.date(calendar: store.calendar) ?? .now)
+        return PhoneMessage(title: reminder.title, text: reminder.notes.withoutMarks, date: Due(text: rang)?.date(calendar: store.calendar) ?? .now)
     }
 
     /// Something was announced.

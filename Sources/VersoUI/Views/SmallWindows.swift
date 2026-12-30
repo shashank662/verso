@@ -42,7 +42,7 @@ struct CaptureView: View {
             if kind == .event {
                 EventComposer(model: model, close: close)
             } else {
-                Composer(prompt: kind == .idea ? "What’s on your mind?" : kind == .task ? "What needs doing?" : kind == .reminder ? "Remind me to…" : "Ask \(model.ask.current.title)…", text: $model.captureDraft, focusRequest: model.focusRequest, submit: { save() }) { EmptyView() }
+                Composer(prompt: kind == .idea ? "What’s on your mind?" : kind == .task ? "What needs doing?" : kind == .reminder ? "Remind me to…" : "Ask \(model.ask.current.title)…", text: $model.captureDraft, focusRequest: model.focusRequest, formats: kind == .idea, submit: { save() }) { EmptyView() }
             }
             if kind == .ask { AssistantChips(model: model) }
             // Its line is there from the start, or the field would move up at the letter that makes it appear.

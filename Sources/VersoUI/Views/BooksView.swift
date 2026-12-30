@@ -416,7 +416,19 @@ private struct BookBlock: View {
 
     private var text: some View {
         let display = reading?.part ?? NotebookText(block.body).part
-        return Button { desk.edit(.block(block.id)) } label: {
+        return Group {
+            if block.kind == .text, !NoteText.isPlain(display) {
+                // A box can only be ticked where all of the text is at hand.
+                FormattedText(text: display, copy: { desk.model?.copy($0) }, isCut: block.body != display, tick: block.body == display ? { box in desk.perform { try desk.store.editBlock(block.id, body: NoteText.tick(box, in: block.body)) } } : nil)
+                    .contentShape(.rect).onTapGesture { desk.edit(.block(block.id)) }
+                    .focusable(interactions: .activate).onKeyPress(.return) { desk.edit(.block(block.id)); return .handled }
+                    .accessibilityElement(children: .contain).accessibilityAction(named: "Edit") { desk.edit(.block(block.id)) }
+            } else { plain(display) }
+        }
+    }
+
+    private func plain(_ display: String) -> some View {
+        Button { desk.edit(.block(block.id)) } label: {
             Group {
                 if display.isEmpty { Text(block.kind == .code ? "Code" : "Text").foregroundStyle(Theme.ink3) }
                 else if block.kind == .code { CodeSample(text: display, language: CodeKind.Language(rawValue: block.language) ?? .shell).id(display) }
@@ -445,7 +457,7 @@ private struct NotebookEditor: View {
         }), axis: .vertical)
             .textFieldStyle(.plain).font(code ? Theme.code : Theme.body).focused($focused)
             .keepsText(isBlock ? text.part : "", when: focused)
-            .lineLimit((code ? 4 : isBlock ? 3 : 1)...14).takesParagraphs(isBlock).padding(code ? 0 : 6).background(Theme.raised, in: .rect(cornerRadius: 6))
+            .lineLimit((code ? 4 : isBlock ? 3 : 1)...14).takesParagraphs(isBlock, formats: !code).padding(code ? 0 : 6).background(Theme.raised, in: .rect(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(code ? .clear : focused ? accent.color : Theme.line))
             .onAppear {
                 if let draft = desk.model?.unsaved[item.key] { text = NotebookText(draft.text) }
@@ -467,6 +479,7 @@ private struct NotebookEditor: View {
             HStack {
                 if text.hasPrevious { Button("Previous part") { text.previous(); focused = true } }
                 if text.hasNext { Button("Next part") { text.next(); focused = true } }
+                if !code { FormatMenu() }
                 Spacer(minLength: 0)
                 Text("⏎ saves, ⇧⏎ starts a new line").font(Theme.small).foregroundStyle(Theme.ink3).lineLimit(1).minimumScaleFactor(0.8)
             }.buttonStyle(.plain).font(Theme.smallStrong).foregroundStyle(accent.color)

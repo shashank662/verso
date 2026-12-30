@@ -2029,7 +2029,7 @@ public final class Controller {
             return SpeechNote(title: "\(reminders.count) reminders are due", text: lines.joined(separator: "\n"),
                               choices: [.init(title: "Show me", isMain: true) { [weak self] in self?.showPanel(.reminders) }], reminders: reminders)
         }
-        return SpeechNote(title: reminder.title, text: reminder.notes, choices: [
+        return SpeechNote(title: reminder.title, text: reminder.notes.withoutMarks, choices: [
             .init(title: "Done", isMain: true, closes: false) { [weak self] in self?.model.finish(reminder) },
             .init(title: "10 minutes", closes: false) { [weak self] in self?.model.snooze(reminder, .tenMinutes) },
             .init(title: "1 hour", closes: false) { [weak self] in self?.model.snooze(reminder, .hour) },

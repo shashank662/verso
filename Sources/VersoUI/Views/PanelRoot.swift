@@ -115,11 +115,28 @@ struct AutosavingText: View {
         _text = State(initialValue: model.unsaved[key]?.text ?? value)
     }
 
+    /// For more than a line. Those can be formatted, and show it as soon as nobody types in them.
+    private var isLong: Bool { lines.lowerBound > 1 }
+
     var body: some View {
+        let isShown = isLong && !isFocused && !Keyboard.isLent && !NoteText.isPlain(text)
+        ZStack(alignment: .topLeading) {
+            // Still there, so that Tab and whoever opens the window find it.
+            field.frame(height: isShown ? 1 : nil, alignment: .top).clipped(antialiased: false).opacity(isShown ? 0.01 : 1).accessibilityHidden(isShown)
+            if isShown {
+                FormattedText(text: text, font: font, copy: model.copy) { box in text = NoteText.tick(box, in: text) }
+                    .contentShape(.rect).onTapGesture { isFocused = true }
+                    .accessibilityElement(children: .contain).accessibilityAction(named: "Edit") { isFocused = true }
+            }
+        }
+        .overlay(alignment: .bottomTrailing) { if isLong, isFocused { FormatMenu().background(Theme.raised, in: .rect(cornerRadius: 5)).offset(x: 6, y: 8) } }
+    }
+
+    private var field: some View {
         Field(prompt, text: $text, axis: .vertical)
             .textFieldStyle(.plain).font(font).lineLimit(lines).focused($isFocused).keepsText(text, when: isFocused)
             // One that starts taller than a line is meant for more than one.
-            .takesParagraphs(lines.lowerBound > 1)
+            .takesParagraphs(isLong, formats: true)
             // Otherwise AppKit selects all of it, and the next letter would take its place.
             .onSubmit { isFocused = false }
             .task { if isFirst { for _ in 0..<8 where !isFocused { isFocused = true; try? await Task.sleep(for: .milliseconds(40)); if Task.isCancelled { return } } } }
@@ -132,12 +149,13 @@ struct AutosavingText: View {
                 timer = Task { try? await Task.sleep(for: .milliseconds(600)); if !Task.isCancelled { commit() } }
             }
             .onChange(of: isFocused) {
-                guard !isFocused else { return }
+                // The clipboard window only borrows the cursor.
+                guard !isFocused, !Keyboard.isLent else { return }
                 if !allowsEmpty, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text = value }
                 commit()
             }
             // Changed somewhere else, such as in the small window. A closed window keeps its cursor, and would write the old words back.
-            .onChange(of: value) { old, new in if !isFocused || Self.isSame(text, old) { text = new } }
+            .onChange(of: value) { old, new in if !isFocused && !Keyboard.isLent || Self.isSame(text, old) { text = new } }
             .onDisappear(perform: commit)
     }
 
