@@ -159,6 +159,7 @@ final class SessionDeskTests {
         line.say(.init([one(.claude, "c-1", ago: 50), one(.t3code, "t-1", ago: 5)], problem: "T3 Code isn’t running.", leftOut: 2, beyond: 1))
         try await waitFor { !desk.isLooking }
         #expect(desk.all.map(\.session) == ["c-1"] && desk.problem == nil && desk.leftOut == 0 && desk.beyond == 0, "a line above or below would move them as well")
+        #expect(desk.isWaiting, "which the page says")
         desk.isAimedAt = false
         #expect(desk.all.map(\.session) == ["t-1", "c-1"] && desk.problem != nil && desk.leftOut == 2 && desk.beyond == 1, "all of it, once the pointer is somewhere else")
         // Only the newest that waited counts, and none after it was switched off.
@@ -170,10 +171,17 @@ final class SessionDeskTests {
         try await waitFor { !desk.isLooking }
         #expect(desk.all.map(\.session) == ["t-1", "c-1"])
         desk.isAimedAt = false
-        #expect(desk.all.map(\.session) == ["c-3"], "\(desk.all.map(\.session))")
+        #expect(desk.all.map(\.session) == ["c-3"] && !desk.isWaiting, "\(desk.all.map(\.session))")
+        // Nothing would move, so there is nothing to wait for.
         desk.isAimedAt = true
         desk.look()
         try await waitFor { line.looks == 3 }
+        line.say(.init([one(.claude, "c-3", ago: 1)]))
+        try await waitFor { !desk.isLooking }
+        #expect(!desk.isWaiting)
+        desk.isAimedAt = true
+        desk.look()
+        try await waitFor { line.looks == 4 }
         line.say(.init([one(.claude, "c-4")]))
         try await waitFor { !desk.isLooking }
         desk.forget()

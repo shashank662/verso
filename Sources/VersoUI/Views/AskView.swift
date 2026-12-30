@@ -99,6 +99,7 @@ private struct PlaceSwitch: View {
             PageSwitch(pages: [("Chats", 0, false), ("On this Mac", sessions.all.count, false)], selected: sessions.isShown ? 1 : 0) { sessions.isShown = $0 == 1 }
             Spacer()
             if sessions.isShown {
+                if sessions.isWaiting, !sessions.isLooking { Text("New ones are ready").font(Theme.small).foregroundStyle(Theme.ink2).lineLimit(1).help("They come once the pointer leaves the list.") }
                 if sessions.isLooking { ProgressView().controlSize(.small).frame(width: 26, height: 26).accessibilityLabel("Looking for sessions") }
                 else { IconButton(symbol: "arrow.clockwise", name: "Look again") { sessions.look() } }
             }

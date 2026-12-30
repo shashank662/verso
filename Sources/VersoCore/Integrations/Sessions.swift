@@ -237,7 +237,7 @@ struct SessionFiles: Sendable {
         // Its helpers have other names.
         guard UUID(uuidString: id) != nil else { return .nobody }
         var title: String?, written: String?, asked: String?, first: String?, command: String?
-        var origin: String?, date: Date?, folder: String?, moved: String?, isPerson = false, isAnswered = false
+        var origin: String?, date: Date?, folder: String?, moved: String?, isPerson = false, isCommanded = false, isAnswered = false
 
         end(of: file) { line in
             switch line["type"] as? String {
@@ -249,6 +249,7 @@ struct SessionFiles: Sendable {
                 (origin, folder) = (origin ?? line["entrypoint"] as? String, folder ?? line["cwd"] as? String)
                 date = date ?? Self.date(line["timestamp"])
                 isPerson = isPerson || Self.asks(line)
+                isCommanded = isCommanded || Self.said(line).map(Self.isOwnCommand) == true
                 isAnswered = isAnswered || Self.answers(line)
             default: break
             }
@@ -274,6 +275,7 @@ struct SessionFiles: Sendable {
             isAnswered = isAnswered || Self.answers(line)
             guard let text = Self.said(line) else { return true }
             command = command ?? Self.command(text)
+            isCommanded = isCommanded || Self.isOwnCommand(text)
             guard Self.asks(line) else { return true }
             isPerson = true
             first = Self.title(of: text)
@@ -282,11 +284,13 @@ struct SessionFiles: Sendable {
         if origin == "t3-code" { return .thread(begun ?? folder ?? "") }
         guard origin?.hasPrefix("sdk") != true else { return .nobody }
         let last = asked.map(Self.words) ?? ""
-        // With a title and an answer there was something, even if nobody can tell any more what was typed.
+        isCommanded = isCommanded || Self.isOwnCommand(last)
+        // With a title and an answer there was something, even if nobody can tell any more what was typed. A command alone can also be
+        // one of the tool itself, or a slip, and only somebody's own is answered.
         let isNamed = title != nil || written != nil
         // This one is written down the way it was typed. In a message, a `!` at the beginning is somebody's own.
         let isLast = !last.hasPrefix("!") && Self.isAsked(last)
-        guard isPerson || isLast || isNamed && isAnswered else { return .nobody }
+        guard isPerson || isLast || (isNamed || isCommanded) && isAnswered else { return .nobody }
         // It looks for a session in the folder that this one is filed under. If none of them is that, it is where it began.
         let folders = [begun, moved, folder].compactMap { $0 }
         guard let home = folders.first(where: { Self.filed($0) == place }) ?? folders.first else { return .nobody }
@@ -329,27 +333,25 @@ struct SessionFiles: Sendable {
         "resume", "rewind", "sandbox", "settings", "skills", "stats", "status", "statusline", "tasks", "terminal-setup", "theme", "upgrade", "usage", "vim",
     ]
 
-    /// Whether somebody has asked for something, whatever it looks like. That is not the same as having words for a title.
+    private static func commandName(_ text: String) -> Substring? {
+        text.firstMatch(of: /<command-name>\/?([^<\s]{1,80})/)?.output.1 ?? text.prefix(200).wholeMatch(of: /\s*\/([\w:\-]+)\s*/)?.output.1
+    }
+    private static func isOwnCommand(_ text: String) -> Bool { commandName(text).map { !builtIn.contains(String($0)) } ?? false }
+
+    /// Whether somebody has asked for something in words, whatever they look like. That is not the same as having words for a title.
     ///
-    /// Only the commands of the tool itself, a `!` command and an interruption are no question. The last two leave nothing here.
+    /// Commands, also those with a `!`, and an interruption are no question. The last two leave nothing here.
     static func isAsked(_ text: String) -> Bool {
-        let name = text.firstMatch(of: /<command-name>\/?([^<\s]{1,80})/)?.output.1 ?? text.prefix(200).wholeMatch(of: /\s*\/([\w:\-]+)\s*/)?.output.1
-        if let name { return !builtIn.contains(String(name)) }
-        return title(of: text) != nil || text.contains("<pasted_content") || text.contains("[Pasted text #") || text.contains("[Image #")
+        guard commandName(text) == nil else { return false }
+        return !words(text, unwraps: true).isEmpty || text.contains("<pasted_content") || text.contains("[Pasted text #") || text.contains("[Image #")
     }
 
-    /// The first words somebody typed. When all of them are in tags of their own, those from inside.
-    static func title(of text: String) -> String? {
-        for unwraps in [false, true] {
-            let words = words(text, unwraps: unwraps)
-            if !words.isEmpty { return words }
-        }
-        return nil
-    }
+    /// The first words somebody typed. What is inside of tags can be a key, or something a tool has put there, so it is never shown.
+    static func title(of text: String) -> String? { words(text).isEmpty ? nil : words(text) }
 
-    /// What the tool itself says in place of an answer comes from no model.
+    /// What the tool itself says in place of an answer comes from no model, and an answer to a helper is none to anybody.
     private static func answers(_ line: Line) -> Bool {
-        line["type"] as? String == "assistant" && (line["message"] as? Line)?["model"] as? String != "<synthetic>"
+        line["type"] as? String == "assistant" && line["isSidechain"] as? Bool != true && (line["message"] as? Line)?["model"] as? String != "<synthetic>"
     }
 
     // MARK: Codex

@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import VersoCore
 
@@ -28,8 +29,8 @@ final class SessionTests {
     private func user(_ text: Any, in folder: String = "/Users/anna/shop", ago: TimeInterval = 60, by program: String = "cli", _ more: [String: Any] = [:]) -> String {
         json(["type": "user", "isSidechain": false, "message": ["role": "user", "content": text], "cwd": folder, "entrypoint": program, "timestamp": stamp(ago)].merging(more) { $1 })
     }
-    private func answer(_ text: String = "Sure", ago: TimeInterval = 60, by program: String = "cli") -> String {
-        json(["type": "assistant", "message": ["role": "assistant", "content": [["type": "text", "text": text]]], "cwd": "/Users/anna/shop", "entrypoint": program, "timestamp": stamp(ago)])
+    private func answer(_ text: String = "Sure", ago: TimeInterval = 60, by program: String = "cli", toHelper: Bool = false) -> String {
+        json(["type": "assistant", "isSidechain": toHelper, "message": ["role": "assistant", "content": [["type": "text", "text": text]]], "cwd": "/Users/anna/shop", "entrypoint": program, "timestamp": stamp(ago)])
     }
     @discardableResult
     private func addClaude(_ lines: [String], id: String = UUID().uuidString.lowercased(), project: String = "-Users-anna-shop", ago: TimeInterval = 60, end: String = "\n") throws -> String {
@@ -101,14 +102,31 @@ final class SessionTests {
     @Test func whateverIsTypedCounts() throws {
         let report = "<bug-report>\nThe pond leaks\non the left\n</bug-report>"
         let typed = [
-            report: "The pond leaks on the left", "!important is ignored in my css": "!important is ignored in my css", "<fix-this>now</fix-this>": "<fix-this>now</fix-this>",
+            report: SessionFiles.untitled, "!important is ignored in my css": "!important is ignored in my css", "<fix-this>now</fix-this>": "<fix-this>now</fix-this>",
             "<command-name>/water</command-name>\n<command-args>the roses</command-args>": "/water the roses", "<pasted_content id=\"1\">\nlong\n</pasted_content>": SessionFiles.untitled, "[Pasted text #1 +9 lines]": SessionFiles.untitled,
         ]
         for text in typed.keys { try addClaude([user(text), answer()]) }
         #expect(look().map(\.title).sorted() == typed.values.sorted(), "\(look().map(\.title))")
-        // The same in Codex, for one that it hasn't named
-        try addCodex([self.typed("<environment_context>\nx\n</environment_context>", report)])
-        #expect(look().filter { $0.assistant == .chatgpt }.map(\.title) == ["The pond leaks on the left"])
+        // The same in Codex, which puts things in front of a question that nobody has typed
+        try addCodex([self.typed("<recommended_plugins>\nHere is a list of tools you may use.\n</recommended_plugins>"), self.typed(report), self.typed("mow the lawn")])
+        #expect(look().filter { $0.assistant == .chatgpt }.map(\.title) == ["mow the lawn"])
+    }
+
+    @Test func whatIsInsideOfTagsStaysThere() throws {
+        try addClaude([user("<api-key>\nsk-made-up-0123456789\n</api-key>"), answer(), user("Try it now"), answer()])
+        try addClaude([user("<api-key>\nsk-made-up-9876543210\n</api-key>"), answer()])
+        #expect(Set(look().map(\.title)) == ["Try it now", SessionFiles.untitled], "\(look().map(\.title))")
+    }
+
+    /// A slip, or a command of the tool that Verso doesn't know, and nothing came of it.
+    @Test func aCommandCountsWithAnAnswer() throws {
+        for name in ["voice", "exot", "tidy-up"] {
+            try addClaude([user("<command-name>/\(name)</command-name>\n<command-args></command-args>")])
+            try addClaude([user("/\(name)"), json(["type": "last-prompt", "lastPrompt": "/\(name)"])])
+        }
+        // Only a helper has had an answer.
+        try addClaude([user("<command-name>/clear</command-name>"), answer(toHelper: true), json(["type": "ai-title", "aiTitle": "By the tool"])])
+        #expect(look().isEmpty, "\(look().map(\.title))")
     }
 
     /// With a title and an answer there was something, even if nobody can tell what was typed.
@@ -330,11 +348,11 @@ final class SessionTests {
     // MARK: T3 Code
 
     /// A tool that knows two projects.
-    private func t3(_ script: String, threadLimit: Duration = .seconds(90), projects: @escaping @Sendable (String) -> [String] = SessionFiles.projects) throws -> AssistantTools {
+    private func t3(_ script: String, threadLimit: Duration = .seconds(90), folderLimit: Duration = .seconds(5), projects: @escaping @Sendable (String) -> [String] = SessionFiles.projects) throws -> AssistantTools {
         let tool = root.appending(path: "t3")
         try Data("#!/bin/sh\necho \"$4\" >> '\(root.path)/asked'\n\(script)\n".utf8).write(to: tool)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tool.path)
-        return AssistantTools(room: root.appending(path: "Chats"), files: files, threadLimit: threadLimit, tool: { $0 == .t3code ? tool.path : nil }, projects: projects)
+        return AssistantTools(room: root.appending(path: "Chats"), files: files, threadLimit: threadLimit, folderLimit: folderLimit, tool: { $0 == .t3code ? tool.path : nil }, projects: projects)
     }
     private func every(_ tools: AssistantTools, _ places: [String]) async -> [AssistantSessions] {
         var all: [AssistantSessions] = []
@@ -455,6 +473,20 @@ final class SessionTests {
         let tools = try t3("echo '[]'", threadLimit: .milliseconds(300)) { _ in _ = gate.wait(timeout: .now() + 20); return [] }
         let start = ContinuousClock.now, found = await last(tools, ["/Volumes/gone"])
         #expect(ContinuousClock.now - start < .seconds(15) && found.isComplete && found.problem == AssistantTools.tooSlow, "\(found)")
+    }
+
+    @Test func aDeadFolderDoesNotHideTheOthers() async throws {
+        let gate = DispatchSemaphore(value: 0), looks = Mutex(0)
+        defer { gate.signal() }
+        let tools = try t3("echo '[]'", folderLimit: .milliseconds(200)) { folder in
+            if folder == "/Volumes/gone" { looks.withLock { $0 += 1 }; _ = gate.wait(timeout: .now() + 20) }
+            return [folder]
+        }
+        for _ in 0..<2 {
+            let found = await last(tools, ["/one", "/Volumes/gone", "/two"])
+            #expect(found.isComplete && found.problem?.contains("“gone” doesn’t answer") == true, "\(found)")
+        }
+        #expect(asked() == ["/one", "/two", "/one", "/two"] && looks.withLock { $0 } == 1, "and nobody waits at the same door twice: \(asked())")
     }
 
     @Test func t3CodeIsNotRunning() async throws {

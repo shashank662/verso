@@ -386,6 +386,8 @@ public final class AssistantTools: AssistantLine {
     let files: SessionFiles?
     /// How long T3 Code may take for the threads of all projects together.
     private let threadLimit: Duration
+    /// How long one folder may take to say what is in it.
+    private let folderLimit: Duration
     /// What T3 Code may know a folder as.
     private let projects: @Sendable (String) -> [String]
     static let tooSlow = "T3 Code takes too long to answer. Some threads may be missing. Try again later."
@@ -396,8 +398,8 @@ public final class AssistantTools: AssistantLine {
         self.init(room: room, files: SessionFiles(claude: folder("CLAUDE_CONFIG_DIR", ".claude"), codex: folder("CODEX_HOME", ".codex"), room: room))
     }
 
-    init(room: URL, pauses: [Double] = [1.5, 2, 3, 4, 6, 8, 12, 20, 30, 45, 60], home: String = NSHomeDirectory(), signInLimit: TimeInterval = 10, restartWait: Duration = .seconds(300), files: SessionFiles? = nil, threadLimit: Duration = .seconds(90), tool: @escaping @Sendable (Assistant) -> String? = \.tool, projects: @escaping @Sendable (String) -> [String] = SessionFiles.projects) {
-        (self.restartWait, self.files, self.threadLimit, self.projects) = (restartWait, files, threadLimit, projects)
+    init(room: URL, pauses: [Double] = [1.5, 2, 3, 4, 6, 8, 12, 20, 30, 45, 60], home: String = NSHomeDirectory(), signInLimit: TimeInterval = 10, restartWait: Duration = .seconds(300), files: SessionFiles? = nil, threadLimit: Duration = .seconds(90), folderLimit: Duration = .seconds(5), tool: @escaping @Sendable (Assistant) -> String? = \.tool, projects: @escaping @Sendable (String) -> [String] = SessionFiles.projects) {
+        (self.restartWait, self.files, self.threadLimit, self.folderLimit, self.projects) = (restartWait, files, threadLimit, folderLimit, projects)
         (self.room, self.pauses, self.home, self.signInLimit, self.tool) = (room, pauses, home, signInLimit, tool)
     }
 
@@ -753,8 +755,10 @@ public final class AssistantTools: AssistantLine {
         var asked: [String: Bool] = [:], known: Set<String> = [], answers = 0, tries = 0
         for (folder, isChosen) in chosen.map({ ($0, true) }) + found.map({ ($0, false) }) {
             guard !Task.isCancelled else { return }
-            // This can block for as long as it likes, so it gets a thread that nobody else waits for.
-            let names = await withCheckedContinuation { result in DispatchQueue.global(qos: .utility).async { [projects] in result.resume(returning: projects(folder)) } }
+            guard let names = await names(of: folder) else {
+                threads.state.withLock { $0.problem = "The folder “\(URL(filePath: folder).lastPathComponent)” doesn’t answer, so its threads are missing." }
+                continue
+            }
             // It is gone, or T3 Code has answered for it under another name.
             if names.allSatisfy({ asked[$0] != nil }) { continue }
             var isKnown = names.contains { asked[$0] == true }, isBeyond = false
@@ -784,6 +788,25 @@ public final class AssistantTools: AssistantLine {
             }
             if !isKnown { threads.state.withLock { if isBeyond { $0.beyond += 1 } else { $0.leftOut += 1 } } }
         }
+    }
+
+    /// The folders that are being looked at right now, by anybody.
+    private let busyFolders = Mutex<Set<String>>([])
+    /// What T3 Code may know a folder as. nil when it doesn't answer, such as one on a server that is gone.
+    ///
+    /// That blocks for as long as it likes, so it gets a thread that nobody waits for, and never a second one for the same folder.
+    private func names(of folder: String) async -> [String]? {
+        guard busyFolders.withLock({ $0.insert(folder).inserted }) else { return nil }
+        let (answers, mouth) = AsyncStream.makeStream(of: [String]?.self)
+        DispatchQueue.global(qos: .utility).async { [self] in
+            let names = projects(folder)
+            _ = busyFolders.withLock { $0.remove(folder) }
+            mouth.yield(names)
+        }
+        let clock = Task.detached { [folderLimit] in try? await Task.sleep(for: folderLimit); mouth.yield(nil) }
+        defer { clock.cancel() }
+        var answer = answers.makeAsyncIterator()
+        return await answer.next() ?? nil
     }
 
     /// How many projects are asked about that nobody has chosen.
