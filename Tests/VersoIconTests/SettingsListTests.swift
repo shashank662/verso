@@ -178,8 +178,10 @@ final class SettingsListTests {
 
     @Test func leavingSettingsEndsTheSearch() {
         model.showsSettings = true
+        model.notebook.clearing = true
         model.settingsText = "sound"
         #expect(model.isFindingSettings)
+        #expect(!model.notebook.clearing, "a question underneath would take the first Escape for itself")
         model.showsSettings = false
         #expect(model.settingsText.isEmpty && model.settingsFound == nil && !model.isFindingSettings)
         model.showsSettings = true

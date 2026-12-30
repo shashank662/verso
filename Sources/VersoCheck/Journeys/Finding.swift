@@ -52,8 +52,9 @@ extension Drive {
         await hands.type("quiet")
         await eventually("typing narrows the page") { sees("Sound", "AXCheckBox") && !sees("Features") && !sees("Character") }
         expect(sees("Alerts and reminders"), "a setting stands under the title of its section")
-        // The field itself makes room for the cross.
-        expect(panel.frame == size && hands.find("Search settings", role: "AXTextField")?.frame.origin == field?.origin, "the window and the field stay where they are")
+        // It makes room for the cross at its end, and for a moment its line counts as higher, around the same middle.
+        let after = hands.find("Search settings", role: "AXTextField")?.frame
+        expect(panel.frame == size && after?.minX == field?.minX && after?.midY == field?.midY, "the window and the field stay where they are", "\(size) → \(panel.frame), \(String(describing: field)) → \(String(describing: after))")
         await look("quiet")
         let sound = prefs.hasSound
         await hands.click("Sound", role: "AXCheckBox")
@@ -105,7 +106,11 @@ extension Drive {
         await write("regex")
         guard await hands.click("Regular expression") else { return expect(false, "the field of a setting is there") }
         await pause(150)
-        await hands.type("^secret")
+        await hands.type("^sec")
+        model.notebook.change { $0.readsPictures.toggle() }
+        await pause(150)
+        expect(await hands.ready(with: "^sec"), "what is half typed stays while something else in the section changes")
+        await hands.type("ret")
         await hands.enter()
         await eventually("a field works as well") { model.notebook.options.patterns == ["^secret"] }
 
