@@ -83,6 +83,7 @@ Choose what to keep in **Settings → Features** or during setup. Drag rows to o
 Do all of it without leaving the app you are in, with `⌥Space`:
 
 - `add buy milk` offers it as a task, a reminder and an idea. Or say which: `add reminder call anna tomorrow at 5`, `add task fix login #auth`
+- A new task goes to the project on the Tasks page. Click another one below the list, or name it: `add fix login in work`. `delete` looks in all of them, and `delete login in work` only there.
 - `done login` lists what has "login" in it. Return ticks off the chosen one.
 - `move` becomes a sentence with two blanks: **Move** `which task?` **to** `where?` Each has a list. Or type it all at once: `move login to in progress`
 - `snooze anna to tomorrow 9am`, `open bank` and `delete old laptop`

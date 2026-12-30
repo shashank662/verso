@@ -12,7 +12,8 @@ extension AppModel {
         (stock.now, stock.calendar) = (now, calendar)
         stock.times = { reminder in Snooze.choices(for: reminder, now: now, calendar: calendar).map { ($0.title, $0.date(from: now, calendar: calendar)) } }
         stock.kinds = Doing.Kind.allCases.filter { switch $0 { case .task: prefs.isOn(.tasks) && project != nil; case .reminder: prefs.isOn(.reminders); case .idea: prefs.isOn(.ideas) } }
-        (stock.project, stock.people) = (project?.name ?? "", parser.people)
+        stock.projects = project.map { shown in [shown] + store.projects.filter { $0.id != shown.id } } ?? []
+        stock.people = parser.people
         doingStock = stock
         return stock
     }
@@ -46,6 +47,12 @@ extension AppModel {
         doingChoice = line
         doingSeen = (doing.text, .now, store.reminders)
         doingRemark = nil
+    }
+
+    var doingPlaces: (all: [Project], here: Int)? { doing.places(stock, line: doingChoice) }
+    func chooseDoingPlace(_ project: Int) {
+        doing.choose(place: project, stock)
+        chooseFirst()
     }
 
     func emptyBlank() -> Bool {
@@ -106,7 +113,7 @@ extension AppModel {
             if let new = store.issue(id), new.columnID == column, toast?.id == before, let name = store.columns.first(where: { $0.id == column })?.name {
                 say("\(new.key) moved to \(name)") { [store] in store.unfinishIssue(old) }
             }
-        case .add(let kind, let words): if store.accepts(words, as: kind.rawValue) { add(kind, words) }
+        case .add(let kind, let words, let project): if store.accepts(words, as: kind.rawValue) { add(kind, words, to: project) }
         case .delete(.issue(let id)): if let issue = store.issue(id) { delete(.issue(id), name: issue.key) }
         case .delete(.reminder(let id)): if let reminder = seen(id) { delete(.reminder(id), name: quoted(reminder.title)) }
         case .delete(.idea(let id)): if let idea = store.ideas.first(where: { $0.id == id }) { delete(.idea(id), name: quoted(idea.body)) }
@@ -135,14 +142,15 @@ extension AppModel {
     /// Any app can be in front, so the bubble has to name it. Its first line is enough.
     private func quoted(_ title: String) -> String { "“\(WatchJudge.clip(String(title.prefix { !$0.isNewline }), to: 40))”" }
 
-    private func add(_ kind: Doing.Kind, _ words: String) {
+    private func add(_ kind: Doing.Kind, _ words: String, to project: Int?) {
         func read(_ now: Date) -> QuickParse.Parsed { Doing.read(kind, words, now: now, calendar, people: parser.people) }
         let parsed = read(.now)
         guard parsed.due == read(doingSeen.at).due || date({ read($0).due?.date(calendar: calendar) }) != nil else { return }
         let item: Store.Item, name: String
         switch kind {
         case .task:
-            guard let issue = addIssue(parsed) else { return }
+            // It can have been deleted since its line was drawn.
+            guard let place = store.projects.first(where: { $0.id == project }), let issue = addIssue(parsed, to: place) else { return }
             (item, name) = (.issue(issue.id), issue.key)
         // The newest one has the highest number.
         case .reminder:
@@ -152,7 +160,8 @@ extension AppModel {
             guard addIdea(words), let id = store.ideas.map(\.id).max() else { return }
             (item, name) = (.idea(id), quoted(parsed.title))
         }
-        say("\(name) added") { [store] in store.delete(item) }
+        let place = store.projects.count > 1 ? store.projects.first { $0.id == project && kind == .task }?.name : nil
+        say("\(name) added\(place.map { " to " + $0 } ?? "")") { [store] in store.delete(item) }
     }
 
     private func isThere(_ target: Doing.Target) -> Bool {

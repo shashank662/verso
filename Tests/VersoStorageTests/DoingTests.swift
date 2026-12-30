@@ -112,13 +112,13 @@ final class DoingTests: HomeTest {
         var (doing, found) = try typed("add ")
         #expect(doing.verb == .add && !doing.picksFirst && found.map(\.effect) == [.kind(.task), .kind(.reminder), .kind(.idea)])
         found = try typed("buy oats", doing).1
-        #expect(found.map(\.title) == Array(repeating: "buy oats", count: 3) && found.map(\.effect) == [.act(.add(.task, "buy oats")), .act(.add(.reminder, "buy oats")), .act(.add(.idea, "buy oats"))])
+        #expect(found.map(\.title) == Array(repeating: "buy oats", count: 3) && found.map(\.effect) == [.act(.add(.task, "buy oats", project: nil)), .act(.add(.reminder, "buy oats", project: nil)), .act(.add(.idea, "buy oats", project: nil))])
         #expect(found[1].detail == "Reminder · no date")
         // Chosen from the list, then only that. Backwards the same way.
         let action = doing.choose(try typed("", doing).1[2])
         let rest = doing.suggestions(try stock())
         #expect(action == nil && doing.kind == .idea && rest.isEmpty)
-        #expect(try typed("a pond to swim in", doing).1.map(\.effect) == [.act(.add(.idea, "a pond to swim in"))])
+        #expect(try typed("a pond to swim in", doing).1.map(\.effect) == [.act(.add(.idea, "a pond to swim in", project: nil))])
         let went = [doing.goBack(), doing.goBack(), doing.goBack()]
         #expect(went == [true, true, false] && doing == Doing())
     }
@@ -128,7 +128,7 @@ final class DoingTests: HomeTest {
                                      ("add reminder to call mom tomorrow at 5pm", .reminder, "Call mom"), ("add call mom tomorrow at 5pm", .reminder, "Call mom"), ("add remind me to call mom", .reminder, "Call mom"),
                                      ("add buy oats by friday", .task, "Buy oats")] {
             let first = try #require(typed(words).1.first)
-            guard case .act(.add(let found, _)) = first.effect else { Issue.record("\(words): \(first)"); continue }
+            guard case .act(.add(let found, _, _)) = first.effect else { Issue.record("\(words): \(first)"); continue }
             #expect(found == kind && first.title == title, "\(words): \(first)")
         }
         #expect(try typed("add task").1.first?.effect == .kind(.task))
@@ -140,13 +140,66 @@ final class DoingTests: HomeTest {
         #expect(detail?.contains("High") == true && detail?.contains("#web") == true && detail?.contains("Tomorrow") == true, "\(detail ?? "")")
     }
 
+    @Test func aNewTaskGoesToOneProject() throws {
+        var stock = try stock()
+        let home = try #require(store.projects.first), work = Project(id: 900, key: "WO", name: "Work"), side = Project(id: 901, key: "WE", name: "Network")
+        stock.projects = [home, work, side]
+        func line(_ text: String, _ doing: Doing = Doing()) -> (Doing, [Doing.Suggestion]) {
+            var doing = doing
+            for letter in text { doing.text.append(letter); doing.settle(stock) }
+            return (doing, doing.suggestions(stock))
+        }
+        var (doing, found) = line("add buy oats")
+        #expect(found.map(\.effect) == [.act(.add(.task, "buy oats", project: home.id)), .act(.add(.reminder, "buy oats", project: nil)), .act(.add(.idea, "buy oats", project: nil))], "one line for a task, in the project on the page")
+        #expect(found[0].detail == "Task · \(home.name)" && doing.places(stock, line: found[0].effect)?.here == home.id && doing.places(stock, line: nil)?.all.count == 3)
+        doing.choose(place: work.id, stock)
+        #expect(doing.suggestions(stock)[0].effect == .act(.add(.task, "buy oats", project: work.id)) && doing.text == "buy oats")
+        // Named in the words. The title can also be all of them.
+        for words in ["add buy oats in work", "add task buy oats in WORK", "add a task to buy oats in work "] {
+            (doing, found) = line(words)
+            #expect(found[0].effect == .act(.add(.task, "buy oats", project: work.id)) && doing.places(stock, line: found[0].effect)?.here == work.id, "\(words)")
+            #expect(found.contains { $0.detail == "Task · \(home.name)" && $0.title.lowercased().contains("in work") }, "\(words)")
+        }
+        doing.choose(place: side.id, stock)
+        #expect(doing.text == "a task to buy oats" && doing.suggestions(stock)[0].effect == .act(.add(.task, "buy oats", project: side.id)), "\(doing.text)")
+        (_, found) = line("add buy oats in wor")
+        #expect(found[0].effect == .act(.add(.task, "buy oats in wor", project: home.id)), "not before the name is complete")
+        #expect(line("add in work").1[0].effect == .act(.add(.task, "in work", project: home.id)))
+        // Nothing to ask with one project, or for an idea.
+        (doing, _) = line("add ")
+        _ = doing.choose(.init(title: "", detail: "", effect: .kind(.idea)))
+        #expect(doing.places(stock, line: nil) == nil)
+        stock.projects = [home]
+        #expect(line("add buy oats").0.places(stock, line: nil) == nil)
+        #expect(line("delete login").0.places(stock, line: nil) == nil)
+    }
+
+    @Test func deletingLooksInEveryProject() throws {
+        _ = try stock()
+        let home = try #require(store.projects.first)
+        let id = try #require(store.addProject(name: "Work", key: "WO")), other = try #require(store.addIssue(title: "Login tests", project: id))
+        var stock = try stock()
+        let work = try #require(store.projects.first { $0.id == id })
+        func found(_ text: String) -> [Doing.Suggestion] {
+            var doing = Doing()
+            for letter in text { doing.text.append(letter); doing.settle(stock) }
+            return doing.suggestions(stock)
+        }
+        for (projects, isFirst) in [([home, work], false), ([work, home], true)] {
+            stock.projects = projects
+            let both = found("delete login tests")
+            #expect(both.count == 2 && (both[0].effect == .act(.delete(.issue(other)))) == isFirst && both.allSatisfy { line in projects.contains { line.detail.contains($0.name) } }, "the one on the page first, and each says where it is")
+        }
+        #expect(found("delete login tests in work").map(\.effect) == [.act(.delete(.issue(other)))] && found("done login in work").map(\.effect) == [.act(.finish(.issue(other)))])
+    }
+
     @Test func onlyWhatThereIsAPageFor() throws {
         var stock = try stock()
         stock.kinds = [.idea]
         var doing = Doing()
         doing.text = "add task buy oats"
         doing.settle(stock)
-        #expect(doing.suggestions(stock).map(\.effect) == [.act(.add(.idea, "task buy oats"))])
+        #expect(doing.suggestions(stock).map(\.effect) == [.act(.add(.idea, "task buy oats", project: nil))])
         // The very first thing somebody writes down.
         var empty = Doing.Stock(issues: [], columns: [], reminders: [], ideas: [], now: now, calendar: store.calendar) { _ in [] }
         #expect(Doing().suggestions(empty).map(\.effect) == [.verb(.add)])
@@ -183,7 +236,7 @@ final class DoingTests: HomeTest {
         #expect(try typed("new laptop").1.first?.effect == .target(.issue(laptop.id)))
         #expect(try typed("new  laptop").1.first?.effect == .target(.issue(laptop.id)))
         found = try typed("new lap").1
-        #expect(found.first?.effect == .act(.add(.task, "lap")) && found.last?.effect == .target(.issue(laptop.id)))
+        #expect(found.first?.effect == .act(.add(.task, "lap", project: nil)) && found.last?.effect == .target(.issue(laptop.id)))
     }
 
     @Test func whatIsOverIsOnlyThereToBringBack() throws {

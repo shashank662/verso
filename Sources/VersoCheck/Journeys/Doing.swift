@@ -136,6 +136,31 @@ extension Drive {
         await hands.enter()
         await eventually("and an idea") { store.ideas.contains { $0.body == "a boat with a roof" } }
         let boat = store.ideas.first { $0.body == "a boat with a roof" }!.id
+        // With a second project
+        let here = model.project?.id
+        guard let work = store.addProject(name: "Work", key: "WO") else { return expect(false, "a second project") }
+        await open("add pay rent")
+        expect(model.doingPlaces?.here == here && model.doingChoices.count == 3, "a new task goes to the project on the page")
+        if let folder = ProcessInfo.processInfo.environment["VERSO_LOOK"] { Shell2.shoot(window, folder + "/places.png") }
+        await hands.click("Work")
+        await eventually("until another one is clicked") { model.doingPlaces?.here == work && model.doingChoices.first?.detail == "Task · Work" }
+        await eventually("(the cursor is back)") { window.firstResponder is NSTextView }
+        await hands.type("al")
+        expect(model.doing.text == "pay rental" && model.doingPlaces?.here == work, "and one can go on typing", model.doing.text)
+        await hands.enter()
+        await eventually("added there") { store.issues.contains { $0.title == "pay rental" && $0.projectID == work } && !window.isOpen }
+        expect(model.project?.id == here, "the page stays where it was")
+        await undo("WO-1 added to Work")
+        await open("add pay rent in work")
+        expect(model.doingPlaces?.here == work, "naming it does the same")
+        await hands.enter()
+        await eventually("(added)") { store.issues.contains { $0.title == "pay rent" && $0.projectID == work } }
+        await open("add pay tax")
+        expect(model.doingPlaces?.here == here, "the next one starts with the page again")
+        await hands.escape(); await pause(300)
+        await open("delete pay")
+        expect(model.doingPlaces == nil && model.doingChoices.contains { $0.title == "pay rent" && $0.detail.contains("Work") }, "deleting looks in all of them, and says where", model.doingChoices.map(\.detail).joined(separator: " | "))
+        await hands.escape(); await pause(300)
         // Words for something new outlast whatever comes in between, until they are saved or given up.
         await open("add idea a tower")
         func again(_ how: String) async {
