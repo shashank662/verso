@@ -20,8 +20,23 @@ extension MacMoment.Share {
         }
     }
 
-    /// Any of these is in it.
-    public func isStill(_ meant: Set<MacProcess.ID>) -> Bool { processes.contains { meant.contains($0.process.id) } }
+    /// What is left of these, with all they have started since. An app that was opened again goes by the same name, but isn't among them.
+    public func only(_ meant: Set<MacProcess.ID>) -> MacMoment.Share {
+        let byNumber = Dictionary(processes.map { ($0.process.pid, $0.process) }) { a, _ in a }
+        func isMeant(_ process: MacProcess) -> Bool {
+            var last = process, steps = 0
+            while !meant.contains(last.id) {
+                // macOS starts some helpers itself, for the app.
+                guard steps < 40, let next = byNumber[last.parent] ?? byNumber[last.responsible], next.pid != last.pid else { return false }
+                (last, steps) = (next, steps + 1)
+            }
+            return true
+        }
+        var rest = self
+        rest.processes = processes.filter { isMeant($0.process) }
+        rest.count = rest.processes.count
+        return rest
+    }
 
     /// `apps` are those macOS knows as running apps, by their number, and whether they have anything to show.
     public func way(apps: [Int32: Bool]) -> Way {
@@ -67,6 +82,9 @@ public struct MacEndings: Sendable {
         return back[id].map { now.timeIntervalSince($0) < Self.watched } == true ? .back : nil
     }
 
+    /// Which processes that is about.
+    public func processes(of id: String) -> Set<MacProcess.ID>? { endings[id].flatMap { $0.isGone ? nil : $0.processes } }
+
     public mutating func begin(_ share: MacMoment.Share, at now: Date = .now) {
         endings[share.id] = Ending(since: now, processes: Set(share.processes.map(\.process.id)))
         back[share.id] = nil
@@ -89,10 +107,11 @@ public struct MacEndings: Sendable {
 
 /// The rows of the list.
 extension MacMoment {
-    /// What has begun to matter since `rows` were put together. It comes after them, so that none of them moves.
+    /// What has begun to matter since `rows` were put together, and all that the headline can name. It comes after them, so that none of them moves.
     public func newcomers(to rows: [Share]) -> [Share] {
         let known = Set(rows.map(\.id))
-        return shares.filter { $0.cpu >= 0.05 && !known.contains($0.id) }
+        let named = Set((busy >= Self.much ? shares.prefix(3) : []).map(\.id))
+        return shares.filter { !known.contains($0.id) && ($0.cpu >= 0.05 || $0.memory >= 400 * 1_048_576 || named.contains($0.id)) }
     }
 
     /// The ones that make a difference, and those in `keeping`.

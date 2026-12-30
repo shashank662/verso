@@ -109,7 +109,7 @@ extension Drive {
         expect(names().filter(rows.contains) == order.filter(rows.contains) && order.contains(build.group.name), "nothing moves or goes away under the pointer", "\(names().count) and \(order.count)")
         await pretend.open(2)
         await eventually("something new that matters comes after them", seconds: 8) { names().contains("Claude Code · shop") }
-        expect(names().filter(rows.contains) == order.filter(rows.contains) && names().last { (rows.union(["macOS", "Spotlight, indexing files", "Claude Code · shop"])).contains($0) } == "Claude Code · shop", "and moves none of them", "\(names().count)")
+        expect(names().filter(rows.contains) == order.filter(rows.contains) && (hands.things().first { $0.label.hasPrefix("Show ") && $0.label.hasSuffix(" more") }?.frame.minY ?? 0) > (hands.find("Claude Code · shop")?.frame.maxY ?? .infinity), "below everything, so that nothing moves", "\(names().count)")
         await hands.click("Stop Claude Code · shop")
         expect(await hands.sees("There are 2 of them. Both end in the middle of their work."), "it says that there are two")
         shoot("two")

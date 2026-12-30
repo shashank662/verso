@@ -203,7 +203,18 @@ struct MacTests {
         #expect(try starts([command(13, "/opt/node", under: 12)]) == 1, "its helpers are its own")
         #expect(try starts([command(13, "/bin/zsh", under: 12), command(14, "/opt/claude", under: 13)]) == 1, "and what it has started through a shell")
         #expect(try starts([command(21, "/bin/zsh", under: 10), command(22, "/opt/claude", under: 21)]) == 2, "another tab isn't")
-        #expect(try starts([command(22, "/opt/claude", under: 1)]) == 1, "nobody sees one that was left behind")
+        #expect(try starts([command(22, "/opt/claude", under: 1)]) == 2, "one that goes on without its tab ends as well, so it counts")
+    }
+
+    @Test func onlyWhatWasMeant() {
+        let app = "/Applications/Notes.app/Contents/"
+        func ids(_ all: [MacProcess], _ meant: [MacProcess]) -> [Int32] { share(.app("/Applications/Notes.app"), all).only(Set(meant.map(\.id))).processes.map(\.process.pid).sorted() }
+        let old = MacProcess(pid: 500, path: app + "MacOS/Notes"), helper = MacProcess(pid: 501, parent: 1, path: app + "Helper", responsible: 500), new = MacProcess(pid: 700, started: 9, path: app + "MacOS/Notes")
+        #expect(ids([old, helper], [old]) == [500, 501], "its helper has come since, started by macOS")
+        #expect(ids([old, MacProcess(pid: 502, parent: 500, path: app + "Helper"), MacProcess(pid: 503, parent: 502, path: app + "Helper")], [old]) == [500, 502, 503])
+        #expect(ids([helper, new, MacProcess(pid: 701, parent: 700, path: app + "Helper", responsible: 700)], [old, helper]) == [501], "opened again, with an old helper left behind")
+        #expect(ids([new], [old]) == [])
+        #expect(ids([MacProcess(pid: 500, started: 9, path: app + "MacOS/Notes")], [old]) == [], "its number was given out again")
     }
 
     @Test func whatHoldsSessionsCannotBeEnded() {
@@ -295,7 +306,7 @@ struct MacTests {
         #expect(before.rows(byMemory: true).first?.id == "f")
         let after = now([row("new", 0.9), row("f", 0.6, 1e9), row("a", 0.1), row("c", 0, 0), row("d", 0.3)]).updated(held)
         #expect(after.map(\.id) == held.map(\.id) && after[0].cpu == 0.1 && after[1].cpu == 0 && after[1].processes.isEmpty)
-        #expect(now([row("new", 0.9), row("quiet", 0.01), row("a", 0.1)]).newcomers(to: held).map(\.id) == ["new"], "but the one the headline names is there")
+        #expect(MacMoment(from: .now, to: .now, busy: 0.9, shares: [row("new", 0.8), row("quiet", 0.01), row("a", 0.01)]).newcomers(to: held).map(\.id) == ["new", "quiet"] && now([row("quiet", 0.01), row("large", 0, 5e8), row("a", 0.1)]).newcomers(to: held).map(\.id) == ["large"], "but the one the headline names is there")
         // The processes of an opened row as well
         let opened = row("a", 0.5, 0, [1, 2, 3]), later = row("a", 0.1, 0, [4, 3, 1])
         #expect(later.parts(2, as: opened).map(\.process.pid) == [1, 2] && later.parts(2, as: opened).map(\.cpu) == [0.1, 0] && later.parts(2).map(\.process.pid) == [4, 3])

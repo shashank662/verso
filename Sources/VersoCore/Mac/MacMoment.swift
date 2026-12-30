@@ -38,14 +38,14 @@ public struct MacMoment: Hashable, Sendable {
         var shares: [String: Share] = [:]
         func add(_ seconds: Double, to group: MacGroup) { shares[group.id, default: Share(group: group, cpu: 0, memory: 0)].cpu += seconds }
         let byNumber = Dictionary(processes.map { ($0.pid, $0) }) { a, b in a.isMine ? a : b }
-        /// Not from inside the same work, also when a shell is in between. One that was left behind by something else hasn't been started by anybody.
+        /// Not from inside the same work, also when a shell is in between.
         func starts(_ process: MacProcess, _ group: MacGroup) -> Bool {
             var last = process, steps = 0
             while steps < 40, let next = byNumber[last.parent], next.pid != last.pid {
                 if groups[next.id] == group { return false }
                 (last, steps) = (next, steps + 1)
             }
-            return process.parent > 1
+            return true
         }
         for process in processes {
             guard let group = groups[process.id] else { continue }

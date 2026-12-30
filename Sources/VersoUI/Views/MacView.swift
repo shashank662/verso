@@ -19,10 +19,10 @@ struct MacView: View {
     /// What a click will do is settled when it is asked, and doesn't change under the pointer. It is about these processes
     /// only: somebody can have ended the app and opened it again before they answer.
     struct Question {
-        let id: String, way: MacMoment.Share.Way, meant: Set<MacProcess.ID>
-        init(_ share: MacMoment.Share, _ way: MacMoment.Share.Way) { (id, self.way, meant) = (share.id, way, Set(share.processes.map(\.process.id))) }
+        let id: String, way: MacMoment.Share.Way, meant: Set<MacProcess.ID>, starts: Int
     }
-    private struct Held { var rows: [MacMoment.Share], hidden: Int }
+    /// What has begun to matter since then comes below everything, also below the button.
+    private struct Held { var rows: [MacMoment.Share], added: [MacMoment.Share] = [] }
 
     /// Six hours in pieces of five minutes.
     static let piece = 300.0
@@ -96,8 +96,7 @@ struct MacView: View {
 
     private func arranged(_ moment: MacMoment) -> Held {
         let ending = moment.shares.map(\.id).filter { desk.endings.state(of: $0) != nil }
-        let rows = moment.rows(byMemory: order == .memory, all: showsAll, keeping: Set([opened, asking?.id].compactMap { $0 } + ending))
-        return Held(rows: rows, hidden: moment.shares.count - rows.count)
+        return Held(rows: moment.rows(byMemory: order == .memory, all: showsAll, keeping: Set([opened, asking?.id].compactMap { $0 } + ending)))
     }
 
     /// Somebody has asked for other rows, with the pointer still in the list.
@@ -105,34 +104,37 @@ struct MacView: View {
     private func point(_ isInside: Bool) { held = isInside ? (earlier ?? desk.now).map(arranged) : nil }
 
     private func list(_ moment: MacMoment, isPast: Bool) -> some View {
-        let shown = held ?? arranged(moment)
+        let shown = held ?? arranged(moment), here = Set((shown.rows + shown.added).map(\.id)), hidden = moment.shares.filter { !here.contains($0.id) }.count
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: FilterChip.gap) {
                 ForEach(Order.allCases, id: \.self) { option in FilterChip(title: option.rawValue, isOn: order == option) { order = option } }
                 Spacer()
             }
             .padding(.bottom, 6)
-            ForEach(moment.updated(shown.rows)) { share in
-                Rectangle().fill(Theme.line).frame(height: 0.5)
-                MacRow(share: share, held: held?.rows.first { $0.id == share.id }, desk: desk, isPast: isPast, isOpen: opened == share.id, asked: asking?.id == share.id ? asking : nil,
-                       open: { opened = opened == share.id ? nil : share.id }, ask: { way in asking = way.map { Question(share, $0) } })
-            }
-            if shown.hidden > 0 || showsAll {
-                Button(showsAll ? "Show fewer" : "Show \(shown.hidden) more") { showsAll.toggle() }
+            rows(moment.updated(shown.rows), as: shown.rows, isPast: isPast)
+            if hidden > 0 || showsAll {
+                Button(showsAll ? "Show fewer" : "Show \(hidden) more") { showsAll.toggle() }
                     .buttonStyle(.plain).font(Theme.smallStrong).foregroundStyle(model.accent.color).frame(height: 32)
             }
+            rows(moment.updated(shown.added), as: shown.added, isPast: isPast)
         }
         .onHover { point($0) }
         .onChange(of: desk.pointsForTests) { point(desk.pointsForTests) }
         .onChange(of: desk.now?.to) {
             // The headline would name something that isn't in the list.
-            guard past == nil, let new = desk.now?.newcomers(to: held?.rows ?? []), !new.isEmpty else { return }
-            held?.rows += new
-            held?.hidden = max(0, (held?.hidden ?? 0) - new.count)
+            if past == nil, let shown = held, let new = desk.now?.newcomers(to: shown.rows + shown.added), !new.isEmpty { held?.added += new }
         }
         .onChange(of: order) { rearrange() }
         .onChange(of: showsAll) { rearrange() }
         .onChange(of: past) { asking = nil; rearrange() }
+    }
+
+    private func rows(_ shares: [MacMoment.Share], as old: [MacMoment.Share], isPast: Bool) -> some View {
+        ForEach(shares) { share in
+            Rectangle().fill(Theme.line).frame(height: 0.5)
+            MacRow(share: share, held: held == nil ? nil : old.first { $0.id == share.id }, desk: desk, isPast: isPast, isOpen: opened == share.id, asked: asking?.id == share.id ? asking : nil,
+                   open: { opened = opened == share.id ? nil : share.id }, ask: { way in asking = way.map { Question(id: share.id, way: $0, meant: desk.meant(share, $0), starts: share.starts) } })
+        }
     }
 }
 
@@ -211,10 +213,10 @@ private struct MacRow: View {
     }
 
     private func question(_ asked: MacView.Question) -> some View {
-        let way = asked.way, isGone = !share.isStill(asked.meant)
+        let way = asked.way, isGone = share.only(asked.meant).processes.isEmpty
         let text = switch way {
         case .ask: "It asks about unsaved work itself."
-        case .stop: share.starts > 1 ? "There are \(share.starts) of them. \(share.starts == 2 ? "Both" : "All") end in the middle of their work." : "It ends in the middle of its work."
+        case .stop: asked.starts > 1 ? "There are \(asked.starts) of them. \(asked.starts == 2 ? "Both" : "All") end in the middle of their work." : "It ends in the middle of its work."
         case .force: "It didn’t close. Unsaved work is lost if you force it."
         }
         return HStack(spacing: 8) {

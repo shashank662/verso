@@ -137,15 +137,20 @@ final class MacDesk {
         }
     }
 
-    /// `meant` are the processes the question was about. Once all of them are gone, whatever has the same name now is something else.
+    /// What a question about it is about. Whatever has come since something was told to close hasn't been told to.
+    func meant(_ share: MacMoment.Share, _ way: MacMoment.Share.Way) -> Set<MacProcess.ID> {
+        way == .force ? endings.processes(of: share.id) ?? [] : Set(share.processes.map(\.process.id))
+    }
+
+    /// Only `meant`, the processes the question was about, and what those have started since.
     func end(_ share: MacMoment.Share, _ way: MacMoment.Share.Way, meant: Set<MacProcess.ID>) {
-        guard share.canEnd(), share.isStill(meant) else { return }
-        endings.begin(share)
+        guard share.canEnd(), !share.only(meant).processes.isEmpty else { return }
+        endings.begin(share.only(meant))
         Task {
             // The list can be three seconds old, and a build has started other helpers since.
             await look()
-            let latest = now?.shares.first { $0.id == share.id } ?? share
-            guard latest.isStill(meant) else { return }
+            let latest = (now?.shares.first { $0.id == share.id } ?? share).only(meant)
+            guard !latest.processes.isEmpty else { return }
             endings.begin(latest)
             apps = findApps()
             let (asked, told) = latest.whom(way, apps: apps)

@@ -150,6 +150,24 @@ struct MacDeskTests {
         #expect(ended.calls.isEmpty, "the new one goes on")
     }
 
+    @Test func forceIsOnlyForWhatWasTold() async throws {
+        let fake = Fake(), ended = Ended(), first = MacProcess(pid: 12, path: "/opt/claude", folder: "/a/shop")
+        fake.set([first])
+        let desk = await makeDesk(fake, ended)
+        await desk.look()
+        let share = try #require(row(desk, "Claude Code · shop"))
+        desk.end(share, .stop, meant: desk.meant(share, .stop))
+        await until { !ended.calls.isEmpty }
+        // It doesn't listen, and somebody opens another one in the meantime.
+        fake.set([first, MacProcess(pid: 20, path: "/opt/claude", folder: "/a/shop")])
+        await desk.look()
+        let both = try #require(row(desk, "Claude Code · shop"))
+        #expect(both.count == 2)
+        desk.end(both, .force, meant: desk.meant(both, .force))
+        await until { ended.calls.count > 1 }
+        #expect(ended.calls.last?.told == [12] && ended.calls.last?.isForced == true)
+    }
+
     @Test func theTimelineByKeyboard() {
         let bars: [Double?] = [nil, 0.1, nil, 0.3, 0.2]
         #expect(MacTimeline.next(from: nil, by: -1, bars) == 4 && MacTimeline.next(from: 3, by: -1, bars) == 1 && MacTimeline.next(from: 1, by: -1, bars) == 1)
