@@ -151,6 +151,15 @@ extension Drive {
         await eventually("other keys still become one") { prefs.shortcuts["capture"]?.keyCode == 40 }
         prefs.shortcuts = keys
 
+        // The order of the tabs can't be seen among the results.
+        await write("clipboard")
+        let order = model.tabOrder
+        if let row = await hands.waitFor("Notebook", role: "AXCheckBox")?.frame {
+            await hands.drag(row.offsetBy(dx: -180, dy: 0), to: CGPoint(x: row.midX - 180, y: row.midY + 70))
+            expect(model.tabOrder == order, "dragging a feature that was found moves no tab")
+            model.arrange(order)
+        } else { expect(false, "the feature is found") }
+
         // Something that switches itself off
         let safe = FileManager.default.temporaryDirectory.appending(path: "verso-safe-\(UUID())", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: safe, withIntermediateDirectories: true)
