@@ -223,6 +223,33 @@ struct Hands {
         try? await Task.sleep(for: .milliseconds(100))
     }
 
+    /// A key the whole way a real one takes, but only within this process: past whoever listens to every key, such as a shortcut that
+    /// is being recorded, and then to this window. `key` hands combinations with ⌘ straight to the window, which skips the first part.
+    func stroke(_ characters: String, code: UInt16, _ modifiers: NSEvent.ModifierFlags = []) async {
+        guard let event = press(characters, code: code, modifiers) else { return }
+        // Nothing here ever has the real keyboard, so AppKit asks no window, only the menu, and only about what nobody has kept.
+        let menu = NSApp.mainMenu
+        NSApp.mainMenu = MenuForWindow(window)
+        NSApp.postEvent(event, atStart: false)
+        try? await Task.sleep(for: .milliseconds(120))
+        NSApp.mainMenu = menu
+    }
+
+    private final class MenuForWindow: NSMenu {
+        private let window: NSWindow
+        init(_ window: NSWindow) { self.window = window; super.init(title: "") }
+        required init(coder: NSCoder) { fatalError("Not from a file") }
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            nonisolated(unsafe) let event = event
+            let window = window
+            return MainActor.assumeIsolated {
+                if event.modifierFlags.contains(.command) { return window.performKeyEquivalent(with: event) }
+                window.sendEvent(event)
+                return true
+            }
+        }
+    }
+
     /// A field that has just got the keyboard clears the selection macOS makes in it. For a tenth of a second that also hits
     /// somebody's own, and only a test is that fast. So this asks once more, as a person would.
     private func selectAll() async {

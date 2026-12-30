@@ -7,7 +7,6 @@ extension Drive {
     static func finding() async throws {
         let controller = try await makeController(demo: false)
         let model = controller.model, prefs = controller.prefs
-        defer { finish(controller) }
         prefs.panelSize = Preferences.smallestPanel
         controller.start()
         controller.showPanel(.ideas)
@@ -133,8 +132,45 @@ extension Drive {
         await write("hotkey")
         await hands.click("⌃⌥⌘N", role: "AXButton")
         expect(model.recordingShortcut == .capture, "a shortcut can be recorded among the results")
+        let keys = prefs.shortcuts
+        await hands.click("Search settings", role: "AXTextField")
+        await eventually("a click into the field ends that") { model.recordingShortcut == nil && panel.firstResponder is NSTextView }
+        // Without the real keyboard macOS makes no letters of keys, but Backspace arrives.
+        await hands.stroke("\u{7F}", code: 51)
+        expect(model.settingsText == "hotke", "and the next key goes to the search", model.settingsText)
+        expect(prefs.shortcuts == keys, "no shortcut has changed")
+        await write("hotkey")
+        await hands.click("⌃⌥⌘N", role: "AXButton")
+        expect(model.recordingShortcut == .capture, "(it waits for keys again)")
+        await hands.stroke("f", code: 3, .command)
+        expect(prefs.shortcuts == keys && model.recordingShortcut == nil, "⌘F is no shortcut for every app", prefs.shortcuts["capture"]?.label ?? "nil")
+        await eventually("it leads to the search, as always") { panel.firstResponder is NSTextView }
+        await write("hotkey")
+        await hands.click("⌃⌥⌘N", role: "AXButton")
+        await hands.stroke("k", code: 40, [.control, .command])
+        await eventually("other keys still become one") { prefs.shortcuts["capture"]?.keyCode == 40 }
+        prefs.shortcuts = keys
+
+        controller.closePanel(); controller.releasePanel()
+        model.settingsText = ""
+        controller.showPanel(settings: true)
+        try await measureTyping(controller)
+        finish(controller)
+    }
+
+    private static func measureTyping(_ controller: Controller) async throws {
+        guard let panel = controller.panel else { return expect(false, "the panel is there") }
+        let model = controller.model, hands = Hands(window: panel)
+        func sees(_ text: String) -> Bool { hands.find(text) != nil }
+        func write(_ text: String) async {
+            await hands.key("f", code: 3, .command)
+            _ = await hands.ready(with: model.settingsText)
+            await hands.key("a", code: 0, .command)
+            await hands.type(text)
+        }
+        await eventually("(it is open)") { !panel.isTravelling }
+        let size = panel.frame
         await write("sound")
-        expect(model.recordingShortcut == nil && model.settingsText == "sound", "and gives the keys back to the search")
 
         // How long typing keeps the window busy
         let meter = Stutter()
