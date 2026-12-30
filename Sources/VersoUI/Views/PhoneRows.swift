@@ -6,6 +6,7 @@ struct PhoneRows: View {
     @Bindable var phone: PhoneDesk
     let focusRequest: Int
     @Environment(\.accent) private var accent
+    @Environment(\.isEnabled) private var isEnabled
     private enum Code { case user, token }
     @FocusState private var typing: Code?
     @State private var hasChosen = false
@@ -21,7 +22,8 @@ struct PhoneRows: View {
         .task(id: focusRequest) {
             // A quick return reuses the field editor. A new window can pick its first field during layout.
             await Task.yield()
-            guard !Task.isCancelled else { return }
+            // Underneath the results of a search it is not the one that is asked.
+            guard !Task.isCancelled, isEnabled else { return }
             let returning = phone.isLookedFor, wanted = next
             phone.isLookedFor = false
             // By itself, macOS gives the keyboard to the first field, whatever is in it.

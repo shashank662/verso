@@ -7,6 +7,7 @@ struct FeatureRows: View {
     private var height: CGFloat { model.confirming == nil ? 34 : 31 }
     @State private var held: Feature?
     @State private var distance: CGFloat = 0
+    @Environment(\.foundPart) private var part
 
     var body: some View {
         if setup {
@@ -23,8 +24,8 @@ struct FeatureRows: View {
             Text(model.tabOrder.compactMap { model.reasonToKeep($0) }.first ?? "Change these any time in Settings. Copy history starts off.")
                 .font(Theme.small).foregroundStyle(Theme.ink2).padding(.top, 8)
         } else {
-            VStack(spacing: 0) {
-                ForEach(model.tabOrder) { feature in row(feature) }
+            SettingStack(spacing: 0) {
+                ForEach(model.tabOrder) { feature in row(feature).setting(feature.title) }
             }
         }
     }
@@ -37,6 +38,10 @@ struct FeatureRows: View {
 
     private func detail(_ feature: Feature) -> String {
         if let reason = model.reasonToKeep(feature) { return reason }
+        // Somebody looks for a setting that comes with this page.
+        if part != nil, !model.prefs.isOn(feature), let count = model.settingsFound?.offers[feature] {
+            return "Off. Turn on to see \(count) \(count == 1 ? "setting" : "settings")."
+        }
         if feature == .ask, model.prefs.isOn(.ask), model.ask.assistants.isEmpty { return "Install an assistant to see this tab." }
         return feature.detail
     }

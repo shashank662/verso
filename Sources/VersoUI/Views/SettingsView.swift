@@ -8,16 +8,24 @@ enum SettingWords {
 
 struct SettingsView: View {
     @Bindable var model: AppModel
-    @State private var languages: [Locale] = []
+    var languages: [Locale] = []
+    /// What a search has found. Only that is shown then.
+    let found: SettingsFound?
+    /// Results are shown in its place.
+    let isCovered: Bool
     @State private var hasCommand = CommandTool.isInstalled
     @State private var isDropping = false
+    @State private var showsAssistants = false
     var access = RowAccess()
     private var animationColumns: [GridItem] { [GridItem(.adaptive(minimum: access.usesMenu ? 172 : 126), spacing: 8)] }
     /// Somebody came for the iPhone, so that goes first this time. Scrolling there would not last: how long this page is only turns
     /// out while it is being built.
     @State private var isAboutPhone: Bool
 
-    init(model: AppModel) { (_model, _isAboutPhone) = (Bindable(model), State(initialValue: model.phone.isLookedFor)) }
+    init(model: AppModel, languages: [Locale] = [], found: SettingsFound? = nil, isCovered: Bool = false) {
+        (_model, self.languages, self.found, self.isCovered) = (Bindable(model), languages, found, isCovered)
+        _isAboutPhone = State(initialValue: found == nil && model.phone.isLookedFor)
+    }
 
     func dropIcon(_ urls: [URL]) -> Bool {
         guard let url = urls.first(where: \.isFileURL) else { return false }
@@ -31,10 +39,10 @@ struct SettingsView: View {
         ScrollViewReader { page in ScrollView {
             // Lazy, so that opening it builds what fits on the screen and not all of it.
             LazyVStack(alignment: .leading, spacing: 24) {
-                if isAboutPhone, model.hasPhoneNews { section("iPhone") { PhoneRows(phone: model.phone, focusRequest: model.focusRequest) } }
-                section("Features") { FeatureRows(model: model) }
+                if isAboutPhone, model.hasPhoneNews { section("iPhone") { PhoneRows(phone: model.phone, focusRequest: model.focusRequest).setting("Alerts on your iPhone") } }
+                section("Features") { FeatureRows(model: model).setting(Feature.allCases.map(\.title)) }
                 section("Character") {
-                    CharacterPicker(model: model)
+                    CharacterPicker(model: model).setting("Character")
                 }
                 section("Icon") {
                     HStack(spacing: 12) {
@@ -48,6 +56,7 @@ struct SettingsView: View {
                     .padding(12).background(isDropping ? model.accent.color.opacity(Contrast.labelTint) : Theme.raised, in: .rect(cornerRadius: 12))
                     .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(isDropping ? model.accent.color : Theme.line, style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
                     .dropDestination(for: URL.self) { urls, _ in dropIcon(urls) } isTargeted: { isDropping = $0 }
+                    .setting("Picture")
                     if prefs.iconFile != nil {
                         row("Background") {
                             FilterChip(title: "Keep", isOn: prefs.iconBackground == .keep) { prefs.iconBackground = .keep }
@@ -60,6 +69,7 @@ struct SettingsView: View {
                             }
                             Button("Turn around") { prefs.persona.isReversed = !(prefs.persona.isReversed ?? false) }.buttonStyle(QuietButtonStyle())
                         }
+                        .setting("Direction")
                         row("Finish") {
                             FilterChip(title: "As it is", isOn: !prefs.isCartoon) { prefs.isCartoon = false }
                             FilterChip(title: "Cartoon", isOn: prefs.isCartoon) { prefs.isCartoon = true }
@@ -81,15 +91,17 @@ struct SettingsView: View {
                 section("Animations") {
                     Text("Give each occasion its own. Drop a sprite sheet on plain green, a GIF or a picture on a slot. An image generator such as Gemini can draw the sheets: each slot has a button that copies its prompt.")
                         .font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+                        .setting("Animations")
                     HStack(spacing: 8) {
                         Button("Copy one prompt for all of them") { model.copy(Pose.promptForAll) }.buttonStyle(QuietButtonStyle())
                         if !prefs.poses.isEmpty {
                             Button("Remove all") { model.actions.removeAnimations() }.buttonStyle(QuietButtonStyle(tint: Theme.late)).disabled(model.isDressing)
                         }
                     }
+                    .setting("Animations")
                     ForEach(animations, id: \.0) { group in
-                        Text(group.0).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.ink2)
-                        LazyVGrid(columns: animationColumns, spacing: 8) { ForEach(group.1) { PoseSlot(pose: $0, model: model) } }
+                        Text(group.0).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.ink2).setting(group.1.map(\.title))
+                        LazyVGrid(columns: animationColumns, spacing: 8) { ForEach(group.1) { PoseSlot(pose: $0, model: model).setting($0.title) } }.setting(group.1.map(\.title))
                     }
                 }
                 section("Special days") {
@@ -100,19 +112,20 @@ struct SettingsView: View {
                         row("Dress up", note: "Without it, there is only the greeting.") {
                             Toggle("Dress up", isOn: $prefs.dressesUp).labelsHidden().toggleStyle(SwitchStyle())
                         }
-                        Text(access.usesMenu ? "Choose a day to see it now. Use its menu to skip it." : "Click a day to see it now. Right-click the ones you don’t celebrate.").font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
-                        LazyVGrid(columns: animationColumns, spacing: 8) { ForEach(Festival.allCases.filter { !prefs.skippedDays.contains($0.rawValue) }) { PoseSlot(pose: $0.pose, model: model, festival: $0) } }
-                        Button("Copy one prompt for all resting states") { model.copy(Pose.allResting) }.buttonStyle(QuietButtonStyle())
+                        Text(access.usesMenu ? "Choose a day to see it now. Use its menu to skip it." : "Click a day to see it now. Right-click the ones you don’t celebrate.").font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true).setting("Which days")
+                        LazyVGrid(columns: animationColumns, spacing: 8) { ForEach(Festival.allCases.filter { !prefs.skippedDays.contains($0.rawValue) }) { PoseSlot(pose: $0.pose, model: model, festival: $0) } }.setting("Which days")
+                        Button("Copy one prompt for all resting states") { model.copy(Pose.allResting) }.buttonStyle(QuietButtonStyle()).setting("Which days")
                         if !prefs.skippedDays.isEmpty {
-                            FlowLayout(spacing: 6) { ForEach(Festival.allCases.filter { prefs.skippedDays.contains($0.rawValue) }) { day in Button("Add \(day.title)") { prefs.skippedDays.remove(day.rawValue) }.buttonStyle(QuietButtonStyle(tint: Theme.ink3)) } }
+                            FlowLayout(spacing: 6) { ForEach(Festival.allCases.filter { prefs.skippedDays.contains($0.rawValue) }) { day in Button("Add \(day.title)") { prefs.skippedDays.remove(day.rawValue) }.buttonStyle(QuietButtonStyle(tint: Theme.ink3)) } }.setting("Which days")
                         }
                     }
                 }
                 section("Theme") {
-                    ThemeChoices(model: model)
+                    ThemeChoices(model: model).setting("Colours")
                     let chosen = model.palette
                     Text(chosen.credit.map { "\(chosen.note) \($0)." } ?? chosen.note)
                         .font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
+                        .setting("Colours")
                     row("Light or dark") {
                         FilterChip(title: "Follow macOS", isOn: prefs.appearance == .system) { prefs.appearance = .system }
                         FilterChip(title: "Light", isOn: prefs.appearance == .light) { prefs.appearance = .light }
@@ -128,15 +141,16 @@ struct SettingsView: View {
                 }
                 if prefs.isOn(.ask) {
                     section("Assistants") {
-                        Text("Questions go through the tools signed in on this Mac.").font(Theme.small).foregroundStyle(Theme.ink2)
+                        Text("Questions go through the tools signed in on this Mac.").font(Theme.small).foregroundStyle(Theme.ink2).aboutSettings()
                         VStack(spacing: 12) {
                             ForEach(Assistant.allCases) { who in
                                 let (status, tint, note) = assistant(who)
                                 row(who.title, note: note) { Text(status).font(Theme.small).foregroundStyle(tint).fixedSize() }
                             }
                         }
-                        .onScrollVisibilityChange(threshold: 0.01) { model.ask.showsAssistants = $0 }
+                        .onScrollVisibilityChange(threshold: 0.01) { (showsAssistants, model.ask.showsAssistants) = ($0, $0) }
                         .onDisappear { model.ask.showsAssistants = false }
+                        .setting(Assistant.allCases.map(\.title))
                     }
                 }
                 if prefs.isOn(.notebook) { section("Notebook") { NotebookSettings(desk: model.notebook) } }
@@ -159,6 +173,7 @@ struct SettingsView: View {
                         }
                         if !prefs.usesBubble || prefs.tellsWhenLocked, !model.canNotify {
                             HStack { Text("Notifications are turned off for Verso in macOS.").font(Theme.small).foregroundStyle(Theme.late); Spacer(); Button("Open System Settings") { SystemSettings.open(.notifications) }.buttonStyle(QuietButtonStyle()) }
+                                .setting("Who tells you")
                         }
                         row("Sound") { Toggle("Sound", isOn: $prefs.hasSound).labelsHidden().toggleStyle(SwitchStyle()) }
                     }
@@ -170,11 +185,11 @@ struct SettingsView: View {
                 }
                 if model.usesWorkHours {
                     section(model.hoursSection) {
-                        if prefs.isOn(.calendar) { CalendarRows(model: model) }
-                        else { WorkHours(model: model); DaysOffRows(model: model) }
+                        if prefs.isOn(.calendar) { CalendarRows(model: model).setting(CalendarRows.settings) }
+                        else { WorkHours(model: model); DaysOffRows(model: model).setting(DaysOffRows.settings) }
                     }
                 }
-                if !isAboutPhone, model.hasPhoneNews { section("iPhone") { PhoneRows(phone: model.phone, focusRequest: model.focusRequest) } }
+                if !isAboutPhone, model.hasPhoneNews { section("iPhone") { PhoneRows(phone: model.phone, focusRequest: model.focusRequest).setting("Alerts on your iPhone") } }
                 if model.hasPlans {
                     section("Before you leave") {
                         row(model.wrapQuestion, note: leavingNote) {
@@ -183,6 +198,7 @@ struct SettingsView: View {
                             }
                             Toggle(model.wrapQuestion, isOn: $prefs.wrapsUp).labelsHidden().toggleStyle(SwitchStyle())
                         }
+                        .setting("Ask me to close out my tasks")
                         if prefs.wrapsUp {
                             row("Also when nothing is open", note: "A reminder to log out on every working day.") {
                                 Toggle("Also when nothing is open", isOn: $prefs.wrapsUpEveryDay).labelsHidden().toggleStyle(SwitchStyle())
@@ -204,7 +220,7 @@ struct SettingsView: View {
                         }
                     }
                 }
-                section("Backup") { BackupRows(model: model) { page.scrollTo($0, anchor: .bottom) } }
+                section("Backup") { BackupRows(model: model) { if !isCovered { page.scrollTo($0, anchor: .bottom) } } }
                 section("Verso") {
                     row("Start at login", note: "From your next login, macOS restarts Verso if it crashes.") {
                         Toggle("Start at login", isOn: Binding { model.startsAtLogin } set: { on in
@@ -225,21 +241,33 @@ struct SettingsView: View {
                     row("Your data", note: dataNote) {
                         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.store.home.database]) }.buttonStyle(QuietButtonStyle())
                     }
-                    VaultRows(model: model) { page.scrollTo(VaultRows.card, anchor: .bottom) }
+                    VaultRows(model: model) { if !isCovered { page.scrollTo(VaultRows.card, anchor: .bottom) } }
                         // A restore swaps everything, and what was just chosen here with it.
                         .disabled(model.backups.isRestoring)
+                        .setting("Encrypt my data")
                     HStack {
                         Text(Self.version).font(Theme.small).foregroundStyle(Theme.ink3)
                         Spacer()
                         Button("Quit Verso", action: model.actions.quitByHand).buttonStyle(QuietButtonStyle())
                     }
+                    .setting("Version")
                 }
             }
             .padding(.horizontal, Theme.gutter).padding(.top, 2).padding(.bottom, 40)
             .frame(maxWidth: 560).frame(maxWidth: .infinity)
-        } }
-        .task(id: prefs.isOn(.ideas)) { if prefs.isOn(.ideas) { languages = await Transcriber.languages() } }
+            .id(Self.top)
+        }
+        // Other words, other results. They start at the top.
+        .onChange(of: found) { page.scrollTo(Self.top, anchor: .top) }
+        }
+        .onChange(of: isCovered) {
+            guard !isCovered else { return }
+            // Either may have changed among the results. They have only now gone, so this waits for their goodbye.
+            hasCommand = CommandTool.isInstalled
+            Task { model.ask.showsAssistants = showsAssistants }
+        }
     }
+    private static let top = "top"
 
     /// Only a disk image counts its builds, so that somebody who was given one can say which it is.
     private static let version: String = {
@@ -249,20 +277,7 @@ struct SettingsView: View {
     }()
 
     private var animations: [(String, [Pose])] {
-        func used(_ pose: Pose) -> Bool {
-            switch pose {
-            case .listening, .idea: model.prefs.isOn(.ideas)
-            case .task, .story, .strike, .finisher, .bug, .squash: model.prefs.isOn(.tasks)
-            case .noted, .reminder: model.prefs.isOn(.reminders)
-            case .done, .cleared, .leaving: model.hasPlans
-            case .guarding: model.prefs.isOn(.watch)
-            case .send: model.hasPhoneNews
-            case .paste: model.prefs.isOn(.notebook)
-            default: true
-            }
-        }
-        var groups = [("Big moments", Pose.moves.filter(used)), ("Everyday", Pose.everyday.filter(used))]
-        if model.prefs.isOn(.watch) { groups += [("Any alert", Pose.alerts), ("By kind of watch", Pose.watches)] }
+        let groups = [("Big moments", Pose.moves), ("Everyday", Pose.everyday), ("Any alert", Pose.alerts), ("By kind of watch", Pose.watches)].map { ($0.0, $0.1.filter(model.uses)) }
         return groups.filter { !$0.1.isEmpty }
     }
 
@@ -288,10 +303,12 @@ struct SettingsView: View {
         return ("Ready", Theme.good, who == .t3code ? "Threads work in your real projects, as if you had started them there." : "Can’t see your files.")
     }
 
-    private func section(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(.system(size: 14.5, weight: .semibold, design: .rounded))
-            content()
+    /// Its settings, or those that fit what was typed. `SettingsList` has to know both, the section and each of its rows.
+    @ViewBuilder private func section(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
+        let part = found.map { FoundPart(title: title, ranks: $0.ranks[title] ?? [:]) }
+        // A test wants to hear of a section that nobody has listed.
+        if part?.ranks.isEmpty != true || SettingsList.drawn != nil {
+            SettingStack(title: title, content: content).environment(\.foundPart, part)
         }
     }
 
@@ -388,7 +405,16 @@ struct SettingRow<Control: View>: View {
     let title: String
     var note: String?
     @ViewBuilder var control: Control
+    @Environment(\.foundPart) private var part
     var body: some View {
+        if let part {
+            let _ = SettingsList.drawn?(part.title, title, note)
+            // Only what fits is there while somebody searches.
+            if let rank = part.ranks[title] { row.containerValue(\.settingRank, rank) }
+        } else { row }
+    }
+
+    private var row: some View {
         HStack(alignment: .center, spacing: 6) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(Theme.body)

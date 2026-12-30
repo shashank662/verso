@@ -46,7 +46,7 @@ struct BackupRows: View {
 
     var body: some View {
         Group { if desk.isOn { choices } else { offer } }.onChange(of: desk.isOn) { putAway() }
-        RestoreRows(model: model) { show(Self.restore) }.id(Self.restore)
+        RestoreRows(model: model) { show(Self.restore) }.id(Self.restore).setting("Restore a backup")
     }
 
     /// Neither a code nor a password stays here longer than it has to.
@@ -87,7 +87,7 @@ struct BackupRows: View {
             if code == nil { Button("Turn on…") { code = .new() }.buttonStyle(QuietButtonStyle()) }
         }
         if code != nil, usesPassword {
-            passwordCard.id(Self.card).task { show(Self.card) }
+            passwordCard.id(Self.card).task { show(Self.card) }.setting("Back up everything")
         } else if let code {
             CodeCard(title: "Keep this backup code outside this Mac", text: "Only this code opens your backups on another Mac. Nobody can make you a new one.", name: "Backup code", code: code, model: model) {
                 Button("I’ve saved it. Choose a folder…") { chooseFolder { if self.code == code, !usesPassword { desk.turnOn(code, in: $0) } } }.buttonStyle(QuietButtonStyle())
@@ -96,6 +96,7 @@ struct BackupRows: View {
             }
             .id(Self.card)
             .task { show(Self.card) }
+            .setting("Back up everything")
         }
     }
 
@@ -126,6 +127,7 @@ struct BackupRows: View {
                  + (desk.parts.contains(.characters) ? "" : " Without characters you add yours again on a new Mac. They can take a lot of space."))
                 .font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
         }
+        .setting("Also include")
         SettingRow(title: "Turn off backups", note: isTurningOff ? "Your backups stay in the folder, and the same code or password still opens them. Next time you get a new code or choose a new password." : nil) {
             if isTurningOff { Button("Cancel") { isTurningOff = false }.buttonStyle(QuietButtonStyle()) }
             Button(isTurningOff ? "Turn off" : "Turn off…") { if isTurningOff { desk.turnOff() }; isTurningOff.toggle() }.buttonStyle(QuietButtonStyle())

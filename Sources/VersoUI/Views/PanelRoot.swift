@@ -17,7 +17,7 @@ struct PanelRoot: View {
             SaveProblem(store: model.store)
             FeatureConfirmation(model: model)
             Group {
-                if model.showsSettings { SettingsView(model: model).id(model.featuresRequest) }
+                if model.showsSettings { SettingsPage(model: model).id(model.featuresRequest) }
                 else if model.isSearching { SearchView(model: model) }
                 else {
                     switch model.tab {
@@ -82,7 +82,7 @@ struct PanelRoot: View {
             ForEach(Array(model.tabs.enumerated()), id: \.element) { i, tab in
                 Button("") { model.show(tab) }.keyboardShortcut(KeyEquivalent(Character(String(i + 1))), modifiers: .command)
             }
-            Button("") { model.showsSettings = false; model.isSearching = true }.keyboardShortcut("f", modifiers: .command)
+            Button("") { if model.showsSettings { model.settingsFocus += 1 } else { model.isSearching = true } }.keyboardShortcut("f", modifiers: .command)
             Button("") { model.isSearching = false; model.showsSettings.toggle() }.keyboardShortcut(",", modifiers: .command)
             Button("") { model.showsSettings = false; model.isSearching = false; model.focusRequest += 1 }.keyboardShortcut("n", modifiers: .command)
             Button("") { model.actions.closePanel() }.keyboardShortcut("w", modifiers: .command)

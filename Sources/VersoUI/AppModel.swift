@@ -44,7 +44,7 @@ public final class AppModel {
         return pages.isEmpty ? [.done] : pages
     }
     var confirming: Feature?
-    var featuresRequest = 0
+    var featuresRequest = 0 { didSet { settingsText = "" } }
     var hasWatchDraft: Bool { editingWatch != nil && editingWatch != watchBefore || interrupted != nil }
     var tabOrder: [Tab] {
         var seen: Set<Tab> = []
@@ -71,7 +71,24 @@ public final class AppModel {
     var watchFilter = Filter<WatchGroup>()
     var isSearching = false { didSet { if isSearching != oldValue { notebook.dismissOverlays(); clearNotice() } } }
     var searchText = ""
-    var showsSettings = false { didSet { if showsSettings != oldValue { notebook.dismissOverlays(); clearNotice() } } }
+    var showsSettings = false { didSet { if showsSettings != oldValue { notebook.dismissOverlays(); clearNotice(); settingsText = "" } } }
+    /// What somebody looks for in Settings.
+    var settingsText = "" {
+        didSet {
+            guard settingsText != oldValue else { return }
+            settingsFound = SettingsFound(settingsText, in: self)
+            guard isFindingSettings != (settingsFound != nil) else { return }
+            isFindingSettings.toggle()
+            // A question on the page underneath can't be seen any more, and Escape would answer it first.
+            notebook.clearing = false
+        }
+    }
+    /// What fits it. Nil while the whole page is there.
+    private(set) var settingsFound: SettingsFound?
+    /// Changes only when a search begins or ends, so that the page underneath isn't drawn again for each letter.
+    private(set) var isFindingSettings = false
+    /// Changes whenever the search field there should take the keyboard.
+    var settingsFocus = 0
     /// Opening a task takes the keyboard away from the board first. Left to itself, macOS would pass it on to the task's
     /// title, and reading a task would turn into editing it.
     var openIssue: Int? { didSet { if openIssue != nil, oldValue != openIssue { Keyboard.rest() } } }

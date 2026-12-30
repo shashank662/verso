@@ -1106,7 +1106,7 @@ public final class Controller {
     func showPanel(_ tab: AppModel.Tab? = nil, settings: Bool = false, alerts: Bool = false) {
         resumeIfNeeded()
         model.now = .now
-        if settings { model.isSearching = false; model.showsSettings = true }
+        if settings { model.isSearching = false; model.showsSettings = true; model.settingsText = "" }
         else if prefs.isOn(.watch), alerts || ((tab == nil || tab == .watch) && model.alerts.contains(where: { !$0.seen })) { model.showAlerts() }
         else if let tab { model.show(tab) }
         resumesTyping = false
@@ -1200,6 +1200,7 @@ public final class Controller {
     private func escape() {
         if model.confirming != nil { model.confirming = nil }
         else if model.showsSettings, model.notebook.clearing { model.notebook.clearing = false }
+        else if model.showsSettings, !model.settingsText.isEmpty { model.settingsText = "" }
         else if model.showsSettings { model.showsSettings = false }
         else if model.isSearching { model.isSearching = false }
         else if model.tab == .notebook, model.notebook.preview != nil { model.notebook.preview = nil }
