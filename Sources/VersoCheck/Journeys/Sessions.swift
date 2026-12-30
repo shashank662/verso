@@ -231,6 +231,8 @@ extension Drive {
         await pause(Int(NSEvent.doubleClickInterval * 1000) + 50)
         model.open(claude)
         await eventually("a terminal that doesn’t open is no secret") { model.toast?.text.hasPrefix("The terminal didn’t open") == true }
+        let left = (try? FileManager.default.contentsOfDirectory(atPath: model.ask.sessions.scripts.path)) ?? ["?"]
+        expect(left.isEmpty, "and its file is gone at once", "\(left.count)")
         model.app = PretendLine.app
         await pause(Int(NSEvent.doubleClickInterval * 1000) + 50)
         model.open(codex)

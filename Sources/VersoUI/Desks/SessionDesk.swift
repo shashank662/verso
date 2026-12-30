@@ -158,13 +158,15 @@ extension AppModel {
             }
             guard session.command != nil else { return say("\(session.assistant.title) can’t be opened. Is its app still there?") }
             guard let tool = tool(session.assistant) else { return say("Claude Code can’t be opened. Is it still on this Mac?") }
-            guard let file = await Self.write(session.script(tool), in: ask.sessions.scripts), await launch(file, nil) else {
-                await ask.sessions.tidy()
-                return say("The terminal didn’t open. Right-click to copy the command instead.")
+            let file = await Self.write(session.script(tool), in: ask.sessions.scripts)
+            if let file, await launch(file, nil) {
+                // It removes itself when it runs. What a terminal hasn't opened by then, it won't.
+                try? await Task.sleep(for: ask.sessions.scriptAge)
+                try? FileManager.default.removeItem(at: file)
+                return
             }
-            // It removes itself when it runs. Whatever a terminal hasn't opened by then, it won't.
-            try? await Task.sleep(for: ask.sessions.scriptAge)
-            try? FileManager.default.removeItem(at: file)
+            if let file { try? FileManager.default.removeItem(at: file) }
+            say("The terminal didn’t open. Right-click to copy the command instead.")
         }
     }
 
