@@ -1,0 +1,254 @@
+import Foundation
+import Testing
+@testable import VersoCore
+
+/// Everything in here is made up, and lies in a folder of its own. The real ones are never read.
+@Suite("Sessions that are there already")
+final class SessionTests {
+    private let root = FileManager.default.temporaryDirectory.appending(path: "verso-sessions-\(UUID())", directoryHint: .isDirectory)
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private var claude: URL { root.appending(path: "claude") }
+    private var codex: URL { root.appending(path: "codex") }
+    private var files: SessionFiles { SessionFiles(claude: claude, codex: codex, room: root.appending(path: "Chats")) }
+
+    init() throws { try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true) }
+    deinit { try? FileManager.default.removeItem(at: root) }
+
+    private func look() -> [AssistantSession] { files.look(now: now).sessions }
+    private func stamp(_ ago: TimeInterval) -> String { now.addingTimeInterval(-ago).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)) }
+    private func json(_ line: [String: Any]) -> String { String(decoding: (try? JSONSerialization.data(withJSONObject: line)) ?? Data(), as: UTF8.self) }
+
+    private func write(_ text: String, to file: URL, ago: TimeInterval) throws {
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-ago)], ofItemAtPath: file.path)
+    }
+
+    /// One line by the user, as Claude Code writes it.
+    private func user(_ text: Any, in folder: String = "/Users/anna/shop", ago: TimeInterval = 60, by program: String = "cli", _ more: [String: Any] = [:]) -> String {
+        json(["type": "user", "isSidechain": false, "message": ["role": "user", "content": text], "cwd": folder, "entrypoint": program, "timestamp": stamp(ago)].merging(more) { $1 })
+    }
+    private func answer(_ text: String = "Sure", ago: TimeInterval = 60, by program: String = "cli") -> String {
+        json(["type": "assistant", "message": ["role": "assistant", "content": [["type": "text", "text": text]]], "cwd": "/Users/anna/shop", "entrypoint": program, "timestamp": stamp(ago)])
+    }
+    @discardableResult
+    private func addClaude(_ lines: [String], id: String = UUID().uuidString.lowercased(), project: String = "-Users-anna-shop", ago: TimeInterval = 60, end: String = "\n") throws -> String {
+        try write(lines.joined(separator: "\n") + end, to: claude.appending(path: "projects/\(project)/\(id).jsonl"), ago: ago)
+        return id
+    }
+    @discardableResult
+    private func addCodex(_ lines: [String], id: String = UUID().uuidString.lowercased(), about more: [String: Any] = [:], ago: TimeInterval = 60) throws -> String {
+        let begin = json(["type": "session_meta", "timestamp": stamp(ago), "payload": ["id": id, "cwd": "/Users/anna/garden", "originator": "Codex Desktop", "source": "vscode", "thread_source": "user", "base_instructions": ["text": String(repeating: "Be kind. ", count: 3000)]].merging(more) { $1 }])
+        try write(([begin] + lines).joined(separator: "\n") + "\n", to: codex.appending(path: "sessions/2027/01/15/rollout-2027-01-15T08-00-00-\(id).jsonl"), ago: ago)
+        return id
+    }
+    private func typed(_ parts: String..., ago: TimeInterval = 60) -> String {
+        json(["type": "response_item", "timestamp": stamp(ago), "payload": ["type": "message", "role": "user", "content": parts.map { ["type": "input_text", "text": $0] }]])
+    }
+
+    // MARK: Claude Code
+
+    @Test func aTitleOfTheToolComesFirst() throws {
+        let id = try addClaude([user("please fix the login"), json(["type": "custom-title", "customTitle": "Old name"]), answer(), json(["type": "ai-title", "aiTitle": "Made up by the tool"]), json(["type": "custom-title", "customTitle": "Login"])])
+        #expect(look() == [AssistantSession(.claude, id, title: "Login", folder: "/Users/anna/shop", date: now.addingTimeInterval(-60))])
+    }
+
+    @Test func otherwiseTheFirstWords() throws {
+        try addClaude([json(["type": "summary", "summary": "Paint the shed"]), user("what colour?"), answer()], ago: 1)
+        try addClaude([user("<command-message>clear</command-message><command-name>/clear</command-name><command-args></command-args>"), user("Caveat", ago: 60, ["isMeta": true]),
+                       user("<system-reminder>\nBe careful\n</system-reminder>\n  Plant\n the <b>roses</b> <pasted_content id=\"1\">1000 lines</pasted_content> [Image #1] now"), answer()], ago: 2)
+        try addClaude([user("<command-name>/review</command-name><command-args>the gate</command-args>"), answer()], ago: 3)
+        try addClaude([user([["type": "image", "source": ["data": "AAAA"]], ["type": "text", "text": "What is this?"]]), answer()], ago: 4)
+        #expect(Set(look().map(\.title)) == ["Paint the shed", "Plant the <b>roses</b> now", "/review the gate", "What is this?"], "\(look().map(\.title))")
+    }
+
+    /// The date of a file moves when it is copied or tidied. What counts is when something was said.
+    @Test func theLatestIsFirst() throws {
+        try addClaude([user("one", ago: 5000), answer(ago: 4000)], ago: 10)
+        try addClaude([user("two", ago: 900), answer(ago: 800)], ago: 700)
+        try addCodex([typed("three", ago: 2000)], ago: 100)
+        #expect(look().map(\.title) == ["two", "three", "one"])
+        #expect(look().map(\.date) == [800, 2000, 4000].map { now.addingTimeInterval(-$0) })
+    }
+
+    @Test func onlyWhatAPersonBegan() throws {
+        try addClaude([user("told by another", ["isSidechain": true]), answer()])
+        try addClaude([user("not a session", ["origin": ["kind": "task-notification"]]), answer()])
+        try addClaude([user([["type": "tool_result", "content": "42"]]), answer()])
+        try addClaude([answer()])
+        try addClaude([user("run by a script", by: "sdk-cli"), answer(by: "sdk-cli")])
+        for room in [root.path + "/Chats", root.path + "/Chats/Antigravity", "/private" + root.path + "/Chats"] { try addClaude([user("Verso asked", in: room)], project: SessionFiles.filed(room)) }
+        try addClaude([user("a helper")], id: "agent-a1b2c3")
+        try write(user("a helper, further in") + "\n", to: claude.appending(path: "projects/-Users-anna-shop/\(UUID())/subagents/\(UUID()).jsonl"), ago: 5)
+        try write(user("nowhere") + "\n", to: claude.appending(path: "projects/\(UUID()).jsonl"), ago: 5)
+        #expect(look().isEmpty, "\(look().map(\.title))")
+    }
+
+    @Test func threadsBelongToT3Code() throws {
+        try addClaude([user("a thread", by: "t3-code"), answer(by: "t3-code")])
+        try addClaude([user("the next one", by: "t3-code"), answer(by: "t3-code")])
+        try addCodex([typed("with Codex")], about: ["originator": "t3code_desktop"])
+        // Begun there, and gone on with here
+        try addClaude([user("moved", by: "t3-code"), answer(by: "cli")])
+        let found = files.look(now: now)
+        #expect(found.sessions.map(\.title) == ["moved"] && found.threadFolders == ["/Users/anna/shop", "/Users/anna/garden"], "\(found)")
+    }
+
+    @Test func aFolderThatMovedAlong() throws {
+        // It is filed under the second one, so that is where it can be gone on with.
+        try addClaude([user("hello", in: "/Users/anna/old.place"), json(["type": "relocated", "relocatedCwd": "/Users/anna/new place"]), answer()], project: "-Users-anna-new-place")
+        #expect(look().map(\.folder) == ["/Users/anna/new place"])
+        #expect(SessionFiles.filed("/Users/anna/süß.x_1") == "-Users-anna-s---x-1")
+    }
+
+    // MARK: Damage and size
+
+    @Test func damagedFilesDoNoHarm() throws {
+        for bad in ["", "\n\n", "{", "[]", "null", "7", "not json", #"{"type":7}"#, #"{"type":"user"}"#, #"{"type":"user","message":[]}"#, #"{"type":"user","message":{"content":{}}}"#, #"{"type":"custom-title","customTitle":5}"#, "\u{0}\u{0}", String(repeating: "[", count: 100_000)] {
+            try addClaude([bad])
+            try write(bad + "\n", to: codex.appending(path: "sessions/2027/01/15/\(UUID()).jsonl"), ago: 5)
+        }
+        try addCodex([], id: "../../etc")
+        try Data([0xFF, 0xFE, 0x0A, 0x7B]).write(to: claude.appending(path: "projects/-Users-anna-shop/\(UUID()).jsonl"))
+        try Data("{\n[1]\n{\"id\":\"x\"}".utf8).write(to: codex.appending(path: "session_index.jsonl"))
+        #expect(look().isEmpty, "\(look())")
+        // Still being written, between damaged lines, and with a date from nowhere
+        try addClaude(["{\"type\":\"us", user("Still here", ["timestamp": "yesterday"]), #"{"type":"assistant","mess"#], ago: 30, end: "")
+        try addClaude([user("Only one line", ["timestamp": "2999-01-01T00:00:00Z"])], ago: 40, end: "")
+        #expect(look().map(\.title) == ["Only one line", "Still here"])
+        #expect(look().map(\.date) == [now, now.addingTimeInterval(-30)], "never in the future")
+    }
+
+    @Test func aHugeFirstLine() throws {
+        let picture = String(repeating: "A", count: 900_000)
+        try addClaude([user([["type": "image", "source": ["data": picture]], ["type": "text", "text": "Behind a picture"]]), answer()], ago: 1)
+        // So large that it isn't read, but the tool remembers what was asked last.
+        try addClaude([user([["type": "image", "source": ["data": String(repeating: picture, count: 6)]], ["type": "text", "text": "Never seen"]]), answer(String(repeating: "x", count: 200_000)), answer(), json(["type": "last-prompt", "lastPrompt": "Asked last"])], ago: 2)
+        try addCodex([typed("# AGENTS.md instructions for /Users/anna\n" + picture), typed("<environment_context>\n<cwd>/x</cwd>\n</environment_context>", "Behind the rules")], ago: 3)
+        #expect(Set(look().map(\.title)) == ["Behind a picture", "Asked last", "Behind the rules"], "\(look().map(\.title))")
+    }
+
+    @Test func noLinkLeadsAway() throws {
+        let away = root.appending(path: "away"), manager = FileManager.default
+        try write(user("secret") + "\n", to: away.appending(path: "\(UUID()).jsonl"), ago: 5)
+        try addClaude([user("mine")])
+        let secret = try #require(manager.contentsOfDirectory(at: away, includingPropertiesForKeys: nil).first)
+        try manager.createSymbolicLink(at: claude.appending(path: "projects/-away"), withDestinationURL: away)
+        try manager.createSymbolicLink(at: claude.appending(path: "projects/-Users-anna-shop/\(UUID()).jsonl"), withDestinationURL: secret)
+        #expect(look().map(\.title) == ["mine"])
+    }
+
+    @Test func eachOneOnceAndNotTooMany() throws {
+        let id = try addClaude([user("newer", ago: 10)], ago: 10)
+        try addClaude([user("older", ago: 500)], id: id, project: "-Users-anna-old", ago: 500)
+        #expect(look().map(\.title) == ["newer"], "one that was copied")
+        try addClaude([user("long ago", ago: 70 * 86_400)], ago: 5)
+        try addClaude([user("longer ago", ago: 70 * 86_400)], ago: 70 * 86_400)
+        #expect(look().count == 1, "nobody remembers those")
+        for i in 0..<215 { try addClaude([user("number \(i)", ago: 1000 + Double(i))], ago: 1000 + Double(i)) }
+        let all = look()
+        #expect(all.count == AssistantSessions.most && all[1].title == "number 0" && all.last?.title == "number 198" && all.count(where: { $0.title == "newer" }) == 1, "\(all.count) \(all.last?.title ?? "")")
+    }
+
+    // MARK: Codex
+
+    @Test func threadsOfCodex() throws {
+        let named = try addCodex([typed("make a pond")], ago: 1), plain = try addCodex([typed("# AGENTS.md instructions for /x\nrules"), typed("# Files mentioned by the user:\n## a.txt\n## My request for Codex:\nmow the lawn")], ago: 2)
+        try addCodex([typed("checked by a helper")], about: ["thread_source": "subagent", "source": ["subagent": ["other": "review"]]])
+        try addCodex([typed("Verso or a script")], about: ["originator": "codex_exec", "source": "exec"])
+        try addCodex([])
+        try Data([json(["id": named, "thread_name": "Draft"]), json(["id": named, "thread_name": "The pond"]), "{"].joined(separator: "\n").utf8).write(to: codex.appending(path: "session_index.jsonl"))
+        let all = look()
+        #expect(Dictionary(uniqueKeysWithValues: all.map { ($0.session, $0.title) }) == [named: "The pond", plain: "mow the lawn"], "\(all)")
+        #expect(all.allSatisfy { $0.assistant == .chatgpt && $0.folderName == "garden" })
+    }
+
+    // MARK: Words
+
+    @Test(arguments: [
+        ("  a\n\tb  ", "a b"), ("", ""), ("a < b and c > d", "a < b and c > d"), ("the <my-button> is broken", "the <my-button> is broken"), ("<system-reminder>cut o", ""),
+        ("<local-command-stdout>x</local-command-stdout>", ""), ("before <ide_opened_file>x</ide_opened_file>after", "before after"), ("[Pasted text #2 +31 lines] shorten it", "shorten it"),
+        ("<user_instructions>a</user_instructions>\n\n<environment_context>b</environment_context>\nhi", "hi"), ("<<<<", "<<<<"),
+    ])
+    func onlyWhatWasTyped(_ text: String, _ words: String) { #expect(SessionFiles.words(text) == words) }
+
+    @Test func aLongTextIsCut() {
+        #expect(SessionFiles.words(String(repeating: "word ", count: 500_000)).count <= 160)
+        #expect(SessionFiles.words(String(repeating: " ", count: 5000) + String(repeating: "<", count: 500_000)).count <= 160)
+        #expect(SessionFiles.words("<system-reminder>" + String(repeating: "x <y ", count: 200_000) + "</system-reminder>Done") == "Done")
+    }
+
+    // MARK: Opening
+
+    @Test func waysToOpenOne() {
+        let id = UUID().uuidString.lowercased()
+        #expect(AssistantSession(.claude, id, title: "", folder: "/x", date: now).links.map(\.absoluteString) == ["claude://resume?session=\(id)"])
+        #expect(AssistantSession(.chatgpt, id, title: "", folder: "/x", date: now).links.map(\.absoluteString) == ["codex://threads/\(id)"])
+        #expect(AssistantSession(.t3code, "t", title: "", folder: "/x", date: now, link: "https://app.t3.codes/threads/e/t").links.map(\.absoluteString) == ["t3code://threads/e/t", "https://app.t3.codes/threads/e/t"])
+        #expect(AssistantSession(.t3code, "t", title: "", folder: "/x", date: now, link: "file:///etc/passwd").links.isEmpty, "only what T3 Code itself opens")
+        #expect(AssistantSession(.chatgpt, id, title: "", folder: "/x", date: now).command == nil)
+    }
+
+    /// Really runs it, with a tool that only writes down how it was called.
+    @Test func theTerminalGetsThereWhateverTheFolderIsCalled() async throws {
+        let odd = root.appending(path: "it's $HOME `id` \"x\""), tool = root.appending(path: "my claude"), script = root.appending(path: "Claude Code.command"), id = UUID().uuidString
+        try FileManager.default.createDirectory(at: odd, withIntermediateDirectories: true)
+        try Data("#!/bin/sh\npwd\nprintf '%s\\n' \"$@\"\n".utf8).write(to: tool)
+        let session = AssistantSession(.claude, id, title: "'; rm -rf x", folder: odd.path, date: now)
+        try Data(session.script(tool.path).utf8).write(to: script)
+        for file in [tool, script] { try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path) }
+        #expect(!session.script(tool.path).contains("rm -rf x"), "a title never gets in there")
+        let output = await Shell.report(script.path, [], input: "", environment: ["PATH": "/usr/bin:/bin"], isUrgent: true, limit: 10_000)
+        let said = output.out.split(separator: "\n").map(String.init)
+        #expect(said.count == 3 && said[0].hasSuffix(odd.lastPathComponent) && Array(said.suffix(2)) == ["--resume", id], "\(output)")
+        #expect(!FileManager.default.fileExists(atPath: script.path), "and leaves nothing behind")
+        // The one to copy
+        try FileManager.default.createDirectory(at: root.appending(path: "bin"), withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: tool, to: root.appending(path: "bin/claude"))
+        let copied = await Shell.report("/bin/zsh", ["-fc", try #require(session.command)], input: "", environment: ["PATH": root.path + "/bin:/usr/bin:/bin"], isUrgent: true, limit: 10_000)
+        #expect(copied.out == output.out, "\(copied)")
+    }
+
+    // MARK: T3 Code
+
+    /// A tool that knows two projects.
+    private func t3(_ script: String) throws -> AssistantTools {
+        let tool = root.appending(path: "t3")
+        try Data("#!/bin/sh\necho \"$4\" >> '\(root.path)/asked'\n\(script)\n".utf8).write(to: tool)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tool.path)
+        return AssistantTools(room: root.appending(path: "Chats"), files: files) { $0 == .t3code ? tool.path : nil }
+    }
+    private func asked() -> [String] { ((try? String(contentsOf: root.appending(path: "asked"), encoding: .utf8)) ?? "").split(separator: "\n").map(String.init) }
+    /// These are held against the real clock.
+    private func thread(_ id: String, _ more: String = "") -> String {
+        #"{"threadId":"\#(id)","title":"Thread \#(id)","link":"https://app.t3.codes/threads/e/\#(id)","status":"idle","settled":false,"updatedAt":"\#(Date.now.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)))"\#(more)}"#
+    }
+
+    @Test func threadsOfAllProjects() async throws {
+        // One works in a copy of the project, which T3 Code doesn't know by that name.
+        let copy = root.appending(path: "home/.t3/worktrees/anna/pond"), main = root.appending(path: "pond")
+        try write("gitdir: \(main.path)/.git/worktrees/pond\n", to: copy.appending(path: ".git"), ago: 5)
+        try addClaude([user("a", in: "/Users/anna/shop", ago: now.timeIntervalSinceNow, by: "t3-code")], ago: now.timeIntervalSinceNow)
+        try addClaude([user("b", in: copy.path, by: "t3-code")], project: "-pond", ago: now.timeIntervalSinceNow)
+        try addClaude([user("c", in: "/Users/anna/gone", by: "t3-code")], project: "-gone", ago: now.timeIntervalSinceNow)
+        let tools = try t3("""
+            case "$4" in
+              /Users/anna/shop) echo '[\(thread("t-1")), \(thread("t-2", #","relationshipToParent":"subagent""#)), \(thread("t-3").replacing(#""settled":false"#, with: #""settled":true"#))]' ;;
+              '\(main.path)') echo '[\(thread("t-4")), \(thread("t-1"))]' ;;
+              *) echo "No T3 Code project matches '$4'. Pass a project id or a path inside a project." >&2; exit 1 ;;
+            esac
+            """)
+        let found = await tools.sessions(in: ["/Users/anna/shop"])
+        #expect(Set(found.all.map(\.session)) == ["t-1", "t-4"] && found.problem == nil, "\(found)")
+        #expect(found.all.first { $0.session == "t-4" }?.folderName == "pond" && found.all.first { $0.session == "t-1" }?.title == "Thread t-1")
+        #expect(asked().count == 3 && asked().first == "/Users/anna/shop" && Set(asked()).contains(main.path), "each project once: \(asked())")
+    }
+
+    @Test func t3CodeIsNotRunning() async throws {
+        let tools = try t3("echo 'No running T3 Code server uses /x. Start T3 Code, then retry.' >&2; exit 1")
+        let found = await tools.sessions(in: ["/a", "/b", "/c"])
+        #expect(found.all.isEmpty && found.problem?.contains("isn’t running") == true)
+        #expect(asked() == ["/a"], "one answer is enough")
+        #expect(await AssistantTools(room: root) { _ in nil }.sessions(in: ["/a"]) == AssistantSessions(), "without folders and tools there is nothing")
+    }
+}

@@ -132,6 +132,11 @@ public protocol AssistantLine: Sendable {
     func threads(in place: String) async -> Result<[AssistantThread], CheckProblem>
     /// The last things that were said in one of them. nil when that can't be found out.
     func said(in session: String) async -> [AssistantThread.Said]?
+    /// What there is already in Claude Code, Codex and T3 Code. T3 Code is asked about these projects too.
+    func sessions(in places: [String]) async -> AssistantSessions
+}
+extension AssistantLine {
+    public func sessions(in places: [String]) async -> AssistantSessions { AssistantSessions() }
 }
 
 // MARK: Reading what the tools print
@@ -376,11 +381,17 @@ public final class AssistantTools: AssistantLine {
     private let home: String
     private let signInLimit: TimeInterval
     private let restartWait: Duration
+    /// Where Claude Code and Codex keep their sessions. nil in tests that have none.
+    let files: SessionFiles?
 
-    public convenience init(home: Home) { self.init(room: home.root.appending(path: "Chats", directoryHint: .isDirectory)) }
+    public convenience init(home: Home) {
+        let room = home.root.appending(path: "Chats", directoryHint: .isDirectory), own = ProcessInfo.processInfo.environment
+        func folder(_ name: String, _ usual: String) -> URL { URL(filePath: own[name].flatMap { $0.isEmpty ? nil : $0 } ?? "\(NSHomeDirectory())/\(usual)", directoryHint: .isDirectory) }
+        self.init(room: room, files: SessionFiles(claude: folder("CLAUDE_CONFIG_DIR", ".claude"), codex: folder("CODEX_HOME", ".codex"), room: room))
+    }
 
-    init(room: URL, pauses: [Double] = [1.5, 2, 3, 4, 6, 8, 12, 20, 30, 45, 60], home: String = NSHomeDirectory(), signInLimit: TimeInterval = 10, restartWait: Duration = .seconds(300), tool: @escaping @Sendable (Assistant) -> String? = \.tool) {
-        self.restartWait = restartWait
+    init(room: URL, pauses: [Double] = [1.5, 2, 3, 4, 6, 8, 12, 20, 30, 45, 60], home: String = NSHomeDirectory(), signInLimit: TimeInterval = 10, restartWait: Duration = .seconds(300), files: SessionFiles? = nil, tool: @escaping @Sendable (Assistant) -> String? = \.tool) {
+        (self.restartWait, self.files) = (restartWait, files)
         (self.room, self.pauses, self.home, self.signInLimit, self.tool) = (room, pauses, home, signInLimit, tool)
     }
 
@@ -508,6 +519,8 @@ public final class AssistantTools: AssistantLine {
         if !Task.isCancelled { try? version.write(to: mark, atomically: true, encoding: .utf8) }
     }
 
+    private static let unknownProject = "T3 Code doesn’t know this folder yet. Open it there once as a project."
+
     /// What went wrong, in words that say what to do about it.
     static func explained(_ problem: String, _ assistant: Assistant) -> String {
         func has(_ words: String...) -> Bool { words.contains { problem.localizedCaseInsensitiveContains($0) } }
@@ -520,7 +533,7 @@ public final class AssistantTools: AssistantLine {
         // What Google said is in the middle of a longer line.
         case .antigravity: WatchJudge.clip(redacted(problem.firstMatch(of: /Message: (.+?), Status:/).map { String($0.output.1) } ?? problem), to: 300)
         case .t3code where has("no running t3 code server", "could not reach the t3 code server"): "T3 Code isn’t running. Open it and try again."
-        case .t3code where has("no t3 code project matches"): "T3 Code doesn’t know this folder yet. Open it there once as a project."
+        case .t3code where has("no t3 code project matches"): unknownProject
         default: WatchJudge.clip(redacted(problem), to: 300)
         }
     }
@@ -683,10 +696,34 @@ public final class AssistantTools: AssistantLine {
 
     public func threads(in place: String) async -> Result<[AssistantThread], CheckProblem> { await threads(in: place, withSettled: false) }
 
-    private func threads(in place: String, withSettled: Bool) async -> Result<[AssistantThread], CheckProblem> {
+    private func threads(in place: String, withSettled: Bool, isUrgent: Bool = true) async -> Result<[AssistantThread], CheckProblem> {
         guard let tool = tool(.t3code) else { return .failure(CheckProblem("T3 Code isn’t on this Mac.")) }
-        let answer = await call(tool, ["thread", "list", "--project", place, "--json"])
+        let answer = await call(tool, ["thread", "list", "--project", place, "--json"], isUrgent: isUrgent)
         return ThreadReport.list(answer.out, withSettled: withSettled).map { .success($0) } ?? .failure(CheckProblem(Self.problem(answer)))
+    }
+
+    /// Its tool lists the threads of one project at a time and can't say which projects there are. But whatever works in a thread
+    /// leaves a session of its own behind, and that one says where it was.
+    public func sessions(in places: [String]) async -> AssistantSessions {
+        guard let files else { return AssistantSessions() }
+        let found = files.look()
+        var all = found.sessions, problem: String?
+        guard tool(.t3code) != nil else { return AssistantSessions(all) }
+        var seen: Set<String> = []
+        let projects = (places + found.threadFolders.map(SessionFiles.project)).filter { !$0.isEmpty && seen.insert($0).inserted }
+        search: for project in projects.prefix(12) {
+            guard !Task.isCancelled else { break }
+            switch await threads(in: project, withSettled: false, isUrgent: false) {
+            case .success(let threads):
+                all += threads.map { AssistantSession(.t3code, $0.id, title: $0.title.isEmpty ? "Thread" : SessionFiles.words($0.title), folder: project, date: $0.date, link: $0.link) }
+            case .failure(let reason):
+                // It may have forgotten one of them. When it doesn't answer at all, there is no use in asking about the others.
+                if reason.message == Self.unknownProject { continue }
+                problem = reason.message
+                break search
+            }
+        }
+        return AssistantSessions(AssistantSessions.sorted(all, now: .now), problem: problem)
     }
 
     /// How many messages are looked through. With fewer in it, a thread has been read from its beginning.
