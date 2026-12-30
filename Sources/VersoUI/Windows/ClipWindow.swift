@@ -109,6 +109,11 @@ final class ClipWindow {
     private(set) var panel: ClipPanel?
     private(set) var notice: FloatingPanel?
     private var target: PasteTarget?
+    /// The window of Verso that somebody was typing in, or has clicked since. What is chosen goes there, and the keyboard goes back.
+    private weak var own: FloatingPanel? { didSet { Keyboard.isLent = own != nil } }
+    private var keyboard: (NSWindow) -> Void = { _ in }
+    /// SwiftUI has one cursor for the fields of all windows, so the search in here takes it away from there. This is where it was.
+    private var cursor: (field: NSTextField, range: NSRange)?
     @ObservationIgnored var isInFront: () -> Bool = { NSApp?.isActive == true || NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() }
     private var wasInFront = false
     private var switched = false
@@ -233,14 +238,16 @@ final class ClipWindow {
         selected = index
     }
 
-    func toggle(keyboard: (NSWindow) -> Void) {
-        if open { close(); return }
+    func toggle(over window: FloatingPanel? = nil, keyboard: @escaping (NSWindow) -> Void) {
+        if open { leave(); return }
         let point = NSEvent.mouseLocation
         let position = desk.options.position ?? .pointer, saved = last ?? desk.options.lastOrigin
         let previous = position == .last ? saved.flatMap { origin in NSScreen.screens.first { $0.frame.contains(origin) } } : nil
         guard let screen = previous ?? NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main else { return }
         begin()
         guard open else { return }
+        (own, self.keyboard) = (window, keyboard)
+        rememberCursor()
         let frame = position.frame(pointer: point, in: screen.visibleFrame, last: saved)
         let window = makePanel(frame.size)
         command = !testing && NSEvent.modifierFlags.contains(.command)
@@ -256,7 +263,10 @@ final class ClipWindow {
             MainActor.assumeIsolated { self?.close() }
         }) { monitors.append(token) }
         if let token = NSEvent.addLocalMonitorForEvents(matching: clicks, handler: { [weak self] event in
-            if let self, let window = event.window, window !== panel, window is FloatingPanel { close() }
+            // Both stay: whoever clicks into the other one shows where it should go.
+            if let self, let window = event.window as? FloatingPanel, window !== notice {
+                if window === panel { rememberCursor() } else if window.canBecomeKey { (own, cursor) = (window, nil) } else { close() }
+            }
             return event
         }) { monitors.append(token) }
         activation = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
@@ -309,8 +319,40 @@ final class ClipWindow {
         shortcuts = [:]
     }
 
+    /// Closed by hand, and not because something else came. Whoever was typing goes on.
+    private func leave() {
+        let window = own, cursor = cursor
+        close()
+        if let window, window.isOpen { keyboard(window); Self.putBack(cursor, in: window) }
+    }
+
+    private func rememberCursor() {
+        if let editor = own?.firstResponder as? NSTextView, let field = editor.delegate as? NSTextField { cursor = (field, editor.selectedRange()) }
+    }
+
+    /// The field with the cursor, where it is or where it was.
+    @discardableResult private static func putBack(_ cursor: (field: NSTextField, range: NSRange)?, in window: FloatingPanel) -> NSTextView? {
+        if let editor = window.firstResponder as? NSTextView { return editor }
+        guard let cursor, cursor.field.window === window, window.makeFirstResponder(cursor.field), let editor = window.firstResponder as? NSTextView else { return nil }
+        let end = (editor.string as NSString).length, start = min(cursor.range.location, end)
+        editor.setSelectedRange(NSRange(location: start, length: min(cursor.range.length, end - start)))
+        return editor
+    }
+
+    /// Into Verso's own field, as if it had been typed. False when there is none for it.
+    private func insert(anywhere: Bool) -> Bool {
+        guard let own, own.isOpen, let field = Self.putBack(cursor, in: own), field.isEditable, let text = desk.board.string(forType: .string), !text.isEmpty else { return false }
+        let input = field.delegate as? NSTextField
+        // An ordinary copy never goes into a password field.
+        guard anywhere || !(input is NSSecureTextField) else { return false }
+        let isOneLine = input.map { $0.usesSingleLineMode || $0.maximumNumberOfLines == 1 } ?? false
+        field.insertText(isOneLine ? text.oneLine : text, replacementRange: field.selectedRange())
+        return true
+    }
+
     func close() {
         session &+= 1
+        (own, cursor) = (nil, nil)
         action?.cancel()
         action = nil
         busy = false
@@ -440,7 +482,7 @@ final class ClipWindow {
             }
             return true
         }
-        if code == kVK_Escape { close(); return true }
+        if code == kVK_Escape { leave(); return true }
         let step: Int? = switch code {
         case kVK_UpArrow: -1
         case kVK_DownArrow: 1
@@ -538,8 +580,14 @@ final class ClipWindow {
             guard desk.board.changeCount == before else { throw CheckProblem("The clipboard changed. Try again.") }
             let written = try await desk.write(id, plain: flags.contains(.shift))
             guard session == self.session else { return }
+            let window = own
             hide()
-            defer { if session == self.session { stopWatching() } }
+            defer { if session == self.session { stopWatching(); (own, cursor) = (nil, nil) } }
+            if let window, window.isOpen { keyboard(window) }
+            if window != nil, written.missing == 0, !flags.contains(.option), desk.options.pasteRightAway {
+                if insert(anywhere: pinned) { onPasted() } else { show(written.message) }
+                return
+            }
             if written.missing > 0 || flags.contains(.option) || !desk.options.pasteRightAway {
                 show(written.message)
                 return

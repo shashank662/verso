@@ -939,6 +939,9 @@ enum Keyboard {
         }
     }
 
+    /// The clipboard window has the cursor for a moment and gives it back. What somebody was typing stays open meanwhile.
+    static var isLent = false
+
     /// Takes the keyboard away from every field, so that nothing is typed into by accident.
     static func rest() { for window in NSApp.windows where ((window as? FloatingPanel)?.isOpen ?? window.isVisible) && (window.firstResponder is NSTextView || window.firstResponder is NSDatePicker) { window.makeFirstResponder(nil) } }
 }

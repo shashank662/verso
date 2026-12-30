@@ -460,7 +460,7 @@ private struct NotebookEditor: View {
             .onSubmit { desk.finishEditing(item) }
             // A name is quickly typed again. A paragraph isn’t, so it stays.
             .onExitCommand { desk.finishEditing(item, cancel: !isBlock) }
-            .onChange(of: focused) { if !focused, settled { desk.finishEditing(item) } }
+            .onChange(of: focused) { if !focused, settled, !Keyboard.isLent { desk.finishEditing(item) } }
             .takesFocus($focused) { settled = true }
             .onDisappear { desk.finishEditing(item) }
         if isBlock {

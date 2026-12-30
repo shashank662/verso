@@ -48,9 +48,9 @@ public final class Controller {
 
     func toggleClipboard() {
         guard model.notebook.present(), model.notebook.options.enabled, !isSleeping else { return }
-        // One window at a time, and what is chosen goes to the app behind them.
-        if !clipboard.open { closeCapture(); closeDoing(); if !model.isPinned { closePanel() } }
-        clipboard.toggle(keyboard: giveKeyboard)
+        // Whoever types in one of Verso's own windows wants it there. Otherwise it goes to the app behind them.
+        let own = clipboard.open ? nil : [capture, doing, panel].compactMap { $0 }.first { $0.isOpen && hasKeyboard($0) }
+        clipboard.toggle(over: own, keyboard: giveKeyboard)
     }
     private var motion: MotionPolicy?
     private var reducedMotion = Motion.isReduced
@@ -1380,7 +1380,7 @@ public final class Controller {
             window.onResignKey = { [weak self, weak window] in
                 Task {
                     try? await Task.sleep(for: .milliseconds(50))
-                    if let self, let window, window.isOpen, !self.hasKeyboard(window) { self.showNote() }
+                    if let self, let window, window.isOpen, !self.hasKeyboard(window), !self.clipboard.open { self.showNote() }
                 }
             }
             return window
@@ -1426,7 +1426,7 @@ public final class Controller {
                 // The keyboard can go for a moment while the window before this one is still leaving.
                 Task {
                     try? await Task.sleep(for: .milliseconds(50))
-                    guard let self, let window, window.isOpen, !self.hasKeyboard(window) else { return }
+                    guard let self, let window, window.isOpen, !self.hasKeyboard(window), !self.clipboard.open else { return }
                     if Date.now.timeIntervalSince(self.doingSince) < self.doingSettles { self.giveKeyboard(window) } else { self.closeDoing() }
                 }
             }
