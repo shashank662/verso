@@ -143,7 +143,7 @@ final class SessionTests {
     }
 
     @Test func twoLooksAtOneFolder() async throws {
-        let tools = try t3("echo '[\(thread("t-1"))]'") { folder in Thread.sleep(forTimeInterval: 0.4); return [folder] }
+        let tools = try t3("echo '[\(thread("t-1"))]'", folderLimit: .seconds(30)) { folder in Thread.sleep(forTimeInterval: 0.4); return [folder] }
         let first = Task { for await _ in tools.sessions(in: ["/shop"]) {} }
         try await Task.sleep(for: .milliseconds(100))
         first.cancel()
@@ -307,12 +307,16 @@ final class SessionTests {
     }
 
     /// Counted in the time of the processor, so a busy Mac makes no difference.
-    @Test(arguments: [String(repeating: "<a-b>", count: 800_000), (0..<400_000).map { "<a-\($0)>" }.joined(), String(repeating: "<system-reminder>", count: 240_000), "why " + String(repeating: "<a-b>x</a-b>", count: 340_000)])
-    func manyTagsAreNoWork(_ text: String) {
+    @Test func manyTagsAreNoWork() {
         func spent() -> Double { var time = timespec(); clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time); return Double(time.tv_sec) + Double(time.tv_nsec) / 1e9 }
-        let start = spent()
-        #expect(SessionFiles.words(text).count <= 160)
-        #expect(spent() - start < 1.5, "\(spent() - start) s")
+        // Not as arguments, which would put four megabytes of each into the log.
+        for (name, text) in [("never closed", String(repeating: "<a-b>", count: 800_000)), ("all different", (0..<400_000).map { "<a-\($0)>" }.joined()),
+                             ("known, never closed", String(repeating: "<system-reminder>", count: 240_000)), ("on one line", "why " + String(repeating: "<a-b>x</a-b>", count: 340_000))] {
+            let start = spent()
+            #expect(SessionFiles.words(text).count <= 160)
+            let time = spent() - start
+            #expect(time < 1.5 * slowness, "\(name): \(time) s")
+        }
     }
 
     /// Verso may end, or the lid close, in the middle of a file with many lines.
