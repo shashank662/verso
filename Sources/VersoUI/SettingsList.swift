@@ -85,7 +85,10 @@ enum SettingsList {
         .init("Assistants", page: .ask, Assistant.allCases.map { who in
             .init(who.title, note: "Questions go through the tools signed in on this Mac. \(who.whereToGet) \(who.howToSignIn) " + (who == .t3code ? "Threads work in your real projects, as if you had started them there." : "Can’t see your files."),
                   words: "ai chat bot llm model login sign in account ready " + maker(of: who))
-        }),
+        } + [
+            .init("Sessions on this Mac", note: "Ask lists what you began in Claude Code, Codex and T3 Code. Verso looks once a day and saves none of it.",
+                  words: "existing threads chats conversations resume continue open history recent list terminal"),
+        ]),
         .init("Notebook", page: .notebook, [
             .init("Keep what I copy", note: "Passwords marked as private and well-known kinds of keys are skipped.", words: "clipboard history copies paste manager record save password"),
             // Whether there is one is only known once the row above has looked.

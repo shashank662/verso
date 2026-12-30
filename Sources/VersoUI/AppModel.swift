@@ -202,13 +202,17 @@ public final class AppModel {
     @ObservationIgnored var chip = Vault.Chip.real
     @ObservationIgnored private var privateCopy: Int?
     /// Opens a page or another app. Tests only write down which.
-    @ObservationIgnored var browse: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    @ObservationIgnored var browse: (URL) -> Void = { Outside.open($0) }
     /// Opens a link in this app and no other.
-    @ObservationIgnored var visitIn: (_ link: URL, _ app: URL) -> Void = { NSWorkspace.shared.open([$0], withApplicationAt: $1, configuration: NSWorkspace.OpenConfiguration()) }
+    @ObservationIgnored var visitIn: (_ link: URL, _ app: URL) -> Void = { link, app in Task { await Outside.open(link, in: app) } }
     /// The app that opens such a link right now, and its identifier.
     @ObservationIgnored var app: (_ link: URL) -> (place: URL, id: String)? = { link in
         NSWorkspace.shared.urlForApplication(toOpen: link).flatMap { place in Bundle(url: place)?.bundleIdentifier.map { (place, $0) } }
     }
+    /// Opens a session, in this app or in whichever is the usual one. False when that didn't work.
+    @ObservationIgnored var launch: (_ link: URL, _ app: URL?) async -> Bool = { await Outside.open($0, in: $1) }
+    /// The command line tool of an assistant.
+    @ObservationIgnored var tool: (Assistant) -> String? = \.tool
     /// What Verso would like to remark while somebody is setting up. It is written there then, and not said over his head.
     var remark: SpeechNote?
     // These reach out of Verso's own folder, so tests put something else here.
@@ -626,7 +630,7 @@ public final class AppModel {
     func open(_ alert: Alert) {
         guard let place = destination(for: alert) else { return }
         // Shown in Finder instead of opened: a watched file could be a script.
-        if place.isFileURL { NSWorkspace.shared.activateFileViewerSelecting([place]) } else { visit(place) }
+        if place.isFileURL { Outside.show([place]) } else { visit(place) }
     }
 
     /// Where a link leads: to a file, to a page in Wispr Flow or to a web page. Nothing else, however it got here.

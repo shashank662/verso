@@ -151,6 +151,9 @@ struct SettingsView: View {
                         .onScrollVisibilityChange(threshold: 0.01) { (showsAssistants, model.ask.showsAssistants) = ($0, $0) }
                         .onDisappear { model.ask.showsAssistants = false }
                         .setting(Assistant.allCases.map(\.title))
+                        row("Sessions on this Mac", note: "Ask lists what you began in Claude Code, Codex and T3 Code. Verso looks once a day and saves none of it.") {
+                            Toggle("Sessions on this Mac", isOn: Binding { prefs.findsSessions } set: { model.ask.sessions.turn(on: $0) }).labelsHidden().toggleStyle(SwitchStyle())
+                        }
                     }
                 }
                 if prefs.isOn(.notebook) { section("Notebook") { NotebookSettings(desk: model.notebook) } }
@@ -246,7 +249,7 @@ struct SettingsView: View {
                         .buttonStyle(QuietButtonStyle())
                     }
                     row("Your data", note: dataNote) {
-                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.store.home.database]) }.buttonStyle(QuietButtonStyle())
+                        Button("Show in Finder") { Outside.show([model.store.home.database]) }.buttonStyle(QuietButtonStyle())
                     }
                     VaultRows(model: model) { if !isCovered { page.scrollTo(VaultRows.card, anchor: .bottom) } }
                         // A restore swaps everything, and what was just chosen here with it.

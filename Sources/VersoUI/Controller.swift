@@ -820,6 +820,8 @@ public final class Controller {
         lookAtMac()
         tellLockScreen()
         if !isCareful, prefs.isOn(.watch) { model.pins?.wake() }
+        model.ask.sessions.wake()
+        if !isCareful { model.ask.sessions.lookDaily() }
         phone.wake()    // before anything that came due in the meantime
         lookAtClock()
         if let showing { readIfNeeded(showing) }
@@ -835,6 +837,7 @@ public final class Controller {
         if !screenLocked, !isSleeping { seenBeforeSleep = seen }
         unlockedAt = .distantPast
         isSleeping = true
+        model.ask.sessions.sleep()
         clipboard.close()
         closeDoing()
         model.flush()
@@ -860,11 +863,12 @@ public final class Controller {
 
     private func tidyOncePerDay() {
         // Not once a day: its folder may only be there later.
-        if !isCareful { model.backups.look() }
+        if !isCareful { model.backups.look(); model.ask.sessions.lookDaily() }
         let now = Date.now, calendar = store.calendar
         let day = Due(now, hasTime: false, calendar: calendar).text
         guard day != lastTidyDay else { return }
         lastTidyDay = day
+        Task { await model.ask.sessions.tidy() }
         prefs.calendarChoices.forgetOldDays(at: now, calendar: calendar)
         store.tidy()
         if prefs.isOn(.watch) { Task { await model.tidyWatchTokens() } }
@@ -1243,6 +1247,7 @@ public final class Controller {
         else if model.tab == .watch, model.pins?.picking != nil { model.pins?.picking = nil }
         else if model.tab == .watch, model.editingWatch != nil { model.cancelWatch() }
         else if model.tab == .ask, model.ask.open != nil { model.ask.show(nil) }
+        else if model.tab == .ask, model.ask.sessions.isShown, !model.ask.sessions.text.isEmpty { model.ask.sessions.text = "" }
         else { closePanel() }
     }
 

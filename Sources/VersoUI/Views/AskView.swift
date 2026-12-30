@@ -56,12 +56,20 @@ private struct ChatList: View {
     let model: AppModel
 
     var body: some View {
-        let desk = model.ask, entries = desk.entries
+        let desk = model.ask
         VStack(spacing: 0) {
             Composer(prompt: "Ask \(desk.current.title)…", text: desk.draft(), focusRequest: model.focusRequest, submit: send) {
                 IconButton(symbol: "arrow.up.circle.fill", name: "Ask", tint: model.accent.color, size: 28, action: send)
             }
-            .padding(.horizontal, Theme.gutter).padding(.bottom, 10)
+            .padding(.horizontal, Theme.gutter).padding(.bottom, 8)
+            if desk.offersSessions { PlaceSwitch(desk: desk).padding(.horizontal, Theme.gutter).padding(.bottom, 8) }
+            if desk.offersSessions, desk.sessions.isShown { SessionList(model: model, desk: desk.sessions) } else { chats }
+        }
+    }
+
+    @ViewBuilder private var chats: some View {
+        let desk = model.ask, entries = desk.entries
+        VStack(spacing: 0) {
             AssistantChips(model: model).padding(.horizontal, Theme.gutter).padding(.bottom, 8)
             if let problem = desk.signedOut.contains(desk.current) ? desk.current.signedOut : desk.threadsProblem { Text(problem).font(Theme.small).foregroundStyle(Theme.warn).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Theme.gutter).padding(.bottom, 8) }
             if desk.needsFolder {
@@ -80,6 +88,120 @@ private struct ChatList: View {
     private func send() { if model.ask.begin(model.ask.drafts[0] ?? "", shows: true) { model.sent(model.ask.draft(0)) } }
 }
 
+/// Verso's own chats, or what there is already in the apps.
+private struct PlaceSwitch: View {
+    let desk: AskDesk
+
+    var body: some View {
+        let sessions = desk.sessions
+        HStack(spacing: 6) {
+            PageSwitch(pages: [("Chats", 0, false), ("On this Mac", sessions.all.count, false)], selected: sessions.isShown ? 1 : 0) { sessions.isShown = $0 == 1 }
+            Spacer()
+            if sessions.isShown {
+                if sessions.isLooking { ProgressView().controlSize(.small).frame(width: 26, height: 26).accessibilityLabel("Looking for sessions") }
+                else { IconButton(symbol: "arrow.clockwise", name: "Look again") { sessions.look() } }
+            }
+        }
+    }
+}
+
+private struct SessionList: View {
+    let model: AppModel
+    @Bindable var desk: SessionDesk
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        let shown = desk.shown
+        VStack(spacing: 0) {
+            if !desk.all.isEmpty { filters.padding(.horizontal, Theme.gutter).padding(.bottom, 6) }
+            if let problem = desk.problem {
+                Text(problem).font(Theme.small).foregroundStyle(Theme.warn).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Theme.gutter).padding(.bottom, 6)
+            }
+            if desk.all.isEmpty {
+                if desk.isLooking { ProgressView().controlSize(.small).padding(.top, 56) }
+                else { EmptyNote(title: "No sessions yet", text: desk.places.isEmpty ? "What you begin in Claude Code, Codex or T3 Code shows up here." : "I looked in \(desk.places.formatted(.list(type: .and).locale(Locale(identifier: "en")))).") }
+            } else if shown.isEmpty {
+                EmptyNote(title: "Nothing found", text: "No title or folder has that in it.")
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(shown) { SessionRow(session: $0, model: model) }
+                        if desk.leftOut > 0 {
+                            Text("Threads from \(desk.leftOut == 1 ? "1 folder" : "\(desk.leftOut) folders") may be missing. T3 Code couldn’t say which project they belong to.")
+                                .font(Theme.small).foregroundStyle(Theme.ink3).fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Theme.gutter).padding(.top, 8)
+                        }
+                    }
+                    .padding(.bottom, 48)
+                }
+            }
+        }
+        // Whatever comes next takes the rest of the page, so nothing jumps while somebody types.
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private var filters: some View {
+        HStack(spacing: 6) {
+            SearchField(prompt: "Title or folder", text: $desk.text, focus: $isFocused)
+            if desk.apps.count > 1 {
+                Menu {
+                    Toggle("All apps", isOn: Binding { desk.app == nil } set: { _ in desk.app = nil })
+                    Divider()
+                    ForEach(desk.apps) { who in
+                        Toggle(AssistantSession.app(who), isOn: Binding { desk.app == who } set: { _ in desk.app = who })
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(desk.app.map(AssistantSession.app) ?? "All apps").lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(Theme.ink3)
+                    }
+                    .font(Theme.smallStrong).foregroundStyle(Theme.ink2).padding(.horizontal, 6).frame(height: 26).contentShape(.rect)
+                }
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel("Which app").accessibilityValue(desk.app.map(AssistantSession.app) ?? "All apps")
+            }
+        }
+    }
+}
+
+private struct SessionRow: View {
+    let session: AssistantSession
+    let model: AppModel
+    @State private var isHovering = false
+
+    var body: some View {
+        let place = session.folderName.isEmpty ? session.app : "\(session.folderName) · \(session.app)"
+        Button { model.open(session) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(session.title).font(.system(size: 13.5)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.tail)
+                    // The app is at the end, so a long folder gives way in the middle.
+                    Text(place).font(Theme.small).foregroundStyle(Theme.ink3).lineLimit(1).truncationMode(.middle)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(model.when(session.date)).font(Theme.small).foregroundStyle(Theme.ink3).monospacedDigit().fixedSize()
+            }
+            .padding(.horizontal, Theme.gutter).frame(height: 42)
+            .background(isHovering ? Theme.hover.opacity(0.6) : .clear).contentShape(.rect)
+        }
+        .buttonStyle(.plain).onHover { isHovering = $0 }
+        .accessibilityLabel(session.title).accessibilityValue("\(place), \(model.when(session.date))").accessibilityHint("Opens it in \(session.app)")
+        .rowMenu("More for this session") {
+            Button("Open in \(session.app)") { model.open(session) }
+            if session.command != nil { Button("Copy the command") { model.copyCommand(session) } }
+        }
+    }
+}
+
+private extension AppModel {
+    /// The time today, and the day before that.
+    func when(_ date: Date) -> String {
+        guard date > .distantPast else { return "" }
+        return calendar.isDate(date, inSameDayAs: now) ? date.formatted(.dateTime.hour().minute()) : date.formatted(.dateTime.day().month(.abbreviated))
+    }
+}
+
 private struct ChatRow: View {
     let entry: AskDesk.Entry
     let model: AppModel
@@ -93,7 +215,7 @@ private struct ChatRow: View {
                 }
                 .frame(width: 12)
                 Text(entry.title.rowPreview).font(.system(size: 13.5, weight: entry.isUnread ? .semibold : .regular)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
-                Text(when).font(Theme.small).foregroundStyle(Theme.ink3).monospacedDigit().fixedSize()
+                Text(model.when(entry.date)).font(Theme.small).foregroundStyle(Theme.ink3).monospacedDigit().fixedSize()
             }
             .padding(.horizontal, Theme.gutter).frame(height: 31)
             .background(isHovering ? Theme.hover.opacity(0.6) : .clear).contentShape(.rect)
@@ -108,11 +230,6 @@ private struct ChatRow: View {
     }
 
     private func open() { if let chat = entry.chat { model.ask.show(chat) } else if let thread = entry.thread { model.ask.show(thread) } }
-
-    private var when: String {
-        guard entry.date > .distantPast else { return "" }
-        return model.calendar.isDate(entry.date, inSameDayAs: model.now) ? entry.date.formatted(.dateTime.hour().minute()) : entry.date.formatted(.dateTime.day().month(.abbreviated))
-    }
 }
 
 // MARK: One chat

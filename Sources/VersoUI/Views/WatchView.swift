@@ -264,7 +264,7 @@ struct WatchRow: View {
         Button(watch.paused ? "Resume" : "Pause", action: pauseOrResume)
         Button("Labels…") { isEditingLabels = true }
         if let link = watch.source.link, let url = URL(string: link) {
-            Button(url.isFileURL ? "Show in Finder" : "Open") { if url.isFileURL { NSWorkspace.shared.activateFileViewerSelecting([url]) } else { model.visit(url) } }
+            Button(url.isFileURL ? "Show in Finder" : "Open") { if url.isFileURL { Outside.show([url]) } else { model.visit(url) } }
         }
         if let muted = watch.mutedUntil, muted > model.now { Button("Unmute") { model.change(watch) { $0.mutedUntil = nil } } } else {
             Button("Mute for 1 hour") { mute(3600) }
