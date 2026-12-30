@@ -110,6 +110,10 @@ enum SettingsList {
             .init("Also while locked", note: "As a notification on the lock screen, until you unlock. System Settings decides whether the words show there.", words: "away notifications", under: "Who tells you") { $0.prefs.usesBubble },
             .init("Sound", words: "noise noisy quiet mute silent silence loud volume ring beep audio"),
         ]),
+        .init("Watch", page: .watch, [
+            .init("This Mac", note: "What slows it down, now and in the last six hours. Verso looks once a minute, and keeps it in memory only.",
+                  words: "slow slowdown speed performance busy activity monitor process processes processor cpu memory ram disk apps task manager quit force stop end"),
+        ]),
         .init("Tasks", page: .tasks, [
             .init(SettingWords.people, note: SettingWords.leads, words: "assign assignee team owner people lead"),
         ]),
