@@ -7,7 +7,6 @@ extension Drive {
     static func finding() async throws {
         let controller = try await makeController(demo: false)
         let model = controller.model, prefs = controller.prefs
-        defer { finish(controller) }
         prefs.panelSize = Preferences.smallestPanel
         controller.start()
         controller.showPanel(.ideas)
@@ -133,8 +132,79 @@ extension Drive {
         await write("hotkey")
         await hands.click("⌃⌥⌘N", role: "AXButton")
         expect(model.recordingShortcut == .capture, "a shortcut can be recorded among the results")
+        let keys = prefs.shortcuts
+        await hands.click("Search settings", role: "AXTextField")
+        await eventually("a click into the field ends that") { model.recordingShortcut == nil && panel.firstResponder is NSTextView }
+        // Without the real keyboard macOS makes no letters of keys, but Backspace arrives.
+        await hands.stroke("\u{7F}", code: 51)
+        expect(model.settingsText == "hotke", "and the next key goes to the search", model.settingsText)
+        expect(prefs.shortcuts == keys, "no shortcut has changed")
+        await write("hotkey")
+        await hands.click("⌃⌥⌘N", role: "AXButton")
+        expect(model.recordingShortcut == .capture, "(it waits for keys again)")
+        await hands.stroke("f", code: 3, .command)
+        expect(prefs.shortcuts == keys && model.recordingShortcut == nil, "⌘F is no shortcut for every app", prefs.shortcuts["capture"]?.label ?? "nil")
+        await eventually("it leads to the search, as always") { panel.firstResponder is NSTextView }
+        await write("hotkey")
+        await hands.click("⌃⌥⌘N", role: "AXButton")
+        await hands.stroke("k", code: 40, [.control, .command])
+        await eventually("other keys still become one") { prefs.shortcuts["capture"]?.keyCode == 40 }
+        prefs.shortcuts = keys
+
+        // The order of the tabs can't be seen among the results.
+        await write("clipboard")
+        let order = model.tabOrder
+        if let row = await hands.waitFor("Notebook", role: "AXCheckBox")?.frame {
+            await hands.drag(row.offsetBy(dx: -180, dy: 0), to: CGPoint(x: row.midX - 180, y: row.midY + 70))
+            expect(model.tabOrder == order, "dragging a feature that was found moves no tab")
+            model.arrange(order)
+        } else { expect(false, "the feature is found") }
+
+        // Something that switches itself off
+        let safe = FileManager.default.temporaryDirectory.appending(path: "verso-safe-\(UUID())", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: safe, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: safe) }
+        expect(model.backups.turnOn(RecoveryCode.new(), in: safe), "(backups are on)")
+        await model.backups.settle()
+        await write("turn off backups stop")
+        await hands.click("Turn off…", role: "AXButton")
+        await hands.click("Turn off", role: "AXButton")
+        await eventually("backups can be turned off among the results") { !model.backups.isOn }
+        await eventually("which doesn’t leave an empty page") { sees("Back up everything") }
+
+        // Off to a page in the browser, and back after a while
+        var opened = 0
+        model.phone.browse = { _ in opened += 1 }
+        await write("pushover")
+        await hands.click("Open pushover.net/clients/ios", role: "AXButton")
+        expect(opened == 1, "(the page opens)")
+        controller.closePanel(); controller.releasePanel()
+        controller.showPanel()
+        guard let again = controller.panel else { return expect(false, "the panel comes back") }
+        let back = Hands(window: again)
+        await eventually("what was searched for is still there, and so is its field") {
+            !again.isTravelling && model.settingsText == "pushover" && back.find("Search settings", role: "AXTextField") != nil
+        }
+        controller.closePanel(); controller.releasePanel()
+        model.settingsText = ""
+        controller.showPanel(settings: true)
+        try await measureTyping(controller)
+        finish(controller)
+    }
+
+    private static func measureTyping(_ controller: Controller) async throws {
+        guard let panel = controller.panel else { return expect(false, "the panel is there") }
+        let model = controller.model, hands = Hands(window: panel)
+        func sees(_ text: String) -> Bool { hands.find(text) != nil }
+        func write(_ text: String) async {
+            await hands.key("f", code: 3, .command)
+            _ = await hands.ready(with: model.settingsText)
+            await hands.key("a", code: 0, .command)
+            await hands.type(text)
+        }
+        await eventually("(it is open)") { !panel.isTravelling }
+        let size = panel.frame
         await write("sound")
-        expect(model.recordingShortcut == nil && model.settingsText == "sound", "and gives the keys back to the search")
 
         // How long typing keeps the window busy
         let meter = Stutter()

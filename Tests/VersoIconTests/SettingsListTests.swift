@@ -167,13 +167,67 @@ final class SettingsListTests {
         #expect(SettingsFound("birthdays anniversaries", in: model)?.offers == [.calendar: 2])
     }
 
+    @Test(arguments: [
+        ("voice shortcut", Feature.ideas), ("clipboard shortcut", .notebook), ("launcher", .tasks), ("task animation", .tasks),
+        ("bug fixed", .tasks), ("pasted animation", .notebook), ("ask shortcut", .ask), ("meeting notes animation", .watch),
+    ])
+    func aShortcutOrAnimationOfSuchAPageOffersItToo(_ text: String, _ feature: Feature) {
+        for other in Feature.allCases { _ = controller.prefs.setFeature(other, on: other == .done) }
+        let search = SettingsFound(text, in: model)
+        #expect(search?.offers[feature] != nil && search?.ranks["Features"]?[feature.title] != nil && search?.isEmpty == false, "\(String(describing: search?.offers))")
+    }
+
+    /// The titles as they stand on the page, from top to bottom.
+    private func rows(_ text: String) -> [String] {
+        guard let search = SettingsFound(text, in: model) else { return [] }
+        return SettingsList.parts.flatMap { part -> [String] in
+            let ranks = search.ranks[part.title] ?? [:]
+            let shown = part.entries.enumerated().filter { ranks[$0.element.title] != nil && part.isThere(model) && $0.element.isThere(model) }
+            return shown.sorted { (ranks[$0.element.title]!, $0.offset) < (ranks[$1.element.title]!, $1.offset) }.map { "\(part.title) > \($0.element.title)" }
+        }
+    }
+
+    /// Everyday searches, and a row that has to be among the first five.
+    @Test(arguments: [
+        // One or many
+        ("characters", "Character > Character"), ("passwords", "Verso > Encrypt my data"), ("backups", "Backup > Restore a backup"),
+        ("backups", "Backup > Back up everything"), ("holidays", "Special days > Celebrate them"), ("holidays", "Calendars > Days off"),
+        ("pictures", "Icon > Picture"), ("shortcut", "Shortcuts that work in every app > Write something down"), ("birthday", "Calendars > Birthdays and anniversaries"),
+        ("tabs", "Features > Ideas"), ("assistant", "Features > Ask"), ("colour", "Theme > Colours"), ("reminder", "Features > Reminders"),
+        // What to do with it is said in passing
+        ("disable sound", "Alerts and reminders > Sound"), ("stop animations", "Icon > Movement"), ("enable notifications", "Alerts and reminders > Who tells you"),
+        ("hide icon", "Icon > Opacity"), ("show version", "Verso > Version"), ("don’t disturb", "Alerts and reminders > Sound"), ("don't disturb", "Calendars > Work"),
+        ("do not disturb", "Calendars > Work"), ("mute notifications", "Alerts and reminders > Sound"),
+        // Other names
+        ("working hours", "Calendars > Work"), ("office hours", "Calendars > Work"), ("delete data", "Verso > Your data"), ("export data", "Backup > Back up everything"),
+        ("login password", "Verso > Encrypt my data"), ("sync", "Backup > Back up everything"), ("start up", "Verso > Start at login"), ("startup", "Verso > Start at login"),
+        ("autostart", "Verso > Start at login"), ("start with my Mac", "Verso > Start at login"), ("uninstall", "Verso > Terminal command"), ("quit", "Verso > Version"),
+        ("tutorial", "Verso > First steps"), ("dark mode", "Theme > Light or dark"), ("auto dark mode", "Theme > Light or dark"), ("transparent window", "Theme > Glass"),
+        ("bigger icon", "Icon > Size"), ("lock screen", "Icon > On the lock screen"), ("google calendar", "Calendars > Your calendars"),
+        ("vacation", "Calendars > Days off"), ("clipboard history", "Notebook > Keep what I copy"), ("clear clipboard", "Notebook > Clear unpinned copies"),
+        ("voice language", "Voice notes > Turn speech into text"), ("dictation", "Voice notes > Turn speech into text"), ("push notifications", "iPhone > Alerts on your iPhone"),
+        ("whatsapp style backup", "Backup > Back up everything"), ("icloud backup", "Backup > Back up everything"), ("notion", "Features > Watch"),
+        ("chatgpt", "Assistants > ChatGPT"), ("hotkeys", "Shortcuts that work in every app > Write something down"), ("log out reminder", "Before you leave > Ask me to close out my tasks"),
+    ])
+    func everydaySearches(_ text: String, _ row: String) async {
+        model.calendars.source = SomeCalendars()
+        await model.calendars.look()
+        _ = controller.prefs.setFeature(.ask, on: true)
+        #expect(rows(text).prefix(5).contains(row), "“\(text)”: \(rows(text).prefix(9))")
+    }
+
+    @Test func aBetterRowIsNotBehindAnother() {
+        #expect(found("start up")["Verso"]?.first == "Start at login")
+        #expect(found("uninstall")["Features"] == nil, "it is not a mistake for “installed”")
+        for text in ["slack", "xylophone", "blok"] { #expect(rows(text).isEmpty, "“\(text)”: \(rows(text))") }
+        #expect(found("notion")["Icon"] == nil, "nor is this one for “motion”")
+    }
+
     @Test func nothingFoundSaysSoAndItsExampleAlwaysHelps() {
         #expect(SettingsFound("xylophone", in: model)?.isEmpty == true)
         #expect(SettingsFound("  ", in: model) == nil)
         for feature in Feature.allCases { _ = controller.prefs.setFeature(feature, on: feature == .done) }
         #expect(SettingsFound(SettingsList.example, in: model)?.isEmpty == false)
-        // A shortcut of a page that is off, which can't be shown.
-        #expect(SettingsFound("launcher", in: model)?.isEmpty == true)
     }
 
     @Test func leavingSettingsEndsTheSearch() {

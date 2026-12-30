@@ -11,11 +11,13 @@ struct SettingEntry {
     let words: String
     /// The setting that has to be chosen first. It is shown as long as this one isn't there.
     let under: String?
+    /// The feature that brings it, if that isn't the one of its section.
+    let page: Feature?
     /// Whether the page shows it right now.
     let isThere: @MainActor (AppModel) -> Bool
 
-    init(_ title: String, note: String = "", words: String, under: String? = nil, isThere: @escaping @MainActor (AppModel) -> Bool = { _ in true }) {
-        (self.title, self.note, self.words, self.under, self.isThere) = (title, note, words, under, isThere)
+    init(_ title: String, note: String = "", words: String, under: String? = nil, page: Feature? = nil, isThere: @escaping @MainActor (AppModel) -> Bool = { _ in true }) {
+        (self.title, self.note, self.words, self.under, self.page, self.isThere) = (title, note, words, under, page, isThere)
     }
 }
 
@@ -53,12 +55,12 @@ enum SettingsList {
         ]),
         .init("Icon", [
             .init("Picture", note: "Drop a GIF, WebP, APNG or any picture here or straight onto the icon. A folder of sheets works too.",
-                  words: "image photo own custom built-in spider choose logo look"),
+                  words: "image photo own custom built-in spider choose logo look figure"),
             .init("Background", words: "keep remove circle transparent cut out round green", under: "Picture") { $0.prefs.iconFile != nil },
             .init("Direction", note: "Drawn facing the other way? Turn it around.", words: "looks into the screen flip mirror left right reverse", under: "Picture") { $0.prefs.iconFile != nil },
             .init("Finish", words: "cartoon comic style outline as it is", under: "Picture") { $0.prefs.iconFile != nil },
             .init("Size", words: "bigger smaller larger big small tiny huge scale"),
-            .init("Opacity", note: "Always solid while you point at it.", words: "transparent transparency see-through fade faint invisible"),
+            .init("Opacity", note: "Always solid while you point at it.", words: "transparent transparency see-through fade faint invisible hide"),
             .init("Movement", note: "It always holds still in Low Power Mode and when the screen is off.",
                   words: "always when I point never move motion moving animation animate still stop pause freeze calm distracting battery reduce"),
             .init("On the lock screen", note: "Only the figure. Nothing you wrote down, and nothing that came in.", words: "locked away visible") { _ in SkyLight.shared != nil },
@@ -67,7 +69,7 @@ enum SettingsList {
             .init("Animations", note: "Give each occasion its own. Drop a sprite sheet on plain green, a GIF or a picture on a slot. An image generator such as Gemini can draw the sheets: each slot has a button that copies its prompt.",
                   words: "moves copy one prompt for all of them remove ai"),
         ] + Pose.slots.map { pose in
-            .init(pose.title, words: pose == .gitlab ? "github" : pose == .leaving ? "log out" : "") { $0.uses(pose) }
+            .init(pose.title, words: pose == .gitlab ? "github" : pose == .leaving ? "log out" : "", page: pose.page) { $0.uses(pose) }
         }),
         .init("Special days", [
             .init("Celebrate them", note: "A greeting on the day, and an outfit from three days before. Off means none of it.", words: "holiday festival party celebration"),
@@ -77,7 +79,7 @@ enum SettingsList {
         ]),
         .init("Theme", [
             .init("Colours", words: "color colour palette scheme skin design whoever is here " + Palette.all.map(\.title).joined(separator: " ")),
-            .init("Light or dark", words: "dark mode light mode night day black white bright appearance follow macOS system"),
+            .init("Light or dark", words: "dark mode light mode night day black white bright appearance follow macOS system automatic"),
             .init("Glass", note: "Follows the Liquid Glass slider in System Settings, Appearance.", words: "match macOS my own transparent transparency see-through translucent blur window"),
             .init("Opacity", note: "Text can get hard to read over a bright window.", words: "transparent transparency see-through translucent solid glass", under: "Glass") { $0.prefs.opacity != nil },
             .init("Highlight colour", words: "accent color from the theme from my icon", under: "Colours") { $0.prefs.theme != .character && $0.prefs.iconFile != nil },
@@ -96,7 +98,7 @@ enum SettingsList {
             .init("Open the clipboard", words: "clipboard position where window " + ClipPosition.allCases.map(\.title).joined(separator: " ")),
             .init("Paste right away", note: "Turn off to copy with Return.", words: "automatic insert clipboard enter"),
             .init("Act out each paste", note: "A second of your character’s own style. Not while animations are paused.", words: "animation clipboard", under: "Paste right away") { $0.notebook.options.pasteRightAway },
-            .init("Copies from my iPhone", words: "universal clipboard handoff phone ipad"),
+            .init("Copies from my iPhone", words: "universal clipboard handoff sync phone ipad"),
             .init("Never keep text that matches", words: "regular expression regex pattern filter ignore exclude private secret password clipboard"),
             .init("Keep unpinned copies for", words: "days forever how long delete expire clipboard history"),
             .init("Keep at most", note: "Up to 500 MB of pictures altogether.", words: "limit count number of copies space storage disk clipboard history"),
@@ -105,13 +107,13 @@ enum SettingsList {
             .init("Clear unpinned copies", words: "delete erase remove empty wipe clipboard history"),
         ]),
         .init("Shortcuts that work in every app", Shortcut.Action.allCases.map { action in
-            .init(action.title, note: action == .clipboard ? "Replaces ⇧⌘V for plain paste in other apps while keeping copies." : "", words: "hotkey keyboard key combination keys global " + words(for: action)) { $0.uses(action) }
+            .init(action.title, note: action == .clipboard ? "Replaces ⇧⌘V for plain paste in other apps while keeping copies." : "", words: "hotkey keyboard key combination keys global " + words(for: action), page: action.page) { $0.uses(action) }
         }),
         .init("Alerts and reminders", also: "Alerts", page: .reminders, isThere: { $0.hasAlerts || $0.hasPlans }, [
             .init("Who tells you", note: "Drag a bubble to move it. Double-click its title to reset. Flick to dismiss. In the top right corner, also while Verso isn’t running.",
                   words: "notification notifications speech banner popup macOS permission"),
             .init("Also while locked", note: "As a notification on the lock screen, until you unlock. System Settings decides whether the words show there.", words: "away notifications", under: "Who tells you") { $0.prefs.usesBubble },
-            .init("Sound", words: "noise noisy quiet mute silent silence loud volume ring beep audio"),
+            .init("Sound", words: "noise noisy quiet mute silent silence loud volume ring beep audio alert notification do not disturb"),
         ]),
         .init("Watch", page: .watch, [
             .init("This Mac", note: "What slows it down, now and in the last six hours. Verso looks once a minute, and keeps it in memory only.",
@@ -122,7 +124,7 @@ enum SettingsList {
         ]),
         .init("Calendars", page: .calendar, [
             .init("Your calendars", note: "Allow full access to see events and hear about birthdays and anniversaries. You sign in on Google’s own page there.",
-                  words: "google icloud outlook exchange account connect add permission access personal work everything events forget contacts"),
+                  words: "google icloud outlook exchange account connect add sync permission access personal work everything events forget contacts"),
             .init("Birthdays and anniversaries", words: "on the day before a week early ahead remind birthday", under: "Your calendars") { $0.hasCalendars },
             .init("Before an event", words: "minutes min early ahead remind meeting lead", under: "Your calendars") { $0.hasCalendars && $0.saysEvents },
         ] + hours),
@@ -143,28 +145,28 @@ enum SettingsList {
         ]),
         .init("Backup", [
             .init("Back up everything", note: "One encrypted file with all you keep here. It brings Verso back on a new Mac.",
-                  words: "whatsapp style automatic cloud icloud drive save export copy password code secure turn on now move transfer"),
-            .init("How often", note: "One that was missed is made up for.", words: "daily weekly monthly every day schedule frequency", under: "Back up everything") { $0.backups.isOn },
+                  words: "whatsapp style automatic cloud icloud drive sync save export data copy password code secure turn on now move transfer"),
+            .init("How often", note: "One that was missed is made up for.", words: "daily weekly monthly every day automatic schedule frequency", under: "Back up everything") { $0.backups.isOn },
             .init("Folder", note: "The last three from this Mac are kept.", words: "where location change disk icloud drive", under: "Back up everything") { $0.backups.isOn },
             .init("Also include", note: "Ideas, tasks, reminders, notebook and settings are always in it.", words: "passwords and tokens clipboard recordings characters", under: "Back up everything") { $0.backups.isOn },
             .init("Turn off backups", words: "stop disable", under: "Back up everything") { $0.backups.isOn },
             .init("Restore a backup", note: "What you have now is kept in a folder of its own.", words: "import bring back recover new Mac move transfer whatsapp"),
         ]),
         .init("Verso", [
-            .init("Start at login", note: "From your next login, macOS restarts Verso if it crashes.", words: "start with my Mac launch startup open automatically boot autostart run"),
-            .init("First steps", note: "The few questions from the first start.", words: "set up again setup welcome onboarding tour introduction begin"),
-            .init("Terminal command", note: "Lets scripts send alerts, ideas, tasks and reminders. Try: verso help", words: "install remove cli shell command line script automation"),
+            .init("Start at login", note: "From your next login, macOS restarts Verso if it crashes.", words: "start with my Mac launch start up startup open automatically boot autostart run"),
+            .init("First steps", note: "The few questions from the first start.", words: "set up again setup welcome onboarding tour tutorial introduction begin"),
+            .init("Terminal command", note: "Lets scripts send alerts, ideas, tasks and reminders. Try: verso help", words: "install remove uninstall cli shell command line script automation"),
             .init("Your data", note: "This Mac keeps your recordings and daily database backups. Nothing is uploaded. Messages to your iPhone are encrypted. Ask sends your chat to your chosen assistant.",
-                  words: "show in finder files folder database where location privacy private"),
+                  words: "show in finder files folder database where location privacy private delete erase export"),
             .init("Encrypt my data", note: "Other programs can’t read Verso’s files then. Asks for Touch ID or your password each time it starts.",
-                  words: "encryption password lock protect secure security fingerprint recovery code private privacy vault"),
+                  words: "encryption login password lock protect secure security fingerprint recovery code private privacy vault"),
             .init("Version", words: "quit exit close number about new newer newest latest update updates upgrade release download check build"),
         ]),
     ]
 
     /// They are in either of two sections.
     private static let hours: [SettingEntry] = [
-        .init("Work", note: "Personal alerts wait until it’s over. Work alerts wait until it starts.", words: "hours time workday weekend monday friday shift office quiet do not disturb schedule"),
+        .init("Work", note: "Personal alerts wait until it’s over. Work alerts wait until it starts.", words: "hours time working day workday weekend monday friday shift office quiet do not disturb schedule"),
         .init("On days off", note: "The earliest time for personal alerts.", words: "weekend morning sleep start"),
         .init("Days off", words: "vacation holiday leave time off add absence sick"),
         .init("greytHR", note: "Holidays and leave from greytHR.", words: "vacation holiday leave company hr portal connect sign in"),
@@ -177,7 +179,7 @@ enum SettingsList {
         case .tasks: "todo to-do board kanban project issue"
         case .reminders: "reminder alarm notification"
         case .calendar: "calendars event events meeting google birthday"
-        case .watch: "watches monitor website price github gitlab mail alert pin pins"
+        case .watch: "watches monitor website price github gitlab notion gmail mail alert pin pins"
         case .notebook: "clipboard notes copy paste books snippets"
         case .done: "history finished completed archive"
         case .ask: "ai claude chatgpt assistant question"
@@ -219,6 +221,7 @@ enum SettingsList {
 /// What fits the words that were typed. It is worked out when they change and not when a setting does, so what somebody switches
 /// on or off there stays where it is.
 struct SettingsFound: Equatable {
+    private(set) var text = ""
     /// How well each setting fits, by the title of its section and its own. The lower the number, the better.
     private(set) var ranks: [String: [String: Int]] = [:]
     /// Features that are off, and how many settings each of them would bring.
@@ -229,18 +232,16 @@ struct SettingsFound: Equatable {
     @MainActor
     init?(_ text: String, in model: AppModel) {
         guard let hits = SettingsList.search.find(text) else { return nil }
+        self.text = text
         var missing: [Feature: (titles: Set<String>, rank: Int)] = [:], seen: Set<String> = []
         for i in hits.keys.sorted() {
             let (part, entry) = SettingsList.all[i], rank = hits[i] ?? 0
             add(entry.title, to: part, rank)
-            if part.isThere(model) {
-                if !entry.isThere(model) {
-                    guard let under = entry.under else { continue }
-                    add(under, to: part, rank)
-                }
+            if part.isThere(model), entry.isThere(model) || entry.under != nil {
+                if let under = entry.under, !entry.isThere(model) { add(under, to: part, rank) }
                 isEmpty = false
                 seen.insert(entry.title)
-            } else if let page = part.page, !model.prefs.isOn(page) {
+            } else if let page = entry.page ?? part.page, !model.prefs.isOn(page) {
                 // The first thing to do is to turn on the page. What has to be chosen after that comes with it.
                 if let under = entry.under { add(under, to: part, rank) }
                 let known = missing[page] ?? ([], rank)
@@ -254,6 +255,18 @@ struct SettingsFound: Equatable {
             add(page.title, to: features, wanted.rank)
             isEmpty = false
         }
+    }
+
+    /// The same words once more, after something was switched. What was there keeps its place, and what has to be chosen first again
+    /// joins it, so that nobody who switches something off here is left with an empty page.
+    @MainActor
+    func now(in model: AppModel) -> SettingsFound {
+        guard var now = SettingsFound(text, in: model) else { return self }
+        // A switch that was offered stays under the pointer, whatever came of it.
+        now.isEmpty = now.isEmpty && offers.isEmpty
+        now.offers.merge(offers) { new, _ in new }
+        now.ranks.merge(ranks) { new, old in new.merging(old, uniquingKeysWith: min) }
+        return now
     }
 
     /// All there is, for the tests.
@@ -273,18 +286,40 @@ struct SettingsFound: Equatable {
     }
 }
 
+extension Pose {
+    /// The feature that brings the occasion. For some it is only one of several.
+    var page: Feature? {
+        switch self {
+        case .listening, .idea: .ideas
+        case .task, .story, .strike, .finisher, .bug, .squash, .done, .cleared, .leaving: .tasks
+        case .noted, .reminder, .send: .reminders
+        case .guarding, .news, .good, .trouble, .price, .site, .page, .json, .feed, .mail, .gitlab, .meeting, .command, .file, .hook: .watch
+        case .paste: .notebook
+        default: nil
+        }
+    }
+}
+
+extension Shortcut.Action {
+    /// The same for a shortcut.
+    var page: Feature? {
+        switch self {
+        case .capture, .voice: .ideas
+        case .ask: .ask
+        case .clipboard: .notebook
+        case .doing: .tasks
+        case .panel: nil
+        }
+    }
+}
+
 extension AppModel {
     /// Whether an occasion can come up at all.
     func uses(_ pose: Pose) -> Bool {
         switch pose {
-        case .listening, .idea: prefs.isOn(.ideas)
-        case .task, .story, .strike, .finisher, .bug, .squash: prefs.isOn(.tasks)
-        case .noted, .reminder: prefs.isOn(.reminders)
         case .done, .cleared, .leaving: hasPlans
-        case .guarding, .news, .good, .trouble, .price, .site, .page, .json, .feed, .mail, .gitlab, .meeting, .command, .file, .hook: prefs.isOn(.watch)
         case .send: hasPhoneNews
-        case .paste: prefs.isOn(.notebook)
-        default: true
+        default: pose.page.map(prefs.isOn) ?? true
         }
     }
 

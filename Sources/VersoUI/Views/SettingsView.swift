@@ -269,7 +269,7 @@ struct SettingsView: View {
             .id(Self.top)
         }
         // Other words, other results. They start at the top.
-        .onChange(of: found) { page.scrollTo(Self.top, anchor: .top) }
+        .onChange(of: found?.text) { page.scrollTo(Self.top, anchor: .top) }
         }
         .onChange(of: isCovered) {
             guard !isCovered else { return }
@@ -316,7 +316,7 @@ struct SettingsView: View {
 
     /// Its settings, or those that fit what was typed. `SettingsList` has to know both, the section and each of its rows.
     @ViewBuilder private func section(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
-        let part = found.map { FoundPart(title: title, ranks: $0.ranks[title] ?? [:]) }
+        let part = found.map { FoundPart(title: title, ranks: $0.ranks[title] ?? [:], offers: $0.offers) }
         // A test wants to hear of a section that nobody has listed.
         if part?.ranks.isEmpty != true || SettingsList.drawn != nil {
             SettingStack(title: title, content: content).environment(\.foundPart, part)

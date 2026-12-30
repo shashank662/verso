@@ -146,10 +146,21 @@ extension AppModel {
         if recordingShortcut == action { stopRecordingShortcut(); return }
         recordingShortcut = action
         shortcutHint = nil
+        // Clicking a button leaves the keyboard in the field it was in, such as the search in Settings. A click back there has to
+        // be a change, so that it ends this.
+        Keyboard.rest()
         guard shortcutMonitor == nil else { return }
         actions.recordShortcut(true)
         shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, let action = recordingShortcut else { return event }
+            // Somebody types in a field again. What is typed there never becomes a shortcut for every app.
+            if event.window?.firstResponder is NSTextView { stopRecordingShortcut(); return event }
+            let held = event.modifierFlags.intersection([.control, .option, .command, .shift])
+            if showsSettings, held == .command, event.charactersIgnoringModifiers?.lowercased() == "f" {
+                stopRecordingShortcut()
+                settingsFocus += 1
+                return nil
+            }
             if event.keyCode == UInt16(kVK_Escape) { stopRecordingShortcut(); return nil }
             guard let pressed = Shortcut(event) else { shortcutHint = "Include Control (⌃) or Command (⌘)."; return nil }
             if let conflict = clash(pressed, for: action) { shortcutHint = conflict; return nil }

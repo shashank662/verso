@@ -6,13 +6,13 @@ struct SettingsPage: View {
     let model: AppModel
     @State private var languages: [Locale] = []
     /// Somebody came to connect their iPhone. All the steps fit into the smallest window, but not with the field above them.
-    /// It comes with ⌘F or its button.
+    /// It comes with ⌘F or its button. Whoever found the steps by searching keeps the field they searched with.
     @State private var isAboutPhone: Bool
     @State private var asked: Int
 
     init(model: AppModel) {
         self.model = model
-        (_isAboutPhone, _asked) = (State(initialValue: model.phone.isLookedFor && model.hasPhoneNews), State(initialValue: model.settingsFocus))
+        (_isAboutPhone, _asked) = (State(initialValue: model.phone.isLookedFor && model.hasPhoneNews && model.settingsText.isEmpty), State(initialValue: model.settingsFocus))
     }
 
     var body: some View {
@@ -63,7 +63,7 @@ private struct SettingsResults: View {
     let languages: [Locale]
 
     var body: some View {
-        if let found = model.settingsFound {
+        if let found = model.settingsFound?.now(in: model) {
             if found.isEmpty { EmptyNote(title: "Nothing found", text: "Try another word, such as “\(SettingsList.example)”.") }
             else { SettingsView(model: model, languages: languages, found: found) }
         }
@@ -75,6 +75,8 @@ private struct SettingsResults: View {
 /// The settings of one section that fit what was typed.
 struct FoundPart: Equatable {
     let title: String, ranks: [String: Int]
+    /// How many settings a feature that is off would bring.
+    var offers: [Feature: Int] = [:]
 }
 
 /// Written out instead of `@Entry`, whose plug-in only comes with Xcode.
