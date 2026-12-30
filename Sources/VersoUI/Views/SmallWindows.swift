@@ -78,6 +78,8 @@ struct CaptureView: View {
         if withDetails, let kind = Doing.Kind(rawValue: model.captureKind.rawValue) {
             guard let new = model.add(kind, kind == .task ? model.parser.issue(text) : kind == .reminder ? parser.reminder(text) : parser.idea(text), words: text, to: nil) else { return }
             model.captureDraft = ""
+            // At once: found again after a crash, it would be added once more.
+            model.saveDrafts()
             model.actions.edit(new.target, true)
             return
         }

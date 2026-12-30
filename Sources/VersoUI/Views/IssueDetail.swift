@@ -53,7 +53,6 @@ struct IssueDetail: View {
                 }
                 Text(issue.key).font(Theme.code).foregroundStyle(Theme.ink2).textSelection(.enabled)
                 columnMenu
-                if store.projects.count > 1, issue.completedAt == nil { projectMenu }
                 Spacer()
                 IconButton(symbol: "trash", name: "Delete \(issue.key)") {
                     guard RowClick.accepts() else { return }
@@ -65,6 +64,7 @@ struct IssueDetail: View {
                 VStack(alignment: .leading, spacing: 18) {
                     AutosavingText(key: "issue-title-\(issue.id)", prompt: "Title", value: issue.title, model: model, font: Theme.title, isFirst: start == .title) { title in change { $0.title = title } }
                     FlowLayout(spacing: 6) {
+                        if store.projects.count > 1, issue.completedAt == nil { projectMenu }
                         kindMenu
                         priorityMenu
                         DueButton(due: issue.due, model: model, prompt: "Due date") { due in change { $0.due = due } }
@@ -110,8 +110,10 @@ struct IssueDetail: View {
                     Text(project.name)
                 }
             }
-        } label: { Text(WatchJudge.clip(model.store.projects.first { $0.id == issue.projectID }?.name ?? "", to: 18)) }
-            .menuStyle(.button).buttonStyle(QuietButtonStyle()).fixedSize().accessibilityLabel("Project")
+        } label: {
+            HStack(spacing: 5) { Image(systemName: "folder"); Text(WatchJudge.clip(model.store.projects.first { $0.id == issue.projectID }?.name ?? "", to: 24)) }
+        }
+        .menuStyle(.button).buttonStyle(QuietButtonStyle()).menuIndicator(.hidden).fixedSize().accessibilityLabel("Project")
     }
 
     private var kindMenu: some View {

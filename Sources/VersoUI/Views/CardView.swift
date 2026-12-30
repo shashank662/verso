@@ -24,12 +24,16 @@ struct CardView: View {
                 if let idea = model.store.ideas.first(where: { $0.id == id }) { self.idea(idea) } else { gone }
             }
             HStack(spacing: 8) {
-                Button("Open in Verso") { close(); model.actions.reveal(card.target) }.buttonStyle(QuietButtonStyle())
-                Spacer()
-                Text("Saved as you type").font(Theme.small).foregroundStyle(Theme.ink3)
-                Button("Close", action: close).buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.return, modifiers: .command).help("⌘⏎")
+                Button("Open in Verso") { if model.canCloseCard() { close(); model.actions.reveal(card.target) } }.buttonStyle(QuietButtonStyle()).fixedSize()
+                Spacer(minLength: 0)
+                if let toast = model.cardToast {
+                    Text(toast.text).font(Theme.small).foregroundStyle(Theme.ink2).lineLimit(2)
+                    if toast.undo != nil { Button("Undo") { model.undo() }.buttonStyle(QuietButtonStyle()).fixedSize() }
+                } else { Text("Saved as you type").font(Theme.small).foregroundStyle(Theme.ink3) }
+                // The ⌘⏎ that has opened it can still be held down.
+                Button("Close") { if NSApp.currentEvent.map({ $0.type == .keyDown && $0.isARepeat }) != true { close() } }.buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.return, modifiers: .command).help("⌘⏎")
             }
-            .padding(.horizontal, 16)
+            .frame(minHeight: 30).padding(.horizontal, 16)
         }
         .padding(.vertical, 12).frame(width: 440)
         .foregroundStyle(Theme.ink).font(Theme.body)

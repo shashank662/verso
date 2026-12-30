@@ -52,28 +52,35 @@ extension Drive {
         await task.escape()
         await closed()
         expect(store.issue(rent)?.details.contains("!") == true, "the last letter is saved as well", store.issue(rent)?.details ?? "")
-        (await bubble("\(key) changed"))?.choices.first?.action()
-        expect(store.issue(rent)?.title == "Pay rent" && store.issue(rent)?.details == "By transfer", "all of it can be undone at once")
+        expect(controller.notes.isEmpty, "nothing is said about an edit", controller.notes.map(\.title).joined(separator: ", "))
+        var plain = store.issue(rent)!
+        (plain.title, plain.details) = ("Pay rent", "By transfer")
+        store.updateIssue(plain)
 
-        // Nothing changed, nothing said
-        controller.dismissAll()
-        if let task = await open("edit rent") { await task.escape(); await closed(); await pause(200); expect(controller.notes.isEmpty, "looking is no change", controller.notes.map(\.title).joined(separator: ", ")) }
-
-        // To another project, and all the rest of it
-        if await open("edit rent") != nil {
+        // To another project
+        if let task = await open("edit rent") {
             model.move(store.issue(rent)!, toProject: work)
-            var issue = store.issue(rent)!
-            (issue.priority, issue.due, issue.labels) = (.high, Due(.now, hasTime: false, calendar: calendar), ["flat"])
-            store.updateIssue(issue)
-            _ = store.addStep(to: rent, title: "Find the number")
             await pause(300)
             shoot("moved")
-            controller.toggleCapture()
-            await closed()
             expect(store.issue(rent)?.key == "WO-1", "it has a number of the other project")
-            (await bubble("WO-1 changed"))?.choices.first?.action()
-            let back = store.issue(rent)
-            expect(back?.key == key && back?.priority == .medium && back?.due == nil && back?.labels == [], "and comes back with one click", "\(String(describing: back))")
+            expect(await task.sees("\(key) is WO-1 now"), "which the card says")
+            await task.click("Undo")
+            await eventually("and takes back") { store.issue(rent)?.key == key }
+            await task.escape()
+            await closed()
+        }
+        // A remark is shown in it, and doesn't close it
+        store.addIdea("Words")
+        if let idea = await open("edit words") {
+            let id = store.ideas.first { $0.body == "Words" }!.id
+            try store.db.run("UPDATE ideas SET kind = 'voice', body = '' WHERE id = ?", id)
+            try store.loadIdeas()
+            await pause(200)
+            await idea.click("Make it a task")
+            expect(await idea.sees("There are no words in this one yet") && model.card != nil, "a remark stays in the card")
+            await idea.escape()
+            await closed()
+            store.delete(.idea(id))
         }
 
         // Left open for another app, and something due comes
@@ -86,6 +93,20 @@ extension Drive {
             await task.type(" soon")
             controller.showPanel(.ideas); await pause(400)
             expect(model.card == nil && store.issue(rent)?.title == "Pay rent soon", "the main window takes its place, and nothing typed is lost", store.issue(rent)?.title ?? "")
+            // The main window kept its cursor in the title while it was closed.
+            model.show(.tasks); model.openIssue = rent; await pause(500)
+            if let panel = controller.panel {
+                let main = Hands(window: panel)
+                await main.click("Title")
+                await pause(200)
+                controller.closePanel(); await pause(400)
+                if let task = await open("edit rent") { await task.type(" again"); await task.escape(); await closed() }
+                controller.showPanel(.tasks); model.openIssue = rent; await pause(500)
+                await main.click("Title"); await pause(150)
+                await main.type("!")
+                await pause(800)
+                expect(store.issue(rent)?.title.contains("again") == true, "words from the small window are not written over", store.issue(rent)?.title ?? "")
+            }
             controller.closePanel(); await pause(300)
         }
 
@@ -109,8 +130,6 @@ extension Drive {
             expect(reminder.find(Repeat.never.label) != nil, "how often can be changed", reminder.things().map(\.label).joined(separator: " | "))
             await reminder.escape()
             await closed()
-            (await bubble("“Call Anna and Ben” changed"))?.choices.first?.action()
-            expect(store.reminders.contains { $0.title == "Call Anna" && $0.notes.isEmpty }, "and undone")
         }
 
         // An idea, over several lines

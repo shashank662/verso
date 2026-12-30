@@ -132,7 +132,8 @@ struct AutosavingText: View {
                 if !allowsEmpty, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { text = value }
                 commit()
             }
-            .onChange(of: value) { if !isFocused { text = value } }
+            // Changed somewhere else, such as in the small window. A closed window keeps its cursor, and would write the old words back.
+            .onChange(of: value) { old, new in if !isFocused || text == old { text = new } }
             .onDisappear(perform: commit)
     }
 

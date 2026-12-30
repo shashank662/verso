@@ -1253,7 +1253,7 @@ public final class Controller {
 
     // MARK: Capture and voice
 
-    func toggleCapture(_ kind: AppModel.CaptureKind = .idea) { capture?.isOpen == true ? closeCapture() : showCapture(kind) }
+    func toggleCapture(_ kind: AppModel.CaptureKind = .idea) { capture?.isOpen == true ? closeCard() : showCapture(kind) }
 
     private func closeCapture() {
         guard let capture, capture.isOpen else { return }
@@ -1270,6 +1270,7 @@ public final class Controller {
     func showCapture(_ kind: AppModel.CaptureKind = .idea) {
         model.lookAround()
         guard !model.captureKinds.isEmpty else { return }
+        model.endCard()
         resumeIfNeeded()
         closePanel()
         closeDoing()
