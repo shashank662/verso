@@ -10,7 +10,8 @@ struct AskView: View {
             if let chat = model.ask.chat { ChatPage(chat: chat, model: model).id(chat.id) } else { ChatList(model: model) }
         }
         .onChange(of: model.isOpen, initial: true) {
-            guard model.isOpen else { return }
+            // Nobody says that the pointer has left when the panel closes under it.
+            guard model.isOpen else { model.ask.sessions.isAimedAt = false; return }
             model.lookAround(); model.ask.markRead(); model.ask.lookForThreads()
         }
         .onChange(of: model.ask.open) { if model.ask.open == nil { model.ask.lookForThreads() } }
@@ -132,6 +133,8 @@ private struct SessionList: View {
                     }
                     .padding(.bottom, 48)
                 }
+                .onHover { desk.isAimedAt = $0 }
+                .onDisappear { desk.isAimedAt = false }
             }
         }
         // Whatever comes next takes the rest of the page, so nothing jumps while somebody types.

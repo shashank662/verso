@@ -100,11 +100,26 @@ extension Drive {
         try await opening(all, hands, controller, line, visited: { visited }, browsed: { browsed }, works: { works = $0 })
         try staysInMemory(controller, all)
 
+        // Somebody aims at a row while T3 Code answers. Here the pointer is only said to be there: a hidden window has none.
+        func row(_ title: String) -> CGRect? { hands.things().first { $0.role == "AXButton" && $0.label == title }?.frame }
+        let newcomer = AssistantSession(.t3code, "new", title: "Just begun \(mark)", folder: "/Users/anna/\(mark) cafe", date: .now)
+        let before = row(all[0].title)
+        desk.isAimedAt = true
+        line.already = AssistantSessions([newcomer] + all)
+        desk.look()
+        await eventually("(looked)") { line.sessionLooks.count == 2 && !desk.isLooking }
+        await pause(150)
+        expect(before != nil && row(all[0].title) == before && hands.find(newcomer.title) == nil, "nothing moves under the pointer")
+        controller.closePanel()
+        await eventually("a panel that closes under the pointer doesn’t hold it back for ever") { desk.all.first?.id == newcomer.id }
+        controller.showPanel(.ask)
+        await eventually("(open again)") { panel.isOpen && !panel.isTravelling }
+
         // Looking by hand, and what comes too late
         line.already = AssistantSessions([all[0]], problem: "T3 Code isn’t running. Open it and try again.", leftOut: 2, beyond: 1)
         await hands.click("Look again")
         let threads = all.filter { $0.assistant == .t3code }
-        await eventually("a button looks again, and the threads from before are still there") { desk.all.count == 1 + threads.count && line.sessionLooks.count == 2 && !desk.isLooking }
+        await eventually("a button looks again, and the threads from before are still there") { desk.all.count == 2 + threads.count && line.sessionLooks.count == 3 && !desk.isLooking }
         expect(await hands.sees("Threads from 2 folders may be missing. T3 Code couldn’t say which project they belong to."), "nothing is left out in silence")
         expect(await hands.sees("I ask about 12 projects besides those you chose. Threads from 1 folder are left out. Choose their projects under Chats, T3 Code."), "and the limit has a sentence of its own")
         expect(await hands.sees("T3 Code isn’t running. Open it and try again."), "it says what is missing")
@@ -112,8 +127,8 @@ extension Drive {
         await eventually("(back to the chats)") { !desk.isShown }
         line.holdsSessions = true
         await hands.click("On this Mac")
-        await eventually("coming back to the page asks once more, because something was missing") { line.sessionLooks.count == 3 && desk.isLooking }
-        expect(desk.all.count == 1 + threads.count, "meanwhile the old ones stay")
+        await eventually("coming back to the page asks once more, because something was missing") { line.sessionLooks.count == 4 && desk.isLooking }
+        expect(desk.all.count == 2 + threads.count, "meanwhile the old ones stay")
 
         // Switched off
         model.showsSettings = true
@@ -131,10 +146,10 @@ extension Drive {
         expect(hands.find("On this Mac") == nil, "without a trace of the others")
         desk.lookDaily(); desk.look()
         await pause(500)
-        expect(line.sessionLooks.count == 3, "off means that nobody looks")
+        expect(line.sessionLooks.count == 4, "off means that nobody looks")
         expect(Preferences(store: controller.store).findsSessions == false, "and stays off after a restart")
         desk.turn(on: true)
-        await eventually("on again, it looks at once") { desk.all.count == 1 && line.sessionLooks.count == 4 && !desk.isLooking }
+        await eventually("on again, it looks at once") { desk.all.count == 1 && line.sessionLooks.count == 5 && !desk.isLooking }
         line.already = AssistantSessions(places: ["~/.claude/projects", "~/.codex/sessions", "T3 Code"])
         desk.look()
         await eventually("(nothing there)") { desk.all.isEmpty && !desk.isLooking }

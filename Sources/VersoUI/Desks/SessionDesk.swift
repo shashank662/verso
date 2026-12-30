@@ -24,6 +24,15 @@ final class SessionDesk {
     ///
     /// Right after somebody has signed in, T3 Code may not be running yet. Then a click on the page asks it again.
     var isShown = false { didSet { if isShown, !oldValue, !hasLooked || problem != nil { look() } } }
+    /// Whether the pointer is over the list. Somebody may be about to click, so nothing moves until it has left.
+    @ObservationIgnored var isAimedAt = false {
+        didSet {
+            guard !isAimedAt, let found = waiting else { return }
+            waiting = nil
+            take(found)
+        }
+    }
+    @ObservationIgnored private var waiting: AssistantSessions?
     var text = ""
     /// Only those of one app. nil is all of them.
     var app: Assistant?
@@ -69,6 +78,8 @@ final class SessionDesk {
     /// was being looked up is looked up again after waking.
     func sleep() {
         isAsleep = true
+        // Also one that somebody has asked for, on a day that already had its own.
+        if looking != nil { lookedOn = nil }
         looking?.cancel()
         (isLooking, looking) = (false, nil)
     }
@@ -93,6 +104,8 @@ final class SessionDesk {
     }
 
     private func take(_ found: AssistantSessions) {
+        // The newest one holds everything that came before it.
+        if isAimedAt, !all.isEmpty { waiting = found; return }
         var new = found.all
         // Until T3 Code has answered for all of them, the threads from before are still the best there is.
         if !found.isComplete || found.problem != nil {
@@ -128,7 +141,7 @@ final class SessionDesk {
     func forget() {
         looking?.cancel()
         (all, problem, leftOut, beyond, isLooking, hasLooked, lookedOn, looking) = ([], nil, 0, 0, false, false, nil, nil)
-        (text, app, isShown) = ("", nil, false)
+        (text, app, isShown, waiting) = ("", nil, false, nil)
     }
 }
 
