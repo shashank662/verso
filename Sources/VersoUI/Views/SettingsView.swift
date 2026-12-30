@@ -226,7 +226,7 @@ struct SettingsView: View {
                         .buttonStyle(QuietButtonStyle())
                     }
                     row("Your data", note: dataNote) {
-                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([model.store.home.database]) }.buttonStyle(QuietButtonStyle())
+                        Button("Show in Finder") { Outside.show([model.store.home.database]) }.buttonStyle(QuietButtonStyle())
                     }
                     VaultRows(model: model) { page.scrollTo(VaultRows.card, anchor: .bottom) }
                         // A restore swaps everything, and what was just chosen here with it.
