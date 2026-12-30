@@ -134,7 +134,7 @@ struct IdeaRow: View {
                 // Also saved when the panel closes in the middle of it, while the field stays open.
                 .onChange(of: text) { let latest = text; model.unsaved[key] = .init(text: latest) { Self.keep(latest, idea, model) } }
                 // Changed in the small window meanwhile, and not here.
-                .onChange(of: idea.body) { old, new in if text == old { text = new } }
+                .onChange(of: idea.body) { old, new in if AutosavingText.isSame(text, old) { text = new } }
                 .takesFocus($isFocused) { isSettled = true }
         } else if !idea.body.isEmpty {
             let preview = idea.body.rowPreview

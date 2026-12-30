@@ -1112,11 +1112,12 @@ public final class Controller {
         resumesTyping = false
         model.isOpen = true
         applyLook()
+        // What has been added is said in the window that opens now, so before the bubble's own notices are cleared.
+        model.endCard()
         // Not repeated after the panel closes, when it would be old news. The rest waits until then.
         notes.removeAll { $0.lasts != nil && ($0.alerts.isEmpty || $0.isSaid) && !isHeldBack($0) }
         for i in notes.indices { notes[i].isAside = true }
         if let capture, capture.isOpen { model.saveDrafts(); capture.leave() }
-        model.endCard()
         doing?.leave()
         clipboard.close()
         panelRelease?.cancel()

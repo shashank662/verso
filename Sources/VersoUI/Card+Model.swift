@@ -36,9 +36,9 @@ extension AppModel {
         guard let card else { return true }
         flush()
         let id = switch card.target { case .issue(let id): "issue-title-\(id) issue-details-\(id)"; case .reminder(let id): "reminder-title-\(id) reminder-notes-\(id)"; case .idea(let id): "idea-\(id)" }
-        guard !card.hasWarned, id.split(separator: " ").contains(where: { unsaved[String($0)] != nil }) else { return true }
-        self.card?.hasWarned = true
-        return false
+        let isUnsaved = id.split(separator: " ").contains { unsaved[String($0)] != nil }
+        self.card?.hasWarned = isUnsaved
+        return !isUnsaved || card.hasWarned
     }
 
     /// The window is closing. What has just been added is said now, with the way back.

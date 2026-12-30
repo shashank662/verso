@@ -93,7 +93,7 @@ Do all of it without leaving the app you are in, with `⌥Space`:
 
 A title that begins with one of these words is found too: `finish the report` ticks off “Finish the report”. With `add` and `delete` such a title is offered as it is, and you choose what to do with it. The line that Return takes is always the highlighted one.
 
-Backspace goes back a blank. A bubble next to the figure offers **Undo**. Should another app use the same keys, such as ChatGPT, choose other ones in Settings. `⌥Space` no longer types a no-break space then.
+Backspace goes back a blank. A bubble next to the figure offers **Undo**, except for edits: in the text, `⌘Z` takes back what was typed. Should another app use the same keys, such as ChatGPT, choose other ones in Settings. `⌥Space` no longer types a no-break space then.
 
 Ticking something off moves it to **Done**, which is never cleaned up. Deleting an idea, task, reminder or watch can be undone right away.
 

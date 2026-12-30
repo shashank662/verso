@@ -133,9 +133,12 @@ struct AutosavingText: View {
                 commit()
             }
             // Changed somewhere else, such as in the small window. A closed window keeps its cursor, and would write the old words back.
-            .onChange(of: value) { old, new in if !isFocused || text == old { text = new } }
+            .onChange(of: value) { old, new in if !isFocused || Self.isSame(text, old) { text = new } }
             .onDisappear(perform: commit)
     }
+
+    /// Spaces around it are typed, but never saved.
+    static func isSame(_ typed: String, _ saved: String) -> Bool { typed.trimmingCharacters(in: .whitespacesAndNewlines) == saved.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private func commit() {
         timer?.cancel()
