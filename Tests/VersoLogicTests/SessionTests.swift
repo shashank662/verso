@@ -84,6 +84,25 @@ final class SessionTests {
         #expect(look().isEmpty, "\(look().map(\.title))")
     }
 
+    /// Opened and closed again, or used for a command: nobody has asked anything.
+    @Test func nothingWasAsked() throws {
+        func slash(_ name: String, _ more: String = "") -> String { "<command-name>/\(name)</command-name>\n<command-message>\(name)</command-message>\n<command-args>\(more)</command-args>" }
+        for text in [slash("exit"), slash("clear"), slash("model", "opus"), "/exit", "/clear", "! ls", "!ls", "<bash-input>ls</bash-input>", "[Request interrupted by user]", "[Request interrupted by user for tool use]"] { try addClaude([user(text)]) }
+        try addClaude([user(slash("exit")), json(["type": "last-prompt", "lastPrompt": "/exit"])])
+        try addClaude([user("<bash-input>ls</bash-input>"), user("<bash-stdout>a</bash-stdout>"), json(["type": "last-prompt", "lastPrompt": "! ls"])])
+        #expect(look().isEmpty, "\(look().map(\.title))")
+        try addClaude([user("[Request interrupted by user]"), user("! ls"), user("Go on with the fence"), answer()])
+        try addClaude([user(slash("tidy-up")), answer()])
+        try addClaude([user([["type": "image", "source": ["data": "AAAA"]]]), answer()])
+        #expect(Set(look().map(\.title)) == ["Go on with the fence", "/tidy-up", SessionFiles.untitled], "\(look().map(\.title))")
+    }
+
+    @Test func whereItBegan() throws {
+        // Filed under a name that none of them leads to
+        try addClaude([user("a", in: "/Users/anna/shop"), json(["type": "relocated", "relocatedCwd": "/Users/anna/moved"]), user("b", in: "/Users/anna/shop/further/in")], project: "-somewhere-else")
+        #expect(look().map(\.folder) == ["/Users/anna/shop"])
+    }
+
     @Test func threadsBelongToT3Code() throws {
         try addClaude([user("a thread", by: "t3-code"), answer(by: "t3-code")])
         try addClaude([user("the next one", by: "t3-code"), answer(by: "t3-code")])
@@ -163,12 +182,46 @@ final class SessionTests {
         #expect(all.allSatisfy { $0.assistant == .chatgpt && $0.folderName == "garden" })
     }
 
+    /// Codex compresses those that nobody has used for a while. What is in them can't be read here, but it has named them elsewhere.
+    @Test func compressedOnes() throws {
+        func add(_ id: String, in folder: String = "sessions/2027/01/15", ago: TimeInterval) throws { try write("\u{28}\u{B5}/\u{FD}", to: codex.appending(path: "\(folder)/rollout-2027-01-15T08-00-00-\(id).jsonl.zst"), ago: ago) }
+        let named = UUID().uuidString.lowercased(), nameless = UUID().uuidString.lowercased(), archived = UUID().uuidString.lowercased(), both = try addCodex([typed("open")], ago: 50)
+        for (id, ago) in [(named, 40.0), (nameless, 41), (archived, 42), (both, 10)] { try add(id, ago: ago) }
+        try add(archived, in: "archived_sessions", ago: 42)
+        try add("not-an-id", ago: 5)
+        try Data([json(["id": named, "thread_name": "The old pond", "updated_at": stamp(4000)]), json(["id": archived, "thread_name": "Put away"]), json(["id": both, "thread_name": "Open again"])].joined(separator: "\n").utf8).write(to: codex.appending(path: "session_index.jsonl"))
+        let all = look()
+        #expect(all.map(\.title) == ["The old pond", "Open again"], "\(all)")
+        #expect(all.first?.folder == "" && all.first?.date == now.addingTimeInterval(-40) && all.first?.session == named, "it was named when it began, and the file knows when it was used last")
+        #expect(all.last?.folderName == "garden", "the one that can be read says more")
+    }
+
+    @Test func codexRunByT3Code() throws {
+        try addCodex([typed("a thread")], about: ["originator": "T3 Code"])
+        let found = files.look(now: now)
+        #expect(found.sessions.isEmpty && found.threadFolders == ["/Users/anna/garden"], "\(found)")
+    }
+
+    // MARK: When
+
+    /// One picture or a long answer can fill the end of a file.
+    @Test func aHugeLineAtTheEnd() throws {
+        let long = String(repeating: "x", count: 300_000), noise = json(["type": "attachment", "data": String(repeating: long, count: 40)])
+        try addClaude([user("one", ago: 90_000), answer(ago: 80_000), answer(long, ago: 500)], ago: 5)
+        try addCodex([typed("two", ago: 90_000), json(["type": "response_item", "timestamp": stamp(600), "payload": ["type": "message", "role": "assistant", "content": [["type": "output_text", "text": long]]]])], ago: 6)
+        // Further away than anybody looks: then the date of the file, and never that of the first question
+        try addClaude([user("three", ago: 90_000), noise], ago: 700)
+        #expect(Dictionary(uniqueKeysWithValues: look().map { ($0.title, now.timeIntervalSince($0.date)) }) == ["one": 500, "two": 600, "three": 700])
+    }
+
     // MARK: Words
 
     @Test(arguments: [
         ("  a\n\tb  ", "a b"), ("", ""), ("a < b and c > d", "a < b and c > d"), ("the <my-button> is broken", "the <my-button> is broken"), ("<system-reminder>cut o", ""),
         ("<local-command-stdout>x</local-command-stdout>", ""), ("before <ide_opened_file>x</ide_opened_file>after", "before after"), ("[Pasted text #2 +31 lines] shorten it", "shorten it"),
         ("<user_instructions>a</user_instructions>\n\n<environment_context>b</environment_context>\nhi", "hi"), ("<<<<", "<<<<"),
+        ("<my-button> is broken", "<my-button> is broken"), ("<my-button>Save</my-button> is broken", "<my-button>Save</my-button> is broken"), ("<x-card>\n<b>1</b>\n</x-card>\nwhy?", "why?"),
+        ("[Request interrupted by user for tool use]", ""), ("[Request interrupted by user] stop there", "stop there"),
     ])
     func onlyWhatWasTyped(_ text: String, _ words: String) { #expect(SessionFiles.words(text) == words) }
 
@@ -187,6 +240,19 @@ final class SessionTests {
         #expect(AssistantSession(.t3code, "t", title: "", folder: "/x", date: now, link: "https://app.t3.codes/threads/e/t").links.map(\.absoluteString) == ["t3code://threads/e/t", "https://app.t3.codes/threads/e/t"])
         #expect(AssistantSession(.t3code, "t", title: "", folder: "/x", date: now, link: "file:///etc/passwd").links.isEmpty, "only what T3 Code itself opens")
         #expect(AssistantSession(.chatgpt, id, title: "", folder: "/x", date: now).command == nil)
+        #expect(AssistantSession(.chatgpt, id.uppercased(), title: "", folder: "/x", date: now).links.map(\.absoluteString) == ["codex://threads/\(id)"], "its own spelling, and not what was in a file")
+        #expect(AssistantSession(.chatgpt, id + "?x=1", title: "", folder: "/x", date: now).links.isEmpty && AssistantSession(.claude, "x&y", title: "", folder: "/x", date: now).links.isEmpty)
+    }
+
+    /// Its own scheme, its own place on the web, or its server on this Mac. Nothing else that its tool might say.
+    @Test(arguments: [
+        ("https://app.t3.codes/threads/e/t", ["t3code://threads/e/t", "https://app.t3.codes/threads/e/t"]), ("t3code://threads/e/t", ["t3code://threads/e/t"]),
+        ("http://localhost:3773/threads/e/t", ["http://localhost:3773/threads/e/t"]), ("http://127.0.0.1:3773/e/t", ["http://127.0.0.1:3773/e/t"]), ("http://[::1]:3773/e/t", ["http://[::1]:3773/e/t"]),
+        ("https://example.com/threads/e/t", []), ("https://app.t3.codes.example.com/threads/e/t", []), ("http://app.t3.codes/threads/e/t", []), ("https://app.t3.codes/login", []), ("https://me@app.t3.codes/threads/e/t", []),
+        ("file:///etc/passwd", []), ("codex://threads/e", []), ("javascript:1", []), ("t3code:", []), ("t3code://settings", []), ("", []), ("http://localhost.example.com/e/t", []),
+    ] as [(String, [String])])
+    func onlyLinksOfT3Code(_ link: String, _ opened: [String]) {
+        #expect(AssistantSession(.t3code, "t", title: "", folder: "/x", date: now, link: link).links.map(\.absoluteString) == opened)
     }
 
     /// Really runs it, with a tool that only writes down how it was called.

@@ -25,9 +25,28 @@ public struct AssistantSession: Identifiable, Hashable, Sendable {
 
     /// Opens it in its own app. The first one that something on this Mac can open is the right one.
     public var links: [URL] {
+        // Spelled anew, so nothing else that was in a file gets into the link.
+        let id = UUID(uuidString: session)?.uuidString.lowercased()
+        switch assistant {
         // The Claude app shows a session it knows, and takes over one from the command line.
-        if assistant == .claude { return [URL(string: "claude://resume?session=\(session)")].compactMap { $0 } }
-        return assistant.links(session: session, link: link, question: "")
+        case .claude: return [id.flatMap { URL(string: "claude://resume?session=\($0)") }].compactMap { $0 }
+        case .chatgpt: return [id.flatMap { URL(string: "codex://threads/\($0)") }].compactMap { $0 }
+        case .t3code: return threadLinks
+        case .antigravity: return []
+        }
+    }
+
+    /// Only what belongs to T3 Code: its own scheme, its place on the web, and its server on this Mac. Its tool says where a thread
+    /// is, and that is still text from outside.
+    private var threadLinks: [URL] {
+        guard link.utf8.count < 2000, let url = URL(string: link), url.user == nil, url.password == nil, let host = url.host(), let scheme = url.scheme?.lowercased() else { return [] }
+        let isThread = url.path.hasPrefix("/threads/")
+        switch (scheme, host.lowercased()) {
+        case ("t3code", "threads"): return [url]
+        case ("https", "app.t3.codes") where isThread: return assistant.links(session: session, link: link, question: "")
+        case ("http", "localhost"), ("http", "127.0.0.1"), ("http", "::1"), ("https", "localhost"), ("https", "127.0.0.1"), ("https", "::1"): return [url]
+        default: return []
+        }
     }
 
     /// Goes on with it in a terminal. nil for the ones that only their app can open.
@@ -77,12 +96,12 @@ struct SessionFiles: Sendable {
     struct Found { var sessions: [AssistantSession] = [], threadFolders: [String] = [] }
 
     /// How many files of one tool are opened at most, and how much is read of one that hides its first question behind a picture.
-    private static let files = 600, listed = 20_000, ends = [16 * 1024, 256 * 1024, 4 * 1024 * 1024], tail = 64 * 1024
+    private static let files = 600, listed = 20_000, ends = [16 * 1024, 256 * 1024, 4 * 1024 * 1024], tails = [64 * 1024, 1024 * 1024, 8 * 1024 * 1024]
 
     func look(now: Date = .now) -> Found {
         var found = Found()
         let rooms = Set([room.path, room.resolvingSymlinksInPath().path].map(Self.plain))
-        let names = titles()
+        let names = titles(), archived = archived()
         let places: [(Assistant, URL, Int)] = [(.claude, claude.appending(path: "projects"), 2), (.chatgpt, codex.appending(path: "sessions"), 4)]
         for (assistant, folder, depth) in places {
             var kept: [String: AssistantSession] = [:]
@@ -90,12 +109,14 @@ struct SessionFiles: Sendable {
                 guard !Task.isCancelled else { return found }
                 // Nothing in a file is newer than the file. So once there are enough, the rest can't be among them.
                 if kept.count >= AssistantSessions.most, kept.values.map(\.date).sorted(by: >)[AssistantSessions.most - 1] >= file.modified { break }
-                let one = autoreleasepool { assistant == .claude ? readClaude(file, now: now) : readCodex(file, names, now: now) }
+                let one = autoreleasepool { assistant == .claude ? readClaude(file, now: now) : file.isPacked ? readPacked(file, names, archived, now: now) : readCodex(file, names, now: now) }
                 switch one {
                 case .session(let session):
                     let folder = Self.plain(session.folder)
                     let isOwn = rooms.contains { folder == $0 || folder.hasPrefix($0 + "/") }
-                    guard !isOwn, now.timeIntervalSince(session.date) < AssistantSessions.age, session.date > kept[session.id]?.date ?? .distantPast else { continue }
+                    guard !isOwn, now.timeIntervalSince(session.date) < AssistantSessions.age else { continue }
+                    // A copy that could be read says more than a compressed one. Otherwise the later one counts.
+                    if let other = kept[session.id], file.isPacked || !other.folder.isEmpty && other.date >= session.date { continue }
                     kept[session.id] = session
                 case .thread(let folder): if !folder.isEmpty, !found.threadFolders.contains(folder) { found.threadFolders.append(folder) }
                 case .nobody: break
@@ -112,7 +133,11 @@ struct SessionFiles: Sendable {
 
     // MARK: Files
 
-    private struct File { let url: URL, modified: Date, size: Int }
+    private struct File {
+        let url: URL, modified: Date, size: Int
+        /// Codex compresses what nobody has used for a while.
+        var isPacked: Bool { url.pathExtension == "zst" }
+    }
 
     /// Files that lie exactly this deep, the ones changed last first. A link is never followed: it could lead anywhere.
     private func list(_ folder: URL, depth: Int, now: Date) -> [File] {
@@ -128,7 +153,7 @@ struct SessionFiles: Sendable {
                 if walk.level >= depth { walk.skipDescendants() }
                 continue
             }
-            guard walk.level == depth, facts.isRegularFile == true, url.pathExtension == "jsonl", let modified = facts.contentModificationDate else { continue }
+            guard walk.level == depth, facts.isRegularFile == true, [".jsonl", ".jsonl.zst"].contains(where: url.lastPathComponent.hasSuffix), let modified = facts.contentModificationDate else { continue }
             if now.timeIntervalSince(modified) < AssistantSessions.age { all.append(File(url: url, modified: modified, size: facts.fileSize ?? 0)) }
         }
         return all.sorted { $0.modified > $1.modified }
@@ -147,9 +172,19 @@ struct SessionFiles: Sendable {
     /// nil for whatever is damaged, half-written or cut off.
     private static func line(_ data: Data) -> Line? { (try? JSONSerialization.jsonObject(with: data)) as? Line }
 
-    /// The last lines, the very last one first. What the first one of them has lost at its beginning is no JSON any more.
-    private func end(of file: File) -> [Data] {
-        Self.read(file.url, from: file.size - Self.tail, count: Self.tail).split(separator: 0x0A).reversed()
+    /// Goes through the last lines, the very last one first, and further back only as long as no date has turned up: one picture
+    /// or long answer can fill the end of a file. What the first line has lost at its beginning is no JSON any more.
+    private func end(of file: File, _ take: (Line) -> (isDated: Bool, goesOn: Bool)) {
+        var isDated = false
+        for size in Self.tails {
+            for part in Self.read(file.url, from: file.size - size, count: size).split(separator: 0x0A).reversed() {
+                guard let line = Self.line(part) else { continue }
+                let answer = take(line)
+                isDated = answer.isDated
+                if !answer.goesOn { return }
+            }
+            if isDated || file.size <= size { return }
+        }
     }
 
     /// Goes through the first lines, and further in only as long as something is missing.
@@ -182,10 +217,9 @@ struct SessionFiles: Sendable {
         // Its helpers have other names.
         guard UUID(uuidString: id) != nil else { return .nobody }
         var title: String?, written: String?, asked: String?, first: String?, command: String?
-        var origin: String?, date: Date?, folder: String?, moved: String?, isPerson = false
+        var origin: String?, date: Date?, folder: String?, moved: String?, isPerson = false, isAnswered = false
 
-        for part in end(of: file) {
-            guard let line = Self.line(part) else { continue }
+        end(of: file) { line in
             switch line["type"] as? String {
             case "custom-title": title = title ?? line["customTitle"] as? String
             case "ai-title": written = written ?? line["aiTitle"] as? String
@@ -194,10 +228,11 @@ struct SessionFiles: Sendable {
             case "user", "assistant":
                 (origin, folder) = (origin ?? line["entrypoint"] as? String, folder ?? line["cwd"] as? String)
                 date = date ?? Self.date(line["timestamp"])
-                if Self.said(line) != nil { isPerson = true }
+                isPerson = isPerson || Self.asks(line)
+                isAnswered = isAnswered || Self.answers(line)
             default: break
             }
-            if title != nil, asked != nil, origin != nil, date != nil { break }
+            return (date != nil, title == nil || asked == nil || origin == nil || date == nil)
         }
         // T3 Code and other programs use the same tool. A thread is better opened where it was begun, and nobody talks to a script.
         if origin?.hasPrefix("sdk") == true { return .nobody }
@@ -216,22 +251,23 @@ struct SessionFiles: Sendable {
             case "summary": written = written ?? line["summary"] as? String
             default: break
             }
+            isAnswered = isAnswered || Self.answers(line)
             guard let text = Self.said(line) else { return true }
-            isPerson = true
-            date = date ?? Self.date(line["timestamp"])
+            isPerson = isPerson || Self.asks(line)
             let words = Self.words(text)
-            if !words.isEmpty { first = words; return false }
+            if Self.isQuestion(words) { first = words; return false }
             command = command ?? Self.command(text)
             return true
         }
         if origin == "t3-code" { return .thread(begun ?? folder ?? "") }
         guard origin?.hasPrefix("sdk") != true else { return .nobody }
         let last = asked.map(Self.words) ?? ""
-        guard isPerson || !last.isEmpty else { return .nobody }
-        // It looks for a session in the folder that this one is filed under.
+        // `/exit` alone gets no answer. A command of somebody's own does.
+        guard isPerson || Self.isQuestion(last) || command != nil && isAnswered else { return .nobody }
+        // It looks for a session in the folder that this one is filed under. If none of them is that, it is where it began.
         let folders = [begun, moved, folder].compactMap { $0 }
-        guard let home = folders.first(where: { Self.filed($0) == place }) ?? moved ?? folders.last else { return .nobody }
-        let names = [title.map(Self.words), written.map(Self.words), first, command, last]
+        guard let home = folders.first(where: { Self.filed($0) == place }) ?? folders.first else { return .nobody }
+        let names = [title.map(Self.words), written.map(Self.words), first, command, Self.isQuestion(last) ? last : nil]
         let name = names.compactMap { $0 }.first { !$0.isEmpty } ?? Self.untitled
         return .session(AssistantSession(.claude, id, title: name, folder: home, date: min(date ?? file.modified, now)))
     }
@@ -256,30 +292,67 @@ struct SessionFiles: Sendable {
         return parts.compactMap { $0["text"] as? String }.joined(separator: "\n")
     }
 
+    /// Whether somebody wants something in this line. A picture alone counts too.
+    private static func asks(_ line: Line) -> Bool {
+        guard let text = said(line) else { return false }
+        let parts = (line["message"] as? Line)?["content"] as? [Line] ?? []
+        return isQuestion(words(text)) || parts.contains { $0["type"] as? String == "image" }
+    }
+    /// What the tool itself says in place of an answer comes from no model.
+    private static func answers(_ line: Line) -> Bool {
+        line["type"] as? String == "assistant" && (line["message"] as? Line)?["model"] as? String != "<synthetic>"
+    }
+
+    /// `/clear` tells the tool something, and `! ls` runs a command. Neither is a question.
+    static func isQuestion(_ words: String) -> Bool { !words.isEmpty && !words.hasPrefix("!") && words.wholeMatch(of: /\/[\w:\-]+/) == nil }
+
     // MARK: Codex
 
+    /// The ones that were put away. Only their names are looked at.
+    private func archived() -> Set<String> {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: codex.appending(path: "archived_sessions").path)) ?? []
+        return Set(names.compactMap { Self.id(ofRollout: $0) })
+    }
+
+    /// `rollout-2027-01-15T08-00-00-<id>.jsonl.zst`
+    private static func id(ofRollout name: String) -> String? {
+        guard let end = name.range(of: ".jsonl") else { return nil }
+        return UUID(uuidString: String(name[..<end.lowerBound].suffix(36)))?.uuidString.lowercased()
+    }
+
+    /// Verso can't look into these. It takes the title that Codex has written down elsewhere. Helpers rarely have one, and nothing
+    /// says so when one does. The folder stays unknown.
+    private func readPacked(_ file: File, _ names: [String: Name], _ archived: Set<String>, now: Date) -> Reading {
+        guard let id = Self.id(ofRollout: file.url.lastPathComponent), !archived.contains(id), let name = names[id] else { return .nobody }
+        let title = Self.words(name.title)
+        guard !title.isEmpty else { return .nobody }
+        // It was named when it began. The file has kept the date of its last use.
+        return .session(AssistantSession(.chatgpt, id, title: title, folder: "", date: min(max(name.date ?? .distantPast, file.modified), now)))
+    }
+
+    private struct Name { let title: String, date: Date? }
     /// The titles that Codex has given its threads. A later line replaces an earlier one.
-    private func titles() -> [String: String] {
+    private func titles() -> [String: Name] {
         let file = codex.appending(path: "session_index.jsonl"), limit = 1024 * 1024
         let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0
-        var all: [String: String] = [:]
+        var all: [String: Name] = [:]
         for part in Self.read(file, from: size - limit, count: limit).split(separator: 0x0A) {
             guard let line = Self.line(part), let id = line["id"] as? String, let name = line["thread_name"] as? String else { continue }
-            all[id.lowercased()] = name
+            all[id.lowercased()] = Name(title: name, date: Self.date(line["updated_at"]))
         }
         return all
     }
 
-    private func readCodex(_ file: File, _ names: [String: String], now: Date) -> Reading {
+    private func readCodex(_ file: File, _ names: [String: Name], now: Date) -> Reading {
         var id: String?, folder = "", isThread = false, isPerson = true, first: String?
         begin(of: file) { line in
             guard let what = line["payload"] as? Line else { return true }
             if id == nil {
                 // It introduces itself in its first line. One that doesn't can't be opened either.
-                guard line["type"] as? String == "session_meta", let own = what["id"] as? String, UUID(uuidString: own) != nil else { isPerson = false; return false }
-                (id, folder) = (own.lowercased(), what["cwd"] as? String ?? "")
+                guard line["type"] as? String == "session_meta", let own = (what["id"] as? String).flatMap(UUID.init) else { isPerson = false; return false }
+                (id, folder) = (own.uuidString.lowercased(), what["cwd"] as? String ?? "")
                 let source = what["source"], program = what["originator"] as? String ?? ""
-                isThread = program.hasPrefix("t3")
+                isThread = program.lowercased().hasPrefix("t3")
                 let isHelper = what["thread_source"] as? String == "subagent" || (source as? Line)?["subagent"] != nil
                 let isScript = ["exec", "mcp"].contains(source as? String) || program == "codex_exec"
                 isPerson = !isHelper && !isScript && !isThread
@@ -287,14 +360,18 @@ struct SessionFiles: Sendable {
             }
             guard let text = Self.typed(line["type"] as? String, what) else { return true }
             let words = Self.words(text)
-            if !words.isEmpty { first = words }
+            if Self.isQuestion(words) { first = words }
             return first == nil
         }
         if isThread { return .thread(folder) }
         guard isPerson, let id else { return .nobody }
         // It names a thread after the first question, so one with a name has had one.
-        guard let name = [names[id].map(Self.words), first].compactMap({ $0 }).first(where: { !$0.isEmpty }) else { return .nobody }
-        let date = end(of: file).lazy.compactMap { Self.date(Self.line($0)?["timestamp"]) }.first
+        guard let name = [names[id].map { Self.words($0.title) }, first].compactMap({ $0 }).first(where: { !$0.isEmpty }) else { return .nobody }
+        var date: Date?
+        end(of: file) { line in
+            date = Self.date(line["timestamp"])
+            return (date != nil, date == nil)
+        }
         return .session(AssistantSession(.chatgpt, id, title: name, folder: folder, date: min(date ?? file.modified, now)))
     }
 
@@ -307,8 +384,13 @@ struct SessionFiles: Sendable {
 
     // MARK: Words
 
-    /// Only what somebody typed, on one line: without reminders of the system, commands and pasted blocks. The tools wrap all of
-    /// those in tags with a `-` or `_` in the name.
+    /// What the tools wrap in tags. Others with a `-` or `_` in the name can be somebody's own.
+    private static let wrappers: Set = [
+        "system-reminder", "local-command-caveat", "local-command-stdout", "local-command-stderr", "command-name", "command-message", "command-args", "command-contents", "task-notification", "user-prompt-submit-hook",
+        "pasted_content", "ide_opened_file", "ide_selection", "ide_diagnostics", "bash-input", "bash-stdout", "bash-stderr", "environment_context", "user_instructions", "user_shell_command", "turn_aborted", "INSTRUCTIONS", "image",
+    ]
+
+    /// Only what somebody typed, on one line: without reminders of the system, commands and pasted blocks.
     static func words(_ text: String) -> String {
         var rest = text[...], words = ""
         // Codex puts what was attached above the question.
@@ -323,13 +405,20 @@ struct SessionFiles: Sendable {
                 rest = rest.dropFirst()
                 continue
             }
-            if let end = rest.range(of: "</\(tag.output.1)>") { rest = rest[end.upperBound...]; words += " " }
-            // One without an end is somebody's own word, unless everything begins with it.
-            else if words.allSatisfy(\.isWhitespace) { return "" }
-            else { words += tag.output.0; rest = rest[tag.range.upperBound...] }
+            let isWrapper = wrappers.contains(String(tag.output.1)), end = rest.range(of: "</\(tag.output.1)>")
+            // Somebody's own words stay, but not a whole block of them.
+            if let end, isWrapper || rest[..<end.lowerBound].contains(where: \.isNewline) {
+                rest = rest[end.upperBound...]
+                words += " "
+            } else if isWrapper, words.allSatisfy(\.isWhitespace) {
+                return ""
+            } else {
+                words += tag.output.0
+                rest = rest[tag.range.upperBound...]
+            }
         }
         words += rest.prefix(400)
-        let plain = words.replacing(/\[(?:Image|Pasted text) #\d+[^\]]*\]/, with: " ")
+        let plain = words.replacing(/\[(?:(?:Image|Pasted text) #\d+|Request interrupted by user)[^\]]*\]/, with: " ")
         return WatchJudge.clip(plain.split(whereSeparator: \.isWhitespace).joined(separator: " "), to: 160)
     }
 
