@@ -8,8 +8,9 @@ struct Card {
     let isNew: Bool
     /// What was said before it opened is none of its business.
     fileprivate(set) var toast: UUID?
-    /// It has stayed open once because something couldn't be saved. The words are kept and tried again, so it can go now.
-    fileprivate var hasWarned = false
+    /// It has stayed open once because these words couldn't be saved. They are kept and tried again, so it can go now. Others that
+    /// can't be saved either are said again.
+    fileprivate var warnedAbout: [String] = []
 }
 
 extension AppModel {
@@ -36,9 +37,9 @@ extension AppModel {
         guard let card else { return true }
         flush()
         let id = switch card.target { case .issue(let id): "issue-title-\(id) issue-details-\(id)"; case .reminder(let id): "reminder-title-\(id) reminder-notes-\(id)"; case .idea(let id): "idea-\(id)" }
-        let isUnsaved = id.split(separator: " ").contains { unsaved[String($0)] != nil }
-        self.card?.hasWarned = isUnsaved
-        return !isUnsaved || card.hasWarned
+        let words = id.split(separator: " ").compactMap { unsaved[String($0)]?.text }
+        self.card?.warnedAbout = words
+        return words.isEmpty || words == card.warnedAbout
     }
 
     /// The window is closing. What has just been added is said now, with the way back.

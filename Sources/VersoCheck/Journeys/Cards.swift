@@ -196,7 +196,6 @@ extension Drive {
             store.problem = nil
             // Works again, and then once more it doesn't: that is said again.
             await task.type("!"); await pause(800)
-            _ = model.canCloseCard()
             try store.db.run("PRAGMA query_only = ON")
             await task.type("?")
             await task.escape(); await pause(300)
