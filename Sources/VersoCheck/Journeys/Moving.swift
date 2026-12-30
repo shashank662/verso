@@ -249,7 +249,11 @@ extension Drive {
         await eventually("the settings are at full size") { !panel.isTravelling }
         let hands = Hands(window: panel)
         guard let button = await hands.waitFor("Turn around", role: "AXButton") else { return expect(false, "a button to turn around") }
-        hands.scroll(to: button.frame)
+        // What lies below the edge is prepared before it has its final place, so this looks again.
+        await eventually("it can be scrolled to") {
+            hands.scroll(to: hands.find("Turn around", role: "AXButton")?.frame ?? button.frame)
+            return hands.find("Turn around", role: "AXButton").map { panel.frame.insetBy(dx: 0, dy: 8).contains($0.frame) } == true
+        }
         await pause(300)
         if let button = hands.find("Turn around", role: "AXButton"), let toggle = hands.find("Looks into the screen", role: "AXCheckBox") {
             expect(panel.frame.width == 440 && panel.frame.contains(button.frame.union(toggle.frame)) && !button.frame.intersects(toggle.frame) && hands.find("Drawn facing the other way?") != nil, "both controls fit in the smallest panel", "\(panel.frame), \(toggle.frame), \(button.frame)")
