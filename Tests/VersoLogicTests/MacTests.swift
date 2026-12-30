@@ -295,7 +295,11 @@ struct MacTests {
     @Test func aPsThatHangsHoldsUpNothing() async throws {
         let gate = DispatchSemaphore(value: 0), started = Mutex(0)
         let reader = MacReader(list: { started.withLock { $0 += 1 }; gate.wait(); return " 1 0 0:01.00 10 /sbin/launchd" }, patience: 0.1)
-        for _ in 0..<2 { #expect(try #require(await reader.read()).processes.allSatisfy(\.isMine)) }
+        for _ in 0..<2 {
+            let reading = try #require(await reader.read())
+            let isAllMine = reading.processes.allSatisfy(\.isMine)
+            #expect(isAllMine)
+        }
         #expect(started.withLock { $0 } == 1, "and no second one joins it")
         gate.signal(); gate.signal(); gate.signal()
         var isBack = false
@@ -329,21 +333,23 @@ struct MacTests {
         // One that turns into another program keeps its number and its start.
         let script = try start("/bin/bash", ["-c", "/bin/sleep 0.4; exec /bin/sleep 30"])
         defer { end(script) }
-        #expect(try await see(script) { $0.name == "bash" }?.name == "bash")
-        #expect(try await see(script) { $0.name == "sleep" }?.name == "sleep")
+        let first = try await see(script) { $0.name == "bash" }, second = try await see(script) { $0.name == "sleep" }
+        #expect(first?.name == "bash" && second?.name == "sleep" && first?.id == second?.id)
         // Finished, and not collected yet
         let over = try start("/usr/bin/true", [])
-        #expect(try await see(over) { $0.isOver }?.isOver == true)
+        let finished = try await see(over) { $0.isOver }
+        #expect(finished?.isOver == true)
         end(over)
         // Updated or deleted while it runs, before anybody has looked
         let folder = FileManager.default.temporaryDirectory.appending(path: "verso-mac-\(UUID().uuidString)", directoryHint: .isDirectory), file = folder.appending(path: "tool")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         // macOS doesn't run copies of its own programs, but the one that runs these tests can be copied.
-        try FileManager.default.copyItem(atPath: try #require(CommandLine.arguments.first), toPath: file.path)
+        try FileManager.default.copyItem(atPath: try #require(Bundle.main.executablePath), toPath: file.path)
         let gone = try start(file.path, [], isHeld: true)
         defer { end(gone) }
         try FileManager.default.removeItem(at: file)
-        #expect(try await see(gone) { !$0.path.isEmpty }?.path.hasSuffix("/tool") == true)
+        let deleted = try await see(gone) { !$0.path.isEmpty }
+        #expect(deleted?.path.hasSuffix("/tool") == true)
     }
 }
