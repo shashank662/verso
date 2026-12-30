@@ -102,7 +102,21 @@ Voice notes are turned into text on your Mac, which takes Apple silicon. The rec
 
 ### Notebook
 
-Keep text, code and pictures on pages, grouped into chapters and books. In a block, Return saves, and ⇧Return or ⌘Return starts a new line. The same goes for the details of a task and for notes. Pin a block to copy it from the figure’s right-click menu, or pin a page to open it there. Search understands parts of code and small spelling mistakes.
+Keep text, code and pictures on pages, grouped into chapters and books. In a block, Return saves, and ⇧Return or ⌘Return starts a new line. The same goes for the details of a task and for notes.
+
+**Formatting** works in ideas, the details of a task, notes and the text of a page. Type the marks or use the keys, which are also under **Aa**. While you write you see the marks, and afterwards what they mean. A checkbox can be ticked right there.
+
+| | Type | Keys |
+|---|---|---|
+| **Bold**, *italic*, underline | `**bold**`, `*italic*`, `__underline__` | ⌘B, ⌘I, ⌘U |
+| ~~Strikethrough~~, `code` | `~~gone~~`, `` `code` `` | ⇧⌘X, ⌘E |
+| Block of code | three backticks above and below | ⇧⌘E |
+| Heading, quote | `# Plan`, `> words` | ⇧⌘H, ⇧⌘9 |
+| List, numbered list, checklist | `- milk`, `1. milk`, `- [ ] milk` | ⇧⌘8, ⇧⌘7, ⇧⌘L |
+| Link | `[words](https://…)` | ⌘K |
+
+A new line goes on with a list, and an empty point ends it.
+ Pin a block to copy it from the figure’s right-click menu, or pin a page to open it there. Search understands parts of code and small spelling mistakes.
 
 **Keep what I copy** starts off. Turn it on in Notebook and choose **Always Allow** when macOS asks to paste from other apps. Click a copy to use it again, pin it or choose **To book…**. Pause for an hour, exclude apps or clear unpinned copies whenever you like.
 

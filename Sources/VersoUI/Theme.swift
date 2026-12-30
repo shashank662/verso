@@ -658,6 +658,9 @@ extension String {
     /// can be much longer than the part that fits in a row.
     var rowPreview: String { cut(to: 1_500) }
 
+    /// For where there is only room for the words.
+    var withoutMarks: String { Markdown.isPlain(self) ? self : Markdown.plain(self) }
+
     func cut(to limit: Int) -> String {
         let head = unicodeScalars.prefix(limit)
         return head.endIndex == endIndex ? self : String(head) + "…"
@@ -671,6 +674,7 @@ struct Composer<Trailing: View>: View {
     @Binding var text: String
     /// Changes whenever the field should take the keyboard.
     var focusRequest = 0
+    var formats = false
     let submit: () -> Void
     @ViewBuilder var trailing: Trailing
     @FocusState private var isFocused: Bool
@@ -684,6 +688,7 @@ struct Composer<Trailing: View>: View {
                 .textFieldStyle(.plain).font(.system(size: 14.5)).lineLimit(1...7)
                 .focused($isFocused)
                 .onSubmit(submit)
+                .takesParagraphs(formats: formats, withCommand: false)
                 .padding(.vertical, 6)
                 .accessibilityLabel(prompt)
             trailing.padding(.bottom, 2)
@@ -796,18 +801,25 @@ extension View {
 
 extension View {
     /// For more than a line or two: ⇧Return and ⌘Return start a new line here, as ⌥Return does everywhere. Return alone saves.
-    func takesParagraphs(_ isOn: Bool = true) -> some View { modifier(Paragraphs(isOn: isOn)) }
+    ///
+    /// `formats` is for words that are shown with their marks turned into what they mean. Where ⌘Return already does something,
+    /// `withCommand` leaves it alone.
+    func takesParagraphs(_ isOn: Bool = true, formats: Bool = false, withCommand: Bool = true) -> some View { modifier(Paragraphs(isOn: isOn, formats: formats, withCommand: withCommand)) }
 }
+
+/// What the window has to know about the field that has the keyboard.
+@MainActor protocol ParagraphField: AnyObject { var formats: Bool { get }; var withCommand: Bool { get } }
 
 /// Tells its window while its field has the keyboard.
 private struct Paragraphs: ViewModifier {
-    let isOn: Bool
+    let isOn: Bool, formats: Bool, withCommand: Bool
     @FocusState private var isFocused: Bool
-    func body(content: Content) -> some View { content.focused($isFocused).background { if isOn { Mark(isFocused: isFocused) } } }
+    func body(content: Content) -> some View { content.focused($isFocused).background { if isOn { Mark(isFocused: isFocused, formats: formats, withCommand: withCommand) } } }
 
     private struct Mark: NSViewRepresentable {
-        let isFocused: Bool
-        final class Place: NSView {
+        let isFocused: Bool, formats: Bool, withCommand: Bool
+        final class Place: NSView, ParagraphField {
+            var formats = false, withCommand = true
             var isFocused = false { didSet { tell() } }
             override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); tell() }
             override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -817,7 +829,7 @@ private struct Paragraphs: ViewModifier {
             }
         }
         func makeNSView(context: Context) -> Place { Place() }
-        func updateNSView(_ place: Place, context: Context) { if place.isFocused != isFocused { place.isFocused = isFocused } }
+        func updateNSView(_ place: Place, context: Context) { (place.formats, place.withCommand) = (formats, withCommand); if place.isFocused != isFocused { place.isFocused = isFocused } }
         static func dismantleNSView(_ place: Place, coordinator: ()) { place.isFocused = false }
     }
 }
@@ -938,6 +950,9 @@ enum Keyboard {
             try? await Task.sleep(for: .milliseconds(40))
         }
     }
+
+    /// From the menu, for whichever field is being typed in.
+    static func format(_ kind: Formatting) { NSApp.windows.lazy.compactMap { $0 as? FloatingPanel }.first { $0.isOpen && $0.paragraphs?.formats == true }?.format(kind) }
 
     /// The clipboard window has the cursor for a moment and gives it back. What somebody was typing stays open meanwhile.
     static var isLent = false

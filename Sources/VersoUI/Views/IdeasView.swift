@@ -10,7 +10,7 @@ struct IdeasView: View {
         let shown = store.ideas.filter { model.ideaFilter.allows($0, labels: $0.labels, now: model.now, calendar: model.calendar) }
         VStack(spacing: 0) {
             if model.voice.state != .idle { RecorderRow(model: model).padding(.horizontal, Theme.gutter).padding(.bottom, 12) } else {
-                Composer(prompt: "What’s on your mind?", text: $model.ideaDraft, focusRequest: model.focusRequest) {
+                Composer(prompt: "What’s on your mind?", text: $model.ideaDraft, focusRequest: model.focusRequest, formats: true) {
                     if model.addIdea(model.ideaDraft) { model.sent($model.ideaDraft) }
                 } trailing: {
                     IconButton(symbol: "mic.fill", name: "Record a voice note", tint: model.accent.color, size: 28) { model.voice.start(labels: model.ideaFilter.labels.sorted()) }
@@ -127,7 +127,7 @@ struct IdeaRow: View {
 
     @ViewBuilder private var content: some View {
         if isEditing {
-            Field("Idea", text: $text, axis: .vertical).keepsText(text, when: isFocused).textFieldStyle(.plain).font(Theme.body).lineLimit(1...20).focused($isFocused)
+            Field("Idea", text: $text, axis: .vertical).keepsText(text, when: isFocused).textFieldStyle(.plain).font(Theme.body).lineLimit(1...20).focused($isFocused).takesParagraphs(formats: true)
                 .padding(8).background(Theme.raised, in: .rect(cornerRadius: 8))
                 .onSubmit(save).onExitCommand { model.unsaved[key] = nil; isEditing = false; isFocused = false }
                 .onChange(of: isFocused) { if !isFocused, isSettled, !Keyboard.isLent { save() } }
@@ -139,7 +139,13 @@ struct IdeaRow: View {
         } else if !idea.body.isEmpty {
             let preview = idea.body.rowPreview
             let isLong = preview.count > 420 || preview.count(where: \.isNewline) > 6
-            Text(Self.linked(isOpen ? idea.body : preview)).font(Theme.body).lineSpacing(2.5).lineLimit(isOpen || !isLong ? nil : 6)
+            Group {
+                if Markdown.isPlain(preview) { Text(Self.linked(isOpen ? idea.body : preview)).font(Theme.body).lineSpacing(2.5).lineLimit(isOpen || !isLong ? nil : 6) }
+                else {
+                    let lines = isOpen ? idea.body : isLong ? preview.split(separator: "\n", maxSplits: 6, omittingEmptySubsequences: false).prefix(6).joined(separator: "\n").cut(to: 420) : preview
+                    FormattedText(text: lines, copy: model.copy) { box in _ = Self.keep(Markdown.tick(box, in: idea.body), idea, model) }
+                }
+            }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
                 .onTapGesture(perform: edit)
@@ -199,13 +205,19 @@ struct IdeaRow: View {
         return model.store.editIdea(idea.id, body: clean)
     }
 
+    static func addresses(in text: String) -> [(range: Range<String.Index>, url: URL)] {
+        guard text.contains("://") || text.contains("www."), let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return [] }
+        return detector.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
+            guard let url = match.url, Fetcher.webLink(url.absoluteString) != nil, let range = Range(match.range, in: text) else { return nil }
+            return (range, url)
+        }
+    }
+
     /// Makes web addresses clickable.
     static func linked(_ text: String) -> AttributedString {
         var result = AttributedString(text)
-        guard text.contains("://") || text.contains("www."), let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return result }
-        for match in detector.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
-            guard let url = match.url, Fetcher.webLink(url.absoluteString) != nil, let range = Range(match.range, in: text),
-                  let start = AttributedString.Index(range.lowerBound, within: result), let end = AttributedString.Index(range.upperBound, within: result) else { continue }
+        for (range, url) in addresses(in: text) {
+            guard let start = AttributedString.Index(range.lowerBound, within: result), let end = AttributedString.Index(range.upperBound, within: result) else { continue }
             result[start..<end].link = url
             result[start..<end].underlineStyle = .single
         }

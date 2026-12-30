@@ -387,49 +387,11 @@ struct AnswerText: View {
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
                 // The preview may end inside a code block. Only offer to copy a complete block.
                 let complete = isOpen || preview == text || index < blocks.count - 1
-                Part(block: block, complete: complete, copy: copy).equatable()
+                TextPart(block: block, complete: complete, copy: copy).equatable()
             }
             if preview != text {
                 Button(isOpen ? "Show less" : "Show all") { isOpen.toggle() }.buttonStyle(.plain).font(Theme.smallStrong)
             }
         }
-    }
-
-    private struct Part: View, Equatable {
-        let block: Markdown.Block
-        let complete: Bool
-        let copy: (String) -> Void
-        nonisolated static func == (a: Part, b: Part) -> Bool { a.block == b.block && a.complete == b.complete }
-
-        var body: some View {
-            switch block {
-            case .text(let text): words(text)
-            case .heading(let text): words(text).fontWeight(.semibold).padding(.top, 3)
-            case .quote(let text): words(text).foregroundStyle(Theme.ink2).padding(.leading, 10).overlay(alignment: .leading) { Capsule().fill(Theme.line).frame(width: 2.5) }
-            case .rule: Rectangle().fill(Theme.line).frame(height: 1).padding(.vertical, 3)
-            case .item(let marker, let depth, let text):
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(marker).monospacedDigit().foregroundStyle(Theme.ink3).frame(minWidth: 12, alignment: .trailing)
-                    words(text)
-                }
-                .font(.system(size: 13)).padding(.leading, CGFloat(depth) * 14)
-            case .code(let code):
-                ScrollView(.horizontal) { Text(code).font(.system(size: 11.5, design: .monospaced)).lineSpacing(1.5).textSelection(.enabled).fixedSize().padding(.leading, 10).padding(.trailing, 32).padding(.vertical, 8) }
-                    .scrollIndicators(.never)
-                    .background(Theme.raised, in: .rect(cornerRadius: 8)).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line))
-                    .overlay(alignment: .topTrailing) {
-                        if complete { IconButton(symbol: "doc.on.doc", name: "Copy this code", tint: Theme.ink3, size: 22) { copy(code) }.background(Theme.raised, in: .circle).padding(3) }
-                    }
-            case .table(let rows):
-                Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 5) {
-                    ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
-                        GridRow { ForEach(Array(row.enumerated()), id: \.offset) { _, cell in words(cell).fontWeight(i == 0 ? .semibold : .regular) } }
-                    }
-                }
-                .font(.system(size: 12))
-            }
-        }
-
-        private func words(_ text: String) -> some View { Text(Markdown.inline(text)).font(.system(size: 13)).lineSpacing(2).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) }
     }
 }

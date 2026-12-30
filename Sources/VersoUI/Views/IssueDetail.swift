@@ -162,7 +162,7 @@ struct IssueDetail: View {
     private var comments: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Notes and history").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.ink2)
-            Field("Write a note…", text: draft(\.noteDrafts), axis: .vertical).textFieldStyle(.plain).lineLimit(1...6)
+            Field("Write a note…", text: draft(\.noteDrafts), axis: .vertical).textFieldStyle(.plain).lineLimit(1...6).takesParagraphs(formats: true)
                 .padding(9).background(Theme.raised, in: .rect(cornerRadius: 8)).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line))
                 .onSubmit { if model.store.comment(on: issue.id, model.noteDrafts[issue.id] ?? "") { model.sent(draft(\.noteDrafts)); reload() } }
             if hasEarlier {
@@ -170,7 +170,10 @@ struct IssueDetail: View {
             }
             ForEach(activity.reversed()) { entry in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(entry.body).font(entry.kind == .comment ? Theme.body : Theme.small).foregroundStyle(entry.kind == .comment ? Theme.ink : Theme.ink2).textSelection(.enabled)
+                    Group {
+                        if entry.kind == .comment, !Markdown.isPlain(entry.body) { FormattedText(text: entry.body, copy: model.copy) }
+                        else { Text(entry.body).font(entry.kind == .comment ? Theme.body : Theme.small).foregroundStyle(entry.kind == .comment ? Theme.ink : Theme.ink2).textSelection(.enabled) }
+                    }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Text(entry.createdAt, format: .dateTime.day().month(.abbreviated).hour().minute()).font(Theme.small).foregroundStyle(Theme.ink3)
                 }

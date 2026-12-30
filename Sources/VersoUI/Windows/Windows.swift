@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import VersoCore
 
 /// The first press in Finder might be the start of a drop on Settings, so only its release counts as a click.
 struct OutsideClick {
@@ -275,16 +276,29 @@ class FloatingPanel: NSPanel {
     /// Backspace in an empty field.
     var onBack: (() -> Bool)?
     /// The field for paragraphs that has the keyboard here. See `takesParagraphs`.
-    weak var paragraphs: NSView?
+    weak var paragraphs: (any ParagraphField)?
     /// AppKit only knows ⌥Return for a new line, and ends every field with the others, however tall it is.
     private func startsLine(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, event.keyCode == 36 || event.keyCode == 76, paragraphs != nil, let field = firstResponder as? NSTextView, !field.hasMarkedText(),
-              [.shift, .command].contains(event.modifierFlags.intersection([.command, .control, .option, .shift])) else { return false }
-        field.insertNewlineIgnoringFieldEditor(nil)
+              ([.shift] + (paragraphs?.withCommand == true ? [.command] : [])).contains(event.modifierFlags.intersection([.command, .control, .option, .shift])) else { return false }
+        if paragraphs?.formats == true { apply(Formatting.newLine(field.string, field.selectedRange()), to: field) } else { field.insertNewlineIgnoringFieldEditor(nil) }
         return true
     }
+    private func formats(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, paragraphs?.formats == true, firstResponder is NSTextView, let kind = Formatting(event) else { return false }
+        if !event.isARepeat { format(kind) }
+        return true
+    }
+    func format(_ kind: Formatting) {
+        if let field = firstResponder as? NSTextView, !field.hasMarkedText() { apply(kind.change(field.string, field.selectedRange()), to: field) }
+    }
+    /// As if it had been typed, so that ⌘Z takes it back.
+    private func apply(_ change: Formatting.Change, to field: NSTextView) {
+        if change.range.length > 0 || !change.words.isEmpty { field.insertText(change.words, replacementRange: change.range) }
+        field.setSelectedRange(change.selection)
+    }
     // With ⌘ it is offered here first.
-    override func performKeyEquivalent(with event: NSEvent) -> Bool { startsLine(event) || super.performKeyEquivalent(with: event) }
+    override func performKeyEquivalent(with event: NSEvent) -> Bool { startsLine(event) || formats(event) || super.performKeyEquivalent(with: event) }
     /// A Return that is still held down counts once.
     var takesHeldReturn = true
     var onResignKey: (() -> Void)?
@@ -309,7 +323,7 @@ class FloatingPanel: NSPanel {
            onArrow?(event.keyCode == 125 ? 1 : -1) == true { return }
         if event.type == .keyDown, event.keyCode == 51, event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
            let field = firstResponder as? NSTextView, field.string.isEmpty, onBack?() == true { return }
-        if startsLine(event) { return }
+        if startsLine(event) || formats(event) { return }
         if event.type == .flagsChanged { onCommand?(event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command) }
         if !takesHeldReturn, event.type == .keyDown, event.isARepeat, event.keyCode == 36 || event.keyCode == 76 { return }
         if let onTab, event.type == .keyDown, event.keyCode == 48, (firstResponder as? NSTextView)?.hasMarkedText() != true, event.modifierFlags.isDisjoint(with: [.command, .control, .option]) {

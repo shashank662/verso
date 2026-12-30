@@ -90,7 +90,7 @@ struct ReminderRow: View {
             VStack(alignment: .leading, spacing: 5) {
                 if isOpen { editor } else {
                     Text(reminder.title.rowPreview).font(Theme.body).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
-                    if !reminder.notes.isEmpty { Text(reminder.notes.rowPreview).font(.system(size: 12.5)).foregroundStyle(Theme.ink2).lineLimit(2) }
+                    if !reminder.notes.isEmpty { Text(reminder.notes.rowPreview.withoutMarks).font(.system(size: 12.5)).foregroundStyle(Theme.ink2).lineLimit(2) }
                 }
                 FlowLayout(spacing: 6) {
                     if !isOpen, let label = dueLabel { Text(label).foregroundStyle(isLate ? Theme.late : Theme.ink2) }
