@@ -3,12 +3,13 @@ import SwiftUI
 
 /// Where birthdays come from, whose calendar is whose, and when Verso may speak up about each.
 struct CalendarRows: View {
+    static let settings = ["Your calendars", "Birthdays and anniversaries", "Before an event", "Work", "On days off"] + DaysOffRows.settings
     let model: AppModel
 
     var body: some View {
         @Bindable var desk = model.calendars
-        VStack(alignment: .leading, spacing: 12) {
-            switch desk.access {
+        SettingStack {
+            Group { switch desk.access {
             case .unasked:
                 SettingRow(title: "Birthdays and anniversaries", note: "Allow full access to see events and hear about birthdays and anniversaries.") {
                     Button(desk.isAsking ? "Waiting for you…" : "Connect calendars", action: model.connectCalendars).buttonStyle(QuietButtonStyle()).disabled(desk.isAsking)
@@ -21,12 +22,12 @@ struct CalendarRows: View {
                 if desk.accounts.isEmpty { Hint(text: "There are no calendars on this Mac yet. Add an account, and they show up here by themselves.") }
                 CalendarAccounts(model: model)
                 AddGoogleAccount()
-            }
+            } }
+            .setting("Your calendars")
             // Private mail waits for the end of work as well, whether or not there are calendars.
-            let hasCalendars = desk.access == .full && !desk.accounts.isEmpty
             WorkHours(model: model)
-            DaysOffRows(model: model)
-            if hasCalendars { HowEarly(model: model) }
+            DaysOffRows(model: model).setting(DaysOffRows.settings)
+            if model.hasCalendars { HowEarly(model: model) }
         }
         // Somebody may just have been to System Settings. This page outlives the window for a while, so it looks each time that opens.
         .task(id: model.isOpen) { if model.isOpen { await desk.look() } }
@@ -122,6 +123,7 @@ struct WorkHours: View {
                     .accessibilityLabel(calendar.standaloneWeekdaySymbols[day - 1])
             }
         }
+        .setting("Work")
         SettingRow(title: "On days off", note: "The earliest time for personal alerts.") { DayTime(name: "Days off start", minutes: $prefs.calendarChoices.free, calendar: model.calendar) }
     }
 }
@@ -139,7 +141,8 @@ private struct HowEarly: View {
                 ForEach([(0, "On the day"), (1, "Also the day before"), (7, "Also a week before")], id: \.0) { ahead, title in FilterChip(title: title, isOn: choices.ahead == ahead) { prefs.calendarChoices.ahead = ahead } }
             }
         }
-        if choices.accounts.values.contains(where: { $0.profile != nil && $0.saysEverything }) {
+        .setting("Birthdays and anniversaries")
+        if model.saysEvents {
             SettingRow(title: "Before an event") {
                 ForEach([5, 10, 15, 30], id: \.self) { minutes in FilterChip(title: "\(minutes) min", isOn: choices.lead == minutes) { prefs.calendarChoices.lead = minutes } }
             }

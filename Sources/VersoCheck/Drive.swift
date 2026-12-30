@@ -72,6 +72,7 @@ enum Drive {
             ("mac", mac),
             ("search", search),
             ("settings", settings),
+            ("finding", finding),
             ("encryption", encryption),
             ("backups", backups),
             ("sliders", sliders),

@@ -19,6 +19,8 @@ enum Pose: String, CaseIterable, Identifiable, Sendable {
     static let moves: [Pose] = [.strike, .finisher, .bug, .squash, .guarding, .cleared]
     static let alerts: [Pose] = [.news, .good, .trouble]
     static let watches: [Pose] = [.price, .site, .page, .json, .feed, .mail, .gitlab, .meeting, .command, .file, .hook]
+    /// Everything that has a place under Animations in Settings.
+    static let slots = everyday + moves + alerts + watches
     static let festive: [Pose] = [.christmas, .newyear, .sankranti, .flag, .holi, .rakhi, .ganesh, .dussehra, .diwali, .eid]
 
     var restKey: String { rawValue + ".rest" }

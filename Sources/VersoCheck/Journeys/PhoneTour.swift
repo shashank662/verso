@@ -185,6 +185,11 @@ extension Drive {
         let key = phone.key
         expect(key.count == 64 && key.allSatisfy(\.isHexDigit), "it is one that Verso has made")
         expect(isInSight(hands, "Connect and send a test") && isInSight(hands, "Nothing can be sent while this Mac sleeps."), "all of it fits into the smallest window")
+        expect(hands.find("Search settings", role: "AXTextField") == nil, "which takes the search field out of the way")
+        await hands.key("f", code: 3, .command)
+        await hands.type("sound")
+        await eventually("until somebody asks for it") { model.settingsText == "sound" && hands.find("Search settings", role: "AXTextField") != nil && hands.find("Sound", role: "AXCheckBox") != nil }
+        await hands.escape()
 
         model.showsSettings = false
         expect(model.toast == nil, "the copy message stays on its page")

@@ -878,6 +878,21 @@ enum Keyboard {
         return false
     }
 
+    /// While a window opens, macOS gives the keyboard to its first field, whatever that is. This sets it right a few times until it
+    /// stays, which `step` says by returning true. The first click or keystroke ends our say in where the keyboard goes.
+    static func settle(_ step: () -> Bool) async {
+        var hasChosen = false
+        let input = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .keyDown]) { event in
+            MainActor.assumeIsolated { hasChosen = true }
+            return event
+        }
+        defer { if let input { NSEvent.removeMonitor(input) } }
+        for _ in 0..<8 {
+            guard !Task.isCancelled, !hasChosen, !step() else { return }
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+    }
+
     /// Takes the keyboard away from every field, so that nothing is typed into by accident.
     static func rest() { for window in NSApp.windows where ((window as? FloatingPanel)?.isOpen ?? window.isVisible) && window.firstResponder is NSTextView { window.makeFirstResponder(nil) } }
 }
