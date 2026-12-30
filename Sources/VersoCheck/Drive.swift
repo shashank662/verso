@@ -889,7 +889,7 @@ enum Drive {
         await eventually("Verso can say the alerts itself") { prefs.usesBubble }
         expect(hands.find("macOS", role: "AXButton")?.label == "macOS", "the same choice as in First steps")
         if let field = hands.things().first(where: { $0.role == "AXButton" && $0.label.hasSuffix("⌘N") }) {
-            await hands.click(field.frame)
+            await hands.click(field.label, role: "AXButton")    // scrolls there first
             await pause(150)
             await hands.key("k", code: 40)    // no modifier: must be refused
             expect(prefs.shortcuts["capture"]?.keyCode == 45, "a plain letter can’t become a shortcut")

@@ -109,6 +109,7 @@ extension Drive {
         guard let toggle = await hands.waitFor("Sessions on this Mac", role: "AXCheckBox") else { return expect(false, "there is a switch in Settings") }
         hands.scroll(to: toggle.frame)
         await pause(200)
+        if let folder = ProcessInfo.processInfo.environment["VERSO_SNAPS"] { Shell2.shoot(panel, "\(folder)/sessions-settings.png") }
         await hands.click("Sessions on this Mac", role: "AXCheckBox")
         await eventually("which forgets them all") { !controller.prefs.findsSessions && desk.all.isEmpty && !desk.isShown }
         line.holdsSessions = false
