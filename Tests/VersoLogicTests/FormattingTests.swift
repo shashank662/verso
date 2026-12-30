@@ -22,7 +22,7 @@ struct FormattingTests {
         (.bold, "a |b", "a **|**b"), (.bold, "a **|**", "a |"), (.bold, "a **b|**", "a **b**|"), (.underline, "|a|", "__|a|__"), (.strike, "|a|", "~~|a|~~"), (.code, "run |ls -l| here", "run `|ls -l|` here"),
         (.bold, "|one\n\n two|", "|**one**\n\n **two**|"), (.bold, "👩‍👩‍👧 |ça|", "👩‍👩‍👧 **|ça|**"), (.italic, "|", "*|*"),
         (.code, "|a\nb|", "```\n|a\nb|\n```"), (.codeBlock, "see: |", "see: \n```\n|\n```"), (.codeBlock, "|let a|", "```\n|let a|\n```"), (.codeBlock, "a\n|b|\nc", "a\n```\n|b|\n```\nc"),
-        (.bold, "|- a|", "|- **a**|"), (.bold, "|**a** and **b**|", "|**a and b**|"), (.codeBlock, "```\n|a|\n```", "|a|"), (.bold, "|def f(**kwargs)|", "**|def f(**kwargs)|**"), (.bold, "|2**3 is 8|", "**|2**3 is 8|**"), (.underline, "|__init__.py|", "__|__init__.py|__"), (.italic, "|*a* and *b*|", "|*a and b*|"), (.italic, "**very |important|**", "**very *|important|***"),
+        (.bold, "|- a|", "|- **a**|"), (.bold, "|**a** and **b**|", "|**a and b**|"), (.codeBlock, "```\n|a|\n```", "|a|"), (.italic, "30*|20|*10", "30**|20|**10"), (.bold, "|def f(**kwargs)|", "**|def f(**kwargs)|**"), (.bold, "|2**3 is 8|", "**|2**3 is 8|**"), (.underline, "|__init__.py|", "__|__init__.py|__"), (.italic, "|*a* and *b*|", "|*a and b*|"), (.italic, "**very |important|**", "**very *|important|***"),
         (.italic, "**very *|important|***", "**very |important|**"), (.code, "|`a` and `b`|", "|`a and b`|"), (.bold, "|one\r\ntwo|", "|**one**\r\n**two**|"), (.link, "see |this| one", "see [this](|) one"), (.link, "|", "[|]()"),
     ])
     func aroundWords(_ kind: Formatting, _ before: String, _ result: String) { #expect(after(kind, before) == result, "\(after(kind, before).debugDescription)") }
@@ -77,7 +77,7 @@ struct FormattingTests {
         "2*3*4 = 24", "30*20*10 cm", "Wifi: ab*12*cd", "s****k@g****.com", "src/__init__.py", "__init__.py", "~5min~10min", "~~5 or so", "> 500 orders", ">500", "* * * * *", "https://x.com/__utm__/page",
         "https://x.com/a_b_c?d=*e*", "a_b_c and _x", "C:\\*.*", "^\\d+\\.\\d+$", "arr[0](x)", "[a](b)", "[x](file:///System/Applications/Calculator.app)", "f(*args, **kwargs)", "rating: ****", "p@ss*w*rd", "5 * 4 * 3",
         "₹1,200 - ₹900", "+91 98765 43210", "-- Anna", "—", "#home #work", "10:30 - 11:00", "1.5 kg", "2026.", "a ~ b ~ c", "`", "``", "*", "**", "* ", "- ", "1. ", ">", "_", "日本*語", "x = a[1] * b[2] * c", "/* note */", "**/*.swift", "?a=1&b=*",
-        "COUNT(*) or SUM(*)", "find . -name '*foo*'", "\".*error.*\"", "split by '_' and join by '_'", "Time: __:__", "if __name__ == '__main__':", "don`t and won`t", "* * * * * /bin/backup", "********", "___", "***", "1) ", "3. 14", "snake_case_name", "MY_CONST_*", "a|b|c", "|x|", "| a | b |", "=====", "#5", "\u{A0}hello",
+        "COUNT(*) or SUM(*)", "src/**/test/**", "-- ", "a/**/*.js b/**/*.ts", "find . -name '*foo*'", "\".*error.*\"", "split by '_' and join by '_'", "Time: __:__", "if __name__ == '__main__':", "don`t and won`t", "* * * * * /bin/backup", "********", "___", "***", "1) ", "3. 14", "snake_case_name", "MY_CONST_*", "a|b|c", "|x|", "| a | b |", "=====", "#5", "\u{A0}hello",
     ])
     func oldNotesStay(_ text: String) { #expect(NoteText.isPlain(text), "\(NoteText.blocks(text)) \(NoteText.plain(text))"); #expect(String(NoteText.words(text).characters) == text) }
 

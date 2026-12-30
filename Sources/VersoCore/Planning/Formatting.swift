@@ -74,7 +74,9 @@ public enum Formatting: String, CaseIterable, Sendable {
             func place(_ i: Int) -> Int { line.location + String(words.prefix(i)).utf16.count }
             if place(pair.open.upperBound) == picked.location, place(pair.close.lowerBound) == NSMaxRange(picked) { return unwrapped(all, picked, size) }
         }
-        if NoteText.pairs(chosen).isEmpty, isMarked(count(from: picked.location - 1, -1)), isMarked(count(from: NSMaxRange(picked), 1)) { return unwrapped(all, picked, size) }
+        // Marks that are only not shown because something is wrong with them. In `30*20*10` they are none.
+        func isWord(_ i: Int) -> Bool { i >= 0 && i < all.length && (UnicodeScalar(all.character(at: i)).map { $0.properties.isAlphabetic || $0.properties.numericType != nil } ?? false) }
+        if NoteText.pairs(chosen).isEmpty, isMarked(count(from: picked.location - 1, -1)), isMarked(count(from: NSMaxRange(picked), 1)), !isWord(picked.location - size - 1), !isWord(NSMaxRange(picked) + size) { return unwrapped(all, picked, size) }
         // Marks only count next to a letter, and only within a line.
         var result = ""
         for line in chosen.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {

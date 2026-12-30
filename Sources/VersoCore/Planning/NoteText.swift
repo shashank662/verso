@@ -30,7 +30,7 @@ public enum NoteText {
             guard "`~#-*_+•>|".contains(first) || first.isNumber else { paragraph.append(line); continue }
             if let fence = fence(bare) { close(); code = (fence, front.count, []); continue }
             if let heading = bare.wholeMatch(of: /(?:#{1,6}) +(\S.*)/) { close(); blocks.append(.heading(String(heading.1))); continue }
-            if bare.count >= 3, bare.trimmingCharacters(in: .whitespaces).allSatisfy({ $0 == "-" }) { close(); blocks.append(.rule); continue }
+            if bare.hasPrefix("---"), bare.allSatisfy({ $0 == "-" || $0.isWhitespace }) { close(); blocks.append(.rule); continue }
             // "> 500 orders" is a number of orders, unless it goes on with a quote.
             if let quote = bare.wholeMatch(of: /> +(\S.*)/), !(quote.1.first?.isNumber ?? false) || paragraph.isEmpty && isQuote(blocks.last) && lines[i - 1].drop(while: \.isWhitespace).hasPrefix(">") {
                 close()
@@ -160,14 +160,14 @@ public enum NoteText {
 
         private func opens(_ mark: String, _ i: Int, in range: Range<Int>) -> Bool {
             let sign = mark.first!, next = i + mark.count
-            guard next < range.upperBound, !isEmpty(next), !")]},.;:!?".contains(letters[next]) else { return false }
+            guard next < range.upperBound, !isEmpty(next), !")]},.;:!?/".contains(letters[next]) else { return false }
             // Three together can be two that begin at the same place.
             if letters[next] == sign { return mark.count < 3 && sign == "*" && run(i).clamped(to: range).count == 3 && run(i).clamped(to: range).lowerBound == i }
             return i == range.lowerBound || letters[i - 1] != sign && !joins(i - 1, mark) && !isQuoted(i - 1, mark) && !(mark.count == 1 && letters[i - 1] == ".")
         }
         private func ends(_ mark: String, _ i: Int, from: Int, to limit: Int) -> Bool {
             let sign = mark.first!, next = i + mark.count
-            guard has(mark, i), next <= limit, i > from, !isEmpty(i - 1), !"([{".contains(letters[i - 1]) else { return false }
+            guard has(mark, i), next <= limit, i > from, !isEmpty(i - 1), !"([{/".contains(letters[i - 1]) else { return false }
             // Or end there: the outer one takes what is left.
             if letters[i - 1] == sign { let run = run(i); guard mark.count < 3, sign == "*", run.count == 3, next == min(run.upperBound, limit) else { return false } }
             guard letters[from..<i].contains(where: { $0.isLetter || $0.isNumber || !$0.isASCII }) else { return false }
