@@ -882,7 +882,10 @@ public final class Controller {
 
     // MARK: The icon
 
+    /// A smaller Mac than the one the test runs on.
+    var screenForTests: (frame: CGRect, visible: CGRect)?
     private var screens: [(id: String, frame: CGRect, visible: CGRect)] {
+        if let screenForTests { return [("test", screenForTests.frame, screenForTests.visible)] }
         // The main screen first, since that is where the icon goes when its own display is gone.
         let main = NSScreen.screens.first
         return ([main].compactMap { $0 } + NSScreen.screens.filter { $0 != main }).map { (Placement.id(of: $0), $0.frame, $0.visibleFrame) }
@@ -1133,7 +1136,7 @@ public final class Controller {
 
     // MARK: The panel
 
-    private var visibleArea: CGRect { (iconWindow.screen ?? NSScreen.main)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900) }
+    private var visibleArea: CGRect { screenForTests?.visible ?? (iconWindow.screen ?? NSScreen.main)?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900) }
 
     func togglePanel() { panel?.isOpen == true ? closePanel() : showPanel() }
 
@@ -1330,7 +1333,7 @@ public final class Controller {
 
     /// Everything about one item, where quick capture is otherwise. It is saved while somebody types, so it can stay open for as long
     /// as they look something up in another app, and can go at any time.
-    private func showCard(_ target: Doing.Target, isNew: Bool) {
+    func showCard(_ target: Doing.Target, isNew: Bool) {
         model.endCard()
         guard model.openCard(target, isNew: isNew), let card = model.card else { return }
         resumeIfNeeded()

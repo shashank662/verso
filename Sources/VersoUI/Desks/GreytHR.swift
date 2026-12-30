@@ -295,7 +295,8 @@ enum PortalProblem: Error {
 
     private func show(_ configuration: WKWebViewConfiguration) -> WKWebView {
         configuration.applicationNameForUserAgent = Self.safari
-        let view = WKWebView(frame: .init(x: 0, y: 0, width: 620, height: 620), configuration: configuration)
+        // With room for its title bar, also on a small display.
+        let view = WKWebView(frame: .init(x: 0, y: 0, width: 620, height: min(620, (NSScreen.main?.visibleFrame.height ?? 700) - 60)), configuration: configuration)
         view.navigationDelegate = self; view.uiDelegate = self
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = "Sign in to greytHR"

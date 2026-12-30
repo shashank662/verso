@@ -73,6 +73,7 @@ enum Drive {
             ("due", due),
             ("cards", cards),
             ("mac", mac),
+            ("small", small),
             ("search", search),
             ("settings", settings),
             ("finding", finding),
