@@ -63,7 +63,7 @@ private struct SettingsResults: View {
     let languages: [Locale]
 
     var body: some View {
-        if let found = model.settingsFound {
+        if let found = model.settingsFound?.now(in: model) {
             if found.isEmpty { EmptyNote(title: "Nothing found", text: "Try another word, such as “\(SettingsList.example)”.") }
             else { SettingsView(model: model, languages: languages, found: found) }
         }
@@ -75,6 +75,8 @@ private struct SettingsResults: View {
 /// The settings of one section that fit what was typed.
 struct FoundPart: Equatable {
     let title: String, ranks: [String: Int]
+    /// How many settings a feature that is off would bring.
+    var offers: [Feature: Int] = [:]
 }
 
 /// Written out instead of `@Entry`, whose plug-in only comes with Xcode.

@@ -151,6 +151,18 @@ extension Drive {
         await eventually("other keys still become one") { prefs.shortcuts["capture"]?.keyCode == 40 }
         prefs.shortcuts = keys
 
+        // Something that switches itself off
+        let safe = FileManager.default.temporaryDirectory.appending(path: "verso-safe-\(UUID())", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: safe, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: safe) }
+        expect(model.backups.turnOn(RecoveryCode.new(), in: safe), "(backups are on)")
+        await model.backups.settle()
+        await write("turn off backups stop")
+        await hands.click("Turn off…", role: "AXButton")
+        await hands.click("Turn off", role: "AXButton")
+        await eventually("backups can be turned off among the results") { !model.backups.isOn }
+        await eventually("which doesn’t leave an empty page") { sees("Back up everything") }
+
         // Off to a page in the browser, and back after a while
         var opened = 0
         model.phone.browse = { _ in opened += 1 }

@@ -39,7 +39,7 @@ struct FeatureRows: View {
     private func detail(_ feature: Feature) -> String {
         if let reason = model.reasonToKeep(feature) { return reason }
         // Somebody looks for a setting that comes with this page.
-        if part != nil, !model.prefs.isOn(feature), let count = model.settingsFound?.offers[feature] {
+        if !model.prefs.isOn(feature), let count = part?.offers[feature] {
             return "Off. Turn on to see \(count) \(count == 1 ? "setting" : "settings")."
         }
         if feature == .ask, model.prefs.isOn(.ask), model.ask.assistants.isEmpty { return "Install an assistant to see this tab." }

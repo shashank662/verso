@@ -214,6 +214,7 @@ enum SettingsList {
 /// What fits the words that were typed. It is worked out when they change and not when a setting does, so what somebody switches
 /// on or off there stays where it is.
 struct SettingsFound: Equatable {
+    private(set) var text = ""
     /// How well each setting fits, by the title of its section and its own. The lower the number, the better.
     private(set) var ranks: [String: [String: Int]] = [:]
     /// Features that are off, and how many settings each of them would bring.
@@ -224,6 +225,7 @@ struct SettingsFound: Equatable {
     @MainActor
     init?(_ text: String, in model: AppModel) {
         guard let hits = SettingsList.search.find(text) else { return nil }
+        self.text = text
         var missing: [Feature: (titles: Set<String>, rank: Int)] = [:], seen: Set<String> = []
         for i in hits.keys.sorted() {
             let (part, entry) = SettingsList.all[i], rank = hits[i] ?? 0
@@ -246,6 +248,18 @@ struct SettingsFound: Equatable {
             add(page.title, to: features, wanted.rank)
             isEmpty = false
         }
+    }
+
+    /// The same words once more, after something was switched. What was there keeps its place, and what has to be chosen first again
+    /// joins it, so that nobody who switches something off here is left with an empty page.
+    @MainActor
+    func now(in model: AppModel) -> SettingsFound {
+        guard var now = SettingsFound(text, in: model) else { return self }
+        // A switch that was offered stays under the pointer, whatever came of it.
+        now.isEmpty = now.isEmpty && offers.isEmpty
+        now.offers.merge(offers) { new, _ in new }
+        now.ranks.merge(ranks) { new, old in new.merging(old, uniquingKeysWith: min) }
+        return now
     }
 
     /// All there is, for the tests.
