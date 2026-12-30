@@ -1226,6 +1226,7 @@ public final class Controller {
         (page.sizingOptions, header.sizingOptions) = ([], [])
         window.fill(with: page, corner: 16, header: header, top: PanelHeader.height)
         window.onCancel = { [weak self] in self?.escape() }
+        window.onCommand = { [weak model] in model?.holdsCommand($0) }
         window.onArrow = { [weak model] step in
             guard let model, model.tab == .notebook, !model.showsSettings, !model.isSearching else { return false }
             let desk = model.notebook
@@ -1268,6 +1269,7 @@ public final class Controller {
         model.confirming = nil
         prefs.flush()
         model.isOpen = false
+        model.holdsCommand(false)
         panel.leave()
         clock?.invalidate(); clock = nil
         if let outsideClicks { NSEvent.removeMonitor(outsideClicks) }

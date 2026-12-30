@@ -80,7 +80,7 @@ struct PanelRoot: View {
     private var shortcuts: some View {
         ZStack {
             ForEach(Array(model.tabs.enumerated()), id: \.element) { i, tab in
-                Button("") { model.show(tab) }.keyboardShortcut(KeyEquivalent(Character(String(i + 1))), modifiers: .command)
+                Button("") { model.press(tab) }.keyboardShortcut(KeyEquivalent(Character(String(i + 1))), modifiers: .command)
             }
             Button("") { if model.showsSettings { model.settingsFocus += 1 } else { model.isSearching = true } }.keyboardShortcut("f", modifiers: .command)
             Button("") { model.isSearching = false; model.showsSettings.toggle() }.keyboardShortcut(",", modifiers: .command)

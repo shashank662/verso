@@ -389,6 +389,58 @@ public final class AppModel {
         focusRequest += 1
     }
 
+    // MARK: Without a pointer
+
+    /// Whether ⌘ is held down, so that the pages show their keys.
+    private(set) var showsKeys = false
+    @ObservationIgnored private var keysSoon: Task<Void, Never>?
+
+    /// Not at once, or they would flash with every ⌘C.
+    func holdsCommand(_ holds: Bool) {
+        keysSoon?.cancel()
+        guard holds else { if showsKeys { showsKeys = false }; return }
+        keysSoon = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            if !Task.isCancelled { self?.showsKeys = true }
+        }
+    }
+
+    /// The parts of the open page and which of them can be seen. Nothing while something else is in front of them.
+    private var parts: (all: [() -> Void], now: Int)? {
+        guard !showsSettings, !isSearching else { return nil }
+        switch tab {
+        case .notebook:
+            guard notebook.destination == nil, notebook.preview == nil else { return nil }
+            return ([false, true].map { books in { [notebook] in if notebook.finishEditing() { (notebook.inBooks, notebook.query) = (books, "") } } }, notebook.inBooks ? 1 : 0)
+        case .watch:
+            guard editingWatch == nil, notionList == nil, pins?.picking == nil else { return nil }
+            let pages: [WatchPage] = [.list, .alerts] + (prefs.watchesMac ? [.mac] : [])
+            return (pages.map { page in { [weak self] in self?.watchPage = page } }, pages.firstIndex(of: watchPage) ?? 0)
+        case .ask:
+            guard ask.open == nil, ask.offersSessions else { return nil }
+            return ([false, true].map { shown in { [ask] in ask.sessions.isShown = shown } }, ask.sessions.isShown ? 1 : 0)
+        default: return nil
+        }
+    }
+
+    /// The part that comes after the open one, and first again after the last.
+    var nextPart: Int? { parts.map { ($0.now + 1) % $0.all.count } }
+
+    /// ⌘ and a number. Once more on the open page goes on to its next part.
+    func press(_ tab: Tab) {
+        guard self.tab == tab, let parts else {
+            if self.tab == tab, tab == .ask, !showsSettings, !isSearching { ask.show(nil) }
+            return show(tab)
+        }
+        parts.all[(parts.now + 1) % parts.all.count]()
+    }
+
+    /// What to press for the next part of the open page, as long as ⌘ is held.
+    func key(forPart part: Int) -> String? {
+        guard showsKeys, nextPart == part, let i = tabs.firstIndex(of: tab) else { return nil }
+        return "⌘\(i + 1)"
+    }
+
     /// How many things are waiting: late reminders, and alerts and answers not looked at yet.
     var waiting: Int {
         (prefs.isOn(.reminders) ? store.reminders.count { $0.isLate(at: now, calendar: calendar) } : 0) + count(of: .watch) + (ask.isAvailable ? count(of: .ask) : 0)

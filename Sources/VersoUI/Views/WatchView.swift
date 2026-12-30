@@ -102,7 +102,7 @@ struct WatchHeader: View {
         var pages = [("Watching", model.store.watches.count, false), ("Alerts", unseen > 0 ? unseen : alerts.count, unseen > 0)]
         if hasMac { pages.append(("This Mac", 0, false)) }
         return HStack(spacing: 6) {
-            PageSwitch(pages: pages, selected: page == .list ? 0 : page == .alerts ? 1 : 2, side: fit == .wide ? 12 : 6) { page in
+            PageSwitch(pages: pages, selected: page == .list ? 0 : page == .alerts ? 1 : 2, side: fit == .wide ? 12 : 6, key: model.key) { page in
                 model.watchPage = page == 0 ? .list : page == 1 ? .alerts : .mac
                 if page == 0 { model.continueWatch() }
             }

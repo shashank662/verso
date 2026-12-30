@@ -130,6 +130,7 @@ struct PanelHeader: View {
                 ForEach(Array(order.enumerated()), id: \.element) { i, tab in
                     let isHeld = hold?.tab == tab
                     tabButton(tab, fit, fit.tabs[i])
+                        .overlay(alignment: .bottom) { if model.showsKeys { KeyHint(text: "⌘\(i + 1)").padding(.bottom, 2) } }
                         .background { if isHeld { Capsule().fill(Theme.hover).padding(.vertical, 13) } }
                         // Ahead of the button, which would otherwise keep the pointer to itself until it is let go.
                         .highPriorityGesture(DragGesture(minimumDistance: 5, coordinateSpace: .named("tabs")).onChanged { carry(tab, by: $0.translation.width, fit) }.onEnded { _ in drop() })

@@ -71,7 +71,8 @@ Choose what to keep in **Settings → Features** or during setup. Drag rows to o
 | `⌥Space` in any app | Add, edit, tick off, move, snooze, open or delete something by typing a few letters |
 | `⌃⌥⌘V` in any app | Start or stop a voice note |
 | `⌃⌥⌘A` in any app | Ask Claude, ChatGPT, Antigravity or T3 Code |
-| `⌘F`, and `⌘1` to `⌘8` in Verso | Search everything, and switch tabs. In Settings, `⌘F` finds a setting by what you want from it, such as `quiet` or `dark mode`. Drag a tab to put it somewhere else |
+| `⌘1` to `⌘8` in Verso | Switch pages. Hold `⌘` to see the numbers. The same number again goes on to the next part of a page, such as from the clipboard to your books |
+| `⌘F` in Verso | Search everything. In Settings, `⌘F` finds a setting by what you want from it, such as `quiet` or `dark mode`. Drag a tab to put it somewhere else |
 
 ### Typing is enough
 
