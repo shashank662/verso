@@ -87,14 +87,38 @@ final class SessionTests {
     /// Opened and closed again, or used for a command: nobody has asked anything.
     @Test func nothingWasAsked() throws {
         func slash(_ name: String, _ more: String = "") -> String { "<command-name>/\(name)</command-name>\n<command-message>\(name)</command-message>\n<command-args>\(more)</command-args>" }
-        for text in [slash("exit"), slash("clear"), slash("model", "opus"), "/exit", "/clear", "! ls", "!ls", "<bash-input>ls</bash-input>", "[Request interrupted by user]", "[Request interrupted by user for tool use]"] { try addClaude([user(text)]) }
+        for text in [slash("exit"), slash("clear"), slash("model", "opus"), "/exit", "/clear", "<bash-input>ls</bash-input>", "[Request interrupted by user]", "[Request interrupted by user for tool use]"] { try addClaude([user(text)]) }
         try addClaude([user(slash("exit")), json(["type": "last-prompt", "lastPrompt": "/exit"])])
         try addClaude([user("<bash-input>ls</bash-input>"), user("<bash-stdout>a</bash-stdout>"), json(["type": "last-prompt", "lastPrompt": "! ls"])])
         #expect(look().isEmpty, "\(look().map(\.title))")
-        try addClaude([user("[Request interrupted by user]"), user("! ls"), user("Go on with the fence"), answer()])
+        try addClaude([user("[Request interrupted by user]"), user("<bash-input>ls</bash-input>"), user("Go on with the fence"), answer()])
         try addClaude([user(slash("tidy-up")), answer()])
         try addClaude([user([["type": "image", "source": ["data": "AAAA"]]]), answer()])
         #expect(Set(look().map(\.title)) == ["Go on with the fence", "/tidy-up", SessionFiles.untitled], "\(look().map(\.title))")
+    }
+
+    /// Whatever somebody typed is a question, however it looks. Only the known commands of the tool, `!` and interruptions are not.
+    @Test func whateverIsTypedCounts() throws {
+        let report = "<bug-report>\nThe pond leaks\non the left\n</bug-report>"
+        let typed = [
+            report: "The pond leaks on the left", "!important is ignored in my css": "!important is ignored in my css", "<fix-this>now</fix-this>": "<fix-this>now</fix-this>",
+            "<command-name>/water</command-name>\n<command-args>the roses</command-args>": "/water the roses", "<pasted_content id=\"1\">\nlong\n</pasted_content>": SessionFiles.untitled, "[Pasted text #1 +9 lines]": SessionFiles.untitled,
+        ]
+        for text in typed.keys { try addClaude([user(text), answer()]) }
+        #expect(look().map(\.title).sorted() == typed.values.sorted(), "\(look().map(\.title))")
+        // The same in Codex, for one that it hasn't named
+        try addCodex([self.typed("<environment_context>\nx\n</environment_context>", report)])
+        #expect(look().filter { $0.assistant == .chatgpt }.map(\.title) == ["The pond leaks on the left"])
+    }
+
+    /// With a title and an answer there was something, even if nobody can tell what was typed.
+    @Test func oneWithATitleAndAnAnswerStays() throws {
+        let clear = user("<command-name>/clear</command-name>")
+        try addClaude([clear, answer(), json(["type": "custom-title", "customTitle": "By hand"])])
+        try addClaude([clear, answer(), json(["type": "ai-title", "aiTitle": "By the tool"])])
+        try addClaude([clear, json(["type": "custom-title", "customTitle": "Never used"])])
+        try addClaude([clear, answer()])
+        #expect(Set(look().map(\.title)) == ["By hand", "By the tool"], "\(look().map(\.title))")
     }
 
     @Test func whereItBegan() throws {
@@ -229,6 +253,34 @@ final class SessionTests {
         #expect(SessionFiles.words(String(repeating: "word ", count: 500_000)).count <= 160)
         #expect(SessionFiles.words(String(repeating: " ", count: 5000) + String(repeating: "<", count: 500_000)).count <= 160)
         #expect(SessionFiles.words("<system-reminder>" + String(repeating: "x <y ", count: 200_000) + "</system-reminder>Done") == "Done")
+    }
+
+    /// Counted in the time of the processor, so a busy Mac makes no difference.
+    @Test(arguments: [String(repeating: "<a-b>", count: 800_000), (0..<400_000).map { "<a-\($0)>" }.joined(), String(repeating: "<system-reminder>", count: 240_000), "why " + String(repeating: "<a-b>x</a-b>", count: 340_000)])
+    func manyTagsAreNoWork(_ text: String) {
+        func spent() -> Double { var time = timespec(); clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time); return Double(time.tv_sec) + Double(time.tv_nsec) / 1e9 }
+        let start = spent()
+        #expect(SessionFiles.words(text).count <= 160)
+        #expect(spent() - start < 1.5, "\(spent() - start) s")
+    }
+
+    /// Verso may end, or the lid close, in the middle of a file with many lines.
+    @Test func aFileCanBeLeftInTheMiddle() async throws {
+        try addClaude((0..<200).map { _ in json(["type": "system"]) })
+        let url = try #require(FileManager.default.enumerator(at: claude, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL }.first { $0.pathExtension == "jsonl" })
+        let files = files, size = try #require(url.resourceValues(forKeys: [.fileSizeKey]).fileSize), file = SessionFiles.File(url: url, modified: now, size: size)
+        func lines(_ read: @escaping @Sendable (@escaping () -> Void) -> Void) async -> Int {
+            await Task {
+                var count = 0
+                read {
+                    count += 1
+                    if count == 3 { withUnsafeCurrentTask { $0?.cancel() } }
+                }
+                return count
+            }.value
+        }
+        #expect(await lines { seen in files.begin(of: file) { _ in seen(); return true } } == 3)
+        #expect(await lines { seen in files.end(of: file) { _ in seen(); return (false, true) } } == 3)
     }
 
     // MARK: Opening
