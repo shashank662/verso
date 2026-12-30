@@ -22,18 +22,18 @@ extension MacMoment.Share {
 
     /// What is left of these, with all they have started since. An app that was opened again goes by the same name, but isn't among them.
     public func only(_ meant: Set<MacProcess.ID>) -> MacMoment.Share {
-        let byNumber = Dictionary(processes.map { ($0.process.pid, $0.process) }) { a, _ in a }
-        func isMeant(_ process: MacProcess) -> Bool {
-            var last = process, steps = 0
-            while !meant.contains(last.id) {
+        let known = Dictionary(processes.map { ($0.process.id, $0) }) { a, _ in a }, byNumber = Dictionary(processes.map { ($0.process.pid, $0) }) { a, _ in a }
+        func isMeant(_ part: MacMoment.Part) -> Bool {
+            var last = part, steps = 0
+            while !meant.contains(last.process.id) {
                 // macOS starts some helpers itself, for the app.
-                guard steps < 40, let next = byNumber[last.parent] ?? byNumber[last.responsible], next.pid != last.pid else { return false }
+                guard steps < 40, let next = last.starter.flatMap({ known[$0] }) ?? byNumber[last.process.responsible], next.process.id != last.process.id else { return false }
                 (last, steps) = (next, steps + 1)
             }
             return true
         }
         var rest = self
-        rest.processes = processes.filter { isMeant($0.process) }
+        rest.processes = processes.filter(isMeant)
         rest.count = rest.processes.count
         return rest
     }

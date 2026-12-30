@@ -206,15 +206,23 @@ struct MacTests {
         #expect(try starts([command(22, "/opt/claude", under: 1)]) == 2, "one that goes on without its tab ends as well, so it counts")
     }
 
-    @Test func onlyWhatWasMeant() {
+    @Test func onlyWhatWasMeant() throws {
         let app = "/Applications/Notes.app/Contents/"
-        func ids(_ all: [MacProcess], _ meant: [MacProcess]) -> [Int32] { share(.app("/Applications/Notes.app"), all).only(Set(meant.map(\.id))).processes.map(\.process.pid).sorted() }
+        func ids(_ all: [MacProcess], _ meant: [MacProcess], in name: String = "Notes") throws -> [Int32] {
+            let moment = try #require(MacMoment(reading(0, 0, all), reading(3, 1, all), home: home))
+            // As the page has it, after a few looks.
+            return try #require(MacMoment.joined([moment, moment], isNow: true)?.shares.first { $0.group.name == name }).only(Set(meant.map(\.id))).processes.map(\.process.pid).sorted()
+        }
         let old = MacProcess(pid: 500, path: app + "MacOS/Notes"), helper = MacProcess(pid: 501, parent: 1, path: app + "Helper", responsible: 500), new = MacProcess(pid: 700, started: 9, path: app + "MacOS/Notes")
-        #expect(ids([old, helper], [old]) == [500, 501], "its helper has come since, started by macOS")
-        #expect(ids([old, MacProcess(pid: 502, parent: 500, path: app + "Helper"), MacProcess(pid: 503, parent: 502, path: app + "Helper")], [old]) == [500, 502, 503])
-        #expect(ids([helper, new, MacProcess(pid: 701, parent: 700, path: app + "Helper", responsible: 700)], [old, helper]) == [501], "opened again, with an old helper left behind")
-        #expect(ids([new], [old]) == [])
-        #expect(ids([MacProcess(pid: 500, started: 9, path: app + "MacOS/Notes")], [old]) == [], "its number was given out again")
+        #expect(try ids([old, helper], [old]) == [500, 501], "its helper has come since, started by macOS")
+        #expect(try ids([old, MacProcess(pid: 502, parent: 500, path: app + "Helper"), MacProcess(pid: 503, parent: 502, path: app + "Helper")], [old]) == [500, 502, 503])
+        #expect(try ids([helper, new, MacProcess(pid: 701, parent: 700, path: app + "Helper", responsible: 700)], [old, helper]) == [501], "opened again, with an old helper left behind")
+        #expect(try ids([new], [old]) == [])
+        #expect(try ids([MacProcess(pid: 500, started: 9, path: app + "MacOS/Notes")], [old]) == [], "its number was given out again")
+        // `npm run dev` starts the real work through a shell, which belongs to the terminal.
+        let tab = command(11, "/bin/zsh", under: 10), npm = command(12, "/opt/node", under: 11), sh = command(13, "/bin/sh", under: 12), inner = command(44, "/opt/node", under: 13, started: 9)
+        let other = command(21, "/bin/zsh", under: 10), theirs = command(22, "/opt/node", under: 21, started: 9)
+        #expect(try ids([terminal, tab, npm, sh, inner, other, theirs], [npm], in: "Node · shop") == [12, 44], "started again since, but not the one in another tab")
     }
 
     @Test func whatHoldsSessionsCannotBeEnded() {

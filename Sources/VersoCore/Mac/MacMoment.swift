@@ -14,7 +14,11 @@ public struct MacMoment: Hashable, Sendable {
         public var id: String { group.id }
     }
     /// One process of a group. Only for right now, not for later.
-    public struct Part: Hashable, Sendable { public var process: MacProcess, cpu: Double }
+    public struct Part: Hashable, Sendable {
+        public var process: MacProcess, cpu: Double
+        /// The nearest one in the same group that has started it, also when a shell is in between, which belongs to the terminal.
+        public var starter: MacProcess.ID?
+    }
 
     public var from: Date, to: Date
     public var busy: Double
@@ -38,14 +42,13 @@ public struct MacMoment: Hashable, Sendable {
         var shares: [String: Share] = [:]
         func add(_ seconds: Double, to group: MacGroup) { shares[group.id, default: Share(group: group, cpu: 0, memory: 0)].cpu += seconds }
         let byNumber = Dictionary(processes.map { ($0.pid, $0) }) { a, b in a.isMine ? a : b }
-        /// Not from inside the same work, also when a shell is in between.
-        func starts(_ process: MacProcess, _ group: MacGroup) -> Bool {
+        func nearest(above process: MacProcess, in group: MacGroup) -> MacProcess.ID? {
             var last = process, steps = 0
             while steps < 40, let next = byNumber[last.parent], next.pid != last.pid {
-                if groups[next.id] == group { return false }
+                if groups[next.id] == group { return next.id }
                 (last, steps) = (next, steps + 1)
             }
-            return true
+            return nil
         }
         for process in processes {
             guard let group = groups[process.id] else { continue }
@@ -54,8 +57,9 @@ public struct MacMoment: Hashable, Sendable {
             add(own, to: group)
             shares[group.id]?.memory += process.memory
             shares[group.id]?.count += 1
-            shares[group.id]?.processes.append(Part(process: process, cpu: own))
-            if case .job = group.kind, starts(process, group) { shares[group.id]?.starts += 1 }
+            let starter = nearest(above: process, in: group)
+            shares[group.id]?.processes.append(Part(process: process, cpu: own, starter: starter))
+            if case .job = group.kind, starter == nil { shares[group.id]?.starts += 1 }
         }
         work.handOut(old, groups, home: home) { add($0, to: $1) }
         // Two ways of counting are never quite the same, and nothing can have done more than all of it.
@@ -63,7 +67,7 @@ public struct MacMoment: Hashable, Sendable {
         shares = shares.mapValues { share in
             var share = share
             share.cpu *= scale
-            share.processes = share.processes.map { Part(process: $0.process, cpu: $0.cpu * scale) }.sorted { ($0.cpu, $0.process.memory) > ($1.cpu, $1.process.memory) }
+            share.processes = share.processes.map { Part(process: $0.process, cpu: $0.cpu * scale, starter: $0.starter) }.sorted { ($0.cpu, $0.process.memory) > ($1.cpu, $1.process.memory) }
             return share
         }
         let known = sum * scale, busy = min(1, max(known, (new.worked - old.worked) / room))
@@ -153,7 +157,7 @@ public struct MacMoment: Hashable, Sendable {
                 shares[share.id]?.memory = share.memory
                 shares[share.id]?.count = share.count
                 shares[share.id]?.starts = share.starts
-                let processes = share.processes.map { Part(process: $0.process, cpu: single[$0.process.id] ?? 0) }
+                let processes = share.processes.map { Part(process: $0.process, cpu: single[$0.process.id] ?? 0, starter: $0.starter) }
                 shares[share.id]?.processes = processes.sorted { ($0.cpu, $0.process.memory) > ($1.cpu, $1.process.memory) }
             }
             // It is over, and had hardly done anything.
