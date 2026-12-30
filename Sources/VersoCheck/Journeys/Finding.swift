@@ -39,7 +39,8 @@ extension Drive {
         expect(sees("Search settings (⌘F)", "AXButton") && !sees("Search everything (⌘F)"), "in Settings the button searches the settings")
 
         // Somewhere down the page
-        await pause(300)
+        await pause(400)
+        expect(!(panel.firstResponder is NSTextView), "the field waits until somebody asks for it")
         guard let list = hands.lists.first else { return expect(false, "there is a page") }
         list.contentView.scroll(to: CGPoint(x: 0, y: 700)); list.reflectScrolledClipView(list.contentView)
         await pause(400)

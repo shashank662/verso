@@ -5,11 +5,21 @@ import VersoCore
 struct SettingsPage: View {
     let model: AppModel
     @State private var languages: [Locale] = []
+    /// Somebody came to connect their iPhone. All the steps fit into the smallest window, but not with the field above them.
+    /// It comes with ⌘F or its button.
+    @State private var isAboutPhone: Bool
+    @State private var asked: Int
+
+    init(model: AppModel) {
+        self.model = model
+        (_isAboutPhone, _asked) = (State(initialValue: model.phone.isLookedFor && model.hasPhoneNews), State(initialValue: model.settingsFocus))
+    }
 
     var body: some View {
-        let isSearching = model.isFindingSettings
+        let isSearching = model.isFindingSettings, isAway = isAboutPhone && asked == model.settingsFocus
         VStack(spacing: 0) {
             SettingsField(model: model)
+                .frame(height: isAway ? 0 : nil).opacity(isAway ? 0 : 1).disabled(isAway).accessibilityHidden(isAway)
             ZStack(alignment: .top) {
                 // It stays underneath, and so it is where it was once the search is over.
                 SettingsView(model: model, languages: languages, isCovered: isSearching)
@@ -33,6 +43,15 @@ private struct SettingsField: View {
                 // Let go first, so that macOS selects what is there and the next word takes its place.
                 isFocused = false
                 Task { isFocused = true }
+            }
+            .task(id: model.focusRequest) {
+                // It is the first field here, but nobody has asked for it yet.
+                let asked = model.settingsFocus
+                await Keyboard.settle {
+                    guard model.settingsText.isEmpty, model.settingsFocus == asked else { return true }
+                    if isFocused { isFocused = false }
+                    return false
+                }
             }
             // A shortcut that still waits for its keys would swallow what is typed here.
             .onChange(of: isFocused) { if isFocused { model.stopRecordingShortcut() } }
