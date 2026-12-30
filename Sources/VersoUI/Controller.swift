@@ -150,7 +150,9 @@ public final class Controller {
             model.mac.finish = { _, _, _ in }
             model.mac.findRoom = { nil }
             model.mac.findApps = { [:] }
+            model.updates.find = { nil }
         }
+        model.updates.tell = { [weak self] in self?.offer($0) }
         model.notebook.present = { [weak self] in
             guard let self else { return false }
             return !screenLocked && !isStopped && isHere()
@@ -249,6 +251,7 @@ public final class Controller {
         // What it has only just found is said after the next start.
         isLeaving = true
         engine.stop()
+        model.updates.stop()
         rememberNotes(until: lastLook)
         isStopped = true
         tellLockScreen()
@@ -862,6 +865,8 @@ public final class Controller {
     }
 
     private func tidyOncePerDay() {
+        // Also after a few crashes: the new version may be the cure.
+        model.updates.lookDaily()
         // Not once a day: its folder may only be there later.
         if !isCareful { model.backups.look(); model.ask.sessions.lookDaily() }
         let now = Date.now, calendar = store.calendar
@@ -1689,6 +1694,7 @@ public final class Controller {
 
     private func removeNote(_ note: SpeechNote) {
         model.calendars.settle(notes.first { $0.id == note.id }?.mentions ?? [])
+        if let number = note.release { model.updates.putOff(number) }
         notes.removeAll { $0.id == note.id }
         showNote()
     }
@@ -1700,6 +1706,7 @@ public final class Controller {
         if let lastProblem, gone.contains(lastProblem.note.id) { self.lastProblem = nil }
         closedAnswers(all)
         model.calendars.settle(all.flatMap(\.mentions))
+        all.compactMap(\.release).forEach { model.updates.putOff($0) }
         store.markAlertsSeen(on: Set(all.flatMap(\.alerts)))
         notes.removeAll { gone.contains($0.id) }
         showNote()
@@ -1719,6 +1726,15 @@ public final class Controller {
         return SpeechNote(id: id, title: alert.title, text: alert.body, details: steps + alert.details.filter { !alert.body.contains($0.value) },
                           mood: WatchJudge.isOnlyUnchecked(alert) ? .warn : alert.level == .warning ? .late : alert.level == .good ? .good : nil, choices: choices,
                           lasts: lasts(alert), alerts: [alert.id], sign: alert.level == .info ? Pose.candidates(for: alert, source: store.watches.first { $0.id == alert.watchID }?.source).first?.symbol : nil)
+    }
+
+    /// Nothing is loaded or replaced without somebody: the page says how.
+    private func offer(_ release: Release) {
+        notes.removeAll { $0.release != nil }
+        say(SpeechNote(title: "Verso \(release.number) is here", text: "A new stable version. What you wrote down stays as it is.", mood: .good, choices: [
+            .init(title: "Download", isMain: true) { [weak self] in self?.model.visit(release.page) },
+            .init(title: "Later") {},
+        ], sign: "arrow.down", release: release.number))
     }
 
     /// The user's to-dos from a meeting go on the board. The bubble only goes once they are there.

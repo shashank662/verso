@@ -36,6 +36,7 @@ public final class AppModel {
     let notebook: NotebookDesk
     let phone: PhoneDesk
     let mac = MacDesk()
+    let updates: UpdateDesk
     let player = Player()
 
     var tab = Tab.ideas { didSet { if tab != oldValue { notebook.dismissOverlays(); clearNotice(); actions.tabChanged() } } }
@@ -237,6 +238,7 @@ public final class AppModel {
 
     init(store: Store, engine: WatchEngine, prefs: Preferences, voice: VoiceDesk, ask: AskDesk, phone: PhoneDesk, board: NSPasteboard = NSPasteboard(name: .init("verso-\(UUID())"))) {
         (self.store, self.engine, self.prefs, self.voice, self.ask, self.phone) = (store, engine, prefs, voice, ask, phone)
+        updates = UpdateDesk(store: store)
         notebook = NotebookDesk(store, board: board)
         calendars = CalendarDesk(store: store, prefs: prefs)
         events = EventBook(calendars, prefs, store)

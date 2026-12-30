@@ -206,9 +206,7 @@ replaceApp() {
 
 # Make and check the whole disk beside the previous one. One rename replaces it, without touching either app.
 makeDisk() {
-    local app=$1 disk=$room/disk version image
-    version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
-    image=Verso-$version.dmg
+    local app=$1 disk=$room/disk image=Verso.dmg    # always the same, so that the link to the latest one stays right
     [[ ! -L build/$image && ( ! -e build/$image || -f build/$image ) ]] || stop "Move build/$image aside and try again."
     mkdir "$disk"
     mv -- "$app" "$disk/"

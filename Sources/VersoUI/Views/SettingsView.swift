@@ -258,6 +258,7 @@ struct SettingsView: View {
                     HStack {
                         Text(Self.version).font(Theme.small).foregroundStyle(Theme.ink3)
                         Spacer()
+                        if let newer = model.updates.newer { Button("Download \(newer.number)") { model.visit(newer.page) }.buttonStyle(QuietButtonStyle(tint: Theme.good)) }
                         Button("Quit Verso", action: model.actions.quitByHand).buttonStyle(QuietButtonStyle())
                     }
                     .setting("Version")

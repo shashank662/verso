@@ -13,15 +13,15 @@ A little companion that floats on your Mac's screen. It keeps your ideas, tasks 
 
 ### Download
 
-**[Download Verso for Mac](https://github.com/shashank662/verso/releases/latest/download/Verso-1.0.dmg)**, about 18 MB. You need macOS 26 or later, on Apple silicon or Intel. No developer tools are needed.
+**[Download Verso for Mac](https://github.com/shashank662/verso/releases/latest/download/Verso.dmg)**, about 18 MB. You need macOS 26 or later, on Apple silicon or Intel. No developer tools are needed.
 
-1. Double-click `Verso-1.0.dmg`.
+1. Double-click `Verso.dmg`.
 2. Drag **Verso** onto **Applications**, then eject the Verso disk.
 3. Open **Verso** from Applications. The first time, you’ll see a few short setup questions.
 
 **The first time, macOS says Verso was “Not Opened”**, because it has no certificate from Apple’s paid developer program. Only go on if you downloaded it from this page or trust the person who sent it. Click **Done**, not the blue button, which would throw Verso away. In **System Settings → Privacy & Security**, scroll to **Security** and click **Open Anyway**. Confirm and enter your Mac login password if asked. The button stays for about an hour. If it’s gone, try opening Verso again. macOS may ask once more after an update.
 
-To **update**, download it again, quit Verso, drag in the new copy and choose **Replace**. Your version is at the end of Verso’s Settings. To **remove** it, turn off **Start at login** in Verso’s Settings and remove the terminal command if you added it. Quit Verso and move it to the Trash. Your data stays in `~/Library/Application Support/Verso`, and tokens stay in the Keychain. To remove those, look for “Verso watch” in Keychain Access.
+Verso asks GitHub at every start, and once a day, whether there is a new stable version, and tells you when there is. It sends nothing about you, and never loads anything by itself. Small versions in between, such as 2.1, are on the [releases page](https://github.com/shashank662/verso/releases) for anybody who wants them first. To **update**, download it again, quit Verso, drag in the new copy and choose **Replace**. Your version is at the end of Verso’s Settings. To **remove** it, turn off **Start at login** in Verso’s Settings and remove the terminal command if you added it. Quit Verso and move it to the Trash. Your data stays in `~/Library/Application Support/Verso`, and tokens stay in the Keychain. To remove those, look for “Verso watch” in Keychain Access.
 
 If you built Verso yourself before, run `./build.sh uninstall` first, or you will have two. Your data stays.
 

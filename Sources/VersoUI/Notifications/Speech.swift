@@ -83,6 +83,8 @@ struct SpeechNote: Identifiable, Equatable {
 
     /// What is on its star, if it is more than a passing remark.
     var sign: String?
+    /// The new version of Verso it offers.
+    var release: String?
     var symbol: String? {
         if let sign { return sign }
         if let festival { return festival.pose.symbol }

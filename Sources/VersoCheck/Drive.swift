@@ -74,6 +74,7 @@ enum Drive {
             ("cards", cards),
             ("mac", mac),
             ("small", small),
+            ("updating", updating),
             ("search", search),
             ("settings", settings),
             ("finding", finding),
