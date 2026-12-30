@@ -9,6 +9,8 @@ public struct MacMoment: Hashable, Sendable {
         public var memory: Double
         public var processes: [Part] = []
         public var count = 0
+        /// How many commands somebody has started, without what those have started themselves.
+        public var starts = 0
         public var id: String { group.id }
     }
     /// One process of a group. Only for right now, not for later.
@@ -35,6 +37,16 @@ public struct MacMoment: Hashable, Sendable {
         let work = Work(old, new, processes)
         var shares: [String: Share] = [:]
         func add(_ seconds: Double, to group: MacGroup) { shares[group.id, default: Share(group: group, cpu: 0, memory: 0)].cpu += seconds }
+        let byNumber = Dictionary(processes.map { ($0.pid, $0) }) { a, b in a.isMine ? a : b }
+        /// Not from inside the same work, also when a shell is in between. One that was left behind by something else hasn't been started by anybody.
+        func starts(_ process: MacProcess, _ group: MacGroup) -> Bool {
+            var last = process, steps = 0
+            while steps < 40, let next = byNumber[last.parent], next.pid != last.pid {
+                if groups[next.id] == group { return false }
+                (last, steps) = (next, steps + 1)
+            }
+            return process.parent > 1
+        }
         for process in processes {
             guard let group = groups[process.id] else { continue }
             let own = work.own[process.id] ?? 0
@@ -43,6 +55,7 @@ public struct MacMoment: Hashable, Sendable {
             shares[group.id]?.memory += process.memory
             shares[group.id]?.count += 1
             shares[group.id]?.processes.append(Part(process: process, cpu: own))
+            if case .job = group.kind, starts(process, group) { shares[group.id]?.starts += 1 }
         }
         work.handOut(old, groups, home: home) { add($0, to: $1) }
         // Two ways of counting are never quite the same, and nothing can have done more than all of it.
@@ -102,11 +115,11 @@ public struct MacMoment: Hashable, Sendable {
             for (heir, seconds, gone) in left {
                 guard let group = groups[heir.id] else { continue }
                 var rest = seconds
-                // The end of something that was seen at work is its own, but not more than it had done until then: a command that only waited
-                // is not to blame for the one after it.
-                for process in gone.sorted(by: { $0.cpu > $1.cpu }) where !MacGroup.isShell(process) {
+                // The end of something that was seen at work is its own, but not more than it had done until then, with all it had started: a
+                // command that only waited is not to blame for the one after it.
+                for process in gone.sorted(by: { $0.cpu + $0.inherited > $1.cpu + $1.inherited }) where !MacGroup.isShell(process) {
                     guard rest > 0, let group = before[process.id] else { continue }
-                    let part = min(rest, process.cpu)
+                    let part = min(rest, process.cpu + process.inherited)
                     add(part, group)
                     rest -= part
                 }
@@ -139,6 +152,7 @@ public struct MacMoment: Hashable, Sendable {
             for share in last.shares {
                 shares[share.id]?.memory = share.memory
                 shares[share.id]?.count = share.count
+                shares[share.id]?.starts = share.starts
                 let processes = share.processes.map { Part(process: $0.process, cpu: single[$0.process.id] ?? 0) }
                 shares[share.id]?.processes = processes.sorted { ($0.cpu, $0.process.memory) > ($1.cpu, $1.process.memory) }
             }

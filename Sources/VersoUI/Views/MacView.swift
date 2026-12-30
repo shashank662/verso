@@ -16,8 +16,12 @@ struct MacView: View {
     /// What was in the list when the pointer came. Nothing moves or goes away under it.
     @State private var held: Held?
 
-    /// What a click will do is settled when it is asked, and doesn't change under the pointer.
-    struct Question { let id: String, way: MacMoment.Share.Way }
+    /// What a click will do is settled when it is asked, and doesn't change under the pointer. It is about these processes
+    /// only: somebody can have ended the app and opened it again before they answer.
+    struct Question {
+        let id: String, way: MacMoment.Share.Way, meant: Set<MacProcess.ID>
+        init(_ share: MacMoment.Share, _ way: MacMoment.Share.Way) { (id, self.way, meant) = (share.id, way, Set(share.processes.map(\.process.id))) }
+    }
     private struct Held { var rows: [MacMoment.Share], hidden: Int }
 
     /// Six hours in pieces of five minutes.
@@ -110,8 +114,8 @@ struct MacView: View {
             .padding(.bottom, 6)
             ForEach(moment.updated(shown.rows)) { share in
                 Rectangle().fill(Theme.line).frame(height: 0.5)
-                MacRow(share: share, held: held?.rows.first { $0.id == share.id }, desk: desk, isPast: isPast, isOpen: opened == share.id, asked: asking?.id == share.id ? asking?.way : nil,
-                       open: { opened = opened == share.id ? nil : share.id }, ask: { way in asking = way.map { Question(id: share.id, way: $0) } })
+                MacRow(share: share, held: held?.rows.first { $0.id == share.id }, desk: desk, isPast: isPast, isOpen: opened == share.id, asked: asking?.id == share.id ? asking : nil,
+                       open: { opened = opened == share.id ? nil : share.id }, ask: { way in asking = way.map { Question(share, $0) } })
             }
             if shown.hidden > 0 || showsAll {
                 Button(showsAll ? "Show fewer" : "Show \(shown.hidden) more") { showsAll.toggle() }
@@ -120,6 +124,12 @@ struct MacView: View {
         }
         .onHover { point($0) }
         .onChange(of: desk.pointsForTests) { point(desk.pointsForTests) }
+        .onChange(of: desk.now?.to) {
+            // The headline would name something that isn't in the list.
+            guard past == nil, let new = desk.now?.newcomers(to: held?.rows ?? []), !new.isEmpty else { return }
+            held?.rows += new
+            held?.hidden = max(0, (held?.hidden ?? 0) - new.count)
+        }
         .onChange(of: order) { rearrange() }
         .onChange(of: showsAll) { rearrange() }
         .onChange(of: past) { asking = nil; rearrange() }
@@ -132,7 +142,7 @@ private struct MacRow: View {
     let held: MacMoment.Share?
     let desk: MacDesk
     let isPast: Bool, isOpen: Bool
-    let asked: MacMoment.Share.Way?
+    let asked: MacView.Question?
     let open: () -> Void
     let ask: (MacMoment.Share.Way?) -> Void
 
@@ -143,7 +153,7 @@ private struct MacRow: View {
         switch state {
         case .closing: return "Closing…"
         case .stuck: return "Still running"
-        case .back: return "Started again by itself"
+        case .back: return "Started again"
         case nil: break
         }
         var words: [String] = []
@@ -164,7 +174,7 @@ private struct MacRow: View {
                 icon.frame(width: 20, height: 20)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(share.group.name).font(Theme.body).lineLimit(1).truncationMode(.middle)
-                    if !detail.isEmpty { Text(detail).font(Theme.small).foregroundStyle(state == .stuck || state == .back ? Theme.warn : Theme.ink2).lineLimit(1) }
+                    if !detail.isEmpty { Text(detail).font(Theme.small).foregroundStyle(state == .stuck ? Theme.warn : Theme.ink2).lineLimit(1) }
                 }
                 Spacer(minLength: 6)
                 Text(MacMoment.percent(share.cpu)).font(Theme.strong).monospacedDigit().foregroundStyle(share.cpu >= 0.25 ? Theme.late : Theme.ink).frame(width: 44, alignment: .trailing)
@@ -200,18 +210,18 @@ private struct MacRow: View {
         way == .force ? "Force \(share.group.name) to end" : "\(verb(way)) \(share.group.name)"
     }
 
-    private func question(_ way: MacMoment.Share.Way) -> some View {
-        let isGone = share.processes.isEmpty
+    private func question(_ asked: MacView.Question) -> some View {
+        let way = asked.way, isGone = !share.isStill(asked.meant)
         let text = switch way {
         case .ask: "It asks about unsaved work itself."
-        case .stop: "It ends in the middle of its work."
+        case .stop: share.starts > 1 ? "There are \(share.starts) of them. \(share.starts == 2 ? "Both" : "All") end in the middle of their work." : "It ends in the middle of its work."
         case .force: "It didn’t close. Unsaved work is lost if you force it."
         }
         return HStack(spacing: 8) {
             Text(isGone ? "It has ended by itself." : text).font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             Button(isGone ? "OK" : "Keep") { ask(nil) }.buttonStyle(QuietButtonStyle()).fixedSize()
-            if !isGone { Button(Self.verb(way)) { if RowClick.accepts() { desk.end(share, way); ask(nil) } }.buttonStyle(QuietButtonStyle(tint: Theme.late)).fixedSize() }
+            if !isGone { Button(Self.verb(way)) { if RowClick.accepts() { desk.end(share, way, meant: asked.meant); ask(nil) } }.buttonStyle(QuietButtonStyle(tint: Theme.late)).fixedSize() }
         }
         .padding(.leading, 29).padding(.bottom, 8)
     }

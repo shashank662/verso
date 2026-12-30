@@ -45,6 +45,9 @@ struct ControllerObservationTests {
         controller.sightChanged(off, isGone: true); #expect(mac.isResting)
         controller.lockChanged(true); controller.sightChanged(off, isGone: false); #expect(mac.isResting, "the display is on, but it is still locked")
         controller.lockChanged(false); #expect(!mac.isResting)
+        controller.sightChanged(NSWorkspace.sessionDidResignActiveNotification, isGone: true)
+        controller.resumeIfNeeded(isUsed: false); #expect(mac.isResting, "the display comes on for somebody else")
+        controller.resumeIfNeeded(); #expect(!mac.isResting, "a click here is no other person")
         controller.sleep(); #expect(mac.isResting && mac.isOn)
         controller.wake(); #expect(!mac.isResting)
     }

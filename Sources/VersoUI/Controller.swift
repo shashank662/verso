@@ -753,7 +753,7 @@ public final class Controller {
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.screensDidWakeNotification]) { controller in
             controller.sightChanged(NSWorkspace.screensDidSleepNotification, isGone: false)
             controller.checkLock()
-            controller.resumeIfNeeded()
+            controller.resumeIfNeeded(isUsed: false)
             if let showing = controller.showing { controller.readIfNeeded(showing) }
         }
         on(DistributedNotificationCenter.default(), [Notification.Name("com.apple.screenIsUnlocked")]) { controller in
@@ -788,9 +788,10 @@ public final class Controller {
     }
 
     /// A cancelled sleep has no matching wake notification. One sign of life is enough.
-    private func resumeIfNeeded() {
+    /// A display that comes on is none for the other notices: it can be somebody else who uses the Mac.
+    func resumeIfNeeded(isUsed: Bool = true) {
         if isSleeping { resume() }
-        if !outOfSight.isEmpty { outOfSight = []; lookAtMac() }
+        if isUsed, !outOfSight.isEmpty { outOfSight = []; lookAtMac() }
     }
 
     /// A hover can arrive between the sleep notice and sleep itself. Always check again on a real wake.

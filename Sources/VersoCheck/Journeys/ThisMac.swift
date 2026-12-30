@@ -9,21 +9,24 @@ extension Drive {
         defer { finish(controller) }
         let model = controller.model, desk = model.mac
         actor Pretend {
-            var clock = 1000.0, worked = 0.0, build = 0.0, browser = 0.0, isBusy = true, hasBuild = true, buildStart: UInt64 = 0, pressure = MacReading.Pressure.normal
+            var clock = 1000.0, worked = 0.0, build = 0.0, browser = 0.0, isBusy = true, hasBuild = true, buildStart: UInt64 = 0, page = 0.0, sessions = 0, pressure = MacReading.Pressure.normal
             func set(busy: Bool) { isBusy = busy }
             func finishBuild() { hasBuild = false }
             func startAgain() { (hasBuild, isBusy, buildStart, build) = (true, false, buildStart + 1, 0) }
             func fill() { pressure = .full }
+            func open(_ count: Int) { sessions = count }
             func look(seconds: Double) -> MacReading {
                 clock += seconds; browser += 0.3 * seconds
                 let work = isBusy && hasBuild ? 7.5 * seconds : 0
                 build += work; worked += work + 0.6 * seconds
+                if sessions > 0 { page += seconds; worked += seconds }
                 let xcode = "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/"
                 var all = [MacProcess(pid: 500, path: "/System/Applications/TextEdit.app/Contents/MacOS/TextEdit", cpu: browser, memory: 6.2e9), MacProcess(pid: 501, parent: 500, path: "/System/Applications/TextEdit.app/Contents/Helper", responsible: 500, memory: 3e8),
                            MacProcess(pid: 510, path: "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal", memory: 2e8), MacProcess(pid: 511, parent: 510, path: "/bin/zsh", responsible: 510, memory: 1e6),
                            MacProcess(pid: 1, path: "/sbin/launchd", isMine: false, memory: 4e8), MacProcess(pid: 2, path: "/System/Library/Metadata/mds_stores", isMine: false, memory: 9e8)]
                 all += (0..<30).map { MacProcess(pid: 600 + $0, path: "/opt/tools/helper-with-a-rather-long-name-\($0)", memory: 1e6) }
                 if hasBuild { all += [MacProcess(pid: 520, parent: 511, started: buildStart, path: xcode + "swift-build", responsible: 510, cpu: build, memory: 1.4e9, folder: "/Users/anna/a-project-with-quite-a-long-name")] }
+                all += (0..<sessions).map { MacProcess(pid: 540 + Int32($0), parent: 511, path: "/opt/homebrew/bin/claude", responsible: 510, cpu: $0 == 0 ? page : 0, memory: 2e8, folder: "/Users/anna/shop") }
                 var reading = MacReading(date: .now, clock: clock, worked: worked, cores: 10, processes: all)
                 (reading.memory, reading.memoryUsed, reading.pressure) = (24 * 1_073_741_824, 17 * 1_073_741_824, pressure)
                 return reading
@@ -104,13 +107,22 @@ extension Drive {
         await pause(12_000)
         let rows = Set(["TextEdit", "Terminal", build.group.name])
         expect(names().filter(rows.contains) == order.filter(rows.contains) && order.contains(build.group.name), "nothing moves or goes away under the pointer", "\(names().count) and \(order.count)")
+        await pretend.open(2)
+        await eventually("something new that matters comes after them", seconds: 8) { names().contains("Claude Code · shop") }
+        expect(names().filter(rows.contains) == order.filter(rows.contains) && names().last { (rows.union(["macOS", "Spotlight, indexing files", "Claude Code · shop"])).contains($0) } == "Claude Code · shop", "and moves none of them", "\(names().count)")
+        await hands.click("Stop Claude Code · shop")
+        expect(await hands.sees("There are 2 of them. Both end in the middle of their work."), "it says that there are two")
+        shoot("two")
+        await pretend.open(0)
+        expect(await hands.sees("It has ended by itself."), "and that there is nothing left to stop")
+        await hands.click("OK")
         desk.pointsForTests = false
         await eventually("until it leaves") { !names().contains(build.group.name) }
         await pretend.startAgain()
-        await eventually("what comes back says so", seconds: 14) { hands.find("Started again by itself") != nil }
+        await eventually("what comes back says so", seconds: 14) { hands.find("Started again") != nil }
         shoot("again")
         // Only its name counts: nothing here can end what belongs to macOS
-        desk.end(system, .force)
+        desk.end(system, .force, meant: Set(system.processes.map(\.process.id)))
         await pause(200)
         expect(ended.count == 3, "macOS isn’t ended by any way")
         await pretend.finishBuild()

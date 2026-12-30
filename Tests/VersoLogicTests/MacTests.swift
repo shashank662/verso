@@ -144,6 +144,10 @@ struct MacTests {
         // Something that only waited isn't to blame for what came after it.
         let waited = try #require(MacMoment(reading(0, 0, [terminal, shell, command(12, "/opt/wait", under: 11)]), reading(60, 400, [terminal, command(11, "/bin/zsh", under: 10, inherited: 390)]), home: home))
         #expect(cpu(waited, "wait · shop") == 0 && near(cpu(waited, "Short commands · shop"), 0.65))
+        // A build does nearly all of its work in the compilers it starts, also in its last seconds.
+        let build = command(12, "/opt/make", under: 11, cpu: 2, inherited: 300)
+        let built = try #require(MacMoment(reading(0, 0, [terminal, shell, build]), reading(60, 250, [terminal, command(11, "/bin/zsh", under: 10, inherited: 302 + 246)]), home: home))
+        #expect(near(cpu(built, "make · shop"), 0.41) && cpu(built, "Short commands · shop") == 0)
         // One that has come and gone, and still waits to be collected
         let unseen = try #require(MacMoment(reading(0, 0, [terminal, shell]), reading(10, 50, [terminal, shell, MacProcess(pid: 40, parent: 11, started: 3, path: "", cpu: 50, isOver: true)]), home: home))
         #expect(near(cpu(unseen, "Short commands · shop"), 0.5))
@@ -189,6 +193,17 @@ struct MacTests {
         let groups = MacGroup.groups([terminal, editor, here, there], home: home)
         #expect(groups[here.id]?.id != groups[there.id]?.id && groups[here.id]?.name == groups[there.id]?.name)
         #expect(groups[here.id]?.kind == .job(in: "iTerm") && groups[there.id]?.kind == .job(in: "Code"))
+    }
+
+    @Test func theQuestionKnowsHowManyThereAre() throws {
+        func starts(_ processes: [MacProcess]) throws -> Int? {
+            let all = [terminal, command(11, "/bin/zsh", under: 10), command(12, "/opt/claude", under: 11)] + processes
+            return try #require(MacMoment(reading(0, 0, all), reading(3, 1, all), home: home)).shares.first { $0.group.name == "Claude Code · shop" }?.starts
+        }
+        #expect(try starts([command(13, "/opt/node", under: 12)]) == 1, "its helpers are its own")
+        #expect(try starts([command(13, "/bin/zsh", under: 12), command(14, "/opt/claude", under: 13)]) == 1, "and what it has started through a shell")
+        #expect(try starts([command(21, "/bin/zsh", under: 10), command(22, "/opt/claude", under: 21)]) == 2, "another tab isn't")
+        #expect(try starts([command(22, "/opt/claude", under: 1)]) == 1, "nobody sees one that was left behind")
     }
 
     @Test func whatHoldsSessionsCannotBeEnded() {
@@ -280,6 +295,7 @@ struct MacTests {
         #expect(before.rows(byMemory: true).first?.id == "f")
         let after = now([row("new", 0.9), row("f", 0.6, 1e9), row("a", 0.1), row("c", 0, 0), row("d", 0.3)]).updated(held)
         #expect(after.map(\.id) == held.map(\.id) && after[0].cpu == 0.1 && after[1].cpu == 0 && after[1].processes.isEmpty)
+        #expect(now([row("new", 0.9), row("quiet", 0.01), row("a", 0.1)]).newcomers(to: held).map(\.id) == ["new"], "but the one the headline names is there")
         // The processes of an opened row as well
         let opened = row("a", 0.5, 0, [1, 2, 3]), later = row("a", 0.1, 0, [4, 3, 1])
         #expect(later.parts(2, as: opened).map(\.process.pid) == [1, 2] && later.parts(2, as: opened).map(\.cpu) == [0.1, 0] && later.parts(2).map(\.process.pid) == [4, 3])

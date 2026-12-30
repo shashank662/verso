@@ -110,7 +110,7 @@ struct MacDeskTests {
         #expect(desk.way(share) == .ask)
         // A helper has come since the last look.
         fake.set([notes, MacProcess(pid: 502, parent: 500, path: "/Applications/Notes.app/Contents/Helper", responsible: 500)])
-        desk.end(share, .ask)
+        desk.end(share, .ask, meant: ids(share))
         #expect(desk.way(share) == nil, "one click is enough")
         await until { !ended.calls.isEmpty }
         #expect(ended.calls.count == 1 && ended.calls.first?.asked == [500] && ended.calls.first?.told == [] && ended.calls.first?.isForced == false)
@@ -126,9 +126,28 @@ struct MacDeskTests {
         await desk.look()
         let share = try #require(row(desk, "build · shop"))
         fake.set([first, MacProcess(pid: 13, parent: 12, path: "/opt/part", folder: "/a/shop")])
-        desk.end(share, try #require(desk.way(share)))
+        desk.end(share, try #require(desk.way(share)), meant: ids(share))
         await until { !ended.calls.isEmpty }
         #expect(ended.calls.first?.told.sorted() == [12, 13] && ended.calls.first?.asked == [])
+    }
+
+    private func ids(_ share: MacMoment.Share) -> Set<MacProcess.ID> { Set(share.processes.map(\.process.id)) }
+
+    @Test func anAnswerIsOnlyForWhatWasAskedAbout() async throws {
+        let fake = Fake(), ended = Ended()
+        fake.set([notes])
+        let desk = await makeDesk(fake, ended)
+        await desk.look()
+        let old = try #require(row(desk)), meant = ids(old)
+        // Closed and opened again, while the question was still open.
+        fake.set([MacProcess(pid: 700, started: 9, path: notes.path)])
+        desk.end(old, .force, meant: meant)
+        for _ in 0..<20 { await Task.yield() }
+        await desk.look()
+        try await Task.sleep(for: .milliseconds(100))
+        desk.end(try #require(row(desk)), .force, meant: meant)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(ended.calls.isEmpty, "the new one goes on")
     }
 
     @Test func theTimelineByKeyboard() {

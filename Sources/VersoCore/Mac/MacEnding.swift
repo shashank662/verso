@@ -20,6 +20,9 @@ extension MacMoment.Share {
         }
     }
 
+    /// Any of these is in it.
+    public func isStill(_ meant: Set<MacProcess.ID>) -> Bool { processes.contains { meant.contains($0.process.id) } }
+
     /// `apps` are those macOS knows as running apps, by their number, and whether they have anything to show.
     public func way(apps: [Int32: Bool]) -> Way {
         if case .app = group.kind, processes.contains(where: { apps[$0.process.pid] != nil }) { return .ask }
@@ -86,6 +89,12 @@ public struct MacEndings: Sendable {
 
 /// The rows of the list.
 extension MacMoment {
+    /// What has begun to matter since `rows` were put together. It comes after them, so that none of them moves.
+    public func newcomers(to rows: [Share]) -> [Share] {
+        let known = Set(rows.map(\.id))
+        return shares.filter { $0.cpu >= 0.05 && !known.contains($0.id) }
+    }
+
     /// The ones that make a difference, and those in `keeping`.
     public func rows(byMemory: Bool, all: Bool = false, keeping: Set<String> = []) -> [Share] {
         let sorted = byMemory ? shares.sorted { ($0.memory, $1.id) > ($1.memory, $0.id) } : shares

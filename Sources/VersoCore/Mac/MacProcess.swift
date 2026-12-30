@@ -54,7 +54,7 @@ public struct MacReading: Sendable {
     var knowsOthers: Bool { processes.contains { !$0.isMine } }
 }
 
-/// Asks the kernel. A look at some 700 processes takes a few milliseconds.
+/// Asks the kernel. A look at some 700 processes takes about 60 ms of processor time, half of it in `ps`, and none of it on the main thread.
 public actor MacReader {
     private struct Known { var started: UInt64, path: String, responsible: Int32, folder: String }
     private var known: [Int32: Known] = [:]
