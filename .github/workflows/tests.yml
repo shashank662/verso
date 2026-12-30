@@ -1,6 +1,6 @@
 name: Tests
 
-# Builds every pull request. The tests only run for a big version, such as 3.0: everybody runs all of them on their own Mac before a
+# Builds every pull request. The tests only run for a big version, such as 3.0: whoever changes something tests it on their own Mac before a
 # merge, and these Macs are slow enough to fail without a fault in Verso. To run them for anything else, start this by hand.
 on:
   pull_request:

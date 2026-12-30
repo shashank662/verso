@@ -307,7 +307,7 @@ struct WatchEditor: View {
     @ViewBuilder private var headers: some View {
         if showsHeaders {
             row("Request headers", note: draft.whereItWent ?? "One per line, like “Authorization: Bearer …”. They’re kept in your Keychain, and never follow a redirect to another site.") {
-                box { Field("Name: value", text: $draft.headerText, axis: .vertical).textFieldStyle(.plain).font(Theme.code).lineLimit(2...6) }
+                box { Field("Name: value", text: $draft.headerText, axis: .vertical).textFieldStyle(.plain).font(Theme.code).lineLimit(2...6).takesParagraphs() }
             }
         } else { Button("Needs a token or header?") { showsHeaders = true }.buttonStyle(.plain).font(.system(size: 12.5)).foregroundStyle(model.accent.color) }
     }

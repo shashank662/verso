@@ -101,7 +101,7 @@ Voice notes are turned into text on your Mac, which takes Apple silicon. The rec
 
 ### Notebook
 
-Keep text, code and pictures on pages, grouped into chapters and books. Pin a block to copy it from the figure’s right-click menu, or pin a page to open it there. Search understands parts of code and small spelling mistakes.
+Keep text, code and pictures on pages, grouped into chapters and books. In a block, Return saves, and ⇧Return or ⌘Return starts a new line. The same goes for the details of a task and for notes. Pin a block to copy it from the figure’s right-click menu, or pin a page to open it there. Search understands parts of code and small spelling mistakes.
 
 **Keep what I copy** starts off. Turn it on in Notebook and choose **Always Allow** when macOS asks to paste from other apps. Click a copy to use it again, pin it or choose **To book…**. Pause for an hour, exclude apps or clear unpinned copies whenever you like.
 

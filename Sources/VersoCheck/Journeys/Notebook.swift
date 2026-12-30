@@ -148,6 +148,25 @@ extension Drive {
         expect(try store.book(book)?.title == "Deploy guide" && store.chapter(chapter)?.title == "Staging" && store.page(page)?.title == "Restart the web", "titles save on Return")
         await doubleClick("Add text")
         await enter("Only when the health check stays red for five minutes.", replacing: "")
+        // More than one line, with the real key
+        await doubleClick("Add text")
+        expect(await hands.ready(with: ""), "(another one)")
+        await hands.type("Call Ravi first.")
+        await hands.press("\r", code: 36, modifiers: .shift)
+        await hands.key("\r", code: 36, .command)
+        await hands.type("Then look at the logs.")
+        expect((panel.firstResponder as? NSTextView)?.string == "Call Ravi first.\n\nThen look at the logs.", "⇧Return and ⌘Return start a new line", (panel.firstResponder as? NSTextView)?.string ?? "nil")
+        await look("paragraph")
+        await hands.escape()
+        await eventually("Escape keeps a paragraph") { (try? store.blocks(of: page).last?.body) == "Call Ravi first.\n\nThen look at the logs." && desk.editing == nil }
+        if let block = try store.blocks(of: page).last {
+            desk.edit(.block(block.id))
+            expect(await hands.ready(with: block.body), "(open again)")
+            await hands.type(" Slowly.")
+            await hands.enter()
+            await eventually("Return saves it") { (try? store.block(block.id)?.body) == block.body + " Slowly." && desk.editing == nil }
+            try store.delete(.block(block.id))
+        }
         await doubleClick("Add code")
         expect(await hands.ready(with: ""), "type code")
         await hands.type("kubectl rollout restart deploy/web")
