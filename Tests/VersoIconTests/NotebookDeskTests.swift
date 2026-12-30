@@ -211,8 +211,8 @@ final class NotebookDeskTests {
         desk.watch.poll()
         await desk.watch.pending?.value
         await desk.saving?.value
-        #expect(try await clips.list().map(\.id) == [copy.id])
-        #expect(board.string(forType: .string) == "own text")
+        #expect(try await clips.list().map(\.text) == ["own text", copy.text], "what Verso copies is a copy like any other")
+        #expect(try await clips.list().first?.app == "Verso" && board.string(forType: .string) == "own text")
         desk.present = { false }
         model.copy("hidden on lock")
         #expect(board.string(forType: .string) == "own text")
@@ -531,9 +531,10 @@ final class NotebookDeskTests {
         desk.watch.prepare = { [board] options in flags.append(options); board.prepareForNewContents(with: options) }
         model.copy("Ask answer")
         await desk.putting?.value
-        #expect(board.types?.contains(PasteReader.marker) == true)
+        #expect(board.types?.contains(PasteReader.marker) == false && board.string(forType: PasteReader.source) == PasteReader.own)
         let id = try store.addBlock(to: nil, body: "pin")
         try await desk.copy(.item(.block(id)))
+        #expect(board.types?.contains(PasteReader.marker) == true, "a pin is in the list already")
         #expect(flags == [[], .currentHostOnly])
     }
 

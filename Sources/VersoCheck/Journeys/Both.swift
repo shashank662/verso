@@ -80,6 +80,27 @@ extension Drive {
             } else { expect(false, "the idea is open") }
             controller.capture?.onCancel(); await pause(300)
         }
+        // What Verso copies itself is a copy like any other
+        func isListed(_ text: String) async -> Bool {
+            for _ in 0..<40 { if (try? await clips.list().contains { $0.text == text }) == true { return true }; await pause(50) }
+            return false
+        }
+        let words = try model.store.addBlock(to: page, body: "Copied from a page")
+        try await model.notebook.copy(.item(.block(words)))
+        expect(await isListed("Copied from a page"), "a block of a page is in the list")
+        model.copy("Copied from anywhere else")
+        expect(await isListed("Copied from anywhere else"), "and so is what any other copy button copies")
+        try await model.notebook.copy(.item(.block(words)))
+        await pause(1200)
+        let twice = try await clips.list().filter { $0.text == "Copied from a page" }
+        expect(twice.count == 1 && twice.first?.app == "Verso", "once, and it says where it is from", "\(twice.map(\.app))")
+        model.copyPrivately("a-made-up-secret")
+        await pause(1300)
+        expect(try await !clips.list().contains { $0.text == "a-made-up-secret" }, "but never a key or a token")
+        let pinned = try model.store.addBlock(to: nil, body: "A pin", pinned: true)
+        try await model.notebook.copy(.item(.block(pinned)))
+        await pause(1300)
+        expect(try await !clips.list().contains { $0.text == "A pin" }, "nor a pin, which is in the list already")
         // Verso is open, but somebody works in another app
         model.isPinned = true
         controller.showPanel(.tasks); await pause(400)
