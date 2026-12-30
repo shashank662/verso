@@ -53,8 +53,16 @@ extension Drive {
         let hands = Hands(window: panel)
         await hands.click("Download 4.0")
         await eventually("Settings offer it as well") { visited.count == 2 }
-        newest = "2.0"
+        // GitHub asks for patience, and the lid closes and opens in between.
+        let find = desk.find, before = asked
+        desk.find = { asked += 1; throw Release.NoAnswer(wait: 1.2) }
         await look(in: 5)
+        for _ in 0..<2 { desk.sleep(); desk.wake(); await pause(150) }
+        expect(asked == before + 1, "a nap is no reason to ask again sooner", "\(asked - before)")
+        desk.find = find
+        await pause(1300)
+        newest = "2.0"
+        await look(in: 6)
         expect(desk.newer == nil, "until it is the one that runs")
     }
 }

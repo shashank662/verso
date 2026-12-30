@@ -286,12 +286,22 @@ struct BoardEditor: View {
             Text("Project").font(Theme.smallStrong).foregroundStyle(Theme.ink2)
             box { AutosavingText(key: "project-\(project.id)", prompt: "Name", value: project.name, model: model, lines: 1...1) { store.renameProject(project.id, name: $0) } }
             Text("Columns").font(Theme.smallStrong).foregroundStyle(Theme.ink2).padding(.top, 6)
-            // More than eight would be too tall for a small display.
-            ScrollView {
-                VStack(spacing: 8) { ForEach(columns) { row($0, of: columns) } }
+            ScrollViewReader { list in
+                // More than eight would be too tall for a small display. Half a row says that there is more.
+                ScrollView {
+                    VStack(spacing: 8) { ForEach(columns) { row($0, of: columns).id($0.id) } }
+                }
+                .frame(height: columns.count > 8 ? 7.5 * 38 : CGFloat(columns.count) * 38 - 8).scrollBounceBehavior(.basedOnSize)
+                box {
+                    Field("Add a column", text: $newColumn).textFieldStyle(.plain).onSubmit {
+                        let before = Set(columns.map(\.id))
+                        guard store.addColumn(to: project.id, name: newColumn) else { return }
+                        newColumn = ""
+                        // Once it is in the list.
+                        Task { if let new = store.columns(of: project.id).first(where: { !before.contains($0.id) }) { list.scrollTo(new.id) } }
+                    }
+                }
             }
-            .frame(height: CGFloat(min(columns.count, 8)) * 38 - 8).scrollBounceBehavior(.basedOnSize)
-            box { Field("Add a column", text: $newColumn).textFieldStyle(.plain).onSubmit { if store.addColumn(to: project.id, name: newColumn) { newColumn = "" } } }
             if store.projects.count > 1 {
                 Divider().padding(.vertical, 4)
                 if isDeleting {

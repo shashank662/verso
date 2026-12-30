@@ -36,11 +36,11 @@ Verso runs a second copy of itself with `--draw-between` to let VideoToolbox dra
 
 Run `./build.sh dmg`. Share `build/Verso.dmg` and the [three steps for opening it](README.md#download). The app and command run on both Apple silicon and Intel. The build number is the commit count, or 1 without Git. It only has the spider, whatever characters and colours you keep yourself. It leaves your normal build and installed app alone.
 
-Then publish it under the number that the app itself has, `CFBundleShortVersionString` in `Support/Info.plist`. With another one, people would be told about it again and again. Copy `Support/Release.md`, which says how to open and update it, write what is new on top, and use that as the notes:
+Then publish it under the number that the app itself has, `CFBundleShortVersionString` in `Support/Info.plist`. With another one, people would be told about it again and again. Copy `Support/Release.md` to `build/notes.md`. It says how to open and update Verso. Write what is new on top:
 
 ```sh
 number=$(plutil -extract CFBundleShortVersionString raw Support/Info.plist)
-gh release create "v$number" build/Verso.dmg --title "Verso $number" --notes-file notes.md --target main --latest
+gh release create "v$number" build/Verso.dmg --title "Verso $number" --notes-file build/notes.md --target main --latest
 ```
 
 There are two kinds:

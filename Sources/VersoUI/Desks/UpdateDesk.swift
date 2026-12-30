@@ -14,6 +14,8 @@ final class UpdateDesk {
     /// In seconds. Not in the first moment, when the network may not be there yet. The last one goes on until there is an answer.
     @ObservationIgnored var waits = [20.0, 120, 900, 3600]
     @ObservationIgnored private var isAsleep = false
+    /// GitHub has asked for patience. A nap in between doesn't change that.
+    @ObservationIgnored private var notBefore = Date.distantPast
     @ObservationIgnored private let store: Store
     @ObservationIgnored private var lookedOn: Date?
     @ObservationIgnored private var looking: Task<Void, Never>?
@@ -23,8 +25,8 @@ final class UpdateDesk {
     func lookDaily(now: Date = .now) {
         let day = store.calendar.startOfDay(for: now)
         guard !isAsleep, looking == nil, lookedOn != day else { return }
-        looking = Task { [weak self, waits] in
-            var tries = 0, pause = waits.first ?? 0
+        looking = Task { [weak self, waits, notBefore] in
+            var tries = 0, pause = max(waits.first ?? 0, min(notBefore.timeIntervalSinceNow, 86_400))
             while !Task.isCancelled {
                 // To the second doesn't matter, so macOS may do it together with something else.
                 try? await Task.sleep(for: .seconds(pause), tolerance: .seconds(pause / 10))
@@ -36,8 +38,11 @@ final class UpdateDesk {
                     if let found, !isPutOff(found) { tell(found) }
                     break
                 } catch {
+                    guard !Task.isCancelled else { return }
                     tries += 1
-                    pause = max(waits[min(tries, waits.count - 1)], min((error as? Release.NoAnswer)?.wait ?? 0, 86_400))
+                    let patience = min((error as? Release.NoAnswer)?.wait ?? 0, 86_400)
+                    self.notBefore = .now.addingTimeInterval(patience)
+                    pause = max(waits[min(tries, waits.count - 1)], patience)
                 }
             }
             if !Task.isCancelled { self?.looking = nil }

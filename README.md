@@ -7,7 +7,7 @@ A little companion that floats on your Mac's screen. It keeps your ideas, tasks 
 - **Write the way you think.** `call mom tomorrow at 6 #family` becomes a reminder, from any app.
 - **Stop checking.** Verso tells you when important mail arrives, a pipeline fails, a site goes down, a price crosses your line or the notes of a meeting are ready.
 - **It stays out of your way.** The figure is small, sits where you put it and can be anybody you like. While nothing happens, nothing runs.
-- **Everything stays on your Mac,** unless you connect something yourself. No account and no server. Native Swift, nothing but what ships with macOS.
+- **What you write stays on your Mac,** unless you connect something yourself. No account and no server. Native Swift, nothing but what ships with macOS.
 
 ## Install
 
