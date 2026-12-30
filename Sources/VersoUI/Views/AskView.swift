@@ -63,7 +63,7 @@ private struct ChatList: View {
                 IconButton(symbol: "arrow.up.circle.fill", name: "Ask", tint: model.accent.color, size: 28, action: send)
             }
             .padding(.horizontal, Theme.gutter).padding(.bottom, 8)
-            if desk.offersSessions { PlaceSwitch(desk: desk).padding(.horizontal, Theme.gutter).padding(.bottom, 8) }
+            if desk.offersSessions { PlaceSwitch(model: model).padding(.horizontal, Theme.gutter).padding(.bottom, 8) }
             if desk.offersSessions, desk.sessions.isShown { SessionList(model: model, desk: desk.sessions) } else { chats }
         }
     }
@@ -91,12 +91,12 @@ private struct ChatList: View {
 
 /// Verso's own chats, or what there is already in the apps.
 private struct PlaceSwitch: View {
-    let desk: AskDesk
+    let model: AppModel
 
     var body: some View {
-        let sessions = desk.sessions
+        let sessions = model.ask.sessions
         HStack(spacing: 6) {
-            PageSwitch(pages: [("Chats", 0, false), ("On this Mac", sessions.all.count, false)], selected: sessions.isShown ? 1 : 0) { sessions.isShown = $0 == 1 }
+            PageSwitch(pages: [("Chats", 0, false), ("On this Mac", sessions.all.count, false)], selected: sessions.isShown ? 1 : 0, key: model.key) { sessions.isShown = $0 == 1 }
             Spacer()
             if sessions.isShown {
                 if sessions.isWaiting, !sessions.isLooking { Text("The list has changed").font(Theme.small).foregroundStyle(Theme.ink2).lineLimit(1).help("You see it once the pointer leaves the list.") }

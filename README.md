@@ -71,7 +71,8 @@ Choose what to keep in **Settings → Features** or during setup. Drag rows to o
 | `⌥Space` in any app | Add, edit, tick off, move, snooze, open or delete something by typing a few letters |
 | `⌃⌥⌘V` in any app | Start or stop a voice note |
 | `⌃⌥⌘A` in any app | Ask Claude, ChatGPT, Antigravity or T3 Code |
-| `⌘F`, and `⌘1` to `⌘8` in Verso | Search everything, and switch tabs. In Settings, `⌘F` finds a setting by what you want from it, such as `quiet` or `dark mode`. Drag a tab to put it somewhere else |
+| `⌘1` to `⌘8` in Verso | Switch pages. Hold `⌘` to see the numbers. The same number again goes on to the next part of a page, such as from the clipboard to your books |
+| `⌘F` in Verso | Search everything. In Settings, `⌘F` finds a setting by what you want from it, such as `quiet` or `dark mode`. Drag a tab to put it somewhere else |
 
 ### Typing is enough
 
@@ -112,6 +113,8 @@ In **Settings → Notebook**, choose **Bring over…** to copy your history and 
 ### Clipboard window
 
 While Notebook is keeping copies, press **⇧⌘V** in any app. This takes over plain paste in apps that use those keys. Change or remove it in **Settings → Shortcuts that work in every app**. Type to search copies, pins and books, even with a typo. The newest copy starts selected below your pins. Choose another with the arrow keys or by pointing at it.
+
+It opens beside Verso’s own windows as well. Whatever you choose goes to where you were typing: into a task or a page of your book, or into the other app.
 
 | Keys | What happens |
 | --- | --- |

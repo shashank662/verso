@@ -286,6 +286,8 @@ struct PageSwitch: View {
     let pages: [(title: String, count: Int, isNews: Bool)]
     let selected: Int
     var side: CGFloat = 12
+    /// What to press for each of them, while ⌘ is held.
+    var key: (Int) -> String? = { _ in nil }
     let choose: (Int) -> Void
     @Environment(\.accent) private var accent
     var body: some View {
@@ -302,7 +304,7 @@ struct PageSwitch: View {
                     .overlay(Capsule(style: .circular).strokeBorder(i == selected ? Theme.line : .clear))
                     .contentShape(.capsule)
                 }
-                .buttonStyle(.plain).accessibilityAddTraits(i == selected ? .isSelected : [])
+                .buttonStyle(.plain).accessibilityAddTraits(i == selected ? .isSelected : []).keyHint(key(i))
             }
         }
         .padding(2).background(Theme.hover, in: .capsule)
@@ -353,6 +355,22 @@ struct TickButton: View {
 // MARK: Chips
 
 /// One way to narrow a list, with how much it would leave.
+/// The keys for something, shown while ⌘ is held.
+struct KeyHint: View {
+    let text: String
+    @Environment(\.accent) private var accent
+    var body: some View {
+        Text(text).font(.system(size: 9, weight: .bold)).foregroundStyle(accent.ink).fixedSize()
+            .padding(.horizontal, 4).frame(height: 13).background(accent.color, in: .rect(cornerRadius: 4))
+            .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+extension View {
+    /// On the lower corner, so that nothing moves and the numbers of the pages stay clear.
+    func keyHint(_ text: String?) -> some View { overlay(alignment: .bottomTrailing) { if let text { KeyHint(text: text).offset(x: 2, y: 7) } } }
+}
+
 struct FilterChip: View {
     static let size: CGFloat = 12, gap: CGFloat = 5, side: CGFloat = 10, height: CGFloat = 25
     let title: String
@@ -920,6 +938,9 @@ enum Keyboard {
             try? await Task.sleep(for: .milliseconds(40))
         }
     }
+
+    /// The clipboard window has the cursor for a moment and gives it back. What somebody was typing stays open meanwhile.
+    static var isLent = false
 
     /// Takes the keyboard away from every field, so that nothing is typed into by accident.
     static func rest() { for window in NSApp.windows where ((window as? FloatingPanel)?.isOpen ?? window.isVisible) && (window.firstResponder is NSTextView || window.firstResponder is NSDatePicker) { window.makeFirstResponder(nil) } }

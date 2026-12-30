@@ -38,8 +38,8 @@ struct NotebookView: View {
     private var bar: some View {
         @Bindable var desk = desk
         return HStack(spacing: 6) {
-            FilterChip(title: "Clipboard", isOn: !desk.inBooks) { if desk.finishEditing() { desk.inBooks = false; desk.query = "" } }.fixedSize()
-            FilterChip(title: "Books", isOn: desk.inBooks) { desk.inBooks = true; desk.query = "" }.fixedSize()
+            FilterChip(title: "Clipboard", isOn: !desk.inBooks) { if desk.finishEditing() { desk.inBooks = false; desk.query = "" } }.fixedSize().keyHint(model.key(forPart: 0))
+            FilterChip(title: "Books", isOn: desk.inBooks) { desk.inBooks = true; desk.query = "" }.fixedSize().keyHint(model.key(forPart: 1))
             SearchField(prompt: "Search the notebook", text: $desk.query, focus: $typing)
                 .onSubmit {
                     let search = desk.search

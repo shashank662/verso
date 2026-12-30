@@ -130,7 +130,7 @@ struct IdeaRow: View {
             Field("Idea", text: $text, axis: .vertical).keepsText(text, when: isFocused).textFieldStyle(.plain).font(Theme.body).lineLimit(1...20).focused($isFocused)
                 .padding(8).background(Theme.raised, in: .rect(cornerRadius: 8))
                 .onSubmit(save).onExitCommand { model.unsaved[key] = nil; isEditing = false; isFocused = false }
-                .onChange(of: isFocused) { if !isFocused, isSettled { save() } }
+                .onChange(of: isFocused) { if !isFocused, isSettled, !Keyboard.isLent { save() } }
                 // Also saved when the panel closes in the middle of it, while the field stays open.
                 .onChange(of: text) { let latest = text; model.unsaved[key] = .init(text: latest) { Self.keep(latest, idea, model) } }
                 // Changed in the small window meanwhile, and not here.
