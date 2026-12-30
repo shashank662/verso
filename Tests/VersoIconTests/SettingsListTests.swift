@@ -167,6 +167,16 @@ final class SettingsListTests {
         #expect(SettingsFound("birthdays anniversaries", in: model)?.offers == [.calendar: 2])
     }
 
+    @Test(arguments: [
+        ("voice shortcut", Feature.ideas), ("clipboard shortcut", .notebook), ("launcher", .tasks), ("task animation", .tasks),
+        ("bug fixed", .tasks), ("pasted animation", .notebook), ("ask shortcut", .ask), ("meeting notes animation", .watch),
+    ])
+    func aShortcutOrAnimationOfSuchAPageOffersItToo(_ text: String, _ feature: Feature) {
+        for other in Feature.allCases { _ = controller.prefs.setFeature(other, on: other == .done) }
+        let search = SettingsFound(text, in: model)
+        #expect(search?.offers[feature] != nil && search?.ranks["Features"]?[feature.title] != nil && search?.isEmpty == false, "\(String(describing: search?.offers))")
+    }
+
     /// The titles as they stand on the page, from top to bottom.
     private func rows(_ text: String) -> [String] {
         guard let search = SettingsFound(text, in: model) else { return [] }
@@ -218,8 +228,6 @@ final class SettingsListTests {
         #expect(SettingsFound("  ", in: model) == nil)
         for feature in Feature.allCases { _ = controller.prefs.setFeature(feature, on: feature == .done) }
         #expect(SettingsFound(SettingsList.example, in: model)?.isEmpty == false)
-        // A shortcut of a page that is off, which can't be shown.
-        #expect(SettingsFound("launcher", in: model)?.isEmpty == true)
     }
 
     @Test func leavingSettingsEndsTheSearch() {

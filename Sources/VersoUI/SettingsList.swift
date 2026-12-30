@@ -11,11 +11,13 @@ struct SettingEntry {
     let words: String
     /// The setting that has to be chosen first. It is shown as long as this one isn't there.
     let under: String?
+    /// The feature that brings it, if that isn't the one of its section.
+    let page: Feature?
     /// Whether the page shows it right now.
     let isThere: @MainActor (AppModel) -> Bool
 
-    init(_ title: String, note: String = "", words: String, under: String? = nil, isThere: @escaping @MainActor (AppModel) -> Bool = { _ in true }) {
-        (self.title, self.note, self.words, self.under, self.isThere) = (title, note, words, under, isThere)
+    init(_ title: String, note: String = "", words: String, under: String? = nil, page: Feature? = nil, isThere: @escaping @MainActor (AppModel) -> Bool = { _ in true }) {
+        (self.title, self.note, self.words, self.under, self.page, self.isThere) = (title, note, words, under, page, isThere)
     }
 }
 
@@ -67,7 +69,7 @@ enum SettingsList {
             .init("Animations", note: "Give each occasion its own. Drop a sprite sheet on plain green, a GIF or a picture on a slot. An image generator such as Gemini can draw the sheets: each slot has a button that copies its prompt.",
                   words: "moves copy one prompt for all of them remove ai"),
         ] + Pose.slots.map { pose in
-            .init(pose.title, words: pose == .gitlab ? "github" : pose == .leaving ? "log out" : "") { $0.uses(pose) }
+            .init(pose.title, words: pose == .gitlab ? "github" : pose == .leaving ? "log out" : "", page: pose.page) { $0.uses(pose) }
         }),
         .init("Special days", [
             .init("Celebrate them", note: "A greeting on the day, and an outfit from three days before. Off means none of it.", words: "holiday festival party celebration"),
@@ -102,7 +104,7 @@ enum SettingsList {
             .init("Clear unpinned copies", words: "delete erase remove empty wipe clipboard history"),
         ]),
         .init("Shortcuts that work in every app", Shortcut.Action.allCases.map { action in
-            .init(action.title, note: action == .clipboard ? "Replaces ⇧⌘V for plain paste in other apps while keeping copies." : "", words: "hotkey keyboard key combination keys global " + words(for: action)) { $0.uses(action) }
+            .init(action.title, note: action == .clipboard ? "Replaces ⇧⌘V for plain paste in other apps while keeping copies." : "", words: "hotkey keyboard key combination keys global " + words(for: action), page: action.page) { $0.uses(action) }
         }),
         .init("Alerts and reminders", also: "Alerts", page: .reminders, isThere: { $0.hasAlerts || $0.hasPlans }, [
             .init("Who tells you", note: "Drag a bubble to move it. Double-click its title to reset. Flick to dismiss. In the top right corner, also while Verso isn’t running.",
@@ -226,14 +228,11 @@ struct SettingsFound: Equatable {
         for i in hits.keys.sorted() {
             let (part, entry) = SettingsList.all[i], rank = hits[i] ?? 0
             add(entry.title, to: part, rank)
-            if part.isThere(model) {
-                if !entry.isThere(model) {
-                    guard let under = entry.under else { continue }
-                    add(under, to: part, rank)
-                }
+            if part.isThere(model), entry.isThere(model) || entry.under != nil {
+                if let under = entry.under, !entry.isThere(model) { add(under, to: part, rank) }
                 isEmpty = false
                 seen.insert(entry.title)
-            } else if let page = part.page, !model.prefs.isOn(page) {
+            } else if let page = entry.page ?? part.page, !model.prefs.isOn(page) {
                 // The first thing to do is to turn on the page. What has to be chosen after that comes with it.
                 if let under = entry.under { add(under, to: part, rank) }
                 let known = missing[page] ?? ([], rank)
@@ -266,18 +265,40 @@ struct SettingsFound: Equatable {
     }
 }
 
+extension Pose {
+    /// The feature that brings the occasion. For some it is only one of several.
+    var page: Feature? {
+        switch self {
+        case .listening, .idea: .ideas
+        case .task, .story, .strike, .finisher, .bug, .squash, .done, .cleared, .leaving: .tasks
+        case .noted, .reminder, .send: .reminders
+        case .guarding, .news, .good, .trouble, .price, .site, .page, .json, .feed, .mail, .gitlab, .meeting, .command, .file, .hook: .watch
+        case .paste: .notebook
+        default: nil
+        }
+    }
+}
+
+extension Shortcut.Action {
+    /// The same for a shortcut.
+    var page: Feature? {
+        switch self {
+        case .capture, .voice: .ideas
+        case .ask: .ask
+        case .clipboard: .notebook
+        case .doing: .tasks
+        case .panel: nil
+        }
+    }
+}
+
 extension AppModel {
     /// Whether an occasion can come up at all.
     func uses(_ pose: Pose) -> Bool {
         switch pose {
-        case .listening, .idea: prefs.isOn(.ideas)
-        case .task, .story, .strike, .finisher, .bug, .squash: prefs.isOn(.tasks)
-        case .noted, .reminder: prefs.isOn(.reminders)
         case .done, .cleared, .leaving: hasPlans
-        case .guarding, .news, .good, .trouble, .price, .site, .page, .json, .feed, .mail, .gitlab, .meeting, .command, .file, .hook: prefs.isOn(.watch)
         case .send: hasPhoneNews
-        case .paste: prefs.isOn(.notebook)
-        default: true
+        default: pose.page.map(prefs.isOn) ?? true
         }
     }
 
