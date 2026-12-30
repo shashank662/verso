@@ -16,6 +16,8 @@ final class SessionDesk {
     private(set) var problem: String?
     /// How many folders T3 Code couldn't place, and where Verso has looked.
     private(set) var leftOut = 0
+    /// How many folders were more than Verso asks about.
+    private(set) var beyond = 0
     private(set) var places: [String] = []
     private(set) var isLooking = false
     /// Whether the page shows them instead of Verso's own chats.
@@ -99,7 +101,7 @@ final class SessionDesk {
         }
         all = AssistantSessions.sorted(new, now: .now)
         if !found.places.isEmpty { places = found.places }
-        if found.isComplete { (problem, leftOut) = (found.problem, found.leftOut) }
+        if found.isComplete { (problem, leftOut, beyond) = (found.problem, found.leftOut, found.beyond) }
         if let app, !apps.contains(app) { self.app = nil }
     }
 
@@ -125,7 +127,7 @@ final class SessionDesk {
     /// Switched off, or Verso is about to end.
     func forget() {
         looking?.cancel()
-        (all, problem, leftOut, isLooking, hasLooked, lookedOn, looking) = ([], nil, 0, false, false, nil, nil)
+        (all, problem, leftOut, beyond, isLooking, hasLooked, lookedOn, looking) = ([], nil, 0, 0, false, false, nil, nil)
         (text, app, isShown) = ("", nil, false)
     }
 }

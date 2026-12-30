@@ -384,6 +384,11 @@ public final class AssistantTools: AssistantLine {
     private let restartWait: Duration
     /// Where Claude Code and Codex keep their sessions. nil in tests that have none.
     let files: SessionFiles?
+    /// How long T3 Code may take for the threads of all projects together.
+    private let threadLimit: Duration
+    /// What T3 Code may know a folder as.
+    private let projects: @Sendable (String) -> [String]
+    static let tooSlow = "T3 Code takes too long to answer. Some threads may be missing. Try again later."
 
     public convenience init(home: Home) {
         let room = home.root.appending(path: "Chats", directoryHint: .isDirectory), own = ProcessInfo.processInfo.environment
@@ -391,8 +396,8 @@ public final class AssistantTools: AssistantLine {
         self.init(room: room, files: SessionFiles(claude: folder("CLAUDE_CONFIG_DIR", ".claude"), codex: folder("CODEX_HOME", ".codex"), room: room))
     }
 
-    init(room: URL, pauses: [Double] = [1.5, 2, 3, 4, 6, 8, 12, 20, 30, 45, 60], home: String = NSHomeDirectory(), signInLimit: TimeInterval = 10, restartWait: Duration = .seconds(300), files: SessionFiles? = nil, tool: @escaping @Sendable (Assistant) -> String? = \.tool) {
-        (self.restartWait, self.files) = (restartWait, files)
+    init(room: URL, pauses: [Double] = [1.5, 2, 3, 4, 6, 8, 12, 20, 30, 45, 60], home: String = NSHomeDirectory(), signInLimit: TimeInterval = 10, restartWait: Duration = .seconds(300), files: SessionFiles? = nil, threadLimit: Duration = .seconds(90), tool: @escaping @Sendable (Assistant) -> String? = \.tool, projects: @escaping @Sendable (String) -> [String] = SessionFiles.projects) {
+        (self.restartWait, self.files, self.threadLimit, self.projects) = (restartWait, files, threadLimit, projects)
         (self.room, self.pauses, self.home, self.signInLimit, self.tool) = (room, pauses, home, signInLimit, tool)
     }
 
@@ -719,41 +724,70 @@ public final class AssistantTools: AssistantLine {
     private func look(in places: [String], heard: (AssistantSessions) -> Void) async -> AssistantSessions {
         guard let files else { return AssistantSessions() }
         let found = files.look()
-        var all = found.sessions, problem: String?
+        var all = found.sessions
         guard tool(.t3code) != nil else { return AssistantSessions(all, places: files.places) }
         heard(AssistantSessions(all, places: files.places, isComplete: false))
-        // Only a project with threads of its own takes a place. Asking takes a moment each time, so that has an end as well.
-        // By name, whether T3 Code knows it.
-        var asked: [String: Bool] = [:], known: Set<String> = [], answers = 0, leftOut = 0
-        search: for folder in places + found.threadFolders {
-            guard !Task.isCancelled else { break }
-            let names = SessionFiles.projects(of: folder)
+        // A tool that hangs, or a folder on a server that is gone, must not hold up the end of the look.
+        let threads = Gathering(), (ends, isOver) = AsyncStream.makeStream(of: Bool.self)
+        let asking = Task.detached(priority: .utility) { await self.gather(places, found.threadFolders, into: threads); isOver.yield(true) }
+        let clock = Task.detached { [threadLimit] in try? await Task.sleep(for: threadLimit); isOver.yield(false) }
+        var end = ends.makeAsyncIterator()
+        let isInTime = await end.next() ?? false
+        asking.cancel()
+        clock.cancel()
+        // What comes after this changes nothing any more.
+        let state = threads.state.withLock { $0 }
+        all += state.all
+        return AssistantSessions(AssistantSessions.sorted(all, now: .now), problem: isInTime ? state.problem : Self.tooSlow, leftOut: state.leftOut, beyond: state.beyond, places: files.places + [Assistant.t3code.title])
+    }
+
+    /// The threads that have been found so far.
+    private final class Gathering: Sendable {
+        struct State { var all: [AssistantSession] = [], problem: String?, leftOut = 0, beyond = 0 }
+        let state = Mutex(State())
+    }
+
+    /// Asks about every chosen project, and about the first few of those that threads have left behind. Each of them takes a moment.
+    private func gather(_ chosen: [String], _ found: [String], into threads: Gathering) async {
+        // By name, whether T3 Code knows it. Only a project with threads of its own takes one of the places.
+        var asked: [String: Bool] = [:], known: Set<String> = [], answers = 0, tries = 0
+        for (folder, isChosen) in chosen.map({ ($0, true) }) + found.map({ ($0, false) }) {
+            guard !Task.isCancelled else { return }
+            // This can block for as long as it likes, so it gets a thread that nobody else waits for.
+            let names = await withCheckedContinuation { result in DispatchQueue.global(qos: .utility).async { [projects] in result.resume(returning: projects(folder)) } }
             // It is gone, or T3 Code has answered for it under another name.
             if names.allSatisfy({ asked[$0] != nil }) { continue }
-            var isKnown = names.contains { asked[$0] == true }
+            var isKnown = names.contains { asked[$0] == true }, isBeyond = false
             for name in names where !isKnown && asked[name] == nil {
-                guard answers < 12, asked.count < 30 else { break }
+                if !isChosen {
+                    guard answers < Self.others, tries < 30 else { isBeyond = true; break }
+                    tries += 1
+                }
+                guard !Task.isCancelled else { return }
                 asked[name] = false
-                switch await threads(in: name, withSettled: false, isUrgent: false) {
-                case .success(let threads):
+                switch await self.threads(in: name, withSettled: false, isUrgent: false) {
+                case .success(let more):
                     (isKnown, asked[name]) = (true, true)
-                    let new = threads.filter { known.insert($0.id).inserted }
-                    if !new.isEmpty { answers += 1 }
-                    all += new.map { thread in
+                    let new = more.filter { known.insert($0.id).inserted }
+                    if !new.isEmpty, !isChosen { answers += 1 }
+                    let sessions = new.map { thread in
                         let title = SessionFiles.words(thread.title)
                         return AssistantSession(.t3code, thread.id, title: title.isEmpty ? SessionFiles.untitled : title, folder: name, date: thread.date, link: thread.link)
                     }
+                    threads.state.withLock { $0.all += sessions }
                 case .failure(let reason):
                     // It may not know one of them. When it doesn't answer at all, there is no use in asking about the others.
                     if reason.message == Self.unknownProject { continue }
-                    problem = reason.message
-                    break search
+                    threads.state.withLock { $0.problem = reason.message }
+                    return
                 }
             }
-            if !isKnown { leftOut += 1 }
+            if !isKnown { threads.state.withLock { if isBeyond { $0.beyond += 1 } else { $0.leftOut += 1 } } }
         }
-        return AssistantSessions(AssistantSessions.sorted(all, now: .now), problem: problem, leftOut: leftOut, places: files.places + [Assistant.t3code.title])
     }
+
+    /// How many projects are asked about that nobody has chosen.
+    public static let others = 12
 
     /// How many messages are looked through. With fewer in it, a thread has been read from its beginning.
     static let depth = 200

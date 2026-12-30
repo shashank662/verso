@@ -73,12 +73,14 @@ public struct AssistantSessions: Hashable, Sendable {
     public var problem: String?
     /// How many folders with threads in them T3 Code couldn't be asked about.
     public var leftOut: Int
+    /// How many more there were than Verso asks about.
+    public var beyond: Int
     /// Where Verso has looked, to say so when there is nothing.
     public var places: [String]
     /// False while T3 Code hasn't answered yet.
     public var isComplete: Bool
-    public init(_ all: [AssistantSession] = [], problem: String? = nil, leftOut: Int = 0, places: [String] = [], isComplete: Bool = true) {
-        (self.all, self.problem, self.leftOut, self.places, self.isComplete) = (all, problem, leftOut, places, isComplete)
+    public init(_ all: [AssistantSession] = [], problem: String? = nil, leftOut: Int = 0, beyond: Int = 0, places: [String] = [], isComplete: Bool = true) {
+        (self.all, self.problem, self.leftOut, self.beyond, self.places, self.isComplete) = (all, problem, leftOut, beyond, places, isComplete)
     }
 
     /// More than anybody looks through, and no older than anybody remembers.

@@ -330,11 +330,11 @@ final class SessionTests {
     // MARK: T3 Code
 
     /// A tool that knows two projects.
-    private func t3(_ script: String) throws -> AssistantTools {
+    private func t3(_ script: String, threadLimit: Duration = .seconds(90), projects: @escaping @Sendable (String) -> [String] = SessionFiles.projects) throws -> AssistantTools {
         let tool = root.appending(path: "t3")
         try Data("#!/bin/sh\necho \"$4\" >> '\(root.path)/asked'\n\(script)\n".utf8).write(to: tool)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tool.path)
-        return AssistantTools(room: root.appending(path: "Chats"), files: files) { $0 == .t3code ? tool.path : nil }
+        return AssistantTools(room: root.appending(path: "Chats"), files: files, threadLimit: threadLimit, tool: { $0 == .t3code ? tool.path : nil }, projects: projects)
     }
     private func every(_ tools: AssistantTools, _ places: [String]) async -> [AssistantSessions] {
         var all: [AssistantSessions] = []
@@ -418,6 +418,43 @@ final class SessionTests {
         #expect(came.map { $0.all.count } == [1, 2] && came.map(\.isComplete) == [false, true], "\(came)")
         #expect(came.first?.all.first?.title == "At once")
         #expect(came.last?.places == [claude.path + "/projects", codex.path + "/sessions", "T3 Code"], "and it says where it has looked")
+    }
+
+    /// Twelve is for those that nobody has chosen.
+    @Test func everyChosenProjectIsAskedAbout() async throws {
+        let ago = now.timeIntervalSinceNow
+        func folder(_ name: String) throws -> String {
+            let folder = root.appending(path: name)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            return folder.path
+        }
+        let chosen = try (0..<35).map { try folder("chosen-\($0)") }
+        for i in 0..<15 { try addClaude([user("x", in: try folder("found-\(i)"), by: "t3-code")], project: "-found-\(i)", ago: ago + Double(i)) }
+        // Everyone has a thread named after its folder.
+        let tools = try t3(#"name=$(basename "$4"); echo "[{\"threadId\":\"$name\",\"title\":\"$name\",\"updatedAt\":\"\#(Date.now.formatted(.iso8601))\"}]""#)
+        let found = await last(tools, chosen), names = Set(found.all.map(\.session))
+        #expect(names.filter { $0.hasPrefix("chosen") }.count == 35, "\(names.count)")
+        #expect(names.filter { $0.hasPrefix("found") }.count == 12)
+        #expect(found.beyond == 3 && found.leftOut == 0, "the limit is something else than a folder that T3 Code doesn’t know: \(found.beyond) \(found.leftOut)")
+    }
+
+    @Test func aSlowT3CodeIsNotWaitedForForEver() async throws {
+        let shop = root.appending(path: "shop"), slow = root.appending(path: "slow")
+        for folder in [shop, slow] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        try addClaude([user("At once", ago: now.timeIntervalSinceNow), answer()], ago: now.timeIntervalSinceNow)
+        let tools = try t3("case \"$4\" in */shop) echo '[\(thread("t-1"))]' ;; *) sleep 20 ;; esac", threadLimit: .seconds(2))
+        let start = ContinuousClock.now, found = await last(tools, [shop.path, slow.path])
+        #expect(ContinuousClock.now - start < .seconds(15), "\(ContinuousClock.now - start)")
+        #expect(found.isComplete && found.problem == AssistantTools.tooSlow && Set(found.all.map(\.title)) == ["At once", "Thread t-1"], "what has come so far is kept: \(found)")
+    }
+
+    /// A folder on a server that is gone answers when it likes, and nobody can call that off.
+    @Test func aDeadFolderHoldsUpNothing() async throws {
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }
+        let tools = try t3("echo '[]'", threadLimit: .milliseconds(300)) { _ in _ = gate.wait(timeout: .now() + 20); return [] }
+        let start = ContinuousClock.now, found = await last(tools, ["/Volumes/gone"])
+        #expect(ContinuousClock.now - start < .seconds(15) && found.isComplete && found.problem == AssistantTools.tooSlow, "\(found)")
     }
 
     @Test func t3CodeIsNotRunning() async throws {

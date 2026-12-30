@@ -101,11 +101,12 @@ extension Drive {
         try staysInMemory(controller, all)
 
         // Looking by hand, and what comes too late
-        line.already = AssistantSessions([all[0]], problem: "T3 Code isn’t running. Open it and try again.", leftOut: 2)
+        line.already = AssistantSessions([all[0]], problem: "T3 Code isn’t running. Open it and try again.", leftOut: 2, beyond: 1)
         await hands.click("Look again")
         let threads = all.filter { $0.assistant == .t3code }
         await eventually("a button looks again, and the threads from before are still there") { desk.all.count == 1 + threads.count && line.sessionLooks.count == 2 && !desk.isLooking }
         expect(await hands.sees("Threads from 2 folders may be missing. T3 Code couldn’t say which project they belong to."), "nothing is left out in silence")
+        expect(await hands.sees("I ask about 12 projects besides those you chose. Threads from 1 folder are left out. Choose their projects under Chats, T3 Code."), "and the limit has a sentence of its own")
         expect(await hands.sees("T3 Code isn’t running. Open it and try again."), "it says what is missing")
         await hands.click("Chats")
         await eventually("(back to the chats)") { !desk.isShown }
