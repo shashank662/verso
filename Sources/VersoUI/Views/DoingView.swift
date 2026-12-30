@@ -72,7 +72,7 @@ struct DoingView: View {
                         }
                     }
                     .scrollIndicators(.never)
-                    .onChange(of: places.here) { row.scrollTo(places.here) }
+                    .onChange(of: places.here, initial: true) { row.scrollTo(places.here) }
                 }
             }
             .padding(.leading, 9).frame(height: 28)

@@ -207,7 +207,8 @@ public struct Doing: Equatable, Sendable {
     /// Clicked, which counts more than what the words say. Their "in work" goes if the highlighted line took it for a project, and stays
     /// if it is part of a title. Returns the line for that project.
     public mutating func choose(place: Int, _ stock: Stock, line: Effect?) -> Effect? {
-        if case .act(.add(.task, let words, _)) = line, let found = Self.placed(text, stock), !Self.plain(text).hasSuffix(Self.plain(words)) { text = found.words }
+        let isTitle = if case .act(.add(_, let words, _)) = line { Self.plain(text).hasSuffix(Self.plain(words)) } else { false }
+        if !isTitle, let found = Self.placed(text, stock) { text = found.words }
         chosen = place
         return suggestions(stock).first { if case .act(.add(.task, _, place)) = $0.effect { true } else { false } }?.effect
     }
@@ -225,18 +226,23 @@ public struct Doing: Equatable, Sendable {
             let usual = [addition(kind, words, stock, place(stock))]
             return chosen == nil ? named + usual : usual + named
         }
-        var lines: [Suggestion] = []
-        if let (kind, words) = Self.named(text), stock.kinds.contains(kind) { lines += words.isEmpty ? [choice(kind)] : places(kind, words) }
-        // A project is a reason for a task, also with a time. But whoever says "remind me" means it.
-        else if stock.kinds.contains(.task), !Self.plain(text).hasPrefix("remind"), chosen != nil || Self.placed(text, stock) != nil { lines += places(.task, text) }
+        var lines: [Suggestion] = [], later: [Suggestion] = [], clicked: [Suggestion] = []
+        let named = Self.named(text).flatMap { stock.kinds.contains($0.0) ? $0 : nil }
+        // Whoever has clicked a project wants a task there, whatever else the words could be, and also after the next letter.
+        if chosen != nil, stock.kinds.contains(.task), named?.1.isEmpty != true { clicked = places(.task, named?.1 ?? text) }
+        if let (kind, words) = named { lines += words.isEmpty ? [choice(kind)] : places(kind, words) }
+        // A project is a reason for a task, also with a time. But whoever says "remind me" means that first.
+        else if stock.kinds.contains(.task), Self.placed(text, stock) != nil {
+            if Self.plain(text).hasPrefix("remind") { later = places(.task, text) } else { lines += places(.task, text) }
+        }
         let isReminder = Self.plain(text).hasPrefix("remind") || Self.read(.reminder, text, now: stock.now, stock.calendar).due?.hasTime == true
         for kind in stock.kinds.filter({ $0 == .reminder && isReminder }) + stock.kinds.filter({ $0 != .reminder || !isReminder }) {
             let line = addition(kind, text, stock, kind == .task ? place(stock) : nil)
             // A date or a label that was taken out can leave a capital letter behind.
-            if !lines.contains(where: { Self.plain($0.title) == Self.plain(line.title) && $0.detail == line.detail }) { lines.append(line) }
+            if !(clicked + lines).contains(where: { Self.plain($0.title) == Self.plain(line.title) && $0.detail == line.detail }) { lines.append(line) }
         }
         let titles = titles(stock)
-        return titles.filter(\.isFull).map(\.line) + lines + titles.filter { !$0.isFull }.map(\.line)
+        return clicked + titles.filter(\.isFull).map(\.line) + lines + later + titles.filter { !$0.isFull }.map(\.line)
     }
 
     /// What is there already and is called like this, verb included: "New laptop", "Delete old branches".

@@ -175,9 +175,22 @@ final class DoingTests: HomeTest {
         #expect(doing.choose(place: side.id, stock, line: .act(.add(.task, "oats in work", project: home.id))) == .act(.add(.task, "oats in work", project: side.id)) && doing.text == "oats in work")
         (doing, found) = line("add check in work in network")
         #expect(doing.choose(place: home.id, stock, line: found[0].effect) == .act(.add(.task, "check in work", project: home.id)) && doing.suggestions(stock)[0].detail == "Task · \(home.name)")
+        // It goes on counting, whatever is typed next or was there already.
+        for words in ["add remind me to call mom", "add reminder call mom", "add login tests", "add login tests in work"] {
+            (doing, found) = line(words)
+            let after = doing.choose(place: side.id, stock, line: found[0].effect)
+            (_, found) = line(" now", doing)
+            for effect in [after, found[0].effect] {
+                guard case .act(.add(.task, _, side.id)) = effect else { Issue.record("\(words): \(String(describing: effect))"); continue }
+            }
+        }
+        // Back at words that were kept, with no line chosen yet
+        (doing, _) = line("add oats in work")
+        #expect(doing.choose(place: work.id, stock, line: nil) == .act(.add(.task, "oats", project: work.id)))
         // A project is a reason for a task, but not when somebody wants to be reminded.
         #expect(line("add call mom tomorrow at 5pm in work").1[0].effect == .act(.add(.task, "call mom tomorrow at 5pm", project: work.id)))
-        #expect(line("add remind me to call mom in work").1[0].detail.hasPrefix("Reminder"))
+        found = line("add remind me to call mom in work").1
+        #expect(found[0].detail.hasPrefix("Reminder") && found.contains { $0.effect == .act(.add(.task, "remind me to call mom", project: work.id)) }, "\(found)")
         // Nothing to ask with one project, or for an idea.
         (doing, _) = line("add ")
         _ = doing.choose(.init(title: "", detail: "", effect: .kind(.idea)))
