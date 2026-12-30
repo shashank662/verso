@@ -93,6 +93,70 @@ extension Drive {
         await hands.enter()
         await eventually("a reminder is put off") { store.reminders.first?.snoozedUntil.map { store.calendar.isDateInTomorrow($0) && store.calendar.component(.hour, from: $0) == 9 } == true }
 
+        // Adding. Nothing of it may move the window either.
+        func open(_ text: String) async {
+            controller.toggleDoing()
+            await pause(450)
+            await eventually("open for “\(text)”") { window.isOpen && !window.isTravelling }
+            await hands.type(text)
+            await pause(200)
+            expect(window.frame == still, "the window stays as it is at “\(text)”", "\(still.size) became \(window.frame.size)")
+        }
+        func undo(_ title: String) async {
+            await eventually("the bubble says “\(title)”") { controller.notes.contains { $0.title == title && $0.choices.map(\.title) == ["Undo"] } }
+            controller.notes.first { $0.title == title }?.choices.first?.action()
+        }
+        await open("add buy oats #food")
+        expect(model.doingChoices.count == 3 && model.doingChoices.first?.detail == "Task · \(store.projects[0].name) · #food", "it says what it would become", model.doingChoices.map(\.detail).joined(separator: " | "))
+        await hands.enter()
+        await eventually("a task is there") { store.issues.contains { $0.title == "Buy oats" && $0.labels == ["food"] } && !window.isOpen }
+        await undo("\(issue("Buy oats").key) added")
+        expect(!store.issues.contains { $0.title == "Buy oats" }, "and can be taken back")
+        await open("add ")
+        await hands.enter()
+        expect(window.isOpen && model.doing.kind == nil, "a Return before anything is chosen does nothing here either")
+        await hands.press("\u{F701}", code: 125)
+        await hands.press("\u{F701}", code: 125)
+        await hands.enter()
+        await eventually("then it is a reminder") { model.doing.kind == .reminder }
+        expect(window.frame == still, "still the same window", "\(window.frame.size)")
+        await hands.enter()
+        expect(window.isOpen, "an empty one isn’t added")
+        await hands.type("call mom tomorrow at 5pm")
+        expect(window.frame == still, "and with a time in it", "\(window.frame.size)")
+        try store.db.run("PRAGMA query_only = ON")
+        await hands.enter()
+        expect(window.isOpen && !store.reminders.contains { $0.title == "Call mom" } && model.doing.text.hasPrefix("call mom"), "when saving fails the words stay")
+        try store.db.run("PRAGMA query_only = OFF")
+        store.problem = nil
+        await hands.enter()
+        await eventually("it is added") { store.reminders.first { $0.title == "Call mom" }?.due.map { $0.minutes == 17 * 60 && store.calendar.isDateInTomorrow($0.date(calendar: store.calendar)) } == true && !window.isOpen }
+        await open("new idea a boat with a roof")
+        await hands.enter()
+        await eventually("and an idea") { store.ideas.contains { $0.body == "a boat with a roof" } }
+        let boat = store.ideas.first { $0.body == "a boat with a roof" }!.id
+        // Deleting, with the way back.
+        await open("delete boat")
+        await hands.enter()
+        await eventually("an idea is deleted") { !store.ideas.contains { $0.id == boat } && !window.isOpen }
+        await undo("“a boat with a roof” deleted")
+        expect(store.ideas.contains { $0.id == boat }, "and back again")
+        await open("remove call mom")
+        await hands.enter()
+        await eventually("a reminder is deleted") { !store.reminders.contains { $0.title == "Call mom" } }
+        await undo("“Call mom” deleted")
+        expect(store.reminders.contains { $0.title == "Call mom" }, "and back again")
+        await open("login tests")
+        await hands.enter()
+        await eventually("an item first") { model.doing.target != nil }
+        await hands.type("delete")
+        await hands.enter()
+        let tests = store.issues.first { $0.title == "Login tests" }
+        expect(tests == nil, "a task is deleted")
+        await eventually("which the bubble says") { controller.notes.contains { $0.title.hasSuffix(" deleted") && !$0.title.hasPrefix("“") } }
+        controller.notes.first { $0.title.hasSuffix(" deleted") && !$0.title.hasPrefix("“") }?.choices.first?.action()
+        expect(store.issues.contains { $0.title == "Login tests" }, "and back again")
+
         controller.toggleDoing()
         await pause(350)
         await hands.type("open bank")

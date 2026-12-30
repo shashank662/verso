@@ -24,7 +24,7 @@ public struct QuickParse {
     var calendar: Calendar { systemCalendar.gregorian }
     private let locale: Locale
     /// Everybody known so far, so that "@anna" becomes Anna Berg. nil while tasks have no person, and then an "@" is only an "@".
-    let people: [String]?
+    public let people: [String]?
 
     public init(now: Date = .now, calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent, people: [String]? = nil) {
         self.now = now

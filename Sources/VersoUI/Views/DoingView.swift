@@ -16,6 +16,7 @@ struct DoingView: View {
             SaveProblem(store: model.store)
             FlowLayout(spacing: 6) {
                 if let verb = doing.verb { part(verb.title, "the action") }
+                if let kind = doing.kind { part(kind.title, "what to add") }
                 if let target = doing.target { part(name(of: target), "the item", widest: doing.verb == .snooze ? 150 : 190) }
                 if doing.verb?.hasGoal == true, doing.target != nil { Text(doing.verb == .move ? "to" : "until").foregroundStyle(Theme.ink2).frame(height: 28) }
                 field(doing)
@@ -34,8 +35,8 @@ struct DoingView: View {
                         let isChosen = suggestion.effect == model.doingChoice
                         Button { choose(suggestion) } label: {
                             HStack(spacing: 9) {
-                                Image(systemName: symbol(suggestion.effect)).font(.system(size: 12)).foregroundStyle(isChosen ? model.accent.color : Theme.ink2).frame(width: 18)
-                                Text(suggestion.title).lineLimit(1)
+                                Image(systemName: symbol(suggestion.effect)).font(.system(size: 12)).foregroundStyle(isDeletion(suggestion.effect) ? Theme.late : isChosen ? model.accent.color : Theme.ink2).frame(width: 18)
+                                Text(suggestion.title).lineLimit(1).foregroundStyle(isDeletion(suggestion.effect) ? Theme.late : Theme.ink)
                                 Spacer(minLength: 8)
                                 Text(WatchJudge.clip(suggestion.detail, to: 40)).font(Theme.small).foregroundStyle(Theme.ink2).lineLimit(1).fixedSize()
                             }
@@ -60,8 +61,8 @@ struct DoingView: View {
 
     private func field(_ doing: Doing) -> some View {
         let prompt = switch doing.blank {
-        case .start: "Do something: done, move, snooze, open"
-        case .target: doing.verb == .move ? "which task?" : doing.verb == .snooze ? "which reminder?" : "which one?"
+        case .start: "Do something: add, done, move, snooze, open, delete"
+        case .target: doing.verb == .add ? "what?" : doing.verb == .move ? "which task?" : doing.verb == .snooze ? "which reminder?" : "which one?"
         case .goal: doing.verb == nil ? "what?" : doing.verb == .move ? "where?" : "when?"
         }
         return Field(prompt, text: $model.doing.text)
@@ -71,7 +72,7 @@ struct DoingView: View {
             .keepsText(doing.text, when: isFocused, asked: asked)
             .onSubmit { if model.takeChoice() { close() } }
             .onChange(of: model.doing.text) { model.settleDoing() }
-            .padding(.horizontal, 10).frame(width: doing.blank == .start ? 416 : doing.blank == .target ? 210 : 128, height: 30)
+            .padding(.horizontal, 10).frame(width: doing.blank == .start ? 416 : doing.blank == .goal ? 128 : doing.verb != .add ? 210 : doing.kind == nil ? 340 : 256, height: 30)
             .background(Theme.raised, in: .rect(cornerRadius: 8))
             .overlay(Outline(shape: RoundedRectangle(cornerRadius: 8), color: isFocused ? model.accent.color : Theme.line, width: isFocused ? 1.5 : 1))
     }
@@ -101,7 +102,11 @@ struct DoingView: View {
             case .idea: "lightbulb"
             }
         }
+        func symbol(_ kind: Doing.Kind) -> String { switch kind { case .task: IssueKind.task.symbol; case .reminder: "bell"; case .idea: "lightbulb" } }
         return switch effect {
+        case .verb(.add): "plus"
+        case .verb(.delete), .act(.delete): "trash"
+        case .kind(let kind), .act(.add(let kind, _)): symbol(kind)
         case .verb(.done), .act(.finish): "checkmark"
         case .verb(.move), .act(.move): "arrow.right"
         case .verb(.snooze), .act(.snooze): "clock"
@@ -109,6 +114,9 @@ struct DoingView: View {
         case .target(let target): symbol(target)
         }
     }
+
+    /// Return is quick, so what it takes away looks different from what it ticks off.
+    private func isDeletion(_ effect: Doing.Effect) -> Bool { if case .act(.delete) = effect { true } else { false } }
 
     private func choose(_ suggestion: Doing.Suggestion) { if model.choose(suggestion) { close() } }
 }
