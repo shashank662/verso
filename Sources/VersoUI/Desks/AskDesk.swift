@@ -431,7 +431,7 @@ final class AskDesk {
     /// Goes on waiting for what was on its way when Verso was closed. Nothing is asked again without being told to.
     func pickUp() {
         guard prefs.isOn(.ask) else { return }
-        sessions.lookLater()
+        sessions.lookDaily()
         for (chat, answer) in store.unfinishedAnswers() where running[answer.id] == nil {
             guard let known = store.chats.first(where: { $0.id == chat }), known.assistant.worksAlone else {
                 store.setAnswer(answer.id, in: chat, answer.body, .failed, problem: Self.interrupted, isUnread: false)

@@ -33,8 +33,16 @@ extension Drive {
         controller.prefs.panelSize = Preferences.smallestPanel
         var visited: [String] = [], browsed: [URL] = []
         model.app = PretendLine.app
-        model.visitIn = { link, app in visited.append("\(app.lastPathComponent) \(link.absoluteString)") }
-        model.browse = { browsed.append($0) }
+        // Nothing else may be used for a session: `visit` writes down where it went.
+        model.visitIn = { link, _ in expect(false, "a session is opened another way", "\(link)") }
+        model.browse = { expect(false, "a session is opened another way", "\($0)") }
+        var works = true
+        model.launch = { link, app in
+            if let app { visited.append("\(app.lastPathComponent) \(link.absoluteString)") } else { browsed.append(link) }
+            return works
+        }
+        desk.scripts = place.appending(path: "Terminal", directoryHint: .isDirectory)
+        desk.scriptAge = .seconds(1)
         model.tool = { _ in "/opt/tools/claude" }
         model.ask.begin("My own chat", shows: false)
         await eventually("(asked)") { line.calls.count == 1 }
@@ -89,20 +97,22 @@ extension Drive {
         desk.app = nil
         await pause(200)
 
-        try await opening(all, hands, controller, line, visited: { visited }, browsed: { browsed })
+        try await opening(all, hands, controller, line, visited: { visited }, browsed: { browsed }, works: { works = $0 })
         try staysInMemory(controller, all)
 
         // Looking by hand, and what comes too late
-        line.already = AssistantSessions(Array(all.prefix(2)), problem: "T3 Code isn’t running. Open it and try again.")
+        line.already = AssistantSessions([all[0]], problem: "T3 Code isn’t running. Open it and try again.", leftOut: 2)
         await hands.click("Look again")
-        await eventually("a button looks again") { desk.all.count == 2 && line.sessionLooks.count == 2 }
+        let threads = all.filter { $0.assistant == .t3code }
+        await eventually("a button looks again, and the threads from before are still there") { desk.all.count == 1 + threads.count && line.sessionLooks.count == 2 && !desk.isLooking }
+        expect(await hands.sees("Threads from 2 folders may be missing. T3 Code couldn’t say which project they belong to."), "nothing is left out in silence")
         expect(await hands.sees("T3 Code isn’t running. Open it and try again."), "it says what is missing")
         await hands.click("Chats")
         await eventually("(back to the chats)") { !desk.isShown }
         line.holdsSessions = true
         await hands.click("On this Mac")
         await eventually("coming back to the page asks once more, because something was missing") { line.sessionLooks.count == 3 && desk.isLooking }
-        expect(desk.all.count == 2, "meanwhile the old ones stay")
+        expect(desk.all.count == 1 + threads.count, "meanwhile the old ones stay")
 
         // Switched off
         model.showsSettings = true
@@ -118,12 +128,18 @@ extension Drive {
         model.showsSettings = false
         expect(await hands.sees("My own chat"), "Ask is what it was")
         expect(hands.find("On this Mac") == nil, "without a trace of the others")
-        desk.lookLater(); desk.look()
+        desk.lookDaily(); desk.look()
         await pause(500)
         expect(line.sessionLooks.count == 3, "off means that nobody looks")
         expect(Preferences(store: controller.store).findsSessions == false, "and stays off after a restart")
         desk.turn(on: true)
-        await eventually("on again, it looks at once") { desk.all.count == 2 && line.sessionLooks.count == 4 }
+        await eventually("on again, it looks at once") { desk.all.count == 1 && line.sessionLooks.count == 4 && !desk.isLooking }
+        line.already = AssistantSessions(places: ["~/.claude/projects", "~/.codex/sessions", "T3 Code"])
+        desk.look()
+        await eventually("(nothing there)") { desk.all.isEmpty && !desk.isLooking }
+        await hands.click("On this Mac")
+        expect(await hands.sees("I looked in ~/.claude/projects, ~/.codex/sessions, and T3 Code."), "an empty list says where it has looked")
+        if let folder = ProcessInfo.processInfo.environment["VERSO_SNAPS"] { await pause(300); Shell2.shoot(panel, "\(folder)/sessions-empty.png") }
         model.setFeature(.ask, on: false)
         expect(desk.all.isEmpty && !desk.isOn, "without Ask there are none either")
         finish(controller)
@@ -134,7 +150,46 @@ extension Drive {
         alone.store.db.close()
     }
 
-    private static func opening(_ all: [AssistantSession], _ hands: Hands, _ controller: Controller, _ line: PretendLine, visited: () -> [String], browsed: () -> [URL]) async throws {
+    /// A test that forgets its stand-ins, and uses every way out.
+    static func shut() async throws {
+        let controller = try await makeController(demo: false), model = controller.model
+        let page = "https://example.com/verso-\(UUID().uuidString)"
+        guard let link = URL(string: page) else { return expect(false, "(a link)") }
+        func stays(_ what: String, _ way: () async -> Void) async {
+            await way()
+            await pause(60)
+            expect(wentOut.isEmpty, "\(what) stays shut in a test", "\(wentOut)")
+            wentOut = []
+        }
+        await stays("a page") { model.browse(link) }
+        await stays("a page that is remembered") { model.visit(link) }
+        await stays("a link for one app") { model.visitIn(link, URL(filePath: "/Applications/Nothing.app")) }
+        await stays("a session in its app") { let opened = await model.launch(link, URL(filePath: "/Applications/Nothing.app")); expect(!opened, "and says so") }
+        await stays("a session in the usual app") { let opened = await model.launch(link, nil); expect(!opened, "and says so") }
+        // The apps are said to be there, and only the last step is what a test has by itself.
+        model.app = PretendLine.app
+        for one in invented(in: controller.store.home.root) where one.assistant != .claude { await stays("a click on a session of \(one.app)") { model.open(one) } }
+        model.app = { _ in nil }
+        model.tool = { _ in "/opt/tools/claude" }
+        model.ask.sessions.scripts = controller.store.home.root.appending(path: "Terminal", directoryHint: .isDirectory)
+        await stays("the terminal") { model.open(AssistantSession(.claude, UUID().uuidString, title: "x", folder: controller.store.home.root.path, date: .now)); await pause(200) }
+        await stays("an alert with a page") { model.open(Alert(id: 1, watchID: nil, title: "x", body: "", details: [], link: page, level: .info, createdAt: .now, seen: true)) }
+        await stays("the Finder") { Outside.show([controller.store.home.database]) }
+        for one in [SystemSettings.microphone, .notifications, .calendars, .accounts] { await stays("System Settings") { SystemSettings.open(one) } }
+        await stays("the phone’s setup") { model.phone.browse(link) }
+        expect(!Outside.isOpen, "only the installed app opens the door")
+        // And should something go past the door, the net holds.
+        NSWorkspace.shared.open(link)
+        NSWorkspace.shared.activateFileViewerSelecting([controller.store.home.database])
+        _ = try? await NSWorkspace.shared.open(link, configuration: .init())
+        _ = try? await NSWorkspace.shared.open([link], withApplicationAt: URL(filePath: "/Applications/Nothing.app"), configuration: .init())
+        _ = try? await NSWorkspace.shared.openApplication(at: URL(filePath: "/Applications/Nothing.app"), configuration: .init())
+        expect(wentOut.count == 5, "every other way ends in the net", "\(wentOut)")
+        wentOut = []
+        finish(controller)
+    }
+
+    private static func opening(_ all: [AssistantSession], _ hands: Hands, _ controller: Controller, _ line: PretendLine, visited: () -> [String], browsed: () -> [URL], works: (Bool) -> Void) async throws {
         let model = controller.model, claude = all[0], thread = all[1], codex = all[2], chats = controller.store.chats.count
         await hands.click(claude.title)
         await eventually("Claude Code opens in its app") { visited().last == "com.anthropic.claude.app claude://resume?session=\(claude.session)" }
@@ -160,15 +215,27 @@ extension Drive {
         model.open(claude)
         await eventually("and Claude Code in a terminal") { browsed().last?.pathExtension == "command" }
         if let file = browsed().last, file.isFileURL {
-            defer { try? FileManager.default.removeItem(at: file) }
             let script = (try? String(contentsOf: file, encoding: .utf8)) ?? "", rights = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
             expect(script == claude.script("/opt/tools/claude") && !script.contains(claude.title) && rights == 0o700, "for nobody else to read, and without its title", "\(script) \(rights ?? 0)")
+            await eventually("what no terminal has opened is gone after a while") { !FileManager.default.fileExists(atPath: file.path) }
         }
         model.tool = { _ in nil }
         await pause(Int(NSEvent.doubleClickInterval * 1000) + 50)
         model.open(claude)
         await eventually("without the tool it says so") { model.toast?.text == "Claude Code can’t be opened. Is it still on this Mac?" }
         expect(visited().count == 4 && browsed().count == 2, "a double click opens it once, and nothing else was opened", "\(visited())")
+
+        // When macOS can't open it
+        works(false)
+        model.tool = { _ in "/opt/tools/claude" }
+        await pause(Int(NSEvent.doubleClickInterval * 1000) + 50)
+        model.open(claude)
+        await eventually("a terminal that doesn’t open is no secret") { model.toast?.text.hasPrefix("The terminal didn’t open") == true }
+        model.app = PretendLine.app
+        await pause(Int(NSEvent.doubleClickInterval * 1000) + 50)
+        model.open(codex)
+        await eventually("nor is an app") { model.toast?.text == "Codex didn’t open. Try again in a moment." }
+        works(true)
 
         model.copyCommand(claude)
         let board = model.notebook.board

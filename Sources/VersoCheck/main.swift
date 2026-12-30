@@ -52,6 +52,34 @@ if arguments.first != "realkeys" {
     MenuHand.keepShut()
 }
 
+/// No journey may open a page, the Finder or another app on the screen of whoever is at this Mac. Verso's own door stays shut in a
+/// test, and this is the net below it: macOS is never asked at all, and what was tried is written down.
+@MainActor
+func stretchNet() {
+    let type: AnyClass = object_getClass(NSWorkspace.shared) ?? NSWorkspace.self
+    func catches(_ selector: String, _ encoding: String, _ body: Any) {
+        let name = NSSelectorFromString(selector), new = imp_implementationWithBlock(body)
+        precondition(class_getInstanceMethod(type, name) != nil, "\(selector) has another name now")
+        class_replaceMethod(type, name, new, encoding)
+        precondition(class_getMethodImplementation(type, name) == new, "\(selector) could still open something")
+    }
+    func note(_ what: Any?) { MainActor.assumeIsolated { Drive.wentOut.append(String(describing: what ?? "nothing")) } }
+    typealias Answer = @convention(block) (AnyObject?, NSError?) -> Void
+    let failed = NSError(domain: "VersoCheck", code: 1)
+    let one: @convention(block) (AnyObject, NSURL) -> Bool = { _, url in note(url); return false }
+    let oneLater: @convention(block) (AnyObject, NSURL, AnyObject?, Answer?) -> Void = { _, url, _, answer in note(url); answer?(nil, failed) }
+    let someIn: @convention(block) (AnyObject, NSArray, NSURL, AnyObject?, Answer?) -> Void = { _, urls, _, _, answer in note(urls); answer?(nil, failed) }
+    let shown: @convention(block) (AnyObject, NSArray) -> Void = { _, files in note(files) }
+    let selected: @convention(block) (AnyObject, NSString?, NSString) -> Bool = { _, file, _ in note(file); return false }
+    catches("openURL:", "B@:@", one)
+    catches("openURL:configuration:completionHandler:", "v@:@@@?", oneLater)
+    catches("openURLs:withApplicationAtURL:configuration:completionHandler:", "v@:@@@@?", someIn)
+    catches("openApplicationAtURL:configuration:completionHandler:", "v@:@@@?", oneLater)
+    catches("activateFileViewerSelectingURLs:", "v@:@", shown)
+    catches("selectFile:inFileViewerRootedAtPath:", "B@:@@", selected)
+}
+stretchNet()
+
 /// Keeps test windows out of the way: invisible, and clicks go through them to whatever the person here is doing.
 /// The glass test is the only one that has to be seen.
 if !["glass", "speech"].contains(arguments.first) {

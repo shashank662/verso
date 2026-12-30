@@ -30,6 +30,9 @@ enum Drive {
         expect(false, what)
     }
 
+    /// What would have been opened outside of Verso, had the net not caught it.
+    static var wentOut: [String] = []
+
     /// Asks the system, not the windows, who has the keyboard.
     static var tookKeyboard = false
     static func watchKeyboard() {
@@ -107,6 +110,7 @@ enum Drive {
             ("asking", asking),
             ("threads", threads),
             ("sessions", sessions),
+            ("shut", shut),
             ("arranging", arranging),
             ("fluid", fluid),
             ("again", again),
@@ -123,6 +127,8 @@ enum Drive {
             part = name
             try await journey()
             expect(!tookKeyboard, "the test never takes the real keyboard")
+            expect(wentOut.isEmpty, "the test opens nothing outside of Verso", "\(wentOut)")
+            wentOut = []
         }
         print("\(names.isEmpty ? "all" : names.joined(separator: ",")): \(checks) checks, \(failures) failed")
     }

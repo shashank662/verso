@@ -284,6 +284,12 @@ final class SessionTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tool.path)
         return AssistantTools(room: root.appending(path: "Chats"), files: files) { $0 == .t3code ? tool.path : nil }
     }
+    private func every(_ tools: AssistantTools, _ places: [String]) async -> [AssistantSessions] {
+        var all: [AssistantSessions] = []
+        for await one in tools.sessions(in: places) { all.append(one) }
+        return all
+    }
+    private func last(_ tools: AssistantTools, _ places: [String]) async -> AssistantSessions { await every(tools, places).last ?? AssistantSessions(problem: "Nothing came") }
     private func asked() -> [String] { ((try? String(contentsOf: root.appending(path: "asked"), encoding: .utf8)) ?? "").split(separator: "\n").map(String.init) }
     /// These are held against the real clock.
     private func thread(_ id: String, _ more: String = "") -> String {
@@ -306,7 +312,7 @@ final class SessionTests {
               *) echo "No T3 Code project matches '$4'. Pass a project id or a path inside a project." >&2; exit 1 ;;
             esac
             """)
-        let found = await tools.sessions(in: [shop])
+        let found = await last(tools, [shop])
         #expect(Set(found.all.map(\.session)) == ["t-1", "t-4"] && found.problem == nil, "\(found)")
         #expect(found.all.first { $0.session == "t-4" }.map { $0.folderName == "pond" && $0.title == SessionFiles.untitled } == true && found.all.first { $0.session == "t-1" }?.title == "Thread t-1")
         #expect(asked().count == 2 && asked().first == shop && Set(asked()).contains(main.path), "each project once: \(asked())")
@@ -338,7 +344,7 @@ final class SessionTests {
               *) echo "No T3 Code project matches '$4'. Pass a project id or a path inside a project." >&2; exit 1 ;;
             esac
             """)
-        let found = await tools.sessions(in: [])
+        let found = await last(tools, [])
         #expect(Set(found.all.map(\.session)) == ["t-1", "t-2", "t-3"] && Set(asked()).count == asked().count, "\(found) \(asked())")
         #expect(!asked().contains { $0.contains("/gone-") }, "nobody asks about what isn’t there")
         #expect(found.leftOut == 1, "the one that T3 Code doesn’t know is not left out in silence")
@@ -347,17 +353,26 @@ final class SessionTests {
     @Test func aProjectAskedAboutTwiceTakesNoPlace() async throws {
         let folders = (0..<20).map { root.appending(path: "shop/\($0)") }
         for folder in folders { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
-        let last = root.appending(path: "last")
-        try FileManager.default.createDirectory(at: last, withIntermediateDirectories: true)
+        let end = root.appending(path: "last")
+        try FileManager.default.createDirectory(at: end, withIntermediateDirectories: true)
         let tools = try t3("case \"$4\" in */last) echo '[\(thread("t-9"))]' ;; *) echo '[\(thread("t-1"))]' ;; esac")
-        #expect(Set(await tools.sessions(in: folders.map(\.path) + [last.path]).all.map(\.session)) == ["t-1", "t-9"])
+        #expect(Set(await last(tools, folders.map(\.path) + [end.path]).all.map(\.session)) == ["t-1", "t-9"])
+    }
+
+    /// Nobody waits for T3 Code to see the others.
+    @Test func theFilesComeFirst() async throws {
+        try addClaude([user("At once", ago: now.timeIntervalSinceNow), answer()], ago: now.timeIntervalSinceNow)
+        let came = await every(try t3("echo '[\(thread("t-1"))]'"), [root.path])
+        #expect(came.map { $0.all.count } == [1, 2] && came.map(\.isComplete) == [false, true], "\(came)")
+        #expect(came.first?.all.first?.title == "At once")
+        #expect(came.last?.places == [claude.path + "/projects", codex.path + "/sessions", "T3 Code"], "and it says where it has looked")
     }
 
     @Test func t3CodeIsNotRunning() async throws {
         let tools = try t3("echo 'No running T3 Code server uses /x. Start T3 Code, then retry.' >&2; exit 1")
-        let found = await tools.sessions(in: ["/usr", "/bin", "/etc"])
+        let found = await last(tools, ["/usr", "/bin", "/etc"])
         #expect(found.all.isEmpty && found.problem?.contains("isn’t running") == true)
         #expect(asked() == ["/usr"], "one answer is enough")
-        #expect(await AssistantTools(room: root) { _ in nil }.sessions(in: ["/a"]) == AssistantSessions(), "without folders and tools there is nothing")
+        #expect(await last(AssistantTools(room: root) { _ in nil }, ["/a"]) == AssistantSessions(), "without folders and tools there is nothing")
     }
 }

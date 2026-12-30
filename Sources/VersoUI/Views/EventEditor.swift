@@ -198,11 +198,8 @@ struct EventEditor: View {
         }
         let id = original.id.item.addingPercentEncoding(withAllowedCharacters: .alphanumerics)
         Task {
-            do {
-                if let id, let url = URL(string: "ical://ekevent/\(id)?method=show&options=more"),
-                   (try? await NSWorkspace.shared.open([url], withApplicationAt: app, configuration: .init())) != nil { return }
-                _ = try await NSWorkspace.shared.openApplication(at: app, configuration: .init())
-            } catch { model.say("Open Calendar from Applications.") }
+            if let id, let url = URL(string: "ical://ekevent/\(id)?method=show&options=more"), await Outside.open(url, in: app) { return }
+            if await !Outside.start(app) { model.say("Open Calendar from Applications.") }
         }
     }
 }

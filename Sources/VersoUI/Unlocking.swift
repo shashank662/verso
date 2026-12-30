@@ -80,7 +80,7 @@ enum Unlocking {
         }
         if !(problem is Vault.Problem) {
             add("Try again") { true }
-            add("Show Folder") { NSWorkspace.shared.open(home.root); return true }
+            add("Show Folder") { Outside.open(home.root); return true }
         } else if !isNewer {
             if !needsCode || canForget { add(canForget ? "Encrypt" : "Unlock") { true } }
             // Nothing has been encrypted yet, so nobody has to unlock anything.

@@ -73,13 +73,19 @@ public struct AssistantSessions: Hashable, Sendable {
     public var problem: String?
     /// How many folders with threads in them T3 Code couldn't be asked about.
     public var leftOut: Int
-    public init(_ all: [AssistantSession] = [], problem: String? = nil, leftOut: Int = 0) { (self.all, self.problem, self.leftOut) = (all, problem, leftOut) }
+    /// Where Verso has looked, to say so when there is nothing.
+    public var places: [String]
+    /// False while T3 Code hasn't answered yet.
+    public var isComplete: Bool
+    public init(_ all: [AssistantSession] = [], problem: String? = nil, leftOut: Int = 0, places: [String] = [], isComplete: Bool = true) {
+        (self.all, self.problem, self.leftOut, self.places, self.isComplete) = (all, problem, leftOut, places, isComplete)
+    }
 
     /// More than anybody looks through, and no older than anybody remembers.
     static let most = 200, age: TimeInterval = 60 * 86_400
 
     /// Each one once, the latest first.
-    static func sorted(_ all: [AssistantSession], now: Date) -> [AssistantSession] {
+    public static func sorted(_ all: [AssistantSession], now: Date) -> [AssistantSession] {
         var seen: Set<String> = []
         let recent = all.filter { now.timeIntervalSince($0.date) < age }.sorted { ($0.date, $0.id) > ($1.date, $1.id) }
         return Array(recent.filter { seen.insert($0.id).inserted }.prefix(most))
@@ -95,6 +101,11 @@ struct SessionFiles: Sendable {
     /// Verso asks its own questions in here. Those are in its chats already.
     let room: URL
 
+    /// As somebody would write them down.
+    var places: [String] { [projects, rollouts].map { ($0.path as NSString).abbreviatingWithTildeInPath } }
+    private var projects: URL { claude.appending(path: "projects") }
+    private var rollouts: URL { codex.appending(path: "sessions") }
+
     struct Found { var sessions: [AssistantSession] = [], threadFolders: [String] = [] }
 
     /// How many files of one tool are opened at most, and how much is read of one that hides its first question behind a picture.
@@ -104,7 +115,7 @@ struct SessionFiles: Sendable {
         var found = Found()
         let rooms = Set([room.path, room.resolvingSymlinksInPath().path].map(Self.plain))
         let names = titles(), archived = archived()
-        let places: [(Assistant, URL, Int)] = [(.claude, claude.appending(path: "projects"), 2), (.chatgpt, codex.appending(path: "sessions"), 4)]
+        let places: [(Assistant, URL, Int)] = [(.claude, projects, 2), (.chatgpt, rollouts, 4)]
         for (assistant, folder, depth) in places {
             var kept: [String: AssistantSession] = [:]
             for file in list(folder, depth: depth, now: now).prefix(Self.files) {

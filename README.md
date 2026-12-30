@@ -227,9 +227,10 @@ Ask one of them under **Ask**, or from any app with `⌃⌥⌘A`. No other windo
 **On this Mac**, next to **Chats**, lists the sessions you already have in Claude Code, Codex and T3 Code, over all projects and the latest first: up to 200 of the last 60 days. Look for one by its title or folder, or show one app only.
 
 - A click opens it where it lives. Verso never goes on with it by itself. Codex opens in the ChatGPT app and T3 Code in its own. Claude Code opens in the Claude app, which takes over a session that you began in a terminal. Without that app, your terminal opens in the right folder and goes on with it. Right-click a session of Claude Code to copy the command.
-- Verso looks shortly after it starts and then once a day. The round arrow looks again. If T3 Code wasn’t running, so does a click on **On this Mac**.
+- Verso looks shortly after it starts and then once a day. The round arrow looks again. If T3 Code wasn’t running, so does a click on **On this Mac**, and the threads from last time stay until it answers.
 - The list is only kept in memory. It is in no database, backup, sync, search or log, and never goes to your iPhone. For Claude Code and Codex, Verso reads the beginning and the end of the files that both keep in your home folder, and changes nothing there.
-- What helpers and scripts did is left out, and so is what you have settled in T3 Code or archived in Codex. T3 Code can only be asked about one project at a time. Verso asks about those you chose under **Ask**, and those where a thread has used Claude or Codex.
+- What helpers and scripts did is left out, and so is what you have settled in T3 Code or archived in Codex. T3 Code can only be asked about one project at a time. Verso asks about those you chose under **Ask**, and up to 12 where a thread has used Claude or Codex. A folder that has been deleted can’t say which project it belonged to. If its threads are missing, choose the project under **Ask**.
+- Codex compresses sessions that nobody has used for a while. Those are listed without their folder, and only if Codex has given them a title.
 - Don’t want it? Turn off **Sessions on this Mac** in Settings, under Assistants.
 
 ### On your iPhone

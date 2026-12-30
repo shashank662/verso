@@ -14,6 +14,9 @@ final class SessionDesk {
     private(set) var all: [AssistantSession] = []
     /// Why some of them are missing.
     private(set) var problem: String?
+    /// How many folders T3 Code couldn't place, and where Verso has looked.
+    private(set) var leftOut = 0
+    private(set) var places: [String] = []
     private(set) var isLooking = false
     /// Whether the page shows them instead of Verso's own chats.
     ///
@@ -24,7 +27,13 @@ final class SessionDesk {
     var app: Assistant?
     /// The first seconds after the start belong to what somebody is waiting for.
     @ObservationIgnored var patience = Duration.seconds(20)
+    /// Where the files for the terminal are, for the moment that they are needed.
+    @ObservationIgnored var scripts = FileManager.default.temporaryDirectory.appending(path: "Verso Terminal", directoryHint: .isDirectory)
+    /// How long one waits for a terminal that is slow to start.
+    @ObservationIgnored var scriptAge = Duration.seconds(60)
     @ObservationIgnored private var hasLooked = false
+    @ObservationIgnored private var isAsleep = false
+    @ObservationIgnored private var lookedOn: Date?
     @ObservationIgnored private var looking: Task<Void, Never>?
     @ObservationIgnored private var opened: (id: String, at: Date)?
 
@@ -48,24 +57,62 @@ final class SessionDesk {
     }
 
     /// A while after the start, and once on every new day.
-    func lookLater() {
-        guard isOn, looking == nil else { return }
-        look(after: patience)
+    func lookDaily(now: Date = .now) {
+        guard isOn, !isAsleep, looking == nil, lookedOn != Self.day(now) else { return }
+        look(after: patience, now: now)
     }
+    private static func day(_ now: Date) -> Date { Calendar.autoupdatingCurrent.startOfDay(for: now) }
 
-    func look(after wait: Duration = .zero) {
-        guard isOn else { return }
+    /// Midnight also comes with the lid closed, and macOS wakes up by itself now and then. That is no time to read anything. What
+    /// was being looked up is looked up again after waking.
+    func sleep() {
+        isAsleep = true
+        looking?.cancel()
+        (isLooking, looking) = (false, nil)
+    }
+    func wake() { isAsleep = false }
+
+    /// One look at a time: what is under way is as good as a new one. One that only waits for its time begins now.
+    func look(after wait: Duration = .zero, now: Date = .now) {
+        guard isOn, !isLooking, Self.sources.contains(where: line.isHere) else { return }
         looking?.cancel()
         isLooking = wait == .zero
         looking = Task(priority: .utility) { [weak self, line, prefs] in
             if wait > .zero { try? await Task.sleep(for: wait, tolerance: wait / 5) }
             guard !Task.isCancelled else { return }
             self?.isLooking = true
-            let found = await line.sessions(in: prefs.askFolders)
+            for await found in line.sessions(in: prefs.askFolders) {
+                guard let self, !Task.isCancelled else { return }
+                take(found)
+            }
             guard let self, !Task.isCancelled else { return }
-            (all, problem, isLooking, hasLooked, looking) = (found.all, found.problem, false, true, nil)
-            if let app, !apps.contains(app) { self.app = nil }
+            (isLooking, hasLooked, lookedOn, looking) = (false, true, Self.day(now), nil)
         }
+    }
+
+    private func take(_ found: AssistantSessions) {
+        var new = found.all
+        // Until T3 Code has answered for all of them, the threads from before are still the best there is.
+        if !found.isComplete || found.problem != nil {
+            let here = Set(new.map(\.id))
+            new += all.filter { $0.assistant == .t3code && !here.contains($0.id) }
+        }
+        all = AssistantSessions.sorted(new, now: .now)
+        if !found.places.isEmpty { places = found.places }
+        if found.isComplete { (problem, leftOut) = (found.problem, found.leftOut) }
+        if let app, !apps.contains(app) { self.app = nil }
+    }
+
+    /// Takes away what a terminal never opened, or what was left when Verso ended.
+    func tidy() async {
+        let age = TimeInterval(scriptAge.components.seconds)
+        await Task.detached(priority: .background) { [scripts] in
+            let files = FileManager.default, key = URLResourceKey.contentModificationDateKey
+            for file in (try? files.contentsOfDirectory(at: scripts, includingPropertiesForKeys: [key])) ?? [] {
+                guard let made = try? file.resourceValues(forKeys: [key]).contentModificationDate, Date.now.timeIntervalSince(made) >= age else { continue }
+                try? files.removeItem(at: file)
+            }
+        }.value
     }
 
     /// The second half of a double click would open another terminal.
@@ -78,7 +125,7 @@ final class SessionDesk {
     /// Switched off, or Verso is about to end.
     func forget() {
         looking?.cancel()
-        (all, problem, isLooking, hasLooked, looking) = ([], nil, false, false, nil)
+        (all, problem, leftOut, isLooking, hasLooked, lookedOn, looking) = ([], nil, 0, false, false, nil, nil)
         (text, app, isShown) = ("", nil, false)
     }
 }
@@ -98,16 +145,26 @@ extension AppModel {
             if session.assistant == .claude, await !Self.isFolder(session.folder) {
                 return say("The folder “\(session.folderName)” isn’t there any more, so Claude Code can’t go on with this.")
             }
-            for link in session.links {
+            let links = session.links
+            guard !links.isEmpty else { return say("\(session.app) didn’t say where this is. Look for it there.") }
+            for link in links {
                 guard let found = app(link) else { continue }
-                // Not `visit`, which writes down where it went.
-                if link.scheme == "https" { return browse(link) }
-                if found.id.hasPrefix(session.assistant.maker) { return visitIn(link, found.place) }
+                // A page in the browser, or the app itself. Not `visit`, which writes down where it went.
+                let isPage = link.scheme?.lowercased().hasPrefix("http") == true
+                guard isPage || found.id.hasPrefix(session.assistant.maker) else { continue }
+                // One that failed may still come up late, so nothing else is tried after it.
+                if await !launch(link, isPage ? nil : found.place) { say("\(session.app) didn’t open. Try again in a moment.") }
+                return
             }
             guard session.command != nil else { return say("\(session.assistant.title) can’t be opened. Is its app still there?") }
             guard let tool = tool(session.assistant) else { return say("Claude Code can’t be opened. Is it still on this Mac?") }
-            guard let file = await Self.write(session.script(tool)) else { return say("I couldn’t open a terminal. Right-click it to copy the command instead.") }
-            browse(file)
+            guard let file = await Self.write(session.script(tool), in: ask.sessions.scripts), await launch(file, nil) else {
+                await ask.sessions.tidy()
+                return say("The terminal didn’t open. Right-click to copy the command instead.")
+            }
+            // It removes itself when it runs. Whatever a terminal hasn't opened by then, it won't.
+            try? await Task.sleep(for: ask.sessions.scriptAge)
+            try? FileManager.default.removeItem(at: file)
         }
     }
 
@@ -125,8 +182,9 @@ extension AppModel {
 
     /// Whichever terminal somebody uses opens such a file by itself. No permission is needed for that. It holds a folder and a
     /// number, never a title, and removes itself when it runs.
-    @concurrent private static func write(_ script: String) async -> URL? {
-        let file = FileManager.default.temporaryDirectory.appending(path: "Claude Code \(UUID().uuidString.prefix(8)).command")
+    @concurrent private static func write(_ script: String, in folder: URL) async -> URL? {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let file = folder.appending(path: "Claude Code \(UUID().uuidString.prefix(8)).command")
         let isThere = FileManager.default.createFile(atPath: file.path, contents: Data(script.utf8), attributes: [.posixPermissions: 0o700])
         return isThere ? file : nil
     }

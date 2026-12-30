@@ -36,6 +36,7 @@ GitHub is no place to try things out. When a run fails, find the cause here, loo
 
 - Never use somebody's real data to try something: not their Verso folder, Keychain, calendars, clipboard or another app's files. A test takes `Home(root:)` and a pasteboard with a name of its own.
 - `VERSO_HOME` gives a build only its own folder and its own Keychain entries. Clipboard, calendars, sign-ins and assistants are still the real ones, so try those with `VersoCheck drive`. `VersoCheck gitlab`, `wispr`, `ask`, `threads` and `sessions` use the real ones too.
+- A test opens nothing on somebody's screen: no page, no Finder, no app. Every way out goes through `Outside.swift`, which only the installed app unlocks. Never call `NSWorkspace.shared.open` and the like yourself. Run only what has just been built: after a failed build, the old program is still there.
 - Don't show or log what is in there either. Counts, sizes and field names are enough to find a fault.
 - Before you install over somebody's Verso, copy `verso.sqlite` and `Clipboard/clips.sqlite` with SQLite's backup, not with `cp`, and compare the number of rows afterwards. Encrypted ones (they begin with “Verso sealed”) can’t be opened from outside: quit Verso and copy the whole folder.
 - Services such as GitLab, GitHub, Notion, Gmail and greytHR are only read. Verso never writes to them.

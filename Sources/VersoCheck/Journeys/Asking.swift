@@ -38,11 +38,16 @@ final class PretendLine: AssistantLine, @unchecked Sendable {
     var already: AssistantSessions { get { lock.withLock { there } } set { lock.withLock { there = newValue } } }
     var sessionLooks: [[String]] { lock.withLock { sought } }
     var holdsSessions: Bool { get { lock.withLock { isHeld } } set { lock.withLock { isHeld = newValue } } }
-    func sessions(in places: [String]) async -> AssistantSessions {
+    func sessions(in places: [String]) -> AsyncStream<AssistantSessions> {
         lock.withLock { sought.append(places) }
-        // Goes on even when nobody waits any more, as something slow would.
-        while holdsSessions { await Task.detached { try? await Task.sleep(for: .milliseconds(5)) }.value }
-        return already
+        return AsyncStream { mouth in
+            Task.detached {
+                // Goes on even when nobody waits any more, as something slow would.
+                while self.holdsSessions { try? await Task.sleep(for: .milliseconds(5)) }
+                mouth.yield(self.already)
+                mouth.finish()
+            }
+        }
     }
 
     var calls: [Call] { lock.withLock { all } }
@@ -84,10 +89,13 @@ enum Asking {
         let files = await Task.detached(priority: .utility) { tools.files?.look().sessions.count ?? 0 }.value
         print("the files alone: \(files) sessions, \(ContinuousClock.now - start)")
         start = .now
-        let found = await Task(priority: .utility) { await tools.sessions(in: []) }.value, time = ContinuousClock.now - start
+        var found = AssistantSessions()
+        for await one in tools.sessions(in: []) {
+            found = one
+            print("\(one.isComplete ? "with T3 Code" : "without it"): \(one.all.count) sessions, \(ContinuousClock.now - start)")
+        }
         func count(_ who: Assistant) -> Int { found.all.count { $0.assistant == who } }
-        print("with T3 Code: \(found.all.count) sessions, \(time)")
-        print("Claude Code \(count(.claude)), Codex \(count(.chatgpt)), T3 Code \(count(.t3code)), without a title \(found.all.count { $0.title == SessionFiles.untitled }), problem \(found.problem ?? "none")")
+        print("Claude Code \(count(.claude)), Codex \(count(.chatgpt)), T3 Code \(count(.t3code)), without a title \(found.all.count { $0.title == SessionFiles.untitled }), without a folder \(found.all.count { $0.folder.isEmpty }), folders left out \(found.leftOut), problem \(found.problem ?? "none")")
     }
 
     /// Only counts and times, nothing of what is in them.

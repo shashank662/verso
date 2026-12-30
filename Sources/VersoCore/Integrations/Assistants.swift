@@ -132,11 +132,12 @@ public protocol AssistantLine: Sendable {
     func threads(in place: String) async -> Result<[AssistantThread], CheckProblem>
     /// The last things that were said in one of them. nil when that can't be found out.
     func said(in session: String) async -> [AssistantThread.Said]?
-    /// What there is already in Claude Code, Codex and T3 Code. T3 Code is asked about these projects too.
-    func sessions(in places: [String]) async -> AssistantSessions
+    /// What there is already in Claude Code, Codex and T3 Code. T3 Code is asked about these projects too, and that takes longer, so
+    /// what the files say comes first. Everything that comes holds what came before it.
+    func sessions(in places: [String]) -> AsyncStream<AssistantSessions>
 }
 extension AssistantLine {
-    public func sessions(in places: [String]) async -> AssistantSessions { AssistantSessions() }
+    public func sessions(in places: [String]) -> AsyncStream<AssistantSessions> { AsyncStream { $0.finish() } }
 }
 
 // MARK: Reading what the tools print
@@ -704,11 +705,23 @@ public final class AssistantTools: AssistantLine {
 
     /// Its tool lists the threads of one project at a time and can't say which projects there are. But whatever works in a thread
     /// leaves a session of its own behind, and that one says where it was.
-    @concurrent public func sessions(in places: [String]) async -> AssistantSessions {
+    public func sessions(in places: [String]) -> AsyncStream<AssistantSessions> {
+        AsyncStream { mouth in
+            // Reading the files blocks, so never on the main thread. Nobody waits for it either.
+            let work = Task.detached(priority: .utility) {
+                mouth.yield(await self.look(in: places) { mouth.yield($0) })
+                mouth.finish()
+            }
+            mouth.onTermination = { _ in work.cancel() }
+        }
+    }
+
+    private func look(in places: [String], heard: (AssistantSessions) -> Void) async -> AssistantSessions {
         guard let files else { return AssistantSessions() }
         let found = files.look()
         var all = found.sessions, problem: String?
-        guard tool(.t3code) != nil else { return AssistantSessions(all) }
+        guard tool(.t3code) != nil else { return AssistantSessions(all, places: files.places) }
+        heard(AssistantSessions(all, places: files.places, isComplete: false))
         // Only a project with threads of its own takes a place. Asking takes a moment each time, so that has an end as well.
         // By name, whether T3 Code knows it.
         var asked: [String: Bool] = [:], known: Set<String> = [], answers = 0, leftOut = 0
@@ -739,7 +752,7 @@ public final class AssistantTools: AssistantLine {
             }
             if !isKnown { leftOut += 1 }
         }
-        return AssistantSessions(AssistantSessions.sorted(all, now: .now), problem: problem, leftOut: leftOut)
+        return AssistantSessions(AssistantSessions.sorted(all, now: .now), problem: problem, leftOut: leftOut, places: files.places + [Assistant.t3code.title])
     }
 
     /// How many messages are looked through. With fewer in it, a thread has been read from its beginning.

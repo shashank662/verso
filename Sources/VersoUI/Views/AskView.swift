@@ -120,11 +120,21 @@ private struct SessionList: View {
             }
             if desk.all.isEmpty {
                 if desk.isLooking { ProgressView().controlSize(.small).padding(.top, 56) }
-                else { EmptyNote(title: "No sessions yet", text: "What you begin in Claude Code, Codex or T3 Code shows up here. I look once a day.") }
+                else { EmptyNote(title: "No sessions yet", text: desk.places.isEmpty ? "What you begin in Claude Code, Codex or T3 Code shows up here." : "I looked in \(desk.places.formatted(.list(type: .and).locale(Locale(identifier: "en")))).") }
             } else if shown.isEmpty {
                 EmptyNote(title: "Nothing found", text: "No title or folder has that in it.")
             } else {
-                ScrollView { LazyVStack(spacing: 0) { ForEach(shown) { SessionRow(session: $0, model: model) } }.padding(.bottom, 48) }
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(shown) { SessionRow(session: $0, model: model) }
+                        if desk.leftOut > 0 {
+                            Text("Threads from \(desk.leftOut == 1 ? "1 folder" : "\(desk.leftOut) folders") may be missing. T3 Code couldn’t say which project they belong to.")
+                                .font(Theme.small).foregroundStyle(Theme.ink3).fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Theme.gutter).padding(.top, 8)
+                        }
+                    }
+                    .padding(.bottom, 48)
+                }
             }
         }
         // Whatever comes next takes the rest of the page, so nothing jumps while somebody types.
