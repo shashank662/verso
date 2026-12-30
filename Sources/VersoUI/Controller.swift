@@ -145,7 +145,12 @@ public final class Controller {
         wardrobe = Wardrobe(self, pictures: pictures, smoothing: smoothing, outfitDate: outfitDate)
         if isTest { model.notebook.origin = { ("Writer", "test.writer") } }
         // What is open on somebody's Mac is no business of a test, and none of it may be ended by one.
-        if isTest { (model.mac.read, model.mac.end, model.mac.findRoom) = ({ _ in nil }, { _, _ in }, { nil }) }
+        if isTest {
+            model.mac.read = { nil }
+            model.mac.finish = { _, _, _ in }
+            model.mac.findRoom = { nil }
+            model.mac.findApps = { [:] }
+        }
         model.notebook.present = { [weak self] in
             guard let self else { return false }
             return !screenLocked && !isStopped && isHere()
@@ -216,8 +221,9 @@ public final class Controller {
         model.ask.pickUp()
     }
 
-    /// Nothing looks while Watch or its switch is off, or the Mac sleeps.
+    /// Nothing looks while Watch or its switch is off, and nothing while nobody could see it.
     private func lookAtMac() {
+        model.mac.rest(isSleeping || screenLocked || !outOfSight.isEmpty)
         if prefs.isOn(.watch), prefs.watchesMac, !isCareful, !isStopped { model.mac.start() } else { model.mac.stop() }
     }
 
@@ -707,7 +713,8 @@ public final class Controller {
         // The notice can come after the wake that has found out already.
         if isLocked != screenLocked { seenBeforeLock = isLocked ? seenBeforeSleep ?? seen : [] }
         screenLocked = isLocked
-        if !isLocked { unlockedAt = .now }
+        if !isLocked { unlockedAt = .now; outOfSight = [] }
+        lookAtMac()
         tellLockScreen()
         // It may have been changed in System Settings since.
         if isLocked, prefs.tellsWhenLocked { Task { await refreshPermission() } }
@@ -740,9 +747,11 @@ public final class Controller {
         on(.default, [.NSCalendarDayChanged, .NSSystemClockDidChange, .NSSystemTimeZoneDidChange]) { $0.planReminders(rebuild: true); $0.lookAtClock(); $0.engine.hoursChanged(); $0.tidyOncePerDay(); $0.celebrate() }
         // macOS tells everybody when the screen is locked and when it is not any more.
         on(DistributedNotificationCenter.default(), [Notification.Name("com.apple.screenIsLocked")]) { $0.leftAt = .now; $0.model.daysOff.cancel(); $0.phone.look(isGone: true); $0.lockChanged(true) }
-        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.screensDidSleepNotification]) { $0.phone.look(isGone: true); $0.clipboard.close() }
-        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.sessionDidResignActiveNotification]) { $0.clipboard.close() }
+        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.screensDidSleepNotification]) { $0.phone.look(isGone: true); $0.clipboard.close(); $0.sightChanged(NSWorkspace.screensDidSleepNotification, isGone: true) }
+        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.sessionDidResignActiveNotification]) { $0.clipboard.close(); $0.sightChanged(NSWorkspace.sessionDidResignActiveNotification, isGone: true) }
+        on(NSWorkspace.shared.notificationCenter, [NSWorkspace.sessionDidBecomeActiveNotification]) { $0.sightChanged(NSWorkspace.sessionDidResignActiveNotification, isGone: false) }
         on(NSWorkspace.shared.notificationCenter, [NSWorkspace.screensDidWakeNotification]) { controller in
+            controller.sightChanged(NSWorkspace.screensDidSleepNotification, isGone: false)
             controller.checkLock()
             controller.resumeIfNeeded()
             if let showing = controller.showing { controller.readIfNeeded(showing) }
@@ -770,10 +779,18 @@ public final class Controller {
     }
 
     private var isSleeping = false
+    /// The display is off, or somebody else uses the Mac.
+    private var outOfSight: Set<Notification.Name> = []
+
+    func sightChanged(_ name: Notification.Name, isGone: Bool) {
+        if isGone { outOfSight.insert(name) } else { outOfSight.remove(name) }
+        lookAtMac()
+    }
 
     /// A cancelled sleep has no matching wake notification. One sign of life is enough.
     private func resumeIfNeeded() {
         if isSleeping { resume() }
+        if !outOfSight.isEmpty { outOfSight = []; lookAtMac() }
     }
 
     /// A hover can arrive between the sleep notice and sleep itself. Always check again on a real wake.
@@ -799,6 +816,7 @@ public final class Controller {
         // Before anything is said about the time in between.
         if asksAboutLock { checkLock() }
         seenBeforeSleep = nil
+        lookAtMac()
         tellLockScreen()
         if !isCareful, prefs.isOn(.watch) { model.pins?.wake() }
         phone.wake()    // before anything that came due in the meantime
@@ -825,6 +843,7 @@ public final class Controller {
         prefs.flush()
         if voice.isRecording { voice.stop() }
         engine.sleep()
+        lookAtMac()
         ringTimer?.invalidate(); ringTimer = nil
         clock?.invalidate(); clock = nil
         clearScenery()

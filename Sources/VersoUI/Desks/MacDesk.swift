@@ -5,120 +5,157 @@ import VersoCore
 @MainActor @Observable
 final class MacDesk {
     static let usual = 60.0, watched = 3.0
-    /// The latest look, with every process in it.
+    /// The last ten seconds, with every process in it. A single look every three seconds would jump up and down.
     private(set) var now: MacMoment?
     private(set) var history = MacHistory()
     /// Free room on the disk, in bytes.
     private(set) var disk: Double?
-    /// Asked to end, and when. One that is still there after a while can be forced.
-    private(set) var ending: [String: Date] = [:]
+    private(set) var endings = MacEndings()
+    /// Which processes macOS knows as running apps, and whether they have anything to show.
+    private(set) var apps: [Int32: Bool] = [:]
+    private(set) var isOn = false
+    /// Nobody can see it: the Mac sleeps, is locked, or its display is off.
+    private(set) var isResting = false
 
     /// Tests bring their own Mac, and end nothing.
-    @ObservationIgnored var read: @Sendable (Bool) async -> MacReading?
-    @ObservationIgnored var end: @MainActor (MacMoment.Share, Bool) -> Void = MacDesk.end
+    @ObservationIgnored var read: @Sendable () async -> MacReading?
+    @ObservationIgnored var finish: @MainActor (_ asked: [MacProcess], _ told: [MacProcess], _ isForced: Bool) -> Void = MacDesk.finish
+    @ObservationIgnored var findApps: @MainActor () -> [Int32: Bool] = {
+        Dictionary(NSWorkspace.shared.runningApplications.map { ($0.processIdentifier, $0.activationPolicy != .prohibited) }) { a, _ in a }
+    }
     @ObservationIgnored var findRoom: @Sendable () -> Double? = {
         let values = try? URL(filePath: "/").resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         return values?.volumeAvailableCapacityForImportantUsage.map(Double.init)
     }
-    /// The last ten seconds and the look before them. A single look every three seconds would jump up and down.
-    @ObservationIgnored private var recent: [MacReading] = []
-    /// Where the current minute began.
-    @ObservationIgnored private var kept: MacReading?
+    @ObservationIgnored private var last: MacReading?
+    /// From one look to the next: those of the last seconds.
+    @ObservationIgnored private var recent: [MacMoment] = []
+    /// And those of the current minute.
+    @ObservationIgnored private var minute: [MacMoment] = []
     @ObservationIgnored private var rounds: Task<Void, Never>?
     @ObservationIgnored private var isLooking = false
-    private(set) var isOn = false
+    /// An answer to a question from before a break is no answer any more.
+    @ObservationIgnored private var round = 0
 
     init() {
         let reader = MacReader()
-        read = { await reader.read(all: $0) }
+        read = { await reader.read() }
     }
 
     func start() {
         guard !isOn else { return }
         isOn = true
+        if !isResting { begin() }
+    }
+
+    func stop() {
+        isOn = false
+        pause()
+        (history, endings, apps) = (MacHistory(), MacEndings(), [:])
+    }
+
+    /// What happened during a break is nobody's work, so afterwards it starts afresh. The hours before stay.
+    func rest(_ rests: Bool) {
+        guard rests != isResting else { return }
+        isResting = rests
+        if rests { pause() } else if isOn { begin() }
+    }
+
+    private func begin() {
         rounds = Task { [weak self] in
             while !Task.isCancelled {
-                await self?.look(all: false)
+                await self?.look()
                 // macOS may do it together with something else.
                 try? await Task.sleep(for: .seconds(Self.usual), tolerance: .seconds(10))
             }
         }
     }
 
-    func stop() {
-        isOn = false
+    private func pause() {
         rounds?.cancel()
-        (rounds, kept, now) = (nil, nil, nil)
-        (history, ending, recent) = (MacHistory(), [:], [])
+        round += 1
+        (rounds, last, now, isLooking) = (nil, nil, nil, false)
+        (recent, minute) = ([], [])
     }
 
     /// For as long as the page can be seen.
     func watch() async {
-        while !Task.isCancelled {
-            await look(all: true)
+        while !Task.isCancelled, isOn, !isResting {
+            await look()
             try? await Task.sleep(for: .seconds(now == nil ? 0.7 : Self.watched))
         }
     }
 
-    func look(all: Bool) async {
-        guard isOn, !isLooking else { return }
+    func look() async {
+        guard isOn, !isResting, !isLooking else { return }
+        let mine = round, old = last
         isLooking = true
-        defer { isLooking = false }
+        defer { if mine == round { isLooking = false } }
         let findRoom = findRoom
         async let room = Task.detached(priority: .utility) { findRoom() }.value
-        let reading = await read(all)
+        let reading = await read()
         let free = await room
-        // Turned off in the meantime.
-        guard isOn, let reading else { return }
+        // Hundreds of processes are compared, which the main thread needn't wait for.
+        let step = await Task.detached(priority: .userInitiated) { old.flatMap { old in reading.flatMap { MacMoment(old, $0) } } }.value
+        // Turned off, or gone to sleep, in the meantime.
+        guard mine == round, let reading else { return }
         disk = free
-        let from = recent.lastIndex { $0.clock <= reading.clock - 9 } ?? 0
-        recent.removeFirst(min(from, recent.count))
-        if let first = recent.first, let moment = MacMoment(first, reading) { now = moment }
-        recent.append(reading)
+        apps = findApps()
+        // It slept, and nobody has said so.
+        if let old, reading.isApart(from: old) { (recent, minute, now) = ([], [], nil) } else if old != nil, step == nil { return }
+        last = reading
+        guard let step else { return }
+        recent = recent.filter { $0.from > step.to.addingTimeInterval(-12.5) } + [step]
+        now = MacMoment.joined(recent, isNow: true)
         // One entry a minute, however often somebody looks.
-        if let kept {
-            if reading.clock - kept.clock >= Self.usual - 15 {
-                if let moment = MacMoment(kept, reading) { history.add(moment) }
-                self.kept = reading
-            }
-        } else { kept = reading }
-        let here = Set(now?.shares.map(\.id) ?? [])
-        ending = ending.filter { here.contains($0.key) }
+        minute.append(step)
+        if step.to.timeIntervalSince(minute[0].from) >= Self.usual - 15, let whole = MacMoment.joined(minute) {
+            history.add(whole)
+            minute = []
+        }
+        endings.look(at: now?.shares ?? [])
     }
 
     // MARK: Tests
 
-    /// Six hours take too long.
+    /// Six hours take too long, and so does the pointer.
     func pretendHistory(_ moments: [MacMoment]) { for moment in moments { history.add(moment) } }
     var showForTests: Date?
+    var pointsForTests = false
 
     // MARK: Ending something
 
-    /// Not macOS, which would only start it again or take the session along, and not this app.
-    func canEnd(_ share: MacMoment.Share) -> Bool {
-        switch share.group.kind {
-        case .system: false
-        case .app(let path): path != Bundle.main.bundlePath && share.processes.contains { $0.process.isMine }
-        case .job: share.processes.contains { $0.process.isMine }
+    func canEnd(_ share: MacMoment.Share) -> Bool { share.canEnd() }
+
+    /// What a click on its button would do now. nil while it is closing.
+    func way(_ share: MacMoment.Share) -> MacMoment.Share.Way? {
+        guard share.canEnd() else { return nil }
+        switch endings.state(of: share.id) {
+        case .closing: return nil
+        case .stuck: return .force
+        case .back, nil: return share.way(apps: apps)
         }
     }
 
-    /// It has had its time and is still there.
-    func isStuck(_ share: MacMoment.Share) -> Bool { ending[share.id].map { Date.now.timeIntervalSince($0) > 8 } ?? false }
-
-    func quit(_ share: MacMoment.Share, force: Bool = false) {
-        guard canEnd(share) else { return }
-        ending[share.id] = .now
-        end(share, force)
+    func end(_ share: MacMoment.Share, _ way: MacMoment.Share.Way) {
+        guard share.canEnd() else { return }
+        endings.begin(share)
+        Task {
+            // The list can be three seconds old, and a build has started other helpers since.
+            await look()
+            let latest = now?.shares.first { $0.id == share.id } ?? share
+            endings.begin(latest)
+            apps = findApps()
+            let (asked, told) = latest.whom(way, apps: apps)
+            if !asked.isEmpty || !told.isEmpty { finish(asked, told, way == .force) }
+        }
     }
 
-    private static func end(_ share: MacMoment.Share, force: Bool) {
-        let mine = share.processes.map(\.process).filter { $0.isMine && $0.pid != getpid() && $0.pid > 1 }
-        if case .app(let path) = share.group.kind {
-            // An app asks about unsaved work by itself.
-            let apps = mine.compactMap { NSRunningApplication(processIdentifier: $0.pid) }.filter { $0.bundleURL?.path == path }
-            if !apps.isEmpty { for app in apps { _ = force ? app.forceTerminate() : app.terminate() }; return }
+    private static func finish(_ asked: [MacProcess], _ told: [MacProcess], _ isForced: Bool) {
+        for process in asked where MacReader.isStillThere(process) {
+            guard let app = NSRunningApplication(processIdentifier: process.pid) else { continue }
+            _ = isForced ? app.forceTerminate() : app.terminate()
         }
-        for process in mine where MacReader.isStillThere(process) { kill(process.pid, force ? SIGKILL : SIGTERM) }
+        for process in told where MacReader.isStillThere(process) { kill(process.pid, isForced ? SIGKILL : SIGTERM) }
     }
 }

@@ -25,42 +25,130 @@ public struct MacMoment: Hashable, Sendable {
         (self.from, self.to, self.busy, self.memoryUsed, self.memory, self.swap, self.pressure, self.shares) = (from, to, busy, memoryUsed, memory, swap, pressure, shares)
     }
 
-    /// nil for two looks in the same moment.
+    /// Between one look and the next. nil when they are too close, or the Mac slept in between.
     public init?(_ old: MacReading, _ new: MacReading, home: String = NSHomeDirectory()) {
         let room = (new.clock - old.clock) * Double(new.cores)
-        guard new.clock - old.clock > 0.2 else { return nil }
-        let before = Dictionary(old.processes.map { ($0.id, $0.cpu) }) { a, _ in a }, here = Set(new.processes.map(\.id))
-        // What was not there before has done all its work since. A list without macOS in it says nothing about macOS.
-        let knewOthers = old.processes.contains { !$0.isMine }
-        var work: [MacProcess.ID: Double] = [:], byNumber: [Int32: MacProcess.ID] = [:]
-        for process in new.processes {
-            byNumber[process.pid] = process.id
-            work[process.id] = before[process.id].map { process.cpu - $0 } ?? (process.isMine || knewOthers ? process.cpu : 0)
-        }
-        // What has finished in between is part of its parent's time now. All but the last bit of it was counted before.
-        for gone in old.processes where gone.isMine && !here.contains(gone.id) {
-            if let parent = byNumber[gone.parent], before[parent] != nil { work[parent, default: 0] -= gone.cpu }
-        }
-        let groups = MacGroup.groups(new.processes, home: home)
+        guard new.clock - old.clock > 0.2, !new.isApart(from: old) else { return nil }
+        // One without macOS in it can't say what macOS did, so nothing is said about its parts rather than something wrong.
+        let knowsOthers = old.knowsOthers && new.knowsOthers
+        let processes = new.processes.filter { $0.isMine || knowsOthers }, groups = MacGroup.groups(processes, home: home)
+        let work = Work(old, new, processes)
         var shares: [String: Share] = [:]
-        for process in new.processes {
+        func add(_ seconds: Double, to group: MacGroup) { shares[group.id, default: Share(group: group, cpu: 0, memory: 0)].cpu += seconds }
+        for process in processes {
             guard let group = groups[process.id] else { continue }
-            let cpu = max(0, work[process.id] ?? 0) / room
-            var share = shares[group.id] ?? Share(group: group, cpu: 0, memory: 0)
-            share.cpu += cpu
-            share.memory += process.memory
-            share.count += 1
-            share.processes.append(Part(process: process, cpu: cpu))
-            shares[group.id] = share
+            let own = work.own[process.id] ?? 0
+            guard !process.isOver else { if own > 0 { add(own, to: group) }; continue }
+            add(own, to: group)
+            shares[group.id]?.memory += process.memory
+            shares[group.id]?.count += 1
+            shares[group.id]?.processes.append(Part(process: process, cpu: own))
         }
-        let busy = min(1, max(0, (new.worked - old.worked) / room)), known = shares.values.reduce(0) { $0 + $1.cpu }
+        work.handOut(old, groups, home: home) { add($0, to: $1) }
+        // Two ways of counting are never quite the same, and nothing can have done more than all of it.
+        let sum = shares.values.reduce(0) { $0 + $1.cpu }, scale = 1 / max(room, sum)
+        shares = shares.mapValues { share in
+            var share = share
+            share.cpu *= scale
+            share.processes = share.processes.map { Part(process: $0.process, cpu: $0.cpu * scale) }.sorted { ($0.cpu, $0.process.memory) > ($1.cpu, $1.process.memory) }
+            return share
+        }
+        let known = sum * scale, busy = min(1, max(known, (new.worked - old.worked) / room))
         // Nobody but macOS can say what this was.
         if busy > known { shares[MacGroup.rest.id, default: Share(group: MacGroup.rest, cpu: 0, memory: 0)].cpu += busy - known }
-        for id in shares.keys { shares[id]?.processes.sort { ($0.cpu, $0.process.memory) > ($1.cpu, $1.process.memory) } }
-        self.init(from: old.date, to: new.date, busy: max(busy, min(1, known)), memoryUsed: new.memoryUsed, memory: new.memory, swap: new.swap, pressure: new.pressure, shares: Self.sorted(Array(shares.values)))
+        self.init(from: old.date, to: new.date, busy: busy, memoryUsed: new.memoryUsed, memory: new.memory, swap: new.swap, pressure: new.pressure, shares: Self.sorted(Array(shares.values)))
+    }
+
+    /// Who has done how much between two looks, in seconds of one core.
+    ///
+    /// What has finished hands all of its time to whoever collects it, often much later. All but the last bit of that was counted while it
+    /// was still there, so it is taken off again. What is left was too short to be seen itself.
+    private struct Work {
+        var own: [MacProcess.ID: Double] = [:]
+        /// What has come from finished children and wasn't counted before, and which of them were known.
+        private var left: [(heir: MacProcess, seconds: Double, gone: [MacProcess])] = []
+
+        init(_ old: MacReading, _ new: MacReading, _ processes: [MacProcess]) {
+            let before = Dictionary(old.processes.map { ($0.id, $0) }) { a, _ in a }, numbers = Dictionary(old.processes.map { ($0.pid, $0) }) { a, b in a.isMine ? a : b }
+            let here = Dictionary(processes.map { ($0.id, $0) }) { a, _ in a }
+            var gone: [MacProcess.ID: [MacProcess]] = [:]
+            for process in old.processes where process.isMine && here[process.id] == nil {
+                // Its parent may have finished as well. Then it has gone to the next one up.
+                var heir = numbers[process.parent], steps = 0
+                while let one = heir, here[one.id] == nil, steps < 40 { heir = one.parent == one.pid ? nil : numbers[one.parent]; steps += 1 }
+                if let heir { gone[heir.id, default: []].append(process) }
+            }
+            for process in processes {
+                let last = before[process.id]
+                // It came and went since the last look. Nobody knows what it was, only who has started it.
+                if process.isOver, last == nil {
+                    if let heir = processes.first(where: { $0.pid == process.parent && $0.isMine && !$0.isOver }) { left.append((heir, process.cpu + process.inherited, [])) }
+                    continue
+                }
+                // What was not there before has done all its work since.
+                own[process.id] = max(0, process.cpu - (last?.cpu ?? 0))
+                let children = gone[process.id] ?? [], known = children.reduce(0) { $0 + $1.cpu + $1.inherited }
+                let seconds = process.inherited - (last?.inherited ?? 0) - known
+                if seconds > 0.001 { left.append((process, seconds, children)) }
+            }
+            // It can have been collected long after it finished. No more than the Mac really did can be from now.
+            let free = max(0, new.worked - old.worked - own.values.reduce(0, +)), sum = left.reduce(0) { $0 + $1.seconds }
+            if sum > free { for i in left.indices { left[i].seconds *= free / sum } }
+        }
+
+        func handOut(_ old: MacReading, _ groups: [MacProcess.ID: MacGroup], home: String, add: (Double, MacGroup) -> Void) {
+            guard !left.isEmpty else { return }
+            let before = left.contains { !$0.gone.isEmpty } ? MacGroup.groups(old.processes, home: home) : [:]
+            for (heir, seconds, gone) in left {
+                guard let group = groups[heir.id] else { continue }
+                var rest = seconds
+                // The end of something that was seen at work is its own, but not more than it had done until then: a command that only waited
+                // is not to blame for the one after it.
+                for process in gone.sorted(by: { $0.cpu > $1.cpu }) where !MacGroup.isShell(process) {
+                    guard rest > 0, let group = before[process.id] else { continue }
+                    let part = min(rest, process.cpu)
+                    add(part, group)
+                    rest -= part
+                }
+                guard rest > 0.001 else { continue }
+                if case .job = group.kind { add(rest, group) } else { add(rest, MacGroup.isShell(heir) ? MacGroup.passing(of: heir, in: group, home: home) : group) }
+            }
+        }
     }
 
     static func sorted(_ shares: [Share]) -> [Share] { shares.sorted { ($0.cpu, $0.memory, $1.id) > ($1.cpu, $1.memory, $0.id) } }
+
+    /// Several in a row as one, each for as long as it took. Memory is the most there was, or what there is now.
+    public static func joined(_ parts: [MacMoment], isNow: Bool = false) -> MacMoment? {
+        guard let first = parts.first, let last = parts.last else { return nil }
+        func length(_ part: MacMoment) -> Double { max(part.to.timeIntervalSince(part.from), 0.1) }
+        let whole = parts.reduce(0) { $0 + length($1) }
+        var shares: [String: Share] = [:], single: [MacProcess.ID: Double] = [:], busy = 0.0
+        for part in parts {
+            let weight = length(part) / whole
+            busy += part.busy * weight
+            for share in part.shares {
+                var sum = shares[share.id] ?? Share(group: share.group, cpu: 0, memory: 0)
+                sum.cpu += share.cpu * weight
+                if !isNow { (sum.memory, sum.count) = (max(sum.memory, share.memory), max(sum.count, share.count)) }
+                shares[share.id] = sum
+                if isNow { for one in share.processes { single[one.process.id, default: 0] += one.cpu * weight } }
+            }
+        }
+        if isNow {
+            for share in last.shares {
+                shares[share.id]?.memory = share.memory
+                shares[share.id]?.count = share.count
+                let processes = share.processes.map { Part(process: $0.process, cpu: single[$0.process.id] ?? 0) }
+                shares[share.id]?.processes = processes.sorted { ($0.cpu, $0.process.memory) > ($1.cpu, $1.process.memory) }
+            }
+            // It is over, and had hardly done anything.
+            shares = shares.filter { $0.value.count > 0 || $0.value.cpu >= 0.005 }
+        }
+        func most(_ value: (MacMoment) -> Double) -> Double { isNow ? value(last) : parts.map(value).max() ?? 0 }
+        return MacMoment(from: first.from, to: last.to, busy: busy, memoryUsed: most(\.memoryUsed), memory: last.memory, swap: most(\.swap),
+                         pressure: isNow ? last.pressure : parts.map(\.pressure).max() ?? .normal, shares: sorted(Array(shares.values)))
+    }
 
     /// Small enough to keep for hours: those that mattered, without their single processes.
     var brief: MacMoment {
@@ -91,24 +179,11 @@ public struct MacHistory: Sendable {
         moments.removeAll { $0.to < moment.to.addingTimeInterval(-Self.length) || $0.from > moment.to }
     }
 
-    /// All of a stretch of time in one, each part of it for as long as it took.
+    /// All of a stretch of time in one.
     public func summary(from: Date, to: Date) -> MacMoment? {
-        let parts = moments.filter { $0.to > from && $0.from < to }
-        guard let first = parts.first, let last = parts.last else { return nil }
-        let whole = parts.reduce(0) { $0 + max($1.to.timeIntervalSince($1.from), 1) }
-        var shares: [String: MacMoment.Share] = [:], busy = 0.0
-        for part in parts {
-            let weight = max(part.to.timeIntervalSince(part.from), 1) / whole
-            busy += part.busy * weight
-            for share in part.shares {
-                var sum = shares[share.id] ?? MacMoment.Share(group: share.group, cpu: 0, memory: 0)
-                sum.cpu += share.cpu * weight
-                (sum.memory, sum.count) = (max(sum.memory, share.memory), max(sum.count, share.count))
-                shares[share.id] = sum
-            }
-        }
-        return MacMoment(from: max(from, first.from), to: min(to, last.to), busy: busy, memoryUsed: parts.map(\.memoryUsed).max() ?? 0, memory: last.memory, swap: parts.map(\.swap).max() ?? 0,
-                         pressure: parts.map(\.pressure).max() ?? .normal, shares: MacMoment.sorted(Array(shares.values)))
+        guard var whole = MacMoment.joined(moments.filter { $0.to > from && $0.from < to }) else { return nil }
+        (whole.from, whole.to) = (max(from, whole.from), min(to, whole.to))
+        return whole
     }
 
     /// How long the same one has kept the Mac busy, up to this moment.
@@ -116,8 +191,8 @@ public struct MacHistory: Sendable {
         guard let culprit = moment.culprit else { return nil }
         var start = moment.from
         for old in moments.reversed() where old.to <= moment.to {
-            // A gap is a Mac that slept.
-            guard old.culprit?.id == culprit.id, start.timeIntervalSince(old.to) < 180 else { break }
+            // The current minute isn't in here yet. A longer gap is a Mac that slept, or that nobody was at.
+            guard old.culprit?.id == culprit.id, start.timeIntervalSince(old.to) < 90 else { break }
             start = min(start, old.from)
         }
         return start
@@ -135,7 +210,7 @@ extension MacMoment {
             let time = isPast || minutes < 2 ? "" : minutes < 120 ? ", for \(minutes) minutes now" : ", for \(minutes / 60) hours now"
             return ("Mostly \(culprit.group.name)", "\(isPast ? "It used" : "It uses") \(Self.percent(culprit.cpu)) of the processor\(time).")
         }
-        if busy >= Self.much { return (isPast ? "Several things at once" : "Several things at once", shares.prefix(3).map(\.group.name).joined(separator: ", ") + ".") }
+        if busy >= Self.much { return ("Several things at once", shares.prefix(3).map(\.group.name).joined(separator: ", ") + ".") }
         if pressure == .tight { return (isPast ? "Memory was tight" : "Memory is getting tight", most.map { "\($0.group.name) \(isPast ? "used" : "uses") the most, \(gigabytes($0.memory))." } ?? "") }
         return (isPast ? "It had plenty to spare" : "Plenty to spare", isPast ? "Nothing here would have slowed it down." : "Nothing is slowing your Mac down.")
     }

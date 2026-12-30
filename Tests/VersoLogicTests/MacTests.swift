@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import VersoCore
 
@@ -10,8 +11,8 @@ struct MacTests {
         return Dictionary(uniqueKeysWithValues: processes.map { ($0.pid, groups[$0.id]!.name) })
     }
     private let terminal = MacProcess(pid: 10, path: "/Applications/iTerm.app/Contents/MacOS/iTerm2")
-    private func command(_ pid: Int32, _ path: String, under parent: Int32, in folder: String = "/Users/anna/code/shop", cpu: Double = 0, started: UInt64 = 1) -> MacProcess {
-        MacProcess(pid: pid, parent: parent, started: started, path: path, responsible: 10, cpu: cpu, folder: folder)
+    private func command(_ pid: Int32, _ path: String, under parent: Int32, in folder: String = "/Users/anna/code/shop", cpu: Double = 0, inherited: Double = 0, started: UInt64 = 1, by app: Int32 = 10, isOver: Bool = false) -> MacProcess {
+        MacProcess(pid: pid, parent: parent, started: started, path: path, responsible: app, cpu: cpu, inherited: inherited, folder: folder, isOver: isOver)
     }
     private func reading(_ clock: Double, _ worked: Double, _ processes: [MacProcess]) -> MacReading {
         MacReading(date: Date(timeIntervalSince1970: 1000 + clock), clock: clock, worked: worked, cores: 10, processes: processes)
@@ -45,10 +46,10 @@ struct MacTests {
     @Test func workIsCountedOnce() throws {
         // Ten seconds on ten cores. The build has started two helpers since. One of them is over already, and its time is the build's now.
         let old = reading(100, 1000, [terminal, command(12, "/opt/swift-build", under: 10, cpu: 5), command(13, "/opt/swift-frontend", under: 12, cpu: 20)])
-        let new = reading(110, 1060, [terminal, command(12, "/opt/swift-build", under: 10, cpu: 45), command(14, "/opt/swift-frontend", under: 12, cpu: 20, started: 9)])
+        let new = reading(110, 1060, [terminal, command(12, "/opt/swift-build", under: 10, cpu: 25, inherited: 20), command(14, "/opt/swift-frontend", under: 12, cpu: 20, started: 9)])
         let moment = try #require(MacMoment(old, new, home: home))
         #expect(abs(moment.busy - 0.6) < 0.001 && moment.shares.first?.group.name == "Swift build · shop")
-        #expect(abs((moment.shares.first?.cpu ?? 0) - 0.4) < 0.001, "45 − 5 − 20 and 20 of a hundred")
+        #expect(abs((moment.shares.first?.cpu ?? 0) - 0.4) < 0.001, "25 − 5, nothing new of what it collected, and 20, of a hundred")
         #expect(abs((moment.shares.first { $0.group == MacGroup.rest }?.cpu ?? 0) - 0.2) < 0.001, "the rest is macOS")
         #expect(moment.shares.first?.count == 2 && moment.shares.first?.processes.count == 2)
         // The same number for somebody else is somebody else.
@@ -101,8 +102,248 @@ struct MacTests {
     }
 
     @Test func thisMacCanBeRead() async throws {
-        let reader = MacReader()
-        let first = try #require(await reader.read(all: false))
+        let reader = MacReader(list: { nil }, patience: 1)
+        let first = try #require(await reader.read())
         #expect(first.processes.contains { $0.pid == getpid() && $0.memory > 0 && !$0.path.isEmpty } && first.processes.allSatisfy(\.isMine) && first.memory > 0 && first.memoryUsed > 0 && first.worked > 0)
+    }
+
+    // MARK: Whose work it was
+
+    private func cpu(_ moment: MacMoment?, _ name: String) -> Double { moment?.shares.filter { $0.group.name == name }.reduce(0) { $0 + $1.cpu } ?? 0 }
+    private func near(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 0.002 }
+
+    @Test func aFinishedBuildIsNotCountedAgain() throws {
+        // Three generations end between two looks, and the shell inherits all of it.
+        let shell = command(11, "/bin/zsh", under: 10)
+        let old = reading(0, 0, [terminal, shell, command(12, "/opt/npm", under: 11, cpu: 5), command(13, "/opt/node", under: 12, cpu: 600, inherited: 40)])
+        let together = try #require(MacMoment(old, reading(10, 8, [terminal, command(11, "/bin/zsh", under: 10, inherited: 650)]), home: home))
+        #expect(near(cpu(together, "node · shop") + cpu(together, "Node · shop") + cpu(together, "npm · shop"), 0.05), "its last five seconds are still its own: \(together.shares.map { ($0.group.name, $0.cpu) })")
+        #expect(near(together.busy, 0.08) && cpu(together, "iTerm") == 0)
+        // Collected one look after it has finished
+        let python = command(20, "/opt/python3", under: 11), child = command(21, "/opt/work", under: 20, cpu: 900)
+        let over = command(21, "/opt/work", under: 20, cpu: 903, isOver: true)
+        let ending = try #require(MacMoment(reading(0, 0, [terminal, shell, python, child]), reading(10, 4, [terminal, shell, python, over]), home: home))
+        #expect(near(ending.busy, 0.04) && near(cpu(ending, "Python · shop"), 0.03) && ending.shares.first { $0.group.name == "Python · shop" }?.count == 1, "it does no more work, and is nobody to end")
+        let collected = try #require(MacMoment(reading(10, 4, [terminal, shell, python, over]), reading(20, 5, [terminal, shell, command(20, "/opt/python3", under: 11, inherited: 903)]), home: home))
+        #expect(near(collected.busy, 0.01) && cpu(collected, "Python · shop") == 0)
+        // Nobody has seen it, but the Mac can't have done more than it has.
+        let late = try #require(MacMoment(reading(0, 0, [terminal, python]), reading(10, 6, [terminal, command(20, "/opt/python3", under: 11, inherited: 900)]), home: home))
+        #expect(near(late.busy, 0.06) && late.shares.allSatisfy { $0.cpu <= 0.061 })
+    }
+
+    @Test func nothingIsEverOverAHundred() throws {
+        let moment = try #require(MacMoment(reading(0, 0, [terminal]), reading(10, 20, [terminal, command(12, "/opt/a", under: 10, cpu: 900), command(13, "/opt/b", under: 10, cpu: 300, inherited: 700)]), home: home))
+        #expect(moment.busy <= 1 && near(moment.shares.reduce(0) { $0 + $1.cpu }, 1) && moment.shares.flatMap(\.processes).allSatisfy { $0.cpu <= 1 })
+    }
+
+    @Test func shortCommandsAreNotTheTerminals() throws {
+        let shell = command(11, "/bin/zsh", under: 10)
+        let moment = try #require(MacMoment(reading(0, 0, [terminal, shell]), reading(60, 400, [terminal, command(11, "/bin/zsh", under: 10, inherited: 390)]), home: home))
+        let row = try #require(moment.shares.first)
+        #expect(row.group.name == "Short commands · shop" && row.group.kind == .terminal(in: "iTerm") && near(row.cpu, 0.65) && cpu(moment, "iTerm") == 0 && !row.canEnd())
+        // Something that only waited isn't to blame for what came after it.
+        let waited = try #require(MacMoment(reading(0, 0, [terminal, shell, command(12, "/opt/wait", under: 11)]), reading(60, 400, [terminal, command(11, "/bin/zsh", under: 10, inherited: 390)]), home: home))
+        #expect(cpu(waited, "wait · shop") == 0 && near(cpu(waited, "Short commands · shop"), 0.65))
+        // One that has come and gone, and still waits to be collected
+        let unseen = try #require(MacMoment(reading(0, 0, [terminal, shell]), reading(10, 50, [terminal, shell, MacProcess(pid: 40, parent: 11, started: 3, path: "", cpu: 50, isOver: true)]), home: home))
+        #expect(near(cpu(unseen, "Short commands · shop"), 0.5))
+    }
+
+    @Test func aNightIsNoWork() throws {
+        let night = MacReading(date: Date(timeIntervalSince1970: 1000 + 8 * 3600), clock: 160, worked: 400, cores: 10, processes: [terminal])
+        #expect(MacMoment(reading(100, 0, [terminal]), night, home: home) == nil && night.isApart(from: reading(100, 0, [])))
+        #expect(!reading(160, 0, []).isApart(from: reading(100, 0, [])))
+        var history = MacHistory()
+        for minute in 0..<5 { history.add(moment(Double(minute), busy: 0.9, "Build", 0.8)) }
+        // Eight hours later it is still at it.
+        #expect(history.since(moment(485, busy: 0.9, "Build", 0.8)) == Date(timeIntervalSince1970: 1_000_000 + 485 * 60))
+    }
+
+    @Test func partsOfMacOSAreOnlyNamedWhenBothLooksKnowThem() throws {
+        let spotlight = { (cpu: Double) in MacProcess(pid: 5, path: "/System/Library/x/mds_stores", isMine: false, cpu: cpu) }
+        let first = try #require(MacMoment(reading(0, 0, [terminal]), reading(10, 70, [terminal, spotlight(900)]), home: home))
+        #expect(first.shares.first?.group == MacGroup.rest && !first.shares.contains { $0.group.name.hasPrefix("Spotlight") })
+        let second = try #require(MacMoment(reading(10, 70, [terminal, spotlight(900)]), reading(20, 140, [terminal, spotlight(970)]), home: home))
+        #expect(second.shares.first?.group.name == "Spotlight, indexing files" && near(second.shares[0].cpu, 0.7))
+    }
+
+    @Test func severalLooksAsOne() throws {
+        func at(_ second: Double, _ long: Double, _ busy: Double, _ name: String, _ count: Int) -> MacMoment {
+            let from = Date(timeIntervalSince1970: second), process = MacProcess(pid: 1, path: name)
+            return MacMoment(from: from, to: from.addingTimeInterval(long), busy: busy, shares: [.init(group: MacGroup(id: name, name: name, kind: .job(in: "")), cpu: busy, memory: second, processes: count > 0 ? [.init(process: process, cpu: busy)] : [], count: count)])
+        }
+        let whole = try #require(MacMoment.joined([at(0, 1, 0.8, "a", 1), at(1, 3, 0.4, "a", 1)], isNow: true))
+        #expect(near(whole.busy, 0.5) && near(whole.shares[0].cpu, 0.5) && near(whole.shares[0].processes[0].cpu, 0.5) && whole.shares[0].memory == 1)
+        let ended = try #require(MacMoment.joined([at(0, 1, 0.8, "a", 1), at(1, 1, 0.2, "b", 1)], isNow: true))
+        #expect(ended.shares.map(\.group.name) == ["a", "b"] && ended.shares[0].count == 0 && ended.shares[0].processes.isEmpty && !ended.shares[0].canEnd())
+        #expect(MacMoment.joined([]) == nil)
+    }
+
+    // MARK: Whose row it is
+
+    private func group(_ process: MacProcess, among others: [MacProcess] = []) -> MacGroup { MacGroup.groups(others + [process], home: home)[process.id]! }
+
+    @Test func workInTwoAppsIsTwoRows() {
+        let editor = MacProcess(pid: 20, path: "/Applications/Code.app/Contents/MacOS/Code")
+        let here = command(12, "/opt/claude", under: 10), there = command(22, "/opt/claude", under: 20, by: 20)
+        let groups = MacGroup.groups([terminal, editor, here, there], home: home)
+        #expect(groups[here.id]?.id != groups[there.id]?.id && groups[here.id]?.name == groups[there.id]?.name)
+        #expect(groups[here.id]?.kind == .job(in: "iTerm") && groups[there.id]?.kind == .job(in: "Code"))
+    }
+
+    @Test func whatHoldsSessionsCannotBeEnded() {
+        for name in ["/opt/homebrew/bin/tmux", "/usr/bin/screen", "/opt/homebrew/bin/zellij", "/Users/anna/Library/Application Support/iTerm2/iTermServer-3.5.1"] {
+            let keeper = MacProcess(pid: 30, path: name), shell = command(31, "/bin/zsh", under: 30, by: 30), work = command(32, "/opt/claude", under: 31, by: 30)
+            let groups = MacGroup.groups([keeper, shell, work], home: home)
+            #expect(groups[keeper.id]?.kind == .terminal(in: "") && groups[shell.id] == groups[keeper.id], "\(name)")
+            #expect(!MacMoment.Share(group: groups[keeper.id]!, cpu: 0, memory: 0, processes: [.init(process: keeper, cpu: 0)]).canEnd())
+            if case .job = groups[work.id]?.kind {} else { Issue.record("work in \(name) is still work") }
+        }
+        #expect(group(command(33, "/opt/homebrew/bin/tmux", under: 10), among: [terminal]).name == "iTerm")
+    }
+
+    @Test func onlyRealBundlesAreApps() {
+        #expect(group(command(12, "/Users/anna/todo.app/node_modules/bin/esbuild", under: 10), among: [terminal]).kind == .job(in: "iTerm"))
+        #expect(group(MacProcess(pid: 12, path: "/Users/anna/todo.app/build/Real.app/Contents/MacOS/Real")).name == "Real")
+        #expect(group(MacProcess(pid: 12, path: "/Users/anna/Library/Developer/CoreSimulator/Devices/A/data/Shop.app/Shop")).name == "Shop")
+        #expect(group(command(12, "/opt/homebrew/Cellar/python@3.14/3.14.0/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python", under: 10), among: [terminal]).name == "Python · shop")
+    }
+
+    @Test func backgroundToolsOfMacOSStay() {
+        let launchd = MacProcess(pid: 1, path: "/sbin/launchd", isMine: false), shell = command(11, "/bin/zsh", under: 10)
+        #expect(group(MacProcess(pid: 12, path: "/usr/bin/ssh-agent", folder: "/"), among: [launchd]).kind == .system)
+        for mine in [command(12, "/usr/bin/rsync", under: 11), command(12, "/usr/bin/caffeinate", under: 1), MacProcess(pid: 12, path: "/usr/bin/rsync", responsible: 77), MacProcess(pid: 12, parent: 11, path: "/usr/bin/yes")] {
+            if case .job = group(mine, among: [launchd, terminal, shell]).kind {} else { Issue.record("somebody has started \(mine.path)") }
+        }
+    }
+
+    // MARK: Ending
+
+    private func share(_ kind: MacGroup.Kind, _ processes: [MacProcess], id: String = "x") -> MacMoment.Share {
+        .init(group: MacGroup(id: id, name: id, kind: kind), cpu: 0, memory: 0, processes: processes.map { .init(process: $0, cpu: 0) }, count: processes.count)
+    }
+
+    @Test func anAppIsOnlyEverAsked() {
+        let main = MacProcess(pid: 500, path: "/link/Notes.app/Contents/MacOS/Notes"), page = MacProcess(pid: 501, path: "/link/Notes.app/Contents/Helper"), shell = command(502, "/bin/zsh", under: 500)
+        let notes = share(.app("/Applications/Notes.app"), [main, page, shell])
+        #expect(notes.way(apps: [500: true]) == .ask)
+        for apps in [[500: true], [500: true, 501: false]] as [[Int32: Bool]] {
+            let (asked, told) = notes.whom(.ask, apps: apps, me: 1)
+            #expect(asked.map(\.pid) == [500] && told.isEmpty)
+        }
+        // It has gone in the meantime: still no signal, since asking was promised.
+        #expect(notes.whom(.ask, apps: [:], me: 1).told.isEmpty)
+        // Only helpers: that is said, and done, as it is.
+        #expect(notes.way(apps: [:]) == .stop && notes.whom(.stop, apps: [:], me: 1).told.map(\.pid) == [500, 501])
+        let forced = notes.whom(.force, apps: [500: true], me: 1)
+        #expect(forced.asked.map(\.pid) == [500] && forced.told.map(\.pid) == [501], "the shell ends with its terminal")
+        let build = share(.job(in: "iTerm"), [command(12, "/opt/a", under: 10), command(13, "/opt/b", under: 12), MacProcess(pid: 88, path: "/opt/c", isMine: false)])
+        #expect(build.way(apps: [12: true]) == .stop && build.whom(.stop, apps: [:], me: 1).told.map(\.pid) == [12, 13])
+        // This app, whatever it is called there
+        #expect(!share(.app("/other/Verso.app"), [main]).canEnd(me: 500) && share(.app("/other/Verso.app"), [main]).whom(.force, apps: [:], me: 500).told.isEmpty)
+        #expect(!share(.system, [main]).canEnd() && !share(.app("/a.app"), []).canEnd())
+    }
+
+    @Test func closingDoesNotGoOnForEver() {
+        let start = Date(timeIntervalSince1970: 1000), old = share(.app("a"), [MacProcess(pid: 1, started: 1, path: "/a"), MacProcess(pid: 2, started: 1, path: "/a")])
+        var endings = MacEndings()
+        endings.begin(old, at: start)
+        func state(_ seconds: Double) -> MacEndings.State? { endings.state(of: "x", at: start.addingTimeInterval(seconds)) }
+        #expect(state(1) == .closing && state(9) == .stuck && state(61) == nil, "after Cancel it can be asked again")
+        endings.look(at: [share(.app("a"), [MacProcess(pid: 2, started: 1, path: "/a")])], now: start.addingTimeInterval(9))
+        #expect(state(10) == .stuck, "a part of it is still there")
+        endings.look(at: [old], now: start.addingTimeInterval(61))
+        #expect(state(1) == nil)
+    }
+
+    @Test func whatComesBackSaysSo() {
+        let start = Date(timeIntervalSince1970: 1000), old = share(.job(in: ""), [MacProcess(pid: 1, started: 1, path: "/a")]), new = share(.job(in: ""), [MacProcess(pid: 1, started: 7, path: "/a")])
+        func after(_ looks: [(Double, [MacMoment.Share])], at time: Double) -> MacEndings.State? {
+            var endings = MacEndings()
+            endings.begin(old, at: start)
+            for (second, shares) in looks { endings.look(at: shares, now: start.addingTimeInterval(second)) }
+            return endings.state(of: "x", at: start.addingTimeInterval(time))
+        }
+        #expect(after([(3, [new])], at: 4) == nil, "the same number is another process, and it may only be on its way out")
+        #expect(after([(3, [new]), (6, [new])], at: 7) == .back && after([(3, []), (100, [new])], at: 101) == .back)
+        #expect(after([(3, []), (130, [new])], at: 131) == nil && after([(3, []), (6, [new])], at: 130) == nil)
+    }
+
+    // MARK: The list
+
+    @Test func nothingMovesUnderThePointer() {
+        func row(_ id: String, _ cpu: Double, _ memory: Double = 0, _ pids: [Int32] = [1]) -> MacMoment.Share { .init(group: MacGroup(id: id, name: id, kind: .system), cpu: cpu, memory: memory, processes: pids.map { .init(process: MacProcess(pid: $0, path: "/x", memory: 5), cpu: cpu) }, count: pids.count) }
+        func now(_ rows: [MacMoment.Share]) -> MacMoment { MacMoment(from: .now, to: .now, busy: 0, shares: rows.sorted { $0.cpu > $1.cpu }) }
+        let before = now([row("a", 0.5), row("b", 0.4), row("c", 0.3), row("d", 0.2), row("e", 0), row("f", 0, 1e9)])
+        let held = before.rows(byMemory: false)
+        #expect(held.map(\.id) == ["a", "b", "c", "d", "f"] && before.rows(byMemory: false, all: true).count == 6 && before.rows(byMemory: false, keeping: ["e"]).count == 6)
+        #expect(before.rows(byMemory: true).first?.id == "f")
+        let after = now([row("new", 0.9), row("f", 0.6, 1e9), row("a", 0.1), row("c", 0, 0), row("d", 0.3)]).updated(held)
+        #expect(after.map(\.id) == held.map(\.id) && after[0].cpu == 0.1 && after[1].cpu == 0 && after[1].processes.isEmpty)
+        // The processes of an opened row as well
+        let opened = row("a", 0.5, 0, [1, 2, 3]), later = row("a", 0.1, 0, [4, 3, 1])
+        #expect(later.parts(2, as: opened).map(\.process.pid) == [1, 2] && later.parts(2, as: opened).map(\.cpu) == [0.1, 0] && later.parts(2).map(\.process.pid) == [4, 3])
+    }
+
+    // MARK: Asking macOS
+
+    @Test func countersStartAgain() {
+        #expect(MacReader.seconds(from: [.max - 9, 0, 5], to: [90, 100, 5]) == 200 / Double(sysconf(_SC_CLK_TCK)))
+    }
+
+    /// `ps` can hang where nothing can end it. The looks go on without it.
+    @Test func aPsThatHangsHoldsUpNothing() async throws {
+        let gate = DispatchSemaphore(value: 0), started = Mutex(0)
+        let reader = MacReader(list: { started.withLock { $0 += 1 }; gate.wait(); return " 1 0 0:01.00 10 /sbin/launchd" }, patience: 0.1)
+        for _ in 0..<2 { #expect(try #require(await reader.read()).processes.allSatisfy(\.isMine)) }
+        #expect(started.withLock { $0 } == 1, "and no second one joins it")
+        gate.signal(); gate.signal(); gate.signal()
+        var isBack = false
+        for _ in 0..<200 where !isBack { isBack = await reader.read()?.processes.contains { !$0.isMine } == true; try await Task.sleep(for: .milliseconds(5)); gate.signal() }
+        #expect(isBack)
+    }
+
+    /// With processes of its own only, which do nothing but wait.
+    @Test func whatMacOSSaysAboutAProcess() async throws {
+        func start(_ path: String, _ arguments: [String], isHeld: Bool = false) throws -> pid_t {
+            var pid: pid_t = 0, attributes: posix_spawnattr_t?
+            posix_spawnattr_init(&attributes)
+            defer { posix_spawnattr_destroy(&attributes) }
+            if isHeld { posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_START_SUSPENDED)) }
+            let words = ([path] + arguments).map { strdup($0) } + [nil]
+            defer { words.forEach { free($0) } }
+            try #require(posix_spawn(&pid, path, nil, &attributes, words, nil) == 0)
+            return pid
+        }
+        func end(_ pid: pid_t) { kill(pid, SIGKILL); var status: Int32 = 0; waitpid(pid, &status, 0) }
+        let reader = MacReader(list: { nil }, patience: 1)
+        func see(_ pid: pid_t, until isRight: (MacProcess) -> Bool) async throws -> MacProcess? {
+            var last: MacProcess?
+            for _ in 0..<300 {
+                last = await reader.read()?.processes.first { $0.pid == pid }
+                if let last, isRight(last) { return last }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            return last
+        }
+        // One that turns into another program keeps its number and its start.
+        let script = try start("/bin/bash", ["-c", "/bin/sleep 0.4; exec /bin/sleep 30"])
+        defer { end(script) }
+        #expect(try await see(script) { $0.name == "bash" }?.name == "bash")
+        #expect(try await see(script) { $0.name == "sleep" }?.name == "sleep")
+        // Finished, and not collected yet
+        let over = try start("/usr/bin/true", [])
+        #expect(try await see(over) { $0.isOver }?.isOver == true)
+        end(over)
+        // Updated or deleted while it runs, before anybody has looked
+        let folder = FileManager.default.temporaryDirectory.appending(path: "verso-mac-\(UUID().uuidString)", directoryHint: .isDirectory), file = folder.appending(path: "tool")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // macOS doesn't run copies of its own programs, but the one that runs these tests can be copied.
+        try FileManager.default.copyItem(atPath: try #require(CommandLine.arguments.first), toPath: file.path)
+        let gone = try start(file.path, [], isHeld: true)
+        defer { end(gone) }
+        try FileManager.default.removeItem(at: file)
+        #expect(try await see(gone) { !$0.path.isEmpty }?.path.hasSuffix("/tool") == true)
     }
 }
