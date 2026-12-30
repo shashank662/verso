@@ -132,6 +132,7 @@ final class DoingTests: HomeTest {
             #expect(found == kind && first.title == title, "\(words): \(first)")
         }
         #expect(try typed("add task").1.first?.effect == .kind(.task))
+        #expect(try typed("add task to do list").1.first?.title == "to do list")
         // "Task" can be a word of the title as well, and nothing is there twice.
         #expect(try typed("add task force meeting").1.map(\.title) == ["force meeting", "task force meeting", "task force meeting", "task force meeting"])
         #expect(try typed("add reminder call mom").1.filter { $0.detail.hasPrefix("Reminder") }.count == 1)
@@ -149,6 +150,11 @@ final class DoingTests: HomeTest {
         // The very first thing somebody writes down.
         var empty = Doing.Stock(issues: [], columns: [], reminders: [], ideas: [], now: now, calendar: store.calendar) { _ in [] }
         #expect(Doing().suggestions(empty).map(\.effect) == [.verb(.add)])
+        doing = Doing()
+        doing.text = "buy oats"
+        #expect(doing.hint(empty).contains("“add”"))
+        doing.text = String(repeating: "word ", count: 20_000)
+        #expect(doing.suggestions(empty).isEmpty && doing.hint(empty).contains("too long"))
         empty.kinds = []
         #expect(Doing().suggestions(empty).isEmpty)
     }
@@ -175,6 +181,7 @@ final class DoingTests: HomeTest {
         let next = doing.suggestions(try stock()).first
         #expect(doing.verb == nil && doing.target == .issue(old.id) && next?.effect == .act(.finish(.issue(old.id))))
         #expect(try typed("new laptop").1.first?.effect == .target(.issue(laptop.id)))
+        #expect(try typed("new  laptop").1.first?.effect == .target(.issue(laptop.id)))
         found = try typed("new lap").1
         #expect(found.first?.effect == .act(.add(.task, "lap")) && found.last?.effect == .target(.issue(laptop.id)))
     }

@@ -100,12 +100,12 @@ extension CALayer {
 /// A picture as it is on the screen at this moment, inside of the icon's own square.
 @MainActor
 struct Glimpse {
-    let contents: Any, bounds: CGRect, position: CGPoint, transform: CATransform3D, gravity: CALayerContentsGravity
+    let contents: Any, bounds: CGRect, position: CGPoint, transform: CATransform3D, gravity: CALayerContentsGravity, opacity: Float
 
     init?(_ layer: CALayer) {
         let now = layer.presentation() ?? layer
         guard let contents = now.contents else { return nil }
-        (self.contents, bounds, position, transform, gravity) = (contents, now.bounds, now.position, now.transform, now.contentsGravity)
+        (self.contents, bounds, position, transform, gravity, opacity) = (contents, now.bounds, now.position, now.transform, now.contentsGravity, now.opacity)
     }
 }
 
@@ -116,6 +116,9 @@ final class Stage: FloatingPanel {
     let turn = CALayer(), picture = CALayer()
     /// What was there a moment ago, going away over what plays now.
     private let trace = CALayer()
+    /// When the film that plays now has begun, in the time of its picture.
+    private var began = 0.0
+    private var isOneWay = false
     private(set) var thruster: BackThruster?
     private weak var icon: IconView?
 
@@ -164,7 +167,9 @@ final class Stage: FloatingPanel {
         thruster = nil
         self.icon = icon
         // The drawings start from somebody who stands straight. He may be leaning, breathing in, or in the middle of something else.
-        let last = Motion.isReduced || act.isOneWay && icon.isTurned ? nil : icon.isAway ? Glimpse(picture) : icon.glimpse
+        let last = Motion.isReduced || (act.isOneWay || isOneWay) && icon.isTurned ? nil : icon.isAway ? Glimpse(picture) : icon.glimpse
+        isOneWay = act.isOneWay
+        hook.removeAnimation(forKey: "upright")
         // A leap goes far beyond the picture it is drawn in.
         let room = act.body?.room(height: act.stance.height) ?? NSEdgeInsets(top: act.stance.height * 0.25, left: 0, bottom: 0, right: 0)
         // Leave room on both sides of the icon's middle so the window stays put when the figure turns.
@@ -228,7 +233,7 @@ final class Stage: FloatingPanel {
     private func fade(_ look: Glimpse) {
         (trace.contents, trace.bounds, trace.position, trace.transform, trace.contentsGravity) = (look.contents, look.bounds, look.position, look.transform, look.gravity)
         let fade = CABasicAnimation(keyPath: "opacity")
-        (fade.fromValue, fade.toValue, fade.duration) = (1, 0, 0.12)
+        (fade.fromValue, fade.toValue, fade.duration) = (look.opacity, 0, 0.12)
         trace.add(fade, forKey: "fade")
     }
 
@@ -236,8 +241,20 @@ final class Stage: FloatingPanel {
     func settle(_ act: Act) -> Double? {
         guard !Motion.isReduced, let film = act.smooth, film.timeline.swing != nil, let last = Glimpse(picture) else { return nil }
         CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
-        let end = film.frames(film.timeline.end)
+        // Not even in the air yet, he goes back from where he is.
+        var gone = picture.convertTime(CACurrentMediaTime(), from: nil) - began, out = [Timeline.Step]()
+        for step in film.timeline.first where gone > 0 { out.append(step); gone -= step.seconds }
+        let end = film.frames(out.last?.picture.from == 0 ? out.reversed() : film.timeline.end)
         guard let animation = end.animation() else { return nil }
+        if let thruster {
+            // The jet is off. He comes upright on his own, and may turn round again like anybody else.
+            thruster.layer.removeFromSuperlayer()
+            self.thruster = nil
+            let upright = CABasicAnimation(keyPath: "transform.rotation.z")
+            (upright.fromValue, upright.toValue, upright.duration) = (hook.value(forKeyPath: "transform.rotation.z"), 0, end.length)
+            upright.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            hook.add(upright, forKey: "upright")
+        }
         put(act)
         fade(last)
         picture.contents = end.images.last
@@ -276,6 +293,7 @@ final class Stage: FloatingPanel {
         let length = line.length(rounds: rounds ?? 1)
         let pace = line.pace(rounds: rounds)
         let start = picture.convertTime(CACurrentMediaTime(), from: nil)
+        began = start
         picture.contents = first.images.first
         func show(_ frames: IconFrames, _ key: String, after: Double, count: Float = 1) {
             guard count > 0, let animation = frames.animation() else { return }
@@ -307,6 +325,7 @@ final class Stage: FloatingPanel {
         CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
         thruster?.layer.removeFromSuperlayer()
         thruster = nil
+        hook.removeAnimation(forKey: "upright")
         for layer in [picture, trace] { layer.removeAllAnimations(); layer.contents = nil }
     }
 }

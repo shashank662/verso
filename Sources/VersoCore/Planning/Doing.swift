@@ -80,6 +80,11 @@ public struct Doing: Equatable, Sendable {
 
     public init() {}
 
+    /// Words for something new, which exist nowhere else.
+    public var isUnfinished: Bool { verb == .add && !Self.plain(text).isEmpty }
+    /// Nobody types that much, and looking through a pasted file would keep the window busy at every letter.
+    private var isTooLong: Bool { !Store.fits(text) }
+
     public var blank: Blank { target != nil ? .goal : verb != nil ? .target : .start }
     /// Whether Return may take the first line of the list. Not before anybody has said anything: that Return may be one too many.
     public var picksFirst: Bool { !Self.plain(text).isEmpty || blank == .goal && verb != nil }
@@ -88,6 +93,7 @@ public struct Doing: Equatable, Sendable {
 
     /// Takes a finished word out of the text and into the sentence: "move " or "login to " once only one task has login in it.
     public mutating func settle(_ stock: Stock) {
+        guard !isTooLong else { return }
         if verb == nil, target == nil {
             let words = text.drop(while: \.isWhitespace)
             if let space = words.firstIndex(where: \.isWhitespace) {
@@ -136,6 +142,7 @@ public struct Doing: Equatable, Sendable {
     // MARK: Suggestions
 
     public func suggestions(_ stock: Stock) -> [Suggestion] {
+        guard !isTooLong else { return [] }
         let all = switch blank {
         case .start: verbs(stock) + items(text, stock).map(\.line)
         case .target: verb == .add ? additions(stock) : verb == .delete ? titles(stock).map(\.line) + sentence(stock) : sentence(stock)
@@ -147,13 +154,14 @@ public struct Doing: Equatable, Sendable {
 
     /// Said when there is nothing to choose.
     public func hint(_ stock: Stock) -> String {
+        if isTooLong { return "That’s too long for here." }
         if let target {
             guard isThere(target, stock) else { return "That one is gone. Backspace goes back." }
             if case .issue(let id) = target, let name = column(of: id, stock).map({ Self.plain($0.name) }), Self.plain(text) == name || Self.plain(text).hasSuffix(" " + name) { return "It’s there already." }
             return "Nothing like that here. Backspace goes back."
         }
         if verb == .add { return "Type what to write down." }
-        if stock.entries.isEmpty { return "There is nothing open." }
+        if stock.entries.isEmpty { return verb == nil && !stock.kinds.isEmpty ? "There is nothing open. Begin with “add” to write it down." : "There is nothing open." }
         return whole(stock).isThereAlready ? "It’s there already." : verb == nil ? "Nothing open fits that. Begin with “add” to write it down." : "Nothing open fits that."
     }
 
@@ -192,7 +200,7 @@ public struct Doing: Equatable, Sendable {
         guard !said.isEmpty, kind == nil, !Self.plain(text).isEmpty else { return [] }
         var other = self
         other.verb = nil
-        return other.items(said + " " + text, stock).filter(\.isStart)
+        return other.items(said + " " + text.drop(while: \.isWhitespace), stock).filter(\.isStart)
     }
 
     private func addition(_ kind: Kind, _ words: String, _ stock: Stock) -> Suggestion {
@@ -213,7 +221,7 @@ public struct Doing: Equatable, Sendable {
         return switch kind { case .task: parser.issue(words); case .reminder: parser.reminder(words); case .idea: parser.idea(words) }
     }
 
-    /// "a task to buy milk" says what it is, and then the rest.
+    /// "a task to buy milk" says what it is, and then the rest. A "to do list" keeps its "to".
     private static func named(_ text: String) -> (Kind, String)? {
         var words = text[...]
         func next() -> String {
@@ -226,7 +234,7 @@ public struct Doing: Equatable, Sendable {
         if word == "a" || word == "an" { word = next() }
         guard let kind = Kind(rawValue: word == "todo" ? "task" : word) else { return nil }
         let rest = words
-        guard kind != .idea, next() == "to", !words.isEmpty else { return (kind, String(rest)) }
+        guard kind != .idea, next() == "to", !words.isEmpty, !plain(words).hasPrefix("do ") else { return (kind, String(rest)) }
         return (kind, String(words))
     }
 

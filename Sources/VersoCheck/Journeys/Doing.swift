@@ -135,6 +135,23 @@ extension Drive {
         await hands.enter()
         await eventually("and an idea") { store.ideas.contains { $0.body == "a boat with a roof" } }
         let boat = store.ideas.first { $0.body == "a boat with a roof" }!.id
+        // Words for something new outlast whatever comes in between, until they are saved or given up.
+        await open("add idea a tower")
+        controller.toggleCapture(); await pause(400)
+        expect(!window.isOpen, "another window takes its place")
+        controller.toggleCapture(); await pause(300)
+        controller.toggleDoing()
+        await eventually("open again") { window.isOpen && !window.isTravelling }
+        await pause(300)
+        await hands.type(" by the sea")
+        expect(model.doing.text == "idea a tower by the sea", "the words are still there, and one can go on", model.doing.text)
+        await hands.enter()
+        await eventually("(added)") { store.ideas.contains { $0.body == "a tower by the sea" } }
+        await open("add nonsense")
+        await hands.escape(); await pause(300)
+        await open("")
+        expect(model.doing == Doing(), "given up, or done, it starts afresh", model.doing.text)
+        await hands.escape(); await pause(300)
         // Deleting, with the way back.
         await open("delete boat")
         await hands.enter()

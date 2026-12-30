@@ -24,6 +24,7 @@ public final class Controller {
     private(set) var capture: FloatingPanel?
     private(set) var doing: FloatingPanel?
     private var doingSince = Date.distantPast
+    private var doingIsOver = true
     /// For so long a keyboard that is lost is taken back. After that somebody has gone on somewhere else.
     var doingSettles = 0.4
     private(set) var pill: FloatingPanel?
@@ -1309,8 +1310,10 @@ public final class Controller {
 
     func toggleDoing() { doing?.isOpen == true ? closeDoing() : showDoing() }
 
-    private func closeDoing() {
+    /// `isOver` once it is done, or somebody has given it up.
+    private func closeDoing(isOver: Bool = false) {
         guard let doing, doing.isOpen else { return }
+        doingIsOver = isOver
         resumesTyping = resumesTyping && doing.isKeyWindow
         doing.leave()
         updatePill()
@@ -1325,17 +1328,17 @@ public final class Controller {
         clipboard.close()
         makeWay(briefly: true)
         applyLook()
-        model.startDoing()
+        model.startDoing(afresh: doingIsOver)
         doingSince = .now
         let window = doing ?? {
             let window = FloatingPanel(size: CGSize(width: 440, height: 130))
-            window.onCancel = { [weak self] in self?.closeDoing() }
+            window.onCancel = { [weak self] in self?.closeDoing(isOver: true) }
             window.onArrow = { [weak self] step in self?.model.moveChoice(by: step); return true }
             window.onTab = { [weak self] step in self?.model.moveChoice(by: step) }
             window.onBack = { [weak self] in self?.model.emptyBlank() == true }
             window.takesHeldReturn = false
             window.isKept = false
-            // Nothing in it is worth keeping, and what needs saying would wait behind it.
+            // What needs saying would wait behind it. Words for something new are there again the next time.
             window.onResignKey = { [weak self, weak window] in
                 // The keyboard can go for a moment while the window before this one is still leaving.
                 Task {
@@ -1347,7 +1350,7 @@ public final class Controller {
             return window
         }()
         doing = window
-        window.fill(with: ClickThroughHost(rootView: DoingView(model: model, isOpen: { [weak window] in window?.isOpen == true }, close: { [weak self] in self?.closeDoing() }, resized: { [weak self] in
+        window.fill(with: ClickThroughHost(rootView: DoingView(model: model, isOpen: { [weak window] in window?.isOpen == true }, close: { [weak self] in self?.closeDoing(isOver: true) }, resized: { [weak self] in
             if let self, let doing, doing.isOpen { fit(doing) }
         })), corner: 16)
         fit(window)

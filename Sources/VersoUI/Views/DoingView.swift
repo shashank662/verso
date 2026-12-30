@@ -72,7 +72,7 @@ struct DoingView: View {
             .keepsText(doing.text, when: isFocused, asked: asked)
             .onSubmit { if model.takeChoice() { close() } }
             .onChange(of: model.doing.text) { model.settleDoing() }
-            .padding(.horizontal, 10).frame(width: doing.blank == .start ? 416 : doing.blank == .goal ? 128 : doing.verb != .add ? 210 : doing.kind == nil ? 340 : 256, height: 30)
+            .padding(.horizontal, 10).frame(width: doing.blank == .start ? 416 : doing.blank == .goal ? 128 : doing.verb != .add ? 210 : doing.kind == nil ? 360 : 272, height: 30)
             .background(Theme.raised, in: .rect(cornerRadius: 8))
             .overlay(Outline(shape: RoundedRectangle(cornerRadius: 8), color: isFocused ? model.accent.color : Theme.line, width: isFocused ? 1.5 : 1))
     }

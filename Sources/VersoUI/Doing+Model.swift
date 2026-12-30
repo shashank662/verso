@@ -19,7 +19,9 @@ extension AppModel {
     var doingChoices: [Doing.Suggestion] { doing.suggestions(stock) }
     var doingHint: String { doing.hint(stock) }
 
-    func startDoing() {
+    /// Something new that was still being written when another window came in front is there again. What was typed is never lost.
+    func startDoing(afresh: Bool = true) {
+        if !afresh, doing.isUnfinished { chooseFirst(); return }
         doing = Doing()
         choose(line: nil)
     }
