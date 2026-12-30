@@ -68,7 +68,7 @@ Choose what to keep in **Settings → Features** or during setup. Drag rows to o
 | Drop text or a link on it | Save it as an idea |
 | Drop a picture or a folder on it | Change how it looks |
 | `⌃⌥⌘N` in any app | Write something down. Tab switches between idea, task, reminder, event and question |
-| `⌥Space` in any app | Tick off, move, snooze or open something by typing a few letters |
+| `⌥Space` in any app | Add, tick off, move, snooze, open or delete something by typing a few letters |
 | `⌃⌥⌘V` in any app | Start or stop a voice note |
 | `⌃⌥⌘A` in any app | Ask Claude, ChatGPT, Antigravity or T3 Code |
 | `⌘F`, and `⌘1` to `⌘8` in Verso | Search everything, and switch tabs. Drag a tab to put it somewhere else |
@@ -80,14 +80,15 @@ Choose what to keep in **Settings → Features** or during setup. Drag rows to o
 - `Fix login !high #auth by friday`
 - `bug: crash on launch`
 
-Do something with what is there already, from any app, with `⌥Space`:
+Do all of it without leaving the app you are in, with `⌥Space`:
 
+- `add buy milk` offers it as a task, a reminder and an idea. Or say which: `add reminder call anna tomorrow at 5`, `add task fix login #auth`
 - `done login` lists what has "login" in it. Return ticks off the chosen one.
 - `move` becomes a sentence with two blanks: **Move** `which task?` **to** `where?` Each has a list. Or type it all at once: `move login to in progress`
-- `snooze anna to tomorrow 9am`, and `open bank`
+- `snooze anna to tomorrow 9am`, `open bank` and `delete old laptop`
 - With only a few letters of a title you choose the item first, and then what to do with it.
 
-A title that begins with one of these words is found too: `finish the report` ticks off “Finish the report”. The line that Return takes is always the highlighted one.
+A title that begins with one of these words is found too: `finish the report` ticks off “Finish the report”. With `add` and `delete` such a title is offered as it is, and you choose what to do with it. The line that Return takes is always the highlighted one.
 
 Backspace goes back a blank. A bubble next to the figure offers **Undo**. Should another app use the same keys, such as ChatGPT, choose other ones in Settings. `⌥Space` no longer types a no-break space then.
 

@@ -17,7 +17,7 @@ struct Shortcut: Codable, Hashable {
             case .panel: "Open or close Verso"
             case .ask: "Ask an assistant"
             case .clipboard: "Open the clipboard"
-            case .doing: "Tick off, move or snooze something"
+            case .doing: "Add, tick off or delete something"
             }
         }
     }

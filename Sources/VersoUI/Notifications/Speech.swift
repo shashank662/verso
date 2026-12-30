@@ -244,7 +244,8 @@ final class SpeechWindow: FloatingPanel {
         if note != noteID || offset != prefs.bubbleOffset { room = .null }
         noteID = note
         picture = icon.anchor
-        stage = icon.stage?.frame
+        // On his way back to standing there he needs no more room than when he does.
+        stage = icon.isPerforming ? icon.stage?.frame : nil
         offset = prefs.bubbleOffset
         prefersSide = !prefs.poses.isEmpty
         farewell = Farewell(character: prefs.persona.appearanceName, traits: prefs.persona.traits)

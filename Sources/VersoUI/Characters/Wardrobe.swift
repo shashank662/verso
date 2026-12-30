@@ -74,7 +74,10 @@ final class Wardrobe {
     }
 
     func prepareToCarry() {
-        if isChangingOver || prefs.poses[Pose.held.rawValue] != nil { farewell?.cancel(); iconWindow.endPerformance() }
+        guard isChangingOver || prefs.poses[Pose.held.rawValue] != nil else { return }
+        farewell?.cancel()
+        // Taken again right after he was let go, he sets out from wherever his arms are.
+        if isChangingOver || !iconWindow.isSettling { iconWindow.endPerformance() }
     }
 
     func dress(on date: Date) {

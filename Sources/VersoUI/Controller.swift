@@ -24,6 +24,7 @@ public final class Controller {
     private(set) var capture: FloatingPanel?
     private(set) var doing: FloatingPanel?
     private var doingSince = Date.distantPast
+    private var doingIsOver = true
     /// For so long a keyboard that is lost is taken back. After that somebody has gone on somewhere else.
     var doingSettles = 0.4
     private(set) var pill: FloatingPanel?
@@ -890,17 +891,20 @@ public final class Controller {
             return
         }
         iconWindow.icon.halt()
-        if !iconWindow.icon.isHeld { endCarry() }
+        if !iconWindow.icon.isHeld { endCarry(smoothly: false) }
         iconWindow.setFrameOrigin(CGPoint(x: origin.x - IconWindow.margin, y: origin.y - IconWindow.margin))
         faceIcon()
     }
 
     /// A display change can interrupt the trip before the usual landing callback.
-    private func endCarry() {
+    private func endCarry(smoothly: Bool = true) {
+        // He may have landed only just now.
+        if !smoothly, iconWindow.isSettling { iconWindow.endPerformance() }
         guard isCarried else { return }
         isCarried = false
         carry = nil
-        if iconWindow.icon.travel != .still { iconWindow.endPerformance() }
+        guard iconWindow.icon.travel != .still else { return }
+        if smoothly { iconWindow.settle() } else { iconWindow.endPerformance() }
     }
 
     private func loadCarry() {
@@ -914,7 +918,7 @@ public final class Controller {
     func showCarry() {
         guard isCarried, let carry else { return }
         if iconWindow.icon.isUnderway, prefs.motion != .never { iconWindow.perform(carry.act, rounds: nil, travel: carry.travel) }
-        else if iconWindow.icon.travel != .still { iconWindow.endPerformance() }
+        else if iconWindow.icon.travel != .still { iconWindow.settle() }
     }
 
     /// The icon has come to rest, after it was dragged, thrown or sent somewhere.
@@ -1032,7 +1036,7 @@ public final class Controller {
             menu.addItem(.separator())
         }
         if model.uses(.capture) { add("Write something down", .capture) { [weak self] in self?.showCapture() } }
-        if model.uses(.doing) { add("Tick off, move or snooze something", .doing) { [weak self] in self?.showDoing() } }
+        if model.uses(.doing) { add("Add, tick off or delete something", .doing) { [weak self] in self?.showDoing() } }
         if model.uses(.voice) { add(voice.isRecording ? "Stop recording" : "Record a voice note", .voice) { [weak self] in self?.toggleVoice() } }
         if model.ask.isAvailable { add("Ask an assistant", .ask) { [weak self] in self?.showCapture(.ask) } }
         for forge in Forge.allCases {
@@ -1306,8 +1310,10 @@ public final class Controller {
 
     func toggleDoing() { doing?.isOpen == true ? closeDoing() : showDoing() }
 
-    private func closeDoing() {
+    /// `isOver` once it is done, or somebody has given it up.
+    private func closeDoing(isOver: Bool = false) {
         guard let doing, doing.isOpen else { return }
+        doingIsOver = isOver
         resumesTyping = resumesTyping && doing.isKeyWindow
         doing.leave()
         updatePill()
@@ -1322,17 +1328,19 @@ public final class Controller {
         clipboard.close()
         makeWay(briefly: true)
         applyLook()
-        model.startDoing()
+        model.startDoing(afresh: doingIsOver)
+        // A window can also go without being asked, for the main one or while he is dragged.
+        doingIsOver = false
         doingSince = .now
         let window = doing ?? {
             let window = FloatingPanel(size: CGSize(width: 440, height: 130))
-            window.onCancel = { [weak self] in self?.closeDoing() }
+            window.onCancel = { [weak self] in self?.closeDoing(isOver: true) }
             window.onArrow = { [weak self] step in self?.model.moveChoice(by: step); return true }
             window.onTab = { [weak self] step in self?.model.moveChoice(by: step) }
             window.onBack = { [weak self] in self?.model.emptyBlank() == true }
             window.takesHeldReturn = false
             window.isKept = false
-            // Nothing in it is worth keeping, and what needs saying would wait behind it.
+            // What needs saying would wait behind it. Words for something new are there again the next time.
             window.onResignKey = { [weak self, weak window] in
                 // The keyboard can go for a moment while the window before this one is still leaving.
                 Task {
@@ -1344,7 +1352,7 @@ public final class Controller {
             return window
         }()
         doing = window
-        window.fill(with: ClickThroughHost(rootView: DoingView(model: model, isOpen: { [weak window] in window?.isOpen == true }, close: { [weak self] in self?.closeDoing() }, resized: { [weak self] in
+        window.fill(with: ClickThroughHost(rootView: DoingView(model: model, isOpen: { [weak window] in window?.isOpen == true }, close: { [weak self] in self?.closeDoing(isOver: true) }, resized: { [weak self] in
             if let self, let doing, doing.isOpen { fit(doing) }
         })), corner: 16)
         fit(window)

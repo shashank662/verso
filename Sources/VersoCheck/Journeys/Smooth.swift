@@ -118,9 +118,56 @@ extension Drive {
         }
         expect(window.playing?.smooth != nil, "held starts with the movement")
         expect(window.performance == nil, "held goes on while he is on the way")
+        if let line = window.playing?.smooth?.timeline {
+            let out = line.first.filter { $0.picture.from == 0 && $0.picture.sixteenth > 0 }, seconds = out.map(\.seconds).reduce(0, +)
+            expect(out.count >= 7 && (0.1...0.3).contains(seconds), "his arms and legs take their time to get there", "\(out.count) pictures in \(seconds) s")
+        }
+        func carry(_ steps: Int) async {
+            for _ in 0..<steps {
+                way += 1
+                icon.drag(to: CGPoint(x: 400 + way.truncatingRemainder(dividingBy: 100) * 2, y: 300 + way), at: ProcessInfo.processInfo.systemUptime)
+                await pause(12)
+            }
+        }
+        await carry(35)
         icon.release(clicks: 1, at: 3)
         icon.land()
         await eventually("release ends the loop in the middle") { !window.isPerforming }
+        expect(window.isSettling && icon.isAway && window.stage?.picture.animation(forKey: "end") != nil && window.stage?.picture.animation(forKey: "again") == nil, "and he goes back the way he came")
+        // Taken again at that moment
+        let stage = window.stage
+        icon.press(at: CGPoint(x: 400, y: 300), time: ProcessInfo.processInfo.systemUptime)
+        way = 0
+        while !window.isPerforming, way < 200 {
+            way += 1
+            icon.drag(to: CGPoint(x: 400 + way.truncatingRemainder(dividingBy: 100) * 2, y: 300 + way), at: ProcessInfo.processInfo.systemUptime)
+            await pause(12)
+        }
+        expect(window.isPerforming && !window.isSettling && window.stage != nil, "taken again meanwhile, he flies again", "the same stage: \(window.stage === stage)")
+        icon.release(clicks: 1, at: 3)
+        icon.land()
+        await eventually("then he stands there") { window.stage == nil && !icon.isAway && !window.isSettling }
+        // Something to say when he lands. The room he takes in the air is no reason to keep away from him.
+        controller.say(SpeechNote(title: "Hello", text: "There", lasts: 60))
+        await eventually("he says it") { controller.bubble?.isVisible == true }
+        await pause(100)
+        func away() -> CGPoint { controller.bubble.map { CGPoint(x: $0.frame.midX - window.frame.midX, y: $0.frame.minY - window.frame.minY) } ?? .zero }
+        let usual = away()
+        let here = CGPoint(x: window.pictureFrame.midX, y: window.pictureFrame.midY)
+        icon.press(at: here, time: ProcessInfo.processInfo.systemUptime)
+        var turn = 0.0
+        while !window.isPerforming || turn < 60, turn < 200 {
+            turn += 1
+            icon.drag(to: CGPoint(x: here.x + sin(turn / 10) * 60, y: here.y + 8), at: ProcessInfo.processInfo.systemUptime)
+            await pause(12)
+        }
+        icon.drag(to: CGPoint(x: here.x, y: here.y), at: ProcessInfo.processInfo.systemUptime)
+        icon.release(clicks: 1, at: ProcessInfo.processInfo.systemUptime + 1)
+        await eventually("he says it again once he is down") { !icon.isHeld && controller.bubble?.isVisible == true }
+        await eventually("(and stands)") { window.stage == nil }
+        await pause(100)
+        expect(abs(away().y - usual.y) < 12, "as close to him as before", "\(usual) and \(away())")
+        controller.dismissAll()
         worker.delay = .milliseconds(80)
         prefs.iconSize += 8
         let larger = job(.done)

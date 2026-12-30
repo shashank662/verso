@@ -5,27 +5,34 @@ import Foundation
 /// Nothing in here changes anything. It only knows what fits the blank the cursor is in, and what the finished sentence means.
 public struct Doing: Equatable, Sendable {
     public enum Verb: String, CaseIterable, Sendable {
-        case done, move, snooze, open
+        case add, done, move, snooze, open, delete
 
-        public var title: String { switch self { case .done: "Mark as done"; case .move: "Move"; case .snooze: "Snooze"; case .open: "Open" } }
+        public var title: String { switch self { case .add: "Add"; case .done: "Mark as done"; case .move: "Move"; case .snooze: "Snooze"; case .open: "Open"; case .delete: "Delete" } }
         /// What somebody might type for it.
         var words: [String] {
             switch self {
+            case .add: ["add", "new", "create"]
             case .done: ["done", "finish", "complete", "tick"]
             case .move: ["move", "mark", "put"]
             case .snooze: ["snooze", "postpone", "delay"]
             case .open: ["open", "show", "find"]
+            case .delete: ["delete", "remove"]
             }
         }
-        var hint: String { switch self { case .done: "a task, reminder or idea"; case .move: "a task to another column"; case .snooze: "a reminder"; case .open: "in Verso" } }
+        var hint: String { switch self { case .add, .done, .delete: "a task, reminder or idea"; case .move: "a task to another column"; case .snooze: "a reminder"; case .open: "in Verso" } }
         public var hasGoal: Bool { self == .move || self == .snooze }
+    }
+    /// What can be added.
+    public enum Kind: String, CaseIterable, Sendable {
+        case task, reminder, idea
+        public var title: String { rawValue.capitalized }
     }
     public enum Target: Hashable, Sendable { case issue(Int), reminder(Int), idea(Int) }
     /// Worked out only when it is chosen, so "1 hour" is an hour from then.
     public enum When: Hashable, Sendable { case usual(String), typed(String) }
-    public enum Action: Hashable, Sendable { case finish(Target), move(issue: Int, column: Int), snooze(reminder: Int, When), open(Target) }
+    public enum Action: Hashable, Sendable { case finish(Target), move(issue: Int, column: Int), snooze(reminder: Int, When), open(Target), delete(Target), add(Kind, String) }
     /// What comes of choosing it: the sentence goes on, or it is finished.
-    public enum Effect: Hashable, Sendable { case verb(Verb), target(Target), act(Action) }
+    public enum Effect: Hashable, Sendable { case verb(Verb), kind(Kind), target(Target), act(Action) }
     public struct Suggestion: Identifiable, Hashable, Sendable {
         public let title: String, detail: String, effect: Effect
         public init(title: String, detail: String, effect: Effect) { (self.title, self.detail, self.effect) = (title, detail, effect) }
@@ -39,6 +46,8 @@ public struct Doing: Equatable, Sendable {
         public var now: Date, calendar: Calendar
         /// The usual times to put a reminder off to, as they would be right now.
         public var times: (Reminder) -> [(title: String, date: Date)]
+        /// What can be added, to which project, and who a task can go to.
+        public var kinds = Kind.allCases, project = "", people: [String]?
         /// Folded once, and no longer than anybody types: a voice note can be one line of ten thousand letters.
         fileprivate let entries: [Entry]
         fileprivate struct Entry { let target: Target, title: String, plain: String, key: String, words: [Substring] }
@@ -60,13 +69,21 @@ public struct Doing: Equatable, Sendable {
 
     public private(set) var verb: Verb?
     public private(set) var target: Target?
+    /// What is being added, once that has been chosen from the list.
+    public private(set) var kind: Kind?
     /// What is typed into the blank.
     public var text = ""
-    /// "Mark" goes on with "as done", which is another verb.
-    private var saidMark = false
+    /// The word that was typed for the verb. "Mark" goes on with "as done", which is another verb.
+    private var said = ""
+    private var saidMark: Bool { said == "mark" }
     public static let most = 7
 
     public init() {}
+
+    /// Words for something new, which exist nowhere else.
+    public var isUnfinished: Bool { verb == .add && !Self.plain(text).isEmpty }
+    /// Nobody types that much, and looking through a pasted file would keep the window busy at every letter.
+    private var isTooLong: Bool { !Store.fits(text) }
 
     public var blank: Blank { target != nil ? .goal : verb != nil ? .target : .start }
     /// Whether Return may take the first line of the list. Not before anybody has said anything: that Return may be one too many.
@@ -76,12 +93,13 @@ public struct Doing: Equatable, Sendable {
 
     /// Takes a finished word out of the text and into the sentence: "move " or "login to " once only one task has login in it.
     public mutating func settle(_ stock: Stock) {
+        guard !isTooLong else { return }
         if verb == nil, target == nil {
             let words = text.drop(while: \.isWhitespace)
             if let space = words.firstIndex(where: \.isWhitespace) {
                 let word = Self.plain(words[..<space]).trimmingCharacters(in: .punctuationCharacters)
                 if let found = Verb.allCases.first(where: { $0.words.contains(word) }) {
-                    (verb, saidMark, text) = (found, word == "mark", String(words[words.index(after: space)...]))
+                    (verb, said, text) = (found, word, String(words[words.index(after: space)...]))
                 }
             }
         }
@@ -102,7 +120,8 @@ public struct Doing: Equatable, Sendable {
     public mutating func goBack() -> Bool {
         guard text.isEmpty else { return false }
         if target != nil { target = nil; return true }
-        if verb != nil { (verb, saidMark) = (nil, false); return true }
+        if kind != nil { kind = nil; return true }
+        if verb != nil { (verb, said) = (nil, ""); return true }
         return false
     }
 
@@ -110,7 +129,11 @@ public struct Doing: Equatable, Sendable {
     public mutating func choose(_ suggestion: Suggestion) -> Action? {
         switch suggestion.effect {
         case .verb(let chosen): (verb, text) = (chosen, "")
-        case .target(let chosen): (target, text) = (chosen, "")
+        case .kind(let chosen): (kind, text) = (chosen, "")
+        case .target(let chosen):
+            // Found by a title that begins with that very word, so it wasn't meant as a verb.
+            if verb == .add || verb == .delete { (verb, said) = (nil, "") }
+            (target, text) = (chosen, "")
         case .act(let action): return action
         }
         return nil
@@ -119,9 +142,10 @@ public struct Doing: Equatable, Sendable {
     // MARK: Suggestions
 
     public func suggestions(_ stock: Stock) -> [Suggestion] {
+        guard !isTooLong else { return [] }
         let all = switch blank {
         case .start: verbs(stock) + items(text, stock).map(\.line)
-        case .target: sentence(stock)
+        case .target: verb == .add ? additions(stock) : verb == .delete ? titles(stock).map(\.line) + sentence(stock) : sentence(stock)
         case .goal: target.map { goals(of: $0, stock) } ?? []
         }
         var seen: Set<Effect> = []
@@ -130,13 +154,16 @@ public struct Doing: Equatable, Sendable {
 
     /// Said when there is nothing to choose.
     public func hint(_ stock: Stock) -> String {
+        if isTooLong { return "That’s too long for here." }
         if let target {
             guard isThere(target, stock) else { return "That one is gone. Backspace goes back." }
             if case .issue(let id) = target, let name = column(of: id, stock).map({ Self.plain($0.name) }), Self.plain(text) == name || Self.plain(text).hasSuffix(" " + name) { return "It’s there already." }
             return "Nothing like that here. Backspace goes back."
         }
-        if stock.entries.isEmpty { return "There is nothing open." }
-        return whole(stock).isThereAlready ? "It’s there already." : "Nothing open fits that."
+        if let kind, !stock.kinds.contains(kind) { return "\(kind.title)s are turned off." }
+        if verb == .add { return "Type what to write down." }
+        if stock.entries.isEmpty { return verb == nil && !stock.kinds.isEmpty ? "There is nothing open. Begin with “add” to write it down." : "There is nothing open." }
+        return whole(stock).isThereAlready ? "It’s there already." : verb == nil ? "Nothing open fits that. Begin with “add” to write it down." : "Nothing open fits that."
     }
 
     /// What is sure comes first: a title in full, then "… to …" with a whole column or time at its end. Then the titles that go on like
@@ -148,6 +175,69 @@ public struct Doing: Equatable, Sendable {
         let items = items(text, stock), whole = whole(stock)
         guard !typed.isEmpty else { return items.map(\.line) }
         return items.filter(\.isFull).map(\.line) + whole.sure + items.filter { !$0.isFull }.map(\.line) + whole.others
+    }
+
+    // MARK: Adding
+
+    /// The same words as each thing they can become. What is said outright comes first: "add task buy milk", "add call anna at 5".
+    private func additions(_ stock: Stock) -> [Suggestion] {
+        func choice(_ kind: Kind) -> Suggestion { Suggestion(title: kind.title, detail: kind == .task ? stock.project : "", effect: .kind(kind)) }
+        guard !Self.plain(text).isEmpty else { return kind == nil ? stock.kinds.map(choice) : [] }
+        // Its page can have been turned off meanwhile.
+        if let kind { return stock.kinds.contains(kind) ? [addition(kind, text, stock)] : [] }
+        var lines: [Suggestion] = []
+        if let (kind, words) = Self.named(text), stock.kinds.contains(kind) { lines.append(words.isEmpty ? choice(kind) : addition(kind, words, stock)) }
+        let isReminder = Self.plain(text).hasPrefix("remind") || Self.read(.reminder, text, now: stock.now, stock.calendar).due?.hasTime == true
+        for kind in stock.kinds.filter({ $0 == .reminder && isReminder }) + stock.kinds.filter({ $0 != .reminder || !isReminder }) {
+            let line = addition(kind, text, stock)
+            // A date or a label that was taken out can leave a capital letter behind.
+            if !lines.contains(where: { Self.plain($0.title) == Self.plain(line.title) && $0.detail == line.detail }) { lines.append(line) }
+        }
+        let titles = titles(stock)
+        return titles.filter(\.isFull).map(\.line) + lines + titles.filter { !$0.isFull }.map(\.line)
+    }
+
+    /// What is there already and is called like this, verb included: "New laptop", "Delete old branches".
+    private func titles(_ stock: Stock) -> [Item] {
+        guard !said.isEmpty, kind == nil, !Self.plain(text).isEmpty else { return [] }
+        var other = self
+        other.verb = nil
+        return other.items(said + " " + text.drop(while: \.isWhitespace), stock).filter(\.isStart)
+    }
+
+    private func addition(_ kind: Kind, _ words: String, _ stock: Stock) -> Suggestion {
+        let parsed = Self.read(kind, words, now: stock.now, stock.calendar, people: stock.people)
+        var facts = [kind == .task ? parsed.kind.label : kind.title]
+        if kind == .task, !stock.project.isEmpty { facts.append(stock.project) }
+        if let due = parsed.due { facts.append(due.label(now: stock.now, calendar: stock.calendar)) } else if kind == .reminder { facts.append("no date") }
+        if parsed.repeats != .never { facts.append(parsed.repeats.label) }
+        if parsed.priority != .medium { facts.append(parsed.priority.label) }
+        facts += parsed.labels.map { "#" + $0 }
+        if !parsed.person.isEmpty { facts.append("@" + parsed.person) }
+        return Suggestion(title: String(parsed.title.prefix(200)), detail: facts.joined(separator: " · "), effect: .act(.add(kind, words)))
+    }
+
+    /// Read the same way as in the window for writing something down.
+    public static func read(_ kind: Kind, _ words: String, now: Date, _ calendar: Calendar, people: [String]? = nil) -> QuickParse.Parsed {
+        let parser = QuickParse(now: now, calendar: calendar, people: people)
+        return switch kind { case .task: parser.issue(words); case .reminder: parser.reminder(words); case .idea: parser.idea(words) }
+    }
+
+    /// "a task to buy milk" says what it is, and then the rest. A "to do list" keeps its "to".
+    private static func named(_ text: String) -> (Kind, String)? {
+        var words = text[...]
+        func next() -> String {
+            words = words.drop(while: \.isWhitespace)
+            let word = words.prefix { !$0.isWhitespace }
+            words = words[word.endIndex...].drop(while: \.isWhitespace)
+            return plain(word).trimmingCharacters(in: .punctuationCharacters)
+        }
+        var word = next()
+        if word == "a" || word == "an" { word = next() }
+        guard let kind = Kind(rawValue: word == "todo" ? "task" : word) else { return nil }
+        let rest = words
+        guard kind != .idea, next() == "to", !words.isEmpty, !plain(words).hasPrefix("do list") else { return (kind, String(rest)) }
+        return (kind, String(words))
     }
 
     /// In the second blank, or once the item has been chosen. "Move" and "to" may be said once more.
@@ -176,7 +266,7 @@ public struct Doing: Equatable, Sendable {
         }
     }
 
-    private struct Item { let isFull: Bool, line: Suggestion }
+    private struct Item { let isFull: Bool, isStart: Bool, line: Suggestion }
 
     private func isThere(_ target: Target, _ stock: Stock) -> Bool { stock.entries.contains { $0.target == target } }
     private func column(of issue: Int, _ stock: Stock) -> BoardColumn? {
@@ -186,7 +276,7 @@ public struct Doing: Equatable, Sendable {
     private func verbs(_ stock: Stock) -> [Suggestion] {
         let typed = Self.plain(text)
         return Verb.allCases.filter { verb in
-            guard !stock.entries.isEmpty, verb != .snooze || !stock.reminders.isEmpty, verb != .move || !stock.issues.isEmpty || !stock.reminders.isEmpty else { return false }
+            guard verb != .add ? !stock.entries.isEmpty : !stock.kinds.isEmpty, verb != .snooze || !stock.reminders.isEmpty, verb != .move || !stock.issues.isEmpty || !stock.reminders.isEmpty else { return false }
             return typed.isEmpty || verb.words.contains { $0.hasPrefix(typed) }
         }.map { Suggestion(title: $0.title, detail: $0.hint, effect: .verb($0)) }
     }
@@ -200,7 +290,7 @@ public struct Doing: Equatable, Sendable {
             switch entry.target {
             case .issue(let id):
                 isOver = issues[id]?.completedAt != nil
-                if verb == .snooze || isOver && verb != .move && verb != .open { continue }
+                if verb == .snooze || isOver && verb != .move && verb != .open && verb != .delete { continue }
             case .reminder(let id):
                 guard let reminder = reminders[id] else { continue }
                 if verb == .snooze { if reminder.ringsAt(calendar: stock.calendar) == nil { continue } }
@@ -219,7 +309,13 @@ public struct Doing: Equatable, Sendable {
             case .reminder(let id): reminders[id]?.due.map { "Reminder · \($0.label(now: stock.now, calendar: stock.calendar))" } ?? "Reminder"
             case .idea: "Idea"
             }
-            return Item(isFull: !typed.isEmpty && rank % 10 == 0, line: Suggestion(title: entry.title, detail: detail, effect: verb == .done ? .act(.finish(entry.target)) : verb == .open ? .act(.open(entry.target)) : .target(entry.target)))
+            let effect: Effect = switch verb {
+            case .done: .act(.finish(entry.target))
+            case .open: .act(.open(entry.target))
+            case .delete: .act(.delete(entry.target))
+            default: .target(entry.target)
+            }
+            return Item(isFull: !typed.isEmpty && rank % 10 == 0, isStart: !typed.isEmpty && rank % 10 < 2, line: Suggestion(title: entry.title, detail: detail, effect: effect))
         }
     }
 
@@ -309,7 +405,11 @@ public struct Doing: Equatable, Sendable {
             }
         case .idea: if verb != .snooze { addDone(isFree ? Verb.done.title : "Done") }
         }
-        if isFree { add(Verb.open.title, .open(target), detail: "in Verso", as: []) }
+        if isFree {
+            add(Verb.open.title, .open(target), detail: "in Verso", as: [])
+            // A "d" is for "done" first.
+            add(Verb.delete.title, .delete(target), as: ["Remove"], behind: true)
+        }
         return result.enumerated().sorted { ($0.element.rank, $0.offset) < ($1.element.rank, $1.offset) }.map(\.element.line)
     }
 

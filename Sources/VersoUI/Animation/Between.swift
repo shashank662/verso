@@ -185,16 +185,16 @@ extension SmoothJob {
             ways[[a, b]] = found
             return found
         }
-        // Whoever is picked up feels it at once.
-        if let occasion = pose.flatMap(Pose.init), move != nil, occasion != .held {
+        if let occasion = pose.flatMap(Pose.init), move != nil {
             // An arm that goes all the way up needs its time, however short the beats are. Where hardly anything moves, nobody has to wait.
             // Pasting and painting go with something that happens on the screen right then.
-            let whole = occasion == .paste || occasion == .paint ? 0.16 : 0.3
+            // He follows a hand at once, so his arms and legs mustn't be long behind.
+            let whole = occasion == .paste || occasion == .paint ? 0.16 : occasion == .held ? 0.24 : 0.3
             func time(_ a: Int, _ b: Int, _ usual: Double) -> Double { max(usual, between(a, b).isCalm ? 0.12 : whole) }
             var beats = line.beats
             let count = beats.count
-            // With seven drawings the body moves along with the beats, so those stay as they are.
-            if count != 7, count > 1 {
+            // With seven drawings the body moves along with the beats, so those stay as they are. So does the rhythm of a flight.
+            if count != 7, count > 1, occasion != .held {
                 for i in 1..<count where between(i, i + 1).rest >= 45 { (beats[i-1], beats[i]) = (max(beats[i-1], 0.16), max(beats[i], 0.16)) }
                 if occasion.rounds != 1, between(count, 1).rest >= 45 { (beats[count-1], beats[0]) = (max(beats[count-1], 0.16), max(beats[0], 0.16)) }
             }

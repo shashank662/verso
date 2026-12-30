@@ -121,7 +121,7 @@ struct SmoothJob: Codable, Hashable, Sendable {
         var parts = [String(Self.version), idle, outfit ?? "", move ?? "", pose ?? "", String(size), String(cartoon), background]
         // Refit transitions made from the older, softer resting pictures.
         if idle.hasSuffix(Resting.mark) { parts.append("rest-2") }
-        if pose == Pose.held.rawValue { parts.append("face-fit-1") }
+        if pose == Pose.held.rawValue { parts += ["face-fit-1", "swing-1"] }
         if cartoon { parts.append("cartoon-1") }
         // From before the arms had time to go up, and from before there were pictures enough for it.
         if move != nil, pose != Pose.held.rawValue { parts.append("swing-3") }
