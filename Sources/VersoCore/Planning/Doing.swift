@@ -160,6 +160,7 @@ public struct Doing: Equatable, Sendable {
             if case .issue(let id) = target, let name = column(of: id, stock).map({ Self.plain($0.name) }), Self.plain(text) == name || Self.plain(text).hasSuffix(" " + name) { return "It’s there already." }
             return "Nothing like that here. Backspace goes back."
         }
+        if let kind, !stock.kinds.contains(kind) { return "\(kind.title)s are turned off." }
         if verb == .add { return "Type what to write down." }
         if stock.entries.isEmpty { return verb == nil && !stock.kinds.isEmpty ? "There is nothing open. Begin with “add” to write it down." : "There is nothing open." }
         return whole(stock).isThereAlready ? "It’s there already." : verb == nil ? "Nothing open fits that. Begin with “add” to write it down." : "Nothing open fits that."
@@ -235,7 +236,7 @@ public struct Doing: Equatable, Sendable {
         if word == "a" || word == "an" { word = next() }
         guard let kind = Kind(rawValue: word == "todo" ? "task" : word) else { return nil }
         let rest = words
-        guard kind != .idea, next() == "to", !words.isEmpty, !["do list", "do lists"].contains(where: plain(words).hasPrefix) else { return (kind, String(rest)) }
+        guard kind != .idea, next() == "to", !words.isEmpty, !plain(words).hasPrefix("do list") else { return (kind, String(rest)) }
         return (kind, String(words))
     }
 
