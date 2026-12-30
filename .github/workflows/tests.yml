@@ -1,6 +1,6 @@
 name: Tests
 
-# Builds every pull request. The tests only run for a big version, such as 3.0: whoever changes something tests it on their own Mac before a
+# Builds every pull request. The tests only run for a big version, such as 1.2.0: whoever changes something tests it on their own Mac before a
 # merge, and these Macs are slow enough to fail without a fault in Verso. To run them for anything else, start this by hand.
 on:
   pull_request:
@@ -32,10 +32,11 @@ jobs:
         env:
           BY_HAND: ${{ github.event_name == 'workflow_dispatch' }}
         run: |
-          big() { git show "$1:Support/Info.plist" | sed -n 's/.*CFBundleShortVersionString<\/key><string>\([0-9][0-9]*\).*/\1/p'; }
+          # 1.2 of 1.2.3
+          big() { git show "$1:Support/Info.plist" | sed -n 's/.*CFBundleShortVersionString<\/key><string>\([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p'; }
           new=$(big HEAD); old=$(git rev-parse -q --verify HEAD^1 > /dev/null && big HEAD^1 || true)
           echo "from ${old:-nothing} to $new"
-          if [ "$BY_HAND" = true ] || [ "$new" != "$old" ]; then echo "tests=true" >> "$GITHUB_OUTPUT"; fi
+          if [ "$BY_HAND" = true ] || { [ "$new" != "$old" ] && [ "$(printf '%s\n' "$old" "$new" | sort -V | tail -1)" = "$new" ]; }; then echo "tests=true" >> "$GITHUB_OUTPUT"; fi
       - name: What is here
         run: sw_vers && swift --version
       - name: Build
