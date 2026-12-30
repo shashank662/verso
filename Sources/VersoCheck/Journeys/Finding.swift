@@ -145,6 +145,20 @@ extension Drive {
         await hands.stroke("f", code: 3, .command)
         expect(prefs.shortcuts == keys && model.recordingShortcut == nil, "⌘F is no shortcut for every app", prefs.shortcuts["capture"]?.label ?? "nil")
         await eventually("it leads to the search, as always") { panel.firstResponder is NSTextView }
+        for (key, code) in [("a", 0), ("c", 8), ("z", 6), ("1", 18)] as [(String, UInt16)] {
+            await write("hotkey")
+            await hands.click("⌃⌥⌘N", role: "AXButton")
+            await hands.stroke(key, code: code, .command)
+            expect(prefs.shortcuts == keys && model.recordingShortcut == nil, "⌘\(key) keeps its meaning in every app", prefs.shortcuts["capture"]?.label ?? "nil")
+            if !model.showsSettings { controller.showPanel(settings: true); await pause(300) }
+        }
+        await write("work")
+        await hands.click("⌃⌥⌘N", role: "AXButton")
+        if let time = Self.timeField(in: panel) {
+            panel.makeFirstResponder(time)
+            await hands.stroke("9", code: 25)
+            expect(model.recordingShortcut == nil && prefs.shortcuts == keys, "going on in a time ends it as well")
+        } else { expect(false, "there is a time") }
         await write("hotkey")
         await hands.click("⌃⌥⌘N", role: "AXButton")
         await hands.stroke("k", code: 40, [.control, .command])
@@ -190,6 +204,11 @@ extension Drive {
         controller.showPanel(settings: true)
         try await measureTyping(controller)
         finish(controller)
+    }
+
+    private static func timeField(in window: NSWindow) -> NSView? {
+        func find(_ view: NSView) -> NSView? { view is NSDatePicker ? view : view.subviews.lazy.compactMap(find).first }
+        return window.contentView.flatMap(find)
     }
 
     private static func measureTyping(_ controller: Controller) async throws {

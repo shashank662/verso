@@ -195,6 +195,8 @@ public final class AppModel {
     var recordingShortcut: Shortcut.Action?
     var shortcutHint: String?
     @ObservationIgnored var shortcutMonitor: Any?
+    /// Where the keyboard was when the recording began.
+    @ObservationIgnored var shortcutRest: Set<ObjectIdentifier> = []
 
     @ObservationIgnored var actions = AppActions.none
 

@@ -177,6 +177,12 @@ final class SettingsListTests {
         #expect(search?.offers[feature] != nil && search?.ranks["Features"]?[feature.title] != nil && search?.isEmpty == false, "\(String(describing: search?.offers))")
     }
 
+    @Test func aPageThatIsOffStaysOutOfTheWay() {
+        for other in Feature.allCases { _ = controller.prefs.setFeature(other, on: other == .done) }
+        for text in ["shortcut", "hotkey", "keyboard"] { #expect(SettingsFound(text, in: model)?.offers == [:], "\(text)") }
+        #expect(SettingsFound("stop animations", in: model)?.offers == [.notebook: 1], "that one has a setting of its own for it")
+    }
+
     /// The titles as they stand on the page, from top to bottom.
     private func rows(_ text: String) -> [String] {
         guard let search = SettingsFound(text, in: model) else { return [] }
@@ -202,7 +208,7 @@ final class SettingsListTests {
         ("working hours", "Calendars > Work"), ("office hours", "Calendars > Work"), ("delete data", "Verso > Your data"), ("export data", "Backup > Back up everything"),
         ("login password", "Verso > Encrypt my data"), ("sync", "Backup > Back up everything"), ("start up", "Verso > Start at login"), ("startup", "Verso > Start at login"),
         ("autostart", "Verso > Start at login"), ("start with my Mac", "Verso > Start at login"), ("uninstall", "Verso > Terminal command"), ("quit", "Verso > Version"),
-        ("tutorial", "Verso > First steps"), ("dark mode", "Theme > Light or dark"), ("auto dark mode", "Theme > Light or dark"), ("transparent window", "Theme > Glass"),
+        ("tutorial", "Verso > First steps"), ("set up", "Verso > First steps"), ("setup", "Verso > First steps"), ("dark mode", "Theme > Light or dark"), ("auto dark mode", "Theme > Light or dark"), ("transparent window", "Theme > Glass"),
         ("bigger icon", "Icon > Size"), ("lock screen", "Icon > On the lock screen"), ("google calendar", "Calendars > Your calendars"),
         ("vacation", "Calendars > Days off"), ("clipboard history", "Notebook > Keep what I copy"), ("clear clipboard", "Notebook > Clear unpinned copies"),
         ("voice language", "Voice notes > Turn speech into text"), ("dictation", "Voice notes > Turn speech into text"), ("push notifications", "iPhone > Alerts on your iPhone"),

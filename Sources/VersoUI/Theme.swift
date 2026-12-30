@@ -894,5 +894,5 @@ enum Keyboard {
     }
 
     /// Takes the keyboard away from every field, so that nothing is typed into by accident.
-    static func rest() { for window in NSApp.windows where ((window as? FloatingPanel)?.isOpen ?? window.isVisible) && window.firstResponder is NSTextView { window.makeFirstResponder(nil) } }
+    static func rest() { for window in NSApp.windows where ((window as? FloatingPanel)?.isOpen ?? window.isVisible) && (window.firstResponder is NSTextView || window.firstResponder is NSDatePicker) { window.makeFirstResponder(nil) } }
 }

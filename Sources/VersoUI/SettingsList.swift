@@ -234,14 +234,18 @@ struct SettingsFound: Equatable {
         guard let hits = SettingsList.search.find(text) else { return nil }
         self.text = text
         var missing: [Feature: (titles: Set<String>, rank: Int)] = [:], seen: Set<String> = []
+        func isShown(_ part: SettingsPart, _ entry: SettingEntry) -> Bool { part.isThere(model) && (entry.isThere(model) || entry.under != nil) }
+        let shown = Set(hits.keys.map { SettingsList.all[$0] }.filter { isShown($0.part, $0.entry) }.map(\.part.title))
         for i in hits.keys.sorted() {
             let (part, entry) = SettingsList.all[i], rank = hits[i] ?? 0
             add(entry.title, to: part, rank)
-            if part.isThere(model), entry.isThere(model) || entry.under != nil {
+            if isShown(part, entry) {
                 if let under = entry.under, !entry.isThere(model) { add(under, to: part, rank) }
                 isEmpty = false
                 seen.insert(entry.title)
             } else if let page = entry.page ?? part.page, !model.prefs.isOn(page) {
+                // Whoever looks for "shortcut" finds those that are there, and needs no page for one more.
+                if entry.page != nil, shown.contains(part.title) { continue }
                 // The first thing to do is to turn on the page. What has to be chosen after that comes with it.
                 if let under = entry.under { add(under, to: part, rank) }
                 let known = missing[page] ?? ([], rank)

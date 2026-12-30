@@ -149,17 +149,23 @@ extension AppModel {
         // Clicking a button leaves the keyboard in the field it was in, such as the search in Settings. A click back there has to
         // be a change, so that it ends this.
         Keyboard.rest()
+        shortcutRest = Set(NSApp.windows.compactMap { $0.firstResponder.map(ObjectIdentifier.init) })
         guard shortcutMonitor == nil else { return }
         actions.recordShortcut(true)
         shortcutMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, let action = recordingShortcut else { return event }
-            // Somebody types in a field again. What is typed there never becomes a shortcut for every app.
-            if event.window?.firstResponder is NSTextView { stopRecordingShortcut(); return event }
-            let held = event.modifierFlags.intersection([.control, .option, .command, .shift])
-            if showsSettings, held == .command, event.charactersIgnoringModifiers?.lowercased() == "f" {
-                stopRecordingShortcut()
-                settingsFocus += 1
-                return nil
+            // Somebody is in a field again, for words or for a time. What is typed there never becomes a shortcut for every app.
+            if let keyboard = event.window?.firstResponder, keyboard is NSTextView || keyboard !== event.window && !shortcutRest.contains(ObjectIdentifier(keyboard)) { stopRecordingShortcut(); return event }
+            // Nor do the keys that every app has, or Verso itself: somebody has changed their mind.
+            if event.modifierFlags.intersection([.control, .option, .command, .shift]) == .command {
+                // With Russian letters, for example, only one of the two is a Latin one.
+                let letters = [event.characters, event.charactersIgnoringModifiers].compactMap { $0?.lowercased() }
+                if showsSettings, letters.contains("f") {
+                    stopRecordingShortcut()
+                    settingsFocus += 1
+                    return nil
+                }
+                if letters.contains(where: { $0.count == 1 && "acfhmnqvwxz,0123456789".contains($0) }) { stopRecordingShortcut(); return event }
             }
             if event.keyCode == UInt16(kVK_Escape) { stopRecordingShortcut(); return nil }
             guard let pressed = Shortcut(event) else { shortcutHint = "Include Control (⌃) or Command (⌘)."; return nil }
