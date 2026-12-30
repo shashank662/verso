@@ -2,7 +2,7 @@ import Foundation
 
 /// A newer Verso that is ready on GitHub.
 ///
-/// Big, stable versions count up the first number and are the latest release there. Small ones in between, such as 2.1, are marked as a
+/// Big, stable versions such as 1.2.0 are the latest release there. Small ones in between, such as 1.1.1, are marked as a
 /// pre-release. GitHub leaves those out of its answer, so nobody is bothered with them.
 public struct Release: Hashable, Sendable {
     public let number: String
