@@ -715,7 +715,10 @@ public final class AssistantTools: AssistantLine {
             guard !Task.isCancelled else { break }
             switch await threads(in: project, withSettled: false, isUrgent: false) {
             case .success(let threads):
-                all += threads.map { AssistantSession(.t3code, $0.id, title: $0.title.isEmpty ? "Thread" : SessionFiles.words($0.title), folder: project, date: $0.date, link: $0.link) }
+                all += threads.map { thread in
+                    let title = SessionFiles.words(thread.title)
+                    return AssistantSession(.t3code, thread.id, title: title.isEmpty ? SessionFiles.untitled : title, folder: project, date: thread.date, link: thread.link)
+                }
             case .failure(let reason):
                 // It may have forgotten one of them. When it doesn't answer at all, there is no use in asking about the others.
                 if reason.message == Self.unknownProject { continue }

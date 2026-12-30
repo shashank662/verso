@@ -234,13 +234,13 @@ final class SessionTests {
         let tools = try t3("""
             case "$4" in
               /Users/anna/shop) echo '[\(thread("t-1")), \(thread("t-2", #","relationshipToParent":"subagent""#)), \(thread("t-3").replacing(#""settled":false"#, with: #""settled":true"#))]' ;;
-              '\(main.path)') echo '[\(thread("t-4")), \(thread("t-1"))]' ;;
+              '\(main.path)') echo '[\(thread("t-4").replacing("Thread t-4", with: "<system-reminder>x")), \(thread("t-1"))]' ;;
               *) echo "No T3 Code project matches '$4'. Pass a project id or a path inside a project." >&2; exit 1 ;;
             esac
             """)
         let found = await tools.sessions(in: ["/Users/anna/shop"])
         #expect(Set(found.all.map(\.session)) == ["t-1", "t-4"] && found.problem == nil, "\(found)")
-        #expect(found.all.first { $0.session == "t-4" }?.folderName == "pond" && found.all.first { $0.session == "t-1" }?.title == "Thread t-1")
+        #expect(found.all.first { $0.session == "t-4" }.map { $0.folderName == "pond" && $0.title == SessionFiles.untitled } == true && found.all.first { $0.session == "t-1" }?.title == "Thread t-1")
         #expect(asked().count == 3 && asked().first == "/Users/anna/shop" && Set(asked()).contains(main.path), "each project once: \(asked())")
     }
 

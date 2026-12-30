@@ -83,7 +83,8 @@ struct SessionFiles: Sendable {
         var found = Found()
         let rooms = Set([room.path, room.resolvingSymlinksInPath().path].map(Self.plain))
         let names = titles()
-        for (assistant, folder, depth) in [(Assistant.claude, claude.appending(path: "projects"), 2), (.chatgpt, codex.appending(path: "sessions"), 4)] {
+        let places: [(Assistant, URL, Int)] = [(.claude, claude.appending(path: "projects"), 2), (.chatgpt, codex.appending(path: "sessions"), 4)]
+        for (assistant, folder, depth) in places {
             var kept: [String: AssistantSession] = [:]
             for file in list(folder, depth: depth, now: now).prefix(Self.files) {
                 guard !Task.isCancelled else { return found }

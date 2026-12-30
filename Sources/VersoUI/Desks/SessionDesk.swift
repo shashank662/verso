@@ -26,7 +26,6 @@ final class SessionDesk {
     @ObservationIgnored var patience = Duration.seconds(20)
     @ObservationIgnored private var hasLooked = false
     @ObservationIgnored private var looking: Task<Void, Never>?
-
     @ObservationIgnored private var opened: (id: String, at: Date)?
 
     init(prefs: Preferences, line: any AssistantLine) { (self.prefs, self.line) = (prefs, line) }
