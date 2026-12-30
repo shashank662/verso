@@ -58,8 +58,27 @@ struct WordSearchTests {
         #expect(places("or") == [0], "it is all that was typed")
     }
 
+    @Test func whatToDoWithItIsSaidInPassing() {
+        for text in ["disable sound", "stop the sound", "don’t show sound", "don't hide sound", "enable sound"] { #expect(places(text) == [1], "\(text)") }
+    }
+
+    @Test func oneOrManyIsTheSame() {
+        let things = [["Holiday"], ["Holidays"], ["Watches"], ["Watch"], ["Copy"], ["Copies"], ["Access"], ["Status"]]
+        for text in ["holiday", "holidays"] { #expect(order(text, in: things) == [0, 1]) }
+        for text in ["watch", "watches"] { #expect(order(text, in: things) == [2, 3]) }
+        for text in ["copy", "copies"] { #expect(order(text, in: things) == [4, 5]) }
+        #expect(order("access", in: things) == [6])
+        #expect(order("status", in: things) == [7])
+    }
+
+    @Test func aMistakeIsNeverInTheFirstLetter() {
+        #expect(order("notion", in: [["motion"]]).isEmpty)
+        #expect(order("slack", in: [["black"]]).isEmpty)
+        #expect(order("moiton", in: [["motion"]]) == [0])
+    }
+
     @Test func theBestComesFirst() {
-        let things = [["Movement", "size"], ["Text", "", "Size"], ["Sizes"], ["Size"]]
+        let things = [["Movement", "size"], ["Text", "", "Size"], ["Sizeable"], ["Size"]]
         #expect(order("size", in: things) == [3, 2, 0, 1])
         #expect(order("text size", in: things) == [1])
     }
