@@ -118,6 +118,10 @@ struct AutosavingText: View {
     var body: some View {
         Field(prompt, text: $text, axis: .vertical)
             .textFieldStyle(.plain).font(font).lineLimit(lines).focused($isFocused).keepsText(text, when: isFocused)
+            // One that starts taller than a line is meant for more than one.
+            .takesParagraphs(lines.lowerBound > 1)
+            // Otherwise AppKit selects all of it, and the next letter would take its place.
+            .onSubmit { isFocused = false }
             .task { if isFirst { for _ in 0..<8 where !isFocused { isFocused = true; try? await Task.sleep(for: .milliseconds(40)); if Task.isCancelled { return } } } }
             .onChange(of: text) {
                 timer?.cancel()

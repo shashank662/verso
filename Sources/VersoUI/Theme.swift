@@ -776,6 +776,34 @@ extension View {
 
 }
 
+extension View {
+    /// For more than a line or two: ⇧Return and ⌘Return start a new line here, as ⌥Return does everywhere. Return alone saves.
+    func takesParagraphs(_ isOn: Bool = true) -> some View { modifier(Paragraphs(isOn: isOn)) }
+}
+
+/// Tells its window while its field has the keyboard.
+private struct Paragraphs: ViewModifier {
+    let isOn: Bool
+    @FocusState private var isFocused: Bool
+    func body(content: Content) -> some View { content.focused($isFocused).background { if isOn { Mark(isFocused: isFocused) } } }
+
+    private struct Mark: NSViewRepresentable {
+        let isFocused: Bool
+        final class Place: NSView {
+            var isFocused = false { didSet { tell() } }
+            override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); tell() }
+            override func hitTest(_ point: NSPoint) -> NSView? { nil }
+            private func tell() {
+                guard let panel = window as? FloatingPanel else { return }
+                if isFocused { panel.paragraphs = self } else if panel.paragraphs === self { panel.paragraphs = nil }
+            }
+        }
+        func makeNSView(context: Context) -> Place { Place() }
+        func updateNSView(_ place: Place, context: Context) { if place.isFocused != isFocused { place.isFocused = isFocused } }
+        static func dismantleNSView(_ place: Place, coordinator: ()) { place.isFocused = false }
+    }
+}
+
 /// Without a pointer, one permanent menu takes the place of the floating strip of buttons.
 @MainActor struct RowAccess: DynamicProperty {
     @Environment(\.accessibilityVoiceOverEnabled) private var hasVoiceOver

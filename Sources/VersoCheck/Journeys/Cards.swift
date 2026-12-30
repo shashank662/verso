@@ -48,6 +48,9 @@ extension Drive {
         await pause(150)
         await task.type("X")
         await eventually("Tab goes on to the details") { store.issue(rent)?.details.contains("X") == true && store.issue(rent)?.details.contains("By transfer") == true }
+        await task.press("\r", code: 36, modifiers: .shift)
+        await task.type("By Friday")
+        await eventually("⇧Return starts a new line in the details") { store.issue(rent)?.details.hasSuffix("\nBy Friday") == true }
         await task.type("!")
         await task.escape()
         await closed()

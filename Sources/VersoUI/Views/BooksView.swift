@@ -445,7 +445,7 @@ private struct NotebookEditor: View {
         }), axis: .vertical)
             .textFieldStyle(.plain).font(code ? Theme.code : Theme.body).focused($focused)
             .keepsText(isBlock ? text.part : "", when: focused)
-            .lineLimit((code ? 4 : 1)...14).padding(code ? 0 : 6).background(Theme.raised, in: .rect(cornerRadius: 6))
+            .lineLimit((code ? 4 : isBlock ? 3 : 1)...14).takesParagraphs(isBlock).padding(code ? 0 : 6).background(Theme.raised, in: .rect(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(code ? .clear : focused ? accent.color : Theme.line))
             .onAppear {
                 if let draft = desk.model?.unsaved[item.key] { text = NotebookText(draft.text) }
@@ -458,14 +458,17 @@ private struct NotebookEditor: View {
                 } else if desk.newTitle != item { text = NotebookText(value) }
             }
             .onSubmit { desk.finishEditing(item) }
-            .onExitCommand { desk.finishEditing(item, cancel: true) }
+            // A name is quickly typed again. A paragraph isn’t, so it stays.
+            .onExitCommand { desk.finishEditing(item, cancel: !isBlock) }
             .onChange(of: focused) { if !focused, settled { desk.finishEditing(item) } }
             .takesFocus($focused) { settled = true }
             .onDisappear { desk.finishEditing(item) }
-        if text.hasPrevious || text.hasNext {
+        if isBlock {
             HStack {
                 if text.hasPrevious { Button("Previous part") { text.previous(); focused = true } }
                 if text.hasNext { Button("Next part") { text.next(); focused = true } }
+                Spacer(minLength: 0)
+                Text("⏎ saves, ⇧⏎ starts a new line").font(Theme.small).foregroundStyle(Theme.ink3).lineLimit(1).minimumScaleFactor(0.8)
             }.buttonStyle(.plain).font(Theme.smallStrong).foregroundStyle(accent.color)
         }
     }

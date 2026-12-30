@@ -272,6 +272,17 @@ class FloatingPanel: NSPanel {
     var onArrow: ((Int) -> Bool)?
     /// Backspace in an empty field.
     var onBack: (() -> Bool)?
+    /// The field for paragraphs that has the keyboard here. See `takesParagraphs`.
+    weak var paragraphs: NSView?
+    /// AppKit only knows ⌥Return for a new line, and ends every field with the others, however tall it is.
+    private func startsLine(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, event.keyCode == 36 || event.keyCode == 76, paragraphs != nil, let field = firstResponder as? NSTextView, !field.hasMarkedText(),
+              [.shift, .command].contains(event.modifierFlags.intersection([.command, .control, .option, .shift])) else { return false }
+        field.insertNewlineIgnoringFieldEditor(nil)
+        return true
+    }
+    // With ⌘ it is offered here first.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool { startsLine(event) || super.performKeyEquivalent(with: event) }
     /// A Return that is still held down counts once.
     var takesHeldReturn = true
     var onResignKey: (() -> Void)?
@@ -296,6 +307,7 @@ class FloatingPanel: NSPanel {
            onArrow?(event.keyCode == 125 ? 1 : -1) == true { return }
         if event.type == .keyDown, event.keyCode == 51, event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
            let field = firstResponder as? NSTextView, field.string.isEmpty, onBack?() == true { return }
+        if startsLine(event) { return }
         if !takesHeldReturn, event.type == .keyDown, event.isARepeat, event.keyCode == 36 || event.keyCode == 76 { return }
         if let onTab, event.type == .keyDown, event.keyCode == 48, (firstResponder as? NSTextView)?.hasMarkedText() != true, event.modifierFlags.isDisjoint(with: [.command, .control, .option]) {
             onTab(event.modifierFlags.contains(.shift) ? -1 : 1)
