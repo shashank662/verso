@@ -30,7 +30,11 @@ public struct Doing: Equatable, Sendable {
     public enum Target: Hashable, Sendable { case issue(Int), reminder(Int), idea(Int) }
     /// Worked out only when it is chosen, so "1 hour" is an hour from then.
     public enum When: Hashable, Sendable { case usual(String), typed(String) }
-    public enum Action: Hashable, Sendable { case finish(Target), move(issue: Int, column: Int), snooze(reminder: Int, When), open(Target), delete(Target), add(Kind, String) }
+    public enum Action: Hashable, Sendable {
+        case finish(Target), move(issue: Int, column: Int), snooze(reminder: Int, When), open(Target), delete(Target)
+        /// A task goes to a project, and nothing else does.
+        case add(Kind, String, project: Int?)
+    }
     /// What comes of choosing it: the sentence goes on, or it is finished.
     public enum Effect: Hashable, Sendable { case verb(Verb), kind(Kind), target(Target), act(Action) }
     public struct Suggestion: Identifiable, Hashable, Sendable {
@@ -46,8 +50,10 @@ public struct Doing: Equatable, Sendable {
         public var now: Date, calendar: Calendar
         /// The usual times to put a reminder off to, as they would be right now.
         public var times: (Reminder) -> [(title: String, date: Date)]
-        /// What can be added, to which project, and who a task can go to.
-        public var kinds = Kind.allCases, project = "", people: [String]?
+        /// What can be added, and who a task can go to.
+        public var kinds = Kind.allCases, people: [String]?
+        /// The one on the page for tasks comes first.
+        public var projects: [Project] = []
         /// Folded once, and no longer than anybody types: a voice note can be one line of ten thousand letters.
         fileprivate let entries: [Entry]
         fileprivate struct Entry { let target: Target, title: String, plain: String, key: String, words: [Substring] }
@@ -149,7 +155,8 @@ public struct Doing: Equatable, Sendable {
         case .goal: target.map { goals(of: $0, stock) } ?? []
         }
         var seen: Set<Effect> = []
-        return Array(all.filter { seen.insert($0.effect).inserted }.prefix(Self.most))
+        // The projects have the last line while something is added.
+        return Array(all.filter { seen.insert($0.effect).inserted }.prefix(verb == .add ? Self.most - 1 : Self.most))
     }
 
     /// Said when there is nothing to choose.
@@ -174,27 +181,68 @@ public struct Doing: Equatable, Sendable {
         if saidMark, typed == "done" || typed.count > 1 && "as done".hasPrefix(typed) { return [Suggestion(title: Verb.done.title, detail: Verb.done.hint, effect: .verb(.done))] }
         let items = items(text, stock), whole = whole(stock)
         guard !typed.isEmpty else { return items.map(\.line) }
+        // "delete login in work" is about Work first, unless that is a whole title. Then the titles that go on like this, and nothing else.
+        if verb?.hasGoal == false, let (words, project) = Self.placed(text, stock) { return (items.filter(\.isFull) + self.items(words, stock, in: project.id) + items.filter { $0.isStart && !$0.isFull }).map(\.line) }
         return items.filter(\.isFull).map(\.line) + whole.sure + items.filter { !$0.isFull }.map(\.line) + whole.others
     }
 
     // MARK: Adding
 
+    /// Where a new task goes: to the project on the page, unless another one was chosen.
+    private var chosen: Int?
+    /// The name of the project something is in, when there are several.
+    private func place(of target: Target, _ stock: Stock) -> String? {
+        guard stock.projects.count > 1, case .issue(let id) = target, let project = stock.issues.first(where: { $0.id == id })?.projectID else { return nil }
+        return stock.projects.first { $0.id == project }.map { WatchJudge.clip($0.name, to: 18) }
+    }
+    private func place(_ stock: Stock) -> Project? { stock.projects.first { $0.id == chosen } ?? stock.projects.first }
+
+    /// The projects to choose from while a task may be what is being added, and the one it goes to with this line.
+    public func places(_ stock: Stock, line: Effect?) -> (all: [Project], here: Int)? {
+        guard verb == .add, kind == nil || kind == .task, stock.kinds.contains(.task), stock.projects.count > 1, let here = place(stock) else { return nil }
+        if case .act(.add(.task, _, let project?)) = line { return (stock.projects, project) }
+        return (stock.projects, here.id)
+    }
+
+    /// Clicked, which counts more than what the words say. Their "in work" goes if the highlighted line took it for a project, and stays
+    /// if it is part of a title. Returns the line for that project.
+    public mutating func choose(place: Int, _ stock: Stock, line: Effect?) -> Effect? {
+        let isTitle = if case .act(.add(_, let words, _)) = line { Self.plain(text).hasSuffix(Self.plain(words)) } else { false }
+        if !isTitle, let found = Self.placed(text, stock) { text = found.words }
+        chosen = place
+        return suggestions(stock).first { if case .act(.add(.task, _, place)) = $0.effect { true } else { false } }?.effect
+    }
+
     /// The same words as each thing they can become. What is said outright comes first: "add task buy milk", "add call anna at 5".
     private func additions(_ stock: Stock) -> [Suggestion] {
-        func choice(_ kind: Kind) -> Suggestion { Suggestion(title: kind.title, detail: kind == .task ? stock.project : "", effect: .kind(kind)) }
+        func choice(_ kind: Kind) -> Suggestion { Suggestion(title: kind.title, detail: kind == .task ? place(stock)?.name ?? "" : "", effect: .kind(kind)) }
         guard !Self.plain(text).isEmpty else { return kind == nil ? stock.kinds.map(choice) : [] }
         // Its page can have been turned off meanwhile.
-        if let kind { return stock.kinds.contains(kind) ? [addition(kind, text, stock)] : [] }
-        var lines: [Suggestion] = []
-        if let (kind, words) = Self.named(text), stock.kinds.contains(kind) { lines.append(words.isEmpty ? choice(kind) : addition(kind, words, stock)) }
+        if let kind { return stock.kinds.contains(kind) ? places(kind, text) : [] }
+        /// "Buy milk in work" goes there and is called "Buy milk". All of it can be the title as well.
+        func places(_ kind: Kind, _ words: String) -> [Suggestion] {
+            guard kind == .task else { return [addition(kind, words, stock)] }
+            let named = Self.placed(words, stock).map { [addition(kind, $0.words, stock, $0.project)] } ?? []
+            let usual = [addition(kind, words, stock, place(stock))]
+            return chosen == nil ? named + usual : usual + named
+        }
+        var lines: [Suggestion] = [], later: [Suggestion] = [], clicked: [Suggestion] = []
+        let named = Self.named(text).flatMap { stock.kinds.contains($0.0) ? $0 : nil }
+        // Whoever has clicked a project wants a task there, whatever else the words could be, and also after the next letter.
+        if chosen != nil, stock.kinds.contains(.task), named?.1.isEmpty != true { clicked = places(.task, named?.1 ?? text) }
+        if let (kind, words) = named { lines += words.isEmpty ? [choice(kind)] : places(kind, words) }
+        // A project is a reason for a task, also with a time. But whoever says "remind me" means that first.
+        else if stock.kinds.contains(.task), Self.placed(text, stock) != nil {
+            if Self.plain(text).hasPrefix("remind") { later = places(.task, text) } else { lines += places(.task, text) }
+        }
         let isReminder = Self.plain(text).hasPrefix("remind") || Self.read(.reminder, text, now: stock.now, stock.calendar).due?.hasTime == true
         for kind in stock.kinds.filter({ $0 == .reminder && isReminder }) + stock.kinds.filter({ $0 != .reminder || !isReminder }) {
-            let line = addition(kind, text, stock)
+            let line = addition(kind, text, stock, kind == .task ? place(stock) : nil)
             // A date or a label that was taken out can leave a capital letter behind.
-            if !lines.contains(where: { Self.plain($0.title) == Self.plain(line.title) && $0.detail == line.detail }) { lines.append(line) }
+            if !(clicked + lines).contains(where: { Self.plain($0.title) == Self.plain(line.title) && $0.detail == line.detail }) { lines.append(line) }
         }
         let titles = titles(stock)
-        return titles.filter(\.isFull).map(\.line) + lines + titles.filter { !$0.isFull }.map(\.line)
+        return clicked + titles.filter(\.isFull).map(\.line) + lines + later + titles.filter { !$0.isFull }.map(\.line)
     }
 
     /// What is there already and is called like this, verb included: "New laptop", "Delete old branches".
@@ -205,22 +253,31 @@ public struct Doing: Equatable, Sendable {
         return other.items(said + " " + text.drop(while: \.isWhitespace), stock).filter(\.isStart)
     }
 
-    private func addition(_ kind: Kind, _ words: String, _ stock: Stock) -> Suggestion {
+    private func addition(_ kind: Kind, _ words: String, _ stock: Stock, _ project: Project? = nil) -> Suggestion {
         let parsed = Self.read(kind, words, now: stock.now, stock.calendar, people: stock.people)
         var facts = [kind == .task ? parsed.kind.label : kind.title]
-        if kind == .task, !stock.project.isEmpty { facts.append(stock.project) }
+        if let project { facts.append(WatchJudge.clip(project.name, to: 18)) }
         if let due = parsed.due { facts.append(due.label(now: stock.now, calendar: stock.calendar)) } else if kind == .reminder { facts.append("no date") }
         if parsed.repeats != .never { facts.append(parsed.repeats.label) }
         if parsed.priority != .medium { facts.append(parsed.priority.label) }
         facts += parsed.labels.map { "#" + $0 }
         if !parsed.person.isEmpty { facts.append("@" + parsed.person) }
-        return Suggestion(title: String(parsed.title.prefix(200)), detail: facts.joined(separator: " · "), effect: .act(.add(kind, words)))
+        return Suggestion(title: String(parsed.title.prefix(200)), detail: facts.joined(separator: " · "), effect: .act(.add(kind, words, project: project?.id)))
     }
 
     /// Read the same way as in the window for writing something down.
     public static func read(_ kind: Kind, _ words: String, now: Date, _ calendar: Calendar, people: [String]? = nil) -> QuickParse.Parsed {
         let parser = QuickParse(now: now, calendar: calendar, people: people)
         return switch kind { case .task: parser.issue(words); case .reminder: parser.reminder(words); case .idea: parser.idea(words) }
+    }
+
+    /// "buy milk in work", once the whole name is there.
+    private static func placed(_ text: String, _ stock: Stock) -> (words: String, project: Project)? {
+        let text = text.trimmingCharacters(in: .whitespaces)
+        let found = stock.projects.compactMap { project in
+            text.range(of: " in " + project.name, options: [.backwards, .anchored, .caseInsensitive, .diacriticInsensitive, .widthInsensitive]).map { (String(text[..<$0.lowerBound]), project) }
+        }
+        return found.filter { !plain($0.0).isEmpty }.min { $0.0.count < $1.0.count }
     }
 
     /// "a task to buy milk" says what it is, and then the rest. A "to do list" keeps its "to".
@@ -282,14 +339,16 @@ public struct Doing: Equatable, Sendable {
     }
 
     /// Which of them fit, the best first. With a verb that needs nothing more, choosing one finishes the sentence.
-    private func items(_ words: String, _ stock: Stock) -> [Item] {
+    private func items(_ words: String, _ stock: Stock, in project: Int? = nil) -> [Item] {
         let typed = Self.plain(words), issues = Dictionary(uniqueKeysWithValues: stock.issues.map { ($0.id, $0) }), reminders = Dictionary(uniqueKeysWithValues: stock.reminders.map { ($0.id, $0) })
-        var found: [(rank: Int, entry: Stock.Entry)] = []
+        var found: [(rank: Int, isElsewhere: Bool, entry: Stock.Entry)] = []
         for entry in stock.entries {
-            var isOver = false
+            var isOver = false, isElsewhere = false
+            if let project { guard case .issue(let id) = entry.target, issues[id]?.projectID == project else { continue } }
             switch entry.target {
             case .issue(let id):
                 isOver = issues[id]?.completedAt != nil
+                isElsewhere = stock.projects.first.map { $0.id != issues[id]?.projectID } ?? false
                 if verb == .snooze || isOver && verb != .move && verb != .open && verb != .delete { continue }
             case .reminder(let id):
                 guard let reminder = reminders[id] else { continue }
@@ -299,13 +358,14 @@ public struct Doing: Equatable, Sendable {
                         entry.plain == Self.plain(task.title) || entry.plain == Self.plain("\(task.key) \(task.title)") { continue }
             case .idea: if verb == .snooze { continue }
             }
-            if let rank = Self.rank(typed, entry.plain, entry.words, entry.key) { found.append((rank + (isOver ? 10 : 0), entry)) }
+            if let rank = Self.rank(typed, entry.plain, entry.words, entry.key) { found.append((rank + (isOver ? 10 : 0), isElsewhere, entry)) }
         }
-        // As they came otherwise: that is the order of the pages.
-        let best = found.enumerated().sorted { a, b in let (full, other) = (a.element.rank % 10 > 0 ? 1 : 0, b.element.rank % 10 > 0 ? 1 : 0); return (full, a.element.rank, a.offset) < (other, b.element.rank, b.offset) }.prefix(Self.most).map(\.element)
-        return best.map { rank, entry in
+        // What fits equally well comes from the project on the page first, and otherwise as it came: that is the order of the pages.
+        let best = found.enumerated().sorted { a, b in let (full, other) = (a.element.rank % 10 > 0 ? 1 : 0, b.element.rank % 10 > 0 ? 1 : 0); return (full, a.element.rank, a.element.isElsewhere ? 1 : 0, a.offset) < (other, b.element.rank, b.element.isElsewhere ? 1 : 0, b.offset) }.prefix(Self.most).map(\.element)
+        return best.map { rank, _, entry in
             let detail = switch entry.target {
-            case .issue(let id): "\(issues[id]?.key ?? "") · \(column(of: id, stock)?.name ?? "")"
+            // The number says which project it is only to somebody who knows them all.
+            case .issue(let id): [issues[id]?.key, place(of: entry.target, stock), column(of: id, stock)?.name].compactMap { $0 }.joined(separator: " · ")
             case .reminder(let id): reminders[id]?.due.map { "Reminder · \($0.label(now: stock.now, calendar: stock.calendar))" } ?? "Reminder"
             case .idea: "Idea"
             }
@@ -356,7 +416,7 @@ public struct Doing: Equatable, Sendable {
                     isKnown = true
                     fitting.removeAll { !Self.leads($0, to: own) }
                 }
-                lines += fitting.prefix(1).map { Suggestion(title: item.line.title, detail: "→ \($0.title)", effect: $0.effect) }
+                lines += fitting.prefix(1).map { Suggestion(title: item.line.title, detail: "→ \($0.title)" + (place(of: target, stock).map { " · " + $0 } ?? ""), effect: $0.effect) }
             }
             // Without the "to" it can just as well be a title that goes on like this.
             if way.isName, way.isLinked || way.isFull { sure += lines } else { others += lines }

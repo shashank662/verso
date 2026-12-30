@@ -423,13 +423,16 @@ public final class AppModel {
     }
 
     @discardableResult
-    func addIssue(_ parsed: QuickParse.Parsed, details: String = "", column: Int? = nil, fromIdea: Int? = nil) -> Issue? {
+    func addIssue(_ parsed: QuickParse.Parsed, to place: Project? = nil, details: String = "", column: Int? = nil, fromIdea: Int? = nil) -> Issue? {
+        guard let project = place ?? project else { return nil }
+        // What the board is narrowed to says nothing about another board.
+        let isHere = project.id == self.project?.id
         // The one the board is narrowed to gets what is added there. Written down anywhere else, nobody would see whom it goes to.
-        let person = parsed.person.isEmpty && isOpen && tab == .tasks ? issueFilter.person ?? "" : parsed.person
-        guard let project, let id = store.addIssue(title: parsed.title, project: project.id, column: column, kind: parsed.kind, priority: parsed.priority,
-                                                   labels: parsed.labels + labels(from: .tasks, issueFilter), due: parsed.due, details: details, person: person, fromIdea: fromIdea) else { return nil }
+        let person = parsed.person.isEmpty && isHere && isOpen && tab == .tasks ? issueFilter.person ?? "" : parsed.person
+        guard let id = store.addIssue(title: parsed.title, project: project.id, column: column, kind: parsed.kind, priority: parsed.priority,
+                                                   labels: parsed.labels + (isHere ? labels(from: .tasks, issueFilter) : []), due: parsed.due, details: details, person: person, fromIdea: fromIdea) else { return nil }
         let issue = store.issue(id)
-        reveal(&issueFilter, issue, labels: issue?.labels ?? [], person: issue?.person ?? "")
+        if isHere { reveal(&issueFilter, issue, labels: issue?.labels ?? [], person: issue?.person ?? "") }
         guard prefs.isOn(.tasks) else { saved(.tasks); return issue }
         actions.happy(Pose.candidates(adding: parsed.kind, parsed.priority))
         return issue

@@ -52,11 +52,31 @@ struct DoingView: View {
             }
             // Always room for the longest list. A window that shrinks at a letter takes the field away from whoever is typing, and looks closed.
             .frame(height: CGFloat(Doing.most) * 31 - 1, alignment: .top)
+            .overlay(alignment: .bottomLeading) { places }
         }
         .padding(12).frame(width: 440)
         .foregroundStyle(Theme.ink).font(Theme.body)
         .environment(\.accent, model.accent).tint(model.accent.color)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in resized() }
+    }
+
+    /// Where a new task goes. Typing "in work" does the same.
+    @ViewBuilder private var places: some View {
+        if let places = model.doingPlaces {
+            HStack(spacing: 8) {
+                Text("Task in").font(Theme.small).foregroundStyle(Theme.ink2)
+                ScrollViewReader { row in
+                    ScrollView(.horizontal) {
+                        HStack(spacing: FilterChip.gap) {
+                            ForEach(places.all) { project in FilterChip(title: project.name.cut(to: 24), isOn: project.id == places.here) { model.chooseDoingPlace(project.id) }.help(project.name) }
+                        }
+                    }
+                    .scrollIndicators(.never)
+                    .onChange(of: places.here, initial: true) { row.scrollTo(places.here) }
+                }
+            }
+            .padding(.leading, 9).frame(height: 28)
+        }
     }
 
     private func field(_ doing: Doing) -> some View {
@@ -106,7 +126,7 @@ struct DoingView: View {
         return switch effect {
         case .verb(.add): "plus"
         case .verb(.delete), .act(.delete): "trash"
-        case .kind(let kind), .act(.add(let kind, _)): symbol(kind)
+        case .kind(let kind), .act(.add(let kind, _, _)): symbol(kind)
         case .verb(.done), .act(.finish): "checkmark"
         case .verb(.move), .act(.move): "arrow.right"
         case .verb(.snooze), .act(.snooze): "clock"
