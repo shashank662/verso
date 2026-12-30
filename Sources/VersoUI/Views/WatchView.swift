@@ -20,6 +20,9 @@ struct WatchView: View {
         }
     }
 
+    private var hasMac: Bool { model.prefs.watchesMac }
+    private var page: AppModel.WatchPage { model.watchPage == .mac && !hasMac ? .list : model.watchPage }
+
     /// A return to the list should refresh stale pins even before the clock ticks again.
     private var pinClock: Date? {
         guard let desk = model.pins, model.isOpen, model.resumeAfterCrash == nil else { return nil }
@@ -38,16 +41,16 @@ struct WatchView: View {
             VStack(spacing: 0) {
                 let alerts = model.alerts, unseen = model.count(of: .watch)
                 HStack(spacing: 6) {
-                    PageSwitch(pages: [("Watching", model.store.watches.count, false), ("Alerts", unseen > 0 ? unseen : alerts.count, unseen > 0)],
-                               selected: model.watchPage == .list ? 0 : 1) { page in
-                        model.watchPage = page == 0 ? .list : .alerts
+                    PageSwitch(pages: [("Watching", model.store.watches.count, false), ("Alerts", unseen > 0 ? unseen : alerts.count, unseen > 0)] + (hasMac ? [("This Mac", 0, false)] : []),
+                               selected: page == .list ? 0 : page == .alerts ? 1 : 2) { page in
+                        model.watchPage = page == 0 ? .list : page == 1 ? .alerts : .mac
                         if page == 0 { model.continueWatch() }
                     }
                     Spacer()
-                    if model.watchPage == .alerts, !alerts.isEmpty { Button("Clear") { model.clearAlerts(Set(alerts.map(\.id))) }.buttonStyle(QuietButtonStyle()) }
+                    if page == .alerts, !alerts.isEmpty { Button("Clear") { model.clearAlerts(Set(alerts.map(\.id))) }.buttonStyle(QuietButtonStyle()) }
                     if model.interruptedWatch != nil {
                         Button("Continue editing", action: model.continueWatch).buttonStyle(PrimaryButtonStyle())
-                    } else {
+                    } else if page == .list || !hasMac {
                         Menu {
                             ForEach(model.watchKinds) { kind in
                                 Button { model.start(kind) } label: {
@@ -60,8 +63,8 @@ struct WatchView: View {
                     }
                 }
                 .padding(.horizontal, Theme.gutter).padding(.bottom, 12)
-                if !model.prefs.usesBubble, !model.canNotify, !model.store.watches.isEmpty { NotificationsOff(model: model) }
-                if model.watchPage == .alerts { AlertList(model: model) } else { list }
+                if page != .mac, !model.prefs.usesBubble, !model.canNotify, !model.store.watches.isEmpty { NotificationsOff(model: model) }
+                switch page { case .alerts: AlertList(model: model); case .mac: MacView(model: model, desk: model.mac); case .list: list }
             }
         }
     }

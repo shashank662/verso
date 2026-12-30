@@ -163,6 +163,13 @@ struct SettingsView: View {
                         row("Sound") { Toggle("Sound", isOn: $prefs.hasSound).labelsHidden().toggleStyle(SwitchStyle()) }
                     }
                 }
+                if prefs.isOn(.watch) {
+                    section("Watch") {
+                        row("This Mac", note: "What slows it down, now and in the last six hours. Verso looks once a minute, and keeps it in memory only.") {
+                            Toggle("This Mac", isOn: $prefs.watchesMac).labelsHidden().toggleStyle(SwitchStyle())
+                        }
+                    }
+                }
                 if prefs.isOn(.tasks) {
                     section("Tasks") {
                         row(SettingWords.people, note: SettingWords.leads) { Toggle(SettingWords.people, isOn: $model.hasPeople).labelsHidden().toggleStyle(SwitchStyle()) }

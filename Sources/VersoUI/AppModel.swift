@@ -21,7 +21,7 @@ struct Toast: Equatable, Identifiable {
 @MainActor @Observable
 public final class AppModel {
     typealias Tab = Feature
-    enum WatchPage { case list, alerts }
+    enum WatchPage { case list, alerts, mac }
 
     @ObservationIgnored let store: Store
     @ObservationIgnored let engine: WatchEngine
@@ -35,6 +35,7 @@ public final class AppModel {
     private(set) var pins: PinDesk?
     let notebook: NotebookDesk
     let phone: PhoneDesk
+    let mac = MacDesk()
     let player = Player()
 
     var tab = Tab.ideas { didSet { if tab != oldValue { notebook.dismissOverlays(); clearNotice(); actions.tabChanged() } } }

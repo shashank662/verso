@@ -144,6 +144,8 @@ public final class Controller {
         iconWindow = IconWindow(size: prefs.iconSize)
         wardrobe = Wardrobe(self, pictures: pictures, smoothing: smoothing, outfitDate: outfitDate)
         if isTest { model.notebook.origin = { ("Writer", "test.writer") } }
+        // What is open on somebody's Mac is no business of a test, and none of it may be ended by one.
+        if isTest { (model.mac.read, model.mac.end, model.mac.findRoom) = ({ _ in nil }, { _, _ in }, { nil }) }
         model.notebook.present = { [weak self] in
             guard let self else { return false }
             return !screenLocked && !isStopped && isHere()
@@ -207,10 +209,16 @@ public final class Controller {
 
     private func pickUp() {
         if prefs.isOn(.notebook) { model.notebook.start() }
+        lookAtMac()
         wardrobe.start()
         Task { await model.findLocalCharacters() }
         Task { await voice.pickUp() }
         model.ask.pickUp()
+    }
+
+    /// Nothing looks while Watch or its switch is off, or the Mac sleeps.
+    private func lookAtMac() {
+        if prefs.isOn(.watch), prefs.watchesMac, !isCareful, !isStopped { model.mac.start() } else { model.mac.stop() }
     }
 
     private func resumeAfterCrash() {
@@ -250,6 +258,7 @@ public final class Controller {
         model.ask.leave()
         model.calendars.stop()
         model.notebook.stop()
+        model.mac.stop()
         model.daysOff.cancel()
         model.pins?.stop()
         phone.stop()
@@ -597,6 +606,7 @@ public final class Controller {
             }
             controller.planReminders()
         }
+        observe({ [$0.prefs.watchesMac, $0.prefs.isOn(.watch)] }) { $0.lookAtMac() }
         observe({ [$0.prefs.wrapUpMinutes, $0.prefs.tellsWhenLocked ? 1 : 0] }) { $0.planReminders() }
         observe({ [$0.prefs.wrapsUpEveryDay] }) { controller in
             if !controller.prefs.wrapsUpEveryDay, controller.model.openToday(at: .now).isEmpty { controller.notes.removeAll { $0.isWrapUp }; controller.showNote() }

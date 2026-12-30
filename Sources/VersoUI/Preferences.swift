@@ -356,6 +356,8 @@ public final class Preferences {
     var project: Int { didSet { store.set("tasks.project", String(project)) } }
     /// Tasks say who is on them. For those who lead a team, so it is off for everybody else.
     var hasPeople: Bool { didSet { store.set("tasks.people", hasPeople ? "1" : "0") } }
+    /// Looks at what this Mac is busy with, as part of Watch.
+    var watchesMac: Bool { didSet { store.set("watch.mac", watchesMac ? "1" : "0") } }
     var hasMet: Bool { didSet { store.set("welcomed", hasMet ? "1" : "0") } }
 
     static let usualPanel = CGSize(width: 470, height: 640), smallestPanel = CGSize(width: 440, height: 380)
@@ -442,6 +444,7 @@ public final class Preferences {
         panelSize = decoded("panel.size") ?? sizes.max { rank($0) < rank($1) }
         project = store.setting("tasks.project").flatMap(Int.init) ?? 0
         hasPeople = store.hasPeople
+        watchesMac = flag("watch.mac", true)
         hasMet = flag("welcomed", false)
     }
 
