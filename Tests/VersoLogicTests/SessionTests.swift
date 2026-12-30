@@ -294,27 +294,70 @@ final class SessionTests {
         // One works in a copy of the project, which T3 Code doesn't know by that name.
         let copy = root.appending(path: "home/.t3/worktrees/anna/pond"), main = root.appending(path: "pond")
         try write("gitdir: \(main.path)/.git/worktrees/pond\n", to: copy.appending(path: ".git"), ago: 5)
-        try addClaude([user("a", in: "/Users/anna/shop", ago: now.timeIntervalSinceNow, by: "t3-code")], ago: now.timeIntervalSinceNow)
+        let shop = root.appending(path: "shop").path
+        for folder in [shop, main.path] { try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true) }
+        try addClaude([user("a", in: shop, ago: now.timeIntervalSinceNow, by: "t3-code")], project: SessionFiles.filed(shop), ago: now.timeIntervalSinceNow)
         try addClaude([user("b", in: copy.path, by: "t3-code")], project: "-pond", ago: now.timeIntervalSinceNow)
         try addClaude([user("c", in: "/Users/anna/gone", by: "t3-code")], project: "-gone", ago: now.timeIntervalSinceNow)
         let tools = try t3("""
             case "$4" in
-              /Users/anna/shop) echo '[\(thread("t-1")), \(thread("t-2", #","relationshipToParent":"subagent""#)), \(thread("t-3").replacing(#""settled":false"#, with: #""settled":true"#))]' ;;
+              '\(shop)') echo '[\(thread("t-1")), \(thread("t-2", #","relationshipToParent":"subagent""#)), \(thread("t-3").replacing(#""settled":false"#, with: #""settled":true"#))]' ;;
               '\(main.path)') echo '[\(thread("t-4").replacing("Thread t-4", with: "<system-reminder>x")), \(thread("t-1"))]' ;;
               *) echo "No T3 Code project matches '$4'. Pass a project id or a path inside a project." >&2; exit 1 ;;
             esac
             """)
-        let found = await tools.sessions(in: ["/Users/anna/shop"])
+        let found = await tools.sessions(in: [shop])
         #expect(Set(found.all.map(\.session)) == ["t-1", "t-4"] && found.problem == nil, "\(found)")
         #expect(found.all.first { $0.session == "t-4" }.map { $0.folderName == "pond" && $0.title == SessionFiles.untitled } == true && found.all.first { $0.session == "t-1" }?.title == "Thread t-1")
-        #expect(asked().count == 3 && asked().first == "/Users/anna/shop" && Set(asked()).contains(main.path), "each project once: \(asked())")
+        #expect(asked().count == 2 && asked().first == shop && Set(asked()).contains(main.path), "each project once: \(asked())")
+    }
+
+    /// A thread can work in a copy of a folder with several repositories in it. Only those say where they are from.
+    @Test func copiesOfSeveralRepositories() async throws {
+        let copies = root.appending(path: "home/.t3/worktrees/anna"), ago = now.timeIntervalSinceNow
+        func repository(_ copy: String, of main: String) throws { try write("gitdir: /Users/anna/\(main)/.git/worktrees/x\n", to: copies.appending(path: "\(copy)/.git"), ago: 5) }
+        try repository("one/work/pond", of: "Desktop/work/pond")
+        try repository("one/work/shed", of: "Desktop/work/shed")
+        // Together under one roof, although they come from different places
+        try repository("two/left", of: "somewhere/left")
+        try repository("two/right", of: "elsewhere/right")
+        // Shares one that T3 Code doesn't know with the one before
+        try repository("three/left", of: "somewhere/left")
+        try repository("three/barn", of: "Farm/barn")
+        // Folders of all kinds in between, a link among them that leads round in a circle
+        try write("x", to: copies.appending(path: "one/work/notes/a.txt"), ago: 5)
+        try FileManager.default.createSymbolicLink(at: copies.appending(path: "one/again"), withDestinationURL: copies)
+        // Many that are gone already come first, and one that T3 Code has forgotten.
+        for i in 0..<20 { try addClaude([user("gone", in: copies.path + "/gone-\(i)", by: "t3-code")], project: "-gone-\(i)", ago: ago) }
+        for (i, folder) in [copies.path + "/one", copies.path + "/two", copies.path + "/three", root.path].enumerated() { try addClaude([user("here", in: folder, by: "t3-code")], project: "-here-\(i)", ago: ago + 100) }
+        let tools = try t3("""
+            case "$4" in
+              /Users/anna/Desktop) echo '[\(thread("t-1"))]' ;;
+              /Users/anna/Farm) echo '[\(thread("t-3"))]' ;;
+              /Users/anna/elsewhere/right) echo '[\(thread("t-2"))]' ;;
+              *) echo "No T3 Code project matches '$4'. Pass a project id or a path inside a project." >&2; exit 1 ;;
+            esac
+            """)
+        let found = await tools.sessions(in: [])
+        #expect(Set(found.all.map(\.session)) == ["t-1", "t-2", "t-3"] && Set(asked()).count == asked().count, "\(found) \(asked())")
+        #expect(!asked().contains { $0.contains("/gone-") }, "nobody asks about what isn’t there")
+        #expect(found.leftOut == 1, "the one that T3 Code doesn’t know is not left out in silence")
+    }
+
+    @Test func aProjectAskedAboutTwiceTakesNoPlace() async throws {
+        let folders = (0..<20).map { root.appending(path: "shop/\($0)") }
+        for folder in folders { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let last = root.appending(path: "last")
+        try FileManager.default.createDirectory(at: last, withIntermediateDirectories: true)
+        let tools = try t3("case \"$4\" in */last) echo '[\(thread("t-9"))]' ;; *) echo '[\(thread("t-1"))]' ;; esac")
+        #expect(Set(await tools.sessions(in: folders.map(\.path) + [last.path]).all.map(\.session)) == ["t-1", "t-9"])
     }
 
     @Test func t3CodeIsNotRunning() async throws {
         let tools = try t3("echo 'No running T3 Code server uses /x. Start T3 Code, then retry.' >&2; exit 1")
-        let found = await tools.sessions(in: ["/a", "/b", "/c"])
+        let found = await tools.sessions(in: ["/usr", "/bin", "/etc"])
         #expect(found.all.isEmpty && found.problem?.contains("isn’t running") == true)
-        #expect(asked() == ["/a"], "one answer is enough")
+        #expect(asked() == ["/usr"], "one answer is enough")
         #expect(await AssistantTools(room: root) { _ in nil }.sessions(in: ["/a"]) == AssistantSessions(), "without folders and tools there is nothing")
     }
 }

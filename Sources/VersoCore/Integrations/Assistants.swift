@@ -709,24 +709,37 @@ public final class AssistantTools: AssistantLine {
         let found = files.look()
         var all = found.sessions, problem: String?
         guard tool(.t3code) != nil else { return AssistantSessions(all) }
-        var seen: Set<String> = []
-        let projects = (places + found.threadFolders.map(SessionFiles.project)).filter { !$0.isEmpty && seen.insert($0).inserted }
-        search: for project in projects.prefix(12) {
+        // Only a project with threads of its own takes a place. Asking takes a moment each time, so that has an end as well.
+        // By name, whether T3 Code knows it.
+        var asked: [String: Bool] = [:], known: Set<String> = [], answers = 0, leftOut = 0
+        search: for folder in places + found.threadFolders {
             guard !Task.isCancelled else { break }
-            switch await threads(in: project, withSettled: false, isUrgent: false) {
-            case .success(let threads):
-                all += threads.map { thread in
-                    let title = SessionFiles.words(thread.title)
-                    return AssistantSession(.t3code, thread.id, title: title.isEmpty ? SessionFiles.untitled : title, folder: project, date: thread.date, link: thread.link)
+            let names = SessionFiles.projects(of: folder)
+            // It is gone, or T3 Code has answered for it under another name.
+            if names.allSatisfy({ asked[$0] != nil }) { continue }
+            var isKnown = names.contains { asked[$0] == true }
+            for name in names where !isKnown && asked[name] == nil {
+                guard answers < 12, asked.count < 30 else { break }
+                asked[name] = false
+                switch await threads(in: name, withSettled: false, isUrgent: false) {
+                case .success(let threads):
+                    (isKnown, asked[name]) = (true, true)
+                    let new = threads.filter { known.insert($0.id).inserted }
+                    if !new.isEmpty { answers += 1 }
+                    all += new.map { thread in
+                        let title = SessionFiles.words(thread.title)
+                        return AssistantSession(.t3code, thread.id, title: title.isEmpty ? SessionFiles.untitled : title, folder: name, date: thread.date, link: thread.link)
+                    }
+                case .failure(let reason):
+                    // It may not know one of them. When it doesn't answer at all, there is no use in asking about the others.
+                    if reason.message == Self.unknownProject { continue }
+                    problem = reason.message
+                    break search
                 }
-            case .failure(let reason):
-                // It may have forgotten one of them. When it doesn't answer at all, there is no use in asking about the others.
-                if reason.message == Self.unknownProject { continue }
-                problem = reason.message
-                break search
             }
+            if !isKnown { leftOut += 1 }
         }
-        return AssistantSessions(AssistantSessions.sorted(all, now: .now), problem: problem)
+        return AssistantSessions(AssistantSessions.sorted(all, now: .now), problem: problem, leftOut: leftOut)
     }
 
     /// How many messages are looked through. With fewer in it, a thread has been read from its beginning.

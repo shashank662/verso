@@ -71,7 +71,9 @@ public struct AssistantSessions: Hashable, Sendable {
     public var all: [AssistantSession]
     /// Why the threads of T3 Code are missing.
     public var problem: String?
-    public init(_ all: [AssistantSession] = [], problem: String? = nil) { (self.all, self.problem) = (all, problem) }
+    /// How many folders with threads in them T3 Code couldn't be asked about.
+    public var leftOut: Int
+    public init(_ all: [AssistantSession] = [], problem: String? = nil, leftOut: Int = 0) { (self.all, self.problem, self.leftOut) = (all, problem, leftOut) }
 
     /// More than anybody looks through, and no older than anybody remembers.
     static let most = 200, age: TimeInterval = 60 * 86_400
@@ -429,11 +431,43 @@ struct SessionFiles: Sendable {
         return words("\(name.output.1) \(more?.output.1 ?? "")")
     }
 
-    /// T3 Code only knows the folder of a project, not the copy of it that a thread may work in. That one says where it is from.
-    static func project(of folder: String) -> String {
-        guard folder.contains("/.t3/worktrees/") else { return folder }
-        let note = String(decoding: read(URL(filePath: folder).appending(path: ".git"), from: 0, count: 4096), as: UTF8.self)
-        guard let found = note.firstMatch(of: /gitdir: (\/.+)\/\.git\/worktrees\//) else { return folder }
-        return String(found.output.1)
+    // MARK: Projects
+
+    /// What T3 Code may know a folder as, the likeliest first. Nothing for one that is gone.
+    ///
+    /// It only knows the folder of a project, not the copy of it that a thread may work in. The repositories in there say where
+    /// they are from, whether that is the copy itself or several of them further in.
+    static func projects(of folder: String) -> [String] {
+        var isFolder: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: folder, isDirectory: &isFolder), isFolder.boolValue else { return [] }
+        // Anywhere else, macOS might ask the user whether Verso may look in there.
+        guard folder.contains("/.t3/worktrees/") else { return [folder] }
+        let found = repositories(in: folder)
+        // `<copy>/work/pond` comes from `<project>/work/pond`.
+        let above = found.compactMap { inside, origin in inside.isEmpty ? origin : origin.hasSuffix("/" + inside) ? String(origin.dropLast(inside.count + 1)) : nil }
+        var seen: Set<String> = []
+        let all = (above + found.map(\.origin)).filter { !$0.isEmpty && seen.insert($0).inserted }
+        return all.isEmpty ? [folder] : Array(all.prefix(6))
+    }
+
+    /// The copies of repositories in this folder, by their path in it, and where each is from.
+    private static func repositories(in folder: String) -> [(inside: String, origin: String)] {
+        func origin(_ place: URL) -> String? {
+            let note = String(decoding: read(place.appending(path: ".git"), from: 0, count: 4096), as: UTF8.self)
+            return note.firstMatch(of: /gitdir: (\/.+)\/\.git\/worktrees\//).map { String($0.output.1) }
+        }
+        let top = URL(filePath: folder, directoryHint: .isDirectory)
+        if let own = origin(top) { return [("", own)] }
+        var all: [(inside: String, origin: String)] = [], looked = 0, path = ["", "", ""]
+        guard let walk = FileManager.default.enumerator(at: top, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else { return [] }
+        for case let place as URL in walk {
+            looked += 1
+            guard looked < 2000, all.count < 40 else { break }
+            guard (try? place.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true else { continue }
+            path[walk.level - 1] = place.lastPathComponent
+            if let from = origin(place) { all.append((path.prefix(walk.level).joined(separator: "/"), from)); walk.skipDescendants() }
+            else if walk.level == path.count { walk.skipDescendants() }
+        }
+        return all
     }
 }
