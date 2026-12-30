@@ -304,7 +304,7 @@ struct SessionFiles: Sendable {
     static let untitled = "Without a title"
 
     /// What stands in tags on one line is still a title, unless it looks like a key.
-    private static func hidesSecret(_ title: String) -> Bool { title.hasPrefix("<") && AssistantTools.redacted(title) != title }
+    static func hidesSecret(_ title: String) -> Bool { title.hasPrefix("<") && AssistantTools.redacted(title) != title }
 
     /// The name Claude Code gives to the folder with the sessions of a project.
     static func filed(_ folder: String) -> String {
@@ -378,8 +378,9 @@ struct SessionFiles: Sendable {
     /// says so when one does. The folder stays unknown.
     private func readPacked(_ file: File, _ names: [String: Name], _ archived: Set<String>, now: Date) -> Reading {
         guard let id = Self.id(ofRollout: file.url.lastPathComponent), !archived.contains(id), let name = names[id] else { return .nobody }
-        let title = Self.words(name.title)
+        var title = Self.words(name.title)
         guard !title.isEmpty else { return .nobody }
+        if Self.hidesSecret(title) { title = Self.untitled }
         // It was named when it began. The file has kept the date of its last use.
         return .session(AssistantSession(.chatgpt, id, title: title, folder: "", date: min(max(name.date ?? .distantPast, file.modified), now)))
     }

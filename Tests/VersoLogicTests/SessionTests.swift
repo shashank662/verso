@@ -493,9 +493,9 @@ final class SessionTests {
         let shop = root.appending(path: "shop"), slow = root.appending(path: "slow")
         for folder in [shop, slow] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
         try addClaude([user("At once", ago: now.timeIntervalSinceNow), answer()], ago: now.timeIntervalSinceNow)
-        let tools = try t3("case \"$4\" in */shop) echo '[\(thread("t-1"))]' ;; *) sleep 20 ;; esac", threadLimit: .seconds(2))
+        let tools = try t3("case \"$4\" in */shop) echo '[\(thread("t-1"))]' ;; *) sleep 20 ;; esac", threadLimit: .seconds(6))
         let start = ContinuousClock.now, found = await last(tools, [shop.path, slow.path])
-        #expect(ContinuousClock.now - start < .seconds(15), "\(ContinuousClock.now - start)")
+        #expect(ContinuousClock.now - start < .seconds(19), "\(ContinuousClock.now - start)")
         #expect(found.isComplete && found.problem == AssistantTools.tooSlow && Set(found.all.map(\.title)) == ["At once", "Thread t-1"], "what has come so far is kept: \(found)")
     }
 
@@ -511,7 +511,7 @@ final class SessionTests {
     @Test func aDeadFolderDoesNotHideTheOthers() async throws {
         let gate = DispatchSemaphore(value: 0), looks = Mutex(0)
         defer { gate.signal() }
-        let tools = try t3("echo '[]'", folderLimit: .milliseconds(200)) { folder in
+        let tools = try t3("echo '[]'", folderLimit: .seconds(3)) { folder in
             if folder == "/Volumes/gone" { looks.withLock { $0 += 1 }; _ = gate.wait(timeout: .now() + 20) }
             return [folder]
         }

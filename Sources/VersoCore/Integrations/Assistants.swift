@@ -776,7 +776,7 @@ public final class AssistantTools: AssistantLine {
                     if !new.isEmpty, !isChosen { answers += 1 }
                     let sessions = new.map { thread in
                         let title = SessionFiles.words(thread.title)
-                        return AssistantSession(.t3code, thread.id, title: title.isEmpty ? SessionFiles.untitled : title, folder: name, date: thread.date, link: thread.link)
+                        return AssistantSession(.t3code, thread.id, title: title.isEmpty || SessionFiles.hidesSecret(title) ? SessionFiles.untitled : title, folder: name, date: thread.date, link: thread.link)
                     }
                     threads.state.withLock { $0.all += sessions }
                 case .failure(let reason):
@@ -794,7 +794,8 @@ public final class AssistantTools: AssistantLine {
     private let busyFolders = Mutex<[String: ContinuousClock.Instant]>([:])
     /// What T3 Code may know a folder as. nil when it doesn't answer, such as one on a server that is gone.
     ///
-    /// That blocks for as long as it likes, so it gets a thread that nobody waits for, and never a second one for the same folder.
+    /// That blocks for as long as it likes, so it gets a thread of its own, and never a second one for the same folder. In a
+    /// shared pool a busy Mac could let it wait so long that a folder looks silent.
     private func names(of folder: String) async -> [String]? {
         // A look that was called off may still be at it. That one gets its time as well.
         while let since = busyFolders.withLock({ busy in
@@ -805,7 +806,7 @@ public final class AssistantTools: AssistantLine {
             try? await Task.sleep(for: min(folderLimit / 20, .milliseconds(50)))
         }
         let (answers, mouth) = AsyncStream.makeStream(of: [String]?.self)
-        DispatchQueue.global(qos: .utility).async { [self] in
+        Thread.detachNewThread { [self] in
             let names = projects(folder)
             busyFolders.withLock { $0[folder] = nil }
             mouth.yield(names)
