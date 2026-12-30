@@ -49,7 +49,9 @@ final class IconWindow: FloatingPanel {
         if let playing { stage?.face(like: icon, playing, animated: animate) }
     }
 
-    var isPerforming: Bool { stage != nil }
+    var isPerforming: Bool { stage != nil && !isSettling }
+    /// Done, and only on his way back to standing there. Anything else may begin.
+    private(set) var isSettling = false
 
     /// A carried figure leans with the icon until it lands. A timed preview stays upright.
     func perform(_ act: Act, rounds: Int?, travel: CarryStyle = .still) {
@@ -81,6 +83,7 @@ final class IconWindow: FloatingPanel {
         performance = nil
         departure?.cancel()
         departure = nil
+        isSettling = false
         let stage = stage ?? Stage()
         stage.opacity = icon.currentOpacity
         icon.onFade = { [weak self] in self?.stage?.opacity = $0 }
@@ -118,7 +121,20 @@ final class IconWindow: FloatingPanel {
         if let playing = self.playing { stage?.speak(for: seconds, playing) }
     }
 
+    /// The end of a flight. His arms and legs come down as smoothly as they went up.
+    func settle() {
+        guard isPerforming, let stage, let playing, let length = stage.settle(playing) else { if !isSettling { endPerformance() }; return }
+        isSettling = true
+        icon.travel = .still
+        performance?.cancel()
+        performance = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(length))
+            if !Task.isCancelled { self?.endPerformance() }
+        }
+    }
+
     func endPerformance() {
+        isSettling = false
         icon.onLean = { _ in }
         icon.travel = .still
         playing = nil
@@ -369,6 +385,9 @@ final class IconView: NSView {
         let own = Stance(height: stance.height, bottom: stance.bottom - room.minY, middle: stance.middle - room.minX)
         return Act(frames: IconFrames(images: [image], durations: [0], scale: 1 / fit), frame: room, stance: own, body: nil, isOneWay: false)
     }
+
+    /// The usual picture as it is right now, in the middle of a breath.
+    var glimpse: Glimpse? { art is MascotLayer ? nil : Glimpse(art) }
 
     var hangs: Bool { art is MascotLayer }
 

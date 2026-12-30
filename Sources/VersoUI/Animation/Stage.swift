@@ -97,11 +97,25 @@ extension CALayer {
     }
 }
 
+/// A picture as it is on the screen at this moment, inside of the icon's own square.
+@MainActor
+struct Glimpse {
+    let contents: Any, bounds: CGRect, position: CGPoint, transform: CATransform3D, gravity: CALayerContentsGravity
+
+    init?(_ layer: CALayer) {
+        let now = layer.presentation() ?? layer
+        guard let contents = now.contents else { return nil }
+        (self.contents, bounds, position, transform, gravity) = (contents, now.bounds, now.position, now.transform, now.contentsGravity)
+    }
+}
+
 /// Where animations for occasions play: a window of its own right above the icon. A wide slash or a high jump gets the room it
 /// needs, while the icon takes up no more of the screen than before. Clicks go straight through it to the icon.
 final class Stage: FloatingPanel {
     private let hook = CALayer()
     let turn = CALayer(), picture = CALayer()
+    /// What was there a moment ago, going away over what plays now.
+    private let trace = CALayer()
     private(set) var thruster: BackThruster?
     private weak var icon: IconView?
 
@@ -115,6 +129,8 @@ final class Stage: FloatingPanel {
         view.layer?.addSublayer(hook)
         hook.addSublayer(turn)
         turn.addSublayer(picture)
+        trace.opacity = 0
+        turn.addSublayer(trace)
         contentView = view
     }
 
@@ -147,6 +163,8 @@ final class Stage: FloatingPanel {
         thruster?.layer.removeFromSuperlayer()
         thruster = nil
         self.icon = icon
+        // The drawings start from somebody who stands straight. He may be leaning, breathing in, or in the middle of something else.
+        let last = Motion.isReduced || act.isOneWay && icon.isTurned ? nil : icon.isAway ? Glimpse(picture) : icon.glimpse
         // A leap goes far beyond the picture it is drawn in.
         let room = act.body?.room(height: act.stance.height) ?? NSEdgeInsets(top: act.stance.height * 0.25, left: 0, bottom: 0, right: 0)
         // Leave room on both sides of the icon's middle so the window stays put when the figure turns.
@@ -180,6 +198,7 @@ final class Stage: FloatingPanel {
         let isStill = Motion.isReduced
         picture.contents = isStill ? act.frames.images[act.frames.images.count / 2] : act.frames.images.last
         guard !isStill else { return rounds.map { _ in 2.5 } }
+        if let last { fade(last) }
         if let film = act.smooth { return play(film, act, rounds: rounds) }
         let foot = act.foot
         // An open-ended loop can also be previewed once, before a smoothed version is ready.
@@ -200,8 +219,31 @@ final class Stage: FloatingPanel {
 
     private func put(_ act: Act) {
         for key in ["act", "again", "end", "body", "talk", "fade"] { picture.removeAnimation(forKey: key) }
+        trace.removeAllAnimations()
+        trace.contents = nil
         picture.frame = act.frame
         picture.contentsScale = act.frames.scale
+    }
+
+    private func fade(_ look: Glimpse) {
+        (trace.contents, trace.bounds, trace.position, trace.transform, trace.contentsGravity) = (look.contents, look.bounds, look.position, look.transform, look.gravity)
+        let fade = CABasicAnimation(keyPath: "opacity")
+        (fade.fromValue, fade.toValue, fade.duration) = (1, 0, 0.12)
+        trace.add(fade, forKey: "fade")
+    }
+
+    /// From wherever the loop is, back to the figure at rest. Returns how long that takes, or nil without drawings for it.
+    func settle(_ act: Act) -> Double? {
+        guard !Motion.isReduced, let film = act.smooth, film.timeline.swing != nil, let last = Glimpse(picture) else { return nil }
+        CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
+        let end = film.frames(film.timeline.end)
+        guard let animation = end.animation() else { return nil }
+        put(act)
+        fade(last)
+        picture.contents = end.images.last
+        animation.repeatCount = 1
+        picture.add(animation, forKey: "end")
+        return end.length
     }
 
     /// Goes, or comes. Whoever has left stays gone until something else plays here.
@@ -265,7 +307,6 @@ final class Stage: FloatingPanel {
         CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
         thruster?.layer.removeFromSuperlayer()
         thruster = nil
-        picture.removeAllAnimations()
-        picture.contents = nil
+        for layer in [picture, trace] { layer.removeAllAnimations(); layer.contents = nil }
     }
 }

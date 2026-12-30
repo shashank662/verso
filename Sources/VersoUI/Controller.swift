@@ -890,17 +890,20 @@ public final class Controller {
             return
         }
         iconWindow.icon.halt()
-        if !iconWindow.icon.isHeld { endCarry() }
+        if !iconWindow.icon.isHeld { endCarry(smoothly: false) }
         iconWindow.setFrameOrigin(CGPoint(x: origin.x - IconWindow.margin, y: origin.y - IconWindow.margin))
         faceIcon()
     }
 
     /// A display change can interrupt the trip before the usual landing callback.
-    private func endCarry() {
+    private func endCarry(smoothly: Bool = true) {
+        // He may have landed only just now.
+        if !smoothly, iconWindow.isSettling { iconWindow.endPerformance() }
         guard isCarried else { return }
         isCarried = false
         carry = nil
-        if iconWindow.icon.travel != .still { iconWindow.endPerformance() }
+        guard iconWindow.icon.travel != .still else { return }
+        if smoothly { iconWindow.settle() } else { iconWindow.endPerformance() }
     }
 
     private func loadCarry() {
@@ -914,7 +917,7 @@ public final class Controller {
     func showCarry() {
         guard isCarried, let carry else { return }
         if iconWindow.icon.isUnderway, prefs.motion != .never { iconWindow.perform(carry.act, rounds: nil, travel: carry.travel) }
-        else if iconWindow.icon.travel != .still { iconWindow.endPerformance() }
+        else if iconWindow.icon.travel != .still { iconWindow.settle() }
     }
 
     /// The icon has come to rest, after it was dragged, thrown or sent somewhere.
@@ -1032,7 +1035,7 @@ public final class Controller {
             menu.addItem(.separator())
         }
         if model.uses(.capture) { add("Write something down", .capture) { [weak self] in self?.showCapture() } }
-        if model.uses(.doing) { add("Tick off, move or snooze something", .doing) { [weak self] in self?.showDoing() } }
+        if model.uses(.doing) { add("Add, tick off or delete something", .doing) { [weak self] in self?.showDoing() } }
         if model.uses(.voice) { add(voice.isRecording ? "Stop recording" : "Record a voice note", .voice) { [weak self] in self?.toggleVoice() } }
         if model.ask.isAvailable { add("Ask an assistant", .ask) { [weak self] in self?.showCapture(.ask) } }
         for forge in Forge.allCases {

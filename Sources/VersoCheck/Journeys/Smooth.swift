@@ -118,9 +118,27 @@ extension Drive {
         }
         expect(window.playing?.smooth != nil, "held starts with the movement")
         expect(window.performance == nil, "held goes on while he is on the way")
+        if let line = window.playing?.smooth?.timeline {
+            let out = line.first.filter { $0.picture.from == 0 && $0.picture.sixteenth > 0 }, seconds = out.map(\.seconds).reduce(0, +)
+            expect(out.count >= 7 && (0.1...0.3).contains(seconds), "his arms and legs take their time to get there", "\(out.count) pictures in \(seconds) s")
+        }
         icon.release(clicks: 1, at: 3)
         icon.land()
         await eventually("release ends the loop in the middle") { !window.isPerforming }
+        expect(window.isSettling && icon.isAway && window.stage?.picture.animation(forKey: "end") != nil && window.stage?.picture.animation(forKey: "again") == nil, "and he goes back the way he came")
+        // Taken again at that moment
+        let stage = window.stage
+        icon.press(at: CGPoint(x: 400, y: 300), time: ProcessInfo.processInfo.systemUptime)
+        way = 0
+        while !window.isPerforming, way < 200 {
+            way += 1
+            icon.drag(to: CGPoint(x: 400 + way.truncatingRemainder(dividingBy: 100) * 2, y: 300 + way), at: ProcessInfo.processInfo.systemUptime)
+            await pause(12)
+        }
+        expect(window.isPerforming && !window.isSettling && window.stage != nil, "taken again meanwhile, he flies again", "the same stage: \(window.stage === stage)")
+        icon.release(clicks: 1, at: 3)
+        icon.land()
+        await eventually("then he stands there") { window.stage == nil && !icon.isAway && !window.isSettling }
         worker.delay = .milliseconds(80)
         prefs.iconSize += 8
         let larger = job(.done)
