@@ -1308,7 +1308,10 @@ extension NotebookDeskTests {
     @Test func returnNeverMeansTheCopyBeforeTheOneThatIsStillBeingRead() async throws {
         let window = try await searchWindow(); defer { window.close() }
         let count = board.changeCount
-        desk.saving = Task { try? await Task.sleep(for: .seconds(2)) }
+        // Until the test is over, however slow the Mac is.
+        let reading = Task<Void, Never> { try? await Task.sleep(for: .seconds(120)) }
+        defer { reading.cancel() }
+        desk.saving = reading
         window.begin()
         let loading = Task { await window.load() }
         try await Task.sleep(for: .milliseconds(100))
