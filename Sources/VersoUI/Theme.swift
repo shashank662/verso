@@ -659,7 +659,7 @@ extension String {
     var rowPreview: String { cut(to: 1_500) }
 
     /// For where there is only room for the words.
-    var withoutMarks: String { Markdown.isPlain(self) ? self : Markdown.plain(self) }
+    var withoutMarks: String { NoteText.isPlain(self) ? self : NoteText.plain(self) }
 
     func cut(to limit: Int) -> String {
         let head = unicodeScalars.prefix(limit)

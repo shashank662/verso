@@ -40,6 +40,10 @@ public enum Formatting: String, CaseIterable, Sendable {
             let words = "[\(chosen)]()"
             return Change(range: picked, words: words, selection: NSRange(location: picked.location + (chosen.isEmpty ? 1 : (words as NSString).length - 1), length: 0))
         }
+        let after = NSMaxRange(picked)
+        if picked.location >= 4, after + 4 <= all.length, all.substring(with: NSRange(location: picked.location - 4, length: 4)) == "```\n", all.substring(with: NSRange(location: after, length: 4)) == "\n```" {
+            return Change(range: NSRange(location: picked.location - 4, length: picked.length + 8), words: chosen, selection: NSRange(location: picked.location - 4, length: picked.length))
+        }
         let isAtStart = picked.location == 0 || all.character(at: picked.location - 1) == 10, isAtEnd = NSMaxRange(picked) == all.length || all.character(at: NSMaxRange(picked)) == 10
         let before = (isAtStart ? "" : "\n") + "```\n"
         return Change(range: picked, words: before + chosen + "\n```" + (isAtEnd ? "" : "\n"), selection: NSRange(location: picked.location + (before as NSString).length, length: picked.length))
@@ -64,19 +68,22 @@ public enum Formatting: String, CaseIterable, Sendable {
             if after == size { return Change(range: NSRange(location: picked.location, length: 0), words: "", selection: NSRange(location: picked.location + size, length: 0)) }
             return Change(range: picked, words: mark + mark, selection: NSRange(location: picked.location + size, length: 0))
         }
-        if isMarked(count(from: picked.location - 1, -1)), isMarked(count(from: NSMaxRange(picked), 1)) {
+        if !all.substring(with: picked).contains(mark), isMarked(count(from: picked.location - 1, -1)), isMarked(count(from: NSMaxRange(picked), 1)) {
             return Change(range: NSRange(location: picked.location - size, length: picked.length + 2 * size), words: all.substring(with: picked), selection: NSRange(location: picked.location - size, length: picked.length))
         }
         let chosen = all.substring(with: picked)
         // Marks only count next to a letter, and only within a line.
         let words = chosen.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
-            let front = line.prefix(while: \.isWhitespace), rest = line.dropFirst(front.count), core = rest.reversed().drop(while: \.isWhitespace).reversed()
+            // The sign of a list stays outside, or it is none any more.
+            let front = line.firstMatch(of: Self.front)?.output.0 ?? line.prefix(while: \.isWhitespace), rest = line.dropFirst(front.count), core = rest.reversed().drop(while: \.isWhitespace).reversed()
             guard !core.isEmpty else { return String(line) }
-            let bare = String(core), inner = bare as NSString
-            let isDone = inner.length > 2 * size && bare.hasPrefix(mark) && bare.hasSuffix(mark) && isMarked(bare.prefix { $0 == mark.first }.count)
+            // Bold in the middle of what becomes bold would end it.
+            let whole = String(core), isPair = whole.hasPrefix(mark) && whole.hasSuffix(mark) && whole.count > 2 * mark.count && !whole.dropFirst(mark.count).dropLast(mark.count).contains(mark)
+            let bare = isPair || self == .italic || self == .code ? whole : whole.replacing(mark, with: ""), inner = bare as NSString
+            let isDone = (isPair || self == .italic) && inner.length > 2 * size && bare.hasPrefix(mark) && bare.hasSuffix(mark) && isMarked(bare.prefix { $0 == mark.first }.count)
             return front + (isDone ? inner.substring(with: NSRange(location: size, length: inner.length - 2 * size)) : mark + bare + mark) + String(rest.dropFirst(core.count))
         }.joined(separator: "\n")
-        let isOne = !chosen.contains("\n") && words.hasPrefix(mark) && words.hasSuffix(mark) && (words as NSString).length == picked.length + 2 * size
+        let isOne = !chosen.contains("\n") && words.hasPrefix(mark) && words.hasSuffix(mark) && (words as NSString).length == picked.length + 2 * size && words.dropFirst(mark.count).dropLast(mark.count) == chosen[...]
         let selection = isOne ? NSRange(location: picked.location + size, length: picked.length) : NSRange(location: picked.location, length: (words as NSString).length)
         return Change(range: picked, words: words, selection: selection)
     }
@@ -103,7 +110,10 @@ public enum Formatting: String, CaseIterable, Sendable {
         let new = old.map { line -> String in
             if line.allSatisfy(\.isWhitespace), old.count > 1 { return line }
             number += 1
-            let found = line.firstMatch(of: Self.front), indent = found.map { String($0.output.1) } ?? String(line.prefix(while: \.isWhitespace))
+            var found = line.firstMatch(of: Self.front)
+            // "10. November" is a date, unless it is the tenth line.
+            if self != .numbers || !isDone, let sign = found, let own = Int(sign.output.0.trimmingCharacters(in: .whitespaces).prefix(while: \.isNumber)), own != number { found = nil }
+            let indent = found.map { String($0.output.1) } ?? String(line.prefix(while: \.isWhitespace))
             return indent + (isDone ? "" : start(number) ?? "") + line.dropFirst(found?.output.0.count ?? indent.count)
         }
         let words = new.joined(separator: "\n"), length = (words as NSString).length
@@ -117,7 +127,7 @@ public enum Formatting: String, CaseIterable, Sendable {
         let all = text as NSString, picked = Self.within(all, selection)
         let start = all.lineRange(for: NSRange(location: picked.location, length: 0)).location, plain = Change(range: picked, words: "\n", selection: NSRange(location: picked.location + 1, length: 0))
         let line = all.substring(with: NSRange(location: start, length: picked.location - start)), above = all.substring(to: start)
-        guard !Markdown.isInCode(above), let found = line.firstMatch(of: #/^(\s*)(?:([-*+•])|(\d{1,4})([.)])) (\[[ xX]\] )?|^> ?/#) else { return plain }
+        guard !NoteText.isInCode(above), let found = line.firstMatch(of: #/^(\s*)(?:([-*+•])|(\d{1,4})([.)])) (\[[ xX]\] )?|^> ?/#) else { return plain }
         if line.dropFirst(found.output.0.count).allSatisfy(\.isWhitespace), NSMaxRange(picked) == all.length || all.character(at: NSMaxRange(picked)) == 10 {
             return Change(range: NSRange(location: start, length: NSMaxRange(picked) - start), words: "", selection: NSRange(location: start, length: 0))
         }

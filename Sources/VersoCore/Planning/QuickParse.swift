@@ -192,9 +192,11 @@ public struct QuickParse {
     /// Takes "#work" out of the text and leaves a mark, so "#friday" is never read as a date. `putBack` decides what becomes of it.
     private func takeLabels(from text: inout String) -> [String] {
         var labels: [String] = [], rest = "", copied = text.startIndex
+        // "#include" in a piece of code is no label.
+        let code = NoteText.code(in: text)
         for match in text.matches(of: /(^|\s)#(\p{L}[\p{L}\p{N}_\-]*)/) {
             let name = String(match.output.2)
-            if Self.isColour(name) { continue }
+            if Self.isColour(name) || code.contains(where: { $0.contains(match.range.lowerBound) || $0.contains(match.output.2.startIndex) }) { continue }
             labels.append(name)
             rest += text[copied..<match.range.lowerBound] + match.output.1 + String(Self.label)
             copied = match.range.upperBound

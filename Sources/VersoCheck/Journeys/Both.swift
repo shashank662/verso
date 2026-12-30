@@ -5,7 +5,7 @@ import AppKit
 extension Drive {
     /// The clipboard window beside Verso's own ones, and what is chosen goes to where somebody was typing.
     static func both() async throws {
-        let controller = try await makeController(demo: false), model = controller.model, picker = controller.clipboard, board = model.notebook.board
+        let controller = try await makeController(demo: false), model = controller.model, picker = controller.clipboard, board = model.notebook.board, store = controller.store
         defer { finish(controller) }
         model.setFeature(.notebook, on: true)
         controller.start()
@@ -64,6 +64,22 @@ extension Drive {
             await eventually("it works for a quick note as well") { model.captureDraft == "Remember milk and eggs" && capture.isOpen }
         }
         controller.toggleCapture(); await pause(300)
+        // An idea that is open to edit, right behind a space and a new line
+        if let idea = store.addIdea("Buy **milk**") {
+            controller.showCard(.idea(idea), isNew: false); await pause(600)
+            if let card = controller.capture, let field = card.firstResponder as? NSTextView {
+                field.setSelectedRange(NSRange(location: (field.string as NSString).length, length: 0))
+                await Hands(window: card).type(" and ")
+                await choose("milk and eggs")
+                await pause(800)
+                expect(store.ideas.first { $0.id == idea }?.body == "Buy **milk** and milk and eggs", "the space before it stays", store.ideas.first { $0.id == idea }?.body ?? "nil")
+                await Hands(window: card).press("\r", code: 36, modifiers: .shift)
+                await choose("milk and eggs")
+                await pause(800)
+                expect(store.ideas.first { $0.id == idea }?.body == "Buy **milk** and milk and eggs\nmilk and eggs", "and so does a new line", store.ideas.first { $0.id == idea }?.body ?? "nil")
+            } else { expect(false, "the idea is open") }
+            controller.capture?.onCancel(); await pause(300)
+        }
         // Verso is open, but somebody works in another app
         model.isPinned = true
         controller.showPanel(.tasks); await pause(400)

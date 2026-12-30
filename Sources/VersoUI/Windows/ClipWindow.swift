@@ -340,8 +340,8 @@ final class ClipWindow {
     }
 
     /// Into Verso's own field, as if it had been typed. False when there is none for it.
-    private func insert(anywhere: Bool) -> Bool {
-        guard let own, own.isOpen, let field = Self.putBack(cursor, in: own), field.isEditable, let text = desk.board.string(forType: .string), !text.isEmpty else { return false }
+    private func insert(anywhere: Bool, count: Int) -> Bool {
+        guard desk.board.changeCount == count, let own, own.isOpen, let field = Self.putBack(cursor, in: own), field.isEditable, let text = desk.board.string(forType: .string), !text.isEmpty else { return false }
         let input = field.delegate as? NSTextField
         // An ordinary copy never goes into a password field.
         guard anywhere || !(input is NSSecureTextField) else { return false }
@@ -585,7 +585,7 @@ final class ClipWindow {
             defer { if session == self.session { stopWatching(); (own, cursor) = (nil, nil) } }
             if let window, window.isOpen { keyboard(window) }
             if window != nil, written.missing == 0, !flags.contains(.option), desk.options.pasteRightAway {
-                if insert(anywhere: pinned) { onPasted() } else { show(written.message) }
+                if insert(anywhere: pinned, count: written.count) { onPasted() } else { show(written.message) }
                 return
             }
             if written.missing > 0 || flags.contains(.option) || !desk.options.pasteRightAway {

@@ -171,7 +171,7 @@ struct IssueDetail: View {
             ForEach(activity.reversed()) { entry in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Group {
-                        if entry.kind == .comment, !Markdown.isPlain(entry.body) { FormattedText(text: entry.body, copy: model.copy) }
+                        if entry.kind == .comment, !NoteText.isPlain(entry.body) { FormattedText(text: entry.body, copy: model.copy, isSelectable: true) }
                         else { Text(entry.body).font(entry.kind == .comment ? Theme.body : Theme.small).foregroundStyle(entry.kind == .comment ? Theme.ink : Theme.ink2).textSelection(.enabled) }
                     }
                         .frame(maxWidth: .infinity, alignment: .leading)

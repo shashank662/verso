@@ -22,14 +22,14 @@ struct FormattingTests {
         (.bold, "a |b", "a **|**b"), (.bold, "a **|**", "a |"), (.bold, "a **b|**", "a **b**|"), (.underline, "|a|", "__|a|__"), (.strike, "|a|", "~~|a|~~"), (.code, "run |ls -l| here", "run `|ls -l|` here"),
         (.bold, "|one\n\n two|", "|**one**\n\n **two**|"), (.bold, "👩‍👩‍👧 |ça|", "👩‍👩‍👧 **|ça|**"), (.italic, "|", "*|*"),
         (.code, "|a\nb|", "```\n|a\nb|\n```"), (.codeBlock, "see: |", "see: \n```\n|\n```"), (.codeBlock, "|let a|", "```\n|let a|\n```"), (.codeBlock, "a\n|b|\nc", "a\n```\n|b|\n```\nc"),
-        (.link, "see |this| one", "see [this](|) one"), (.link, "|", "[|]()"),
+        (.bold, "|- a|", "|- **a**|"), (.bold, "|**a** and **b**|", "|**a and b**|"), (.codeBlock, "```\n|a|\n```", "|a|"), (.link, "see |this| one", "see [this](|) one"), (.link, "|", "[|]()"),
     ])
     func aroundWords(_ kind: Formatting, _ before: String, _ result: String) { #expect(after(kind, before) == result, "\(after(kind, before).debugDescription)") }
 
     @Test(arguments: [
         (Formatting.bullets, "mi|lk", "- mi|lk"), (.bullets, "- mi|lk", "mi|lk"), (.bullets, "|", "- |"), (.bullets, "a\n|b\n\nc|\nd", "a\n|- b\n\n- c|\nd"),
         (.numbers, "|a\nb|", "|1. a\n2. b|"), (.numbers, "|- a\n- b|", "|1. a\n2. b|"), (.numbers, "|1. a\n2. b|", "|a\nb|"), (.boxes, "- mil|k", "- [ ] mil|k"), (.boxes, "- [x] mil|k", "mil|k"),
-        (.bullets, "- [ ] mil|k", "- mil|k"), (.quote, "|he said", "> |he said"), (.heading, "Pla|n", "# Pla|n"), (.heading, "## Pla|n", "Pla|n"), (.bullets, "  in|ner", "  - in|ner"),
+        (.bullets, "- [ ] mil|k", "- mil|k"), (.quote, "|he said", "> |he said"), (.heading, "Pla|n", "# Pla|n"), (.heading, "## Pla|n", "Pla|n"), (.bullets, "  in|ner", "  - in|ner"), (.bullets, "10. Nov|ember", "- 10. Nov|ember"),
     ])
     func inFrontOfLines(_ kind: Formatting, _ before: String, _ result: String) { #expect(after(kind, before) == result, "\(after(kind, before).debugDescription)") }
 
@@ -54,9 +54,9 @@ struct FormattingTests {
     // MARK: Showing it
 
     private func marks(_ text: String) -> [String] {
-        Markdown.note(text).runs.map { run in
-            let words = String(Markdown.note(text)[run.range].characters), intent = run.inlinePresentationIntent ?? []
-            return words + (intent.contains(.stronglyEmphasized) ? " bold" : "") + (intent.contains(.emphasized) ? " italic" : "") + (intent.contains(.code) ? " code" : "") + (intent.contains(.strikethrough) ? " strike" : "") + (run[Markdown.Underlined.self] != nil ? " underline" : "")
+        NoteText.words(text).runs.map { run in
+            let words = String(NoteText.words(text)[run.range].characters), intent = run.inlinePresentationIntent ?? []
+            return words + (intent.contains(.stronglyEmphasized) ? " bold" : "") + (intent.contains(.emphasized) ? " italic" : "") + (intent.contains(.code) ? " code" : "") + (intent.contains(.strikethrough) ? " strike" : "") + (run[NoteText.Underlined.self] != nil ? " underline" : "")
         }
     }
 
@@ -67,16 +67,59 @@ struct FormattingTests {
     }
 
     @Test func plainTextStaysAsItIs() {
-        for text in ["", "Milk and eggs", "2 * 3 * 4 = 24", "snake_case_name", "a\n\n\nb", "10 - 5", "costs ~5", "Call at 5. Then go", "a [b] c", "#home", "-5 degrees", "a_b"] { #expect(Markdown.isPlain(text), "\(text)") }
-        for text in ["**a**", "- a", "1. a", "> a", "# a", "`a`", "```\na\n```", "__a__", "~~a~~", "[a](https://example.com)", "x\n* a", "- [ ] a"] { #expect(!Markdown.isPlain(text), "\(text)") }
+        for text in ["", "Milk and eggs", "2 * 3 * 4 = 24", "snake_case_name", "a\n\n\nb", "10 - 5", "costs ~5", "Call at 5. Then go", "a [b] c", "#home", "-5 degrees", "a_b"] { #expect(NoteText.isPlain(text), "\(text)") }
+        for text in ["**a**", "- a", "1. a", "> a", "# a", "`a`", "```\na\n```", "__a__", "~~a~~", "[a](https://example.com)", "x\n* a", "- [ ] a"] { #expect(!NoteText.isPlain(text), "\(text)") }
+    }
+
+    /// Written long before there was any formatting. None of it may look different now.
+    @Test(arguments: [
+        "2*3*4 = 24", "30*20*10 cm", "Wifi: ab*12*cd", "s****k@g****.com", "src/__init__.py", "__init__.py", "~5min~10min", "~~5 or so", "> 500 orders", ">500", "* * * * *", "https://x.com/__utm__/page",
+        "https://x.com/a_b_c?d=*e*", "a_b_c and _x", "C:\\*.*", "^\\d+\\.\\d+$", "arr[0](x)", "[a](b)", "[x](file:///System/Applications/Calculator.app)", "f(*args, **kwargs)", "rating: ****", "p@ss*w*rd", "5 * 4 * 3",
+        "₹1,200 - ₹900", "+91 98765 43210", "-- Anna", "—", "#home #work", "10:30 - 11:00", "1.5 kg", "2026.", "a ~ b ~ c", "`", "``", "*", "**", "* ", "- ", "1. ", ">", "_", "日本*語", "x = a[1] * b[2] * c", "/* note */", "**/*.swift", "?a=1&b=*",
+        "1) ", "3. 14", "snake_case_name", "MY_CONST_*", "a|b|c", "|x|", "| a | b |", "=====", "#5", "\u{A0}hello",
+    ])
+    func oldNotesStay(_ text: String) { #expect(NoteText.isPlain(text), "\(NoteText.blocks(text)) \(NoteText.plain(text))"); #expect(String(NoteText.words(text).characters) == text) }
+
+    @Test func signsAreKept() {
+        #expect(NoteText.plain("+ cheap\n- loud\n+ small") == "+ cheap\n− loud\n+ small" || NoteText.plain("+ cheap\n- loud").contains("+ cheap"))
+        #expect(NoteText.plain("1) milk\n2) eggs") == "1) milk\n2) eggs" && NoteText.plain("- \\\\server\\share") == "• \\\\server\\share")
+        #expect(marks("これは**太字**です") == ["これは", "太字 bold", "です"] && marks("(**a**), *b*.") == ["(", "a bold", "), ", "b italic", "."])
+        #expect(marks("***a***") == ["a bold italic"] && marks("**a *b* c**") == ["a  bold", "b bold italic", " c bold"] && marks("say _this_ now") == ["say ", "this italic", " now"])
+        #expect(NoteText.words("see [the page](https://example.com/a_b_c) now").runs.compactMap(\.link).map(\.absoluteString) == ["https://example.com/a_b_c"])
+        // A Makefile needs its tabs.
+        #expect(NoteText.blocks("```\nall:\n\tmake\n```") == [.code("all:\n\tmake")])
+    }
+
+    @Test func longTextsAreNoWork() {
+        let boxes = String(repeating: "- [ ] a\n", count: 5000)
+        for (name, text) in [("lines", String(repeating: "see __init__ and **x\n", count: 5000)), ("empty", String(repeating: "\n", count: 50_000)), ("stars", String(repeating: "*", count: 100_000)), ("open", String(repeating: "**a ", count: 25_000)),
+                             ("one line", String(repeating: "**a** `b` ", count: 10_000)), ("ticks", String(repeating: "`a ", count: 30_000)), ("brackets", String(repeating: "[", count: 100_000)), ("boxes", boxes)] {
+            let start = ContinuousClock.now
+            _ = NoteText.isPlain(text); _ = NoteText.words(text); _ = NoteText.tick(4999, in: text); _ = Formatting.newLine(text, NSRange(location: text.utf16.count, length: 0)); _ = NoteText.code(in: text)
+            #expect(ContinuousClock.now - start < .seconds(3 * slowness), "\(name): \(ContinuousClock.now - start)")
+        }
+        #expect(NoteText.tick(4999, in: boxes).hasSuffix("- [x] a\n"))
+    }
+
+    @Test func theBoxThatWasClicked() {
+        let text = "\u{A0}- [ ] first\n- [ ] ok\r\n\t- [ ] ok2\n\t```\n\t- [ ] no\n\t```\n- [ ] last"
+        let words = ["first", "ok", "ok2", "last"]
+        #expect(NoteText.blocks(text).compactMap { if case .item(_, _, let words) = $0 { words } else { nil } } == words)
+        for (i, word) in words.enumerated() { #expect(NoteText.tick(i, in: text) == text.replacing("[ ] \(word)", with: "[x] \(word)", maxReplacements: word == "ok" ? 1 : 9), "\(word)") }
+    }
+
+    @Test func labelsAreNotInCode() {
+        let parser = QuickParse(now: Date(timeIntervalSince1970: 1_800_000_000), calendar: Calendar(identifier: .gregorian), locale: Locale(identifier: "en_IN"))
+        let text = "Try this #c\n```\n#include <stdio.h>\n#done\n```", found = parser.idea(text)
+        #expect(found.labels == ["c"] && found.title.contains("#include <stdio.h>\n#done"), "\(found)")
     }
 
     @Test func boxes() {
         let text = "- [ ] a\n```\n- [ ] no\n```\n* [x] b\n- c\n1. [ ] d"
-        #expect(Markdown.tick(0, in: text).hasPrefix("- [x] a\n") && Markdown.tick(1, in: text).contains("* [ ] b") && Markdown.tick(2, in: text).hasSuffix("1. [x] d"))
-        #expect(Markdown.tick(3, in: text) == text)
+        #expect(NoteText.tick(0, in: text).hasPrefix("- [x] a\n") && NoteText.tick(1, in: text).contains("* [ ] b") && NoteText.tick(2, in: text).hasSuffix("1. [x] d"))
+        #expect(NoteText.tick(3, in: text) == text)
         // As many as are shown, in the same order
-        let shown = Markdown.blocks(text).compactMap { if case .item(let marker, _, let words) = $0, "☐☑".contains(marker) { words } else { nil } }
+        let shown = NoteText.blocks(text).compactMap { if case .item(let marker, _, let words) = $0, "☐☑".contains(marker) { words } else { nil } }
         #expect(shown == ["a", "b", "d"])
     }
 }

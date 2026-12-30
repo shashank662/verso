@@ -2,19 +2,23 @@ import AppKit
 import SwiftUI
 import VersoCore
 
-/// What somebody wrote, with its marks turned into what they mean. A text without any is better shown as it is: see `Markdown.isPlain`.
+/// What somebody wrote, with its marks turned into what they mean. A text without any is better shown as it is: see `NoteText.isPlain`.
 struct FormattedText: View {
     let text: String
     var font = Theme.body
     let copy: (String) -> Void
+    /// There is more of it than is shown, so a block of code at either end may be a part.
+    var isCut = false
+    /// Nothing leads to an editor, so the words can be selected.
+    var isSelectable = false
     /// Ticks one of the boxes, counted from the top. Without it they are only shown.
     var tick: ((Int) -> Void)?
 
     var body: some View {
-        let blocks = Markdown.blocks(text)
+        let blocks = NoteText.blocks(text)
         VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { i, block in
-                TextPart(block: block, font: font, isNote: true, box: Self.isBox(block) ? blocks[..<i].count(where: Self.isBox) : nil, copy: copy, tick: tick)
+                TextPart(block: block, complete: !isCut || i > 0 && i < blocks.count - 1, font: font, isNote: true, isSelectable: isSelectable, box: Self.isBox(block) ? blocks[..<i].count(where: Self.isBox) : nil, copy: copy, tick: tick)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -24,9 +28,9 @@ struct FormattedText: View {
 
     /// The words of one paragraph.
     static func words(_ text: String) -> AttributedString {
-        var result = Markdown.note(text)
+        var result = NoteText.words(text)
         for run in result.runs {
-            if run[Markdown.Underlined.self] == true { result[run.range].underlineStyle = .single }
+            if run[NoteText.Underlined.self] == true { result[run.range].underlineStyle = .single }
             if run.inlinePresentationIntent?.contains(.code) == true {
                 result[run.range].font = Theme.code
                 result[run.range].backgroundColor = Theme.hover
@@ -52,6 +56,7 @@ struct TextPart: View, Equatable {
     var font = Font.system(size: 13)
     /// What somebody wrote themselves, and not an answer. A click into it leads to the editor, so nothing can be selected.
     var isNote = false
+    var isSelectable = false
     var box: Int?
     let copy: (String) -> Void
     var tick: ((Int) -> Void)?
@@ -75,7 +80,7 @@ struct TextPart: View, Equatable {
         case .code(let code):
             ScrollView(.horizontal) {
                 let lines = Text(code).font(.system(size: 11.5, design: .monospaced)).lineSpacing(1.5).fixedSize().padding(.leading, 10).padding(.trailing, 32).padding(.vertical, 8)
-                if isNote { lines } else { lines.textSelection(.enabled) }
+                if isNote, !isSelectable { lines } else { lines.textSelection(.enabled) }
             }
             .scrollIndicators(.never)
             .background(Theme.raised, in: .rect(cornerRadius: 8)).overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line))
@@ -96,7 +101,7 @@ struct TextPart: View, Equatable {
 
     @ViewBuilder private func words(_ text: String, _ own: Font? = nil) -> some View {
         let line = Text(isNote ? FormattedText.words(text) : Markdown.inline(text)).font(own ?? font).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
-        if isNote { line } else { line.textSelection(.enabled) }
+        if isNote, !isSelectable { line } else { line.textSelection(.enabled) }
     }
 }
 

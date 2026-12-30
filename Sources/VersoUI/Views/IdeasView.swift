@@ -140,10 +140,10 @@ struct IdeaRow: View {
             let preview = idea.body.rowPreview
             let isLong = preview.count > 420 || preview.count(where: \.isNewline) > 6
             Group {
-                if Markdown.isPlain(preview) { Text(Self.linked(isOpen ? idea.body : preview)).font(Theme.body).lineSpacing(2.5).lineLimit(isOpen || !isLong ? nil : 6) }
+                if NoteText.isPlain(preview) { Text(Self.linked(isOpen ? idea.body : preview)).font(Theme.body).lineSpacing(2.5).lineLimit(isOpen || !isLong ? nil : 6) }
                 else {
                     let lines = isOpen ? idea.body : isLong ? preview.split(separator: "\n", maxSplits: 6, omittingEmptySubsequences: false).prefix(6).joined(separator: "\n").cut(to: 420) : preview
-                    FormattedText(text: lines, copy: model.copy) { box in _ = Self.keep(Markdown.tick(box, in: idea.body), idea, model) }
+                    FormattedText(text: lines, copy: model.copy, isCut: lines != idea.body) { box in _ = Self.keep(NoteText.tick(box, in: idea.body), idea, model) }
                 }
             }
                 .frame(maxWidth: .infinity, alignment: .leading)

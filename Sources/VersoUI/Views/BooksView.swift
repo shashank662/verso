@@ -417,9 +417,9 @@ private struct BookBlock: View {
     private var text: some View {
         let display = reading?.part ?? NotebookText(block.body).part
         return Group {
-            if block.kind == .text, !Markdown.isPlain(display) {
+            if block.kind == .text, !NoteText.isPlain(display) {
                 // A box can only be ticked where all of the text is at hand.
-                FormattedText(text: display, copy: { desk.model?.copy($0) }, tick: block.body == display ? { box in desk.perform { try desk.store.editBlock(block.id, body: Markdown.tick(box, in: block.body)) } } : nil)
+                FormattedText(text: display, copy: { desk.model?.copy($0) }, isCut: block.body != display, tick: block.body == display ? { box in desk.perform { try desk.store.editBlock(block.id, body: NoteText.tick(box, in: block.body)) } } : nil)
                     .contentShape(.rect).onTapGesture { desk.edit(.block(block.id)) }
                     .focusable(interactions: .activate).onKeyPress(.return) { desk.edit(.block(block.id)); return .handled }
                     .accessibilityElement(children: .contain).accessibilityAction(named: "Edit") { desk.edit(.block(block.id)) }
