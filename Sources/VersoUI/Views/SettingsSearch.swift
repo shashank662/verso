@@ -6,13 +6,13 @@ struct SettingsPage: View {
     let model: AppModel
     @State private var languages: [Locale] = []
     /// Somebody came to connect their iPhone. All the steps fit into the smallest window, but not with the field above them.
-    /// It comes with ⌘F or its button.
+    /// It comes with ⌘F or its button. Whoever found the steps by searching keeps the field they searched with.
     @State private var isAboutPhone: Bool
     @State private var asked: Int
 
     init(model: AppModel) {
         self.model = model
-        (_isAboutPhone, _asked) = (State(initialValue: model.phone.isLookedFor && model.hasPhoneNews), State(initialValue: model.settingsFocus))
+        (_isAboutPhone, _asked) = (State(initialValue: model.phone.isLookedFor && model.hasPhoneNews && model.settingsText.isEmpty), State(initialValue: model.settingsFocus))
     }
 
     var body: some View {

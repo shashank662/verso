@@ -151,6 +151,19 @@ extension Drive {
         await eventually("other keys still become one") { prefs.shortcuts["capture"]?.keyCode == 40 }
         prefs.shortcuts = keys
 
+        // Off to a page in the browser, and back after a while
+        var opened = 0
+        model.phone.browse = { _ in opened += 1 }
+        await write("pushover")
+        await hands.click("Open pushover.net/clients/ios", role: "AXButton")
+        expect(opened == 1, "(the page opens)")
+        controller.closePanel(); controller.releasePanel()
+        controller.showPanel()
+        guard let again = controller.panel else { return expect(false, "the panel comes back") }
+        let back = Hands(window: again)
+        await eventually("what was searched for is still there, and so is its field") {
+            !again.isTravelling && model.settingsText == "pushover" && back.find("Search settings", role: "AXTextField") != nil
+        }
         controller.closePanel(); controller.releasePanel()
         model.settingsText = ""
         controller.showPanel(settings: true)
