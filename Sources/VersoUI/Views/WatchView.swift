@@ -39,29 +39,7 @@ struct WatchView: View {
             WatchEditor(draft: Binding { model.editingWatch ?? WatchDraft(kind: .price) } set: { if model.editingWatch != nil { model.editingWatch = $0 } }, model: model)
         } else {
             VStack(spacing: 0) {
-                let alerts = model.alerts, unseen = model.count(of: .watch)
-                HStack(spacing: 6) {
-                    PageSwitch(pages: [("Watching", model.store.watches.count, false), ("Alerts", unseen > 0 ? unseen : alerts.count, unseen > 0)] + (hasMac ? [("This Mac", 0, false)] : []),
-                               selected: page == .list ? 0 : page == .alerts ? 1 : 2) { page in
-                        model.watchPage = page == 0 ? .list : page == 1 ? .alerts : .mac
-                        if page == 0 { model.continueWatch() }
-                    }
-                    Spacer()
-                    if page == .alerts, !alerts.isEmpty { Button("Clear") { model.clearAlerts(Set(alerts.map(\.id))) }.buttonStyle(QuietButtonStyle()) }
-                    if model.interruptedWatch != nil {
-                        Button("Continue editing", action: model.continueWatch).buttonStyle(PrimaryButtonStyle())
-                    } else if page == .list || !hasMac {
-                        Menu {
-                            ForEach(model.watchKinds) { kind in
-                                Button { model.start(kind) } label: {
-                                    Image(systemName: kind.symbol)
-                                    if let forge = kind.forge, model.pinServer(for: forge) != nil { Text(forge.menuTitle) } else { Text(kind.title) }
-                                }
-                            }
-                        } label: { Text("Watch something") }
-                            .menuStyle(.button).buttonStyle(PrimaryButtonStyle()).menuIndicator(.hidden).fixedSize()
-                    }
-                }
+                WatchHeader(model: model, page: page, hasMac: hasMac)
                 .padding(.horizontal, Theme.gutter).padding(.bottom, 12)
                 if page != .mac, !model.prefs.usesBubble, !model.canNotify, !model.store.watches.isEmpty { NotificationsOff(model: model) }
                 switch page { case .alerts: AlertList(model: model); case .mac: MacView(model: model, desk: model.mac); case .list: list }
@@ -104,6 +82,56 @@ struct WatchView: View {
             }
             .padding(.horizontal, Theme.gutter).padding(.top, 8).padding(.bottom, 40)
         }
+    }
+}
+
+/// The pages of Watch, and what can be done on the one that is open. All of it fits into the smallest window, with large numbers too:
+/// first everything moves closer together, then the buttons become symbols.
+struct WatchHeader: View {
+    enum Fit: CaseIterable { case wide, close, symbols }
+    let model: AppModel
+    let page: AppModel.WatchPage
+    let hasMac: Bool
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) { ForEach(Fit.allCases, id: \.self) { row($0) } }
+    }
+
+    func row(_ fit: Fit) -> some View {
+        let alerts = model.alerts, unseen = model.count(of: .watch)
+        var pages = [("Watching", model.store.watches.count, false), ("Alerts", unseen > 0 ? unseen : alerts.count, unseen > 0)]
+        if hasMac { pages.append(("This Mac", 0, false)) }
+        return HStack(spacing: 6) {
+            PageSwitch(pages: pages, selected: page == .list ? 0 : page == .alerts ? 1 : 2, side: fit == .wide ? 12 : 6) { page in
+                model.watchPage = page == 0 ? .list : page == 1 ? .alerts : .mac
+                if page == 0 { model.continueWatch() }
+            }
+            Spacer(minLength: 0)
+            if page == .alerts, !alerts.isEmpty {
+                Button("Clear") { model.clearAlerts(Set(alerts.map(\.id))) }.buttonStyle(QuietButtonStyle(side: fit == .wide ? 12 : 9)).fixedSize()
+            }
+            if model.interruptedWatch != nil {
+                Button(action: model.continueWatch) { label("Continue editing", "pencil", fit) }.buttonStyle(PrimaryButtonStyle(side: fit == .wide ? 14 : 9)).fixedSize()
+                    .accessibilityLabel("Continue editing").help(fit == .symbols ? "Continue editing" : "")
+            } else if page == .list || !hasMac { add(fit) }
+        }
+    }
+
+    private func add(_ fit: Fit) -> some View {
+        Menu {
+            ForEach(model.watchKinds) { kind in
+                Button { model.start(kind) } label: {
+                    Image(systemName: kind.symbol)
+                    if let forge = kind.forge, model.pinServer(for: forge) != nil { Text(forge.menuTitle) } else { Text(kind.title) }
+                }
+            }
+        } label: { label("Watch something", "plus", fit) }
+            .menuStyle(.button).buttonStyle(PrimaryButtonStyle(side: fit == .wide ? 14 : 9)).menuIndicator(.hidden).fixedSize()
+            .accessibilityLabel("Watch something").help(fit == .symbols ? "Watch something" : "")
+    }
+
+    @ViewBuilder private func label(_ title: String, _ symbol: String, _ fit: Fit) -> some View {
+        if fit == .symbols { Image(systemName: symbol) } else { Text(title).lineLimit(1) }
     }
 }
 

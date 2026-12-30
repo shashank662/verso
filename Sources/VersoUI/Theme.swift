@@ -134,6 +134,8 @@ struct IconButton: View {
     let symbol: String
     let name: String
     var tint = Theme.ink2
+    /// For what can't be taken back.
+    var hoverTint: Color?
     var size: CGFloat = 26
     var hitPadding: CGFloat = 0
     let action: () -> Void
@@ -144,7 +146,7 @@ struct IconButton: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: size * 0.48, weight: .medium))
-                .foregroundStyle(isEnabled ? tint : Theme.ink3)
+                .foregroundStyle(!isEnabled ? Theme.ink3 : isHovering ? hoverTint ?? tint : tint)
                 .frame(width: size, height: size)
                 .background(isHovering && isEnabled ? Theme.hover : .clear, in: .circle)
                 .padding(hitPadding)
@@ -170,13 +172,14 @@ struct BackButton: View {
 }
 
 struct PrimaryButtonStyle: ButtonStyle {
+    var side: CGFloat = 14
     @Environment(\.accent) private var accent
     @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(Theme.strong)
             .foregroundStyle(isEnabled ? accent.ink : Theme.ink3)
-            .padding(.horizontal, 14).frame(height: 30)
+            .padding(.horizontal, side).frame(height: 30)
             .background(isEnabled ? AnyShapeStyle(accent.color.opacity(configuration.isPressed ? 0.8 : 1)) : AnyShapeStyle(Theme.hover), in: .capsule)
             .contentShape(.capsule)
     }
@@ -216,12 +219,13 @@ struct Field: View {
 struct QuietButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     var tint = Theme.ink
+    var side: CGFloat = 12
     @State private var isHovering = false
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 13, weight: .medium))
             .foregroundStyle(isEnabled ? tint : Theme.ink3)
-            .padding(.horizontal, 12).frame(height: 28)
+            .padding(.horizontal, side).frame(height: 28)
             // Filled like the chips. On clear glass an outline alone can hardly be seen.
             .background(isEnabled && (configuration.isPressed || isHovering) ? Theme.hover : Theme.raised, in: .capsule)
             .overlay(Capsule(style: .circular).strokeBorder(Theme.line))
@@ -281,6 +285,7 @@ struct CheckStyle: ToggleStyle {
 struct PageSwitch: View {
     let pages: [(title: String, count: Int, isNews: Bool)]
     let selected: Int
+    var side: CGFloat = 12
     let choose: (Int) -> Void
     @Environment(\.accent) private var accent
     var body: some View {
@@ -291,8 +296,8 @@ struct PageSwitch: View {
                         Text(page.title).foregroundStyle(i == selected ? Theme.ink : Theme.ink2)
                         if page.count > 0 { Text(page.count, format: .number).monospacedDigit().foregroundStyle(page.isNews ? accent.color : Theme.ink3) }
                     }
-                    .font(.system(size: 12.5, weight: i == selected ? .semibold : .medium))
-                    .padding(.horizontal, 12).frame(height: 26)
+                    .font(.system(size: 12.5, weight: i == selected ? .semibold : .medium)).lineLimit(1).fixedSize()
+                    .padding(.horizontal, side).frame(height: 26)
                     .background(i == selected ? Theme.raised : .clear, in: .capsule)
                     .overlay(Capsule(style: .circular).strokeBorder(i == selected ? Theme.line : .clear))
                     .contentShape(.capsule)
