@@ -145,7 +145,7 @@ extension Drive {
         await hands.stroke("f", code: 3, .command)
         expect(prefs.shortcuts == keys && model.recordingShortcut == nil, "⌘F is no shortcut for every app", prefs.shortcuts["capture"]?.label ?? "nil")
         await eventually("it leads to the search, as always") { panel.firstResponder is NSTextView }
-        for (key, code) in [("a", 0), ("c", 8), ("z", 6), ("1", 18)] as [(String, UInt16)] {
+        for (key, code) in [("a", 0), ("c", 8), ("z", 6), ("1", 18), ("&", 18)] as [(String, UInt16)] {
             await write("hotkey")
             await hands.click("⌃⌥⌘N", role: "AXButton")
             await hands.stroke(key, code: code, .command)

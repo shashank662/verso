@@ -11,7 +11,7 @@ public struct WordSearch: Sendable {
     public init(_ things: [[String]]) { self.things = things.map { $0.map { let words = Self.split($0); return (words + Self.joined(words)).map(Word.init) } } }
 
     /// Said in passing, as in "turn off the sound". They count only when nothing else was typed.
-    private static let passing: Set<String> = ["a", "an", "and", "can", "change", "disable", "do", "dont", "enable", "for", "hide", "how", "i", "in", "is", "it", "make", "me", "my", "not", "of", "off", "on", "or", "set", "show", "stop", "the", "to", "turn", "with"]
+    private static let passing: Set<String> = ["a", "an", "and", "can", "change", "disable", "do", "dont", "enable", "for", "hide", "how", "i", "in", "is", "it", "make", "me", "my", "not", "of", "off", "on", "or", "set", "setup", "show", "stop", "the", "to", "turn", "with"]
 
     /// "don’t" is one word, however its sign is typed.
     private static func split(_ text: String) -> [String] { People.words(text.replacing("’", with: "").replacing("'", with: "")) }

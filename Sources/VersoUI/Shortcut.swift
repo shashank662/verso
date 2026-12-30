@@ -165,7 +165,9 @@ extension AppModel {
                     settingsFocus += 1
                     return nil
                 }
-                if letters.contains(where: { $0.count == 1 && "acfhmnqvwxz,0123456789".contains($0) }) { stopRecordingShortcut(); return event }
+                // French digits need Shift, but their keys are the same.
+                let isDigit = [18, 19, 20, 21, 22, 23, 25, 26, 28, 29].contains(event.keyCode)
+                if isDigit || letters.contains(where: { $0.count == 1 && "acfhmnqvwxz,0123456789".contains($0) }) { stopRecordingShortcut(); return event }
             }
             if event.keyCode == UInt16(kVK_Escape) { stopRecordingShortcut(); return nil }
             guard let pressed = Shortcut(event) else { shortcutHint = "Include Control (⌃) or Command (⌘)."; return nil }
