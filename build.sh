@@ -216,7 +216,7 @@ makeDisk() {
     quietly hdiutil create -volname Verso -fs HFS+ -format UDZO -srcfolder "$disk" "$room/$image"
     quietly hdiutil verify "$room/$image"
     mv -- "$room/$image" "build/$image"
-    print -r -- "Built build/$image ($(du -sh "build/$image" | cut -f 1 | tr -d ' '))."
+    print -r -- "Built build/$image, version $(plutil -extract CFBundleShortVersionString raw Support/Info.plist) ($(du -sh "build/$image" | cut -f 1 | tr -d ' '))."
 }
 
 build() {

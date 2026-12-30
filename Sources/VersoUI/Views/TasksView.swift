@@ -286,15 +286,11 @@ struct BoardEditor: View {
             Text("Project").font(Theme.smallStrong).foregroundStyle(Theme.ink2)
             box { AutosavingText(key: "project-\(project.id)", prompt: "Name", value: project.name, model: model, lines: 1...1) { store.renameProject(project.id, name: $0) } }
             Text("Columns").font(Theme.smallStrong).foregroundStyle(Theme.ink2).padding(.top, 6)
-            ForEach(Array(columns.enumerated()), id: \.element.id) { i, column in
-                HStack(spacing: 2) {
-                    box { AutosavingText(key: "column-\(column.id)", prompt: "Name", value: column.name, model: model, lines: 1...1) { store.renameColumn(column.id, name: $0) } }
-                    IconButton(symbol: "arrow.up", name: "Move left", size: 22) { if RowClick.accepts() { store.moveColumn(column.id, by: -1) } }.disabled(i == 0)
-                    IconButton(symbol: "arrow.down", name: "Move right", size: 22) { if RowClick.accepts() { store.moveColumn(column.id, by: 1) } }.disabled(i == columns.count - 1)
-                    IconButton(symbol: "minus.circle", name: column.isDone ? "The finished column can’t be removed" : "Remove. Its tasks move to the first column.", size: 22) { if RowClick.accepts() { store.deleteColumn(column.id) } }
-                        .disabled(column.isDone || columns.count { !$0.isDone } < 2)
-                }
+            // More than eight would be too tall for a small display.
+            ScrollView {
+                VStack(spacing: 8) { ForEach(columns) { row($0, of: columns) } }
             }
+            .frame(height: CGFloat(min(columns.count, 8)) * 38 - 8).scrollBounceBehavior(.basedOnSize)
             box { Field("Add a column", text: $newColumn).textFieldStyle(.plain).onSubmit { if store.addColumn(to: project.id, name: newColumn) { newColumn = "" } } }
             if store.projects.count > 1 {
                 Divider().padding(.vertical, 4)
@@ -313,6 +309,17 @@ struct BoardEditor: View {
             }
         }
         .padding(16).frame(width: 320)
+    }
+
+    private func row(_ column: BoardColumn, of columns: [BoardColumn]) -> some View {
+        let store = model.store
+        return HStack(spacing: 2) {
+            box { AutosavingText(key: "column-\(column.id)", prompt: "Name", value: column.name, model: model, lines: 1...1) { store.renameColumn(column.id, name: $0) } }
+            IconButton(symbol: "arrow.up", name: "Move left", size: 22) { if RowClick.accepts() { store.moveColumn(column.id, by: -1) } }.disabled(column.id == columns.first?.id)
+            IconButton(symbol: "arrow.down", name: "Move right", size: 22) { if RowClick.accepts() { store.moveColumn(column.id, by: 1) } }.disabled(column.id == columns.last?.id)
+            IconButton(symbol: "minus.circle", name: column.isDone ? "The finished column can’t be removed" : "Remove. Its tasks move to the first column.", size: 22) { if RowClick.accepts() { store.deleteColumn(column.id) } }
+                .disabled(column.isDone || columns.count { !$0.isDone } < 2)
+        }
     }
 
     private func box(@ViewBuilder _ content: () -> some View) -> some View {

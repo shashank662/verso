@@ -158,7 +158,7 @@ enum SettingsList {
                   words: "show in finder files folder database where location privacy private"),
             .init("Encrypt my data", note: "Other programs can’t read Verso’s files then. Asks for Touch ID or your password each time it starts.",
                   words: "encryption password lock protect secure security fingerprint recovery code private privacy vault"),
-            .init("Version", words: "quit exit close number about update build"),
+            .init("Version", words: "quit exit close number about new newer newest latest update updates upgrade release download check build"),
         ]),
     ]
 

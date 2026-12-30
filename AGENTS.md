@@ -60,7 +60,7 @@ GitHub is no place to try things out. When a run fails, find the cause here, loo
 
 - **Compact, on the sidelines, never distracting.** Verso floats over somebody's work. Nothing large, nothing that repeats, no animation over 3.4 seconds. Check every layout in the smallest window, 440 × 380.
 - Every feature can be switched off (`Feature.swift`). Off means no tab, no shortcut and no work in the background, and its data stays.
-- Nothing leaves the Mac unless the user has set it up. Tokens live in the Keychain and never in the database, a log or an argument.
+- Nothing leaves the Mac unless the user has set it up. The one exception is `UpdateDesk`, which asks GitHub for the latest version and says nothing about anybody. Tokens live in the Keychain and never in the database, a log or an argument.
 - What was typed is never lost: say so when something could not be saved, and keep the words where they are.
 - When nothing happens, nothing runs. Animations are handed to Core Animation in one piece, and no timer ticks without a reason.
 - What people have on disk has shipped. Never edit an old migration: add a new one at the end, and test it from the version before. `verso.sqlite` has its list in `Schema.swift`. The clipboard's `clips.sqlite` has its own steps and its own version limit in `ClipArchive.database` (`Clips.swift`).

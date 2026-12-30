@@ -9,13 +9,17 @@ public struct Release: Hashable, Sendable {
     public var page: URL { URL(string: "https://github.com/shashank662/verso/releases/tag/v\(number)")! }
     static let address = "https://api.github.com/repos/shashank662/verso/releases/latest"
 
+    /// Somebody else has answered, such as the sign-in page of a hotel or a company, or GitHub asks for patience.
+    public struct NoAnswer: Error { public var wait: TimeInterval? }
+
     /// nil when it isn't newer, or there is nothing to download yet.
-    init?(_ answer: Data, after installed: String) {
+    init?(_ answer: Data, after installed: String) throws {
         struct Answer: Decodable {
             struct Asset: Decodable { var name: String }
             var tag_name: String, draft: Bool, prerelease: Bool, assets: [Asset]
         }
-        guard let answer = try? JSONDecoder().decode(Answer.self, from: answer), !answer.draft, !answer.prerelease,
+        guard let answer = try? JSONDecoder().decode(Answer.self, from: answer) else { throw NoAnswer() }
+        guard !answer.draft, !answer.prerelease,
               answer.assets.contains(where: { $0.name.hasSuffix(".dmg") }), answer.tag_name.hasPrefix("v") else { return nil }
         let number = String(answer.tag_name.dropFirst())
         guard let new = Self.parts(number), let old = Self.parts(installed), old.lexicographicallyPrecedes(new) else { return nil }
@@ -34,7 +38,9 @@ public struct Release: Hashable, Sendable {
     /// Asks once. GitHub learns nothing but that somebody has asked.
     public static func newer(than installed: String, from fetcher: Fetcher = Fetcher()) async throws -> Release? {
         let reply = try await fetcher.get(address, headers: ["Accept": "application/vnd.github+json"])
-        guard reply.status == 200 else { throw FetchFailure.failed("GitHub answered with \(reply.status)") }
-        return Release(reply.body, after: installed)
+        // Nothing has been published yet.
+        if reply.status == 404 { return nil }
+        guard reply.status == 200 else { throw NoAnswer(wait: reply.retryAfter) }
+        return try Release(reply.body, after: installed)
     }
 }

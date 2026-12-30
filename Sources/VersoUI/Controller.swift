@@ -824,6 +824,7 @@ public final class Controller {
         tellLockScreen()
         if !isCareful, prefs.isOn(.watch) { model.pins?.wake() }
         model.ask.sessions.wake()
+        model.updates.wake()
         if !isCareful { model.ask.sessions.lookDaily() }
         phone.wake()    // before anything that came due in the meantime
         lookAtClock()
@@ -841,6 +842,7 @@ public final class Controller {
         unlockedAt = .distantPast
         isSleeping = true
         model.ask.sessions.sleep()
+        model.updates.sleep()
         clipboard.close()
         closeDoing()
         model.flush()
@@ -1730,6 +1732,8 @@ public final class Controller {
 
     /// Nothing is loaded or replaced without somebody: the page says how.
     private func offer(_ release: Release) {
+        // It is waiting for an answer already. A new note would be said, and shown on the lock screen, all over again.
+        if notes.contains(where: { $0.release == release.number }) { return }
         notes.removeAll { $0.release != nil }
         say(SpeechNote(title: "Verso \(release.number) is here", text: "A new stable version. What you wrote down stays as it is.", mood: .good, choices: [
             .init(title: "Download", isMain: true) { [weak self] in self?.model.visit(release.page) },

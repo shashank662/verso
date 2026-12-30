@@ -11,8 +11,9 @@ final class UpdateDesk {
         return try await Release.newer(than: installed)
     }
     @ObservationIgnored var tell: (Release) -> Void = { _ in }
-    /// Not in the first moment, when the network may not be there yet. After the last one it is tomorrow's turn, or the next wake's.
-    @ObservationIgnored var waits: [Duration] = [.seconds(20), .seconds(120), .seconds(900)]
+    /// In seconds. Not in the first moment, when the network may not be there yet. The last one goes on until there is an answer.
+    @ObservationIgnored var waits = [20.0, 120, 900, 3600]
+    @ObservationIgnored private var isAsleep = false
     @ObservationIgnored private let store: Store
     @ObservationIgnored private var lookedOn: Date?
     @ObservationIgnored private var looking: Task<Void, Never>?
@@ -21,10 +22,12 @@ final class UpdateDesk {
 
     func lookDaily(now: Date = .now) {
         let day = store.calendar.startOfDay(for: now)
-        guard looking == nil, lookedOn != day else { return }
+        guard !isAsleep, looking == nil, lookedOn != day else { return }
         looking = Task { [weak self, waits] in
-            for wait in waits {
-                try? await Task.sleep(for: wait)
+            var tries = 0, pause = waits.first ?? 0
+            while !Task.isCancelled {
+                // To the second doesn't matter, so macOS may do it together with something else.
+                try? await Task.sleep(for: .seconds(pause), tolerance: .seconds(pause / 10))
                 guard let self, !Task.isCancelled else { return }
                 do {
                     let found = try await find()
@@ -32,13 +35,20 @@ final class UpdateDesk {
                     (newer, lookedOn) = (found, day)
                     if let found, !isPutOff(found) { tell(found) }
                     break
-                } catch {}
+                } catch {
+                    tries += 1
+                    pause = max(waits[min(tries, waits.count - 1)], min((error as? Release.NoAnswer)?.wait ?? 0, 86_400))
+                }
             }
-            self?.looking = nil
+            if !Task.isCancelled { self?.looking = nil }
         }
     }
 
     func stop() { looking?.cancel(); looking = nil }
+
+    /// Midnight also comes with the lid closed.
+    func sleep() { isAsleep = true; stop() }
+    func wake() { isAsleep = false; lookDaily() }
 
     // MARK: Later
 

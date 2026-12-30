@@ -5,19 +5,22 @@ import AppKit
 extension Drive {
     /// A new stable version is offered once, and again after a week.
     static func updating() async throws {
-        func release(_ number: String) -> Release? { Release(Data(#"{"tag_name": "v\#(number)", "draft": false, "prerelease": false, "assets": [{"name": "Verso.dmg"}]}"#.utf8), after: "2.0") }
+        func release(_ number: String) throws -> Release? { try Release(Data(#"{"tag_name": "v\#(number)", "draft": false, "prerelease": false, "assets": [{"name": "Verso.dmg"}]}"#.utf8), after: "2.0") }
         let controller = try await makeController(demo: false), model = controller.model, desk = model.updates
         defer { finish(controller) }
         controller.prefs.usesBubble = true
         var asked = 0, isOnline = false, newest = "3.0", visited: [String] = []
         model.browse = { visited.append($0.absoluteString) }
-        desk.waits = [.milliseconds(20), .milliseconds(20), .milliseconds(20)]
-        desk.find = { asked += 1; if !isOnline { throw CheckProblem("offline") }; return release(newest) }
+        desk.waits = [0.02, 0.02, 0.02, 60]
+        desk.find = { asked += 1; if !isOnline { throw CheckProblem("offline") }; return try release(newest) }
         controller.start()
         await eventually("it asks three times without a network") { asked == 3 }
         await pause(150)
         expect(asked == 3 && controller.notes.isEmpty && desk.newer == nil, "and then keeps quiet about it")
         isOnline = true
+        controller.sleep()
+        desk.lookDaily(); await pause(100)
+        expect(asked == 3, "nobody asks behind a closed lid")
         controller.wake()
         await eventually("the next time it finds one") { controller.notes.contains { $0.title == "Verso 3.0 is here" } }
         controller.wake(); await pause(200)
@@ -35,8 +38,9 @@ extension Drive {
         newest = "4.0"
         await look(in: 2)
         expect(controller.notes.map(\.title) == ["Verso 4.0 is here"], "but an even newer one is news")
+        let waiting = controller.notes.first?.id
         await look(in: 3)
-        expect(controller.notes.count == 1, "which waits for an answer without piling up")
+        expect(controller.notes.map(\.id) == [waiting], "which waits for an answer, and isn’t said again")
         await pause(300)
         await Hands(window: bubble).click("Download", role: kAXButtonRole as String)
         await eventually("Download opens its page") { visited == ["https://github.com/shashank662/verso/releases/tag/v4.0"] && controller.notes.isEmpty }
