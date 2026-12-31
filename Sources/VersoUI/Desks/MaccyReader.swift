@@ -236,7 +236,7 @@ actor MaccyReader {
         guard !types.isEmpty, types.count <= 1024, !types.contains(where: { $0.1.rawValue.isEmpty }) else { return .unreadable }
         let names = Set(types.map { $0.1 })
         guard names.count <= 256 else { return .unreadable }
-        guard PasteReader.safe(names.filter { $0 != PasteReader.marker }, remote: options.remote == true) else { return .excluded }
+        guard PasteReader.safe(names.filter { $0 != PasteReader.marker }, remote: options.keepsPhoneCopies) else { return .excluded }
         var values: [NSPasteboard.PasteboardType: [Data]] = [:]
         var remaining = Copied.tiffLimit + Copied.pictureLimit + 2 * Copied.textLimit
         var declared: String?

@@ -60,9 +60,20 @@ private struct ChatList: View {
         let desk = model.ask
         VStack(spacing: 0) {
             Composer(prompt: "Ask \(desk.current.title)…", text: desk.draft(), focusRequest: model.focusRequest, submit: send) {
+                if desk.writer != nil { PromptButton(model: model, request: desk.drafts[0] ?? "") { _ in } }
                 IconButton(symbol: "arrow.up.circle.fill", name: "Ask", tint: model.accent.color, size: 28, action: send)
             }
             .padding(.horizontal, Theme.gutter).padding(.bottom, 8)
+            if desk.prompts.isShown {
+                AssistantChips(model: model).padding(.horizontal, Theme.gutter).padding(.bottom, 8)
+                PromptCard(model: model)
+            } else { lists }
+        }
+    }
+
+    @ViewBuilder private var lists: some View {
+        let desk = model.ask
+        VStack(spacing: 0) {
             if desk.offersSessions { PlaceSwitch(model: model).padding(.horizontal, Theme.gutter).padding(.bottom, 8) }
             if desk.offersSessions, desk.sessions.isShown { SessionList(model: model, desk: desk.sessions) } else { chats }
         }

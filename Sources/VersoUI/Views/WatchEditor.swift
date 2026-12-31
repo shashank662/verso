@@ -24,7 +24,7 @@ struct WatchEditor: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 BackButton { model.cancelWatch() }
-                Image(systemName: draft.kind.symbol).foregroundStyle(model.accent.color).padding(.leading, -6)
+                Symbol(draft.kind.symbol).foregroundStyle(model.accent.color).padding(.leading, -6)
                 Text(draft.kind.title).font(Theme.title)
                 Spacer()
             }

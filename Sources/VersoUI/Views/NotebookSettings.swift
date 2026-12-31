@@ -51,7 +51,7 @@ struct NotebookSettings: View {
             }
         }
         SettingRow(title: "Copies from my iPhone") {
-            Toggle("Copies from my iPhone", isOn: Binding(get: { desk.options.remote == true }, set: { value in
+            Toggle("Copies from my iPhone", isOn: Binding(get: { desk.options.keepsPhoneCopies }, set: { value in
                 desk.change { $0.remote = value }
             })).labelsHidden().toggleStyle(SwitchStyle())
         }

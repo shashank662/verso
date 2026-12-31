@@ -141,7 +141,7 @@ final class NotebookDeskTests {
 
     @Test func optionsAndPauseSurviveRestart() async throws {
         #expect(!desk.options.enabled && desk.options.readsPictures && desk.options.limits == Clips.Limits())
-        #expect(desk.watch.timer == nil && desk.options.ids == ["com.apple.passwords", "com.apple.keychainaccess"])
+        #expect(desk.watch.timer == nil && desk.options.ids.isEmpty && desk.options.keepsPhoneCopies)
         desk.change { $0.enabled = true; $0.days = 0; $0.count = 50; $0.readsPictures = false }
         desk.exclude("Test.Writer", name: "Writer")
         let now = Date.now
@@ -169,7 +169,7 @@ final class NotebookDeskTests {
         #expect(!NotebookDesk(store, board: board).options.enabled)
     }
 
-    @Test func excludeKeysFromTheWatchButLeaveHandwrittenPinsAlone() async throws {
+    @Test func keysAreKeptLikeAnyOtherCopy() async throws {
         let text = "example ghp_" + String(repeating: "X", count: 36)
         desk.change { $0.enabled = true }
         board.clearContents()
@@ -178,8 +178,8 @@ final class NotebookDeskTests {
         await desk.watch.pending?.value
         await desk.saving?.value
         let clips = try #require(desk.clips)
-        #expect(try await clips.list().isEmpty)
-        #expect(try await store.searchNotebook("example", clips: clips).hits.isEmpty)
+        #expect(try await clips.list().map(\.text) == [text])
+        #expect(try await store.searchNotebook("example", clips: clips).hits.count == 1)
         let pin = try store.addBlock(to: nil, body: text)
         #expect(try store.block(pin)?.body == text)
     }
@@ -564,7 +564,7 @@ final class NotebookDeskTests {
         item.setString("", forType: .init("org.nspasteboard.ConcealedType"))
         board.clearContents()
         board.writeObjects([item])
-        #expect(await desk.watch.picture(excluding: []) == nil)
+        #expect(await desk.watch.picture(excluding: [])?.picture == data, "a picture marked as private is a picture too")
         let url = home.root.appending(path: "a.png")
         try data.write(to: url)
         #expect(await NotebookDesk.decode(url)?.width == 120)
@@ -631,7 +631,7 @@ extension NotebookDeskTests {
         store.set("notebook.options", #"{"enabled":true,"readsPictures":false,"days":30,"count":500,"excluded":{"test.app":"Writer"}}"#)
         let other = NotebookDesk(store, board: board)
         #expect(other.options.enabled && other.options.days == 30 && other.options.ids.contains("test.app"))
-        #expect(other.options.pasteRightAway && other.options.remote != true)
+        #expect(other.options.pasteRightAway && other.options.remote == nil && other.options.keepsPhoneCopies)
         store.set("shortcuts", "{}")
         let prefs = Preferences(store: store)
         #expect(prefs.shortcuts["clipboard"] == Shortcut.standard["clipboard"] && prefs.shortcuts["voice"] == nil)

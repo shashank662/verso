@@ -257,11 +257,13 @@ public final class AppModel {
             savedCaptures = saved.savedCaptures ?? [:]
             events.line = saved.event ?? ""
             (noteDrafts, stepDrafts, ask.drafts) = (saved.notes, saved.steps, saved.questions)
+            ask.prompts.restore(saved.prompt)
         }
         // What somebody put first is what they want to see first.
         tab = tabs.first ?? .ideas
         notebook.model = self
         ask.draftChanged = { [weak self] in self?.saveDraftsSoon() }
+        ask.prompts.changed = { [weak self] in self?.saveDraftsSoon() }
         events.draftChanged = { [weak self] in self?.saveDraftsSoon() }
         ask.retrying = { [weak phone] in phone?.retrying($0) }
         ask.isWatched = { [weak self] in self.map { $0.isOpen && $0.tab == .ask && !$0.showsSettings && !$0.isSearching } ?? false }
@@ -301,6 +303,8 @@ public final class AppModel {
         let kind: CaptureKind
         let savedCaptures: [String: String]?
         let notes, steps, questions: [Int: String]
+        /// What a prompt was made from, and the prompt.
+        let prompt: [String]?
     }
 
     /// After a crash, what was sent must not be waiting to be sent again.
@@ -325,7 +329,7 @@ public final class AppModel {
         draftTimer = nil
         let notes = noteDrafts.filter { !$0.value.isEmpty }, steps = stepDrafts.filter { !$0.value.isEmpty }, questions = ask.drafts.filter { !$0.value.isEmpty }
         if ideaDraft.isEmpty, issueDraft.isEmpty, reminderDraft.isEmpty, captureDraft.isEmpty, savedCaptures.isEmpty, events.line.isEmpty,
-           notes.isEmpty, steps.isEmpty, questions.isEmpty {
+           notes.isEmpty, steps.isEmpty, questions.isEmpty, ask.prompts.saved == nil {
             return store.setting("drafts") == nil || store.setTogether([("drafts", nil)])
         }
         // Keep oversized pastes in their fields, out of startup and the daily backups.
@@ -340,7 +344,7 @@ public final class AppModel {
         }
         let drafts = Drafts(idea: draft(ideaDraft), issue: draft(issueDraft), reminder: draft(reminderDraft), capture: draft(captureDraft),
                             event: draft(events.line), kind: captureKind, savedCaptures: savedCaptures.mapValues(draft),
-                            notes: notes.mapValues(draft), steps: steps.mapValues(draft), questions: questions.mapValues(draft))
+                            notes: notes.mapValues(draft), steps: steps.mapValues(draft), questions: questions.mapValues(draft), prompt: ask.prompts.saved?.map(draft))
         do {
             let text = String(decoding: try JSONEncoder().encode(drafts), as: UTF8.self)
             return store.setTogether([("drafts", text)]) && fits
@@ -417,7 +421,7 @@ public final class AppModel {
             let pages: [WatchPage] = [.list, .alerts] + (prefs.watchesMac ? [.mac] : [])
             return (pages.map { page in { [weak self] in self?.watchPage = page } }, pages.firstIndex(of: watchPage) ?? 0)
         case .ask:
-            guard ask.open == nil, ask.offersSessions else { return nil }
+            guard ask.open == nil, ask.offersSessions, !ask.prompts.isShown else { return nil }
             return ([false, true].map { shown in { [ask] in ask.sessions.isShown = shown } }, ask.sessions.isShown ? 1 : 0)
         default: return nil
         }
@@ -716,7 +720,7 @@ public final class AppModel {
         notebook.put(text)
     }
 
-    /// Clipboard managers leave it out, and so does Verso’s own. After three minutes it is gone, or when Verso quits.
+    /// Other clipboard managers leave it out. After three minutes it can’t be pasted any more, or when Verso quits, except from Verso’s list.
     func copyPrivately(_ text: String, for time: Duration = .seconds(180)) {
         let count = notebook.board.putPrivately(text)
         privateCopy = count

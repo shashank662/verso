@@ -309,6 +309,7 @@ public final class Controller {
         icon.makeMenu = { [weak self] in self?.resumeIfNeeded(); self?.lockScreen.check(); return self?.menu() ?? NSMenu() }
 
         model.ask.answered = { [weak self] in self?.tell($1, in: $0) }
+        model.ask.prompts.finished = { [weak self] in self?.tellAboutPrompt(before: $0) }
         model.backups.signInsCame = { [weak self] in self?.tellAboutSignIns($0) }
         model.actions = AppActions(
             // Only automatic retries should be quiet. A second press deserves a fresh answer.
@@ -640,6 +641,7 @@ public final class Controller {
         observe({ [$0.voice.state] }) { $0.updatePill() }
         observe({ [$0.model.waiting] }) { $0.iconWindow.icon.setBadge($0.model.waiting) }
         iconWindow.icon.setBadge(model.waiting)
+        observe({ [$0.model.ask.prompts.isWriting] }) { $0.iconWindow.icon.isMagic = $0.model.ask.prompts.isWriting }
         // The panel shows problems itself.
         observe({ [$0.store.problemVersion] }) { if $0.panel?.isOpen != true { $0.sayProblem() } }
     }
@@ -1964,6 +1966,22 @@ public final class Controller {
         wardrobe.perform([], else: nil, telling: true)
         say(note)
         tellPhone(.init(answer: answer.id))
+        chime("Pop")
+    }
+
+    /// A prompt is ready, or won't come.
+    private func tellAboutPrompt(before: String) {
+        guard prefs.isOn(.ask) else { return }
+        let prompts = model.ask.prompts
+        // It has taken the place of one that somebody may have worked on.
+        if prompts.problem == nil, !before.isEmpty, before != prompts.text { model.say("New prompt") { prompts.text = before } }
+        guard !(model.ask.isWatched() && model.ask.open == nil) else { return }
+        var note = SpeechNote(title: prompts.problem == nil ? "Your prompt is ready" : "No prompt this time", text: prompts.problem ?? WatchJudge.clip(prompts.text.split(whereSeparator: \.isNewline).joined(separator: "\n"), to: 200),
+                              mood: prompts.problem == nil ? nil : .warn, lasts: 20, sign: "sparkles")
+        note.choices = [.init(title: "Show", isMain: prompts.problem != nil) { [weak self] in self?.model.ask.show(nil); self?.showPanel(.ask) }]
+        if prompts.problem == nil { note.choices.insert(.init(title: "Copy", isMain: true) { [weak self] in self?.model.copyPrompt() }, at: 0) }
+        wardrobe.perform([], else: nil, telling: true)
+        say(note)
         chime("Pop")
     }
 

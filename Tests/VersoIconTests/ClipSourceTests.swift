@@ -81,14 +81,14 @@ import Testing
         try Data(#"{"alfredsnippet":{"snippet":"Thank you very much","uid":"ABC","name":"Thanks","keyword":"ty"}}"#.utf8).write(to: snippet)
         try Data("not a snippet".utf8).write(to: snippet.deletingLastPathComponent().appending(path: "broken.json"))
         let message = try await run(.alfred)
-        #expect(message.hasPrefix("Brought over 3 copies and 1 pin.") && message.contains("3 unreadable") && message.contains("1 private or excluded"), "\(message)")
+        #expect(message.hasPrefix("Brought over 4 copies and 1 pin.") && message.contains("3 unreadable") && !message.contains("private"), "\(message)")
         #expect(!message.contains("letter"))
         let list = try await clips.list()
         #expect(list.first { $0.text == "Hello from Alfred" }?.bundleID == "com.apple.TextEdit")
         #expect(list.contains { $0.kind == .image } && list.contains { $0.fileCount == 2 })
         let pin = try #require(pins().first)
         #expect(pin.body == "Thank you very much" && pin.pinName == "Thanks" && pin.pinKey.isEmpty)
-        #expect(try await run(.alfred).contains("4 already here"))
+        #expect(try await run(.alfred).contains("5 already here"))
         db.close()
     }
 
@@ -122,8 +122,8 @@ import Testing
         try add("old", [("NSStringPboardType", Data("An old name".utf8))])
         try add("secret", [("public.utf8-plain-text", Data("hidden".utf8)), ("org.nspasteboard.ConcealedType", Data())])
         let message = try await run(.clipy)
-        #expect(message.hasPrefix("Brought over 2 copies and 2 pins.") && message.contains("1 private or excluded"), "\(message)")
-        #expect(try await copies() == ["An old name", "Copied in Clipy"])
+        #expect(message.hasPrefix("Brought over 3 copies and 2 pins.") && !message.contains("private"), "\(message)")
+        #expect(try await copies() == ["An old name", "Copied in Clipy", "hidden"])
         #expect(Set(try pins().map(\.pinName)) == ["First", "Second"])
         #expect(try #require(await clips.list().first).createdAt.timeIntervalSince(now) == 0)
         db.close()
@@ -239,7 +239,7 @@ import Testing
 
     /// Its identifier can’t be looked up any more, but its name is still in the path.
     @Test func anExcludedAppThatIsGoneStaysExcluded() async throws {
-        desk.change { $0.excluded["com.agilebits.onepassword7"] = "1Password 7" }
+        desk.change { $0.excluded = ["com.agilebits.onepassword7": "1Password 7", "com.apple.keychainaccess": "Keychain Access"] }
         func entry(_ text: String, _ app: String) -> [String: Any] { ["Contents": text, "Type": "NSStringPboardType", "AppBundleURL": app, "Timestamp": Int(now.timeIntervalSince1970)] }
         let store: [String: Any] = ["jcList": [entry("one", "/Applications/1Password 7.app"), entry("two", "file:///Applications/Old/1Password.app/"), entry("three", "/Nowhere/Keychain Access.app"),
                                                entry("fine", "/Applications/Gone Editor.app")]]

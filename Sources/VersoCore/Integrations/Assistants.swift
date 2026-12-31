@@ -67,6 +67,13 @@ public enum Assistant: String, CaseIterable, Codable, Identifiable, Sendable {
     }
 }
 
+/// Which Claude answers. The command line tool has a default of its own, but that one changes without a word, and the largest models
+/// use up a plan much faster. The names stand for the latest of their kind.
+public enum ClaudeModel: String, CaseIterable, Sendable {
+    case haiku, sonnet, opus, fable
+    public var title: String { rawValue.capitalized }
+}
+
 public struct AssistantQuestion: Hashable, Sendable {
     public var assistant: Assistant
     public var text: String
@@ -85,6 +92,17 @@ public struct AssistantQuestion: Hashable, Sendable {
     public var answers: Asked?
     /// Earlier runs in this chat may have been asked the very same thing.
     public var known: Set<String> = []
+    /// It is asked to write a prompt, and not for an answer.
+    public var isForPrompt = false
+    /// Only for Claude, and always said.
+    public var model = ClaudeModel.opus
+
+    /// Asks for a prompt that says all of this. Never in T3 Code: a thread there would set to work.
+    public static func prompt(for request: String, by assistant: Assistant, model: ClaudeModel = .opus) -> AssistantQuestion {
+        var question = AssistantQuestion(assistant, PromptMaker.question(request))
+        (question.isForPrompt, question.model) = (true, model)
+        return question
+    }
 
     public init(_ assistant: Assistant, _ text: String, session: String = "", place: String = "", retold: String? = nil) { (self.assistant, self.text, self.session, self.place, self.retold) = (assistant, text, session, place, retold ?? text) }
 }
@@ -462,11 +480,12 @@ public final class AssistantTools: AssistantLine {
     /// The assistants may look things up on the web and nothing else: no files, no commands, none of the user's own extensions. A
     /// version that doesn't know one of these options refuses to start, and that is right: it is not asked with fewer of them.
     static func arguments(for question: AssistantQuestion, room: String) -> [String] {
-        let isNew = question.session.isEmpty
+        let isNew = question.session.isEmpty, manners = question.isForPrompt ? PromptMaker.manners : manners
         switch question.assistant {
         case .claude:
             let web = allowed.sorted().joined(separator: ",")
             let words = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--safe-mode", "--strict-mcp-config", "--disable-slash-commands",
+                         "--model", question.model.rawValue,
                          "--tools", web, "--allowedTools", web, "--append-system-prompt", manners]
             return isNew ? words : words + ["--resume", question.session]
         case .chatgpt:

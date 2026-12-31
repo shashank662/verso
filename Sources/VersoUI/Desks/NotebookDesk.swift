@@ -17,7 +17,10 @@ final class NotebookDesk {
         var patterns: [String]?
         var pasteRightAway: Bool { copyOnly != true }
         var actsOutPastes: Bool { quietPaste != true }
-        var excluded = ["com.apple.passwords": "Passwords", "com.apple.keychainaccess": "Keychain Access"]
+        /// Copies from the iPhone are copies too, unless somebody has switched them off.
+        var keepsPhoneCopies: Bool { remote != false }
+        /// Nothing is left out until somebody chooses an app. Older settings keep what they have.
+        var excluded: [String: String] = [:]
 
         var limits: Clips.Limits { .init(days: days == 0 ? nil : days, count: count) }
         var ids: Set<String> { Set(excluded.keys) }
@@ -132,13 +135,13 @@ final class NotebookDesk {
             guard (!next.enabled && options.enabled) || (!next.readsPictures && options.readsPictures)
                     || (next.pausedUntil ?? .distantPast) > (options.pausedUntil ?? .distantPast)
                     || next.ids.isStrictSuperset(of: options.ids)
-                    || next.patterns != options.patterns || options.remote == true && next.remote != true else { return }
+                    || next.patterns != options.patterns || options.keepsPhoneCopies && !next.keepsPhoneCopies else { return }
             model?.unsaved[key] = .init(text: value) { [store] in store.setTogether([(key, value)]) }
         }
         let limitsChanged = next.limits != options.limits
         let changedPatterns = next.patterns != options.patterns
         let resumeReading = next.readsPictures && (!options.readsPictures || changedPatterns)
-        if changedPatterns || next.ids != options.ids || next.remote != options.remote { maccy.stop() }
+        if changedPatterns || next.ids != options.ids || next.keepsPhoneCopies != options.keepsPhoneCopies { maccy.stop() }
         if changedPatterns { cancelReading() }
         let startCapture = next.enabled && !options.enabled
         options = next
@@ -152,7 +155,7 @@ final class NotebookDesk {
     private func configure() {
         guard running, clips != nil else { return }
         watch.set(enabled: options.enabled, pausedUntil: options.pausedUntil, excluding: options.ids,
-                  patterns: options.patterns ?? [], remote: options.remote == true)
+                  patterns: options.patterns ?? [], remote: options.keepsPhoneCopies)
     }
 
     func pause(now: Date = .now) { change { $0.pausedUntil = now + 3600 } }

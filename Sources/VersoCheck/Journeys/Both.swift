@@ -96,11 +96,46 @@ extension Drive {
         expect(twice.count == 1 && twice.first?.app == "Verso", "once, and it says where it is from", "\(twice.map(\.app))")
         model.copyPrivately("a-made-up-secret")
         await pause(1300)
-        expect(try await !clips.list().contains { $0.text == "a-made-up-secret" }, "but never a key or a token")
+        expect(await isListed("a-made-up-secret"), "also a key or a code")
+        expect(try await clips.list().first { $0.text == "a-made-up-secret" }?.app == "Verso", "which says where it is from")
         let pinned = try model.store.addBlock(to: nil, body: "A pin", pinned: true)
         try await model.notebook.copy(.item(.block(pinned)))
         await pause(1300)
         expect(try await !clips.list().contains { $0.text == "A pin" }, "nor a pin, which is in the list already")
+        // The clipboard stays open beside Verso, and shows what is copied there
+        controller.showPanel(.notebook); await pause(400)
+        controller.toggleClipboard()
+        await eventually("(beside the notebook)") { picker.open && picker.loaded == "" && !picker.rows.isEmpty }
+        func top() -> String? { picker.rows.first { !$0.pinned }?.title }
+        let marked = picker.current?.id, known = picker.rows.count
+        model.copy("Copied while it is open")
+        await eventually("a copy from Verso shows up at once") { top() == "Copied while it is open" }
+        expect(picker.rows.count == known + 1 && picker.current?.id == marked, "without a change of what is chosen")
+        if let index = picker.rows.firstIndex(where: { $0.title == "Copied while it is open" }) {
+            let now = Date.now
+            picker.clock = { now }
+            model.copy("And one more")
+            await eventually("(the rows make room)") { top() == "And one more" }
+            picker.click(index, picker.rows[index].id, []); picker.chooseWhenReady(2, [])
+            expect(picker.open && picker.action == nil, "a click or a number at that very moment chooses nothing by mistake")
+            picker.clock = { .now }
+        }
+        try await model.notebook.copy(.item(.block(words)))
+        await eventually("a block of a page too, and only once") { top() == "Copied from a page" && picker.rows.count { $0.title == "Copied from a page" } == 1 }
+        // ⌘C in one of Verso's fields, as the menu does it
+        NotificationCenter.default.post(name: NSMenu.willSendActionNotification, object: nil)
+        let field = NSTextView(); field.isRichText = true; field.string = "Selected in a field"; field.selectAll(nil)
+        board.clearContents()
+        expect(field.writeSelection(to: board, types: field.writablePasteboardTypes), "(⌘C)")
+        NotificationCenter.default.post(name: NSMenu.didSendActionNotification, object: nil)
+        await eventually("and what is copied with ⌘C") { top() == "Selected in a field" }
+        expect(try await clips.list().first { $0.text == "Selected in a field" }?.app == "Verso", "which says where it is from")
+        picker.query = "one more"
+        await eventually("(a search)") { picker.loaded == "one more" && !picker.rows.isEmpty }
+        model.copy("Yet one more thing")
+        await eventually("a search takes it in as well") { picker.rows.contains { $0.title == "Yet one more thing" } }
+        if let list = picker.panel { await Hands(window: list).escapeKey() }
+        expect(!picker.open && panel.isOpen, "(closed)")
         // Verso is open, but somebody works in another app
         model.isPinned = true
         controller.showPanel(.tasks); await pause(400)

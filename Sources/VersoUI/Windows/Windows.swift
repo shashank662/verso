@@ -38,6 +38,8 @@ class FloatingPanel: NSPanel {
         isReleasedWhenClosed = false
         isMovable = false
         animationBehavior = .none
+        // Another app is nearly always the active one, and then macOS would keep every tooltip to itself.
+        allowsToolTipsWhenApplicationIsInactive = true
     }
 
     // MARK: Where it shows

@@ -138,6 +138,8 @@ struct IconButton: View {
     var hoverTint: Color?
     var size: CGFloat = 26
     var hitPadding: CGFloat = 0
+    /// What the pointer is told, where the name alone doesn't explain it.
+    var help: String?
     let action: () -> Void
     @State private var isHovering = false
     @Environment(\.isEnabled) private var isEnabled
@@ -155,7 +157,7 @@ struct IconButton: View {
         .buttonStyle(.plain)
         .padding(-hitPadding)
         .onHover { isHovering = $0 }
-        .help(name)
+        .help(help ?? name)
         .accessibilityLabel(name)
     }
 }

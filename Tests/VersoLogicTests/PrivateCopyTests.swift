@@ -3,7 +3,8 @@ import Testing
 @testable import VersoCore
 
 struct PrivateCopyTests {
-    @Test func skipTheWholeCopy() {
+    /// Whatever it looks like, a copy is kept.
+    @Test func keysAndTokensAreKeptToo() {
         let fake = String(repeating: "X", count: 43)
         let prefixes: [String] = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "glrt-", "glptt-",
                         "gldt-", "glcbt-", "glagent-", "gloas-", "glwht-", "ntn_", "secret_", "xoxb-", "xoxp-", "sk-", "sk-proj-",
@@ -14,23 +15,19 @@ struct PrivateCopyTests {
                     "https://demo:madeup@example.invalid/path", "redis://:fake@host.invalid",
                     "-----BEGIN PGP PRIVATE KEY BLOCK-----"]
         for sample in samples {
-            #expect(Copied(text: sample) == nil)
-            #expect(Copied(text: "surrounding text\n\(sample)\nmore text") == nil)
+            #expect(Copied(text: sample)?.text == sample)
+            #expect(Copied(text: "surrounding text\n\(sample)\nmore text") != nil && !Copied.isPrivate(sample, patterns: []))
         }
-        #expect(Copied(text: "abcd efgh ijkl mnop") == nil && Copied(text: " abcd efgh ijkl mnop\n") == nil)
+        #expect(Copied(text: "abcd efgh ijkl mnop") != nil && Copied(text: " abcd efgh ijkl mnop\n") != nil)
     }
 
-    @Test func versoKnowsItsOwnRecoveryCode() {
+    /// Verso's own codes as well. Only an expression that somebody has added leaves something out.
+    @Test func recoveryCodesAreKeptUnlessSomebodySaysOtherwise() {
         let code = RecoveryCode.new().text
-        for copy in [code, "  " + code.lowercased() + "\n", code.replacingOccurrences(of: "-", with: " "), code.replacingOccurrences(of: "-", with: ""),
-                     "Verso recovery code: " + code, "Verso\n" + code + "\nKeep it safe.", code + "."] { #expect(Copied.isPrivate(copy, patterns: []), "\(copy)") }
-        // Words of four letters look like a part of it, and every editor has dashes of its own.
-        for lead in ["Verso code ", "This code ", "My Mac\ncode\n", "Verso Mac2 "] {
-            for _ in 0..<20 { #expect(Copied.isPrivate(lead + RecoveryCode.new().text + " keep it safe", patterns: []), "\(lead)") }
+        for copy in [code, "Verso recovery code: " + code, code.replacingOccurrences(of: "-", with: "")] {
+            #expect(Copied(text: copy)?.text == copy && !Copied.isPrivate(copy, patterns: []))
         }
-        for dash in ["–", " - ", "-\r\n", "\u{2010}", "\u{2011}", "\u{2212}"] { #expect(Copied.isPrivate(code.replacingOccurrences(of: "-", with: dash), patterns: []), "\(dash)") }
-        // Fifty-two letters, but words
-        #expect(!Copied.isPrivate("remind Peter to bring the red tickets for the meeting on Friday", patterns: []))
+        #expect(Copied.isPrivate(code, patterns: ["([A-Z0-9]{4}-){12}"]))
     }
 
     /// One in sixteen passes the code's own check by accident.

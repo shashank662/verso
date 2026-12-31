@@ -115,6 +115,7 @@ enum Drive {
             ("daysoff", daysOff),
             ("phone", phone),
             ("asking", asking),
+            ("prompts", prompts),
             ("threads", threads),
             ("sessions", sessions),
             ("shut", shut),

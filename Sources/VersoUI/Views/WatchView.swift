@@ -121,7 +121,7 @@ struct WatchHeader: View {
         Menu {
             ForEach(model.watchKinds) { kind in
                 Button { model.start(kind) } label: {
-                    Image(systemName: kind.symbol)
+                    if let mark = Logo.image(kind.symbol, side: 15) { Image(nsImage: mark) } else { Image(systemName: kind.symbol) }
                     if let forge = kind.forge, model.pinServer(for: forge) != nil { Text(forge.menuTitle) } else { Text(kind.title) }
                 }
             }
@@ -143,7 +143,7 @@ struct TemplateCard: View {
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 5) {
-                Image(systemName: kind.symbol).font(.system(size: 16, weight: .medium)).foregroundStyle(tint).frame(height: 22)
+                Symbol(kind.symbol, size: 16, weight: .medium).foregroundStyle(tint).frame(height: 22)
                 Text(kind.title).font(Theme.strong).foregroundStyle(Theme.ink)
                 Text(kind.example).font(Theme.small).foregroundStyle(Theme.ink2).lineLimit(2, reservesSpace: true).multilineTextAlignment(.leading)
             }
@@ -206,7 +206,7 @@ struct WatchRow: View {
     var body: some View {
         let status = status
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: watch.source.symbol).font(.system(size: 13, weight: .medium)).foregroundStyle(watch.paused ? Theme.ink3 : model.accent.color).frame(width: 20, height: 20)
+            Symbol(watch.source.symbol, size: 13, weight: .medium).foregroundStyle(watch.paused ? Theme.ink3 : model.accent.color).frame(width: 20, height: 20)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(watch.name).font(Theme.strong).lineLimit(1)

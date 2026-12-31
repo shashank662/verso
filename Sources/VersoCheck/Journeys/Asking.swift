@@ -1,3 +1,4 @@
+import Synchronization
 import AppKit
 @testable import VersoCore
 @testable import VersoUI
@@ -80,6 +81,18 @@ enum Asking {
         await AssistantTools(room: room).ask(.init(assistant, question, session: session, retold: "(told again) " + question)) { event in
             print("\((ContinuousClock.now - start).formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 2)))): \(event)".replacing("\n", with: "⏎"))
         }
+    }
+
+    /// The prompt that one of them really makes of a request.
+    static func prompt(_ name: String, _ request: String) async {
+        guard let assistant = Assistant(rawValue: name), assistant != .t3code else { return print("Choose claude, chatgpt or antigravity.") }
+        let room = FileManager.default.temporaryDirectory.appending(path: "verso-ask-\(UUID().uuidString)", directoryHint: .isDirectory), start = ContinuousClock.now
+        defer { try? FileManager.default.removeItem(at: room) }
+        let text = Mutex(""), end = Mutex("")
+        await AssistantTools(room: room).ask(.prompt(for: request, by: assistant)) { event in
+            switch event { case .text(let words): text.withLock { $0 = words }; case .failed(let problem): end.withLock { $0 = "failed: " + problem }; default: break }
+        }
+        print("\(end.withLock { $0 })\(PromptMaker.clean(text.withLock { $0 }))\n-- \(assistant.title), \((ContinuousClock.now - start).formatted(.units(allowed: [.seconds])))")
     }
 
     /// What there is in the real folders. Only counts and times, nothing of what is in them.

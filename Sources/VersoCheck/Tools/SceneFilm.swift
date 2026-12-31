@@ -58,6 +58,31 @@ enum SceneFilm {
         return frames
     }
 
+    /// The magic while a prompt is written, as pictures of one round.
+    static func magic(to folder: String) throws {
+        for (name, trick, size, tint) in [("wand", MagicView.Trick.wand, CGSize(width: 26, height: 26), Theme.accentLight), ("lines", .lines, CGSize(width: 380, height: 74), Theme.accentLight)] {
+            guard let page = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { continue }
+            page.setFillColor(.white); page.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+            guard let white = page.makeImage() else { continue }
+            let start = CACurrentMediaTime(), root = Magic.layer(.init(trick: trick, tint: tint, rest: .lightGray, isStill: false), size)
+            try pictures(of: root, size, over: white, from: start, name: name, to: folder)
+        }
+        guard let page = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        page.setFillColor(CGColor(srgbRed: 0.45, green: 0.6, blue: 0.7, alpha: 1)); page.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard let wallpaper = page.makeImage() else { return }
+        let start = CACurrentMediaTime(), root = CALayer(), stars = Magic.around(76, tint: Theme.accentDark, rim: .black, isStill: false), figure = MascotLayer(size: 76)
+        root.frame = CGRect(x: 0, y: 0, width: 100, height: 100)
+        for layer in [figure, stars] { layer.frame.origin = CGPoint(x: 12, y: 12); root.addSublayer(layer) }
+        try pictures(of: root, root.frame.size, over: wallpaper, from: start, name: "stars", to: folder)
+    }
+
+    private static func pictures(of root: CALayer, _ size: CGSize, over backdrop: CGImage, from start: CFTimeInterval, name: String, to folder: String) throws {
+        Magic.sharpen(root, scale)
+        for (i, frame) in try film(root, from: start, seconds: Magic.length, rate: 10, over: backdrop, size: size).enumerated() {
+            try NSBitmapImageRep(cgImage: frame).representation(using: .png, properties: [:])?.write(to: URL(filePath: folder + "/\(name)-\(String(format: "%02d", i)).png"))
+        }
+    }
+
     /// Something small enough to send to somebody.
     private static func video(_ frames: [(image: CGImage, seconds: Double)], to file: URL, rounds: Int = 2) async throws {
         guard let first = frames.first?.image else { return }
