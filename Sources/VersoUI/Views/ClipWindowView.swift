@@ -92,8 +92,8 @@ struct ClipWindowView: View {
                         let shortcut = index - picker.first + 1
                         let chosen = picker.selected == index
                         Button {
-                            guard RowClick.accepts(), picker.rows.indices.contains(index), picker.rows[index].id == row.id else { return }
-                            picker.choose(index, NSApp.currentEvent?.modifierFlags ?? [])
+                            guard RowClick.accepts() else { return }
+                            picker.click(index, row.id, NSApp.currentEvent?.modifierFlags ?? [])
                         } label: {
                             HStack(spacing: 9) {
                                 ClipIcon(desk: desk, row: row).font(words).frame(width: 20, height: 20)

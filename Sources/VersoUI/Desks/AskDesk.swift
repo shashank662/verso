@@ -10,6 +10,7 @@ final class AskDesk {
     @ObservationIgnored private let prefs: Preferences
     @ObservationIgnored private let line: any AssistantLine
     let sessions: SessionDesk
+    let prompts: PromptDesk
 
     /// Those that are on this Mac.
     private(set) var assistants: [Assistant] = []
@@ -63,6 +64,7 @@ final class AskDesk {
     init(store: Store, prefs: Preferences, line: any AssistantLine) {
         (self.store, self.prefs, self.line) = (store, prefs, line)
         sessions = SessionDesk(prefs: prefs, line: line)
+        prompts = PromptDesk(line: line)
         lookAround()
     }
 
@@ -195,7 +197,11 @@ final class AskDesk {
         return question
     }
 
-    private func ask(_ question: AssistantQuestion, _ answer: Int, _ chat: Int, _ run: String) { listen(to: answer, in: chat, run) { [line] in await line.ask(question, heard: $0) } }
+    private func ask(_ question: AssistantQuestion, _ answer: Int, _ chat: Int, _ run: String) {
+        var question = question
+        question.model = prefs.claudeModel
+        listen(to: answer, in: chat, run) { [line, question] in await line.ask(question, heard: $0) }
+    }
     private func follow(_ answer: Int, _ chat: Chat, _ run: String) { listen(to: answer, in: chat.id, run) { [line] in await line.follow(chat.session, run: run, heard: $0) } }
 
     /// Looks whether a question has arrived of which nothing was heard. Only if it certainly hasn't, it is asked again, and only if
@@ -452,6 +458,7 @@ final class AskDesk {
     func leave() {
         checkSignIns([])
         sessions.forget()
+        prompts.stop()
         looking?.cancel()
         stopReading()
         saveAgain()

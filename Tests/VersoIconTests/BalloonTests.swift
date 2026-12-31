@@ -66,8 +66,25 @@ struct BalloonTests {
         #expect(SpeechNote(title: "Failed", mood: .late, alerts: [1]).symbol == "exclamationmark" && SpeechNote(title: "Hm", mood: .warn, answer: 1).symbol == "exclamationmark" && SpeechNote(title: "Passed", mood: .good, alerts: [1]).symbol == "checkmark")
         #expect(SpeechNote(title: "Answered", answer: 1).symbol == "sparkles" && SpeechNote(title: "Logging out?", isWrapUp: true).symbol == Pose.leaving.symbol)
         for festival in Festival.allCases { let note = SpeechNote(title: "Happy day", festival: festival); #expect(note.symbol == festival.pose.symbol && note.tint != nil) }
-        // Every one of them exists on this Mac.
-        for name in Set(Pose.allCases.map(\.symbol) + ["bell", "gift", "calendar", "checkmark", "exclamationmark", "sparkles", "gearshape"]) { #expect(NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil, "\(name)") }
+        // Every one of them exists on this Mac, as a symbol or as one of the marks Verso brings along.
+        for name in Set(Pose.allCases.map(\.symbol) + ["bell", "gift", "calendar", "checkmark", "exclamationmark", "sparkles", "gearshape"]) { #expect(NSImage(systemSymbolName: name, accessibilityDescription: nil) != nil || Logo.image(name, side: 14) != nil, "\(name)") }
+    }
+
+    /// GitHub and GitLab have their own marks; on a balloon they are in its one colour. Everything else stays a symbol.
+    @Test func servicesShowTheirOwnMarks() throws {
+        #expect(WatchDraft.Kind.github.symbol == Logo.github && WatchDraft.Kind.gitlab.symbol == Logo.gitlab && Pose.gitlab.symbol == Logo.gitlab)
+        #expect(Logo.image("bell", side: 14) == nil)
+        for name in [Logo.github, Logo.gitlab] {
+            let plain = try #require(Logo.image(name, side: 15))
+            // GitLab keeps its oranges, GitHub takes the colour of the text.
+            #expect(plain.isTemplate == (name == Logo.github) && Logo.hasColours(name) == (name == Logo.gitlab) && plain.size == NSSize(width: 15, height: 15))
+            let tinted = try #require(Logo.image(name, side: 20, tint: .systemRed))
+            let data = try #require(tinted.tiffRepresentation), picture = try #require(NSBitmapImageRep(data: data))
+            var filled = 0, red = 0
+            for x in 0..<picture.pixelsWide { for y in 0..<picture.pixelsHigh { if let c = picture.colorAt(x: x, y: y), c.alphaComponent > 0.9 { filled += 1; if c.redComponent > 0.8 && c.greenComponent < 0.4 { red += 1 } } } }
+            // A mark, not a square and not nothing, and all of it in the tint.
+            #expect(filled > picture.pixelsWide * picture.pixelsHigh / 4 && filled < picture.pixelsWide * picture.pixelsHigh * 9 / 10 && red == filled, "\(name) \(filled) \(red)")
+        }
     }
 
     @Test func roomForFiveTitlesAndTheRest() {

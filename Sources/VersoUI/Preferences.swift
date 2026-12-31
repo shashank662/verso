@@ -317,6 +317,7 @@ public final class Preferences {
 
     /// The Ask tab, who was asked last, and the projects T3 Code can be asked about.
     var asksWhom: Assistant { didSet { store.set("ask.who", asksWhom.rawValue) } }
+    var claudeModel: ClaudeModel { didSet { store.set("ask.claude", claudeModel.rawValue) } }
     var askFolder: String { didSet { store.set("ask.folder", askFolder) } }
     var askFolders: [String] { didSet { save("ask.folders", askFolders) } }
     /// Whether Ask shows what there is already in Claude Code, Codex and T3 Code. Only this is saved, never what was found.
@@ -429,6 +430,7 @@ public final class Preferences {
         language = store.setting("voice.language") ?? Locale.current.identifier
         transcribes = flag("voice.transcribe", true)
         asksWhom = store.setting("ask.who").flatMap(Assistant.init) ?? .claude
+        claudeModel = store.setting("ask.claude").flatMap(ClaudeModel.init) ?? .opus
         askFolder = store.setting("ask.folder") ?? ""
         askFolders = decoded("ask.folders") ?? []
         findsSessions = flag("ask.sessions", true)

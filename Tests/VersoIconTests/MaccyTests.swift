@@ -113,7 +113,7 @@ import Testing
     }
 
     @Test func privacyLimitsAndNames() async throws {
-        desk.change { $0.patterns = ["do not keep"] }
+        desk.change { $0.patterns = ["do not keep"]; $0.excluded["com.apple.passwords"] = "Passwords" }
         try item("do not keep", pin: "f")
         try item("no", app: "com.apple.Passwords")
         try item("hidden", extra: [(.init("org.nspasteboard.ConcealedType"), Data())])
@@ -126,8 +126,8 @@ import Testing
         try item("second", pin: "x", title: "do not keep")
         try item("third", pin: "w", title: "My title")
         let message = try await run()
-        #expect(message.contains("5 private or excluded") && message.contains("2 unreadable or too large"))
-        #expect(try await clips.list().map(\.text) == ["large"])
+        #expect(message.contains("3 private or excluded") && message.contains("2 unreadable or too large"))
+        #expect(Set(try await clips.list().map(\.text)) == ["large", "hidden", "ghp_" + String(repeating: "x", count: 30)], "what only looks private is kept")
         let names = try store.pins().compactMap { if case .block(let b) = $0 { b.pinName } else { nil } }
         #expect(names.sorted() == ["", "", "My title"])
     }
@@ -281,8 +281,8 @@ extension MaccyTests {
         try db.run("UPDATE ZHISTORYITEMCONTENT SET ZVALUE = NULL WHERE ZTYPE = ?", NSPasteboard.PasteboardType.rtf.rawValue)
         try item("Hidden", extra: [(.string, Data("Second".utf8)), (.init("org.nspasteboard.ConcealedType"), Data())])
         let message = try await run()
-        #expect(message.contains("1 private or excluded"))
-        #expect(try await clips.list().map(\.text).sorted() == ["First\nSecond", "Valid"])
+        #expect(!message.contains("private or excluded"))
+        #expect(try await clips.list().map(\.text).sorted() == ["First\nSecond", "Hidden\nSecond", "Valid"])
     }
 
     @Test func richAutomaticTitles() async throws {
@@ -298,8 +298,8 @@ extension MaccyTests {
     @Test func markerAloneIsSafe() async throws {
         try item("Kept", extra: [(PasteReader.marker, Data())])
         try item("Private", extra: [(PasteReader.marker, Data()), (.init("org.nspasteboard.TransientType"), Data())])
-        #expect(try await run().contains("1 private or excluded"))
-        #expect(try await clips.list().map(\.text) == ["Kept"])
+        #expect(try await !run().contains("private or excluded"))
+        #expect(try await clips.list().map(\.text).sorted() == ["Kept", "Private"])
     }
 
     @Test func fileOrderDoesNotMatter() async throws {

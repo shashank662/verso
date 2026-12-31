@@ -115,7 +115,7 @@ final class Balloon: NSView {
         points.over.path = Self.points
         points.under.position = CGPoint(x: 1.6, y: -1.6)
         let look = NSImage.SymbolConfiguration(pointSize: 14, weight: .heavy).applying(.init(paletteColors: [Theme.ink(on: color)])), scale = window?.backingScaleFactor ?? 2
-        guard let image = (NSImage(systemSymbolName: symbol + ".fill", accessibilityDescription: nil) ?? NSImage(systemSymbolName: symbol, accessibilityDescription: nil))?.withSymbolConfiguration(look) else { sign.contents = nil; return }
+        guard let image = Logo.image(symbol, side: 14, tint: Theme.ink(on: color)) ?? (NSImage(systemSymbolName: symbol + ".fill", accessibilityDescription: nil) ?? NSImage(systemSymbolName: symbol, accessibilityDescription: nil))?.withSymbolConfiguration(look) else { sign.contents = nil; return }
         // Some are wide and some are tall. All of them get the same room between the points.
         let fits = min(15.5 / image.size.width, 13 / image.size.height)
         (sign.contents, sign.contentsScale, sign.bounds.size) = (image.layerContents(forContentsScale: scale), scale, CGSize(width: image.size.width * fits, height: image.size.height * fits))

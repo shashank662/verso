@@ -151,6 +151,11 @@ struct SettingsView: View {
                         .onScrollVisibilityChange(threshold: 0.01) { (showsAssistants, model.ask.showsAssistants) = ($0, $0) }
                         .onDisappear { model.ask.showsAssistants = false }
                         .setting(Assistant.allCases.map(\.title))
+                        if model.ask.assistants.contains(.claude) {
+                            row("Claude model", note: "For questions and prompts in Verso. The larger it is, the faster it uses up your plan.") {
+                                Picker("Claude model", selection: $prefs.claudeModel) { ForEach(ClaudeModel.allCases, id: \.self) { Text($0.title).tag($0) } }.labelsHidden().fixedSize()
+                            }
+                        }
                         row("Sessions on this Mac", note: "Ask lists what you began in Claude Code, Codex and T3 Code. Verso looks once a day and saves none of it.") {
                             Toggle("Sessions on this Mac", isOn: Binding { prefs.findsSessions } set: { model.ask.sessions.turn(on: $0) }).labelsHidden().toggleStyle(SwitchStyle())
                         }
@@ -611,7 +616,7 @@ struct PoseSlot: View {
             HStack(spacing: 8) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 7).fill(Theme.hover)
-                    if let picture { Image(nsImage: picture).resizable().scaledToFit().padding(2) } else { Image(systemName: pose.symbol).font(.system(size: 13)).foregroundStyle(Theme.ink3) }
+                    if let picture { Image(nsImage: picture).resizable().scaledToFit().padding(2) } else { Symbol(pose.symbol).foregroundStyle(Theme.ink3) }
                 }
                 .frame(width: 34, height: 34)
                 VStack(alignment: .leading, spacing: 1) {

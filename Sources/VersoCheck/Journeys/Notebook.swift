@@ -314,8 +314,8 @@ extension Drive {
         await look("maccy-during")
         resume.finish()
         await desk.maccy.task?.value
-        expect(await hands.sees("Brought over 1 copy and 1 pin."), "the result stays beside the button")
-        expect(try await clips.list().count == 1 && store.pins().count == 3 && desk.options.days == 0, "one private copy stays behind")
+        expect(await hands.sees("Brought over 2 copies and 1 pin."), "the result stays beside the button")
+        expect(try await clips.list().count == 2 && store.pins().count == 3 && desk.options.days == 0, "a copy from Passwords comes over too")
         await look("maccy-after")
         // With a second app there is a choice.
         try FileManager.default.createDirectory(at: desk.library.appending(path: "Application Support/com.raycast.macos"), withIntermediateDirectories: true)

@@ -258,7 +258,7 @@ extension Drive {
         model.copyCommand(claude)
         let board = model.notebook.board
         expect(board.string(forType: .string) == "cd '\(claude.folder)' && claude --resume \(claude.session)", "the command can be copied", "\(board.string(forType: .string) ?? "")")
-        expect(board.types?.contains(.init("org.nspasteboard.ConcealedType")) == true, "and lists of copies leave it out")
+        expect(board.types?.contains(.init("org.nspasteboard.ConcealedType")) == true, "and other clipboard managers leave it out")
         model.app = PretendLine.app
     }
 

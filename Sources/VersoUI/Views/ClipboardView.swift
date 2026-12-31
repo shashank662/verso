@@ -64,7 +64,7 @@ struct ClipboardView: View {
                 Text("Find text, links and pictures you copied in any app. Pin a copy or put it in a book to keep it.")
                     .font(Theme.body).foregroundStyle(Theme.ink2)
                 Button("Keep what I copy") { desk.change { $0.enabled = true } }.buttonStyle(QuietButtonStyle(tint: model.accent.color))
-                Text("macOS will ask to paste from other apps. Choose Always Allow. Copies marked private are skipped. Unpinned copies stay on this Mac, out of Ask, your iPhone and daily backups.")
+                Text("macOS will ask to paste from other apps. Choose Always Allow. Everything is kept, also passwords and keys. Unpinned copies stay on this Mac, out of Ask, your iPhone and daily backups.")
                     .font(Theme.small).foregroundStyle(Theme.ink2)
             }
             .multilineTextAlignment(.center).lineSpacing(2).frame(maxWidth: 335).padding(.vertical, pins.isEmpty ? 20 : 8)

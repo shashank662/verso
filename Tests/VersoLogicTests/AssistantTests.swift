@@ -172,6 +172,22 @@ struct AssistantReaderTests {
         }
     }
 
+    /// Without a name, the tool takes whatever is its default that day, and that may be the most expensive one.
+    @Test func claudeIsAlwaysToldWhichModel() {
+        for model in ClaudeModel.allCases {
+            for session in ["", "s"] {
+                var question = AssistantQuestion(.claude, "?", session: session)
+                #expect(question.model == .opus)
+                question.model = model
+                for asked in [question, .prompt(for: "x", by: .claude, model: model)] {
+                    let words = AssistantTools.arguments(for: asked, room: "/room")
+                    #expect(words.firstIndex(of: "--model").map { words[$0 + 1] } == model.rawValue && words.count { $0 == "--model" } == 1)
+                }
+            }
+        }
+        for other in Assistant.allCases where other != .claude { #expect(!AssistantTools.arguments(for: .init(other, "?"), room: "/room").contains("--model")) }
+    }
+
     @Test func theyStayAwayFromTheMac() {
         for session in ["", "s"] {
             let claude = AssistantTools.arguments(for: .init(.claude, "?", session: session), room: "/room")

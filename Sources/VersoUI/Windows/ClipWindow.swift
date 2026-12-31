@@ -153,6 +153,9 @@ final class ClipWindow {
     @ObservationIgnored var clock: () -> Date = { .now }
     /// Where the pointer was when the list last moved under it. Only a hand moves it away from there.
     @ObservationIgnored private var restingPointer: CGPoint?
+    /// When rows last made room for a new copy. Whoever clicks right then meant the one that was there before.
+    @ObservationIgnored private var movedAt: Date?
+    private var isSettled: Bool { movedAt.map { abs(clock().timeIntervalSince($0)) > 0.4 } ?? true }
     private(set) var loaded: String?
     private(set) var correction: String?
     private var deleted: [(id: NotebookHit.ID, until: Date)] = []
@@ -164,12 +167,12 @@ final class ClipWindow {
     private(set) var hasMorePins = false
     private static let portion = 100
     var current: ClipRow? { rows.indices.contains(selected) && loaded == query ? rows[selected] : nil }
-    /// What the list is loaded for. Once it has rows, a new copy waits for the next opening or search: it would push them down
-    /// just as somebody clicks one.
+    /// What the list is loaded for. Over another app, a new copy waits for the next opening or search once there are rows: it would push
+    /// them down just as somebody clicks one. Beside a window of Verso both stay open, and what is copied there has to show up here.
     var request: NotebookSearch.Request? {
         guard open else { return nil }
-        let isEmpty = loaded != nil && rows.isEmpty
-        return .init(text: query, books: isEmpty ? desk.store.notebookVersion : 0, clips: desk.clips.map { isEmpty ? $0.version : 0 })
+        let isEmpty = loaded != nil && rows.isEmpty, isLive = isEmpty || own != nil
+        return .init(text: query, books: isEmpty ? desk.store.notebookVersion : 0, clips: desk.clips.map { isLive ? $0.version : 0 })
     }
 
     init(_ desk: NotebookDesk, testing: Bool) {
@@ -303,6 +306,7 @@ final class ClipWindow {
         panel?.empty()
         lookup &+= 1
         rows = []
+        movedAt = nil
         selected = 0
         first = 0
         loaded = nil
@@ -420,6 +424,8 @@ final class ClipWindow {
             let neighbour = loaded == text && chosen != nil
             shortcuts = letters
             restPointer()
+            // Not for what somebody has pinned or removed here a moment ago.
+            if loaded == text, !busy, !rows.isEmpty, rows.map(\.id) != result.map(\.id) { movedAt = clock() }
             rows = result
             let index = rows.firstIndex { $0.id == chosen }
             if index == nil { (preview, isMeant) = (false, false) }
@@ -562,9 +568,15 @@ final class ClipWindow {
     }
 
     func chooseWhenReady(_ number: Int?, _ flags: NSEvent.ModifierFlags) {
-        guard open, !busy else { return }
+        guard open, !busy, number == nil || isSettled else { return }
         if loaded != query { queuedChoice = (number, flags) }
         else { choose(number.map { first + $0 - 1 } ?? selected, flags) }
+    }
+
+    /// Pressed with the pointer.
+    func click(_ index: Int, _ id: NotebookHit.ID, _ flags: NSEvent.ModifierFlags) {
+        guard isSettled, rows.indices.contains(index), rows[index].id == id else { return }
+        choose(index, flags)
     }
 
     /// A Return pressed before the list was there may land on a pin nobody has seen. That one gets no way into a password field.

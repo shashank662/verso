@@ -35,6 +35,8 @@ struct CaptureView: View {
                 Spacer()
                 if [.idea, .task, .reminder].contains(kind), !model.captureDraft.isEmpty {
                     Button("Details ⌘⏎") { save(withDetails: true) }.buttonStyle(QuietButtonStyle()).help("Adds it and opens everything about it").accessibilityLabel("Add with details").keyboardShortcut(.return, modifiers: .command).fixedSize()
+                } else if kind == .ask, model.ask.writer != nil, !model.captureDraft.allSatisfy(\.isWhitespace) {
+                    Button("Prompt ⌘⏎", action: makePrompt).buttonStyle(QuietButtonStyle()).help("Turns it into a prompt that says everything by itself").accessibilityLabel("Make a prompt").keyboardShortcut(.return, modifiers: .command).fixedSize()
                 } else { Text("⇥ switches").font(Theme.small).foregroundStyle(Theme.ink3).accessibilityHidden(true) }
             }
             // The button is a little taller than the words it takes the place of.
@@ -68,6 +70,13 @@ struct CaptureView: View {
                 }
             }
         }
+    }
+
+    /// He says when it is there. The words are kept with it.
+    private func makePrompt() {
+        guard model.makePrompt(model.captureDraft) else { return }
+        model.captureDraft = ""
+        close()
     }
 
     private func save(withDetails: Bool = false) {

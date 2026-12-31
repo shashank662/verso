@@ -56,8 +56,8 @@ struct WatchDraft: Identifiable, Equatable {
             case .json: "curlybraces"
             case .feed: "dot.radiowaves.up.forward"
             case .mail: "envelope"
-            case .gitlab: "arrow.triangle.branch"
-            case .github: "arrow.triangle.pull"
+            case .gitlab: "logo.gitlab"    // drawn by Logo
+            case .github: "logo.github"
             case .notion: "rectangle.split.3x3"
             case .wispr: "waveform.badge.mic"
             case .command: "terminal"

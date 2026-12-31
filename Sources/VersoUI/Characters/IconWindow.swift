@@ -309,6 +309,24 @@ final class IconView: NSView {
         badgeText.contentsScale = scale
         badgeText.frame = CGRect(x: 0, y: -2.5, width: badgeWidth, height: height)
         badge.isHidden = count == 0
+        layMagic()
+    }
+
+    // MARK: Magic
+
+    /// Stars around the figure, as long as something is being made for somebody who may be looking elsewhere. They lean and fade with it.
+    private(set) var magic: CALayer?
+    var isMagic = false { didSet { if isMagic != oldValue { layMagic() } } }
+    private func layMagic() {
+        CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
+        magic?.removeFromSuperlayer()
+        magic = nil
+        guard isMagic else { return }
+        // With movement off, the stars alone show it.
+        let stars = Magic.around(size, tint: accent, rim: rim, isStill: !mayHop || Motion.isReduced)
+        Magic.sharpen(stars, scale)
+        tilt.addSublayer(stars)
+        magic = stars
     }
 
     // MARK: Picture
@@ -413,6 +431,7 @@ final class IconView: NSView {
         CATransaction.begin(); CATransaction.setDisableActions(true); defer { CATransaction.commit() }
         badgeText.contentsScale = scale
         art.contentsScale = picture?.scale ?? max(2, scale)
+        if let magic { Magic.sharpen(magic, scale) }
     }
 
     // MARK: Movement. All of it is handed to the window server once; this process sleeps while it plays.
@@ -475,6 +494,7 @@ final class IconView: NSView {
                 (art as? MascotLayer)?.stopMoving()
                 stopReacting()
             }
+            layMagic()
         }
     }
 

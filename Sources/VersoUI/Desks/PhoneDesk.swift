@@ -526,12 +526,13 @@ extension Controller {
 }
 
 extension NSPasteboard {
-    /// Marked as confidential, so that clipboard managers leave it out. That comes first: they can look at any moment, and macOS
+    /// Marked as confidential, so that other clipboard managers leave it out. Verso’s own keeps it, as it keeps everything. That comes first: they can look at any moment, and macOS
     /// shows them the parts of an item in this order, one after the other. Returns the count that tells whether it is still there.
     func putPrivately(_ secret: String) -> Int {
         let item = NSPasteboardItem()
         item.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
         item.setString(secret, forType: .string)
+        item.setString(PasteReader.own, forType: PasteReader.source)
         let count = clearContents()
         writeObjects([item])
         return count

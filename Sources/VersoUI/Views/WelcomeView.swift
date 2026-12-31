@@ -174,7 +174,7 @@ private struct EyePage: View {
             Text(offers.isEmpty ? "Whatever you like. Add it under Watch, at any time:" : "Anything else can be added under Watch, at any time.").font(Theme.small).foregroundStyle(Theme.ink2)
             if offers.isEmpty {
                 FlowLayout(spacing: 9) {
-                    ForEach(kinds) { kind in HStack(spacing: 4) { Image(systemName: kind.symbol).font(.system(size: 9.5)).foregroundStyle(Theme.ink3); Text(kind.title) }.font(Theme.small).foregroundStyle(Theme.ink2) }
+                    ForEach(kinds) { kind in HStack(spacing: 4) { Symbol(kind.symbol, size: 9.5).foregroundStyle(Theme.ink3); Text(kind.title) }.font(Theme.small).foregroundStyle(Theme.ink2) }
                 }
             }
         }
@@ -182,7 +182,7 @@ private struct EyePage: View {
 
     private func offer(_ kind: WatchDraft.Kind, _ about: String) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: kind.symbol).font(.system(size: 15, weight: .medium)).foregroundStyle(model.accent.color).frame(width: 20)
+            Symbol(kind.symbol, size: 15, weight: .medium).foregroundStyle(model.accent.color).frame(width: 20)
             VStack(alignment: .leading, spacing: 2) {
                 Text(kind.title).font(Theme.strong)
                 Text(about).font(Theme.small).foregroundStyle(Theme.ink2).fixedSize(horizontal: false, vertical: true)

@@ -70,7 +70,7 @@ Choose what to keep in **Settings → Features** or during setup. Drag rows to o
 | `⌃⌥⌘N` in any app | Write something down. Tab switches between idea, task, reminder, event and question |
 | `⌥Space` in any app | Add, edit, tick off, move, snooze, open or delete something by typing a few letters |
 | `⌃⌥⌘V` in any app | Start or stop a voice note |
-| `⌃⌥⌘A` in any app | Ask Claude, ChatGPT, Antigravity or T3 Code |
+| `⌃⌥⌘A` in any app | Ask Claude, ChatGPT, Antigravity or T3 Code. ⌘Return makes a prompt of it instead |
 | `⌘1` to `⌘8` in Verso | Switch pages. Hold `⌘` to see the numbers. The same number again goes on to the next part of a page, such as from the clipboard to your books |
 | `⌘F` in Verso | Search everything. In Settings, `⌘F` finds a setting by what you want from it, such as `quiet` or `dark mode`. Drag a tab to put it somewhere else |
 
@@ -120,7 +120,7 @@ A new line goes on with a list, and an empty point ends it.
 
 **Keep what I copy** starts off. Turn it on in Notebook and choose **Always Allow** when macOS asks to paste from other apps. Click a copy to use it again, pin it or choose **To book…**. Pause for an hour, exclude apps or clear unpinned copies whenever you like.
 
-Copies stay on this Mac, out of Ask and iPhone alerts. Passwords marked as private and well-known kinds of keys are skipped. Verso also skips temporary copies and excludes Passwords and Keychain Access to start with. Unpinned copies stay out of daily backups and leave after seven days or 200 copies, whichever comes first. Change both limits in **Settings → Notebook**. Pictures in that list share 500 MB. Daily backups include what you write in books and pins. Their pictures stay in `Notebook/` and need a separate backup.
+Copies stay on this Mac, out of Ask and iPhone alerts. **Everything you copy is kept**, also passwords, keys and what an app marks as private. Only what you choose in **Settings → Notebook** is left out: apps you add under **Never from these apps**, text that matches expressions you add, and copies from your iPhone if you switch **Copies from my iPhone** off. A copy can hold up to 1 MB of text or a picture of 25 MB. Unpinned copies stay out of daily backups and leave after seven days or 200 copies, whichever comes first. Change both limits in **Settings → Notebook**. Pictures in that list share 500 MB. Daily backups include what you write in books and pins. Their pictures stay in `Notebook/` and need a separate backup.
 
 In **Settings → Notebook**, choose **Bring over…** to copy your history and pins from another clipboard app without changing anything there. Verso offers those it finds on your Mac: **Maccy**, **Alfred**, **Clipy** (1.3 or later), **Flycut**, **Jumpcut** and **Paste** (7). Clipy and Jumpcut don’t say which app a copy came from, so apps you exclude can’t be left out there. Snippets, favourites and pinboards become pins. From **Raycast** it takes the file that Export Snippets makes, because Raycast encrypts its history. macOS may keep Verso from reading another app’s data. Then allow it under **Privacy & Security → Files & Folders**, or under **Full Disk Access** until you are done. Verso skips private copies, keeps available pin letters and raises your limits as needed, up to the newest 1,000 copies and 500 MB of pictures.
 
@@ -239,9 +239,16 @@ Ask one of them under **Ask**, or from any app with `⌃⌥⌘A`. No other windo
 
 - **They have to be on your Mac and signed in:** Claude Code for Claude, the ChatGPT app for ChatGPT, the [Antigravity CLI](https://antigravity.google/cli) for Antigravity (sign in with `agy login` in Terminal), T3 Code for its threads. Verso uses their own command line tools and never sees a password. What you ask counts towards your plan there.
 - **Claude, ChatGPT and Antigravity** get your question and what was said in that chat, and nothing else. Verso starts them without any way to your files and without the means to run something on your Mac, and stops them should they have more than that. They may look things up on the web.
+- **Which Claude answers** is your choice: Settings, under Assistants. It is Opus until you choose another one, whatever Claude Code itself is set to. The larger the model, the faster it uses up your plan.
 - MCP servers, hooks and plugins that you have given **Antigravity** stay out of it as well. Google’s terms allow other programs to ask through its own, unchanged command line tool. That is all Verso does, and only when you ask something.
 - **T3 Code** is different: its threads work in the project you choose, as if you had started them there, and can change files in it. Verso shows the threads that are there already, so you can go on with one of them.
 - An arrow at the top of a chat opens the app itself. Antigravity’s has no way to show a chat, so there it is missing.
+
+**Make a prompt.** Type what you want in your own words, and press the wand or ⌘Return instead of Return. Claude, ChatGPT or Antigravity turns it into a prompt that says everything by itself: what to achieve, what to keep, what to find out or ask first, and how to tell that it is right. Put it right by hand, copy it for any other app, or ask with it right there.
+
+- It also works from any app: `⌃⌥⌘A`, type, ⌘Return. The figure tells you when the prompt is ready, with a button to copy it.
+- With T3 Code chosen, one of the others writes the prompt, because a thread would set to work at once. You can still ask T3 Code with it.
+- A prompt is no chat. It stays under **Ask** until you remove it, and is kept with your other unfinished texts.
 
 **On this Mac**, next to **Chats**, lists the sessions you already have in Claude Code, Codex and T3 Code, over all projects and the latest first: up to 200 of the last 60 days. Look for one by its title or folder, or show one app only.
 
