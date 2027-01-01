@@ -80,7 +80,7 @@ struct SmoothTests {
     }
 
     @Test func beatsAndCuts() {
-        for beats in [[0.3], Pose.strike.beats, Array(repeating: 0.65, count: 16), [0.06, 0.12, 0.26, 0.4]] {
+        for beats in [[0.3], Pose.strike.beats, Array(repeating: 0.65, count: 16), [0.06, 0.12, 0.26, 0.4], Array(repeating: 0.04, count: 28), (0..<32).map { $0 % 3 == 0 ? 0.033 : 0.04 }] {
             for rounds: Int? in [1, 2, nil] {
                 let line = Timeline.move(beats, rounds: rounds), count = rounds ?? 5
                 let all = line.first + Array(repeating: line.again, count: count - 1).flatMap { $0 } + line.end
@@ -119,6 +119,32 @@ struct SmoothTests {
         }
     }
 
+    /// What a drawing rig makes now: twice as many drawings, each half as long.
+    @Test func twentyEightQuickDrawingsGetPicturesInBetweenButNoMoreThanSixtyASecond() {
+        func between(_ line: Timeline, _ from: Int) -> Int { line.first.filter { $0.picture.from == from && $0.picture.to == from + 1 && $0.picture.sixteenth != 0 }.count }
+        func perSecond(_ steps: [Timeline.Step]) -> Double { Double(steps.count) / steps.map(\.seconds).reduce(0, +) }
+        let swing = Timeline.Swing(out: 0.3, back: 0.3, isFine: true)
+        for beats in [Array(repeating: 0.04, count: 28), (0..<28).map { $0 % 4 == 3 ? 0.033 : 0.04 }] {
+            for rounds: Int? in [1, nil] {
+                for swing in [swing, nil] {
+                    let line = Timeline.move(beats, rounds: rounds, swing: swing)
+                    #expect((1..<28).allSatisfy { between(line, $0) == 1 }, "one picture half way between every two drawings")
+                    #expect(perSecond(line.first) <= 60 && perSecond(line.first + line.again + line.end) <= 60)
+                    #expect(line.again.isEmpty || perSecond(line.again) <= 60)
+                    #expect((line.first + line.again + line.end).allSatisfy { $0.seconds > 0 })
+                }
+            }
+        }
+        // Drawings as long as before are as smooth as before, and the quick ones need no more room than they do.
+        let before = Timeline.move(Array(repeating: 0.08, count: 14), rounds: 1, swing: swing), now = Timeline.move(Array(repeating: 0.04, count: 28), rounds: 1, swing: swing)
+        #expect((1..<14).allSatisfy { between(before, $0) == 4 })
+        #expect(now.pictures.count <= before.pictures.count, "\(now.pictures.count) pictures, before \(before.pictures.count)")
+        // With no room for two pictures in a beat, it goes straight on.
+        let quickest = Timeline.move(Array(repeating: 0.03, count: 32), rounds: 1, swing: swing)
+        #expect((1..<32).allSatisfy { between(quickest, $0) == 0 } && perSecond(quickest.first) <= 60)
+        #expect(quickest.first.allSatisfy { $0.seconds > 0 } && abs(quickest.length(rounds: 1) - 0.96 - 0.6 - 2.0 / 60) < 1e-9)
+    }
+
     @Test func oneGesture() {
         let line = Timeline.gesture, gesture = line.first
         #expect(line.again.isEmpty && line.end.isEmpty && line.beats.isEmpty)
@@ -135,8 +161,8 @@ struct SmoothTests {
 
     @Test func names() {
         let first = job(URL(filePath: "/tmp"))
-        // Existing films survive an update. A new name means all moves are drawn once more, the last time because there are twice as many pictures now.
-        #expect(first.name == "d9dc21db220bfba73b8b017b398dc5feac77629205dff6301ae41871578c1616")
+        // Existing films survive an update. A new name means all moves are drawn once more, the last time because there can be twice as many drawings now.
+        #expect(first.name == "c264831bfb582eaea8a5dbea8d92598677a9bc3ab8118d4e860c83e107bd848c")
         var cartoon = first
         cartoon.cartoon = true
         #expect(cartoon.name != "cc3f211cb52675aaf50e8c5c88e2c55de6c1b9e5b8fff6228178b2785516cb73")
@@ -183,7 +209,7 @@ struct SmoothTests {
             try job.home.prepare()
             let image = draw(88, 96, background: rgb(0x348654))
             let file = job.home.icon.appending(path: "two.png")
-            for (count, time, allowed) in [(17, 0.1, false), (16, 0.06, true), (3, 0.04, false)] {
+            for (count, time, allowed) in [(33, 0.1, false), (32, 0.03, true), (28, 0.04, true), (16, 0.06, true), (3, 0.02, false)] {
                 try SpriteSheet.write(Array(repeating: (image, time), count: count), to: file)
                 #expect((IconLoader.drawingSize(file) != nil) == allowed)
             }
@@ -237,6 +263,14 @@ struct SmoothTests {
             let same = pixels.bytes == from.bytes
             #expect(same)
         }
+        // A rig's twenty-eight quick drawings become a film too, with a picture between every two of them.
+        let frames = (0..<28).map { i in (draw(231, 174) { $0.box(rgb(0x558833), 20 + Double(i) * 3, 12, 120, 140) }, 0.04) }
+        try SpriteSheet.write(frames, to: job.home.icon.appending(path: "two.png"))
+        try await job.make()
+        let quick = try #require(job.read()), line = try #require(quick.smooth?.timeline)
+        #expect(quick.frames.images.count == 28 && line.beats.count == 28)
+        #expect((1..<28).allSatisfy { i in line.pictures.contains { $0.from == i && $0.to == i + 1 && $0.sixteenth != 0 } })
+        #expect(Double(line.first.count) / line.length(rounds: 1) <= 60)
         var wrong = try PropertyListDecoder().decode(SmoothJob.Archive.self, from: saved)
         wrong.version += 1
         for data in [Data(), saved.prefix(saved.count / 2), try PropertyListEncoder().encode(wrong)] {

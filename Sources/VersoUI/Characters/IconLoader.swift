@@ -101,7 +101,8 @@ public enum IconLoader {
     static let maxAnimationPixels = 1_600_000_000
     static let maxSourceFrames = 3_000
     static let maxFrames = 90
-    static let maxDrawings = 16
+    /// A drawing rig makes up to 28 of them, some 33 ms long.
+    static let maxDrawings = 32
     static let maxDecodedBytes = 16 * 1024 * 1024
     static let maxSide = 2048.0
     static let stillDetail = 1024
@@ -210,7 +211,7 @@ public enum IconLoader {
     /// Check before repeated pictures are joined and long animations are thinned out.
     static func drawingSize(_ url: URL) -> Int? {
         guard let file = try? read(url), let source = file.source, CGImageSourceGetCount(source) <= maxDrawings,
-              file.delays.count == 1 || file.delays.allSatisfy({ Float($0) >= 0.06 }),
+              file.delays.count == 1 || file.delays.allSatisfy({ Float($0) >= 0.03 }),
               let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = info[kCGImagePropertyPixelWidth] as? Int, let height = info[kCGImagePropertyPixelHeight] as? Int else { return nil }
         return max(width, height)
