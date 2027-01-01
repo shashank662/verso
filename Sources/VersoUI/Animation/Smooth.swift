@@ -38,6 +38,7 @@ struct Timeline: Codable, Equatable, Sendable {
 
     private static func change(_ a: Int, _ b: Int, _ time: Double, rate: Double = 30, isFine: Bool = false) -> [Step] {
         if a == b { return [Step(picture: Picture(a), seconds: time)] }
+        guard time > 0 else { return [] }
         if isFine {
             let count = min(15, max(1, Int((time * 60).rounded())))
             return (1...count).map { Step(picture: Picture(a, b, sixteenth: Int((16 * Double($0) / Double(count + 1)).rounded())), seconds: time / Double(count)) }
@@ -63,7 +64,11 @@ struct Timeline: Codable, Equatable, Sendable {
         // One refresh at either end makes the first and last picture exactly the one in the icon.
         let refresh = 1.0 / 60
         /// Half of the way to the next drawing. The drawing itself is the sharpest picture, so it has to be there for one refresh.
-        func half(of beat: Double) -> Double { min(0.14, isFine ? max(0.3 * beat, min(0.45 * beat, (beat - refresh) / 2)) : 0.3 * beat) }
+        /// A beat with no room for two refreshes goes straight on to the next drawing, or there would be more than sixty pictures a second.
+        func half(of beat: Double) -> Double {
+            guard beat * 60 >= 1.95 else { return 0 }
+            return min(0.14, isFine ? max(0.3 * beat, min(0.45 * beat, (beat - refresh) / 2)) : 0.3 * beat)
+        }
         func half(_ a: Int, _ b: Int) -> Double { half(of: min(beats[a], beats[b])) }
         let tail = half(of: beats[n])
         result.lead = refresh + (swing?.out ?? 2 * half(0, 1)) - half(0, 1)
@@ -125,6 +130,8 @@ struct SmoothJob: Codable, Hashable, Sendable {
         if cartoon { parts.append("cartoon-1") }
         // From before the arms had time to go up, and from before there were pictures enough for it.
         if move != nil, pose != Pose.held.rawValue { parts.append("swing-3") }
+        // From before there could be 32 drawings of 30 ms. A move drawn again with more of them may still have its old name.
+        if move != nil { parts.append("drawings-32") }
         return SHA256.hash(data: Data(parts.joined(separator: "\0").utf8)).map { String(format: "%02x", $0) }.joined()
     }
     var file: URL { home.ready.appending(path: name + ".plist") }

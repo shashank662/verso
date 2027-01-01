@@ -222,6 +222,10 @@ private func plain(_ colour: Int, _ width: Int = 80, _ height: Int = 60) -> CGIm
         let icon = try load(gif(frames(60, 60), Array(repeating: 0.05, count: 60)), size: 160, scale: 2)
         expectSound(icon)
         #expect(icon.images.count == 40 && abs(icon.length - 3) < 0.001)
+        // A rig's twenty-eight drawings keep every one of them at the largest figure on a Retina screen.
+        let rig = try load(gif(frames(28, 400), Array(repeating: 0.04, count: 28)), size: 160, scale: 2)
+        #expect(rig.images.count == 28 && abs(rig.length - 1.12) < 0.001)
+        #expect(rig.images.allSatisfy { $0.width == 320 } && rig.images.reduce(0) { $0 + $1.bytesPerRow * $1.height } <= IconLoader.maxDecodedBytes)
     }
 
     @Test func thinKeepsWhatWasLongest() {
@@ -244,7 +248,7 @@ private func plain(_ colour: Int, _ width: Int = 80, _ height: Int = 60) -> CGIm
     }
 
     @Test("The frame rate is as low as the delays allow", arguments: [
-        ([0.1, 0.1], 10), ([0.5, 0.1, 1], 10), ([0.05, 0.05], 20), ([0.1, 0.05], 20), ([0.07, 0.07], 30), ([0.04, 0.04], 60), ([0.02, 0.5], 60), ([1.0 / 60, 1.0 / 60], 60),
+        ([0.1, 0.1], 10), ([0.5, 0.1, 1], 10), ([0.05, 0.05], 20), ([0.1, 0.05], 20), ([0.07, 0.07], 30), ([0.04, 0.04], 60), ([0.04, 0.033, 0.04], 60), ([0.02, 0.5], 60), ([1.0 / 60, 1.0 / 60], 60),
     ] as [([Double], Float)])
     func rate(durations: [Double], expected: Float) throws {
         let icon = IconFrames(images: durations.map { _ in plain(red) }, durations: durations, scale: 1)
@@ -319,6 +323,29 @@ extension TimingTests {
                     #expect(act.frames.images.reduce(0) { $0 + $1.bytesPerRow * $1.height } <= IconLoader.maxDecodedBytes)
                     #expect(act.body != nil)
                     #expect(act.frames.images.count == 7, "size \(size), share \(share)")
+                }
+            }
+        }
+    }
+}
+
+extension TimingTests {
+    /// What a drawing rig makes now. Fewer pixels, if it has to be, but never fewer drawings.
+    @Test func twentyEightDrawingsStayTwentyEight() throws {
+        try inFolder { folder in
+            for share in [0.6, 0.28] {
+                let frames = (0..<28).map { i in
+                    (draw(512, 512) { pen in
+                        pen.box(rgb(0x3355AA), 180 + Double(i) * 3, 500 - 480 * share, 100, 480 * share)
+                        if i == 13 { pen.box(rgb(0xE84040), 10, 12, 480, 10) }
+                    }, i % 4 == 3 ? 0.033 : 0.04)
+                }
+                let move = folder.appending(path: "wave.png")
+                try SpriteSheet.write(frames, to: move)
+                for size in [76.0, 120, 160] {
+                    let act = try Act.load(move, pose: .done, size: size, scale: 2, takingOverFrom: Stance(height: size * 0.95, bottom: 2, middle: size / 2))
+                    #expect(act.frames.images.reduce(0) { $0 + $1.bytesPerRow * $1.height } <= IconLoader.maxDecodedBytes)
+                    #expect(act.frames.images.count == 28, "size \(size), share \(share)")
                 }
             }
         }
