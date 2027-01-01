@@ -343,7 +343,7 @@ struct CharacterPicker: View {
     var body: some View {
         let prefs = model.prefs, here = prefs.persona.name
         let menus = access.usesMenu && !isShort
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: menus ? 90 : 62, maximum: menus ? 108 : 80), spacing: 6, alignment: .leading)], spacing: 8) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: menus ? 90 : 62, maximum: menus ? 108 : 80), spacing: 6, alignment: .top)], spacing: 8) {
             ForEach(prefs.personas) { persona in
                 CharacterFace(name: persona.name, isHere: persona.name == here, revision: persona.file, load: { [home = model.store.home.icon] in persona.file.flatMap { IconLoader.thumbnail(home.appending(path: $0), side: 88) } }) { model.actions.become(persona.name) }
                     .rowMenu("More for \(persona.name)", available: !isShort && !model.isDressing) {
@@ -400,8 +400,11 @@ private struct CharacterFace: View {
                 }
                 .frame(width: 54, height: 54)
                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(isHere ? accent.color : Theme.line, lineWidth: isHere ? 2 : 1))
-                Text(name).font(.system(size: 11, weight: isHere ? .semibold : .medium)).foregroundStyle(isHere ? Theme.ink : Theme.ink2).lineLimit(1)
+                // Every cell is as wide as its column, and a long name takes a second line, so the rows stay in line.
+                Text(name).font(.system(size: 11, weight: isHere ? .semibold : .medium)).foregroundStyle(isHere ? Theme.ink : Theme.ink2)
+                    .multilineTextAlignment(.center).lineLimit(2, reservesSpace: true).frame(maxWidth: .infinity)
             }
+            .frame(maxWidth: .infinity)
             .contentShape(.rect)
         }
         .buttonStyle(.plain).onHover { isHovering = $0 }

@@ -70,6 +70,37 @@ public enum Markdown {
         (try? AttributedString(markdown: text, options: .init(allowsExtendedAttributes: false, interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible))) ?? AttributedString(text)
     }
 
+    /// The words without the marks, line for line, for pasting without formatting. Every line break stays, also the empty
+    /// lines between paragraphs. Code keeps its spacing, and lines that are only marks (fences, rules, table dividers) go.
+    public static func unformatted(_ text: String) -> String {
+        var out: [String] = [], fence: Substring?
+        for line in text.replacing("\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false) {
+            var bare = line.drop { $0 == " " || $0 == "\t" }
+            if let open = fence {
+                let end = bare.trimmingCharacters(in: .whitespaces)
+                if end.count >= open.count, end.allSatisfy({ $0 == open.first }) { fence = nil } else { out.append(String(line)) }
+                continue
+            }
+            guard let first = bare.first, "`~#-*_+•>|".contains(first) || first.isNumber else { out.append(String(words(line))); continue }
+            if let mark = bare.prefixMatch(of: /`{3,}(?=[^`]*$)|~{3,}/)?.output { fence = mark; continue }
+            if bare.wholeMatch(of: /(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,}/) != nil { continue }
+            if bare.hasPrefix("|"), bare.dropFirst().contains("|") {
+                if !bare.allSatisfy({ "|-: ".contains($0) }) { out.append(row(bare).map { words($0[...]) }.joined(separator: "  ")) }
+                continue
+            }
+            while let quote = bare.prefixMatch(of: /> ?/) { bare = bare[quote.range.upperBound...] }
+            if let heading = bare.wholeMatch(of: /#{1,6} +(.+?)(?: +#+)? */) { bare = heading.1 }
+            else if let item = bare.prefixMatch(of: /(?:[-*+•] +(?:\[[ xX]\] +)?|(\d{1,4}[.)] +))/) {
+                bare = bare[item.range.upperBound...]
+                if let number = item.1 { bare = number + bare }
+            }
+            out.append(String(words(bare)))
+        }
+        return out.joined(separator: "\n")
+    }
+
+    private static func words(_ line: Substring) -> String { String(inline(String(line)).characters) }
+
     /// Only the words, for where there is no room for anything else.
     public static func plain(_ text: String) -> String {
         func words(_ text: String) -> String { String(inline(text).characters) }

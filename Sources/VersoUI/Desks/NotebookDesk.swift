@@ -342,16 +342,16 @@ final class NotebookDesk {
         let missing = CheckProblem("That item is no longer here.")
         let failed = CheckProblem("Couldn’t copy that. Try again.")
         var source: Int?, absent = 0, isListed = false
-        let text: String, formats: CopyFormats, count: Int, image: Bool
+        var text: String, formats: CopyFormats, count: Int, image: Bool, words = false
         switch id {
         case .clip(let key):
             guard let clip = try await clips?.clip(key) else { throw missing }
             (source, isListed) = (key, true)
-            (text, formats, count, image) = (clip.text, clip.formats, clip.fileCount, clip.kind == .image)
+            (text, formats, count, image, words) = (clip.text, clip.formats, clip.fileCount, clip.kind == .image, clip.kind == .text)
         case .item(.block(let key)):
             guard let block = try store.block(key) else { throw missing }
             isListed = block.pinned || block.pageID == nil
-            (text, formats, count, image) = (block.body, block.formats, block.fileCount, block.kind == .image)
+            (text, formats, count, image, words) = (block.body, block.formats, block.fileCount, block.kind == .image, block.kind == .text)
         case .item(let item):
             let title: String? = switch item {
             case .page(let key): try store.page(key)?.title
@@ -381,6 +381,8 @@ final class NotebookDesk {
             }
         } else {
             let item = NSPasteboardItem()
+            // Apps such as chat windows put Markdown in the plain text. Without formatting means the words and the line breaks.
+            if plain, words { text = Markdown.unformatted(text) }
             if !plain {
                 for (type, data) in [(NSPasteboard.PasteboardType.rtf, formats.rtf), (.html, formats.html)] where !data.isEmpty {
                     guard item.setData(data, forType: type) else { throw failed }

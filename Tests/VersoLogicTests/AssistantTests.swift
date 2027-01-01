@@ -395,6 +395,46 @@ struct MarkdownTests {
         ])
     }
 
+    @Test func withoutFormattingKeepsTheLines() {
+        let text = """
+            Hi team, the **new view** opens for some students.
+
+            ## Who sees it
+
+            - Students who pay on or after `1 Jan`. See [the plan](https://example.com/plan).
+              - Nested, with _stress_
+            1. First
+            > Quoted **too**
+            > > twice
+
+            ```
+            let **x** = 1
+            ```
+            | a | b |
+            |---|---|
+            | 1 | 2 |
+            ---
+            5 - 3 = 2, 2*3 and snake_case_name stay
+            """
+        #expect(Markdown.unformatted(text) == """
+            Hi team, the new view opens for some students.
+
+            Who sees it
+
+            Students who pay on or after 1 Jan. See the plan.
+            Nested, with stress
+            1. First
+            Quoted too
+            twice
+
+            let **x** = 1
+            a  b
+            1  2
+            5 - 3 = 2, 2*3 and snake_case_name stay
+            """)
+        #expect(Markdown.unformatted("a\r\n\r\nb") == "a\n\nb" && Markdown.unformatted("") == "" && Markdown.unformatted("```\nopen") == "open")
+    }
+
     @Test func whatIsStillBeingWritten() {
         #expect(Markdown.blocks("Look:\n```\nlet a") == [.text("Look:"), .code("let a")])
         #expect(Markdown.blocks("```") == [] && Markdown.blocks("") == [] && Markdown.blocks("\n\n") == [])
