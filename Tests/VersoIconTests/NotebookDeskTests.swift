@@ -609,6 +609,25 @@ extension NotebookDeskTests {
         #expect(board.string(forType: .string) == "word" && board.data(forType: .rtf) == rtf && board.data(forType: .html) == html)
     }
 
+    @Test func plainTextLeavesOutMarkdownButKeepsTheLines() async throws {
+        let clips = try #require(desk.clips)
+        desk.change { $0.enabled = true; $0.readsPictures = false }
+        let markdown = "**Who sees it**\n\n- Students who pay in `2027`\n- Everyone else", item = NSPasteboardItem()
+        item.setString(markdown, forType: .string)
+        item.setData(Data("<b>Who sees it</b><ul><li>Students</li></ul>".utf8), forType: .html)
+        board.clearContents()
+        board.writeObjects([item])
+        desk.watch.poll()
+        await desk.watch.pending?.value
+        await desk.saving?.value
+        let clip = try #require(try await clips.list().first)
+        _ = try await desk.write(.clip(clip.id), plain: true)
+        #expect(board.string(forType: .string) == "Who sees it\n\nStudents who pay in 2027\nEveryone else" && board.data(forType: .html) == nil)
+        await desk.watch.pending?.value
+        _ = try await desk.write(.clip(clip.id))
+        #expect(board.string(forType: .string) == markdown && board.data(forType: .html) != nil, "a formatted paste is unchanged")
+    }
+
     @Test func filesRoundTripAndMissingFilesAreReported() async throws {
         let clips = try #require(desk.clips)
         let files = ["orange.txt", "map.pdf"].map { home.root.appending(path: $0) }
